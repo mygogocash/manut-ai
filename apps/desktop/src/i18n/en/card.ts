@@ -81,5 +81,5 @@ export const card = {
   "card.plain.tool": "Use the tool {tool}?",
   "card.details": "Details",
   "card.askedAs": "In the agent's words: {title}",
-  "card.files": "Files: {files}",
+  "card.files": "Files",
 };

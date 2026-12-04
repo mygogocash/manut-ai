@@ -3,9 +3,10 @@
 // "Allow Write to change notes.txt?" becomes "Change the file notes.txt?".
 //
 // This changes what the card says at the top, never what is asked or how it settles: the answer sent is the same one,
-// through the same call (respond.ts). The exact action is never lost: a card whose sentence was built here keeps the
-// agent's own words, the whole command, the folder and the tool under Details, one tap away and never cut
-// (Cards.slot.tsx), and Details opens by itself when the command carries a warning, a key or a hidden character.
+// through the same call (respond.ts). The exact action stays on the card, above the buttons and never folded (the lead's
+// ruling on #466, CLAUDE.md "Approvals settle once"): the whole command right under the sentence, and every file name
+// when the sentence names none or only counts them (`files`). Only the agent's own words and the folder go under Details
+// (Cards.slot.tsx).
 //
 // Only an ask from a coding agent is reworded: the shell names its step (`tool`) or writes one of its fixed sentences.
 // Every other ask keeps its own title as it is: a request of the person's business (a reply, an email, a post) already
@@ -16,8 +17,12 @@ import type { ApprovalItem } from "../../state/store";
 export interface PlainAsk {
   /** The card's one sentence. */
   title: string;
-  /** The sentence was built here, so the agent's own words and the exact action go under Details. */
+  /** The sentence was built here, so the agent's own words go under Details. */
   reworded: boolean;
+  /** The file names the card shows above its buttons, each whole as the ask gave it: every path of a step that names more
+   *  than one, or the shell's own list when it named them only in its words. Empty when the sentence names the one file
+   *  or the ask names none. */
+  files: string[];
 }
 
 /** The shell's fixed words (src/code/ask.ts reads the same ones for Kit's dial). */
@@ -25,13 +30,15 @@ const RUN = /^Run (?:this |a |shell )?command\b/i;
 const CHANGE = /^Allow (.+?) to change (.+)\?$/s;
 const TOOL = /^Allow ([A-Za-z][\w.-]*)\?$/;
 const READS = /^(?:Read|NotebookRead|View|Grep|Glob|LS)$/;
+/** The shell's list of files is more than one name, or one it cut short, or its "files" for none it could name. */
+const notOne = (list: string) => /,|…|\.\.\.$/.test(list) || list === "files";
 
 /** The paths a step names, kept as written: a path in the sentence is never shortened, so it is the one approved. */
 export const stepPaths = (item: ApprovalItem): string[] => (Array.isArray(item.tool?.paths) ? item.tool.paths.filter((p) => typeof p === "string" && p.trim() !== "") : []);
 
-/** "Change the file a.txt?" for one path, "Change 3 files?" for more (each listed under Details), and the kind's own
+/** "Change the file a.txt?" for one path, "Change 3 files?" for more (each listed above the buttons), and the kind's own
  *  sentence with no path. */
-function files(paths: string[], one: Key, many: Key, none: Key): string {
+function sentence(paths: string[], one: Key, many: Key, none: Key): string {
   if (paths.length === 1) return t(one, { file: paths[0]! });
   if (paths.length > 1) return t(many, { n: String(paths.length) });
   return t(none);
@@ -39,35 +46,38 @@ function files(paths: string[], one: Key, many: Key, none: Key): string {
 
 /** The card's sentence: built from the step the shell named or its own fixed words, else the ask's own title as it came. */
 export function plainAsk(item: ApprovalItem): PlainAsk {
-  const kept = { title: item.title, reworded: false };
+  const kept: PlainAsk = { title: item.title, reworded: false, files: [] };
   // a plan, a computer use card and a browser write's sentence have words of their own already (Cards.slot.tsx)
   if (item.plan || item.whole || item.shop || item.tool?.computer) return kept;
-  const said = (title: string): PlainAsk => ({ title, reworded: true });
+  const title = item.title.trim();
+  const change = CHANGE.exec(title);
+  // the names the shell put in its words when it named them nowhere else: shown above the buttons as it wrote them
+  const listed = change && notOne(change[2]!) && change[2] !== "files" ? [change[2]!] : [];
+  const said = (words: string, files: string[] = []): PlainAsk => ({ title: words, reworded: true, files });
   const tool = item.tool;
   if (tool && typeof tool === "object") {
     const paths = stepPaths(item);
+    const above = paths.length > 1 ? paths : paths.length === 0 ? listed : [];
     switch (tool.kind) {
       case "command":
         return said(t("card.plain.run"));
       case "edit":
       case "write":
-        return said(files(paths, "card.plain.change", "card.plain.changeN", "card.plain.changeAny"));
+        return said(sentence(paths, "card.plain.change", "card.plain.changeN", "card.plain.changeAny"), above);
       case "delete":
-        return said(files(paths, "card.plain.delete", "card.plain.deleteN", "card.plain.deleteAny"));
+        return said(sentence(paths, "card.plain.delete", "card.plain.deleteN", "card.plain.deleteAny"), above);
       case "read":
-        return said(files(paths, "card.plain.read", "card.plain.readN", "card.plain.readAny"));
+        return said(sentence(paths, "card.plain.read", "card.plain.readN", "card.plain.readAny"), above);
       case "fetch":
         return said(t("card.plain.fetch"));
       // any other tool is reworded only from the shell's own "Allow <tool>?" below: a title in words of its own (a
       // connector's "Add a row to Books?") already says more than the tool's name would
     }
   }
-  const title = item.title.trim();
   if (RUN.test(title) && item.command.trim()) return said(t("card.plain.run"));
-  const change = CHANGE.exec(title);
-  // one file, whole as the shell wrote it; a list, one cut short ("…") or the shell's "files" for none it could name says
-  // only that files change, and the shell's own words with every name it gave stay under Details
-  if (change) return said(/,|…|\.\.\.$/.test(change[2]!) || change[2] === "files" ? t("card.plain.changeAny") : t("card.plain.change", { file: change[2]! }));
+  // one file, whole as the shell wrote it, is in the sentence; a list or one cut short is shown above the buttons as the
+  // shell wrote it, and the sentence says only that files change
+  if (change) return notOne(change[2]!) ? said(t("card.plain.changeAny"), listed) : said(t("card.plain.change", { file: change[2]! }));
   const named = TOOL.exec(title);
   if (named) return said(READS.test(named[1]!) ? t("card.plain.readAny") : t("card.plain.tool", { tool: named[1]! }));
   return kept;

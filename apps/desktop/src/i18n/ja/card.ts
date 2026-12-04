@@ -81,5 +81,5 @@ export const card: Record<keyof typeof en, string> = {
   "card.plain.tool": "ツール {tool} を使いますか？",
   "card.details": "詳細",
   "card.askedAs": "エージェントの言葉：{title}",
-  "card.files": "ファイル：{files}",
+  "card.files": "ファイル",
 };

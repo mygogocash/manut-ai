@@ -23,7 +23,7 @@ import { choiceIndexForKey, parseChoice } from "./choices";
 import { ALLOW_LABEL, ANSWER_BUTTONS, EXPIRED_LABEL, passOn, respond, settleApproval } from "./respond";
 import { shopAskLines } from "../../lib/shops";
 import { riskOf } from "./risk";
-import { plainAsk, stepPaths } from "./plain";
+import { plainAsk } from "./plain";
 import { t, type Key } from "../../i18n";
 import { Markdown } from "../parts/Markdown";
 import { composing, holdImeEnter } from "../../lib/ime";
@@ -103,31 +103,35 @@ function CommandNotes({ unmasked, hidden }: { unmasked: boolean; hidden: boolean
   );
 }
 
-/** The exact action of an ask whose title is a plain sentence (item 309, plain.ts), under Details: the agent's own words,
- *  every file the step names, the whole command and the folder, never cut. Details opens by itself when anything in it
- *  should be read before approving: a warning about the command, a command that may hold a key or holds hidden characters,
- *  or hidden characters in the agent's words or the folder. Closed, it is one tap or one Tab and Space away. */
-function ExactAction({ item, risky, command, cwd }: { item: ApprovalItem; risky: boolean; command: ReactNode; cwd: ReactNode }) {
-  const shown = item.command ? showCommand(item.command) : null;
+/** The agent's own words and the folder of an ask whose title is a plain sentence (item 309, plain.ts), under Details
+ *  below the buttons. The exact action is never here: the command and every file stay above the buttons, unfolded (the
+ *  lead's ruling on #466). Details opens by itself when its words or folder hold a character that does not show, so a
+ *  mark that must be read is never folded away. */
+function AgentWords({ item, cwd }: { item: ApprovalItem; cwd: ReactNode }) {
   const marked = (s: string | undefined) => !!s && revealHidden(s) !== s;
-  const open = risky || !!shown?.unmasked || !!shown?.hidden || marked(item.title) || marked(item.cwd);
-  const paths = stepPaths(item);
+  if (!item.title.trim() && !cwd) return null;
   return (
-    <details className="card-details" data-testid="card-details" open={open || undefined}>
+    <details className="card-details" data-testid="card-details" open={marked(item.title) || marked(item.cwd) || undefined}>
       <summary className="card-details-s">{t("card.details")}</summary>
       {item.title.trim() && (
         <div className="card-asked" data-testid="card-asked">
           {t("card.askedAs", { title: revealHidden(item.title) })}
         </div>
       )}
-      {paths.length > 1 && (
-        <div className="card-asked" data-testid="card-files">
-          {t("card.files", { files: paths.map(revealHidden).join(", ") })}
-        </div>
-      )}
-      {command}
       {cwd}
     </details>
+  );
+}
+
+/** Every file a reworded step names, above the buttons and never cut (item 309): one name to a line, and a long list
+ *  scrolls inside its box as a long command does. */
+function FileList({ files }: { files: string[] }) {
+  return (
+    <ul className="card-files" data-testid="card-files" aria-label={t("card.files")}>
+      {files.map((f, i) => (
+        <li key={i}>{revealHidden(f)}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -300,9 +304,11 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             <CommandNotes unmasked={false} hidden={revealHidden(item.command) !== item.command} />
           </>
         ) : (
-          !plain.reworded && commandBlock
+          commandBlock
         ))
       )}
+      {/* every file a reworded step names, above the buttons and never folded (item 309) */}
+      {plain.files.length > 0 && <FileList files={plain.files} />}
       {kit && <KitSays card={kit} />}
       {/* plan mode's plan: the agent's markdown as an answer reads, whole, scrolling inside the card */}
       {item.plan && (
@@ -387,8 +393,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         )}
         {(err ?? noted) && <span className="card-err">{t("card.notSent", { error: (err ?? noted) as string })}</span>}
       </div>
-      {/* under the answers, so Not now stays the card's first stop of Tab (its summary is one) */}
-      {plain.reworded && <ExactAction item={item} risky={risks.length > 0} command={commandBlock} cwd={cwdLine} />}
+      {/* under the answers, so Not now stays the card's first stop of Tab (its summary is one); only the agent's words and the folder, never the exact action */}
+      {plain.reworded && <AgentWords item={item} cwd={cwdLine} />}
     </div>
   );
 }

@@ -90,9 +90,8 @@ for (const theme of THEMES) {
     for (const [i, c] of COMMANDS.entries()) {
       const card = cards.nth(i);
       await card.scrollIntoViewIfNeeded();
-      // the command is under the card's Details (item 309), open by itself only for one that needs reading first
-      const details = card.getByTestId("card-details");
-      if (!(await details.evaluate((el) => (el as HTMLDetailsElement).open))) await details.locator("summary").click();
+      // the command stays on the card above the buttons, never under Details (item 309, the lead's ruling on #466)
+      await expect(card.getByTestId("card-command")).toBeVisible();
       const block = card.getByTestId("card-command");
       // word for word, line for line: nothing folded, cut or hidden but the keys
       expect(await block.evaluate((el) => el.textContent)).toBe(c.shown);

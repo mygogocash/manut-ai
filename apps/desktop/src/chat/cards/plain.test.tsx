@@ -1,7 +1,8 @@
 // An approval card in one plain sentence (item 309): each kind of step says the business action, built only from what the
-// ask names; the agent's own words, every file, the whole command and the folder stay one tap away under Details, never
-// cut; the buttons are Not now and Approve, with Allow for the rest of this chat as a quiet third; and what Approve sends is
-// the very request it sent before, through the same call.
+// ask names; the exact action (the whole command, every file) stays on the card above the buttons, never folded (the
+// lead's ruling on #466), and only the agent's own words and the folder go under Details; the buttons are Not now and
+// Approve, with Allow for the rest of this chat as a quiet third; and what Approve sends is the very request it sent
+// before, through the same call.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang, t } from "../../i18n";
@@ -52,15 +53,29 @@ describe("an approval card's one sentence", () => {
     expect(said({ command: "", tool: tool({ kind: "fetch", name: "WebFetch" }) })).toBe("Open a page on the web?");
     expect(said({ title: "Allow mcp__sheets__append?", command: "", tool: tool({ kind: "other", name: "mcp__sheets__append" }) })).toBe("Use the tool mcp__sheets__append?");
     // any other tool whose ask has words of its own keeps them: they say more than the tool's name
-    expect(plainAsk(ask({ title: "Add a row to Books?", command: "", tool: tool({ kind: "other", name: "mcp__sheets__append" }) }))).toEqual({ title: "Add a row to Books?", reworded: false });
+    expect(plainAsk(ask({ title: "Add a row to Books?", command: "", tool: tool({ kind: "other", name: "mcp__sheets__append" }) }))).toEqual({ title: "Add a row to Books?", reworded: false, files: [] });
+  });
+
+  it("names every file above the buttons when the sentence names none or only counts them, each whole as given", () => {
+    setLang("en");
+    const files = (over: Partial<ApprovalItem>) => plainAsk(ask({ command: "", ...over })).files;
+    expect(files({ tool: tool({ kind: "edit", paths: ["a.ts", "b.ts", "c.ts"] }) })).toEqual(["a.ts", "b.ts", "c.ts"]);
+    expect(files({ tool: tool({ kind: "delete", paths: ["a", "b"] }) })).toEqual(["a", "b"]);
+    expect(files({ tool: tool({ kind: "read", paths: ["x", "y"] }) })).toEqual(["x", "y"]);
+    // one file is in the sentence itself
+    expect(files({ tool: tool({ kind: "write", paths: ["notes.txt"] }) })).toEqual([]);
+    // names given only in the shell's words are shown as it wrote them
+    expect(files({ title: "Allow Edit to change a.ts, b.ts?" })).toEqual(["a.ts, b.ts"]);
+    expect(files({ title: "Allow Edit to change a.ts, b.ts?", tool: tool({ kind: "edit" }) })).toEqual(["a.ts, b.ts"]);
+    expect(files({ title: "Allow edit to change files?" })).toEqual([]);
   });
 
   it("reads the shell's own words for an ask that named no step, and says nothing it cannot read whole", () => {
     setLang("en");
     const said = (title: string, command = "") => plainAsk(ask({ title, command }));
-    expect(said("Run this command?", "ls")).toEqual({ title: "Run a command on this Mac?", reworded: true });
-    expect(said("Run shell command", "pnpm test")).toEqual({ title: "Run a command on this Mac?", reworded: true });
-    expect(said("Allow Write to change notes.txt?")).toEqual({ title: "Change the file notes.txt?", reworded: true });
+    expect(said("Run this command?", "ls")).toEqual({ title: "Run a command on this Mac?", reworded: true, files: [] });
+    expect(said("Run shell command", "pnpm test")).toEqual({ title: "Run a command on this Mac?", reworded: true, files: [] });
+    expect(said("Allow Write to change notes.txt?")).toEqual({ title: "Change the file notes.txt?", reworded: true, files: [] });
     // a list, or a name the shell cut short, is never put in the sentence as if it were whole
     expect(said("Allow Edit to change a.ts, b.ts?").title).toBe("Change files on this Mac?");
     expect(said("Allow Edit to change src/very/long/pa…?").title).toBe("Change files on this Mac?");
@@ -68,7 +83,7 @@ describe("an approval card's one sentence", () => {
     expect(said("Allow Grep?").title).toBe("Read files on this Mac?");
     expect(said("Allow WebSearch?").title).toBe("Use the tool WebSearch?");
     // words it does not know are shown as they came: a guess could say something other than what is approved
-    expect(said("Install the date picker package", "pnpm add dayjs")).toEqual({ title: "Install the date picker package", reworded: false });
+    expect(said("Install the date picker package", "pnpm add dayjs")).toEqual({ title: "Install the date picker package", reworded: false, files: [] });
   });
 
   it("leaves an ask that already has words of its own as it is", () => {
@@ -94,42 +109,61 @@ describe("an approval card's one sentence", () => {
   });
 });
 
+/** Where each part sits in the card's markup: the exact action must come before the first button. */
+const at = (html: string, needle: string) => html.indexOf(needle);
+const firstButton = (html: string) => at(html, "data-choice=");
+
 describe("the card", () => {
-  it("puts the sentence on top and the exact action under Details: the agent's words, the whole command and the folder", () => {
+  it("shows the whole command right under the sentence, above the buttons, with Details closed and holding only the agent's words and the folder", () => {
     setLang("en");
     const command = "git push origin feat/qr && pnpm build";
     const html = renderToString(<Cards bot="agent:proj" item={ask({ command, cwd: "/w/site" })} />);
     expect(titleOf(html)).toBe("Run a command on this Mac?");
+    expect(textOf(html, "card-command")).toBe(command);
+    expect(at(html, 'data-testid="card-command"')).toBeGreaterThan(at(html, "card-title"));
+    expect(at(html, 'data-testid="card-command"')).toBeLessThan(firstButton(html));
+    // Details is closed, below the buttons, and never holds the exact action
+    expect(html).not.toMatch(/<details[^>]*open/);
     const details = /<details class="card-details" data-testid="card-details">([\s\S]*?)<\/details>/.exec(html)?.[1] ?? "";
+    expect(at(html, "<details")).toBeGreaterThan(firstButton(html));
     expect(details).toContain(">Details</summary>");
     expect(textOf(details, "card-asked")).toBe("In the agent's words: Run this command?");
-    expect(textOf(details, "card-command")).toBe(command);
     expect(textOf(details, "card-cwd")).toBe("in /w/site");
-    // closed for an ordinary command: one tap away
+    expect(details).not.toContain("card-command");
+    expect(details).not.toContain(command);
+  });
+
+  it("keeps a command's notes with it above the buttons: a key it may hold, a character that does not show", () => {
+    setLang("en");
+    for (const command of ["echo •••• && API_KEY=abc123 pnpm test", "echo ok‮"]) {
+      const html = renderToString(<Cards bot="agent:proj" item={ask({ command })} />);
+      const note = Math.max(at(html, 'data-testid="card-cmd-key"'), at(html, 'data-testid="card-cmd-hidden"'));
+      expect(note).toBeGreaterThan(-1);
+      expect(note).toBeLessThan(firstButton(html));
+      expect(html).not.toMatch(/<details[^>]*open/);
+    }
+  });
+
+  it("shows every name of a multi-file step above the buttons, one to a line and never cut, with Details closed", () => {
+    setLang("en");
+    const paths = ["src/a.ts", "src/b.ts", "/Users/fon/other/c.ts", ...Array.from({ length: 30 }, (_, i) => `src/generated/part-${i}.ts`)];
+    const html = renderToString(<Cards bot="agent:proj" item={ask({ title: "Allow Edit to change src/a.ts, src/b.ts, …?", command: "", tool: tool({ kind: "edit", name: "Edit", paths }) })} />);
+    expect(titleOf(html)).toBe(`Change ${paths.length} files?`);
+    const list = /<ul class="card-files" data-testid="card-files"[^>]*>([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? "";
+    expect([...list.matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1])).toEqual(paths);
+    expect(at(html, 'data-testid="card-files"')).toBeLessThan(firstButton(html));
     expect(html).not.toMatch(/<details[^>]*open/);
   });
 
-  it("names every file a step changes under Details, never cut", () => {
-    setLang("en");
-    const paths = ["src/a.ts", "src/b.ts", "/Users/fon/other/c.ts"];
-    const html = renderToString(<Cards bot="agent:proj" item={ask({ title: "Allow Edit to change src/a.ts, src/b.ts, …?", command: "", tool: tool({ kind: "edit", name: "Edit", paths }) })} />);
-    expect(titleOf(html)).toBe("Change 3 files?");
-    expect(textOf(html, "card-files")).toBe(`Files: ${paths.join(", ")}`);
-  });
-
-  it("opens Details by itself when something in it must be read before approving", () => {
+  it("opens Details by itself only for a character in it that does not show; the warning stays above everything", () => {
     setLang("en");
     const opened = (over: Partial<ApprovalItem>) => /<details[^>]*open=""/.test(renderToString(<Cards bot="agent:proj" item={ask(over)} />));
     expect(opened({ command: "ls" })).toBe(false);
-    // a command that cannot be undone, one that may hold a key, one with hidden characters, and hidden characters in the words
-    expect(opened({ command: "rm -rf build" })).toBe(true);
-    expect(opened({ command: "echo •••• && API_KEY=abc123 pnpm test" })).toBe(true);
-    expect(opened({ command: "echo ok‮" })).toBe(true);
+    expect(opened({ command: "rm -rf build" })).toBe(false);
     expect(opened({ title: "Allow Write to change a‮.txt?", command: "" })).toBe(true);
     expect(opened({ command: "ls", cwd: "/w/​site" })).toBe(true);
-    // the warning itself is never behind Details
     const risky = renderToString(<Cards bot="agent:proj" item={ask({ command: "rm -rf build" })} />);
-    expect(risky.indexOf('data-testid="card-risk"')).toBeLessThan(risky.indexOf("<details"));
+    expect(at(risky, 'data-testid="card-risk"')).toBeLessThan(at(risky, 'data-testid="card-command"'));
   });
 
   it("shows an ask with words of its own as before, with no Details", () => {
@@ -155,16 +189,17 @@ describe("the card", () => {
     expect(renderToString(<Cards bot="agent:proj" item={ask({ resolved: "deny" })} />)).toContain("Not approved");
   });
 
-  it("says the same in a lane's own window: the sentence, then the agent's words first in the exact action", () => {
+  it("says the same in a lane's own window: the sentence, the exact action first, then the agent's words and the folder", () => {
     setLang("en");
     expect(askParts(ask({ command: "pnpm test", cwd: "/w" }))).toEqual({
       title: "Run a command on this Mac?",
-      exactAction: "In the agent's words: Run this command?\npnpm test\nin /w",
+      exactAction: "pnpm test\nIn the agent's words: Run this command?\nin /w",
       options: [
         { id: "deny", label: "Not now" },
         { id: "once", label: "Approve" },
       ],
     });
+    expect(askParts(ask({ title: "Allow Edit to change a, b?", command: "", tool: tool({ kind: "edit", paths: ["a", "b"] }) }))?.exactAction).toBe("a\nb\nIn the agent's words: Allow Edit to change a, b?");
   });
 });
 

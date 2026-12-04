@@ -315,12 +315,12 @@ words when it named none; a file name goes in it only when it is one, whole, as 
 says "files". Any other title is shown as it came: a business request (a reply, an email, a post), a plan, a computer use
 card, a browser write's sentence and an ask of one of several shops already say what they do.
 
-Under the answers, Details holds the exact action: the agent's own words ("In the agent's words: Allow Write to change
-notes.txt?"), every file the step names, the whole command (masked only as above) and the folder. It is closed for an
-ordinary step and opens by itself when the command carries a warning, may hold a key or holds hidden characters, or the
-words or folder hold hidden characters; the warning itself is always above it. It sits under the answers so Not now stays
-the card's first stop of Tab. A lane's own window says the same: the sentence as its title, the agent's words first in
-its exact action. The answers are Not now, Approve and Allow for the rest of this chat (the agent's session, which ends
+The exact action is always on the card, above the answers, never folded (the lead's ruling on #466): the whole command
+block with its notes right under the sentence, and, when the sentence names no file or only counts them, every file name
+in a box one to a line, never cut, scrolling inside when long. Only the agent's own words ("In the agent's words: Allow
+Write to change notes.txt?") and the folder go under Details, below the answers so Not now stays the card's first stop of
+Tab; Details opens by itself only when those words or the folder hold a character that does not show. A lane's own window
+says the same: the sentence as its title, then the files and the command, then the agent's words and the folder. The answers are Not now, Approve and Allow for the rest of this chat (the agent's session, which ends
 with its chat or sooner), with the same keys 1, 2, 3 and the same choices sent, so what Approve settles is byte for byte
 what Allow once did.
 

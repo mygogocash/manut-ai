@@ -78,6 +78,24 @@
 .card-cmd::-webkit-scrollbar {
   width: 6px;
 }
+/* Every file a reworded step names (item 309): the command's quiet panel, one whole name to a line, scrolling inside
+   when long, always above the buttons. */
+.card-files {
+  margin: 0;
+  padding: 12px 14px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  font-family: var(--mono);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  max-height: 172px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .card-cmd::-webkit-scrollbar-track {
   background: transparent;
 }

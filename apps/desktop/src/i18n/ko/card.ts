@@ -81,5 +81,5 @@ export const card: Record<keyof typeof en, string> = {
   "card.plain.tool": "{tool} 도구를 사용할까요?",
   "card.details": "자세히",
   "card.askedAs": "에이전트의 말: {title}",
-  "card.files": "파일: {files}",
+  "card.files": "파일",
 };
