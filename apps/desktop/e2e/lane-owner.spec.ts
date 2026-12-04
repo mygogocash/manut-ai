@@ -144,10 +144,11 @@ test.describe("the main window's lane", () => {
     await setup(page, "owner");
     const id = await laneOpen(page);
     await send(page, id, "/kit pass");
-    await expect(head(page).getByTestId("lane-head-state")).toHaveText("Checked", { timeout: 20_000 });
+    // alpha's state tag carries what was checked after the word ("Checked: 14 tests passed"), so the word leads it
+    await expect(head(page).getByTestId("lane-head-state")).toHaveText(/^Checked/, { timeout: 20_000 });
     await expect(head(page).getByTestId("lane-head-branch")).toHaveCount(0);
     await switchTo(page, "developer");
-    await expect(head(page).getByTestId("lane-head-state")).toHaveText("Checked");
+    await expect(head(page).getByTestId("lane-head-state")).toHaveText(/^Checked/);
     await expect(head(page).getByTestId("lane-head-branch")).toHaveCount(1);
   });
 
@@ -267,7 +268,13 @@ test.describe("the main window's lane", () => {
 
       // the lane's row on the Code page: Show the Diff, Preview and Tests, among the menu's other entries
       await openCode(page);
-      await page.getByTestId(`lane-${id}`).click({ button: "right" });
+      if (shown) await page.getByTestId(`lane-${id}`).click({ button: "right" });
+      else {
+        // the owner's rows have no menu of their own; the side menu lists the same lane with its More button
+        const listed = page.getByTestId(`menu-lane-${id}`);
+        await listed.hover();
+        await listed.getByTestId("row-more").click();
+      }
       await expect(page.getByTestId("row-menu"), view).toBeVisible();
       for (const look of ["diff", "preview", "tests"]) await expect(page.getByTestId(`lane-show-${look}`), `${view} ${look}`).toHaveCount(shown ? 1 : 0);
       await page.keyboard.press("Escape");
