@@ -118,13 +118,13 @@ describe("a plain notice", () => {
   const notice: Outside = { kind: "notice", title: "Buddy", body: "Replied to Mali about the candle set." };
   it("keeps its own title and words, silently, and cannot be approved", () => {
     const s = presentOutside(notice, ctx())!;
-    expect(s).toMatchObject({ title: "Buddy", body: "Replied to Mali about the candle set.", sound: false });
+    expect(s).toMatchObject({ title: "Manut", body: "Replied to Mali about the candle set.", sound: false });
     expect(ids(s)).toEqual(["look_first", "later"]);
   });
   it("says nothing of what happened while details are hidden", () => {
     const s = presentOutside(notice, ctx({ hideDetails: true }))!;
     expect(s).toMatchObject({ title: "Manut AI", body: "Something happened." });
-    expect(JSON.stringify(s)).not.toMatch(/Buddy|Mali|candle/);
+    expect(JSON.stringify(s)).not.toMatch(/Manut|Mali|candle/);
   });
   it("waits in Updates during quiet hours", () => {
     expect(presentOutside(notice, ctx({ now: at("23:30") }))).toBeNull();

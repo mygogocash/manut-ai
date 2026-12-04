@@ -174,6 +174,8 @@ export type AskNote =
   | "path_refused"
   /// The machine could not read the lane's files or that file, or sent something this client cannot show (item 278h).
   | "unread"
+  /// The machine is kept for other projects than the one a start named, and refused it (part 14, item 278f): its role changed after the pick was shown.
+  | "role"
   /// The machine would show that file masked, cut or as not text, so it is not saved from afar (item 278i).
   | "not_editable"
   /// The text is over the 256 KiB a save carries (item 278i).
@@ -373,6 +375,9 @@ export function noteFor(reason: unknown, request?: string): AskNote {
       return "path_refused";
     case "unread":
       return "unread";
+    // A start outside what the machine is kept for (part 14, item 278f): said in its own words, never as a passkey's.
+    case "role":
+      return "role";
     // A save's refusals (item 278i): each wrote nothing.
     case "not_editable":
       return "not_editable";

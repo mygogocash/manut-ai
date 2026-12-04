@@ -43,3 +43,27 @@ describe("a project's check", () => {
     expect(await h.project("/home/you")).toEqual({ why: "too_broad" });
   });
 });
+
+describe("writing a new workflow file (item 271)", () => {
+  const host = (fail?: unknown) => {
+    const calls: unknown[] = [];
+    const h = new (class extends TauriWorkflowsHost {
+      protected override async core() {
+        return { invoke: (async (cmd: string, args: unknown) => { calls.push([cmd, args]); if (fail !== undefined) throw fail; return "/Users/nam/.manut/workflows/a.json"; }) as never };
+      }
+    })();
+    return { h, calls };
+  };
+
+  it("asks the shell once with the name and the text, and answers its path", async () => {
+    const { h, calls } = host();
+    expect(await h.write("a.json", "{}")).toEqual({ ok: true, path: "/Users/nam/.manut/workflows/a.json" });
+    expect(calls).toEqual([["workflows_write", { name: "a.json", text: "{}" }]]);
+  });
+
+  it("reads a refusal as its code, and anything else as unwritable", async () => {
+    for (const why of ["name", "too_big", "link", "exists", "unwritable"]) expect(await host(why).h.write("a.json", "{}")).toEqual({ ok: false, why });
+    expect(await host(new Error("exists")).h.write("a.json", "{}")).toEqual({ ok: false, why: "exists" });
+    expect(await host("command not found").h.write("a.json", "{}")).toEqual({ ok: false, why: "unwritable" });
+  });
+});

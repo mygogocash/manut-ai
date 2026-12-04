@@ -20,7 +20,7 @@
   align-items: center;
   gap: 7px;
   padding: 0 9px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--ink);
   white-space: nowrap;
 }
@@ -53,7 +53,7 @@ button.ui-pill:hover {
   min-height: 28px;
   padding: 0 12px;
   border-radius: var(--rad-pill);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--aui-muted);
   white-space: nowrap;
@@ -330,7 +330,7 @@ button.ui-pill:hover {
   border-radius: var(--rad-sm);
   background: var(--main);
   font-family: var(--aui-font-mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 400;
   color: var(--aui-muted);
 }

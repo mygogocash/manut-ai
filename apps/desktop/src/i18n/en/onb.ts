@@ -13,7 +13,7 @@ export const onb = {
   "onb.welcome.promise": "Nothing is sent, posted or paid until you approve it.",
   "onb.steps": "Setup steps",
   "onb.step.about": "About you",
-  "onb.step.help": "Buddy's help",
+  "onb.step.help": "Manut's help",
   "onb.step.team": "Your team",
   "onb.stepOf": "Step {n} of {total}",
   "onb.back": "Back",
@@ -22,8 +22,8 @@ export const onb = {
   "onb.open": "Open Manut AI",
   "onb.optional": "Optional",
   // Step 1, About you
-  "onb.about.title": "Tell Buddy about you",
-  "onb.about.lead": "Buddy uses this to work the way you do. It stays on this computer, and you can change it later in Settings.",
+  "onb.about.title": "Tell Manut about you",
+  "onb.about.lead": "Manut uses this to work the way you do. It stays on this computer, and you can change it later in Settings.",
   "onb.about.person": "Your name",
   "onb.about.personHelp": "It shows at the bottom of the menu.",
   "onb.about.work": "What you call your work",
@@ -34,9 +34,9 @@ export const onb = {
   "onb.about.doesHelp": "One line is enough.",
   "onb.about.role": "Your role",
   "onb.about.rolePh": "For example: owner, marketing lead or freelancer",
-  "onb.about.roleHelp": "Buddy writes to suit it.",
+  "onb.about.roleHelp": "Manut writes to suit it.",
   // Step 2, what Buddy helps with
-  "onb.help.title": "What should Buddy help with?",
+  "onb.help.title": "What should Manut help with?",
   "onb.help.lead": "Pick one or more. The next step suggests team members for them.",
   "onb.help.band": "Kinds of work",
   "onb.help.hint": "You can change this later in Settings.",
@@ -51,7 +51,7 @@ export const onb = {
   // Step 3, Your team. The three role lines are also what the Team page says each member's template does
   // (src/runtime/mission.ts, MEMBER_TEMPLATES).
   "onb.team.title": "Your team",
-  "onb.team.lead": "Buddy is always with you. Add the members that fit your work: each starts in practice mode, drafting and changing nothing until you switch it on.",
+  "onb.team.lead": "Manut is always with you. Add the members that fit your work: each starts in practice mode, drafting and changing nothing until you switch it on.",
   "onb.team.band": "Working for {name}",
   "onb.team.you": "you",
   "onb.team.drafts": "Drafts only, changes nothing",
@@ -62,12 +62,12 @@ export const onb = {
   "onb.team.add": "Add",
   "onb.team.added": "Added",
   "onb.team.addName": "Add {name}",
-  "onb.team.none": "Buddy handles this work on its own. You can add members later on the Team screen.",
+  "onb.team.none": "Manut handles this work on its own. You can add members later on the Team screen.",
   "onb.team.hint": "You switch each one on from the Team screen. Money and public posts always ask you first.",
   // Settings › General: the setup again
   "onb.set.title": "About you",
   "onb.set.none": "Not set up yet",
-  "onb.set.hint": "Your name, your work and what Buddy helps with, kept on this computer.",
+  "onb.set.hint": "Your name, your work and what Manut helps with, kept on this computer.",
   "onb.set.again": "Set up again",
   "onb.set.start": "Set up",
 };
