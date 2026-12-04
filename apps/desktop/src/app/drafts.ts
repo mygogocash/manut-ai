@@ -31,6 +31,15 @@ export function leftOfDraft(sent: string, now: string): string {
   return now.startsWith(sent) ? now.slice(sent.length).replace(/^\s+/, "") : now;
 }
 
+/** The draft a chat is left with when the words of files made by Attach as file are put back (item 324): those words first, then what
+ *  the person typed after them. A draft holds MAX_LEN characters and each such file is past that alone, so the cap has to cut the
+ *  files' tail and never the person's own words: those take their room first, and the files' words fill what is left. */
+export function draftWithWords(kept: readonly string[], typed: string): string {
+  const own = typed.trim() ? typed : "";
+  const room = own ? Math.max(0, MAX_LEN - own.length - 2) : MAX_LEN;
+  return [kept.join("\n\n").slice(0, room), own].filter((words) => words.trim()).join("\n\n");
+}
+
 export function allDrafts(): Record<string, string> {
   return Object.fromEntries(drafts);
 }

@@ -94,6 +94,24 @@ test("each answer is an article named by its member; with the focus in it C copi
   await expect(page.getByTestId("bubble-user").filter({ hasText: "And yesterday?" })).toHaveCount(2);
 });
 
+test("Regenerate is a replay of words already in the chat: it neither carries the box's Reply there chip nor uses it up", async ({ page }) => {
+  const { last } = await twoAnswers(page);
+  // the person points their next message at a thread elsewhere, and has not typed it yet
+  await page.getByTestId("places").click();
+  const slack = page.getByTestId("details-panel").locator("[data-testid=where-row][data-session=slack-og-dev-502]");
+  await slack.hover();
+  await slack.getByTestId("where-reply").click();
+  await expect(page.getByTestId("reply-chip")).toHaveText("#og-dev · thread");
+
+  await mock("mock.answer", { bot: "kami", text: "Once more: sales were ฿4,250." });
+  await last.getByTestId("bubble-regenerate").click();
+  await expect(page.getByTestId("bubble-bot").filter({ hasText: "Once more:" })).toBeVisible();
+  // the words went again as they were, with no reply target on them, and the chip is still there for the next message
+  await expect(page.getByTestId("bubble-user").filter({ hasText: "And yesterday?" })).toHaveCount(2);
+  await expect(page.getByTestId("bubble-user").last().getByTestId("bubble-reply")).toHaveCount(0);
+  await expect(page.getByTestId("reply-chip")).toHaveText("#og-dev · thread");
+});
+
 test("Copy says Copied on its button for 2 seconds and in a toast over the box for 4 (the flow's Copy)", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const { last } = await twoAnswers(page);

@@ -12,7 +12,7 @@ import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillToke
 import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
-import { getDraft, leftOfDraft, setDraft } from "../../app/drafts";
+import { draftWithWords, getDraft, leftOfDraft, setDraft } from "../../app/drafts";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
@@ -704,7 +704,8 @@ export function Composer({
   // Words put in a file by Attach as file (item 324), while that file is in the box unsent: a box's files are not kept when the
   // person leaves its chat, so leaving puts the words of every such file back as the chat's draft, in the order they were made and
   // before anything typed after them, as much of them as a draft holds (app/drafts.ts, the same 20,000 characters any long paste
-  // is kept to). There can be several: each Attach as file makes its own, and one that is sent or taken out is not among them.
+  // is kept to): what was typed after them is kept whole and the files' words give way, not the person's. There can be several:
+  // each Attach as file makes its own, and one that is sent or taken out is not among them.
   const textNow = useRef(text);
   textNow.current = text;
   useEffect(
@@ -712,7 +713,7 @@ export function Composer({
       const kept = [...asWords.current].filter(([id]) => latest.current.some((c) => c.id === id)).map(([, words]) => words);
       asWords.current.clear();
       if (!kept.length) return;
-      setDraft(bot.name, [...kept, textNow.current].filter((words) => words.trim()).join("\n\n"));
+      setDraft(bot.name, draftWithWords(kept, textNow.current));
     },
     [bot.name],
   );

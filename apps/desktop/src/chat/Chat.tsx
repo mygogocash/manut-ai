@@ -50,7 +50,9 @@ export function Chat() {
     <>
       <Header bot={bot} />
       <div className="pane" data-pane={bot.name}>
-        <Timeline bot={bot} answersOnSend={answersOnSend()} onRegenerate={(text) => void s.send(text)} onStop={() => void s.interrupt()} />
+        {/* a replay of words already in this chat (Regenerate, Try again) is not the next message the box's "Reply there" chip was set for:
+            it goes without the chip, which stays for that message */}
+        <Timeline bot={bot} answersOnSend={answersOnSend()} onRegenerate={(text) => void s.sendAway(bot.name, text)} onStop={() => void s.interrupt()} />
         <Composer
           key={bot.name}
           bot={bot}

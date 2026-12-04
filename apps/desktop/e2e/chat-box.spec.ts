@@ -312,6 +312,15 @@ test.describe("Manut's chat in Practice", () => {
     await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
   });
 
+  test("what the person typed after a file made by Attach as file is kept whole when they leave: the file's words give way, not theirs", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    const typed = "then summarise it";
+    await page.getByTestId("composer").fill(typed);
+    await leaveAndReturn(page);
+    // the file's words come first and as much of them as is left of the draft's 20,000 characters, then the person's own, all of them
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000 - typed.length - 2) + "\n\n" + typed);
+  });
+
   test("the + menu by keyboard: Enter opens it on Files, the arrows walk it, a row's key picks it, Esc goes back to the + (item 324)", async ({ page }) => {
     const plus = page.getByTestId("attach");
     await plus.focus();

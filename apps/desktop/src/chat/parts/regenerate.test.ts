@@ -37,13 +37,20 @@ describe("regenerateTarget", () => {
 });
 
 describe("the one way round approvals (item 302)", () => {
-  it("is sent by the same function that sends a typed message, in the main chat and in a thread, and by nothing of its own", async () => {
+  it("is sent through the same `sendIn` a typed message is, in the main chat and in a thread, and by nothing of its own", async () => {
     const { readFileSync } = await import("node:fs");
     const main = readFileSync(new URL("../Chat.tsx", import.meta.url), "utf8");
     const thread = readFileSync(new URL("../../threads/ThreadChat.tsx", import.meta.url), "utf8");
-    // the Composer's send and Regenerate's are the same call, so a turn's cards (approval, question) are asked as ever
+    // the Composer's send and Regenerate's reach the one `sendIn`, so a turn's cards (approval, question) are asked as ever. Regenerate
+    // goes by `sendAway`, which is that `sendIn` without the chat box's "Reply there" chip: a replay of words already in the chat is not
+    // the next message the chip was set for (item 324)
     expect(main).toContain("onSend={(text, how) => void s.send(text, how)}");
-    expect(main).toContain("onRegenerate={(text) => void s.send(text)}");
+    expect(main).toContain("onRegenerate={(text) => void s.sendAway(bot.name, text)}");
+    const store = readFileSync(new URL("../../state/createStore.ts", import.meta.url), "utf8");
+    expect(store).toContain("send: (text, how) => sendIn(state.selectedBot, text, how),");
+    const away = store.slice(store.indexOf("async sendAway("), store.indexOf("setReplyTo(chip, bot) {"));
+    expect(away).toContain("sendIn(bot, text, undefined, false)");
+    expect(away).not.toMatch(/guardedSend|bridge|approv\w*\(/);
     expect(thread).toContain("onSend={(text, how) => void s.threadSend(bot.name, thread, text, how)}");
     expect(thread).toContain("onRegenerate={(text) => void s.threadSend(bot.name, thread, text)}");
     const mine = readFileSync(new URL("./regenerate.ts", import.meta.url), "utf8");
