@@ -24,8 +24,9 @@ function holders(path: string): string[] {
 /** What each of `paths` is called: its name, and for folders of one name the name of the nearest folder holding each that holds none
  *  of the others, so "in a" says which one it is: `/home/you/code/shop` and `/home/you/work/shop` are "shop (in code)" and "shop (in
  *  work)", `/a/site/shop` and `/b/site/shop` are "shop (in a)" and "shop (in b)". A folder with no such holder is named by the folder
- *  it is in, and when that meets another's label it moves up to a holder no label names yet. Still one name each, never the names
- *  between, which would be a path in all but its slashes; folders nested so that no single name is left for one stay alike (rare). */
+ *  it is in; where two would meet, the one with fewer holders left keeps the name and the other moves up to one no label names yet,
+ *  whatever the order of `paths`. Still one name each, never the names between, which would be a path in all but its slashes;
+ *  folders nested so that no single name is left for one stay alike (rare). */
 export function folderLabels(paths: readonly string[]): Map<string, string> {
   const byName = new Map<string, string[]>();
   for (const p of new Set(paths)) {
@@ -39,13 +40,28 @@ export function folderLabels(paths: readonly string[]): Map<string, string> {
       continue;
     }
     const up = same.map(holders);
-    const pick = up.map((mine, i) => mine.find((h) => up.every((other, j) => j === i || !other.includes(h))) ?? mine[0]);
-    // the labels as they are given, so a later folder whose label would meet an earlier one's takes another
-    const given = new Set<string | undefined>();
-    pick.forEach((h, i) => {
-      const holder = given.has(h) ? (up[i]!.find((x) => !given.has(x) && !pick.includes(x)) ?? h) : h;
-      given.add(holder);
-      labels.set(same[i]!, holder ? t("room.folderIn", { name, parent: holder }) : name);
+    const pick: (string | undefined)[] = up.map((mine, i) => mine.find((h) => up.every((other, j) => j === i || !other.includes(h))) ?? mine[0]);
+    // Two can still meet on one holder when each is held where the other is. Of those, the one with the fewest holders free keeps it
+    // and the rest move to their nearest holder no label names yet, so the labels do not hang on the order the folders came in.
+    const free = (i: number) => up[i]!.filter((h) => !pick.includes(h));
+    for (let round = 0; round < same.length; round++) {
+      let moved = false;
+      for (const held of new Set(pick)) {
+        const meeting = pick.flatMap((h, i) => (held !== undefined && h === held ? [i] : []));
+        if (meeting.length < 2) continue;
+        meeting.sort((a, b) => free(a).length - free(b).length);
+        for (const i of meeting.slice(1)) {
+          const to = free(i)[0];
+          if (to === undefined) continue;
+          pick[i] = to;
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+    same.forEach((p, i) => {
+      const holder = pick[i];
+      labels.set(p, holder ? t("room.folderIn", { name, parent: holder }) : name);
     });
   }
   return labels;

@@ -65,6 +65,24 @@ describe("a folder's name where the room shows no path", () => {
     expect(labels.get("/b/x/shop")).toBe("shop (in x)");
   });
 
+  it("lets an earlier folder move when a later one has no other name, so the order the folders come in changes nothing", () => {
+    // /b/a/shop came first and kept "in a", which /a/shop, with nothing else above it, then met (CodeRabbit on #476)
+    const want = new Map([
+      ["/b/a/shop", "shop (in b)"],
+      ["/a/shop", "shop (in a)"],
+      ["/c/b/shop", "shop (in c)"],
+    ]);
+    const orders = [
+      ["/b/a/shop", "/a/shop", "/c/b/shop"],
+      ["/a/shop", "/b/a/shop", "/c/b/shop"],
+      ["/c/b/shop", "/b/a/shop", "/a/shop"],
+      ["/c/b/shop", "/a/shop", "/b/a/shop"],
+      ["/a/shop", "/c/b/shop", "/b/a/shop"],
+      ["/b/a/shop", "/c/b/shop", "/a/shop"],
+    ];
+    for (const order of orders) expect(folderLabels(order), order.join(" ")).toEqual(want);
+  });
+
   it("names a folder at the disk's top by its name alone: the top is no folder's name to go by", () => {
     const labels = folderLabels(["/shop", "/x/shop"]);
     expect(labels.get("/shop")).toBe("shop");
