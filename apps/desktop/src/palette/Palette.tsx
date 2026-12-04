@@ -14,8 +14,8 @@ import { getStore, selectSidebarBots, useStore } from "../state/store";
 import { homeBot } from "../sidebar/menu";
 import { peopleOffered } from "../pages/PeoplePane";
 import { consentOffered } from "../pages/ConsentPane";
-import { historyDays } from "../pages/HistoryPage";
 import { useJobList } from "../pages/RecentWork";
+import { useRowMarks } from "../sidebar/rows";
 import { openNewSessionMenu } from "../sessions/newMenu";
 import { closePalette, usePaletteOpen, usePaletteMode } from "./state";
 import { useLeaving } from "../ui/leave";
@@ -27,6 +27,7 @@ import { useEditorChoice } from "../code/editor";
 import { markWords } from "../code/laneMark";
 import { getHost } from "../sessions/host";
 import { keyResult } from "./filter";
+import { chatRows } from "./chats";
 import { buildGroups, flat, noneWords, resultCount, type Group } from "./groups";
 import { HOME_BOX } from "../pages/home";
 import { moreRoutes, type PaletteCtx, type Row } from "./registry";
@@ -201,6 +202,8 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   const files = useFiles(places.laneFiles?.dir ?? null, "", mode === "files");
   const editor = useEditorChoice(getHost(), places.editorSession?.folder ?? places.editorProject?.folder);
   const { jobs } = useJobList();
+  // what the person put away (item 76): an archived chat is left out of Recent and of what is found (chats.ts)
+  const marks = useRowMarks();
   const wf = useWorkflows();
   const wfOn = useWorkflowSettings().on;
   const [query, setQuery] = useState("");
@@ -271,12 +274,12 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
         getStore().dispatch({ type: "ui.draft", bot: HOME_BOX, text: words });
       } : undefined,
     };
-    // History's candidates, newest first, including previews: before anything is typed the newest are Recent, and typed, the
-    // shared scorer matches and limits them.
-    const chats: Row[] = historyDays(s, "", Date.now(), jobs).flatMap((d) => d.rows).map((r) => ({ id: `chat:${r.key}`, label: r.title, hint: r.who, keywords: [r.who, r.preview ?? ""], run: r.open }));
+    // History's candidates, newest first, including previews and without the archived chats (chats.ts): before anything is typed
+    // the newest are Recent, and typed, the shared scorer matches and limits them.
+    const chats = chatRows(s, jobs, marks, Date.now());
     return { groups: buildGroups(ctx, query, chats), searched: chats.length };
     // the store's state is the whole of what these rows read
-  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files, scripts, away, display.laneId, windowOn, codeView]);
+  }, [s, places, editor, jobs, marks, query, wf, wfOn, laneStores, mode, files, scripts, away, display.laneId, windowOn, codeView]);
   const rows = flat(groups);
   const at = Math.min(cursor, Math.max(0, rows.length - 1));
 

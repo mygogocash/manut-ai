@@ -1160,6 +1160,14 @@ and where the flows and the code disagreed, are in `docs/decisions/323-redesign-
   on a focused row opens the same question. A choice that moves a row into another group draws it anew there, so the focus goes to
   the same row in its new place, and ⌘Z still reaches it; one that leaves it drawn nowhere (Archive, Snooze, or Done for now past a
   long list's first page) puts the focus on the row below it, else the one above (`useRowMenu` in `sidebar/RowMenu.tsx`).
+- **Pinned chats in order** (item 258, carried to these rows). A pinned chat is dragged onto another pinned chat and takes its place,
+  or moved one place with Alt+Up and Alt+Down while it has the focus, which it keeps. Only a pinned chat moves and only a pinned
+  chat takes a move; the order is kept with the marks, and a move cannot be undone (`sidebar/pinnedDrag.ts`, `ChatRow` in
+  `sidebar/ChatList.tsx`).
+- **Search (⌘K).** Before anything is typed it opens on the five newest chats (Recent), then Go to and Actions; typed, it finds chats,
+  members, pages, Settings and actions on one score, and with no match its way forward is Ask Manut instead. A chat the person
+  archived is in neither Recent nor what is found: the sidebar leaves it out too, and History's Archive, one Go to › History away, is
+  where it is found. Pinned, snoozed and settled chats stay. `palette/chats.ts` makes the chats from History's rows and the marks.
 - **What moved.** History left the sidebar: ⌘K reaches it, and its days, Archive and select-several are as they were. More holds
   Artifacts, Customize, Activity, Automations and Machines; the person's name holds Settings, Language, Help and Sign out….
 
