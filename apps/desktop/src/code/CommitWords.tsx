@@ -33,12 +33,14 @@ export interface CommitWordsViewProps {
   writing: boolean;
   why: string | null;
   copied: boolean;
+  /** The clipboard refused or is missing; the proposal stays so the person can select and copy it by hand. */
+  copyFailed?: boolean;
   onSuggest: () => void;
   onText: (v: string) => void;
   onCopy: () => void;
 }
 
-export function CommitWordsView({ text, proposed, writing, why, copied, onSuggest, onText, onCopy }: CommitWordsViewProps) {
+export function CommitWordsView({ text, proposed, writing, why, copied, copyFailed = false, onSuggest, onText, onCopy }: CommitWordsViewProps) {
   return (
     <div className="pd-commit" data-testid="commit-words">
       <p className="mut">{t("titles.commit.hint")}</p>
@@ -48,8 +50,10 @@ export function CommitWordsView({ text, proposed, writing, why, copied, onSugges
       {why && <p role="alert" className="mut" data-testid="commit-words-why">{why}</p>}
       {proposed && (
         <>
-          <textarea className="dev-in" rows={5} value={text} aria-label={t("titles.commit.label")} onChange={(e) => onText(e.currentTarget.value)} data-testid="commit-words-text" />
+          {/* Locked while a proposal is being written, so a late answer can never overwrite what the person typed meanwhile. */}
+          <textarea className="dev-in" rows={5} value={text} disabled={writing} aria-label={t("titles.commit.label")} onChange={(e) => onText(e.currentTarget.value)} data-testid="commit-words-text" />
           <button type="button" className="btn" onClick={onCopy} data-testid="commit-words-copy">{copied ? t("titles.commit.copied") : t("titles.commit.copy")}</button>
+          {copyFailed && <p role="alert" className="mut" data-testid="commit-words-copy-failed">{t("titles.commit.copyFailed")}</p>}
         </>
       )}
     </div>
@@ -63,6 +67,7 @@ export function CommitWords({ host, worktree, files }: { host: CommitHost; workt
   const [writing, setWriting] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   return (
     <CommitWordsView
       text={text}
@@ -70,9 +75,11 @@ export function CommitWords({ host, worktree, files }: { host: CommitHost; workt
       writing={writing}
       why={why}
       copied={copied}
+      copyFailed={copyFailed}
       onText={(v) => {
         setText(v);
         setCopied(false);
+        setCopyFailed(false);
       }}
       onSuggest={() => {
         if (writing || files.length === 0) return;
@@ -89,7 +96,9 @@ export function CommitWords({ host, worktree, files }: { host: CommitHost; workt
         });
       }}
       onCopy={() => {
-        void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => undefined);
+        setCopyFailed(false);
+        if (!navigator.clipboard) return setCopyFailed(true);
+        void navigator.clipboard.writeText(text).then(() => setCopied(true), () => setCopyFailed(true));
       }}
     />
   );

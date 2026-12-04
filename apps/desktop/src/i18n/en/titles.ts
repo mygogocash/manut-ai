@@ -23,6 +23,7 @@ export const titles = {
   "titles.commit.label": "Proposed commit message",
   "titles.commit.copy": "Copy",
   "titles.commit.copied": "Copied",
+  "titles.commit.copyFailed": "Could not copy. Select the message and copy it yourself.",
   "titles.suggesting": "Writing...",
   "titles.why.off": "Turn on Settings › General › Titles and words first.",
   "titles.why.busy": "Another title is being written. Try again in a moment.",

@@ -25,6 +25,7 @@ export const titles: Record<keyof typeof en, string> = {
   "titles.commit.label": "Proposed commit message",
   "titles.commit.copy": "Copy",
   "titles.commit.copied": "Copied",
+  "titles.commit.copyFailed": "Could not copy. Select the message and copy it yourself.",
   "titles.suggesting": "쓰는 중...",
   "titles.why.off": "먼저 설정 › 일반 › 제목과 문구를 켜세요.",
   "titles.why.busy": "다른 제목을 쓰는 중입니다. 잠시 뒤에 다시 시도하세요.",
