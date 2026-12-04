@@ -131,6 +131,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const daemonEventHigh = new Map<string, number>();
   const daemonReplayStarted = new Set<string>();
   const daemonSavedMessages = new Map<string, Msg[]>();
+  /** Leads whose Land what they did / Report to Kit card a restore put back, so the replay of a kept lane's history, which resets
+   *  the chat to its saved messages, puts the card back after the reset (item 221 review). Nothing lands or is sent by it. */
+  const restoredHelperCards = new Set<string>();
   /** app-store chat key per session id */
   const keys = new Map<string, string>();
   let seq = 0;
@@ -675,7 +678,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
               // A kept process reuses its native message ids. Ordinary Resume still prefixes the saved ids because
               // its fresh process starts its counters again. Replaying cannot duplicate an already saved answer.
               const key = keys.get(id);
-              if (key) { store().dispatch({ type: "chat.forget", bot: key }); openChat(id, rec(id)?.model, messages); }
+              if (key) {
+                store().dispatch({ type: "chat.forget", bot: key });
+                openChat(id, rec(id)?.model, messages);
+                if (restoredHelperCards.has(id)) store().dispatch({ type: "helpers.restart", bot: key, item: { kind: "helpersRestart", id: `helpers-restart-${id}`, ts: Date.now() / 1000, lead: id } });
+              }
               daemonSavedMessages.delete(id);
             }
           }
@@ -2889,6 +2896,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       ),
     );
     const key = keys.get(lead);
+    restoredHelperCards.add(lead);
     if (key) store().dispatch({ type: "helpers.restart", bot: key, item: { kind: "helpersRestart", id: `helpers-restart-${lead}`, ts: Date.now() / 1000, lead } });
   };
 

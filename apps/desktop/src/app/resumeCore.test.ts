@@ -115,6 +115,33 @@ describe("the boot reads the list from the core", () => {
     }
   });
 
+  it("keeps the whole snapshot in storage until the core has taken the list, and the view alone after", async () => {
+    f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running", agentSession: "a" }];
+    stored([row("s1")], 3);
+    let release!: () => void;
+    const c = core(null);
+    c.port.save = vi.fn(() => new Promise<void>((r) => { release = r; }));
+    const boot = await import("./resumeBoot");
+    await boot.bootResume(c.port);
+    await settle();
+    expect(parseResume(values.get(RESUME_KEY))?.sessions.map((s) => s.id)).toEqual(["s1"]);
+    release();
+    await settle();
+    expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
+  });
+
+  it("writes nothing when the core's read fails and the snapshot says the core holds the list, so no empty list wins later", async () => {
+    stored([], 5, true);
+    const before = values.get(RESUME_KEY);
+    const c = core([row("s9")], 9, { read: "fails" });
+    const boot = await import("./resumeBoot");
+    await boot.bootResume(c.port);
+    boot.saveResumeNow();
+    await settle();
+    expect(values.get(RESUME_KEY)).toBe(before);
+    expect(c.port.save).not.toHaveBeenCalled();
+  });
+
   it("keeps the whole list in the snapshot again once the core refuses a save, and the next boot restores the newer of the two", async () => {
     f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running" }];
     stored([], 3, true);

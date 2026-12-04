@@ -606,7 +606,7 @@ again before every effect and every publish, so nothing is carried across in bet
 deadline is refused when it is drained and never runs late, and the window shows its view as waiting. The shell's scope generation stays 1:
 a change of scope revokes the registration through main's give-back, and the next window is a new display generation. A terminal's resize
 whose call never answers would hold the slot as a lane's send did, and is not given up. To verify in a built app (163n): that a reload of
-main, and a crash WebKit loads again, close the old window; that closing main with the Quit setting ends the app with the second window
+main, and a crash WebKit loads again, close the old window of a terminal and of a lane window that never displayed a snapshot, while a lane window that did (item 221) stays open and returns live; that closing main with the Quit setting ends the app with the second window
 open; the menu bar while the app runs as a machine with the second window shown; and how often a hidden main's timers run.
 
 ### The final pass, implemented in 163n

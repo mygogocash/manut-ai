@@ -223,7 +223,10 @@ impl Held {
                     if kind == "turn.end" {
                         // the turn's ordinal in this chat, which names its effects in the outbox
                         e["chat_seq"] = json!(n);
-                        if let (Some(te), Some(session)) = (&self.turn_end, &self.session) {
+                        // A turn end the terminal helper replays on attach is history, not a turn that just ended: its work was done
+                        // (or is waiting in the outbox) from the first time, and a second run would repeat it.
+                        let replayed = e.get("replay").and_then(Value::as_bool).unwrap_or(false);
+                        if let (Some(te), Some(session), false) = (&self.turn_end, &self.session, replayed) {
                             let ids = te.ended(session, n, &s(&e, "outcome"));
                             e["outbox"] = json!(ids);
                         }
@@ -475,6 +478,14 @@ mod tests {
         outbox.done("main", &ids);
         let again: Vec<String> = events(&adopt(&p, &[])).iter().map(|e| s(e, "event")).collect();
         assert_eq!(again, ["session.kept", "session.live"]);
+    }
+
+    #[test]
+    fn a_turn_end_replayed_from_the_helper_raises_no_work_again() {
+        let (_p, _seen, mut sink, outbox, kept) = worked(1 << 20);
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done", "replay": true}))));
+        assert!(kept.lock().unwrap().is_empty(), "no second Rewind point");
+        assert!(outbox.take("main", "s7").is_empty(), "no work raised for a turn that ended before the reload");
     }
 
     #[test]

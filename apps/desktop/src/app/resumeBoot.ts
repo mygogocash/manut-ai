@@ -11,7 +11,7 @@
 import { getStore, heldDrafts, type AppState } from "../state/store";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
 import { allDrafts, loadDrafts, onDraftChange } from "./drafts";
-import { buildResume, joinResume, onResumeFlush, parseResume, RESUME_KEY, viewOnly, type ResumeSnap, type SavedMsg } from "./resume";
+import { buildResume, joinResume, onResumeFlush, parseResume, RESUME_KEY, SESSIONS_IN_CORE, viewOnly, type ResumeSnap, type SavedMsg } from "./resume";
 import { readCoreSessions, shellCoreSessions, type CoreSessionsPort } from "./coreSessions";
 
 const DEBOUNCE_MS = 400;
@@ -39,6 +39,11 @@ let core: CoreSessionsPort | null = null;
 let confirmed: string | null = null;
 /** The saves to the core, one at a time and in order, so an older list never lands after a newer one. */
 let saving: Promise<boolean> = Promise.resolve(true);
+
+/** The core did not answer at boot, yet the page's storage says the core holds the list: the sessions in the snapshot are empty only
+ *  because they live elsewhere. Nothing is written this page life, so an empty list never replaces the core's retained one at the
+ *  next boot. */
+let listUnavailable = false;
 
 function raw(): string | null {
   try {
@@ -84,11 +89,27 @@ function toCore(port: CoreSessionsPort, snap: ResumeSnap): Promise<boolean> {
 /** Keep `snap`: its sessions in the core when the core holds the list, and the rest (or all of it) in this page's storage. Returns
  *  the text stored and, when the core holds the list, whether the core took it; null when the storage refused. */
 function put(snap: ResumeSnap): { text: string; saved: Promise<boolean> | null } | null {
+  if (listUnavailable) return null;
   const port = core;
-  const saved = port ? toCore(port, snap) : null;
+  // While the core has not confirmed this list, the page's storage keeps the whole snapshot: a reload before the core takes the save
+  // would otherwise boot from a view-only snapshot with no sessions in it, and the departed page cannot fall back after a refusal.
+  const unconfirmed = port !== null && JSON.stringify(snap.sessions) !== confirmed;
+  const view = port ? JSON.stringify(viewOnly(snap)) : null;
+  const saved = port
+    ? toCore(port, snap).then((ok) => {
+        if (ok && unconfirmed && core === port && previous === snap) {
+          try {
+            localStorage.setItem(RESUME_KEY, view!);
+          } catch {
+            /* the whole snapshot stays, which a later boot reads as well */
+          }
+        }
+        return ok;
+      })
+    : null;
   try {
-    const text = JSON.stringify(port ? viewOnly(snap) : snap);
-    localStorage.setItem(RESUME_KEY, text);
+    const text = view ?? JSON.stringify(snap);
+    localStorage.setItem(RESUME_KEY, unconfirmed ? JSON.stringify(snap) : text);
     previous = snap;
     return { text, saved };
   } catch {
@@ -243,6 +264,15 @@ function flushNow(): void {
   else forgetEndedWaits();
 }
 
+/** Whether the stored snapshot says its sessions are in the core (item 218), not in the snapshot. */
+function holdsListInCore(text: string | null): boolean {
+  try {
+    return text !== null && (JSON.parse(text) as { sessionsIn?: unknown }).sessionsIn === SESSIONS_IN_CORE;
+  } catch {
+    return false;
+  }
+}
+
 /** Once per page load, before the app renders. In the desktop app it first reads the core's list (item 218) and returns the
  *  promise of the restore, which the page waits for before it draws; with no core it restores at once and returns nothing. */
 export function bootResume(port: CoreSessionsPort | null = shellCoreSessions()): Promise<void> | undefined {
@@ -255,6 +285,7 @@ export function bootResume(port: CoreSessionsPort | null = shellCoreSessions()):
   return readCoreSessions(port).then((got) => {
     // a core that answered holds the list from here on; one that did not leaves it in the snapshot, as before item 218
     if (got) core = port;
+    else listUnavailable = holdsListInCore(raw());
     restoreFrom(got ? joinResume(raw(), got) : read());
   });
 }
