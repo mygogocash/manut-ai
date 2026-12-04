@@ -1553,9 +1553,30 @@ thing it starts is the lane's preview, when the person presses Start.
   `git ls-files --cached --others --exclude-standard -z`. Ignored files, metadata under `.git`, missing files and links
   outside are absent. A link inside the lane is shown only when its resolved target is listed too, so an ignored file
   cannot be exposed through a listed link. The list is at most 20,000 input paths, 16 MiB of git output and 15 seconds
-  including the checks, and says when cut. A session started in a subfolder reads that subfolder. The page draws 200 paths
-  at a time with Show more; Quick open searches the full bounded list. Refresh reads again, as does a lane change event
-  while the Files chip is shown. The file reader is above the list and is focused and scrolled into view after a successful pick.
+  including the checks, and says when cut. A session started in a subfolder reads that subfolder. The page draws the list as
+  a tree, 200 rows at a time with Show more (item 255, below); Quick open searches the full bounded list. Refresh reads
+  again, as does a lane change event while the Files chip is shown. The file reader is above the tree and is focused and
+  scrolled into view after a successful pick.
+  - **The tree and git's marks (item 255).** The page builds folders from the sorted list (`code/fileTree.ts`) and draws
+    them as a WAI-ARIA tree (`code/FolderTree.tsx`, styled in `code/filetree.css`): folders first, then files, each by name
+    without regard to letter case. A folder opens and shuts by a click, Enter or Space; the arrow keys, Home and End walk the
+    rows, with one row in the tab order (Right opens a shut folder and then goes into it, Left shuts an open one and then
+    goes up to its parent). The folders that hold a change are open at first, outer ones first and at most 50, and the rest
+    are shut. Which folders are open is kept in memory for the lane's folder, never in storage, and opening a file by any
+    road (a click, Quick open, a found line, a new, renamed or moved file) opens the folders above it. A row shows a name and
+    not a path. A mark is a letter beside the file (M modified, A added, U untracked, C conflict) that a screen reader hears
+    as a word; a shut folder wears a dot, and says "Has changes inside", for the strongest mark below it. The marks come in
+    the same shell answer as the list, not a command of their own: `lane_files::list` runs `git status --porcelain=v1 -z
+    --no-renames --untracked-files=all --ignore-submodules=all` in the lane's folder through the same runner and budget (no
+    hook, no optional lock, never into a submodule; the prefix lookup before it takes what is left of the 15 seconds too, so
+    a slow status gives the list with the note and never a later answer) and keeps the marks of listed paths only, the strongest where git names
+    a path twice (conflict, then modified, then added, then untracked). A path git calls unmerged (`UU`, `AA`, `DD`, `AU`,
+    `UA`, `DU`, `UD`) is a conflict and never a plain change. The marks are against HEAD: work the agent already committed
+    is not marked, the Diff's All changes shows that. When git cannot say whole and in time (it fails, its output is cut or
+    is not NUL-terminated) `marks` is null, and the page says "Git could not say which files changed, so none are marked."
+    and marks nothing, never some files only. The 200 rows are rows and not paths, and the open file's row and the row that
+    has focus are always drawn (a key that shuts the folder the open file is in leaves that folder with focus, and it may lie
+    past the 200); Show more adds 200 to the rows on the screen, so it adds rows even when the open file's row lay past the 200.
   - **Quick open.** Command+P (Ctrl+P elsewhere), settable as `quick-open` in Settings > Shortcuts and shown on the
     key sheet, opens a file list inside the existing palette. It is offered only for the open lane, including while its pane
     is hidden; Return opens the selected file and reveals Files, Esc returns focus. With no query the last successful opens
@@ -3895,7 +3916,8 @@ syntax highlighting for JS/TS (including JSX/TSX), JSON, HTML, CSS, Markdown, Py
 Command+S / Ctrl+S. Other extensions edit as plain text. Only complete, unmasked UTF-8 text up to **256 KiB** is
 editable. A cut, binary or masked file stays a preview and can be opened in the person's external editor. File
 contents and drafts live in memory only, separately by lane and path. Switching files or panes keeps an open draft;
-closing a dirty editor asks before discarding it. Quitting the app does not persist drafts. There is no auto save.
+closing a dirty editor asks before discarding it. Quitting the app does not persist drafts. Auto save is off until the
+person turns it on (item 255, below).
 
 **Save** calls `lane_file_save` with the lane folder, a relative path, the draft and the SHA-256 hash of the opened
 bytes. The shell reuses `lane_files.rs`'s ownership, config and path checks: the lane is one this app made, both the
@@ -3930,6 +3952,41 @@ make an approval-core request, stage changes, commit, run a shell command, publi
 While the lane's agent has a turn in progress, the editor says it may be changing files. Saving remains available and
 keeps the same hash check. All new `files.*` words are English first in the four area dictionaries.
 
+**Compare (item 255).** *Compare with saved* shows the draft against the version last saved here (the words the file had
+when it was opened, last saved or last loaded from disk) and says "Nothing is different." when they match. Beside a
+conflict banner, *Compare with disk* reads the file as it is now, through the same bounded and masked `lane_file` read, and
+shows the draft against it, so a person can see what changed underneath before choosing Keep editing, Load from disk or
+Overwrite. It writes nothing and does not touch the draft. A view the shell gave no hash (cut short, or with something
+masked in it) is not compared, and the page says so in words. The comparison is the Diff's own `DiffView` with line
+numbers (`code/FileCompare.tsx`), and masks every line as the Diff does. Its lines come from a line diff written for it
+(`code/textDiff.ts`: Myers' O(ND) algorithm of 1986, no dependency) with three lines of context and git's hunk headers. It
+is bounded: at most 1,000 edits are searched (beyond that the whole file reads as removed and added) and at most 2,000 rows
+are drawn ("N more lines", as the Diff says). A change only to the line break at the very end of the file is said in a
+sentence, since it is no line of the layout.
+
+**Auto save (item 255).** A checkbox beside Save, off until the person turns it on: one choice for every file of every
+lane, kept on this computer (`manut.files.autosave`, as the Diff's layout is, and held in memory for the run where storage
+can keep nothing or cannot be written, so the person can still turn it off there; turning it off then tries to remove the
+stored choice, so an older yes does not return at the next start unless storage refuses the removal too). Where the next start
+would read a different choice from the one on the switch (a write that storage refused), a line under the switch says that it
+holds only until the app is closed; the switch itself always shows the choice in force, so that a person who turns auto save
+off is obeyed. On, a draft that has stayed as it is for a second is saved once (`code/autoSave.ts`). It is the editor's
+ordinary Save with the hash of the version the editor holds, never an Overwrite, so a file that changed on disk is left as
+it is: the banner appears as for a Save of the person's own, and auto save pauses ("Auto save is paused because the last
+save did not go through. Save once yourself and it starts again.") after any save that did not go through (a conflict, an
+error, a file too large). The pause ends when a save of the person's own goes through (Save, or Overwrite on the banner),
+when they Discard changes, when they Load from disk, and when the editor is closed and opened again. Typing does not end
+it, and nor does Keep editing, which only answers the banner and keeps the draft: after a conflict the person saves once
+themselves. The person may go on typing while an auto save is in flight; the words typed
+meanwhile are the next save's, and the draft is not marked saved. Nothing is saved while the discard question is open, and
+words typed just before the person goes to another file or closes the pane are saved on the way out (when an auto save is
+then in flight, those typed during it are saved as soon as it is done, unless the person has turned auto save off by then, in
+the next file's editor or anywhere: the watch asks the choice itself and not a copy; where that save does not go through, they
+stay in the buffer the pane holds as unsaved words, which the file shows as "Unsaved changes" when it is opened again). Auto save is a watch
+around the editor in the main window and is not part of the buffer the lane's second window shares, so that window keeps
+its own Save as before and draws neither the comparison nor the checkbox. Saves into the lane's own folder remain the
+person's own local things (decision 175): auto save adds no approval-core request and no way to write that Save does not have.
+
 `lane_file_write.rs` tests path refusals as a table, tracked-but-ignored files, changed hashes (including a second
 Overwrite conflict), byte caps, masked/partial/binary refusal, inode replacement with an old descriptor still seeing
 the original bytes, preserved permissions, temporary cleanup, exclusive destinations, rename/move/delete and swapped
@@ -3937,7 +3994,12 @@ links/parents. `scripts/check-file-editor-mutations.py` deliberately bypasses bo
 the write-only ignore guard, and requires each mutated regression to fail before restoring and rerunning the source.
 Desktop tests walk Save and each banner answer, Delete/Cancel, failure recovery and the saved-preview cache.
 `e2e/file-editor.spec.ts` covers the real CodeMirror surface and local operations against the stand-in shell; helpers
-do not run it, CI does after the lead commits.
+do not run it, CI does after the lead commits. Item 255's tests: `fileTree.test.ts` and `FolderTree.test.tsx` (the tree, its
+rows, marks and keys), `textDiff.test.ts` (the line diff against a plain table of the longest common run, with property tests),
+`autoSave.test.ts` (the second, the pause, the write on the way out, in fake time) and the compare and auto save cases of
+`fileEdit.test.ts` and `FileEditor.test.tsx`; `lane_files` in Rust holds the marks against real git; `e2e/lane-files.spec.ts`
+walks the tree, the note when git cannot say and Show more, and `e2e/file-editor.spec.ts` walks both comparisons and auto save
+(off at first, one write for a burst of typing, a conflict that pauses it, the write on the way out).
 
 `bundleCompatibility.test.ts` builds the desktop in memory and scans **every emitted JavaScript chunk**, including
 lazy editor chunks, for `(?<=` and `(?<!`. Either fails the test. CodeMirror's exact package versions are in the
@@ -3952,7 +4014,8 @@ To repeat the desktop checks from the repository root (two workers avoid this Ma
 UPDATE_I18N_SNAPSHOT=1 pnpm --config.verify-deps-before-run=false --filter @manut/desktop exec vitest run --maxWorkers=2 \
   src/code/fileEdit.test.ts src/code/FileEditor.test.tsx src/code/CodeMirrorFile.test.ts \
   src/code/LaneFiles.test.tsx src/code/LanePane.test.tsx src/code/fileRead.test.ts \
-  src/code/fileStore.test.ts src/code/fuzzy-scorer.test.ts src/code/command.test.ts \
+  src/code/fileStore.test.ts src/code/fileTree.test.ts src/code/FolderTree.test.tsx src/code/textDiff.test.ts \
+  src/code/autoSave.test.ts src/code/fuzzy-scorer.test.ts src/code/command.test.ts \
   src/code/command.hostile.test.ts src/code/bundleCompatibility.test.ts \
   src/sessions/laneFilesHost.test.ts src/sessions/laneFileWrites.test.ts \
   src/runtime/skillBundle.test.ts src/chat/parts/markdownCompatibility.test.tsx \

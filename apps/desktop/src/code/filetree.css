@@ -1,0 +1,16 @@
+/* The lane's files as a tree (item 255, src/code/FolderTree.tsx). Its own file, not lanepane.css, so the tree and the pane's other items change
+   different files. The colours are the desktop's tokens; a mark is never told by its colour alone, since its letter is beside it and its
+   word is read out. */
+.ft { margin: 12px 0; }
+.ft-row { position: relative; display: flex; align-items: baseline; gap: 4px; padding-block: 4px; padding-inline-end: 8px; border-radius: 6px; cursor: pointer; min-width: 0; }
+.ft-row:hover, .ft-row[aria-selected="true"] { background: var(--hov); }
+.ft-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* A file takes the room of a folder's chevron, so the names of one level line up. */
+.ft-chev { flex: none; width: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+.ft-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ft-mark { flex: none; min-width: 1.2em; text-align: center; font-size: 11px; font-weight: 600; }
+.ft-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; align-self: center; }
+.ft-mark[data-mark="modified"], .ft-dot[data-mark="modified"] { color: var(--aui-warning); }
+.ft-mark[data-mark="added"], .ft-dot[data-mark="added"] { color: var(--ok); }
+.ft-mark[data-mark="untracked"], .ft-dot[data-mark="untracked"] { color: var(--accent); }
+.ft-mark[data-mark="conflict"], .ft-dot[data-mark="conflict"] { color: var(--danger); }
