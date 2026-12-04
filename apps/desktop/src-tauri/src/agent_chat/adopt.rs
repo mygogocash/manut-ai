@@ -139,9 +139,11 @@ impl Page {
         self.held().out = None;
     }
 
+    /// Only a chat no page listens to is listed, as only such a chat can be adopted: a chat the loading page has started itself
+    /// since it loaded is its own, and is never offered to it (nor closed by it as one it failed to take up).
     pub(crate) fn listed(&self, id: u32) -> Option<Listed> {
         let h = self.held();
-        let session = h.session.clone().filter(|_| h.recording)?;
+        let session = h.session.clone().filter(|_| h.recording && h.out.is_none())?;
         Some(Listed { id, session, agent: h.agent.clone(), exited: h.exit.is_some() })
     }
 
@@ -169,8 +171,15 @@ impl Page {
     /// past the bound, only what must not be lost), `session.live`, and the exit if it came. `pending` is what the adapter still
     /// holds, read under its lock by the caller, so an ask is replayed if and only if the agent still waits on it, and only its
     /// last event. A turn end no page acknowledged says `unhandled`, so the page runs what is safe late for it once.
-    pub(crate) fn adopt(&self, id: u32, pending: &[String], out: Out) {
+    ///
+    /// Refused while a page still listens: only a page that loaded after the chat's last page was let go ([`Page::detach`]) takes
+    /// it up, so a second adoption (a page that asks twice, or a stray call) cannot take the chat from the page that has it and
+    /// put its asks to two pages at once.
+    pub(crate) fn adopt(&self, id: u32, pending: &[String], out: Out) -> Result<(), String> {
         let mut h = self.held();
+        if h.out.is_some() {
+            return Err("the chat is already taken up".into());
+        }
         let mut out = out;
         for e in h.replay(id, pending) {
             out(ChatOut::Event(e));
@@ -179,6 +188,7 @@ impl Page {
             out(ChatOut::Exit(code, why));
         }
         h.out = Some(out);
+        Ok(())
     }
 }
 
@@ -279,7 +289,7 @@ mod tests {
         let got: Arc<Mutex<Vec<ChatOut>>> = Arc::default();
         let g = got.clone();
         let pending: Vec<String> = pending.iter().map(|s| s.to_string()).collect();
-        p.adopt(1, &pending, Box::new(move |o| g.lock().unwrap().push(o)));
+        p.adopt(1, &pending, Box::new(move |o| g.lock().unwrap().push(o))).unwrap();
         let v = got.lock().unwrap().clone();
         v
     }
@@ -326,7 +336,10 @@ mod tests {
         // and from then on, the new page hears the chat live, unmarked, and the old one hears nothing
         let live: Arc<Mutex<Vec<ChatOut>>> = Arc::default();
         let l = live.clone();
-        p.adopt(1, &["r3".to_string()], Box::new(move |o| l.lock().unwrap().push(o)));
+        assert!(p.adopt(1, &["r3".to_string()], Box::new(move |o| l.lock().unwrap().push(o))).is_err(), "a page listens already");
+        p.detach();
+        let l = live.clone();
+        p.adopt(1, &["r3".to_string()], Box::new(move |o| l.lock().unwrap().push(o))).unwrap();
         live.lock().unwrap().clear();
         sink(line("after"));
         let got = events(&live.lock().unwrap());
@@ -458,9 +471,13 @@ mod tests {
             (seen, Box::new(move |o| if let ChatOut::Event(e) = o { s2.lock().unwrap().push(e) }))
         };
         let named = |seen: &Seen, name: &str| -> Vec<Event> { seen.lock().unwrap().iter().filter(|e| s(e, "event") == name).cloned().collect() };
-        let (first, out) = channel();
+        let (_starting, out) = channel();
         let id = c.start_recorded_mine("claude", &project, "s41", &mine, CHAT_RECORD, out).unwrap();
+        assert!(c.list().is_empty(), "a chat its page listens to is not offered to take up");
+        c.detach_pages();
         assert_eq!(c.list(), [Listed { id, session: "s41".into(), agent: "claude".into(), exited: false }]);
+        let (first, out) = channel();
+        c.adopt(id, "s41", out).unwrap();
         let send = |text: &str, local: &str| c.input(id, Input::Send { text: text.into(), images: vec![], id: local.into() }).unwrap();
         let reload = |session: &str| -> Seen {
             c.detach_pages();
@@ -474,7 +491,9 @@ mod tests {
         assert!(wait_for(|| named(&first, "approval.request").len() == 1, 10));
         let rid = s(&named(&first, "approval.request")[0], "request_id");
         assert!(c.adopt(id, "s42", |_| {}).is_err(), "only the page's own session takes its chat up");
+        assert!(c.adopt(id, "s41", |_| {}).is_err(), "the first page still listens: nothing takes the chat from it");
         let second = reload("s41");
+        assert!(c.adopt(id, "s41", |_| {}).is_err(), "a second adoption is refused, so the ask goes to one page only");
         let replayed = second.lock().unwrap().clone();
         assert_eq!(s(&replayed[0], "event"), "session.kept");
         assert_eq!(replayed[0]["local"], true);

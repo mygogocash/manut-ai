@@ -22,7 +22,20 @@ beforeEach(() => {
 
 /** A shell that still runs chat 7 for session s1 and plays `replay` to the page that takes it up, before it answers with the id (the
  *  channel's messages come before the invoke's answer). */
-async function rig(options: { replay?: ChatEvent[]; held?: HeldChat[]; saved?: SavedSession[]; missing?: boolean } = {}) {
+async function rig(
+  options: {
+    replay?: ChatEvent[];
+    held?: HeldChat[];
+    saved?: SavedSession[];
+    missing?: boolean;
+    /** The first `chat_list` fails, as a shell that cannot answer it does; later ones answer. */
+    listFails?: boolean;
+    /** `chat_adopt` refuses. */
+    adoptFails?: boolean;
+    /** Runs right after the restore, before the reset is done. */
+    before?: (sessions: ReturnType<typeof createSessions>) => void;
+  } = {},
+) {
   const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"] };
   const host: SessionHost = new MockHost(g);
   const resets: (string[] | undefined)[] = [];
@@ -30,8 +43,17 @@ async function rig(options: { replay?: ChatEvent[]; held?: HeldChat[]; saved?: S
   const sinks = new Map<number, (e: ChatEvent) => void>();
   const adopted: [number, string][] = [];
   host.reset = async (keep?: string[]) => { resets.push(keep); };
-  host.chatList = async () => options.held ?? [{ id: 7, session: "s1", agent: "claude", exited: false }];
+  let lists = 0;
+  host.chatList = async () => {
+    if (options.listFails && lists++ === 0) throw new Error("no answer");
+    return options.held ?? [{ id: 7, session: "s1", agent: "claude", exited: false }];
+  };
+  // the chats the page stops in the shell (a stand-in's own close is counted too, for chats this page started)
+  const closed: number[] = [];
+  const close = host.chatClose.bind(host);
+  host.chatClose = async (id: number) => { closed.push(id); await close(id).catch(() => undefined); };
   host.chatAdopt = async (id: number, session: string, on: (e: ChatEvent) => void) => {
+    if (options.adoptFails) throw new Error("the chat is already taken up");
     adopted.push([id, session]);
     sinks.set(id, on);
     on({ event: "session.kept", history_missing: options.missing === true, idle: false, adopted: true, local: true });
@@ -50,14 +72,43 @@ async function rig(options: { replay?: ChatEvent[]; held?: HeldChat[]; saved?: S
   sessions.setNotify(notify);
   sessions.onChatEvent(watch);
   sessions.restore(options.saved ?? [saved()]);
+  options.before?.(sessions);
   await vi.waitFor(() => expect(resets).toHaveLength(1));
-  await new Promise<void>((done) => setTimeout(done, 0));
-  await new Promise<void>((done) => setTimeout(done, 0));
+  for (let i = 0; i < 4; i++) await new Promise<void>((done) => setTimeout(done, 0));
   const calls = () => g.__manutSessionCalls ?? [];
   const inputs = () => [...calls().filter((c) => c.op === "chat.input"), ...written];
   const starts = () => calls().filter((c) => c.op === "chat.start");
-  return { host, sessions, store, notify, watch, resets, acks, adopted, sinks, inputs, starts };
+  return { host, sessions, store, notify, watch, resets, acks, adopted, sinks, inputs, starts, closed };
 }
+
+// The reset keeps each of these chats running before anything proves it will be taken up. One that is not taken up is closed in the
+// shell, so its paused row is the only life it has and a Resume never starts a second agent on the same conversation.
+test("a kept chat is closed in the shell when the list of chats fails", async () => {
+  const t = await rig({ listFails: true });
+  expect(t.adopted).toEqual([]);
+  expect(t.sessions.getState().list.find((r) => r.id === "s1")).toMatchObject({ status: "exited", paused: true });
+  expect(t.closed).toEqual([7]);
+});
+
+test("a kept chat is closed in the shell when its adoption is refused", async () => {
+  const t = await rig({ adoptFails: true });
+  expect(t.sessions.getState().list.find((r) => r.id === "s1")).toMatchObject({ status: "exited", paused: true });
+  expect(t.closed).toEqual([7]);
+  expect(t.starts()).toEqual([]);
+});
+
+test("a kept chat is closed in the shell when its row went before it could be taken up", async () => {
+  const t = await rig({ before: (sessions) => sessions.close("s1") });
+  expect(t.adopted).toEqual([]);
+  expect(t.sessions.getState().list.find((r) => r.id === "s1")).toBeUndefined();
+  expect(t.closed).toEqual([7]);
+});
+
+test("a chat taken up is not closed", async () => {
+  const t = await rig();
+  expect(t.adopted).toEqual([[7, "s1"]]);
+  expect(t.closed).toEqual([]);
+});
 
 test("a running Claude Code chat is named to the reset and taken up, never stopped and started again", async () => {
   const t = await rig({ replay: marked([{ event: "session.info", agent_session: SESSION, model: "stand-in" }, { event: "turn.start" }]) });

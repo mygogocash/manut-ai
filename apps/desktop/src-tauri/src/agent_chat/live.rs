@@ -358,7 +358,8 @@ impl ChatSessions {
         let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone()).ok_or("no such chat to take up")?;
         let a = adapter.lock().unwrap();
         let pending = a.pending_requests();
-        page.adopt(id, &pending, Box::new(out));
+        // a chat a page listens to already is refused ([`super::adopt::Page::adopt`]): its asks go to one page only
+        page.adopt(id, &pending, Box::new(out))?;
         drop(a);
         Ok(id)
     }

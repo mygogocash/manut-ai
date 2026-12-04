@@ -35,7 +35,7 @@ import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./t
 import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
-import { getHost, type ChatEvent, type ChatInput, type PastChat, type SessionHost } from "./host";
+import { getHost, type ChatEvent, type ChatInput, type HeldChat, type PastChat, type SessionHost } from "./host";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
 import { localBot } from "../peers/peerKey";
 import { askOpen, folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
@@ -2765,17 +2765,34 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (again.length) void ready().then(() => Promise.all(again.filter(({ id }) => !procs.has(id)).map(({ id, resume: rid }) => startAgentChat(id, rid))));
     if (takeUps.length) void ready().then(async () => {
       const held = (await host.chatList?.().catch(() => [])) ?? [];
+      // The reset above kept each of these chats running in the shell before anything proved it would be taken up. One that is not
+      // (the list failed, the adoption was refused, or the row was closed or started otherwise meanwhile) is closed in the shell, so
+      // the paused row is the only life it has and a Resume never starts a second agent on the same conversation. It is looked up by
+      // session in the list, and a list that failed, or one that no longer names it, is asked once more for all of them together:
+      // a chat the shell still keeps for this session is this page's to close, whatever its agent, unless this page itself started it
+      // since its load (a chat the list names is any the shell records, this page's own among them).
+      let relisted: Promise<HeldChat[]> | undefined;
+      const closeKept = async (id: string) => {
+        const mine = (h: HeldChat) => h.session === id && ![...procs.values()].some((p) => p.hostId === h.id);
+        let chat = held.find(mine);
+        if (!chat) {
+          relisted ??= host.chatList?.().catch(() => []) ?? Promise.resolve([]);
+          chat = (await relisted).find(mine);
+        }
+        if (chat) await host.chatClose(chat.id).catch(() => undefined);
+      };
       await Promise.all(takeUps.map(async (id) => {
         const r = rec(id);
-        if (!r || procs.has(id) || r.status !== "starting") return;
+        if (!r || procs.has(id) || r.status !== "starting") return closeKept(id);
         // item 212: a chat taken up goes on by itself at this load, and its first event is timed
         chatContinues(id);
         const chat = held.find((h) => h.session === id && h.agent === r.agent);
         if (chat && (await adoptLocalChat(id, chat.id))) return;
-        // the shell no longer has it (the app's process started again, or it ended and went): the row waits for Resume, as every
-        // chat's did after a load before
+        // the shell no longer has it (the app's process started again, or it ended and went), or it could not be taken up: the row waits
+        // for Resume, as every chat's did after a load before, and what the shell may still keep of it stops
         if (rec(id)?.status === "starting" && !procs.has(id)) patchRec(id, { status: "exited", exitCode: null, paused: true });
         chatNotContinuing(id);
+        await closeKept(id);
       }));
     });
     if (kept.length) void ready().then(async () => {
