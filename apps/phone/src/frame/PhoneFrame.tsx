@@ -174,9 +174,11 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
     refocus.current = "menu";
     setMenu(false);
   };
+  // The edge is refused where the touch starts if something modal is up, and again where the lift ends: a sheet can come up
+  // while the finger is on its way in, and the drawer must not open over it.
   const edge = useSwipe(
     (way) => {
-      if (way === "open" && modal) setMenu(true);
+      if (way === "open" && modal && !modalOpen) setMenu(true);
     },
     (x) => x <= EDGE_PX && !modalOpen,
   );
@@ -226,13 +228,14 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
       <div className="pf-scroll" />
     );
   } else if (page.kind === "needs") {
-    content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled || patient} now={now} go={go} />;
+    content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {
     content = <MorePage s={s} machines={machines} backend={backend} practice={practice} now={clock} />;
   } else if (page.kind === "new") {
     content = <NewPage m={m} machines={machines} done={() => go({ kind: "manut" })} />;
   } else {
-    content = <ManutPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled || patient} now={now} go={go} />;
+    // `patient` ends the wait for the first page and nothing else: the loading lines follow the Macs' lists, however late.
+    content = <ManutPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   }
 
   const sheetAskView = sheetView?.phase === "paired" && sheetView.open ? sheetView.open.view.asks.find((a) => a.id === sheet?.ask) : undefined;
@@ -246,7 +249,7 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
       {...edge}
     >
       {wide && (
-        <Drawer m={m} words={f} chats={chats} page={page} now={now} canStart={canStart} multi={multi} go={go} modal={false} open close={closeMenu} id={drawerId} />
+        <Drawer m={m} words={f} chats={chats} page={page} now={now} canStart={canStart} multi={multi} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn} />
       )}
       <main className="pf-main" inert={modalOpen || undefined}>
         <header className="pf-bar">

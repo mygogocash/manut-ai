@@ -10,7 +10,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
 import { answerOnly } from "../src/answerOnly";
-import { PhoneFrame } from "../src/frame/PhoneFrame";
+import { PhoneFrame, SETTLE_MS } from "../src/frame/PhoneFrame";
 import { fill, phoneStrings, phoneWords } from "../src/strings";
 import { openDrawer } from "../src/tour";
 
@@ -350,11 +350,49 @@ describe("the drawer", () => {
     expect(screen.getByTestId("phone-frame").hasAttribute("data-wide")).toBe(true);
     expect(screen.queryByTestId("phone-menu")).toBeNull();
     expect(drawer().classList.contains("side")).toBe(true);
-    expect(drawer().hasAttribute("inert")).toBe(false);
     expect(within(drawer()).getByTestId("phone-row-manut")).toBeTruthy();
     expect(within(drawer()).getByTestId("phone-row-more")).toBeTruthy();
     expect(within(drawer()).queryByTestId("phone-drawer-close")).toBeNull();
     expect(screen.queryByTestId("phone-drawer-scrim")).toBeNull();
+  });
+
+  it("is as out of reach as the page while an approval sheet is open, and in reach again once it is closed", async () => {
+    tabletScreen();
+    show();
+    await sheetOf();
+    // outside the page's own `main`, so it is made inert on its own: a row of it must not be pressed, tabbed to or read from behind
+    // a modal, least of all to leave the sheet while an answer is on its way
+    expect(drawer().hasAttribute("inert")).toBe(true);
+    expect(document.querySelector("main.pf-main")?.hasAttribute("inert")).toBe(true);
+    fireEvent.click(screen.getByTestId("phone-sheet-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
+    expect(drawer().hasAttribute("inert")).toBe(false);
+    expect(document.querySelector("main.pf-main")?.hasAttribute("inert")).toBe(false);
+  });
+});
+
+describe("the swipe in from the edge", () => {
+  it("does not open the drawer over a sheet that came up while the finger was on its way in", async () => {
+    show();
+    await dismissSheet();
+    fireEvent.click(screen.getByTestId("phone-menu"));
+    fireEvent.click(screen.getByTestId("phone-row-manut"));
+    expect(drawerOpen()).toBe(false);
+    const frame = screen.getByTestId("phone-frame");
+    fireEvent.pointerDown(frame, { pointerId: 7, pointerType: "touch", clientX: 5, clientY: 300, button: 0 });
+    // While the finger is down, the chat's approval is put up again from its card on Manut's page, a sheet over everything.
+    fireEvent.click(within(screen.getByRole("main")).getByText("Shop launch plan").closest("button")!);
+    await sheetOf();
+    fireEvent.pointerUp(window, { pointerId: 7, pointerType: "touch", clientX: 120, clientY: 304 });
+    expect(drawerOpen()).toBe(false);
+    expect(screen.getByTestId("phone-sheet")).toBeTruthy();
+  });
+
+  it("still opens it from the edge when nothing is in the way", async () => {
+    show();
+    await dismissSheet();
+    swipe(screen.getByTestId("phone-frame"), [5, 300], [120, 304]);
+    expect(drawerOpen()).toBe(true);
   });
 });
 
@@ -478,5 +516,64 @@ describe("the tour's way to the drawer", () => {
     expect(within(drawer()).getByTestId("phone-row-needs")).toBeTruthy();
     expect(within(drawer()).getByTestId("phone-row-more")).toBeTruthy();
     expect(drawer().hasAttribute("data-open")).toBe(false);
+  });
+});
+
+// The wait for the first page ends after SETTLE_MS (`patient`), and stays ended. The pages' loading lines are not that wait's:
+// they say that a Mac that is connected has not yet given its chat list, for as long as that is so, on the first read and on any
+// later one.
+describe("the loading lines and the opening wait", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("go on showing while a connected Mac has not given its list, after the wait for the first page is over", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
+    const pretend = practiceBackend({ paired: true });
+    const base = answerOnly(pretend);
+    // The Mac answers everything but its list, which does not come: the link is up, and nothing is listed.
+    const backend: MacBackend = {
+      ...base,
+      connect: async (mac) => {
+        const opened = await base.connect(mac);
+        if (!opened.ok) return opened;
+        const link = opened.link;
+        const quiet: MacLink = {
+          get road() {
+            return link.road ?? null;
+          },
+          request: (message, ms) => (message.t === "list" ? new Promise(() => undefined) : link.request(message, ms)),
+          close: () => link.close(),
+          onEvent: null,
+          onEnd: null,
+          onRoad: null,
+        };
+        link.onEvent = (message) => quiet.onEvent?.(message);
+        link.onEnd = (end) => quiet.onEnd?.(end);
+        link.onRoad = (road) => quiet.onRoad?.(road);
+        return { ok: true, link: quiet };
+      },
+    };
+    render(<PhoneFrame s={s} words={phoneWords} backend={backend} practice={pretend} />);
+    // In steps, each its own act, so the page draws between them and the wait's timer is set once it has something to wait for.
+    for (let second = 0; second < SETTLE_MS / 1_000 + 4; second += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+    }
+    // the wait is over, so the app has opened on Manut's page (only that page draws its greeting; the title alone reads the
+    // same over the first skeleton); the Mac's list is still not here, and the page says so
+    expect(document.querySelector(".pf-hello")).not.toBeNull();
+    expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.manut"]);
+    expect(document.querySelector(".k-skels")).not.toBeNull();
+    expect(screen.queryByText(f["phone.allClear"])).toBeNull();
+    expect(screen.queryByText(m.noChatsBody)).toBeNull();
+    // Needs you says the same, and not that nothing needs the person
+    fireEvent.click(screen.getByTestId("phone-menu"));
+    fireEvent.click(screen.getByTestId("phone-row-needs"));
+    expect(document.querySelector(".pf-hello")).toBeNull();
+    expect(screen.queryByTestId("phone-needs-empty")).toBeNull();
+    expect(document.querySelector(".k-skels")).not.toBeNull();
   });
 });

@@ -53,7 +53,7 @@ function Row({ icon, label, name, current, badge, onClick, testId }: {
   );
 }
 
-export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal, open, close, id }: {
+export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
   m: MacStrings;
   words: FrameWords;
   chats: readonly PhoneChat[];
@@ -70,6 +70,9 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
   close: () => void;
   /** The element's id, which the menu button names (`aria-controls`). */
   id: string;
+  /** Out of reach, as a sidebar is behind an approval sheet: it is outside the page's own `main`, which the sheet makes inert,
+   *  so it is made so on its own. A drawer over the page has its own rule (inert while it is shut). */
+  inert?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const base = useId();
@@ -152,7 +155,7 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
   );
   if (!modal) {
     return (
-      <div id={id} className="pf-drawer side" data-testid="phone-drawer">
+      <div id={id} className="pf-drawer side" inert={inert || undefined} data-testid="phone-drawer">
         {nav}
       </div>
     );
