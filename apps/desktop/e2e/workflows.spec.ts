@@ -208,8 +208,13 @@ test("a workflow whose file names a webhook says what starts it, its address nee
   const hook = card.getByTestId("workflow-hook");
   await expect(hook).toBeVisible();
   // in the browser no relay link is up, so the card says where to turn it on, and no address can be made yet
-  await expect(hook.getByTestId("workflow-hook-status")).toContainText("turn on Reach this Mac from your phone in Sharing and access first");
+  await expect(hook.getByTestId("workflow-hook-status")).toContainText("turn on Reach this Mac from your phone in Sharing and access.");
   await expect(hook.getByTestId("workflow-hook-make")).toBeDisabled();
+  // item 274: the link for webhooks only is offered too, and opens its sheet before anything is turned on
+  await hook.getByTestId("workflow-hook-only").click();
+  await expect(hook.getByTestId("workflow-hook-only-sheet")).toContainText("No phone can reach this Mac over it");
+  await hook.getByTestId("workflow-hook-only-cancel").click();
+  await expect(hook.getByTestId("workflow-hook-only-sheet")).toHaveCount(0);
   await card.getByTestId("workflow-allow").click();
   await expect(card).toHaveAttribute("data-standing", "allowed");
   await expect(hook.getByTestId("workflow-hook-make")).toBeDisabled();
