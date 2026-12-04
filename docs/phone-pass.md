@@ -176,7 +176,9 @@ Wi-Fi. Write down the phone, its system version, and LINE's version.
    link, open it, and switch the phone to airplane mode after the page has loaded. The page should say "You're offline.
    Connect to answer." with Approve and No off, and nothing should be sent; reconnect and press Approve. If the request
    itself fails and the page cannot tell whether the answer landed, it says "Couldn't confirm your answer. Try again." and
-   nothing more about the reply, since the answer may still be on its way; pressing Approve again is safe.
+   nothing more about the reply, since the answer may still be on its way; pressing Approve again is safe. A No that cannot
+   be confirmed says the same words, because an Approve that was lost earlier can still settle after it, and so do Delete
+   forever and Keep it on the deletion page.
 8. **Two minutes, in Thai.** Set the phone's language to Thai (or open the pages in a Thai browser) and open the waiting reply,
    the long Thai one, the deletion page with its long Thai name, and the receipt. Does every line stay inside its card, do the
    dates read 4 ธ.ค. 2026 and the times 14:05, and do the words sound right? The Thai is a draft: write down any line to change.

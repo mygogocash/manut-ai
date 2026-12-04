@@ -30,7 +30,6 @@ export const zh: OwnerStrings = {
   whenTomorrow: (clock) => `明天 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
   decisionFailed: "无法确认你的回答。请重试。",
-  declineFailed: "无法确认你的回答。没有任何内容发出。请重试。",
   decisionUnclear: "无法连接到 Manut AI 来确认你的回答。请重试。",
 
   consentTitle: (shop) => `允许 Manut AI 通过 LINE 为 ${shop} 发送消息`,

@@ -32,7 +32,6 @@ export const th: OwnerStrings = {
   whenTomorrow: (clock) => `${clock} พรุ่งนี้`,
   whenOn: (clock, date) => `${clock} วันที่ ${date}`,
   decisionFailed: "ยืนยันคำตอบของคุณไม่ได้ ลองอีกครั้ง",
-  declineFailed: "ยืนยันคำตอบของคุณไม่ได้ ไม่มีอะไรถูกส่งออกไป ลองอีกครั้ง",
   decisionUnclear: "ติดต่อ Manut AI เพื่อเช็กคำตอบของคุณไม่ได้ ลองอีกครั้ง",
 
   consentTitle: (shop) => `อนุญาตให้ Manut AI ส่งข้อความของ ${shop} ทาง LINE`,

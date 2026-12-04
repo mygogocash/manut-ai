@@ -95,11 +95,11 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
       setView(next);
       setStep("card");
     } catch (err) {
-      await recoverFromDecisionError(err, approve);
+      await recoverFromDecisionError(err);
     }
   }
 
-  async function recoverFromDecisionError(err: unknown, approve: boolean): Promise<void> {
+  async function recoverFromDecisionError(err: unknown): Promise<void> {
     if (err instanceof ApiError) {
       if (err.status === 409) {
         const decided = err.view ?? (await api.getApproval(token).catch(() => null));
@@ -125,12 +125,12 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
       const current = await api.getApproval(token);
       setView(current);
       setStep("card");
-      // Still waiting, but the answer may still be on its way: the call failed, not necessarily the request. An Approve's
-      // words therefore say only that the answer could not be confirmed, never that the reply was not sent, not even "not
-      // yet": the line stays on screen, and the reply could go out a moment after this read and cannot be taken back. A No
-      // can say that nothing was sent however the call ends, because a No never sends, and it is never told that a send
-      // failed.
-      if (current.state === "proposed") setError(approve ? s.decisionFailed : s.declineFailed);
+      // Still waiting, but an answer may still be on its way: the call failed, not necessarily the request. The words say
+      // only that the answer could not be confirmed, for an Approve and for a No alike, and never what was or was not sent,
+      // not even "not yet" or, after a No, "nothing was sent": the line stays on screen, the reply could go out a moment
+      // after this read and cannot be taken back, and an earlier lost Approve can settle after a later No fails too, since
+      // the first valid decision wins and an earlier call is not cancelled.
+      if (current.state === "proposed") setError(s.decisionFailed);
     } catch {
       setError(s.decisionUnclear);
     }

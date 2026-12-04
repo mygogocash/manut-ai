@@ -94,7 +94,7 @@ export function DeletePage({
     };
   }, [api, token, phase, view, polls, pollMs, maxPolls]);
 
-  async function recoverFromDecisionError(err: unknown, approve: boolean): Promise<void> {
+  async function recoverFromDecisionError(err: unknown): Promise<void> {
     if (err instanceof ApiError) {
       if (err.status === 409) {
         const decided = err.deletionView ?? (await api.getDeletion(token).catch(() => null));
@@ -112,12 +112,12 @@ export function DeletePage({
     try {
       const current = await api.getDeletion(token);
       setView(current);
-      // Still waiting, but the answer may still be on its way: the call failed, not necessarily the request. A Delete
-      // forever's words therefore say only that the answer could not be confirmed, never that the data was not deleted, not
-      // even "not yet": the line stays on screen, and the deletion could run a moment after this read and cannot be undone. A
-      // Keep it can say that nothing was removed however the call ends, because a Keep it never removes anything, and it is
-      // never told that a deletion failed.
-      if (current.state === "awaiting_owner") setError(approve ? s.decisionFailed : s.keepFailed);
+      // Still waiting, but an answer may still be on its way: the call failed, not necessarily the request. The words say
+      // only that the answer could not be confirmed, for a Delete forever and for a Keep it alike, and never what was or was
+      // not deleted, not even "not yet" or, after a Keep it, "nothing was removed": the line stays on screen, the deletion
+      // could run a moment after this read and cannot be undone, and an earlier lost Delete forever can run after a later
+      // Keep it fails too, since the first valid decision wins and an earlier call is not cancelled.
+      if (current.state === "awaiting_owner") setError(s.decisionFailed);
     } catch {
       setError(s.decisionUnclear);
     }
@@ -131,7 +131,7 @@ export function DeletePage({
     try {
       setView(await api.decideDeletion(token, approve));
     } catch (err) {
-      await recoverFromDecisionError(err, approve);
+      await recoverFromDecisionError(err);
     } finally {
       inFlight.current = false;
       setBusy(null);

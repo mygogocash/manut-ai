@@ -35,7 +35,6 @@ export const th: DeleteStrings = {
   whenTomorrow: (clock) => `${clock} พรุ่งนี้`,
   whenOn: (clock, date) => `${clock} วันที่ ${date}`,
   decisionFailed: "ยืนยันคำตอบของคุณไม่ได้ ลองอีกครั้ง",
-  keepFailed: "ยืนยันคำตอบของคุณไม่ได้ ไม่มีอะไรถูกเอาออก ลองอีกครั้ง",
   decisionUnclear: "ติดต่อ Manut AI เพื่อเช็กคำตอบของคุณไม่ได้ ลองอีกครั้ง",
 
   deletingTitle: (shop) => `กำลังลบข้อมูลของ ${shop}…`,

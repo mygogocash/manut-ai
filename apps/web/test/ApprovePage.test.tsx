@@ -302,7 +302,7 @@ describe("the owner's page", () => {
     expect(approveButton().hasAttribute("disabled")).toBe(false);
   });
 
-  it("tells a No that was lost that the answer could not be confirmed, not that a send failed", async () => {
+  it("tells a No that was lost the same, that the answer could not be confirmed, and nothing about what was sent", async () => {
     const getApproval = vi.fn(() => Promise.resolve(sampleView()));
     const decide = vi.fn(() => Promise.reject(new ApiError(0, "network")));
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval, decide }));
@@ -310,10 +310,31 @@ describe("the owner's page", () => {
     fireEvent.click(noButton());
 
     const alert = await screen.findByRole("alert");
-    // A No never sends, so these words may say that nothing was sent whichever way the call ends.
-    expect(alert.textContent).toBe("Couldn't confirm your answer. Nothing was sent. Try again.");
+    // The same line as a lost Approve, because a lost No cannot promise that nothing was sent either: an earlier Approve
+    // that was lost may still settle, and the first valid decision wins.
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Try again.");
+    expect(alert.textContent).not.toMatch(/nothing|yet|sent/i);
     expect(decide).toHaveBeenCalledWith(TOKEN, false);
     expect(noButton().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("never says nothing was sent after a No that follows a lost Approve", async () => {
+    const getApproval = vi.fn(() => Promise.resolve(sampleView()));
+    const decide = vi.fn(() => Promise.reject(new ApiError(0, "network")));
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval, decide }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Couldn't confirm your answer. Try again."));
+
+    // The owner gives up on Approve and presses No. The Approve may still reach Manut AI after this No fails too, so the
+    // page has no right to say that nothing was sent.
+    fireEvent.click(noButton());
+    await waitFor(() => expect(decide).toHaveBeenCalledTimes(2));
+    expect(decide).toHaveBeenNthCalledWith(1, TOKEN, true);
+    expect(decide).toHaveBeenNthCalledWith(2, TOKEN, false);
+    await waitFor(() => expect(getApproval).toHaveBeenCalledTimes(3));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Try again.");
+    expect(screen.queryByText(/nothing was sent/i)).toBeNull();
   });
 
   it("asks for consent when the backend says it is missing", async () => {

@@ -267,11 +267,13 @@ describe("the dates each language's pages write", () => {
 });
 
 // A call that failed, a phone that went offline and a link that ran out do not tell a page whether the answer landed, so the
-// words for them claim no outcome (CodeRabbit on the pull request, 4 Dec 2026): never "nothing was sent", "nothing went out" or
-// "nothing was removed". An Approve or a Delete forever that fails can still land a moment later, and a link that ran out is
-// also the page of a request answered through it a day before, since the API checks a link's expiry before it reads the
-// request. The words that may say that nothing happened are the ones whose answer can never send or remove anything (No and
-// Keep it), and the deletion link's own invalid-link line, which the API gives only for a link that holds no confirmation.
+// words for them claim no outcome (CodeRabbit on the pull request, 4 and 5 Dec 2026): never "nothing was sent", "nothing went
+// out" or "nothing was removed". An Approve or a Delete forever that fails can still land a moment later, and so can one that
+// failed earlier when a No or a Keep it fails after it, because the first valid decision wins and a call that was lost is not
+// cancelled. That is why a No and a Keep it share the line of the answer before them, and none of the four may say what was
+// or was not sent or removed. A link that ran out is also the page of a request answered through it a day before, since the
+// API checks a link's expiry before it reads the request. The one line that may say that nothing happened is the deletion
+// link's own invalid-link line, which the API gives only for a link that holds no confirmation.
 describe("the words that follow a lost answer, a lost connection or a link that ran out", () => {
   const SAYS_NOTHING_HAPPENED: Record<LinkLocale, RegExp> = {
     en: /\bnothing\b/i,
@@ -316,8 +318,9 @@ describe("the words that follow a lost answer, a lost connection or a link that 
     zh: /无法确认你的回答/,
   };
 
-  it.each(ALL_LANGUAGES)("say of a failed Approve or Delete forever only that the answer could not be confirmed, in %s", (locale) => {
-    // Not even "not yet": the line stays on screen after the reply goes out or the data is deleted, and would turn false.
+  it.each(ALL_LANGUAGES)("say of a failed answer, whichever it was, only that it could not be confirmed, in %s", (locale) => {
+    // Not even "not yet": the line stays on screen after the reply goes out or the data is deleted, and would turn false. The
+    // same one line serves Approve and No, Delete forever and Keep it: the strings have no separate line for a No or a Keep it.
     const SAYS_WHAT_HAPPENED: Record<LinkLocale, RegExp> = {
       en: /\byet\b|\bsent\b|\bdeleted\b|\bremoved\b/i,
       th: /ยังไม่|ถูกส่ง|ถูกลบ|ถูกเอาออก/,
@@ -332,29 +335,6 @@ describe("the words that follow a lost answer, a lost connection or a link that 
       expect(line, `${page} ${locale}`).toMatch(COULD_NOT_CONFIRM[locale]);
       expect(line, `${page} ${locale}`).not.toMatch(SAYS_WHAT_HAPPENED[locale]);
     }
-  });
-
-  it.each(ALL_LANGUAGES)("keep the one promise a No and a Keep it can make, in %s", (locale) => {
-    // A No never sends and a Keep it never removes anything, so these two lines may say so whichever way the call ends. They
-    // still say that the answer could not be confirmed, never that it was or was not saved.
-    const NOTHING_SENT: Record<LinkLocale, RegExp> = {
-      en: /Nothing was sent/,
-      th: /ไม่มีอะไรถูกส่งออกไป/,
-      ja: /何も送信されていません/,
-      ko: /아무것도 전송되지 않았습니다/,
-      zh: /没有任何内容发出/,
-    };
-    const NOTHING_REMOVED: Record<LinkLocale, RegExp> = {
-      en: /Nothing was removed/,
-      th: /ไม่มีอะไรถูกเอาออก/,
-      ja: /何も削除されていません/,
-      ko: /아무것도 제거되지 않았습니다/,
-      zh: /没有任何内容被移除/,
-    };
-    expect(ownerStrings(locale).declineFailed, `approve ${locale}`).toMatch(COULD_NOT_CONFIRM[locale]);
-    expect(ownerStrings(locale).declineFailed, `approve ${locale}`).toMatch(NOTHING_SENT[locale]);
-    expect(deleteStrings(locale).keepFailed, `delete ${locale}`).toMatch(COULD_NOT_CONFIRM[locale]);
-    expect(deleteStrings(locale).keepFailed, `delete ${locale}`).toMatch(NOTHING_REMOVED[locale]);
   });
 
   it.each(ALL_LANGUAGES)("send a person with the wrong account to the address that received the invitation, in %s", (locale) => {

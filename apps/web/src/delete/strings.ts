@@ -43,14 +43,13 @@ export type DeleteStrings = {
   whenToday: (clock: string) => string;
   whenTomorrow: (clock: string) => string;
   whenOn: (clock: string, date: string) => string;
-  /// A Delete forever that got no answer, once the request was read again and still waits. The words say only that the
-  /// answer could not be confirmed, never that the data was or was not deleted, not even "not yet": the call may still be
-  /// on its way, the line stays on screen after the deletion runs, and a deletion cannot be undone. Pressing Delete forever
-  /// again is safe, since the backend settles a decision once.
+  /// A Delete forever or a Keep it that got no answer, once the request was read again and still waits. One line for both,
+  /// and it says only that the answer could not be confirmed: never that the data was or was not deleted, not even "not
+  /// yet", and not "nothing was removed" after a Keep it either. The call may still be on its way, the line stays on screen
+  /// after the deletion runs, a deletion cannot be undone, and an earlier lost Delete forever can run after a later Keep it
+  /// fails too (the first valid decision wins and an earlier call is not cancelled). Pressing again is safe, since the
+  /// backend settles a decision once.
   decisionFailed: string;
-  /// The same for Keep it, with the one thing that holds however the call ends: a Keep it never removes anything, so these
-  /// words may say that nothing was removed. They still do not say whether the Keep it was saved.
-  keepFailed: string;
   decisionUnclear: string;
 
   deletingTitle: (shop: string) => string;
@@ -112,7 +111,6 @@ export const en: DeleteStrings = {
   whenTomorrow: (clock) => `${clock} tomorrow`,
   whenOn: (clock, date) => `${clock} on ${date}`,
   decisionFailed: "Couldn't confirm your answer. Try again.",
-  keepFailed: "Couldn't confirm your answer. Nothing was removed. Try again.",
   decisionUnclear: "We could not reach Manut AI to check your answer. Try again.",
 
   deletingTitle: (shop) => `Deleting ${shop}'s data…`,

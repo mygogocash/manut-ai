@@ -44,14 +44,12 @@ export type OwnerStrings = {
   whenToday: (clock: string) => string;
   whenTomorrow: (clock: string) => string;
   whenOn: (clock: string, date: string) => string;
-  /// An Approve that got no answer, once the request was read again and still waits. The words say only that the answer
-  /// could not be confirmed, never that the reply was or was not sent, not even "not yet": the call may still be on its
-  /// way, the line stays on screen after the reply goes out, and a reply cannot be taken back. Pressing Approve again is
-  /// safe, since the backend settles a decision once.
+  /// An Approve or a No that got no answer, once the request was read again and still waits. One line for both, and it says
+  /// only that the answer could not be confirmed: never that the reply was or was not sent, not even "not yet", and not
+  /// "nothing was sent" after a No either. The call may still be on its way, the line stays on screen after the reply goes
+  /// out, a reply cannot be taken back, and an earlier lost Approve can settle after a later No fails too (the first valid
+  /// decision wins and an earlier call is not cancelled). Pressing again is safe, since the backend settles a decision once.
   decisionFailed: string;
-  /// The same for No, with the one thing that holds however the call ends: a No never sends, so these words may say that
-  /// nothing was sent. They still do not say whether the No was saved.
-  declineFailed: string;
   decisionUnclear: string;
 
   consentTitle: (shop: string) => string;
@@ -138,7 +136,6 @@ export const en: OwnerStrings = {
   whenTomorrow: (clock) => `${clock} tomorrow`,
   whenOn: (clock, date) => `${clock} on ${date}`,
   decisionFailed: "Couldn't confirm your answer. Try again.",
-  declineFailed: "Couldn't confirm your answer. Nothing was sent. Try again.",
   decisionUnclear: "We could not reach Manut AI to check your answer. Try again.",
 
   consentTitle: (shop) => `Allow Manut AI to send messages for ${shop} on LINE`,

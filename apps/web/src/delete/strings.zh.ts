@@ -32,7 +32,6 @@ export const zh: DeleteStrings = {
   whenTomorrow: (clock) => `明天 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
   decisionFailed: "无法确认你的回答。请重试。",
-  keepFailed: "无法确认你的回答。没有任何内容被移除。请重试。",
   decisionUnclear: "无法连接到 Manut AI 来确认你的回答。请重试。",
 
   deletingTitle: (shop) => `正在删除 ${shop} 的数据…`,

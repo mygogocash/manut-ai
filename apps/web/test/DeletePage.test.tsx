@@ -231,7 +231,7 @@ describe("the owner's deletion page", () => {
     expect(deleteButton().hasAttribute("disabled")).toBe(false);
   });
 
-  it("tells a Keep it that was lost that the answer could not be confirmed, not that a deletion failed", async () => {
+  it("tells a Keep it that was lost the same, that the answer could not be confirmed, and nothing about what was removed", async () => {
     const getDeletion = vi.fn(() => Promise.resolve(sampleDeletionView()));
     const decideDeletion = vi.fn(() => Promise.reject(new ApiError(0, "network")));
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
@@ -239,10 +239,31 @@ describe("the owner's deletion page", () => {
     fireEvent.click(keepButton());
 
     const alert = await screen.findByRole("alert");
-    // A Keep it never removes anything, so these words may say that nothing was removed whichever way the call ends.
-    expect(alert.textContent).toBe("Couldn't confirm your answer. Nothing was removed. Try again.");
+    // The same line as a lost Delete forever, because a lost Keep it cannot promise that nothing was removed either: an
+    // earlier Delete forever that was lost may still run, and the first valid decision wins.
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Try again.");
+    expect(alert.textContent).not.toMatch(/nothing|yet|deleted|removed/i);
     expect(decideDeletion).toHaveBeenCalledWith(TOKEN, false);
     expect(keepButton().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("never says nothing was removed after a Keep it that follows a lost Delete forever", async () => {
+    const getDeletion = vi.fn(() => Promise.resolve(sampleDeletionView()));
+    const decideDeletion = vi.fn(() => Promise.reject(new ApiError(0, "network")));
+    renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
+    await deleteForever();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Couldn't confirm your answer. Try again."));
+
+    // The owner gives up on Delete forever and presses Keep it. The deletion may still reach Manut AI after this Keep it
+    // fails too, and it cannot be undone, so the page has no right to say that nothing was removed.
+    fireEvent.click(keepButton());
+    await waitFor(() => expect(decideDeletion).toHaveBeenCalledTimes(2));
+    expect(decideDeletion).toHaveBeenNthCalledWith(1, TOKEN, true);
+    expect(decideDeletion).toHaveBeenNthCalledWith(2, TOKEN, false);
+    await waitFor(() => expect(getDeletion).toHaveBeenCalledTimes(3));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Try again.");
+    expect(screen.queryByText(/nothing was (removed|deleted)/i)).toBeNull();
   });
 
   it("shows the outcome when a lost answer did land", async () => {

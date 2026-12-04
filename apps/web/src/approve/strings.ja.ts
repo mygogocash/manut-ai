@@ -31,7 +31,6 @@ export const ja: OwnerStrings = {
   whenTomorrow: (clock) => `明日 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
   decisionFailed: "回答を確認できませんでした。もう一度お試しください。",
-  declineFailed: "回答を確認できませんでした。何も送信されていません。もう一度お試しください。",
   decisionUnclear: "Manut AI に接続できず、回答を確認できませんでした。もう一度お試しください。",
 
   consentTitle: (shop) => `Manut AI が ${shop} の LINE メッセージを送信することを許可`,

@@ -32,7 +32,6 @@ export const ko: DeleteStrings = {
   whenTomorrow: (clock) => `내일 ${clock}`,
   whenOn: (clock, date) => `${date} ${clock}`,
   decisionFailed: "응답을 확인하지 못했습니다. 다시 시도해 주세요.",
-  keepFailed: "응답을 확인하지 못했습니다. 아무것도 제거되지 않았습니다. 다시 시도해 주세요.",
   decisionUnclear: "Manut AI에 연결할 수 없어 응답을 확인하지 못했습니다. 다시 시도해 주세요.",
 
   deletingTitle: (shop) => `${shop}의 데이터를 삭제하는 중…`,
