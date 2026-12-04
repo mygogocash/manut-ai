@@ -1860,6 +1860,57 @@ Tests: `serve.test.ts` (a channel with two chats is sent the other's `state` onl
 held back, or changed out of front, cannot be allowed, declined or answered until a catch-up carried it; two channels of
 one device keep their own fronts, a channel with no front gets only states, and a channel's end leaves the other's
 front) and `localRoad.test.ts` (one device by the relay and by the local door, each sent its own chat in front).
+#### What 278c built (4 Dec 2026)
+
+The client's half of "What is kept where", and "What a person sees and does" on the web page and the desktop's sheet,
+in `packages/machine-client/src/remote.ts` (shared by both), `work.ts`, `apps/web/src/app/mac/MacTab.tsx` and
+`apps/desktop/src/machines/MachineChat.tsx`. Sending only `state` events of a chat out of front (point 1) is still
+278b's, and "Still loading" after 3 seconds is 278d's, so a machine that has not got 278b yet still sends every event of
+every chat it watches, and the client takes only the front chat's. The decisions are in
+`docs/decisions/278c-kept-chats.md`.
+
+- **What is kept.** For each machine, `MacRemote` keeps up to `KEPT_CHATS` (8) chats in memory: each one's view, its
+  cursor, when the machine last answered for it, and whether it is `current`. A ninth pushes out the one longest unseen.
+  Going back to the list keeps the chat that was on screen, as switching to another does. The `open` the screens read
+  is made from the front chat's copy, and carries `loaded`, `current` and `asOf` beside what it held; the paired view
+  carries `chatGone`. Nothing is written anywhere.
+- **Going back.** The chat shows at once as it was left. With the link up the client sends `catchup` with the kept
+  cursor, and `compact: true` only when the machine's `status` said `compact: true` (`readMachine` takes only the word
+  `true`). The answer is applied to the chat it names, wherever the person is by then: a whole chat with its cursor, the
+  events since it in order (a gap on the chat on screen asks again, on any other waits), or the changes built by
+  `applyChanges`. Where the changes do not fit the copy, the chat on screen asks for the whole chat with `open`, and any
+  other is let go. An answer that stands behind the cursor kept is let go, so no answer moves a chat backwards.
+- **Only the chat on screen is asked for.** The machine puts in front the chat its newest `open` or `catchup` names, so
+  the client never sends either for a chat out of front. A `state` event of such a chat moves its row and nothing else,
+  never the kept cursor, which moves only past an event applied in order or to an answer's cursor with its view.
+- **Asks wait.** A chat is `current` when it is on screen and the machine has answered for it on the link that is up. It
+  stops being current when the person leaves it and when the link drops, and `allowOnce`, `no` and `answer` send nothing
+  for a chat that is not (`#shown`), so a screen that forgot to hide the buttons would still send nothing. Stop stays.
+- **After a redial** the machine's own words are read first, since they say whether it takes `compact`, then the chat on
+  screen is caught up, then the list.
+- **A coding chat's files** (item 278h) are the screen's own state of the chat on screen, as an ask's busy state is, and not
+  part of a kept chat. They stay through the chat's own events, and go when the person goes to another chat or opens the
+  same chat again; coming back to the chat, the person asks for the list again.
+- **What goes.** The kept chats go with the greyed view 15 minutes after the machine last answered, on Forget, at once
+  when the machine no longer knows this phone (Revoke), and when the page or window closes. A chat gone at the machine
+  (`no_chat`) is dropped and the person is back at the list with "That chat is no longer on your Mac" (the desktop: the
+  sheet says it, with Close).
+- **What a person sees.** A chat come back to shows under "As of 14:32. Bringing it up to date." with its asks as words
+  and "Waiting for your Mac" ("machine" on the desktop) where the buttons were; both go when the machine has answered.
+  With the link down the chat is greyed as before and says as of when the machine last answered for it. A chat nothing
+  of is held shows its title and state from the list with "Loading", or "Not loaded. Your Mac is not connected." while
+  down, and never an empty chat. Six new words are in the four dictionaries (ja, ko and zh in English until translated),
+  and the web page's are English only, as its Mac tab's are.
+
+Tests: `packages/machine-client/test/macKept.test.ts` (a switch back while down shows the kept chat with no ask buttons;
+a switch back while up sends `catchup` with the kept cursor; a message held back and then a `state` event of that chat
+out of front leave the kept cursor where it was, and going back brings the message; a late answer updates the chat it
+names; the 15-minute clear, Forget and Revoke empty it; `compact` only to a machine that says it takes it; changes that
+do not fit, for the chat on screen and for one out of front; a gap; the cap of 8; `no_chat`; the order after a redial),
+`apps/web/test/MacTab.test.tsx` and `apps/desktop/src/machines/keptChats.test.tsx` (what each screen shows),
+`apps/web/test/machineWork.test.ts` (the client against the desktop's real `Server`, with and without `compact`), and
+`apps/web/e2e/machines.spec.ts` (switching between two chats in the four phone engines, with the page's clock held to
+look at the chat before the machine answers). Each guard was taken out in turn and its test seen to fail.
 
 ### 14. Machines kept for a role
 
