@@ -167,7 +167,7 @@ export function Timeline({
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
   const lastSent = [...items].reverse().find((i) => i.kind === "user" && (!i.held || i.autoSteer) && !i.error && !i.steerUnknown)?.id;
-  // the way back: the Jump to bottom pill and the pinned own message (TimelineJump.tsx)
+  // the way back: the Jump to latest pill and the pinned own message (TimelineJump.tsx)
   const nav = useTimelineNav(ref, items, bot.name, pinned);
   const { measure } = nav;
   const keptFiles =

@@ -57,7 +57,7 @@ describe("the chat's surfaces use one look", () => {
     expect(job).not.toContain("--aui-shadow-card);\n  display: flex");
   });
 
-  it("fades the thread above the box without masking the Jump to bottom pill", () => {
+  it("fades the thread above the box without masking the Jump to latest pill", () => {
     const chat = css("../chat.css");
     expect(chat).toMatch(/\.thread::after \{[^}]*linear-gradient\(to bottom, transparent, var\(--bg\)\)/);
   });

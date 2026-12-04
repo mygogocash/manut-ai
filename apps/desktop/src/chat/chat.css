@@ -153,7 +153,7 @@
   mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
 }
 /* The bottom fade is a --bg gradient stuck to the scroll area's lower edge, not a second mask stop: a mask would also dim the
-   Jump to bottom pill, which sits in that strip. The negative margin undoes the column's gap, as the anchors below do. */
+   Jump to latest pill, which sits in that strip. The negative margin undoes the column's gap, as the anchors below do. */
 .thread::after {
   content: "";
   flex: none;
@@ -183,7 +183,7 @@
   font-size: var(--fs-12);
 }
 /* the timeline's way back (TimelineJump.tsx): 0-high sticky anchors at the top and the bottom of the column, so the
-   pinned own message and the Jump to bottom pill take no room and never move the messages (the column's gap is undone) */
+   pinned own message and the Jump to latest pill take no room and never move the messages (the column's gap is undone) */
 .thread > .tl-anchor {
   position: sticky;
   height: 0;
