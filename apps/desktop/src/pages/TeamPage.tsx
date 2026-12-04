@@ -1,24 +1,37 @@
-// Team: the members in the order the sidebar listed them (selectSidebarBots: pinned first, then as they joined), each with
-// face, name, what they do and status, opening their chat. The status is team.ts's, in the design canvas's words. The faces
-// are the app's own avatars: the canvas's drawn faces (AUTHORING.md, Team faces) are not in the app yet.
+// My team: one page for the people who do the work and the people who help (item 327; the redesign's team flow, "See the team").
+// A tile for each member, in the order the sidebar listed them (selectSidebarBots: pinned first, then as they joined), with its
+// face, name, role and status as one word with a dot (never colour alone), and under it what the member is doing or what waits
+// for the person. A tile opens the member's chat. The status is team.ts's, the tile's words are teamTiles.ts's; the faces are the
+// app's own avatars (item 322).
 //
-// Each row has a More button and a menu, the home of the actions the sidebar's member rows had before the side menu: a new
-// thread with the member, Pin to top, and, where the runtime can restart an agent, Restart. team.ts decides what a member's
-// menu offers; the rows below carry what each entry does.
+// Each tile has a More button and a menu, in the flow's order: Message, Edit look, Pause, then what the members had before
+// (Pin to top, Restart) and Remove… last, after a line. team.ts decides what a member's menu offers and teamTiles.ts `memberMenu`
+// puts the page's own entries among them; the tiles below carry what each entry does. Pause is drawn and unavailable: no runtime
+// pauses one member alone, and the menu says so rather than hide it.
 //
-// Pause everyone is this page's too, as on the canvas's "Team: pause everyone" (PauseAll.dc.html): a button in the top bar,
-// a question that names whom it stops, a banner while everyone is paused, each member's Paused tag, and a side panel for what
-// was running and what still happens. Pausing is the runtime's to do (`team.pause`): the demo runtime stops its members,
-// and the connected one answers "not yet", which the page shows in the runtime's own words instead of a question it could
+// Adding a member is the page's dialog (AddMember.tsx), reached by the top bar's Add, the Add a member tile and, on a team of
+// Manut alone, the three suggested roles. People who help are the section under the tiles (TeamPeople.tsx).
+//
+// Pause everyone is this page's too: a button in the top bar, a question that names whom it stops, the banner over every page
+// while everyone is paused (app/PauseBanner.tsx, not this page's), each member's Paused word, and, while paused, what was
+// running and what still happens under the tiles. Pausing is the runtime's to do (`team.pause`): the demo runtime stops its
+// members, and the connected one answers "not yet", which the page shows in the runtime's own words instead of a question it could
 // not act on. Pausing never unsends anything and never takes a page offline; the rules and words are pause.ts's.
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+//
+// The page is drawn from what it is given, with no hooks of its own (the tests call it as a function), in the states the flow
+// names: loading (tile-shaped skeletons), error (Couldn't load the team, with Try again), offline (the last known tiles with
+// their time), empty (Manut alone, and three roles to start with) and the helper's, which has the tiles and no Add, Pause or
+// permissions.
+import { useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Banner, Button, Skeleton, Tag } from "@manut/ui-kit";
 import { usePlace } from "../palette/places";
 import { memberName } from "../lib/lead";
 import "./mission.css";
-import { t, type Key } from "../i18n";
+import "./teamTiles.css";
+import { t } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
-import { MEMBER_TEMPLATES, type TeamState } from "../runtime/mission";
+import type { TeamState } from "../runtime/mission";
 import { RemovalIntent, RemovalSlot } from "../runtime/removalIntent";
 import { useNow } from "../elsewhere/useNow";
 import { can } from "../runtime";
@@ -30,18 +43,41 @@ import { AskLine } from "../sidebar/Needs";
 import { RestartLine } from "../sidebar/RestartLine";
 import { NewThreadIcon } from "../threads/NewThreadIcon";
 import { Avatar } from "../ui";
+import { sayToast } from "../ui/toasts";
 import { BUDDY, faceState } from "../ui/face";
 import { LOADING, load, type Load } from "./load";
 import { LookEditor } from "./LookEditor";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
-import { goneOut, jobsLine, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, routinesLine, sinceText, type PauseUi } from "./pause";
+import { goneOut, jobsLine, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, routinesLine, type PauseUi } from "./pause";
+import { sharedPause } from "./pauseShared";
 import { useJobs } from "./RecentWork";
 import { asksOf, memberActions, memberStatus, tryAction, type MemberAction, type MemberMenuItem, type MemberStatus } from "./team";
-import { lineWords, teamLine, type TeamLine } from "./teamLine";
+import { teamLine, type TeamLine } from "./teamLine";
+import {
+  columnsOf,
+  keepTileCount,
+  lastTileCount,
+  MANY_MEMBERS,
+  memberMenu,
+  nextTile,
+  offlineLine,
+  orderTiles,
+  sameNames,
+  teamLoad,
+  TILE_TONE,
+  tileDetail,
+  tileName,
+  tileSentence,
+  tileWord,
+  type TeamLoad,
+  type TileDetail,
+} from "./teamTiles";
 import { Icon } from "../ui/icons";
+import { AddMember, addMemberOffer, type AddMemberOffer } from "./AddMember";
+import { TeamPeople } from "./TeamPeople";
 
-/** One member as its row shows it. */
+/** One member as its tile shows it. */
 export interface TeamRow {
   name: string;
   displayName: string;
@@ -51,25 +87,15 @@ export interface TeamRow {
   open: () => void;
   /** pinned to the top of the list */
   pinned?: boolean;
-  /** what the member's menu offers, in order; a row without one has no More button */
+  /** the lead (Manut): it stays at the top of a big team, and can be neither paused alone nor removed */
+  lead?: boolean;
+  /** what the member's menu offers, in order; a tile without one has no More button */
   menu?: MemberMenuItem[];
-  /** what the member is doing, what waits for them or why they are not at work (teamLine.ts); none for a row that has nothing to add */
+  /** what the member is doing, what waits for them or why they are not at work (teamLine.ts); none for a tile that has nothing to add */
   line?: TeamLine | null;
   /** Look first, for a member whose ask waits: opens their chat on that ask */
   look?: () => void;
 }
-
-/** Each status's word and the canvas's tag for it: amber waits on you, blue works, red could not finish. */
-const STATUS: Record<MemberStatus, { word: Key; tag: string }> = {
-  paused: { word: "team.paused", tag: "tag" },
-  needs: { word: "thread.st.needs", tag: "tag warn" },
-  working: { word: "thread.st.running", tag: "tag run" },
-  stuck: { word: "team.stuck", tag: "tag err" },
-  offline: { word: "bot.offline", tag: "tag" },
-  // a member whose agent is still starting: its status is not known yet, so the word says so and the tag has no colour
-  checking: { word: "team.s.checking", tag: "tag" },
-  idle: { word: "thread.st.idle", tag: "tag" },
-};
 
 /** What the rows need from outside the store: whether the runtime can restart an agent, and how. */
 export interface TeamRowOptions {
@@ -90,9 +116,9 @@ export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): Team
   const restart = opts.restart ?? ((bot: string) => void getRestarts().press(bot));
   return selectSidebarBots(s).map((b) => {
     const pinned = s.ui.pinned.includes(b.name);
-    // Edit look and Remove from team are the page's to add (TeamPage, below): the look editor is the page's, and removing is
-    // offered where the runtime lets the owner choose the team.
-    const run: Record<Exclude<MemberAction, "look" | "remove">, () => void | Promise<unknown>> = {
+    // Edit look, Pause and Remove are the page's to add (TeamPage, below): the look editor is the page's, pausing one member is
+    // drawn and not built, and removing is offered where the runtime lets the owner choose the team.
+    const run: Record<Exclude<MemberAction, "look" | "pause" | "remove">, () => void | Promise<unknown>> = {
       new: () => s.newThread(b.name),
       pin: () => s.pinBot(b.name, true),
       unpin: () => s.pinBot(b.name, false),
@@ -112,13 +138,14 @@ export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): Team
       line: teamLine({ status, turn: chat?.turn, asks: mine, jobs: (opts.jobs ?? []).filter((j) => j.bot === b.name), error: chat?.lastTurn?.error, pausedSince: opts.pausedSince ?? null }),
       ...(status === "needs" && newest ? { look: () => void s.jumpToAsk(newest.bot, newest.item.id) } : {}),
       ...(pinned ? { pinned } : {}),
+      ...(b.is_default ? { lead: true } : {}),
       menu: memberActions({ pinned, offline: b.status === "offline", remote: !!b.host, canRestart }).map((action) => ({ action, run: run[action] })),
     };
   });
 }
 
 /** What Pause everyone needs of the page that draws it: the runtime's word on the team, what the page itself holds (the
- *  question, the banner, a request on its way) and what each button does. */
+ *  question and a request on its way) and what each button does. */
 export interface TeamPauseProps {
   state: Load<TeamState>;
   ui: PauseUi;
@@ -134,42 +161,30 @@ export interface TeamPauseProps {
   onOpenJob: (id: string) => void;
 }
 
-function PauseSide({ p, state }: { p: TeamPauseProps; state: TeamState | null }) {
+/** What was running when everyone was paused, and what still happens: under the tiles while the team is paused. */
+function PauseSide({ p, state }: { p: TeamPauseProps; state: TeamState }) {
   const words = pauseWords(state);
-  if (state?.paused)
-    return (
-      <>
-        <h2 className="h2">{t(words.was)}</h2>
-        {state.running.length === 0 && <p className="hint">{t("pause.noneRunning")}</p>}
-        {state.running.map((j) => (
-          <div key={j.id} className="tr">
-            <span className="grow">
-              <button type="button" className="lk strong" onClick={() => p.onOpenJob(j.id)} data-testid={`pause-job-${j.id}`}>
-                {j.title}
-              </button>
-              <span className="mut line">{pausedJobLine(j, p.nameOf, state.holds)}</span>
-            </span>
-          </div>
-        ))}
-        <h2 className="h2">{t("pause.still")}</h2>
-        {words.still.map((k) => (
-          <div key={k} className="tr">
-            <span className="grow">{t(k)}</span>
-          </div>
-        ))}
-      </>
-    );
   return (
-    <>
-      <h2 className="h2">{t("pause.button")}</h2>
-      <p className="hint">{t(words.hint)}</p>
-      <div className="tr">
-        <span className="grow">{t("pause.not1")}</span>
-      </div>
-      <div className="tr">
-        <span className="grow">{t("pause.not2")}</span>
-      </div>
-    </>
+    <section className="side2 tp-paused" aria-label={t(words.was)} data-testid="pause-side">
+      <h2 className="h2">{t(words.was)}</h2>
+      {state.running.length === 0 && <p className="hint">{t("pause.noneRunning")}</p>}
+      {state.running.map((j) => (
+        <div key={j.id} className="tr">
+          <span className="grow">
+            <button type="button" className="lk strong" onClick={() => p.onOpenJob(j.id)} data-testid={`pause-job-${j.id}`}>
+              {j.title}
+            </button>
+            <span className="mut line">{pausedJobLine(j, p.nameOf, state.holds)}</span>
+          </span>
+        </div>
+      ))}
+      <h2 className="h2">{t("pause.still")}</h2>
+      {words.still.map((k) => (
+        <div key={k} className="tr">
+          <span className="grow">{t(k)}</span>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -209,16 +224,14 @@ function PauseQuestion({ p, state }: { p: TeamPauseProps; state: TeamState }) {
 
 /** The three dots of the More button. */
 function MoreGlyph() {
-  return (
-    <Icon name="dots" />
-  );
+  return <Icon name="dots" />;
 }
 
-/** What a menu entry says, in the words the sidebar's member rows used. */
-function itemLabel(action: MemberAction, name: string): string {
+/** What a menu entry says: the flow's words for the three it names (Message, Pause, Remove…) and the sidebar's for the rest. */
+function itemLabel(action: MemberAction): string {
   switch (action) {
     case "new":
-      return t("thread.new", { name });
+      return t("team.menu.message");
     case "pin":
       return t("row.pin");
     case "unpin":
@@ -229,25 +242,33 @@ function itemLabel(action: MemberAction, name: string): string {
       return t("row.start");
     case "look":
       return t("face.edit");
+    case "pause":
+      return t("team.menu.pause");
     case "remove":
-      return t("team.members.remove");
+      return t("team.menu.remove");
   }
 }
 
-/** Choosing who is on the team (item 237e): nobody is added for the owner, who adds each member from its template and removes
- *  one through the shared removal approval. Offered only where the runtime lets the owner choose (`TeamState.templates`). */
+/** Choosing who is on the team (item 237e): the owner removes a member through the shared removal approval, and adds one from a
+ *  template (AddMember.tsx). The removal's question is this page's; what it settled is a toast with Undo. */
 export interface TeamRosterProps {
-  /** the members the owner can add, not on the team yet */
-  templates: { name: string; displayName: string; description: string }[];
   /** a member being added or removed, or a removal settling: every button waits */
   busy: boolean;
-  onAdd: (name: string) => void;
   /** the member whose removal is being asked about */
   removing: { name: string; displayName: string } | null;
   onRemove: () => void;
   onKeep: () => void;
-  /** what the last change did, in words */
-  done: string | null;
+}
+
+/** What Add does on this page: the three places that offer it (the top bar's button, the Add a member tile and the suggested roles
+ *  of a team of Manut alone) share the one answer for whether it can be pressed. */
+export interface TeamAddProps {
+  /** why Add cannot be pressed now ("You're offline", "Practice has a fixed team"), or null when it can */
+  why: string | null;
+  /** the ready roles the runtime offers, not on the team yet: a team of Manut alone suggests them */
+  suggestions: { name: string; displayName: string; description: string }[];
+  /** opens the dialog, already on a role the person chose (a suggestion), or on its first step */
+  onOpen: (template?: string) => void;
 }
 
 /** The question before a member leaves the team, as the People page asks before a helper does: it names the member, says what
@@ -261,7 +282,7 @@ function RemoveQuestion({ r }: { r: TeamRosterProps }) {
       <p>{t("team.members.removeBody", { name })}</p>
       <div className="chips">
         <button type="button" className="btn danger solid" disabled={r.busy} onClick={r.onRemove} data-testid="team-remove-confirm">
-          {t("team.members.removeYes", { name })}
+          {r.busy ? t("team.removing") : t("team.members.removeYes", { name })}
         </button>
         <button type="button" className="btn" autoFocus onClick={r.onKeep} data-testid="team-remove-keep">
           {t("team.members.keep", { name })}
@@ -271,43 +292,13 @@ function RemoveQuestion({ r }: { r: TeamRosterProps }) {
   );
 }
 
-/** The members the owner can add, each from its template, under the team's list. */
-function AddMembers({ r }: { r: TeamRosterProps }) {
-  if (r.templates.length === 0) return null;
-  return (
-    <section className="addm" data-testid="team-add">
-      <h2 className="h2">{t("team.members.addTitle")}</h2>
-      <p className="hint">{t("team.members.addLead")}</p>
-      <ul className="rows">
-        {r.templates.map((m) => (
-          <li key={m.name} className="tli" data-testid={`team-template-${m.name}`}>
-            <div className="rowl trow">
-              <Avatar bot={m.name} size={40} />
-              <span className="grow">
-                <span className="l1">
-                  {m.displayName}
-                  {m.description && <span className="role">{m.description}</span>}
-                </span>
-              </span>
-              <button type="button" className="btn" disabled={r.busy} onClick={() => r.onAdd(m.name)} data-testid={`team-add-${m.name}`}>
-                {t("team.members.add", { name: m.displayName })}
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** What a member is doing under their name, in the canvas's member states: the words (teamLine.ts) and, quietly beside them,
+/** What a member is doing under their status, in the canvas's member states: the words (teamTiles.ts) and, quietly beside them,
  *  how long the turn has run or how many more asks wait. An ask's command is set as code, as Needs you sets it. */
-function TeamLineView({ name, line, nowMs }: { name: string; line: TeamLine; nowMs: number }) {
-  const w = lineWords(line, nowMs);
+function TileLine({ name, detail }: { name: string; detail: TileDetail }) {
   return (
-    <span className="l2 doing" data-testid={`team-line-${name}`} data-kind={line.kind}>
-      <span className="words">{line.kind === "asks" ? <AskLine text={w.words} /> : w.words}</span>
-      {w.meta && <span className="when">{w.meta}</span>}
+    <span className="tt-line" data-testid={`team-line-${name}`} data-kind={detail.kind}>
+      {detail.words && <span className="words">{detail.kind === "asks" ? <AskLine text={detail.words} /> : detail.words}</span>}
+      {detail.meta && <span className="when">{detail.meta}</span>}
     </span>
   );
 }
@@ -317,9 +308,78 @@ function RestartWait({ name, start }: { name: string; start: boolean }) {
   const st = useRestart(name);
   if (st.step !== "restarting") return null;
   return (
-    <span className="tag run" role="status" data-testid={`team-restarting-${name}`}>
+    <span className="tag run tt-restart" role="status" data-testid={`team-restarting-${name}`}>
       {t(start ? "rs.starting" : "rs.restarting")}
     </span>
+  );
+}
+
+/** Tells the person, politely and once, when a member's status changes: "Mali: Working". Nothing is said as the page opens, and
+ *  a member that appears or goes is the toast's to say. The words go into one live region that is already on the page. */
+function TeamSay({ rows }: { rows: readonly { name: string; displayName: string; status: MemberStatus }[] }) {
+  const seen = useRef<Map<string, MemberStatus> | null>(null);
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = new Map(rows.map((r) => [r.name, r.status]));
+    if (!before) return;
+    const changed = rows.filter((r) => before.has(r.name) && before.get(r.name) !== r.status);
+    if (changed.length) setSaid(changed.map((r) => t("team.say.changed", { name: r.displayName, status: tileWord(r.status) })).join(". "));
+  }, [rows]);
+  return (
+    <div role="status" aria-live="polite" className="vh" data-testid="team-say">
+      {said}
+    </div>
+  );
+}
+
+/** Arrow keys, Home and End move the focus among the tiles, and Shift+F10 (or the menu key) opens the menu of the tile that has
+ *  it. Only while the tile itself has the focus, so a key typed in a menu or a dialog is never taken. */
+function gridKey(e: KeyboardEvent<HTMLElement>, onMenu: ((name: string | null) => void) | undefined) {
+  const tile = (e.target as HTMLElement).closest<HTMLElement>("[data-tile]");
+  if (!tile || tile !== e.target) return;
+  if ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") {
+    const name = tile.dataset.member;
+    if (!name || !onMenu) return;
+    e.preventDefault();
+    onMenu(name);
+    return;
+  }
+  const tiles = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-tile]")];
+  const next = nextTile(
+    tiles.indexOf(tile),
+    e.key,
+    tiles.length,
+    columnsOf(tiles.map((el) => el.parentElement?.offsetTop ?? 0)),
+  );
+  if (next === null) return;
+  e.preventDefault();
+  tiles[next]?.focus();
+}
+
+/** Tile-shaped blocks where the tiles will be, the count they had last time, so the grid does not jump when the team arrives. */
+function TeamSkeleton({ count }: { count: number }) {
+  return (
+    <Skeleton label={t("team.loading")} testId="team-skeleton">
+      <div className="tgrid">
+        {Array.from({ length: count }, (_, i) => (
+          <span key={i} className="tt tt-skel">
+            <span className="k-skel tt-skel-face" />
+            <span className="k-skel" style={{ width: "58%" }} />
+            <span className="k-skel" style={{ width: "36%" }} />
+          </span>
+        ))}
+      </div>
+    </Skeleton>
+  );
+}
+
+/** The top bar's Add: the one primary button of the page, which says why when it cannot be pressed. */
+function AddButton({ add }: { add: TeamAddProps }) {
+  return (
+    <Button kind="primary" why={add.why ?? undefined} onClick={() => add.onOpen()} testId="team-add-open">
+      {t("team.add.short")}
+    </Button>
   );
 }
 
@@ -335,6 +395,12 @@ export function TeamView({
   roster,
   joined = null,
   saved = false,
+  load: loadState = "ready",
+  asOf = null,
+  skeleton = 3,
+  onRetry,
+  add: addIn,
+  people,
 }: {
   members: TeamRow[];
   /** the member just added to the team: its face waves once, while it has nothing else to show (item 322) */
@@ -342,8 +408,20 @@ export function TeamView({
   /** a look was just saved: the flow's toast, Saved */
   saved?: boolean;
   pause?: TeamPauseProps;
-  /** adding members from their templates and removing one, where the runtime lets the owner choose the team */
+  /** removing a member, where the runtime lets the owner choose the team */
   roster?: TeamRosterProps;
+  /** Add a member: the top bar's button, the tile and the suggested roles; none for a person who only helps (no Add) */
+  add?: TeamAddProps;
+  /** the People section under the tiles (TeamPeople.tsx); none for a person who only helps */
+  people?: ReactNode;
+  /** how reading the team stands (teamTiles.ts `teamLoad`) */
+  load?: TeamLoad;
+  /** when the team was last read (ms), for the offline line */
+  asOf?: number | null;
+  /** how many tiles the skeleton draws: the count the grid had last time */
+  skeleton?: number;
+  /** Try again, on the error */
+  onRetry?: () => void;
   /** The shop shown, when the person only helps there: its team and Pause everyone are its owner's, so the page lists Buddy,
    *  who holds what waits for them, and says whose the rest is. Pause is never offered for it. */
   helped?: Pick<ShopRow, "name" | "owner"> | null;
@@ -358,26 +436,39 @@ export function TeamView({
   /** why the last action was not taken, in the runtime's own words */
   error?: string | null;
 }) {
+  // A person who only helps at the shop has no Add: choosing the team is its owner's, so the view leaves it out whatever it is given.
+  const add = helped ? undefined : addIn;
   const state = pause?.state.kind === "ready" ? pause.state.value : null;
   const paused = !!state?.paused;
   const loading = pause?.state.kind === "loading";
+  const offline = loadState === "offline";
   // With no one but the lead to stop (or no team at all) there is nothing to pause, so the button is not offered. Pausing can
-  // be undone, so it is the Team board's quiet button, not red, which means failed (item 85i, finding 12); its question's
-  // own Pause everyone stays as the PauseAll board draws it.
+  // be undone, so it is the quiet button, not red, which means failed (item 85i, finding 12); its question's own Pause everyone
+  // stays as the PauseAll board draws it. Offline there is no one to reach, so it waits: the offline line says why.
   const offered = !!pause && members.length > 0 && !(state && state.members.length === 0);
   const acts =
     pause &&
     offered &&
     (paused ? (
-      <button type="button" className="btn dark" disabled={pause.ui.busy} onClick={pause.onResume} data-testid="pause-resume">
-        {t("pause.resume")}
-      </button>
+      <>
+        <button type="button" className="btn dark" disabled={pause.ui.busy || offline} onClick={pause.onResume} data-testid="pause-resume">
+          {t("pause.resume")}
+        </button>
+        {add && <AddButton add={add} />}
+      </>
     ) : (
-      <button type="button" className="btn" disabled={loading || pause.ui.busy} aria-busy={loading || undefined} onClick={pause.onAsk} data-testid="pause-open">
-        {t("pause.button")}
-      </button>
+      <>
+        <button type="button" className="btn" disabled={loading || pause.ui.busy || offline} aria-busy={loading || undefined} onClick={pause.onAsk} data-testid="pause-open">
+          {t("pause.button")}
+        </button>
+        {add && <AddButton add={add} />}
+      </>
     ));
   const now = nowMs ?? pause?.nowMs ?? Date.now();
+  const twice = sameNames(members);
+  const lead = members.find((m) => m.lead)?.name ?? null;
+  // The lead, then who waits, then who works, over eight members; the order the team is listed in otherwise.
+  const ordered = orderTiles(members);
   const notice = error ? (
     <div className="banner err" role="alert" data-testid="team-action-error">
       {error}
@@ -386,111 +477,221 @@ export function TeamView({
     <div className="banner ok" role="status" data-testid="team-look-saved">
       {t("face.saved")}
     </div>
-  ) : roster?.done ? (
-    <div className="banner ok" role="status" data-testid="team-members-done">
-      {roster.done}
-    </div>
   ) : null;
-  const list = members.length ? (
-    <ul className="rows" data-arrive="team" data-arrive-rows=":scope > li" data-flip-list>
-      {members.map((m) => {
-        const st = STATUS[m.status];
-        const open = menu === m.name && !!m.menu?.length;
-        const restarts = !!m.menu?.some((a) => a.action === "restart" || a.action === "start");
-        return (
-          <li key={m.name} className="tli" data-flip={m.name} data-testid={`team-row-${m.name}`}>
-            <div className="rowl trow">
-              <button type="button" className="rowmain" onClick={m.open} data-testid={`team-${m.name}`}>
-                {/* the face says the row's own status, the word beside it (a member just added waves while it is at rest) */}
-                <Avatar bot={m.name} size={40} state={(joined === m.name && m.status === "idle" ? "join" : faceState(m.status)) ?? undefined} />
-                <span className="grow">
-                  <span className="l1">
-                    {m.displayName}
-                    {m.pinned && <span className="pinmark" role="img" aria-label={t("row.pinned")} title={t("row.pinned")} data-testid={`team-pinned-${m.name}`} />}
-                    {m.description && <span className="role">{m.description}</span>}
-                  </span>
-                  {m.line && <TeamLineView name={m.name} line={m.line} nowMs={now} />}
-                </span>
-                {restarts && <RestartWait name={m.name} start={m.status === "offline"} />}
-                <span className={st.tag}>{t(st.word)}</span>
-              </button>
-              {m.look && (
-                <button type="button" className="lk look" onClick={m.look} data-testid={`team-look-${m.name}`}>
-                  {t("home.look")}
-                </button>
-              )}
-              {!!m.menu?.length && (
+
+  /** One member's tile: the face, the name, the role, the status and what is going on, opening the member's chat, with the menu
+   *  beside it. A plain function, so the elements are the view's own. */
+  const tile = (m: TeamRow) => {
+    const open = menu === m.name && !!m.menu?.length;
+    const restarts = !!m.menu?.some((a) => a.action === "restart" || a.action === "start");
+    const detail = tileDetail(m.line, now);
+    const named = tileName(m, twice);
+    const shared = twice.has(m.displayName.trim().toLowerCase());
+    // a member whose name is shared already carries its role after the name, which the sentence then does not say twice
+    const sentence = tileSentence({ name: named, role: shared ? "" : m.description, status: m.status, detail });
+    return (
+      <li key={m.name} className="tt" data-flip={m.name} data-status={m.status} data-testid={`team-row-${m.name}`}>
+        {/* the tile reads as one sentence, and opens the member; its face says its own status, the word beside it (a member just added waves while it is at rest) */}
+        <button type="button" className="tt-main" onClick={m.open} aria-label={sentence} data-tile="" data-member={m.name} data-testid={`team-${m.name}`}>
+          <Avatar bot={m.name} size={44} state={(joined === m.name && m.status === "idle" ? "join" : faceState(m.status)) ?? undefined} />
+          <span className="tt-name">
+            {named}
+            {m.pinned && <span className="pinmark" role="img" aria-label={t("row.pinned")} title={t("row.pinned")} data-testid={`team-pinned-${m.name}`} />}
+          </span>
+          {m.description && (
+            <span className="tt-role" title={m.description}>
+              {m.description}
+            </span>
+          )}
+          <span className="tt-status" data-testid={`team-status-${m.name}`}>
+            <Tag tone={TILE_TONE[m.status]}>{tileWord(m.status)}</Tag>
+          </span>
+          {detail && <TileLine name={m.name} detail={detail} />}
+        </button>
+        {restarts && <RestartWait name={m.name} start={m.status === "offline"} />}
+        {m.look && (
+          <button type="button" className="lk look tt-look" onClick={m.look} data-testid={`team-look-${m.name}`}>
+            {t("home.look")}
+          </button>
+        )}
+        {!!m.menu?.length && (
+          <button
+            type="button"
+            className="ib more tt-more"
+            aria-label={t("row.more", { name: m.displayName })}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            onClick={() => onMenu?.(open ? null : m.name)}
+            data-testid={`team-more-${m.name}`}
+          >
+            <MoreGlyph />
+          </button>
+        )}
+        {open && m.menu && (
+          <div
+            className="tmenu"
+            role="menu"
+            aria-label={t("row.actions", { name: m.displayName })}
+            data-testid={`team-menu-${m.name}`}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                onMenu?.(null);
+                return;
+              }
+              if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+              e.preventDefault();
+              const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+              const at = items.indexOf(document.activeElement as HTMLButtonElement);
+              items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+            }}
+          >
+            {m.menu.map((item) => (
+              <div key={item.action} className={item.action === "remove" ? "tmenu-sep" : undefined}>
                 <button
                   type="button"
-                  className="ib more"
-                  aria-label={t("row.more", { name: m.displayName })}
-                  aria-haspopup="menu"
-                  aria-expanded={open}
-                  onClick={() => onMenu?.(open ? null : m.name)}
-                  data-testid={`team-more-${m.name}`}
-                >
-                  <MoreGlyph />
-                </button>
-              )}
-            </div>
-            {open && m.menu && (
-              <div
-                className="tmenu"
-                role="menu"
-                aria-label={t("row.actions", { name: m.displayName })}
-                data-testid={`team-menu-${m.name}`}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.preventDefault();
+                  role="menuitem"
+                  className={`tmenu-i${item.action === "remove" ? " danger" : ""}`}
+                  aria-disabled={item.why ? true : undefined}
+                  aria-haspopup={item.action === "remove" ? "dialog" : undefined}
+                  aria-label={item.action === "remove" ? t("team.menu.removeAria", { name: m.displayName }) : undefined}
+                  title={item.why}
+                  onClick={() => {
+                    // an entry that cannot be chosen now says why and does nothing: the menu stays open, so the reason is read
+                    if (item.why) return;
                     onMenu?.(null);
-                    return;
-                  }
-                  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-                  e.preventDefault();
-                  const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
-                  const at = items.indexOf(document.activeElement as HTMLButtonElement);
-                  items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
-                }}
-              >
-                {m.menu.map((item) => (
-                  <button
-                    key={item.action}
-                    type="button"
-                    role="menuitem"
-                    className="tmenu-i"
-                    onClick={() => {
-                      onMenu?.(null);
-                      void item.run();
-                    }}
-                    data-testid={`team-menu-${item.action}-${m.name}`}
-                  >
-                    {item.action === "new" && <NewThreadIcon />}
-                    <span className="tmenu-l">{itemLabel(item.action, m.displayName)}</span>
-                  </button>
-                ))}
+                    void item.run();
+                  }}
+                  data-testid={`team-menu-${item.action}-${m.name}`}
+                >
+                  {item.action === "new" && <NewThreadIcon />}
+                  <span className="tmenu-l">{itemLabel(item.action)}</span>
+                </button>
+                {item.why && (
+                  <span className="tmenu-why" data-testid={`team-menu-why-${item.action}-${m.name}`}>
+                    {item.why}
+                  </span>
+                )}
               </div>
+            ))}
+          </div>
+        )}
+        {restarts && <RestartLine bot={{ name: m.name, display_name: m.displayName }} testId={`team-restart-line-${m.name}`} />}
+      </li>
+    );
+  };
+
+  const grid = (
+    <ul
+      className="tgrid"
+      aria-label={t("team.grid")}
+      data-arrive="team"
+      data-arrive-rows=":scope > li"
+      data-flip-list
+      data-many={members.length > MANY_MEMBERS ? "" : undefined}
+      onKeyDown={(e) => gridKey(e, onMenu)}
+    >
+      {ordered.map(tile)}
+      {add && (
+        <li className="tt tt-addli">
+          <button
+            type="button"
+            className="tt-main tt-add"
+            aria-disabled={add.why ? true : undefined}
+            aria-describedby={add.why ? "team-add-why" : undefined}
+            title={add.why ?? undefined}
+            onClick={() => !add.why && add.onOpen()}
+            data-tile=""
+            data-testid="team-add-tile"
+          >
+            <span className="tt-glyph" aria-hidden="true">
+              <Icon name="plus" size={20} />
+            </span>
+            <span className="tt-name">{t("team.add.tile")}</span>
+            {add.why && (
+              <span id="team-add-why" className="tt-why" data-testid="team-add-why">
+                {add.why}
+              </span>
             )}
-            {restarts && <RestartLine bot={{ name: m.name, display_name: m.displayName }} testId={`team-restart-line-${m.name}`} />}
-          </li>
-        );
-      })}
+          </button>
+        </li>
+      )}
     </ul>
-  ) : helped ? null : (
-    <Empty icon={<MenuIcon row="team" />} title={t("team.emptyTitle")} text={t("team.emptyText")} testId="team-empty" />
   );
+
+  // A team of Manut alone: three roles to start with, each opening the dialog on that role.
+  const first = members.length === 1 && !!lead && !!add && !add.why && add.suggestions.length > 0;
+  const suggest = first && add && (
+    <section className="tsug" aria-labelledby="team-suggest-title" data-testid="team-suggest">
+      <h2 id="team-suggest-title" className="hint">
+        {t("team.first.suggest")}
+      </h2>
+      <ul className="tgrid tsug-grid">
+        {add.suggestions.slice(0, 3).map((r) => (
+          <li key={r.name} className="tt">
+            <button type="button" className="tt-main tt-sug" onClick={() => add.onOpen(r.name)} data-testid={`team-suggest-${r.name}`}>
+              <Avatar bot={r.name} size={36} />
+              <span className="tt-name">{r.displayName}</span>
+              <span className="tt-role" title={r.description}>
+                {r.description}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+
+  const states =
+    loadState === "error" ? (
+      <Banner
+        tone="bad"
+        icon={<Icon name="circle-alert" />}
+        action={
+          onRetry && (
+            <Button kind="secondary" onClick={onRetry} testId="team-retry">
+              {t("team.load.retry")}
+            </Button>
+          )
+        }
+        testId="team-load-error"
+      >
+        <strong>{t("team.load.errorTitle")}.</strong> {t("team.load.errorLine")}
+      </Banner>
+    ) : loadState === "loading" ? (
+      <TeamSkeleton count={skeleton} />
+    ) : (
+      <>
+        {offline && (
+          <Banner tone="warn" icon={<Icon name="clock" />} say={offlineLine(asOf)} testId="team-offline">
+            {offlineLine(asOf)}
+          </Banner>
+        )}
+        {members.length ? (
+          <>
+            {grid}
+            {suggest}
+          </>
+        ) : helped ? null : (
+          <Empty icon={<MenuIcon row="team" />} title={t("team.emptyTitle")} text={t("team.emptyText")} testId="team-empty" />
+        )}
+      </>
+    );
+
   if (!pause || helped)
     return (
-      <MenuPageFrame page="team" title={t("menu.team")}>
+      <MenuPageFrame page="team" title={t("menu.myTeam")}>
         <div className="pane">
           {notice}
-          {list}
+          {states}
           {helped && <OwnersOnly shop={helped} screen="team" icon={<MenuIcon row="team" />} onNeeds={onNeeds} />}
         </div>
+        <TeamSay rows={members} />
       </MenuPageFrame>
     );
   return (
-    <MenuPageFrame page="team" title={t("menu.team")} acts={acts || undefined}>
-      <div className="teamp">
+    <MenuPageFrame page="team" title={t("menu.myTeam")} acts={acts || undefined}>
+      <div className="teamp tp">
         <div className="pane">
           {pause.ui.error && (
             <div className="banner err" role="alert" data-testid="pause-error">
@@ -498,11 +699,6 @@ export function TeamView({
             </div>
           )}
           {state && !paused && pause.ui.ask && <PauseQuestion p={pause} state={state} />}
-          {state && paused && (
-            <div className="banner warn" role="status" data-testid="pause-banner">
-              {t(pauseWords(state).banner, { since: sinceText(state.since ?? pause.nowMs / 1000, pause.nowMs) })}
-            </div>
-          )}
           {state && !paused && pause.ui.back && (
             <div className="banner ok" role="status" data-testid="pause-back">
               {t("pause.back")}
@@ -510,13 +706,12 @@ export function TeamView({
           )}
           {notice}
           {roster && <RemoveQuestion r={roster} />}
-          {list}
-          {roster && <AddMembers r={roster} />}
+          {states}
+          {state && paused && loadState !== "error" && loadState !== "loading" && <PauseSide p={pause} state={state} />}
+          {people}
         </div>
-        <aside className="side2" data-testid="pause-side">
-          <PauseSide p={pause} state={state} />
-        </aside>
       </div>
+      <TeamSay rows={members} />
     </MenuPageFrame>
   );
 }
@@ -531,7 +726,7 @@ export function TeamPage() {
   // back to its button when it closes, unless the person has already put it somewhere else.
   const opened = useRef<string | null>(null);
   useEffect(() => {
-    if (menu) document.querySelector<HTMLElement>(`[data-testid="team-menu-${menu}"] button`)?.focus();
+    if (menu) document.querySelector<HTMLElement>(`[data-testid="team-menu-${menu}"] button:not([aria-disabled="true"])`)?.focus();
     else if (opened.current && (!document.activeElement || document.activeElement === document.body)) document.querySelector<HTMLElement>(`[data-testid="team-more-${opened.current}"]`)?.focus();
     opened.current = menu;
     if (!menu) return;
@@ -551,24 +746,24 @@ export function TeamPage() {
   const jobs = useJobs();
   const now = useNow(s.bots.some((b) => b.running || !!s.chats[b.name]?.turn), 5_000);
   const pausedSince = state.kind === "ready" && state.value.paused ? state.value.since : null;
-  // Choosing the team (item 237e), where the runtime offers it: the members' templates not on the team yet, Add for each, and
-  // Remove from team in each member's menu but the lead's, through the shared removal approval.
+  // Choosing the team (item 237e), where the runtime offers it: the members' templates not on the team yet, offered by Add, and
+  // Remove… in each member's menu but the lead's, through the shared removal approval.
   const templates = state.kind === "ready" ? state.value.templates : undefined;
   const [removing, setRemoving] = useState<{ name: string; displayName: string; intent: RemovalIntent } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<string | null>(null);
   // The member just added, whose face waves once (item 322), until the next change of the team.
   const [joined, setJoined] = useState<string | null>(null);
   // The look editor (item 322) on the member it was opened for, and its Saved, until the next thing done here.
   const [editing, setEditing] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // The Add dialog, open on its first step or on a role the person chose from a suggestion.
+  const [adding, setAdding] = useState<{ template: string | null } | null>(null);
   const slot = useRef(new RemovalSlot()).current;
   // Leaving the page settles an open removal no and stops one whose approval is still being decided from being carried out.
   useEffect(() => () => slot.drop(), [slot]);
-  const changeTeam = async (change: () => Promise<TeamState | null>, said: string) => {
+  const changeTeam = async (change: () => Promise<TeamState | null>) => {
     setBusy(true);
     setError(null);
-    setDone(null);
     setSaved(false);
     setJoined(null);
     try {
@@ -576,7 +771,6 @@ export function TeamPage() {
       // Nothing changed: the owner pressed Keep while the removal was being approved, so it was never carried out.
       if (!next) return false;
       setState({ kind: "ready", value: next });
-      setDone(said);
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String((e as { message?: unknown })?.message ?? e));
@@ -586,7 +780,6 @@ export function TeamPage() {
     }
   };
   const askRemove = (name: string, displayName: string) => {
-    setDone(null);
     const intent = new RemovalIntent({
       open: () => s.teamRemoval(name),
       decide: async (approval, approve) => void (await s.teamRemovalDecision(approval, approve)),
@@ -618,22 +811,36 @@ export function TeamPage() {
     setEditing(null);
     setSaved(didSave);
   };
-  const members = teamRows(s, { jobs, pausedSince }).map((r) => {
-    const lead = !!s.bots.find((b) => b.name === r.name)?.is_default;
+  const online = s.conn === "open";
+  const rows = teamRows(s, { jobs, pausedSince }).map((r) => {
+    const lead = !!r.lead;
     const own = (r.menu ?? []).map((item) => ({ ...item, run: () => report(item.run) }));
-    // Edit look stands where the team flow's menu has it, second after Message (here New thread), or first when the member
-    // offers no new thread; Remove stays last, after the rest.
-    const at = own[0]?.action === "new" ? 1 : 0;
-    const look = r.name !== BUDDY && !helped ? [{ action: "look" as const, run: () => openLook(r.name) }] : [];
-    const menu = [...own.slice(0, at), ...look, ...own.slice(at),
-      ...(templates && !lead ? [{ action: "remove" as const, run: () => askRemove(r.name, r.displayName) }] : [])];
-    return { ...r, menu };
+    return {
+      ...r,
+      menu: memberMenu({
+        own,
+        look: r.name !== BUDDY && !helped ? () => openLook(r.name) : null,
+        pause: !lead && !helped,
+        remove: templates && !lead ? () => askRemove(r.name, r.displayName) : null,
+        offline: !online,
+      }),
+    };
   });
+  // Undo for a removal: the member comes back from its template, which is all a removal ever took away. It is the toast's, so
+  // it still works after the person has left this page; a refusal is said by a toast of its own.
+  const undoRemove = async (name: string, displayName: string) => {
+    try {
+      const next = await getStore().actions.teamAdd(name);
+      sharedPause.set(next);
+      setState({ kind: "ready", value: next });
+      setJoined(name);
+      sayToast(t("team.members.restored", { name: displayName }));
+    } catch {
+      sayToast(t("team.undoFailed", { name: displayName }));
+    }
+  };
   const roster: TeamRosterProps | undefined = templates && {
-    templates: templates.map((name) => ({ name, displayName: MEMBER_TEMPLATES[name]?.name ?? name,
-      description: MEMBER_TEMPLATES[name] ? t(MEMBER_TEMPLATES[name].role) : "" })),
     busy,
-    onAdd: (name) => void changeTeam(() => s.teamAdd(name), t("team.members.added", { name: MEMBER_TEMPLATES[name]?.name ?? name })).then((ok) => ok && setJoined(name)),
     removing,
     onRemove: () => {
       if (!removing) return;
@@ -645,23 +852,26 @@ export function TeamPage() {
         if (!after && !went) return null;
         if (!after) throw new Error(t("rt.change.noReply"));
         return after;
-      }, t("team.members.removed", { name: displayName })).then((ok) => {
-        if (ok) slot.clear();
-        return ok && setRemoving(null);
+      }).then((ok) => {
+        if (!ok) return;
+        slot.clear();
+        setRemoving(null);
+        // The removal deleted nothing, so Undo is the member added again from its own template, for as long as the toast holds it.
+        sayToast(t("team.members.removed", { name: displayName }), () => void undoRemove(name, displayName));
       });
     },
     onKeep: () => {
       slot.drop();
       setRemoving(null);
     },
-    done,
   };
   // The team's state is read when the page opens and again whenever a member is paused or resumed, from anywhere, and when
   // the switcher shows another shop.
   const held = s.bots.map((b) => (b.paused ? b.name : "")).join();
   // Who is on the team too: the templates offered are the ones nobody on it already is, so a change of members between two
   // unpaused teams must read them again (CodeRabbit, 4 Dec 2026).
-  const memberNames = s.bots.map((b) => b.name).join();
+  const memberKey = s.bots.map((b) => b.name).join();
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     if (helped) return;
     let live = true;
@@ -671,12 +881,27 @@ export function TeamPage() {
     return () => {
       live = false;
     };
-    // `helped` is read by its id: a new object for the same shop reads nothing again.
+    // `helped` is read by its id: a new object for the same shop reads nothing again. `reads` is Try again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [held, memberNames, helped?.id]);
+  }, [held, memberKey, helped?.id, reads]);
+  // Whatever the page learns of the team, the banner over every page learns with it.
+  useEffect(() => {
+    if (state.kind === "ready") sharedPause.set(state.value);
+  }, [state]);
+
+  // How the read of the team stands. The team is the store's: it is read when the app starts and kept by the bridge's events, so
+  // the page is loading until that first read, an error when the runtime was never reached, and offline once the connection is
+  // lost, with the team as it last was. The moment the team was last live is when the page last saw the connection open.
+  const lastLive = useRef<number | null>(null);
+  if (s.conn === "open") lastLive.current = Date.now();
+  const loadState = teamLoad({ conn: s.conn, read: s.hello !== null, members: s.bots.length });
+  // What the skeleton keeps of this team for next time.
+  const count = rows.length;
+  useEffect(() => keepTileCount(count), [count]);
+  const [skeleton] = useState(() => lastTileCount());
 
   // The command palette offers Pause everyone while this page offers it: the button's own question, nothing more.
-  const offersPause = !helped && members.length > 0 && !(state.kind === "ready" && (state.value.paused || state.value.members.length === 0)) && state.kind !== "loading" && !ui.busy;
+  const offersPause = !helped && rows.length > 0 && !(state.kind === "ready" && (state.value.paused || state.value.members.length === 0)) && state.kind !== "loading" && !ui.busy && online;
   const askPause = () => (state.kind === "unavailable" ? dispatch({ type: "failed", message: state.message }) : dispatch({ type: "ask" }));
   const askRef = useRef(askPause);
   askRef.current = askPause;
@@ -690,10 +915,27 @@ export function TeamPage() {
     dispatch(step.action);
   };
 
+  // Add, for an owner: the ready roles not on the team yet, and why it cannot be pressed (the runtime lets the owner choose the
+  // team only where it gave templates; and adding reaches the runtime, so it waits for a connection).
+  const offer: AddMemberOffer = addMemberOffer({
+    templates,
+    unread: state.kind !== "ready",
+    online,
+    names: s.bots.map((b) => b.display_name),
+    renames: can("rename"),
+  });
+  const add: TeamAddProps | undefined = helped
+    ? undefined
+    : {
+        why: offer.why,
+        suggestions: offer.roles.map((r) => ({ name: r.name, displayName: r.displayName, description: r.role })),
+        onOpen: (template) => setAdding({ template: template ?? null }),
+      };
+
   return (
     <>
       <TeamView
-        members={members}
+        members={rows}
         nowMs={now}
         menu={menu}
         onMenu={setMenu}
@@ -701,8 +943,17 @@ export function TeamPage() {
         helped={helped}
         joined={joined}
         saved={saved}
+        load={loadState}
+        asOf={lastLive.current}
+        skeleton={skeleton}
+        onRetry={() => {
+          void s.reloadBots();
+          setReads((n) => n + 1);
+        }}
         onNeeds={() => s.openPage("needs")}
         {...(roster ? { roster } : {})}
+        {...(add ? { add } : {})}
+        people={helped ? undefined : <TeamPeople />}
         pause={{
           state,
           ui,
@@ -717,6 +968,25 @@ export function TeamPage() {
         }}
       />
       {editing && <LookEditor member={editing} onClose={() => closeLook(false)} onSaved={() => closeLook(true)} />}
+      {adding && (
+        <AddMember
+          offer={offer}
+          first={adding.template}
+          onClose={() => setAdding(null)}
+          onAdded={(name, displayName, later, team) => {
+            setAdding(null);
+            // the team as the runtime now has it, which the banner over every page and the next read of the page agree with
+            sharedPause.set(team);
+            setState({ kind: "ready", value: team });
+            setJoined(name);
+            sayToast(t("team.add.here", { name: displayName }), {
+              say: t("team.add.joined", { name: displayName }),
+              action: { label: t("team.add.firstJob"), run: () => void s.selectBot(name) },
+            });
+            if (later) sayToast(t("team.add.later", { name: displayName }));
+          }}
+        />
+      )}
     </>
   );
 }

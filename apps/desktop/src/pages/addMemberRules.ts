@@ -1,0 +1,163 @@
+// Adding a member (item 327; the redesign's team flow, "Add a member"): the dialog's rules, apart from drawing it, so each is
+// tested on its own. Which roles are on offer and why Add cannot be pressed, the name a member may have, what each power says
+// and which answers it can take, and which steps the dialog has for a role.
+//
+// What the runtime lets this dialog do is narrower than what the flow draws, and the dialog draws the rest unavailable, with
+// its reason, rather than leave it out or pretend: the connected runtime adds a member from a ready template, by the template's
+// own name (`team.add`), and keeps no choice of powers, since what a member may do is the one roster in @manut/member-grants.
+import { mayChoose, powersOf, standingAnswer, type Capability, type PowerAnswer } from "@manut/member-grants";
+import { t, type Key } from "../i18n";
+import { MEMBER_TEMPLATES, type TeamState } from "../runtime/mission";
+
+/** The most characters a member's name has ("Names are 1 to 20 characters, Thai or Latin; emoji are dropped"). */
+export const MAX_MEMBER_NAME = 20;
+
+/** What may stand in a name: letters of any script (Thai and Latin included) with their marks (a Thai vowel or tone mark is one),
+ *  digits, a space, and an apostrophe, a full stop and a hyphen. Emoji and other symbols are dropped. */
+const NAME_CHARS = /[\p{L}\p{M}\p{N} '.-]/u;
+/** The marks that make a symbol an emoji (variation selectors, the keycap and the other combining marks for symbols): they are
+ *  `\p{M}`, so they would stay behind as a stray mark when the emoji itself is dropped. */
+const SYMBOL_MARKS = /[︀-️⃐-⃿]/u;
+
+/** A name as it is typed: what cannot be in a name is dropped as it is typed, and runs of spaces are squeezed, but a space at the
+ *  end stays, since the next letter is on its way. It is never cut: a name that is too long is said to be (`nameProblem`). */
+export function typedName(raw: string): string {
+  const kept = Array.from(raw.normalize("NFC"))
+    .filter((ch) => NAME_CHARS.test(ch) && !SYMBOL_MARKS.test(ch))
+    .join("");
+  return kept.replace(/ {2,}/g, " ").replace(/^ /, "");
+}
+
+/** The name the member goes by: what was typed, trimmed. */
+export const finalName = (raw: string): string => typedName(raw).trim();
+
+/** The characters of a name as a person counts them: a Thai letter with its tone mark is two, an emoji (dropped before this) none. */
+export const nameLength = (name: string): number => Array.from(name).length;
+
+/** What is wrong with a name, if anything: nothing typed, more than 20 characters, or the name of a member the team already has
+ *  (compared without regard to case, since "mali" and "Mali" are one person to the owner). */
+export function nameProblem(name: string, onTeam: readonly string[]): "empty" | "long" | "taken" | null {
+  const clean = finalName(name);
+  if (!clean) return "empty";
+  if (nameLength(clean) > MAX_MEMBER_NAME) return "long";
+  const key = clean.toLowerCase();
+  return onTeam.some((n) => n.trim().toLowerCase() === key) ? "taken" : null;
+}
+
+/** One power as the dialog's second step shows it: what it is in words, what the member does with it today (`standing`), and
+ *  which answers the rules would allow, since a write can never be Allowed. */
+export interface PowerRow {
+  id: string;
+  label: string;
+  standing: Exclude<PowerAnswer, "never">;
+  /** the answers a person could give, in the order the flow shows them: Allowed, Asks first, Never */
+  choices: { answer: PowerAnswer; may: boolean }[];
+}
+
+const CAPABILITY_WORDS: Readonly<Record<string, Key>> = {
+  read_orders: "addm.cap.read_orders",
+  order_status: "addm.cap.order_status",
+  reply_customers: "addm.cap.reply_customers",
+  place_orders: "addm.cap.place_orders",
+  change_orders: "addm.cap.change_orders",
+  draft_posts: "addm.cap.draft_posts",
+  publish_posts: "addm.cap.publish_posts",
+  read_payments: "addm.cap.read_payments",
+  check_slips: "addm.cap.check_slips",
+  draft_books: "addm.cap.draft_books",
+  confirm_payment: "addm.cap.confirm_payment",
+  send_books: "addm.cap.send_books",
+  ask_refund: "addm.cap.ask_refund",
+  append_books: "addm.cap.append_books",
+};
+
+const ANSWERS: readonly PowerAnswer[] = ["allowed", "ask", "never"];
+
+/** The powers of a role, from the roster the rules read (`@manut/member-grants`), each in words. A capability the dictionary has
+ *  no words for is left out, never shown by its id. */
+export function powerRows(member: string): PowerRow[] {
+  return powersOf(member).flatMap((c: Capability) => {
+    const word = CAPABILITY_WORDS[c.id];
+    return word ? [{ id: c.id, label: t(word), standing: standingAnswer(c), choices: ANSWERS.map((answer) => ({ answer, may: mayChoose(c, answer) })) }] : [];
+  });
+}
+
+/** Whether a role's jobs run through a sign-in (a shop's site, a bank feed): the third step asks about it. */
+export function needsSignIn(member: string): boolean {
+  return powersOf(member).some((c) => c.needsConnection);
+}
+
+/** A ready role on offer: the template's own name, and what the member does in the onboarding's words. */
+export interface AddRole {
+  name: string;
+  displayName: string;
+  role: string;
+}
+
+/** What the dialog is offered by the page: the ready roles, why Add cannot be pressed, and what the dialog needs to check a name. */
+export interface AddMemberOffer {
+  /** the ready roles not on the team yet, in the order the runtime lists them */
+  roles: AddRole[];
+  /** why Add cannot be pressed now, in words, or null when it can */
+  why: string | null;
+  /** the roles could not be read, so the dialog offers none and says so (the flow's Empty: "Start from scratch is offered alone") */
+  failed: boolean;
+  /** the names of the members on the team, for "You already have a Mali" */
+  names: string[];
+  /** the runtime can rename a member, so the name is the person's to choose; otherwise a member keeps its template's name */
+  renames: boolean;
+}
+
+/** The offer for the team as it stands. The runtime lets the owner choose the team only where its state lists templates
+ *  (`TeamState.templates`): Practice's fixed team lists none, which the page says in words; and adding reaches the runtime, so it
+ *  waits for a connection. A team state that has not been read cannot offer roles: the dialog says they did not load. */
+export function addMemberOffer(i: { templates: readonly string[] | undefined; unread: boolean; online: boolean; names: string[]; renames: boolean }): AddMemberOffer {
+  const roles = (i.templates ?? []).flatMap((name) => {
+    const known = MEMBER_TEMPLATES[name];
+    return known ? [{ name, displayName: known.name, role: t(known.role) }] : [];
+  });
+  const why = !i.online ? t("team.why.offline") : !i.unread && i.templates === undefined ? t("team.why.fixed") : null;
+  return { roles, why, failed: i.unread, names: i.names, renames: i.renames };
+}
+
+/** The dialog's steps for a role: pick a role, name it and see what it may do, and, for a role that works through a sign-in,
+ *  connect it or leave that for later. */
+export type AddStep = "role" | "name" | "connect";
+
+/** The steps a dialog goes through, in order, for the role chosen. Before one is chosen the count is the longest there is, which
+ *  is every ready role's today, so "Step 1 of 3" does not become "Step 2 of 3" as the person picks. */
+export function stepsFor(role: string | null): AddStep[] {
+  return role === null || needsSignIn(role) ? ["role", "name", "connect"] : ["role", "name"];
+}
+
+/** What the primary button does at a step, which is how the dialog moves on: Add on the last step the role has, and on the one
+ *  before a sign-in step, a step on. A role that needs no sign-in adds at the name step. Picking a role adds nothing, whatever
+ *  the steps are: the role step has no primary button, and a role that is not chosen yet has no steps after it. */
+export function addsAt(role: string | null, step: AddStep): boolean {
+  const steps = stepsFor(role);
+  return step !== "role" && step === steps[steps.length - 1];
+}
+
+/** Adds the member from its template and, where the runtime renames members and the person chose another name, renames it once it
+ *  is on the team. A refused rename leaves the member on the team under its own name, which the toast then shows: the dialog never
+ *  says a name the runtime did not take, and never undoes an add that worked because a rename did not. A refused add throws, with
+ *  nothing created, and the dialog keeps what the person chose. */
+export async function addTeamMember(i: {
+  member: Pick<AddRole, "name" | "displayName">;
+  typed: string;
+  renames: boolean;
+  add: (template: string) => Promise<TeamState>;
+  rename: (template: string, name: string) => Promise<unknown>;
+}): Promise<{ team: TeamState; displayName: string }> {
+  const team = await i.add(i.member.name);
+  const wanted = finalName(i.typed);
+  if (i.renames && wanted !== i.member.displayName) {
+    try {
+      await i.rename(i.member.name, wanted);
+      return { team, displayName: wanted };
+    } catch {
+      /* it stays under its own name */
+    }
+  }
+  return { team, displayName: i.member.displayName };
+}

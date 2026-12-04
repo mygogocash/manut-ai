@@ -7,7 +7,7 @@ import type { TagTone } from "@manut/ui-kit";
 import { hhmm } from "../app/time";
 import { t, type Key } from "../i18n";
 import type { RuntimeStatus } from "../runtime/adapter";
-import type { MemberStatus } from "./team";
+import type { MemberMenuItem, MemberStatus } from "./team";
 import { lineWords, type TeamLine } from "./teamLine";
 
 /** The kit's tag tone for each status: blue works, amber waits on the person, red could not finish, the rest are still. */
@@ -161,4 +161,44 @@ export function keepTileCount(n: number, store: Keep | null = keep()): void {
   } catch {
     // storage full or refused: the next skeleton has the default count, which is all that is lost
   }
+}
+
+/** The two ways the page's own entries join what the runtime offers a member (team.ts `memberActions`): in the flow's order,
+ *  Message, Edit look, Pause, then Pin and Restart, which the flow does not draw but the members have, and Remove… last, after
+ *  a line. `look` is null for Manut, whose face is the logo; `pause` is null for Manut, which only Pause everyone stops; `remove`
+ *  is null where the runtime does not let the owner choose the team, and for Manut. Pause is drawn with its reason: no runtime
+ *  pauses one member alone. Remove waits for a connection, as it has to reach the runtime (the flow's Offline). */
+export function memberMenu(i: {
+  own: readonly MemberMenuItem[];
+  look: (() => void) | null;
+  pause: boolean;
+  remove: (() => void) | null;
+  offline: boolean;
+}): MemberMenuItem[] {
+  const first = i.own[0]?.action === "new" ? 1 : 0;
+  return [
+    ...i.own.slice(0, first),
+    ...(i.look ? [{ action: "look" as const, run: i.look }] : []),
+    ...(i.pause ? [{ action: "pause" as const, run: () => {}, why: t("team.menu.pauseWhy") }] : []),
+    ...i.own.slice(first),
+    ...(i.remove ? [{ action: "remove" as const, run: i.remove, ...(i.offline ? { why: t("team.why.offline") } : {}) }] : []),
+  ];
+}
+
+/** The names two or more members go by, lower-cased, so a tile can say which is which. */
+export function sameNames(rows: readonly { displayName: string }[]): Set<string> {
+  const seen = new Set<string>();
+  const twice = new Set<string>();
+  for (const r of rows) {
+    const key = r.displayName.trim().toLowerCase();
+    (seen.has(key) ? twice : seen).add(key);
+  }
+  return twice;
+}
+
+/** What a tile calls a member: the name, and after it the role when another member has the same name (the flow's edge case:
+ *  "Two members with the same name get their role after the name everywhere"). A member without a role is the name alone. */
+export function tileName(row: { displayName: string; description: string }, twice: ReadonlySet<string>): string {
+  const same = twice.has(row.displayName.trim().toLowerCase()) && row.description;
+  return same ? t("team.same", { name: row.displayName, role: row.description }) : row.displayName;
 }

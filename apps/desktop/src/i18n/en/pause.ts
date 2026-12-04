@@ -41,4 +41,8 @@ export const pause = {
   "pause.r.hint": "One button stops every routine of the team. Use it when something looks wrong and you want to look first.",
   "pause.not1": "It does not unsend anything.",
   "pause.not2": "It does not take your pages offline.",
+  // what a screen reader hears once when the Paused banner arrives on a page (Banner `say`)
+  "pause.say": "Everyone is paused.",
+  // Resume, on the banner over every page, while it works (the kit's busy button holds its width)
+  "pause.resuming": "Resuming…",
 };

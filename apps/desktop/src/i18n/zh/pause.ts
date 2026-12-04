@@ -43,4 +43,8 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.r.hint": "一个按钮就能停下团队的所有定时任务。当你觉得哪里不对、想先看一看时可以用它。",
   "pause.not1": "它不会撤回任何已发出的内容。",
   "pause.not2": "它不会让你的页面下线。",
+  // what a screen reader hears once when the Paused banner arrives on a page (Banner `say`)
+  "pause.say": "所有人已暂停。",
+  // Resume, on the banner over every page, while it works (the kit's busy button holds its width)
+  "pause.resuming": "正在恢复…",
 };

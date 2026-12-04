@@ -1,6 +1,7 @@
 // Pause everyone, which is the Team page's own (the design canvas's "Team: pause everyone"): the button in its top bar, the
-// question, the banners, each member's tag and the side panel, drawn with react-dom/server from what the demo runtime says
-// of the team (started at 10:00 on Sunday 22 November). The last tests run the call on the demo runtime and the connected
+// question, each member's tag and, while paused, what was running and what still happens under the tiles, drawn with
+// react-dom/server from what the demo runtime says of the team (started at 10:00 on Sunday 22 November). The banner over every
+// page is not this page's any more (app/PauseBanner.test.tsx). The last tests run the call on the demo runtime and the connected
 // one's refusal.
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
@@ -48,17 +49,14 @@ const ui = (over: Partial<PauseUi>): PauseUi => ({ ...PAUSE_START, ...over });
 afterEach(() => setLang("en"));
 
 describe("Pause everyone before it is asked", () => {
-  it("offers one button in the top bar, and says what it does and does not do beside the team", async () => {
+  it("offers one button in the top bar and no panel beside the team: what pausing does is said by the question it opens", async () => {
     const rt = await demoRuntime();
     const html = draw({ kind: "ready", value: await rt.request("team.state", {}) });
     // the Team board's quiet button, not red: pausing can be undone (item 85i)
     expect(html).toMatch(/<button[^>]*class="btn"[^>]*data-testid="pause-open"[^>]*>Pause everyone<\/button>/);
     expect(html).not.toContain("disabled");
-    const side = words(after(html, "pause-side"));
-    expect(side).toContain("Pause everyone");
-    expect(side).toContain("One button stops the whole team at the next safe point. Use it when something looks wrong and you want to look first.");
-    expect(side).toContain("It does not unsend anything.");
-    expect(side).toContain("It does not take your pages offline.");
+    // the redesign's My team has the tiles and the people, not an explainer: an idle page draws no side panel at all
+    expect(html).not.toContain('data-testid="pause-side"');
     for (const id of ["pause-dialog", "pause-banner", "pause-back", "pause-error"]) expect(html, id).not.toContain(`data-testid="${id}"`);
     // the team is still listed as it was
     expect(words(html)).toContain("Nam");
@@ -134,15 +132,15 @@ describe("while everyone is paused", () => {
     return { state, rows, html: draw({ kind: "ready", value: state }, {}, rows) };
   };
 
-  it("says since when, and that nothing is drafted, sent, posted or paid", async () => {
+  it("draws no banner of its own: the one over every page says since when, and is app/PauseBanner.tsx's", async () => {
     const { html } = await paused();
-    expect(html).toMatch(/role="status"[^>]*data-testid="pause-banner"|data-testid="pause-banner"[^>]*role="status"/);
-    expect(words(after(html, "pause-banner"))).toMatch(/^ *Everyone is paused since 10:00\. Nothing is drafted, sent, posted or paid\./);
+    expect(html).not.toContain('data-testid="pause-banner"');
   });
 
   it("tags each paused member Paused, and not the lead, who keeps answering", async () => {
     const { html } = await paused();
-    expect(count(html, "tag\">Paused<")).toBe(4);
+    // the kit's tag: a dot, then the word
+    expect(count(html, '<i aria-hidden="true"></i>Paused<')).toBe(4);
   });
 
   it("offers Resume everyone in place of Pause everyone, and no question", async () => {
@@ -191,7 +189,7 @@ describe("after Resume everyone", () => {
     expect(words(after(html, "pause-back"))).toMatch(/^ *Everyone is back at work\./);
     expect(html).toContain('data-testid="pause-open"');
     expect(html).not.toContain('data-testid="pause-banner"');
-    expect(count(html, "tag\">Paused<")).toBe(0);
+    expect(count(html, '<i aria-hidden="true"></i>Paused<')).toBe(0);
   });
 });
 
@@ -204,8 +202,8 @@ describe("on the connected runtime", () => {
     const pressed = draw(refusal, { ui: ui({ ask: true, error: "Not yet: Connected mode cannot show this for now. It comes in a later version." }) });
     expect(words(after(pressed, "pause-error"))).toContain("Not yet: Connected mode cannot show this for now. It comes in a later version.");
     expect(pressed).not.toContain('data-testid="pause-dialog"');
-    // the explainer is still honest: it says what Pause everyone is, which is true of the button
-    expect(words(after(pressed, "pause-side"))).toContain("It does not unsend anything.");
+    // a runtime that cannot say whom it would stop has nothing to explain beside the tiles either
+    expect(pressed).not.toContain('data-testid="pause-side"');
   });
 });
 

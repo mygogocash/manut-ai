@@ -1,0 +1,239 @@
+// The Add a member dialog's rules, apart from drawing it (addMemberRules.ts; the redesign's team flow, "Add a member"): which roles
+// are on offer and why Add cannot be pressed, the name a member may have, what each power says and which answers it can take, and
+// which steps the dialog has for a role.
+import { powersOf } from "@manut/member-grants";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLang } from "../i18n";
+import { MEMBER_TEMPLATES } from "../runtime/mission";
+import { addMemberOffer, addsAt, addTeamMember, finalName, MAX_MEMBER_NAME, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName } from "./addMemberRules";
+
+afterEach(() => setLang("en"));
+
+describe("a member's name", () => {
+  it("drops what cannot be in a name as it is typed: emoji, symbols and the marks that make a symbol", () => {
+    expect(typedName("Nok 🌸")).toBe("Nok ");
+    expect(typedName("Nok ❤️")).toBe("Nok ");
+    expect(typedName("1️⃣ Nok")).toBe("1 Nok");
+    expect(typedName("Mali#1 <b>")).toBe("Mali1 b");
+    expect(finalName("  Nok 🌸  ")).toBe("Nok");
+  });
+
+  it("keeps Thai letters with their vowel and tone marks, digits, and an apostrophe, a full stop and a hyphen", () => {
+    expect(typedName("ฝ้าย")).toBe("ฝ้าย");
+    expect(typedName("น้องฝ้าย 2")).toBe("น้องฝ้าย 2");
+    expect(typedName("O'Neil Jr.-2")).toBe("O'Neil Jr.-2");
+  });
+
+  it("squeezes runs of spaces and keeps no space at the start, but keeps one at the end while the next letter is on its way", () => {
+    expect(typedName("  Nok   Mali ")).toBe("Nok Mali ");
+    expect(finalName("  Nok   Mali ")).toBe("Nok Mali");
+  });
+
+  it("counts characters as a person does: a Thai letter with its tone mark is two, and an emoji, which is dropped, none", () => {
+    expect(nameLength("ฝ้าย")).toBe(4);
+    expect(nameLength(typedName("Nok 🌸"))).toBe(4);
+    expect(nameLength("")).toBe(0);
+  });
+
+  it("is a problem when nothing is typed, when it is over 20 characters, and when the team already has it", () => {
+    expect(nameProblem("", [])).toBe("empty");
+    expect(nameProblem("   ", [])).toBe("empty");
+    // a name made only of what is dropped is nothing
+    expect(nameProblem("🌸🌸", [])).toBe("empty");
+    expect(nameProblem("a".repeat(MAX_MEMBER_NAME), [])).toBeNull();
+    expect(nameProblem("a".repeat(MAX_MEMBER_NAME + 1), [])).toBe("long");
+    expect(nameProblem("Nok", ["Mali", "Arm"])).toBeNull();
+    expect(nameProblem("Mali", ["Mali", "Arm"])).toBe("taken");
+  });
+
+  it("compares names without regard to case or the spaces around them: mali and Mali are one person", () => {
+    expect(nameProblem("mali", ["Mali"])).toBe("taken");
+    expect(nameProblem(" MALI ", ["  Mali"])).toBe("taken");
+    expect(nameProblem("ฝ้าย", ["ฝ้าย"])).toBe("taken");
+  });
+
+  it("counts Thai at the limit by the characters a person sees typed: twenty, then twenty-one", () => {
+    expect(nameProblem("ก".repeat(20), [])).toBeNull();
+    expect(nameProblem("ก".repeat(21), [])).toBe("long");
+  });
+});
+
+describe("a member's powers", () => {
+  it("lists each power of the role from the one roster the rules read, in words", () => {
+    setLang("en");
+    expect(powerRows("nam").map((p) => p.label)).toEqual(["Read orders", "Check order status", "Reply to customers", "Place orders", "Change orders"]);
+    expect(powerRows("pim").map((p) => p.label)).toEqual(["Draft posts", "Publish posts"]);
+    expect(powerRows("ton").map((p) => p.label)).toEqual([
+      "Read payments",
+      "Check payment slips",
+      "Draft the books",
+      "Confirm a payment",
+      "Send the books",
+      "Ask for a refund",
+      "Add a month's books to your sheet",
+    ]);
+  });
+
+  it("says what a member does today: a read is Allowed, and anything that sends, posts or pays asks first", () => {
+    const by = Object.fromEntries(powerRows("nam").map((p) => [p.id, p.standing]));
+    expect(by).toEqual({ read_orders: "allowed", order_status: "allowed", reply_customers: "ask", place_orders: "ask", change_orders: "ask" });
+    expect(Object.fromEntries(powerRows("pim").map((p) => [p.id, p.standing]))).toEqual({ draft_posts: "allowed", publish_posts: "ask" });
+  });
+
+  it("draws the three answers in the flow's order for every power, and money and posting can never be Allowed", () => {
+    for (const p of powerRows("nam")) expect(p.choices.map((c) => c.answer)).toEqual(["allowed", "ask", "never"]);
+    const may = (member: string, id: string) => Object.fromEntries(powerRows(member).find((p) => p.id === id)!.choices.map((c) => [c.answer, c.may]));
+    expect(may("nam", "place_orders")).toEqual({ allowed: false, ask: true, never: true });
+    expect(may("nam", "change_orders")).toEqual({ allowed: false, ask: true, never: true });
+    expect(may("ton", "ask_refund")).toEqual({ allowed: false, ask: true, never: true });
+    expect(may("pim", "publish_posts")).toEqual({ allowed: false, ask: true, never: true });
+    // a read can be Allowed
+    expect(may("nam", "read_orders")).toEqual({ allowed: true, ask: true, never: true });
+  });
+
+  it("has words for every power of every role the dialog offers, so none is left out and none is shown by its id", () => {
+    for (const member of Object.keys(MEMBER_TEMPLATES)) {
+      expect(powerRows(member).length, member).toBe(powersOf(member).length);
+      for (const p of powerRows(member)) expect(p.label, `${member} ${p.id}`).not.toMatch(/^addm\.|_/);
+    }
+  });
+
+  it("is in each language's words, and nothing for a member the roster does not have", () => {
+    setLang("zh");
+    expect(powerRows("pim").map((p) => p.label)).toEqual(["起草帖子", "发布帖子"]);
+    expect(powerRows("nobody")).toEqual([]);
+  });
+
+  it("says a role needs a sign-in when any of its jobs run through one, and a member the roster lacks needs none", () => {
+    for (const member of Object.keys(MEMBER_TEMPLATES)) expect(needsSignIn(member), member).toBe(true);
+    expect(needsSignIn("buddy")).toBe(false);
+    expect(needsSignIn("nobody")).toBe(false);
+  });
+});
+
+describe("the roles on offer", () => {
+  const base = { templates: ["pim", "ton"], unread: false, online: true, names: ["Buddy", "Nam"], renames: true };
+
+  it("lists each template not on the team, by its own name and in the onboarding's words for what it does", () => {
+    setLang("en");
+    const offer = addMemberOffer(base);
+    expect(offer.roles).toEqual([
+      { name: "pim", displayName: "Pim", role: "Drafts posts and captions for your shop" },
+      { name: "ton", displayName: "Ton", role: "Drafts the daily sales summary and flags refunds" },
+    ]);
+    expect(offer).toMatchObject({ why: null, failed: false, names: ["Buddy", "Nam"], renames: true });
+  });
+
+  it("leaves out a template this build has no words for, instead of showing its id", () => {
+    expect(addMemberOffer({ ...base, templates: ["pim", "mystery"] }).roles.map((r) => r.name)).toEqual(["pim"]);
+  });
+
+  it("says why Add cannot be pressed while the person is offline, and still lists the roles", () => {
+    setLang("en");
+    const offer = addMemberOffer({ ...base, online: false });
+    expect(offer.why).toBe("You're offline");
+    expect(offer.roles).toHaveLength(2);
+  });
+
+  it("says Practice has a fixed team when the runtime lists no templates at all", () => {
+    setLang("en");
+    const offer = addMemberOffer({ ...base, templates: undefined });
+    expect(offer.roles).toEqual([]);
+    expect(offer.why).toBe("Practice has a fixed team. Adding a member works on your real team.");
+    expect(offer.failed).toBe(false);
+  });
+
+  it("says the roles did not load when the team was never read, and that is not a fixed team", () => {
+    const offer = addMemberOffer({ ...base, templates: undefined, unread: true });
+    expect(offer.failed).toBe(true);
+    expect(offer.roles).toEqual([]);
+    expect(offer.why).toBeNull();
+  });
+
+  it("offers no role once every template is on the team, which is not a failure", () => {
+    const offer = addMemberOffer({ ...base, templates: [] });
+    expect(offer.roles).toEqual([]);
+    expect(offer.failed).toBe(false);
+    expect(offer.why).toBeNull();
+  });
+
+  it("puts being offline before a fixed team: the connection is the first thing to fix", () => {
+    setLang("en");
+    expect(addMemberOffer({ ...base, templates: undefined, online: false }).why).toBe("You're offline");
+  });
+});
+
+describe("the steps", () => {
+  it("is the role, the name, then a sign-in for a role that works through one; before a role is chosen it counts the longest", () => {
+    expect(stepsFor(null)).toEqual(["role", "name", "connect"]);
+    expect(stepsFor("pim")).toEqual(["role", "name", "connect"]);
+    expect(stepsFor("buddy")).toEqual(["role", "name"]);
+  });
+
+  it("adds at the last step the role has, and picking a role never adds", () => {
+    expect(addsAt("pim", "name")).toBe(false);
+    expect(addsAt("pim", "connect")).toBe(true);
+    expect(addsAt("buddy", "name")).toBe(true);
+    expect(addsAt(null, "role")).toBe(false);
+    expect(addsAt(null, "name")).toBe(false);
+    expect(addsAt("pim", "role")).toBe(false);
+    expect(addsAt("buddy", "role")).toBe(false);
+  });
+});
+
+describe("adding the member", () => {
+  const team = { paused: false, since: null, members: ["pim"], routines: 0, running: [], holds: "team" as const, templates: ["ton"] };
+  const pim = { name: "pim", displayName: "Pim" };
+
+  it("adds from the template and keeps the template's name when the person left it", async () => {
+    const calls: string[] = [];
+    const out = await addTeamMember({ member: pim, typed: "Pim", renames: true, add: async (m) => (calls.push(`add ${m}`), team), rename: async (m, n) => void calls.push(`rename ${m} ${n}`) });
+    expect(calls).toEqual(["add pim"]);
+    expect(out).toEqual({ team, displayName: "Pim" });
+  });
+
+  it("renames once it is on the team where the runtime renames and another name was chosen", async () => {
+    const calls: string[] = [];
+    const out = await addTeamMember({ member: pim, typed: "  Nok 🌸 ", renames: true, add: async (m) => (calls.push(`add ${m}`), team), rename: async (m, n) => void calls.push(`rename ${m} ${n}`) });
+    // the add comes first, so a rename never reaches a member that is not there
+    expect(calls).toEqual(["add pim", "rename pim Nok"]);
+    expect(out.displayName).toBe("Nok");
+  });
+
+  it("never renames where the runtime cannot: the member goes by its template's name", async () => {
+    const rename = async () => {
+      throw new Error("must not be called");
+    };
+    const out = await addTeamMember({ member: pim, typed: "Nok", renames: false, add: async () => team, rename });
+    expect(out.displayName).toBe("Pim");
+  });
+
+  it("keeps the member on the team under its own name when the rename is refused, and says that name", async () => {
+    const out = await addTeamMember({
+      member: pim,
+      typed: "Nok",
+      renames: true,
+      add: async () => team,
+      rename: async () => {
+        throw new Error("refused");
+      },
+    });
+    expect(out).toEqual({ team, displayName: "Pim" });
+  });
+
+  it("throws when the add is refused, and renames nothing", async () => {
+    const renamed: string[] = [];
+    await expect(
+      addTeamMember({
+        member: pim,
+        typed: "Nok",
+        renames: true,
+        add: async () => {
+          throw Object.assign(new Error("Not yet"), { code: "not_yet" });
+        },
+        rename: async (m) => void renamed.push(m),
+      }),
+    ).rejects.toMatchObject({ code: "not_yet" });
+    expect(renamed).toEqual([]);
+  });
+});

@@ -2,9 +2,9 @@
 // grid with many members, and how the arrow keys move among tiles. The words are the redesign's team flow, "See the team".
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import type { MemberStatus } from "./team";
+import type { MemberMenuItem, MemberStatus } from "./team";
 import type { TeamLine } from "./teamLine";
-import { MANY_MEMBERS, TILE_TONE, columnsOf, keepTileCount, lastTileCount, nextTile, offlineLine, orderTiles, teamLoad, tileDetail, tileSentence, tileWord } from "./teamTiles";
+import { MANY_MEMBERS, TILE_TONE, columnsOf, keepTileCount, lastTileCount, memberMenu, nextTile, offlineLine, orderTiles, sameNames, teamLoad, tileDetail, tileName, tileSentence, tileWord } from "./teamTiles";
 
 const NOW = new Date(2026, 11, 5, 12, 0, 0).getTime();
 const at = (h: number, m: number, day = 5) => new Date(2026, 11, day, h, m).getTime() / 1000;
@@ -221,5 +221,60 @@ describe("the skeleton's tile count", () => {
     expect(() => keepTileCount(4, refusing)).not.toThrow();
     expect(lastTileCount(null)).toBe(3);
     expect(() => keepTileCount(4, null)).not.toThrow();
+  });
+});
+
+describe("a member's menu in the flow's order", () => {
+  const item = (action: MemberMenuItem["action"]): MemberMenuItem => ({ action, run: () => {} });
+  const actions = (items: MemberMenuItem[]) => items.map((i) => i.action);
+
+  it("is Message, Edit look, Pause, then Pin and Restart, and Remove… last", () => {
+    setLang("en");
+    const menu = memberMenu({ own: [item("new"), item("pin"), item("restart")], look: () => {}, pause: true, remove: () => {}, offline: false });
+    expect(actions(menu)).toEqual(["new", "look", "pause", "pin", "restart", "remove"]);
+  });
+
+  it("puts Edit look first for a member that offers no new thread, and leaves out what the runtime does not give", () => {
+    setLang("en");
+    expect(actions(memberMenu({ own: [item("pin"), item("start")], look: () => {}, pause: true, remove: null, offline: false }))).toEqual(["look", "pause", "pin", "start"]);
+    // Manut: no look to change, no pause alone, nothing to remove
+    expect(actions(memberMenu({ own: [item("new"), item("pin")], look: null, pause: false, remove: null, offline: false }))).toEqual(["new", "pin"]);
+  });
+
+  it("draws Pause with its reason, since no runtime pauses one member alone, and it does nothing when chosen", () => {
+    setLang("en");
+    const pause = memberMenu({ own: [], look: null, pause: true, remove: null, offline: false })[0];
+    expect(pause.why).toBe("Pausing one member is not built yet. Pause everyone stops the whole team.");
+  });
+
+  it("waits for a connection to Remove…, and says why", () => {
+    setLang("en");
+    const remove = (offline: boolean) => memberMenu({ own: [], look: null, pause: false, remove: () => {}, offline }).find((i) => i.action === "remove")!;
+    expect(remove(true).why).toBe("You're offline");
+    expect(remove(false).why).toBeUndefined();
+  });
+});
+
+describe("a tile's name", () => {
+  it("is the name alone, and the name with the role after it for two members who share a name", () => {
+    setLang("en");
+    const rows = [
+      { displayName: "Mali", description: "Customer replies" },
+      { displayName: "mali ", description: "Writes posts" },
+      { displayName: "Arm", description: "Orders" },
+    ];
+    const twice = sameNames(rows);
+    expect([...twice]).toEqual(["mali"]);
+    expect(tileName(rows[0], twice)).toBe("Mali · Customer replies");
+    expect(tileName(rows[1], twice)).toBe("mali  · Writes posts");
+    expect(tileName(rows[2], twice)).toBe("Arm");
+  });
+
+  it("stays the name for a member with no role, even when the name is shared", () => {
+    setLang("en");
+    const rows = [{ displayName: "Kit", description: "" }, { displayName: "Kit", description: "Builds things" }];
+    const twice = sameNames(rows);
+    expect(tileName(rows[0], twice)).toBe("Kit");
+    expect(tileName(rows[1], twice)).toBe("Kit · Builds things");
   });
 });

@@ -28,15 +28,16 @@ export function asksOf(asks: readonly Ask[], member: string): Ask[] {
 
 /** What a member's menu on the Team page can do, in the order it lists them. These are the actions the sidebar's member rows
  *  had before the side menu replaced them: a new thread with the member, pinning them to the top of the list, and restarting
- *  the agent that serves them (Start for one that is not running). The page adds its own two: Edit look (item 322), for every
- *  member but Manut, and Remove from team, where the runtime lets the owner choose the team. */
-export type MemberAction = "new" | "pin" | "unpin" | "restart" | "start" | "look" | "remove";
+ *  the agent that serves them (Start for one that is not running). The page adds its own three: Edit look (item 322), for every
+ *  member but Manut, Pause (item 327), drawn for every member but Manut and unavailable until a runtime can pause one member
+ *  alone, and Remove from team, where the runtime lets the owner choose the team. */
+export type MemberAction = "new" | "pin" | "unpin" | "restart" | "start" | "look" | "pause" | "remove";
 
 /** The actions a member's menu offers. A new thread needs a member the runtime can reach, and not one that runs on another
  *  computer (the thread would start there). A restart is offered only where the runtime can restart an agent (`canRestart`,
  *  the runtime's own `restart` capability), as the app offers nothing a runtime cannot do; for a member that is not running it
  *  reads Start. Pinning works everywhere: it is only the order of this list, kept on this computer. */
-export function memberActions(m: { pinned: boolean; offline: boolean; remote: boolean; canRestart: boolean }): Exclude<MemberAction, "look" | "remove">[] {
+export function memberActions(m: { pinned: boolean; offline: boolean; remote: boolean; canRestart: boolean }): Exclude<MemberAction, "look" | "pause" | "remove">[] {
   return [
     ...(!m.offline && !m.remote ? (["new"] as const) : []),
     m.pinned ? "unpin" : "pin",
@@ -45,10 +46,12 @@ export function memberActions(m: { pinned: boolean; offline: boolean; remote: bo
 }
 
 /** One entry of a member's menu: the action and what it does. A new thread is asked of the runtime, so it answers when it
- *  has an answer; the others return at once. */
+ *  has an answer; the others return at once. An entry with a `why` is drawn but cannot be chosen now, and says why where the
+ *  person can read it, as the kit's controls do: it stays in reach of the keyboard, so the reason is found. */
 export interface MemberMenuItem {
   action: MemberAction;
   run: () => void | Promise<unknown>;
+  why?: string;
 }
 
 /** Runs a store action that reports a failed request only through the store's `lastError` (a new thread the runtime does not

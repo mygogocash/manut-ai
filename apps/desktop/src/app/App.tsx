@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo } from "react";
+import { KitWordsProvider } from "@manut/ui-kit";
 import { unlistedName } from "../lib/lead";
 import "../theme/fonts.css";
 import "../theme/tokens.css";
@@ -16,6 +17,9 @@ import { SideResizer, SideShow, useSideDrag, useSideOnWindow } from "../sidebar/
 import { Chat } from "../chat/Chat";
 import { DetailsFallback } from "./DetailsFallback";
 import { PanelResizer } from "./PanelResizer";
+import { PauseBanner } from "./PauseBanner";
+import { kitWords } from "../ui/kitWords";
+import { AppToasts } from "../ui/toasts";
 import { TermMenu } from "../sessions/term/TermMenu";
 import { CloseToasts } from "../sessions/CloseToasts";
 import { WindowNote } from "../windows/WindowNote";
@@ -116,6 +120,8 @@ export function App() {
       },
     };
   }, [s.bots, current]);
+  // the kit's controls say a few words of their own (a field's count, a toast's Undo): in the person's language, made once per language
+  const kitSays = useMemo(() => kitWords(s.ui.lang), [s.ui.lang]);
   // a bot's chat shows its Details and Plans; a SESSIONS chat shows Plans for that session alone
   const onSession = s.ui.view === "session" && !!s.ui.session;
   const panelOpen = s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || onSession);
@@ -135,11 +141,14 @@ export function App() {
 
   return (
     <MentionContext.Provider value={mentions}>
+    <KitWordsProvider words={kitSays}>
     <div className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`} data-testid="window" lang={s.ui.lang}>
       <Sidebar />
       <SideResizer drag={sideDrag} onDrag={setSideDrag} />
       <SideShow />
       <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
+        {/* while everyone is paused, on every page, first in the page: Resume is the first thing the keyboard reaches (item 327) */}
+        <PauseBanner />
         {MenuPageView ? <MenuPageView /> : s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
           <AutomationsPage />
         ) : s.ui.view === "plugins" ? (
@@ -205,7 +214,10 @@ export function App() {
       <NewMachineThreadSheet />
       {/* Move to another machine (item 108i), opened from a project's menu: nothing is drawn until it is */}
       <MoveProjectSheet />
+      {/* the app's one shelf of toasts: what a page did, with Undo or a next step, outliving the page that said it (item 327) */}
+      <AppToasts />
     </div>
+    </KitWordsProvider>
     </MentionContext.Provider>
   );
 }
