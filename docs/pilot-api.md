@@ -2615,6 +2615,33 @@ people record, never in the audit log.
 | 409 | `{ error: "already_decided", by, at }` | Someone decided it: who and when |
 | 409 | `{ error: "already_passed" }` | A request is passed on once |
 
+## Stopping a job
+
+The owner stops a member's running job (item 238e, 4 Dec 2026; `apps/api/src/jobs-stop.ts`; the design is
+`docs/connected-writes.md`, 4).
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/jobs/stop` | exactly `{ taskId }` | `{ taskId, attemptId, superseded }`: the attempt it ended and how many requests that closed |
+
+The API finds the task's newest attempt itself (the task object's `GET /attempts/current`, which only the control plane
+reaches and which never shows the fence), so a client never names an attempt and cannot stop an old one. It ends it
+through `cancelAttempt` (`job-flow.ts`) with the owner's linked account as actor: the attempt closes `cancelled`, the log
+gets `attempt.ended` by the owner and `approval.superseded` (`attempt_ended`, by the system) for each request it left
+waiting, and the worker's next call to its port answers `stale_attempt` with `ended`, so it stops at its next safe point.
+A model call already on its way finishes and is billed; the draft it would have made is refused. The task, its draft, its
+log and its state stay as they were, so the job can run again.
+
+No approval is asked: it ends work and sends, posts, pays and deletes nothing, and what was approved and sent stays sent.
+It closes requests only by approval-core's own rule for a request whose attempt ended, and decides none. Neither switch
+nor the shop's consent is read, so a stop works while either is off.
+
+Refusals: 400 `invalid_request` for any other body or any query; 401 for no session; 403 `owner_only` for a helper's
+session; 404 `not_found` for a person's own sign-in (no shop), and for no task of this shop, another shop's and the
+operator's own included; 409 `not_running` when the task's newest attempt is not running (done, failed, cancelled,
+swept, past its lease or deadline, or waiting for the owner, whose request stays open for the owner to decide in Needs
+you); 503 `shop_unavailable` or `task_unavailable` when an object cannot be read.
+
 ## Routines
 
 What Buddy's team does on its own schedule, per shop (`apps/api/src/routines.ts`, `routine-store.ts`,
