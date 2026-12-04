@@ -5,6 +5,7 @@ import type { ShopReading } from "../src/ops/console/rows";
 import { useDebounced } from "../src/ops/console/useDebounced";
 import { IDLE_MS, useIdleTimeout } from "../src/ops/console/useIdleTimeout";
 import { useNarrow } from "../src/ops/console/useNarrow";
+import { useNow } from "../src/ops/console/useNow";
 import { useOnline } from "../src/ops/console/useOnline";
 import {
   newestReadAt,
@@ -169,6 +170,55 @@ describe("a search's debounce", () => {
       vi.advanceTimersByTime(1);
     });
     expect(result.current).toBe("sa");
+  });
+});
+
+describe("the time now, for a page that says how long something has waited", () => {
+  const START = Date.parse("2026-12-04T07:00:00Z");
+
+  it("is drawn again every interval while it runs, and between intervals it stands still", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(START);
+    const { result } = renderHook(() => useNow(15_000, true));
+    expect(result.current).toBe(START);
+    act(() => {
+      vi.advanceTimersByTime(14_999);
+    });
+    expect(result.current).toBe(START);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(result.current).toBe(START + 15_000);
+    act(() => {
+      vi.advanceTimersByTime(45_000);
+    });
+    expect(result.current).toBe(START + 60_000);
+  });
+
+  it("stands where it was while it does not run, and catches up to the clock when it runs again", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(START);
+    const { result, rerender } = renderHook(({ running }) => useNow(15_000, running), { initialProps: { running: true } });
+    act(() => {
+      vi.advanceTimersByTime(15_000);
+    });
+    expect(result.current).toBe(START + 15_000);
+    rerender({ running: false });
+    act(() => {
+      vi.advanceTimersByTime(10 * 60_000);
+    });
+    expect(result.current).toBe(START + 15_000);
+    // Running again, it says the time it is, at once, and does not wait out an interval to do so.
+    rerender({ running: true });
+    expect(result.current).toBe(START + 15_000 + 10 * 60_000);
+  });
+
+  it("stops its timer when the page goes", () => {
+    vi.useFakeTimers();
+    const { unmount } = renderHook(() => useNow(15_000, true));
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

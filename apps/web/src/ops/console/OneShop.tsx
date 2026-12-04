@@ -9,14 +9,25 @@ import { ArrowLeftIcon } from "./icons";
 import { offlineText } from "./offline";
 import { OPEN_ORDER, type ShopPage } from "./pages";
 import { PauseAsk } from "./PauseAsk";
-import { readingOf, spendOf } from "./rows";
+import { readingOf, spendOf, type Reading } from "./rows";
 import { OfflineBanner, ReadBanner } from "./screens";
 import { consoleStrings } from "./strings";
+import { useNow } from "./useNow";
 import "./console.css";
 
 const W = consoleStrings;
 
 const MEMBERS: readonly WorkerMember[] = ["nam", "pim", "ton"];
+
+/// How often the age of the oldest waiting approval is drawn again while the page is open and online: often enough that "under 1 min"
+/// is not still there ten minutes later, and no request is made for it.
+const AGE_TICK_MS = 15_000;
+
+/// When a read came in, if it still supplies what the page shows. A read that failed after a good one hides its figures, so its old
+/// time is not the time of anything on screen and does not go into the offline note.
+function shownAt(read: Reading<unknown>): number | null {
+  return read.status === "ok" ? read.at : null;
+}
 
 /// A member's state as the team has it: off when its shop turned it off, paused with the whole team, on otherwise.
 function memberState(view: RoutinesView, member: WorkerMember): { label: string; className: string } {
@@ -59,6 +70,10 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   const [checking, setChecking] = useState<number | null>(null);
   const routinesReads = useRef(routines.reads);
   routinesReads.current = routines.reads;
+  /// What became of a failed pause is not known until the team has been read well since, and the banner for a read that failed does
+  /// not say that nothing was changed while it is not.
+  const [unsure, setUnsure] = useState(false);
+  const now = useNow(AGE_TICK_MS, online);
   /// False once the page is gone, whether it was left or the key was forgotten. A pause that was on its way then is not applied to
   /// the console, which may by now hold another key: a refusal of the old one must not turn the new session into Not staff.
   const live = useRef(true);
@@ -78,11 +93,14 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   useEffect(() => {
     heading.current?.focus();
   }, []);
-  // When the ask closes without pausing, focus goes back to the button that opened it, and to the answer when it is paused.
+  // When the ask closes without pausing, focus goes back to the button that opened it, and to the answer when it is paused. Offline that
+  // button is off and cannot take focus, so focus goes to the shop's name, as it did when the page opened.
   useEffect(() => {
     if (asking || !focusOpener.current) return;
     focusOpener.current = false;
-    opener.current?.focus();
+    const button = opener.current;
+    if (button && !button.disabled) button.focus();
+    else heading.current?.focus();
   }, [asking]);
   useEffect(() => {
     if (done !== null) doneBox.current?.focus();
@@ -101,7 +119,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
     read !== null && done !== null && done.team !== null && read === done.readBefore ? { ...read, team: done.team } : read;
   const health = healthOf(view);
   const failedRuns = view ? failedRunsOf(view) : [];
-  const waiting = actionsRead.status === "ok" ? waitingOf(actionsRead.value, Date.now()) : null;
+  const waiting = actionsRead.status === "ok" ? waitingOf(actionsRead.value, now) : null;
   const refused = [routines.error, usage.error, actions.error].some(isAuthError);
   const couldntRead = !refused && [routines.error, usage.error, actions.error].some(Boolean);
 
@@ -119,6 +137,11 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   useEffect(() => {
     if (checking !== null && routines.reads > checking) setChecking(null);
   }, [checking, routines.reads]);
+
+  // The team has been read well since the pause failed, so what became of it is known, whichever way it went.
+  useEffect(() => {
+    if (unsure && checking === null && read !== null) setUnsure(false);
+  }, [unsure, checking, read]);
 
   // A team found paused, by the read after a failed pause or because another operator paused it, has nothing to ask: the ask and its
   // error are put away, so they do not come back with the team when it is on again.
@@ -142,6 +165,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
       const team = await api.pauseTeam({ tenant: shop.tenant });
       if (!live.current) return;
       setDone({ reason, team: team ?? null, readBefore: routinesOnScreen.current });
+      setUnsure(false);
       setAsking(false);
       routines.reload();
     } catch (error) {
@@ -153,6 +177,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
         // The answer may have been lost on its way back, with the pause made: the team is read again, and Pause waits for that read,
         // so the page shows what is true (paused, and nothing to ask) before anyone tries again.
         setChecking(routinesReads.current);
+        setUnsure(true);
         routines.reload();
       }
     } finally {
@@ -184,10 +209,12 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
         </div>
       </div>
       <div className="con-one">
-        {online ? null : <OfflineBanner>{offlineText(routines.loadedAt, usage.loadedAt, actions.loadedAt)}</OfflineBanner>}
+        {online ? null : (
+          <OfflineBanner>{offlineText(shownAt(routinesRead), shownAt(usageRead), shownAt(actionsRead))}</OfflineBanner>
+        )}
         {couldntRead ? (
           <ReadBanner tone="warn" tryAgain={W.oneShop.tryAgain} onTryAgain={refresh} disabled={!online}>
-            {W.oneShop.couldntLoad}
+            {unsure ? W.oneShop.couldntLoadUnsure : W.oneShop.couldntLoad}
           </ReadBanner>
         ) : null}
 

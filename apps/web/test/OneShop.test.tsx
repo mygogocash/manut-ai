@@ -111,6 +111,25 @@ describe("one shop's facts", () => {
     expect(screen.getByText("1 failed")).toBeTruthy();
   });
 
+  it("draws the age of the oldest waiting approval again as time passes, with no new read, and lets it stand while offline", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // One approval, proposed half a minute before the clock the page is drawn at.
+    const listActions = vi.fn(async () => [reply("proposed", new Date(NOW - 30_000).toISOString())]);
+    const { rerender } = show(reads({ listActions }));
+    await waitFor(() => expect(fact("Approvals waiting").textContent).toBe("1 · oldest under 1 min"));
+    await act(async () => {
+      vi.advanceTimersByTime(10 * 60_000);
+    });
+    expect(fact("Approvals waiting").textContent).toBe("1 · oldest 10 min");
+    expect(listActions).toHaveBeenCalledTimes(1);
+    // Offline the page says it is frozen, so the age stands where it was.
+    rerender({ online: false });
+    await act(async () => {
+      vi.advanceTimersByTime(10 * 60_000);
+    });
+    expect(fact("Approvals waiting").textContent).toBe("1 · oldest 10 min");
+  });
+
   it("says no failed runs and no approvals waiting when there are none, and the shop is OK", async () => {
     show(reads({
       getRoutines: vi.fn(async () => routinesView("t1", { routines: [routine("b", "done")] })),
@@ -254,6 +273,30 @@ describe("one shop's states", () => {
     await waitFor(() => expect(fact("Spend this month").textContent).toContain("฿900.00"));
     rerender({ online: false });
     expect(screen.getByRole("status").textContent).toBe("Offline. Showing shops as of 14:09. Actions are off.");
+  });
+
+  it("leaves a read that failed out of the offline note, since what it gave is no longer on screen", async () => {
+    // Everything is read at 14:00. At 14:07 the spend is read again and the other two are still on their way (their figures from 14:00
+    // stay), and at 14:09 it is read once more and fails: the spend's 14:07 is not on screen, so the note says 14:00, not 14:07.
+    const stuck = new Promise<never>(() => {});
+    const asks = { routines: 0, actions: 0, usage: 0 };
+    const getRoutines = vi.fn(() => (++asks.routines === 1 ? Promise.resolve(routinesView("t1")) : stuck));
+    const listActions = vi.fn(() => (++asks.actions === 1 ? Promise.resolve([]) : stuck));
+    const getModelUsage = vi.fn(async () => {
+      if (++asks.usage === 3) throw new ApiError(503, "meter_unavailable");
+      return usage("t1", 41250, 100000);
+    });
+    const { rerender } = show(reads({ getRoutines, listActions, getModelUsage }));
+    await settled();
+    vi.setSystemTime(NOW + 7 * 60_000);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(getModelUsage).toHaveBeenCalledTimes(2));
+    vi.setSystemTime(NOW + 9 * 60_000);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(fact("Spend this month").textContent).toBe("Could not be read"));
+    rerender({ online: false });
+    // The banner for the read that failed is there too, so the offline note is found by its words.
+    expect(screen.getByText("Offline. Showing shops as of 14:00. Actions are off.")).toBeTruthy();
   });
 
   it("says nothing was loaded when the browser goes offline before any of the page's reads has come back", () => {
@@ -575,9 +618,49 @@ describe("pausing a shop's team", () => {
     fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
     const again = await within(ask).findByRole("button", { name: "Pause" });
     expect(again.hasAttribute("disabled")).toBe(false);
-    // What is not known is said, with the way to read again, not hidden behind a button that stays off.
-    const banner = screen.getByText("Couldn't read all of this shop. Nothing was changed.").closest("[role=status]") as HTMLElement;
+    // What is not known is said, with the way to read again, not hidden behind a button that stays off. The pause may have gone through,
+    // so the banner does not say that nothing was changed.
+    const banner = screen.getByText("Couldn't read all of this shop.").closest("[role=status]") as HTMLElement;
     expect(within(banner).getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByText(/Nothing was changed/)).toBeNull();
+  });
+
+  it("says what became of a failed pause is not known only until the team has been read well, and then the banner's usual words come back", async () => {
+    const reread = deferred<RoutinesView>();
+    let calls = 0;
+    const getRoutines = vi.fn(() => (++calls === 1 ? Promise.resolve(routinesView("t1", { team: TEAM_ON })) : reread.promise));
+    const pauseTeam = vi.fn(async (_input: { tenant: string }): Promise<Team> => {
+      throw new ApiError(503, "routines_unavailable");
+    });
+    // The spend cannot be read, so the banner is there from the start, with its usual words.
+    const getModelUsage = vi.fn(async (): Promise<ModelUsage> => {
+      throw new ApiError(503, "meter_unavailable");
+    });
+    show(reads({ pauseTeam, getRoutines, getModelUsage }));
+    expect(await screen.findByText("Couldn't read all of this shop. Nothing was changed.")).toBeTruthy();
+    const ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    await within(ask).findByRole("alert");
+    // The pause failed and the team has not been read since: whether it was made is not known.
+    expect(screen.getByText("Couldn't read all of this shop.")).toBeTruthy();
+    expect(screen.queryByText(/Nothing was changed/)).toBeNull();
+    await act(async () => {
+      reread.resolve(routinesView("t1", { team: TEAM_ON }));
+    });
+    // The team reads well and is on: the pause was not made, and the usual words come back for the spend that still cannot be read.
+    expect(await screen.findByText("Couldn't read all of this shop. Nothing was changed.")).toBeTruthy();
+  });
+
+  it("puts focus on the shop's name when the ask is cancelled while the browser is offline and the button that opened it is off", async () => {
+    const { rerender } = show(reads());
+    await settled();
+    const ask = openAsk();
+    rerender({ online: false });
+    fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Pause this shop's team…" }).hasAttribute("disabled")).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Baan Mali" }));
   });
 
   it("shows the team as the pause left it while the read that follows is still on its way, and what that read says after", async () => {
@@ -591,8 +674,9 @@ describe("pausing a shop's team", () => {
     type(ask, "Owner asked us to stop");
     fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
     await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
-    // The read after the pause has not come back, and the page does not say On beside a confirmation that says Paused.
-    expect(getRoutines).toHaveBeenCalledTimes(2);
+    // The read after the pause has not come back, and the page does not say On beside a confirmation that says Paused. The read is
+    // started by an effect that follows the confirmation, so it is waited for, not assumed.
+    await waitFor(() => expect(getRoutines).toHaveBeenCalledTimes(2));
     expect(fact("Team").querySelector(".tag")?.textContent).toBe("Paused");
     expect(within(fact("Team")).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Nam Paused", "Pim Paused", "Ton Paused"]);
     expect(screen.getByText("Paused", { selector: ".top .tag" })).toBeTruthy();
