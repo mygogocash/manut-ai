@@ -15,7 +15,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
@@ -115,7 +115,7 @@ test.describe("in Practice", () => {
     await expect(face(page, "team-nam", "nam").locator("svg.mf .mf-hr")).toHaveCount(1);
 
     // Home and Needs you show Nam asking too; a message's face shows no state, as no word is beside it
-    await page.getByTestId("menu-home").click();
+    await page.getByTestId("menu-new").click();
     await expect(page.locator('[data-testid="page-home"] .ui-av[data-face="nam"] svg.mf').first()).toHaveAttribute("data-s", "ask");
     await page.getByTestId("menu-needs").click();
     await expect(page.locator('[data-testid="page-needs"] .ui-av[data-face="nam"] svg.mf').first()).toHaveAttribute("data-s", "ask");
@@ -153,11 +153,11 @@ test.describe("in Practice", () => {
     // Each size is read until it settles: a page that has just opened may still be playing its entrance.
     await expect.poll(() => fit('[data-testid="who"] .ui-av')).toEqual([26, 26, 26, 26, 0, 0]);
     await expect.poll(() => fit('[data-testid="bubble-bot"] .msg-face')).toEqual([28, 28, 28, 28, 0, 0]);
-    await page.getByTestId("menu-home").click();
+    await page.getByTestId("menu-new").click();
     await expect.poll(() => fit('[data-testid="page-home"] .ui-av[data-face="nam"]')).toEqual([32, 32, 32, 32, 0, 0]);
     await page.getByTestId("menu-team").click();
     await expect.poll(() => fit('[data-testid="team-nam"] .ui-av')).toEqual([40, 40, 40, 40, 0, 0]);
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("settings-nav-bot-nam").click();
     await expect.poll(() => fit('[data-testid="settings-nav-bot-nam"] .ui-av')).toEqual([18, 18, 18, 18, 0, 0]);
     await expect.poll(() => fit('[data-testid="avatar-edit"] .ui-av')).toEqual([64, 64, 64, 64, 0, 0]);
@@ -209,7 +209,7 @@ test.describe("in Practice", () => {
     await expect(page.getByTestId("team-more-nam")).toBeFocused();
     await page.getByTestId("team-nam").click();
     await expect(ground(page.getByTestId("who").locator(".ui-av"))).toHaveAttribute("fill", "#D3EEDD");
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await expect(ground(page.getByTestId("settings-nav-bot-nam").locator(".ui-av"))).toHaveAttribute("fill", "#D3EEDD");
 
     // kept on this computer: a reload draws it again
@@ -229,7 +229,7 @@ test.describe("in Practice", () => {
 
   test("a member's Settings page opens the editor too, renames the member there, and says Saved", async ({ page }) => {
     await page.goto("/");
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("settings-nav-bot-pim").click();
     await page.getByTestId("look-edit").click();
     await expect(page.getByTestId("look-editor")).toBeVisible();
@@ -360,7 +360,7 @@ test.describe("on the mock bridge, with Kami at work", () => {
     await expect.poll(() => moves(page)).toEqual([{ name: "mf-type", iterations: Infinity, ms: 1000 }]);
 
     // Faces move off (Settings › General › Appearance): the face stands on its still drawing, the laptop still there
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("settings-nav-general").click();
     const sw = page.getByTestId("faces-move");
     await expect(sw).toHaveAttribute("aria-checked", "true");
@@ -372,7 +372,7 @@ test.describe("on the mock bridge, with Kami at work", () => {
     await expect.poll(() => moves(page)).toEqual([]);
 
     // back on, it moves again
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("settings-nav-general").click();
     await page.getByTestId("faces-move").click();
     await page.getByTestId("menu-team").click();
@@ -381,7 +381,7 @@ test.describe("on the mock bridge, with Kami at work", () => {
     // the system's reduced motion, turned on while the app is open, stands it still at once, and the switch says why it is off
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect.poll(() => moves(page)).toEqual([]);
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("settings-nav-general").click();
     await expect(page.getByTestId("faces-move")).toHaveAttribute("aria-checked", "false");
     await expect(page.getByTestId("faces-move")).toBeDisabled();
@@ -393,7 +393,7 @@ test.describe("on the mock bridge, with Kami at work", () => {
     await page.getByTestId("faces-move").click();
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-faces", "still");
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("settings-nav-general").click();
     await expect(page.getByTestId("faces-move")).toHaveAttribute("aria-checked", "false");
   });
@@ -441,7 +441,7 @@ test.describe("on the mock bridge, in a shop of their own and one they help at",
 
   test("made a helper while the editor asks, from a member's Settings page: the focus stays on Keep editing, and goes back to Edit look only as the editor goes", async ({ page }) => {
     await page.goto("/");
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("settings-nav-bot-kami").click();
     await page.getByTestId("look-edit").click();
     await expect(page.getByTestId("look-editor")).toBeVisible();

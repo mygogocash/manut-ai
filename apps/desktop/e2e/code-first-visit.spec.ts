@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openCode, openSettings } from "./start";
+import { openCode, openSettings, settingsFromMenu } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 const stored = (page: Page, key: string) => page.evaluate((k) => localStorage.getItem(k), key);
@@ -160,7 +160,7 @@ test("the view is decided once: an owner stays one when a session shows up after
 
 test("Settings' search finds the row by its words, shows it with them marked, and the switch there changes the view", async ({ page }) => {
   await newToCode(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-view")).toBeVisible();
   await page.getByTestId("settings-search").fill("show the code");
   // the Code page is listed with its one result; another page may hold these words too, so it is opened by hand

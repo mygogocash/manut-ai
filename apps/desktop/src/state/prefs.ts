@@ -181,6 +181,7 @@ export function initialState(): AppState {
     agentBox: {},
     replyTo: {},
     threads: {},
+    threadsLoading: false,
     shops: { list: [], current: null, left: [], dismissed: [], loaded: false },
     ui: {
       panelOpen: false,
