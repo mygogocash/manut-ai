@@ -139,14 +139,18 @@ test("a GitHub ask the shell refuses says why and asks nothing", async ({ page }
 
 // Item 328 (CodeRabbit on #476): the Simple view draws no New project, so a change of view would take the panel away. It cannot safely
 // go while GitHub's ask is opening (the request's id is known only when the shell has answered, so nothing could take it back) or an
-// answer to it is settling (the result is shown in that panel only), so the page holds the switch and the switch says why. The mock
-// shell is held at each point (`__manutRepoAsk.hold`) until the spec lets go (`__manutRepoRelease`).
+// answer to it is settling (the result is shown in that panel only), so the page holds the switch and the switch says why. Closing the
+// panel would end the hold, so the top bar's New project button and the panel's Cancel wait too. The mock shell is held at each point
+// (`__manutRepoAsk.hold`) until the spec lets go (`__manutRepoRelease`).
 test("the view cannot change while GitHub's ask is opening or an answer to it is settling, and the switch says why", async ({ page }) => {
   await setup(page, "light", { __manutRepoAsk: { hold: "ask" } });
   const simple = page.getByTestId("code-view-simple");
   const developer = page.getByTestId("code-view-developer");
   const release = () => page.evaluate(() => (window as unknown as { __manutRepoRelease: () => void }).__manutRepoRelease());
   const reason = "New project is still working with GitHub. You can change the view when it is done.";
+  const closeReason = "New project is still working with GitHub. You can close it when it is done.";
+  // the top bar's own button, which the done step's "open the link" button shares a test id with
+  const toggle = page.locator('[data-testid="np-open"][aria-expanded]');
   await makeProject(page);
   await page.getByTestId("np-github").click();
   // nothing is under way yet: the switch is the one it always is
@@ -160,6 +164,14 @@ test("the view cannot change while GitHub's ask is opening or an answer to it is
   await expect(simple).toHaveAttribute("title", reason);
   await expect(simple).toHaveAttribute("aria-describedby", "code-view-hold");
   await expect(page.locator("#code-view-hold")).toHaveText(reason);
+  // the other ways to close the panel would end the hold while the shell still works (CodeRabbit on #476): the top bar's button says why
+  // and refuses the press, and the panel's Cancel waits, as the No beside a working Yes does
+  await expect(toggle).toHaveAttribute("aria-disabled", "true");
+  await expect(toggle).toHaveAttribute("title", closeReason);
+  await expect(page.getByTestId("np-cancel")).toBeDisabled();
+  await toggle.click({ force: true });
+  await expect(page.getByTestId("np-repo")).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
   // held and still focusable: the option the person is on stays in the tab order, and a press or an arrow changes nothing
   await expect(developer).not.toHaveAttribute("disabled", /.*/);
   await simple.click({ force: true });
@@ -175,6 +187,7 @@ test("the view cannot change while GitHub's ask is opening or an answer to it is
   await expect(page.getByTestId("np-ask")).toBeVisible();
   await expect(simple).not.toHaveAttribute("aria-disabled", "true");
   await expect(page.locator("#code-view-hold")).toHaveCount(0);
+  await expect(toggle).not.toHaveAttribute("aria-disabled", "true");
 
   // the person says Yes and the shell is settling it: held again until the result is shown, in the panel
   await page.evaluate(() => {
@@ -186,12 +199,16 @@ test("the view cannot change while GitHub's ask is opening or an answer to it is
   await expect(simple).toHaveAttribute("title", reason);
   await simple.click({ force: true });
   await expect(developer).toHaveAttribute("aria-checked", "true");
+  await expect(toggle).toHaveAttribute("aria-disabled", "true");
+  await expect(toggle).toHaveAttribute("title", closeReason);
+  await toggle.click({ force: true });
   await expect(page.getByTestId("np-ask")).toBeVisible();
   await release();
   await expect(page.getByTestId("np-result")).toHaveAttribute("data-outcome", "created");
 
   // the result was shown where it belongs, the switch is free, and a change of view takes the finished panel away as it always did
   await expect(simple).not.toHaveAttribute("aria-disabled", "true");
+  await expect(toggle).not.toHaveAttribute("aria-disabled", "true");
   await simple.click();
   await expect(simple).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("np-panel")).toHaveCount(0);

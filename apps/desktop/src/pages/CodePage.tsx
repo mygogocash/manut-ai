@@ -70,7 +70,8 @@ export function CodePage() {
   const { list, home } = useSessions();
   const [making, setMaking] = useState(false);
   // New project's GitHub step cannot safely go while its ask is opening or an answer to it is settling (NewProject.tsx `cannotStop`), and
-  // the Simple view draws no New project, so the switch of views waits for it and says why (CodeRabbit on #476)
+  // the Simple view draws no New project, so the switch of views waits for it and says why (CodeRabbit on #476). So does the top bar's own
+  // New project button, whose press would close the panel and end the hold while the shell is still working; the panel's Cancel waits too.
   const [holding, setHolding] = useState(false);
   const host = getHost();
   // New project makes a folder and a repository: the developer's, so neither its button nor its panel is drawn for the owner
@@ -100,7 +101,7 @@ export function CodePage() {
           <>
             <CodeViewSwitch why={holding ? t("room.view.hold") : undefined} />
             {offerNew && (
-              <Button aria-expanded={making} onClick={() => setMaking((v) => !v)} title={t("proj.newTip")} testId="np-open">
+              <Button aria-expanded={making} onClick={() => setMaking((v) => !v)} title={t("proj.newTip")} why={holding ? t("proj.hold") : undefined} testId="np-open">
                 {t("proj.new")}
               </Button>
             )}

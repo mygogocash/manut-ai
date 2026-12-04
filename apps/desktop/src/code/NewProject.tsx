@@ -186,7 +186,10 @@ export function NewProjectView(p: NewProjectViewProps) {
             <Button kind="primary" disabled={s.name.trim() === ""} busy={s.busy} onClick={p.onAsk} testId="np-ask-button">
               {t("review.ask")}
             </Button>
-            <Button onClick={p.onClose} testId="np-cancel">
+            {/* A panel closed while the ask is opening has nothing to take back (the request's id is known only once the shell has answered),
+                and the page's switch of views is held for the same reason (`cannotStop`), so Cancel waits too, as the No beside the working Yes
+                does (CodeRabbit on #476). The page holds the top bar's New project button the same way. */}
+            <Button disabled={s.busy} onClick={p.onClose} testId="np-cancel">
               {t("review.cancel")}
             </Button>
           </div>

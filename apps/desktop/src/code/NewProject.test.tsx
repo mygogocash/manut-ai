@@ -114,6 +114,16 @@ describe("when the panel cannot safely go", () => {
     // an ask waiting for the person is not held: its id is kept, and closing the panel withdraws it on both sides (NewProject's `drop`)
     for (const [name, step, held] of steps) expect(cannotStop(step), name).toBe(held);
   });
+
+  // Closing the panel is how the hold would end early, so GitHub's step's Cancel waits while the ask opens, as the No beside a working Yes does.
+  // The top bar's New project button waits too, on the page's say-so, which only the browser spec can show: it needs the panel's effect to have run.
+  it("holds GitHub's step's Cancel while the ask is opening, and the folder's Cancel never", () => {
+    const cancel = (html: string) => html.match(/<button[^>]*data-testid="np-cancel"[^>]*>/)![0];
+    expect(cancel(draw(REPO))).not.toMatch(/disabled/);
+    expect(cancel(draw({ ...REPO, busy: true }))).toMatch(/disabled=""/);
+    // nothing in the folder's step reaches GitHub
+    expect(cancel(draw({ ...FORM, busy: true }))).not.toMatch(/disabled/);
+  });
 });
 
 describe("the folder's refusals", () => {
