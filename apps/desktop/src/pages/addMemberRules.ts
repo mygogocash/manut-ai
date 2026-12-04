@@ -141,15 +141,21 @@ export function addsAt(role: string | null, step: AddStep): boolean {
 /** Adds the member from its template and, where the runtime renames members and the person chose another name, renames it once it
  *  is on the team. A refused rename leaves the member on the team under its own name, which the toast then shows: the dialog never
  *  says a name the runtime did not take, and never undoes an add that worked because a rename did not. A refused add throws, with
- *  nothing created, and the dialog keeps what the person chose. */
+ *  nothing created, and the dialog keeps what the person chose.
+ *
+ *  `onTeam` hears the team the moment the add answers, before the rename is awaited: the team as the runtime has it is an answer of
+ *  the add, not of the rename, and a Pause or Resume that answers while the rename waits is newer than it, so applying it after the
+ *  rename would put the older state back (CodeRabbit, 5 Dec 2026). */
 export async function addTeamMember(i: {
   member: Pick<AddRole, "name" | "displayName">;
   typed: string;
   renames: boolean;
   add: (template: string) => Promise<TeamState>;
   rename: (template: string, name: string) => Promise<unknown>;
+  onTeam?: (team: TeamState) => void;
 }): Promise<{ team: TeamState; displayName: string }> {
   const team = await i.add(i.member.name);
+  i.onTeam?.(team);
   const wanted = finalName(i.typed);
   if (i.renames && wanted !== i.member.displayName) {
     try {

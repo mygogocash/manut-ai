@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { expectMaxed, isMaxed, openPanel } from "./panel-max";
 import { chatOpen, homeOpen, openHistory, settingsFromMenu } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
@@ -46,6 +47,10 @@ async function bridgeComes(): Promise<void> {
 }
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
+/** How many times the app has asked the runtime for the team's state. */
+const reads = async () => (await calls("team.state")).length;
+/** The same count, asked through the port the bridge moved to: while it is gone the first takes no connection, a control call included. */
+const readsWhileGone = async () => (((await mockAt(gone as number, "mock.calls")).calls as Call[]).filter((c) => c.op === "team.state")).length;
 
 /** A picture of the page, when the run keeps them. Hover and the caret are put away first, so a shot shows the state and not the mouse. */
 async function shot(page: Page, what: string) {
@@ -196,6 +201,8 @@ test.describe("See the team", () => {
     const suggest = page.getByTestId("team-suggest");
     await expect(suggest).toContainText("Most shops start with:");
     for (const m of ["nam", "pim", "ton"]) await expect(page.getByTestId(`team-suggest-${m}`)).toBeVisible();
+    // the top bar's Add is there too: where the team is the lead alone is where Add is wanted most
+    await expect(page.getByTestId("team-add-open")).toBeVisible();
     await shot(page, "see-first-time");
     await page.getByTestId("team-suggest-ton").click();
     const dialog = page.getByTestId("addm");
@@ -442,6 +449,65 @@ test.describe("Pause everyone", () => {
     await chatOpen(page);
     await expect(page.getByTestId("pause-banner")).toBeVisible();
     await expect(page.getByTestId("pause-banner-resume")).toBeVisible();
+  });
+
+  test("a pause that arrives while a panel is maximised gives the chat column back, so the banner and its Resume are there (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openPanel(page, "details");
+    await page.getByTestId("panel-max").click();
+    await expectMaxed(page);
+    await expect(page.getByTestId("pause-banner")).toHaveCount(0);
+    // paused from elsewhere: the column that holds the banner is folded away and inert while the panel is maximised
+    await mock("team.pause");
+    await expect(page.getByTestId("window")).not.toHaveClass(/\bpanel-max\b/);
+    await expect(page.getByTestId("pause-banner")).toBeVisible();
+    await expect(page.getByTestId("pause-banner-resume")).toBeVisible();
+    await expect(page.locator("main.main")).not.toHaveAttribute("inert", "");
+    // the panel stays open, only no longer maximised
+    await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+    // only the arrival does it: maximising again, while paused, is the person's own choice and stays
+    await page.getByTestId("panel-max").click();
+    await expectMaxed(page);
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    expect(await isMaxed(page)).toBe(true);
+  });
+
+  test("a read of the team that failed leaves the page and the banner unaware of a pause until the connection comes back, and then both read it again (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    await expect(page.getByTestId("pause-banner")).toHaveCount(0);
+    const before = await reads();
+    // Someone pauses the team from elsewhere, and the two reads that follow, the page's and the banner's, are refused.
+    await mock("mock.teamRefuse", { which: "team.state", code: "unavailable", message: "Try again in a moment.", times: 2 });
+    await mock("team.pause");
+    await expect.poll(reads).toBeGreaterThanOrEqual(before + 2);
+    // each member says Paused, which is the member's own flag, but the team's state was never read: no banner and no Resume
+    await expect(page.getByTestId("team-status-friren")).toHaveText("Paused");
+    await expect(page.getByTestId("pause-banner")).toHaveCount(0);
+    await expect(page.getByTestId("pause-resume")).toHaveCount(0);
+    // the connection goes and comes back: the team is read again, and now the page and the banner both know
+    await bridgeGoes();
+    await expect(page.getByTestId("team-offline")).toBeVisible({ timeout: 15_000 });
+    await bridgeComes();
+    await expect(page.getByTestId("pause-banner")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("pause-resume")).toBeVisible();
+    await expect(page.getByTestId("pause-side")).toBeVisible();
+  });
+
+  test("when the connection comes back the team is read again, by the page and by the banner, and the page is as it was (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    await expect(page.getByTestId("pause-open")).toBeEnabled();
+    await bridgeGoes();
+    await expect(page.getByTestId("team-offline")).toBeVisible({ timeout: 15_000 });
+    // the tiles stay as they were, and Add says only that it is offline
+    await expect(page.getByTestId("team-row-kami")).toBeVisible();
+    await expect(page.getByTestId("team-add-why")).toHaveText("You're offline");
+    const before = await readsWhileGone();
+    await bridgeComes();
+    await expect(page.getByTestId("team-offline")).toHaveCount(0, { timeout: 30_000 });
+    // two reads once it is open, which nothing else asked for: the members and their flags are the same as before it went
+    await expect.poll(reads).toBeGreaterThanOrEqual(before + 2);
+    await expect(page.getByTestId("pause-open")).toBeEnabled();
+    await expect(page.getByTestId("team-add-why")).toHaveCount(0);
   });
 
   test("a pause that is refused says so in the runtime's words and pauses nobody", async ({ page }) => {

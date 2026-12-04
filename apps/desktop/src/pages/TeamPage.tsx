@@ -451,25 +451,27 @@ export function TeamView({
   // so it waits: the offline line says why. While the team's state is read it waits too, dimmed and without the kit's busy ring: the
   // question quotes that state, so it cannot be asked yet, but a ring would turn in the top bar as the tiles arrive (and flash at every
   // visit for the moment the read takes), where the arrival's spec holds the header still (e2e/motion-lists.spec.ts).
-  const offered = !!pause && members.length > 0 && !(state && state.members.length === 0);
-  const acts =
-    pause &&
-    offered &&
+  // Add is not held to that: a team of the lead alone has nothing to pause, and it is where Add is wanted most (CodeRabbit, 5 Dec 2026).
+  const drawn = pause && members.length > 0 ? pause : null;
+  const pauseButton =
+    drawn &&
+    !(state && state.members.length === 0) &&
     (paused ? (
-      <>
-        <Button kind="primary" className="tt-act tt-act-wide" disabled={pause.ui.busy || offline} onClick={pause.onResume} testId="pause-resume">
-          {t("pause.resume")}
-        </Button>
-        {add && <AddButton add={add} />}
-      </>
+      <Button kind="primary" className="tt-act tt-act-wide" disabled={drawn.ui.busy || offline} onClick={drawn.onResume} testId="pause-resume">
+        {t("pause.resume")}
+      </Button>
     ) : (
-      <>
-        <Button kind="quiet" className="tt-act tt-act-wide" disabled={loading || pause.ui.busy || offline} onClick={pause.onAsk} testId="pause-open">
-          {t("pause.button")}
-        </Button>
-        {add && <AddButton add={add} />}
-      </>
+      <Button kind="quiet" className="tt-act tt-act-wide" disabled={loading || drawn.ui.busy || offline} onClick={drawn.onAsk} testId="pause-open">
+        {t("pause.button")}
+      </Button>
     ));
+  const addButton = drawn && add && <AddButton add={add} />;
+  const acts = pauseButton || addButton ? (
+    <>
+      {pauseButton}
+      {addButton}
+    </>
+  ) : undefined;
   const now = nowMs ?? pause?.nowMs ?? Date.now();
   const twice = sameNames(members);
   const lead = members.find((m) => m.lead)?.name ?? null;
@@ -732,6 +734,12 @@ export function TeamPage() {
   const [ui, dispatch] = useReducer(pauseReduce, PAUSE_START);
   const [menu, setMenu] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // What an operation of this page found (Pause, Resume, Add, Remove): the team as the runtime has it after the change. It outranks every
+  // read of the team still on its way, here and in the banner, so a slow read cannot put an older team back (pages/pauseShared.ts).
+  const settled = (next: TeamState) => {
+    sharedPause.settle(next);
+    setState({ kind: "ready", value: next });
+  };
   // A press anywhere but the open menu and its button closes it. The focus goes to the first entry as the menu opens and
   // back to its button when it closes, unless the person has already put it somewhere else.
   const opened = useRef<string | null>(null);
@@ -786,7 +794,7 @@ export function TeamPage() {
       const next = await change();
       // Nothing changed: the owner pressed Keep while the removal was being approved, so it was never carried out.
       if (!next) return false;
-      setState({ kind: "ready", value: next });
+      settled(next);
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String((e as { message?: unknown })?.message ?? e));
@@ -847,8 +855,7 @@ export function TeamPage() {
   const undoRemove = async (name: string, displayName: string) => {
     try {
       const next = await getStore().actions.teamAdd(name);
-      sharedPause.set(next);
-      setState({ kind: "ready", value: next });
+      settled(next);
       setJoined(name);
       sayToast(t("team.members.restored", { name: displayName }));
     } catch {
@@ -888,18 +895,28 @@ export function TeamPage() {
   // unpaused teams must read them again (CodeRabbit, 4 Dec 2026).
   const memberKey = s.bots.map((b) => b.name).join();
   const [reads, setReads] = useState(0);
+  // The connection too, so the team is read when it opens and not while it is down: a read that failed for want of the connection is made
+  // again when it returns, and a read that was on its way when it dropped is let go, so neither replaces a team that is ready with "could
+  // not read" (CodeRabbit, 5 Dec 2026). A read that failed with the connection open is the page's Try again, not a loop.
   useEffect(() => {
-    if (helped) return;
+    if (helped || !online) return;
     let live = true;
+    const at = sharedPause.mark();
     void load(() => getStore().actions.teamState()).then((r) => {
-      if (live) setState(r);
+      if (!live) return;
+      if (sharedPause.since(at)) setState(r);
+      else {
+        // An operation answered while this read was on its way: its answer is the team, and the page takes it from the shared place.
+        const newer = sharedPause.get();
+        if (newer) setState({ kind: "ready", value: newer });
+      }
     });
     return () => {
       live = false;
     };
     // `helped` is read by its id: a new object for the same shop reads nothing again. `reads` is Try again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [held, memberKey, helped?.id, reads]);
+  }, [held, memberKey, helped?.id, reads, online]);
   // Whatever the page learns of the team, the banner over every page learns with it.
   useEffect(() => {
     if (state.kind === "ready") sharedPause.set(state.value);
@@ -927,7 +944,7 @@ export function TeamPage() {
   const run = async (resuming: boolean) => {
     dispatch({ type: "begin" });
     const step = await pauseStep(() => (resuming ? s.teamResume() : s.teamPause()), resuming);
-    if (step.state) setState({ kind: "ready", value: step.state });
+    if (step.state) settled(step.state);
     dispatch(step.action);
   };
 
@@ -989,11 +1006,11 @@ export function TeamPage() {
           offer={offer}
           first={adding.template}
           onClose={() => setAdding(null)}
-          onAdded={(name, displayName, later, team) => {
+          // The team as the runtime has it the moment the member is on it, which is before the rename that may follow: a Pause or Resume
+          // that answers while the rename is awaited then stands, and this older team does not put it back (CodeRabbit, 5 Dec 2026).
+          onTeam={settled}
+          onAdded={(name, displayName, later) => {
             setAdding(null);
-            // the team as the runtime now has it, which the banner over every page and the next read of the page agree with
-            sharedPause.set(team);
-            setState({ kind: "ready", value: team });
             setJoined(name);
             sayToast(t("team.add.here", { name: displayName }), {
               say: t("team.add.joined", { name: displayName }),

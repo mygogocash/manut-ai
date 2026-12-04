@@ -20,7 +20,7 @@ import { MAX_HELPER_NAME, MAX_HELPERS, type HelperAccess, type ShopHelper, type 
 import { useStore, viewedShopName } from "../state/store";
 import { useDialogFocus } from "../ui/ConfirmDialog";
 import { PersonFace } from "../ui";
-import { contactKind, helperLines, inviteLines, inviteReady, nameOrHelper, nameTooLong, placesFull, refusalText } from "./people";
+import { contactKind, helperLines, inviteLines, invitePending, inviteReady, nameOrHelper, nameTooLong, placesFull, refusalText } from "./people";
 import { formKeys } from "./formKeys";
 import { LinkBox, Said, usePeople, type PeopleProps } from "./PeoplePane";
 
@@ -164,12 +164,15 @@ function HelperItem({ h, p, online }: { h: ShopHelper; p: PeopleProps; online: b
 
 /** An invite that waits or ran out: its name, since when and until, the link to copy and send (Manut AI sends nothing), and
  *  Cancel invite. */
-function InviteItem({ i, p, online }: { i: ShopInvite; p: PeopleProps; online: boolean }) {
+function InviteItem({ i: stored, p, online }: { i: ShopInvite; p: PeopleProps; online: boolean }) {
+  // An invite stored as pending whose time has passed while the page stayed open is the expired one it has become: it says so, and its
+  // Copy link and Cancel invite go, until the list is read again (CodeRabbit, 5 Dec 2026).
+  const waiting = invitePending(stored, p.nowMs);
+  const i: ShopInvite = waiting ? stored : { ...stored, state: "expired" };
   const name = nameOrHelper(i.name);
   const open = p.ui.made === i.id;
-  const waiting = i.state === "pending";
   return (
-    <li className="ppl-row" data-testid="team-people-invite" data-invite={i.id} data-state={i.state}>
+    <li className="ppl-row" data-testid="team-people-invite" data-invite={i.id} data-state={waiting ? "pending" : "expired"}>
       <div className="ppl-main">
         <PersonFace id={i.id} size={40} />
         <span className="ppl-who">

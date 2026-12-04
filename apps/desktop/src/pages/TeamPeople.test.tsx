@@ -233,6 +233,27 @@ describe("the invites", () => {
     expect(row).not.toContain("team-people-cancel-invite");
   });
 
+  it("draws an invite stored as pending as expired once its time has passed while the page stayed open, with no link to copy and nothing to cancel (CodeRabbit, 5 Dec 2026)", () => {
+    setLang("en");
+    // Beam's invite works until Tuesday 1 December 09:20; the page was opened on the 24th and is still open on the 2nd
+    const later = new Date(2026, 11, 2, 10, 0).getTime();
+    const html = draw(props({ nowMs: later }));
+    const row = html.slice(html.indexOf('data-invite="inv-beam"'), html.indexOf('data-invite="inv-old"'));
+    expect(row).toContain('data-state="expired"');
+    expect(words(row)).toContain("Beam This invite ran out on Tuesday 1 December.");
+    expect(after(row, 'data-testid="team-people-invite-tag"')).toMatch(/^Expired/);
+    expect(row).not.toContain("team-people-copy");
+    expect(row).not.toContain("team-people-cancel-invite");
+    expect(row).not.toContain("team-people-no-link");
+    // the same invite a moment before its time is still the one that waits, with both buttons
+    const before = new Date(2026, 11, 1, 9, 19).getTime();
+    const early = draw(props({ nowMs: before }));
+    const wait = early.slice(early.indexOf('data-invite="inv-beam"'), early.indexOf('data-invite="inv-old"'));
+    expect(wait).toContain('data-state="pending"');
+    expect(wait).toMatch(/aria-label="Copy link: Beam"/);
+    expect(wait).toMatch(/aria-label="Cancel invite: Beam"/);
+  });
+
   it("says when a link was not kept, instead of a Copy link that has nothing to copy", () => {
     setLang("en");
     const html = draw(props({ state: { kind: "ready", value: people({ invites: [lost] }) } }));

@@ -48,8 +48,9 @@
 // team.removal / team.removalDecision / team.remove. Off, and after every reset, they answer unknown_op as the Hermes bridge does, which
 // is what most specs want: the team page then says it could not read the team. On, Pause everyone holds every member but the lead, a
 // member is added from its template (nam, pim, ton) and a removal is an approval that settles once; `templates` limits which are on offer,
-// `paused` starts the team paused. mock.teamRefuse {which, code, message} makes the next call of the team op `which` refuse with that code
-// (`which`, since the frame's own `op` already says it is mock.teamRefuse). A member taken off keeps its template, so it can be added again),
+// `paused` starts the team paused. mock.teamRefuse {which, code, message, times?} makes the next `times` calls (one by default) of the team op
+// `which` refuse with that code (`which`, since the frame's own `op` already says it is mock.teamRefuse). A member taken off keeps its
+// template, so it can be added again),
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
 import http from "node:http";
@@ -856,7 +857,7 @@ function needTeam(op) {
   if (!team) throw new OpError("unknown_op", `no such op: ${op}`);
   const refusal = team.refuse.get(op);
   if (refusal) {
-    team.refuse.delete(op);
+    if (--refusal.times <= 0) team.refuse.delete(op);
     throw new OpError(refusal.code, refusal.message);
   }
 }
@@ -2093,7 +2094,7 @@ const OPS = {
   },
   "mock.teamRefuse": (p) => {
     if (!team) throw new OpError("bad_request", "turn the team on first (mock.team)");
-    team.refuse.set(needStr(p, "which"), { code: needStr(p, "code"), message: typeof p.message === "string" ? p.message : p.code });
+    team.refuse.set(needStr(p, "which"), { code: needStr(p, "code"), message: typeof p.message === "string" ? p.message : p.code, times: Number.isInteger(p.times) && p.times > 0 ? p.times : 1 });
     return {};
   },
   "mock.shops": (p) => {

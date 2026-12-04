@@ -245,10 +245,24 @@ describe("pause everyone, in the top bar", () => {
     expect(button).not.toContain("ui-spin");
   });
 
-  it("offers no Pause everyone for a team of Manut alone, which has nobody to stop", () => {
+  it("offers no Pause everyone for a team of Manut alone, which has nobody to stop, and still offers Add in the top bar (CodeRabbit, 5 Dec 2026)", () => {
     const html = draw(<TeamView members={[lead]} pause={ready({ members: [] })} add={add} />);
     expect(html).not.toContain('data-testid="pause-open"');
     expect(html).not.toContain('data-testid="pause-resume"');
+    // where Add is wanted most: the first-time page has the tile and the suggested roles, and the top bar's button too
+    expect(tag(html, "team-add-open")).toContain("k-primary");
+    expect(html).toContain('data-testid="team-add-tile"');
+  });
+
+  it("leaves the top bar empty where there is nobody to pause and nothing to add: a person who only helps", () => {
+    const html = draw(<TeamView members={[lead]} pause={ready({ members: [] })} helped={{ name: "Baan Mali", owner: "Fon" }} />);
+    expect(html).not.toContain('data-testid="team-add-open"');
+    expect(html).not.toContain('data-testid="pause-open"');
+  });
+
+  it("does not offer Add in the top bar before there is a team to show, as the tiles are still being drawn", () => {
+    const html = draw(<TeamView members={[]} pause={pause(LOADING)} add={add} />);
+    expect(html).not.toContain('data-testid="team-add-open"');
   });
 
   it("holds the buttons while a request is on its way", () => {

@@ -29,8 +29,10 @@ export interface AddMemberProps {
   /** a role to start on, from a suggestion on the page: the dialog opens on its second step */
   first: string | null;
   onClose: () => void;
-  /** the member was added: its template name and the name it goes by, whether its sign-in was left for later, and the team now */
-  onAdded: (name: string, displayName: string, later: boolean, team: TeamState) => void;
+  /** the team as the runtime has it the moment the member is on it, before a rename that may follow (addMemberRules.ts `addTeamMember`) */
+  onTeam?: (team: TeamState) => void;
+  /** the member was added: its template name and the name it goes by, and whether its sign-in was left for later */
+  onAdded: (name: string, displayName: string, later: boolean) => void;
 }
 
 /** The dialog over the app. */
@@ -53,7 +55,7 @@ function RoleTile({ role, on, onPick, first }: { role: AddRole; on: boolean; onP
 }
 
 /** The dialog itself, drawn where it is put (AddMember puts it over the app; a test draws it on its own). */
-export function AddMemberCard({ offer, first, onClose, onAdded }: AddMemberProps) {
+export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMemberProps) {
   const s = useStore();
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -108,8 +110,8 @@ export function AddMemberCard({ offer, first, onClose, onAdded }: AddMemberProps
     setBusy(true);
     setFailed(null);
     try {
-      const { team, displayName } = await addTeamMember({ member: chosen, typed: name, renames: offer.renames, add: s.teamAdd, rename: s.renameBot });
-      onAdded(chosen.name, displayName, !connect && needsSignIn(chosen.name), team);
+      const { displayName } = await addTeamMember({ member: chosen, typed: name, renames: offer.renames, add: s.teamAdd, rename: s.renameBot, ...(onTeam ? { onTeam } : {}) });
+      onAdded(chosen.name, displayName, !connect && needsSignIn(chosen.name));
       if (connect) s.openPage("customize");
     } catch (e) {
       // Nothing was created, and what the person chose is kept: Try again adds the same member.

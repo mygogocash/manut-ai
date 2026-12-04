@@ -18,6 +18,7 @@ import { Chat } from "../chat/Chat";
 import { DetailsFallback } from "./DetailsFallback";
 import { PanelResizer } from "./PanelResizer";
 import { PauseBanner } from "./PauseBanner";
+import { useSharedPause } from "../pages/pauseShared";
 import { kitWords } from "../ui/kitWords";
 import { AppToasts } from "../ui/toasts";
 import { TermMenu } from "../sessions/term/TermMenu";
@@ -134,6 +135,15 @@ export function App() {
   // the side menu's width and whether it shows, on the window (sidebar/SideEdge.tsx)
   const [sideDrag, setSideDrag] = useSideDrag();
   useSideOnWindow(sideDrag);
+
+  // While everyone is paused the banner is the page's first stop (PauseBanner.tsx), but it stands in the chat column, which a maximised
+  // panel folds away and makes inert, so a pause that arrives gives the column back (the panel stays open) and the person is told, with
+  // Resume in reach. Only the arrival does it: the panel's own button is the person's, and pressing it while paused is theirs to choose
+  // (CodeRabbit, 5 Dec 2026).
+  const teamPaused = useSharedPause()?.paused === true;
+  useEffect(() => {
+    if (teamPaused && getStore().getState().ui.panelMax) getStore().actions.setPanelMax(false);
+  }, [teamPaused]);
 
   // The first-run setup fills the window, as the canvas's Welcome and Onboarding boards have no side menu. The store
   // still starts behind it (the effect above), so Home and the team are ready when it ends.

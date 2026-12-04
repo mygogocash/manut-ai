@@ -2,7 +2,7 @@
 // are on offer and why Add cannot be pressed, the name a member may have, what each power says and which answers it can take, and
 // which steps the dialog has for a role.
 import { powersOf } from "@manut/member-grants";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { MEMBER_TEMPLATES } from "../runtime/mission";
 import { addMemberOffer, addsAt, addTeamMember, finalName, MAX_MEMBER_NAME, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName } from "./addMemberRules";
@@ -219,6 +219,58 @@ describe("adding the member", () => {
       },
     });
     expect(out).toEqual({ team, displayName: "Pim" });
+  });
+
+  it("hands over the team the moment the add answers, before the rename is awaited, so a pause that settles meanwhile is not undone (CodeRabbit, 5 Dec 2026)", async () => {
+    const calls: string[] = [];
+    let renamed!: () => void;
+    const waiting = new Promise<void>((res) => (renamed = res));
+    const done = addTeamMember({
+      member: pim,
+      typed: "Nok",
+      renames: true,
+      add: async () => team,
+      rename: async () => {
+        calls.push("rename starts");
+        await waiting;
+      },
+      onTeam: (t) => calls.push(`team ${t.members.join()}`),
+    });
+    // the rename is still waiting, and the team has been told already
+    await vi.waitFor(() => expect(calls).toEqual(["team pim", "rename starts"]));
+    calls.push("a pause settles");
+    renamed();
+    await expect(done).resolves.toEqual({ team, displayName: "Nok" });
+    // the team is told once, and not again when the rename ends
+    expect(calls).toEqual(["team pim", "rename starts", "a pause settles"]);
+  });
+
+  it("hands over the team too when the rename is refused, and not at all when the add is", async () => {
+    const heard: string[] = [];
+    await addTeamMember({
+      member: pim,
+      typed: "Nok",
+      renames: true,
+      add: async () => team,
+      rename: async () => {
+        throw new Error("refused");
+      },
+      onTeam: (t) => heard.push(t.members.join()),
+    });
+    expect(heard).toEqual(["pim"]);
+    await expect(
+      addTeamMember({
+        member: pim,
+        typed: "Nok",
+        renames: true,
+        add: async () => {
+          throw new Error("Not yet");
+        },
+        rename: async () => {},
+        onTeam: (t) => heard.push(t.members.join()),
+      }),
+    ).rejects.toThrow("Not yet");
+    expect(heard).toEqual(["pim"]);
   });
 
   it("throws when the add is refused, and renames nothing", async () => {
