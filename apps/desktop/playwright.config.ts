@@ -1,6 +1,7 @@
 import { defineConfig } from "@playwright/test";
 import { chatResume } from "./e2e/start";
 import { ownStandIn, standIns, workerCount } from "./e2e/standIns";
+import { loadWorkspacePorts } from "../../.paradev/portsEnv.mjs";
 // The Playwright suite inherited from Oh My Hermes. It reaches the app through the WebSocket runtime adapter
 // (VITE_MANUT_BRIDGE below) and the Node mock bridge in e2e/mock-bridge.mjs, not the in-process runtime the app
 // uses by default. CI runs it as shards of whole spec files balanced by their measured time, several workers to a shard
@@ -20,6 +21,8 @@ import { ownStandIn, standIns, workerCount } from "./e2e/standIns";
 // MANUT_E2E_BASE_PORT and MANUT_E2E_BASE_MOCK_PORT, which the runner sets for its workers, so that writing them is never
 // counted twice.
 const env = process.env;
+// In a Paradev workspace the base ports default to the workspace's own (.paradev/portsEnv.mjs).
+loadWorkspacePorts(env);
 env.MANUT_E2E_BASE_PORT ||= env.MANUT_PORT || "5307";
 env.MANUT_E2E_BASE_MOCK_PORT ||= env.MANUT_MOCK_PORT || "5308";
 const workers = workerCount(env.MANUT_E2E_WORKERS);
