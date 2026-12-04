@@ -24,7 +24,9 @@ Nothing here changes the plan. The rows proposed at the end are for the lead to 
   file such as `README.md`.
 - **Not read: the design canvas** (https://claude.ai/artifact/Qd8PtNKK48ji7cFU4SpTsG). It is a claude.ai artifact that
   a helper cannot read from its worktree, so nothing below comes from it except where the code or a document quotes it.
-  Comparing its boards with this list is one of the proposed rows.
+  Comparing its boards with this list is one of the proposed rows. Row 237 (4 Dec) compared the boards the documents
+  and the code quote and added plan rows 237a to 237h (`docs/decisions/237-canvas-audit.md`); the boards no document
+  quotes are row 237d's. Its two finds here, the job page and the activity log, are not added to the tables below.
 
 ## How to read it
 
