@@ -13,6 +13,12 @@ for candidate in "$HOME/.local/bin/claude" "$HOME/.paradev/bin/claude"; do
 done
 [ -n "$claude" ] || { echo "claude-resume.sh: no claude on this machine" >&2; exit 1; }
 out=/tmp/lead-cc/claude; mkdir -p -m 700 "$out"; chmod 700 /tmp/lead-cc "$out"
+# The folder must be this user's own and closed to everyone else before a brief is read from it or a report written:
+# a brief is a helper's instructions, and /tmp is shared, so a folder someone else made first could hand a helper
+# words of theirs (the security review of 4 Dec). chmod cannot fix another user's folder, so check and stop.
+for dir in /tmp/lead-cc "$out"; do
+  [ -O "$dir" ] && [ ! -L "$dir" ] && [ "$(stat -f %Lp "$dir")" = 700 ] || { echo "$dir is not this user's own, mode 700: not starting" >&2; exit 1; }
+done
 cd "$wt" || exit 1
 ulimit -n 65536 2>/dev/null || true
 export CLAUDE_CONFIG_DIR="$cfg"
