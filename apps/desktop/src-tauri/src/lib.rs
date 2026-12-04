@@ -75,6 +75,7 @@ mod pty_open;
 mod running;
 mod session_files;
 mod sessions;
+mod seatbelt;
 mod terminal_scripts;
 mod measures;
 mod report_system;
