@@ -142,7 +142,7 @@ export function ShortcutsView(p: ShortcutsViewProps) {
   const changed = changedKeys(p.keys, p.defaults);
   return (
     <div className="st-page shortcuts-page" data-testid="shortcuts-page">
-      <div className="st-gh st-gh0" data-testid="keyboard-head">
+      <div className="st-gh st-gh0 st-gh-title" data-testid="keyboard-head">
         {t("set.shortcuts")}
       </div>
       <div className="st-note">{t("key.ownHint")}</div>

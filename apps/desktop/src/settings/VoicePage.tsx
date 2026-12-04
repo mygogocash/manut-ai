@@ -45,7 +45,7 @@ export function VoiceView(p: VoiceViewProps) {
   if (!p.offered) {
     return (
       <div className="st-page" data-testid="voice-page">
-        <div className="st-gh st-gh0">{t("set.voice")}</div>
+        <div className="st-gh st-gh0 st-gh-title">{t("set.voice")}</div>
         <div className="st-note" data-testid="voice-not-here">
           {t("voice.set.notMac")}
         </div>
@@ -56,7 +56,7 @@ export function VoiceView(p: VoiceViewProps) {
   const any = p.statuses ? Object.values(p.statuses)[0] : undefined;
   return (
     <div className="st-page" data-testid="voice-page">
-      <div className="st-gh st-gh0">{t("set.voice")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.voice")}</div>
       <div className="st-grp">
         <Row title={t("voice.set.lang")} hint={t("voice.set.langHint")}>
           <Modes label={t("voice.set.lang")} value={p.prefs.lang} onChange={(v) => p.onLang(v as Spoken)} options={SPOKEN.map((l) => ({ value: l, label: spokenName(l) }))} testId="voice-lang" />

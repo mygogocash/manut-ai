@@ -44,6 +44,21 @@
   right: 12px;
   z-index: 2;
 }
+/* The page's name is in the window's title bar. A page whose first band only said that name again (every page began so, before the
+   title bar) draws no band for it: as in the drawing, the page starts with its first row under its name. A band that names a part of
+   the page (Terminal's "Theme", Developer's "Runtime") is not marked and stays. */
+.st-main .st-gh-title {
+  display: none;
+}
+/* A page that heads itself (the team, the people) has no title bar to hold the ✕, which stands over the page's corner while the list
+   is beside it: the row that heads the page keeps clear of the ✕ at its end, so its search or its button is never under it. Stacked,
+   the ✕ is over the list's search field instead, and that field keeps clear of it (settings.css). */
+@container settings (min-width: 756px) {
+  .bots-h,
+  .people .phead {
+    padding-inline-end: 32px;
+  }
+}
 /* the list and the page fill the window; the box is what decides whether the list sits beside the page or above it (settings.css),
    so the window's width counts, and a narrow window gives the list its own row as a narrow main column did */
 .sw-body {

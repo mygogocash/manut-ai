@@ -118,7 +118,7 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
   const view = views?.find((v) => v.id === chosen) ?? null;
   return (
     <div className="st-page prov" data-testid="providers-page">
-      <div className="st-gh st-gh0">{t("set.providers")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.providers")}</div>
       <p className="prov-lead">{t("prov.lead")}</p>
       {err && (
         <p className="ag-err" role="status" data-testid="providers-error">

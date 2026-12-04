@@ -168,7 +168,8 @@ test("the Shortcuts page is found by its name, with every key the person can set
   await settings(page);
   await field(page).fill("shortcuts");
   await expect(page.getByTestId("settings-page-shortcuts")).toBeVisible();
-  expect(await page.locator(".st-body .st-gh:visible").allTextContents()).toEqual(["Shortcuts", "Go to", "Chat", "Panels", "Terminals", "Help"]);
+  // the page's name is the window's title, so the band that only said it again is not drawn (item 326)
+  expect(await page.locator(".st-body .st-gh:visible").allTextContents()).toEqual(["Go to", "Chat", "Panels", "Terminals", "Help"]);
   expect(await rows(page).count()).toBeGreaterThan(30);
   await expect(page.getByTestId("keys-find")).toBeVisible();
   // a search shows rows; it changes no setting: the key is as it was and Change waits for keys

@@ -273,7 +273,7 @@ export function MachinesView(props: MachinesViewProps) {
   const ok = availability === "ok";
   return (
     <div className="st-page rm mc" data-testid="machines-page">
-      <div className="st-gh st-gh0">{t("set.machines")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.machines")}</div>
       <div className="st-note">{t("machines.intro")}</div>
       {!ok && (
         <div className="st-note" role="status" data-testid="machines-unavailable">

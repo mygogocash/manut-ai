@@ -199,6 +199,8 @@
   .st-find {
     flex: 1 1 100%;
     margin-bottom: 4px;
+    /* stacked, the window's ✕ (window.css) stands over the end of this row, so the field stops short of it */
+    margin-inline-end: 32px;
   }
 }
 
