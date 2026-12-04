@@ -8,6 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { motionDone } from "./motion";
+import { settingsFromMenu } from "./start";
 
 const SHOTS = process.env.SETTINGS_SHOTS;
 
@@ -25,7 +26,7 @@ async function fresh(page: Page, theme: "light" | "dark" = "light") {
 
 /** Opens the Settings window, on General or on the page named (a page of its own since item 326: Appearance, Updates). */
 async function settings(page: Page, pageId?: string) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-view")).toBeVisible();
   if (pageId) {
     await page.getByTestId(`settings-nav-${pageId}`).click();

@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen, openCode } from "./start";
+import { chatOpen, openCode, settingsFromMenu } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 
@@ -42,7 +42,7 @@ async function shot(page: Page, testId: string, name: string) {
 for (const theme of ["light", "dark"] as const) {
   test(`${theme}: Settings › Updates says the Mac App Store keeps it up to date, and no update is asked for`, async ({ page }) => {
     await open(page, theme);
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     // the page is the App group's Updates (item 326); the store's line was a row of General › System
     await page.getByTestId("settings-nav-updates").click();
     const updates = page.getByTestId("updates-page");
@@ -76,7 +76,7 @@ test("a missing agent offers no install line, and says why where the line was", 
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("untouched");
   await page.keyboard.press("Escape");
 
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-providers").click();
   await page.getByTestId("provider-open-qwen").click();
   const note = page.getByTestId("provider-install-store");

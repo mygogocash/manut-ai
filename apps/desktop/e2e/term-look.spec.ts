@@ -3,7 +3,7 @@
 // field filters the list, the preview is a real terminal, and the page fits a 900x700 window.
 import { expect, test, type Page } from "@playwright/test";
 import { feed } from "./term-find-helpers";
-import { openCode, startDone } from "./start";
+import { openCode, startDone, settingsFromMenu } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 
@@ -78,7 +78,7 @@ async function terminalClaude(page: Page) {
 }
 
 async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("term-settings")).toBeVisible();
 }
@@ -96,7 +96,7 @@ test.beforeEach(async () => {
 
 test("Terminal is the first page under the hood; manut's own two themes lead the list and are picked", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   const nav = page.locator(".st-nav button");
   const names = await nav.allTextContents();
   // General, Appearance (a page of its own since item 326), Shortcuts (item 99) and Voice lead the list (Voice since the chat box

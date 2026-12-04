@@ -8,7 +8,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, openSettings } from "./start";
+import { openCode, openSettings, settingsFromMenu } from "./start";
 
 const ROOT = "/home/you/code/baanmali-preorder";
 const REPO = "you/baanmali-preorder";
@@ -221,7 +221,7 @@ test.describe("the main window's lane", () => {
       await panel(page).getByTestId("review-ask-button").click();
       await expect(panel(page).getByTestId("review-ask")).toBeVisible();
       // Settings is a window over the lane since item 326: it does not leave the lane, which stays drawn behind it, so the ask still waits
-      await page.getByTestId("nav-settings").click();
+      await settingsFromMenu(page);
       await expect(page.getByTestId("settings-window")).toBeVisible();
       expect(await askState(page), view).toBe("waiting");
       // another page of the app does leave it, and takes the ask back (the window is closed first: the side menu is behind it)

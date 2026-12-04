@@ -575,6 +575,7 @@ drew an empty list for it ("No team yet", "Nothing here yet", "Nobody is working
 
 - **In the switcher.** A shop the person helps at is listed after the ones they own, marked "Helper" (as before), and the account row now
   marks it too while it is the shop shown ("Helper" after its name), so a person who only helps at one shop, who has no switcher, knows.
+  (Since item 323 the mark is on the workspace's name at the top of the sidebar, which opens the switcher for one shop too.)
   Home says "Helping Noi at Ran Pa Noi" where it says "For Baan Mali" of a shop the person owns. The shop is opened with `POST
   /v1/shops/session` and exactly `{ shop }`, with the sign-in, and the API's record of the person says the role: nothing here chooses it.
   The session is kept, opened again near its 30 days and after any 401 but `removed`, and ended at sign-out, exactly as an owner's is

@@ -4,6 +4,7 @@
 // of it. Practice is the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server
 // is built for the mock bridge, which has no shop's consent.
 import { expect, test, type Page } from "@playwright/test";
+import { settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 
@@ -35,7 +36,7 @@ test.beforeEach(async ({ page }) => {
 /** Opens Settings › Permission as a person does: Settings, then Permission under Shop. */
 async function openConsent(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-consent").click();
   await expect(page.getByTestId("consent-switch")).toBeVisible();
 }
@@ -131,7 +132,7 @@ test("a shop the person only helps at has no Permission: no entry, and nothing o
   await expect(page.getByTestId("settings-window")).toHaveCount(0);
   await page.getByTestId("shop-switch").click();
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-nav-people")).toBeVisible();
   await expect(page.getByTestId("settings-nav-consent")).toHaveCount(0);
   await expect(page.getByTestId("consent")).toHaveCount(0);
@@ -141,7 +142,7 @@ test("a shop the person only helps at has no Permission: no entry, and nothing o
   await expect(page.getByTestId("settings-window")).toHaveCount(0);
   await page.getByTestId("shop-switch").click();
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(0).click();
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-consent").click();
   await expect(page.getByTestId("consent-switch")).toHaveAttribute("aria-checked", "true");
 });

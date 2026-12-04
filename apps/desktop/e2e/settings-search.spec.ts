@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 
@@ -29,7 +29,7 @@ async function open(page: Page, o: { theme?: "dark" | "light"; hood?: "closed" |
 }
 
 async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-view")).toBeVisible();
 }
 

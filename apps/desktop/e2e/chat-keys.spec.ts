@@ -13,7 +13,7 @@
 // What each key does in each state is pinned in src/chat/box/keys.test.ts, the list in src/app/stash.test.ts and the
 // reset's rules in src/chat/box/later.test.ts; this spec presses them.
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, homeAsk, homeOpen, homeSend, openChat } from "./start";
+import { chatOpen, homeAsk, homeOpen, homeSend, openChat, settingsFromMenu } from "./start";
 
 const CMD = "ControlOrMeta+Enter";
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
@@ -94,7 +94,7 @@ test.describe("Home's box", () => {
   });
 
   test("Settings › General › Chat box swaps them: Enter stays, Cmd+Enter opens", async ({ page }) => {
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     const seg = page.getByTestId("set-after-send");
     await expect(seg.getByRole("radio", { checked: true })).toHaveText("Open the chat");
     await seg.getByRole("radio", { name: "Stay on Home" }).click();
@@ -110,7 +110,7 @@ test.describe("Home's box", () => {
     await chatOpen(page, "buddy", "Manut");
     // the choice is kept on this computer
     await page.reload();
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await expect(page.getByTestId("set-after-send").getByRole("radio", { checked: true })).toHaveText("Stay on Home");
   });
 });
@@ -133,7 +133,7 @@ test.describe("an open chat while its answer runs", () => {
 
   test("with nothing picked a team member's chat takes a message in at once, as it always did, and Cmd+Enter waits; Settings shows Usual", async ({ page }) => {
     await page.goto("/");
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await expect(page.getByTestId("set-follow-up").getByRole("radio", { name: "Usual" })).toHaveAttribute("aria-checked", "true");
     await mock("mock.manual", { bot: "kami" });
     await running(page);
@@ -151,7 +151,7 @@ test.describe("an open chat while its answer runs", () => {
 
   test("Settings on Wait for it: Enter waits for the answer and Cmd+Enter adds that one message now; the line under the box says so", async ({ page }) => {
     await page.goto("/");
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("set-follow-up").getByRole("radio", { name: "Wait for it" }).click();
     await mock("mock.manual", { bot: "kami" });
     await running(page);
@@ -172,7 +172,7 @@ test.describe("an open chat while its answer runs", () => {
 
   test("Settings on Add it now: Enter adds it now and Cmd+Enter waits", async ({ page }) => {
     await page.goto("/");
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("set-follow-up").getByRole("radio", { name: "Add it now" }).click();
     await mock("mock.manual", { bot: "kami" });
     await running(page);
@@ -397,7 +397,7 @@ test.describe("shots", () => {
       await expect(page.getByTestId("home-started")).toBeVisible();
       await shot("home-drafts");
       // Settings › General › Chat box
-      await page.getByTestId("nav-settings").click();
+      await settingsFromMenu(page);
       await page.getByTestId("set-box").scrollIntoViewIfNeeded();
       await shot("settings-chat-box");
       // Buddy's chat after Cmd+S: the line under the box

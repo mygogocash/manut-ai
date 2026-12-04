@@ -4,7 +4,7 @@
 // the confirm, that the choice is kept, the going-back line, and that the Mac App Store edition shows no such row (its own
 // spec, app-store.spec.ts, shows the store's line instead).
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 
 /** The dev stand-ins for a build made with the alpha key, and for an Alpha build itself (updateChannel.ts). */
 async function asBuild(page: Page, { alphaKey, alphaBuild = false }: { alphaKey: boolean; alphaBuild?: boolean }) {
@@ -19,7 +19,7 @@ async function asBuild(page: Page, { alphaKey, alphaBuild = false }: { alphaKey:
 async function openSettings(page: Page) {
   await page.goto("/");
   await chatOpen(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   // the channel is a row of the Updates page, in the App group (item 326); it was a row of General › System
   await page.getByTestId("settings-nav-updates").click();
 }
@@ -41,7 +41,7 @@ test("a build without the alpha key reads a previously kept Alpha as Stable afte
   await expect(page.getByTestId("update-channel-seg").getByRole("radio")).toHaveCount(1);
   await page.reload();
   await chatOpen(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-updates").click();
   await expect(page.getByTestId("update-channel-seg").getByRole("radio", { name: "Stable" })).toBeChecked();
 });
@@ -84,7 +84,7 @@ test("a stable build holding the alpha key asks once before Alpha, keeps the cho
   // kept: a reload comes back on Alpha with no confirm
   await page.reload();
   await chatOpen(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-updates").click();
   await expect(page.getByTestId("update-channel-seg").getByRole("radio", { name: "Alpha (early builds)" })).toBeChecked();
   await expect(page.getByTestId("alpha-ask")).toHaveCount(0);

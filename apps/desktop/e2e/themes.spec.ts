@@ -8,7 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 import { tokenColor } from "./tokens";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
@@ -55,7 +55,7 @@ test("imports a VS Code theme, makes and edits one of its own, keeps it, sets th
   await chatOpen(page);
   const brand = { bg: await tokenColor(page, "--bg"), side: await tokenColor(page, "--side"), body: await tokenColor(page, "--body") };
   // Appearance is a page of its own in the Settings window (item 326)
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-appearance").click();
   await expect(page.getByTestId("appearance")).toBeVisible();
   await expect(page.getByTestId("theme-pick")).toHaveValue("manut");
@@ -133,13 +133,13 @@ test("imports a VS Code theme, makes and edits one of its own, keeps it, sets th
   // the chat width moves the chat's column and its box
   const box = () => page.locator(".cw").first().evaluate((e) => Math.round(e.getBoundingClientRect().width));
   expect(await box()).toBe(696);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("width-seg").getByRole("radio", { name: "Wide" }).click();
   await page.getByRole("button", { name: "Close settings" }).click();
   await expect.poll(box).toBe(880);
   await shot(page, "themes-chat-wide");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("width-seg").getByRole("radio", { name: "Narrow" }).click();
   await page.getByRole("button", { name: "Close settings" }).click();
@@ -147,7 +147,7 @@ test("imports a VS Code theme, makes and edits one of its own, keeps it, sets th
   expect(JSON.parse((await page.evaluate(() => localStorage.getItem("manut.look"))) ?? "{}")).toMatchObject({ palette: id, width: "narrow" });
 
   // back to the brand's look: its own values, no theme stylesheet
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("theme-pick").selectOption("manut");
   await expect(page.locator("html")).toHaveAttribute("data-palette", "manut");
@@ -173,7 +173,7 @@ test("imports a VS Code theme, makes and edits one of its own, keeps it, sets th
 test("a light theme picked while the app is dark turns the app light, and its colours apply there", async ({ page }) => {
   await page.goto("/");
   await chatOpen(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("theme-file").setInputFiles({
     name: "paper-color-theme.json",

@@ -10,7 +10,7 @@
 //      is the most visible one.
 // Chromium (Playwright's headless shell); nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
-import { openChat, openCode } from "./start";
+import { openChat, openCode, settingsFromMenu } from "./start";
 import { feed, mock, modKey, newTerminal, openApp, pointAt } from "./term-find-helpers";
 
 test.beforeEach(async () => {
@@ -39,7 +39,7 @@ const settings = async (page: Page) => {
   // Settings is a window over whatever page is open (item 326), so a terminal on the page would stay drawn behind it. The tests
   // that need no terminal on the page leave for a bot's chat first, as they did for Settings, and open the window over that
   await openChat(page, "kami");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("term-settings")).toBeVisible();
 };

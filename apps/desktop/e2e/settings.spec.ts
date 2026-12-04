@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
@@ -123,7 +123,7 @@ test("settings opens and closes; theme Light sets data-theme; bot pages", async 
   await page.emulateMedia({ colorScheme: "dark" });
   await page.addInitScript(() => localStorage.removeItem("manut.theme"));
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   const view = page.getByTestId("settings-view");
   await expect(view).toBeVisible();
   // Settings is a window over the app (item 326): the chat stays drawn behind it, under the dimmed back, and is not the page
@@ -182,7 +182,7 @@ test("Settings › Computer reads both permissions, opens each pane by name, and
     w.__manutComputer = { status: { accessibility: true, screen: false, signed: false }, opened: [] };
   });
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-computer").click();
   const body = page.getByTestId("settings-page-computer");
   await expect(page.getByTestId("computer-status")).toHaveAttribute("data-ready", "false");
@@ -258,7 +258,7 @@ test("screenshots: settings in dark and light", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.addInitScript(() => localStorage.removeItem("manut.theme"));
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-bot-kami").click();
   await expect(page.getByTestId("settings-page-bot-kami")).toContainText("Opus 5.5");
   await expect(page.getByTestId("settings-page-bot-kami")).toContainText("2 routines");

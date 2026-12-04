@@ -87,10 +87,10 @@ test("update available: button with the version, in the side menu's foot above S
   // the side menu's foot holds the update button, above the account row (the foot slot sits there in the side menu)
   const btn = page.getByTestId("sidebar").getByTestId("update-btn");
   await expect(btn).toHaveText("Update to 0.1.2");
-  // a quiet dot is on the person's name as well (item 326, the flow's Updates), and a screen reader is told what it is
+  // a quiet dot is on the person's name as well (item 326, the flow's Updates), and a screen reader is told what it is: the name's
+  // button is named by its aria-label ("Account: <name>"), which gains ", update ready" while a version is ready
   await expect(page.getByTestId("update-dot")).toBeVisible();
-  // (the row's items are flex children, so the browser puts a space before each comma, as it already did before ", Settings")
-  await expect(page.getByTestId("nav-settings")).toHaveAccessibleName(/Settings\s*,\s*update ready$/);
+  await expect(page.getByTestId("nav-settings")).toHaveAccessibleName(/^Account: .+, update ready$/);
   // inside the sidebar, above Settings, and nothing in the row overflows the sidebar
   const side = (await page.getByTestId("sidebar").boundingBox())!;
   const b = (await btn.boundingBox())!;

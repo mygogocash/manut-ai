@@ -895,6 +895,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  other members' chats and threads, and the lists. */
   const showShop = async (): Promise<void> => {
     dispatch({ type: "shop.switched" });
+    // the lists went with the shop: the sidebar's quiet bars stand in for them until the reads below end, however they end
+    dispatch({ type: "threads.loading", on: true });
+    await readShop().finally(() => dispatch({ type: "threads.loading", on: false }));
+  };
+  const readShop = async (): Promise<void> => {
     try {
       const { bots } = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots });
@@ -907,7 +912,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (first) await selectBot(first).catch(fail);
     await Promise.allSettled([
       ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadChat(b.name)),
-      ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name)),
+      loadOtherThreads(first),
       ...peekUnlisted(),
       loadAutomations(),
     ]);
@@ -945,6 +950,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       /* an offline bot, or a bridge without threads: the bot row shows none */
     }
   };
+  /** Reads the lists of the online members but `first`, and ends the sidebar's quiet bars (`threadsLoading`) with them, not with the
+   *  slower reads that go beside them (the members' chats, the profiles outside the list): the bars stand in for the lists alone. */
+  const loadOtherThreads = (first: string | undefined) =>
+    Promise.allSettled(selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name))).then(() =>
+      dispatch({ type: "threads.loading", on: false }),
+    );
   const loadThread = async (bot: string, thread: string) => {
     const key = threadRoute(bot, thread);
     const since = now();
@@ -1045,6 +1056,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "hello", hello: await bridge.request("hello", {}) });
         const { bots } = await bridge.request("bots.list", {});
         dispatch({ type: "bots", bots });
+        // the members are known: until their lists are read the sidebar draws its quiet bars where the chats will be
+        dispatch({ type: "threads.loading", on: true });
         // pick up where the person left off: the bot, panel and Plans view saved before a restart (a bot that
         // is gone takes them with it)
         const saved = opts.resume?.();
@@ -1083,7 +1096,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
         await Promise.allSettled([
           ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadChat(b.name)),
-          ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name)),
+          loadOtherThreads(first),
           // every bot outside the list, not only `online` ones: bots.list reads offline for any profile the bridge
           // has not attached yet, which is every one of these at start; chat.open attaches on demand, and one that
           // cannot start just fails and is skipped
@@ -1093,6 +1106,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       } catch (e) {
         fail(e);
       }
+      // a start that failed, or had no other member to read, ends the bars too
+      dispatch({ type: "threads.loading", on: false });
       markResumed();
       opts.onSettled?.();
     },

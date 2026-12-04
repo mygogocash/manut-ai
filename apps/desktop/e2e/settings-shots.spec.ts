@@ -9,7 +9,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, openHood } from "./start";
+import { chatOpen, openHood, settingsFromMenu } from "./start";
 
 const SHOTS = process.env.SETTINGS_SHOTS;
 const PORT = Number(process.env.MANUT_PORT || 5307);
@@ -47,7 +47,7 @@ for (const theme of THEMES) {
     await keepTheme(page, theme);
     await page.goto("/");
     await chatOpen(page);
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await expect(page.getByTestId("settings-window")).toBeVisible();
     await openPages(page, BRIDGE_PAGES, theme);
     // the developer pages wait under one entry; a page of them is drawn in the same window
@@ -64,7 +64,7 @@ for (const theme of THEMES) {
     await keepTheme(page, theme);
     await page.goto("/");
     await chatOpen(page);
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("settings-nav-appearance").click();
     await page.getByTestId("bubbles-seg").getByRole("radio", { name: "Solid" }).click();
     // the mark stays for two seconds, longer than the picture takes
@@ -81,7 +81,7 @@ for (const theme of THEMES) {
     });
     await page.goto("/");
     await chatOpen(page);
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("settings-nav-voice").click();
     await expect(page.getByTestId("voice-page")).toBeVisible();
     await page.getByTestId("voice-where").getByRole("radio", { name: "Apple when needed" }).click();
@@ -145,7 +145,7 @@ for (const theme of THEMES) {
       await standInUpdater(page, state.plan);
       await page.goto("/");
       await chatOpen(page);
-      await page.getByTestId("nav-settings").click();
+      await settingsFromMenu(page);
       await page.getByTestId("settings-nav-updates").click();
       await expect(page.getByTestId("updates-page")).toBeVisible();
       const status = page.getByTestId("update-status");
@@ -164,7 +164,7 @@ test("a narrow app: the list stacks above the page (light and dark)", async ({ p
     await keepTheme(page, theme);
     await page.goto("/");
     await chatOpen(page);
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await expect(page.getByTestId("settings-window")).toBeVisible();
     await shot(page, `narrow-${theme}`);
   }
@@ -199,7 +199,7 @@ test.describe("in Practice", () => {
       test.skip(!SHOTS, "SETTINGS_SHOTS=<dir> keeps the pictures");
       await keepTheme(page, theme);
       await page.goto("/");
-      await page.getByTestId("nav-settings").click();
+      await settingsFromMenu(page);
       await expect(page.getByTestId("settings-window")).toBeVisible();
       await openPages(page, PRACTICE_PAGES, theme);
     });
@@ -211,7 +211,7 @@ test.describe("in Practice", () => {
       // the shop switch is in the side menu, behind the window: choose the shop the person only helps at, then open Settings
       await page.getByTestId("shop-switch").click();
       await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
-      await page.getByTestId("nav-settings").click();
+      await settingsFromMenu(page);
       await expect(page.getByTestId("settings-window")).toBeVisible();
       // Permission is the owner's: it is not in this list, greyed or otherwise
       await expect(page.getByTestId("settings-nav-consent")).toHaveCount(0);

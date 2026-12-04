@@ -4,7 +4,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 
 const SHOTS = process.env.SETTINGS_SHOTS;
 
@@ -24,7 +24,8 @@ const shot = async (page: Page, name: string) => {
 
 test("opens over the chat, which stays drawn behind it, and closes on Esc with the keyboard on the person's name", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  // the person's name opens the account menu, whose first item is Settings (item 323)
+  await settingsFromMenu(page);
   const win = page.getByTestId("settings-window");
   await expect(win).toBeVisible();
   await expect(win).toHaveAttribute("role", "dialog");
@@ -46,7 +47,7 @@ const savedBy = (control: Locator) => control.locator("xpath=ancestor::div[conta
 
 test("a change made in a row is saved at once and the row says Saved, then goes quiet; the theme chosen is said aloud", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-appearance").click();
   const size = page.getByTestId("text-seg");
   const saved = savedBy(size);
@@ -76,7 +77,7 @@ test("a select says Saved too, and so do Voice's choices (the Mac's listening st
     (window as unknown as { __manutVoiceMock: boolean }).__manutVoiceMock = true;
   });
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   // the chime's tone is a select
   const tone = page.getByTestId("sound-tone");
   await tone.scrollIntoViewIfNeeded();
@@ -93,7 +94,7 @@ test("a select says Saved too, and so do Voice's choices (the Mac's listening st
 
 test("a switch on General saves from the keyboard too, and says Saved by its own row and no other", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   const hide = page.getByTestId("set-hide-details");
   const saved = savedBy(hide);
   const before = await hide.getAttribute("aria-checked");

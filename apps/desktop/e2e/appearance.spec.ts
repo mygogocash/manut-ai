@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 import { tokenColor } from "./tokens";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
@@ -44,7 +44,7 @@ const css = (page: Page, testId: string, prop: string) =>
 
 // Appearance is a page of its own in the Settings window (item 326), the second of the You group, not a group of General
 async function appearance(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-appearance").click();
   await expect(page.getByTestId("appearance")).toBeVisible();
 }
@@ -223,7 +223,7 @@ test("text size scales the side menu and Settings too, and the largest size brea
   expect(await overflow()).toBeLessThanOrEqual(0);
   await page.getByRole("button", { name: "Close settings" }).click();
   expect(await overflow()).toBeLessThanOrEqual(0);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("text-seg").getByRole("radio", { name: "Small" }).click();
   expect(await menuSize()).toBeCloseTo(medium * (14 / 15), 0);

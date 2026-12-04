@@ -15,6 +15,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { settingsFromMenu, openHistory } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.FACES_SHOTS;
@@ -102,7 +103,7 @@ test("each member's face is the kit's SVG on their own colour, with the state th
   expect([drawn.width, drawn.x - box.x, drawn.y - box.y]).toEqual([53, -6.5, -6.5]);
 
   // Home and Needs you show Nam waiting there too; a message's face shows no state, as no word is beside it
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   await expect(page.locator('[data-testid="page-home"] .ui-av[data-face="nam"] span.face')).toHaveAttribute("data-st", "ask");
   await page.getByTestId("menu-needs").click();
   await expect(page.locator('[data-testid="page-needs"] .ui-av[data-face="nam"] span.face').first()).toHaveAttribute("data-st", "ask");
@@ -139,9 +140,9 @@ test("a face keeps the footprint its place asked for: chat header, a message, Ho
   // the header's 26 and a message's 28 are not the kit's sizes: drawn in its proportions, a third larger than the box
   await expect.poll(() => size('[data-testid="who"] .ui-av')).toEqual({ box: [26, 26], spill: 8.5 });
   await expect.poll(() => size('[data-testid="bubble-bot"] .msg-face')).toEqual({ box: [28, 28], spill: 9.5 });
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   await expect.poll(() => size('[data-testid="page-home"] .ui-av[data-face="nam"]')).toEqual({ box: [32, 32], spill: 11 });
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-bot-nam").click();
   await expect.poll(() => size('[data-testid="settings-nav-bot-nam"] .ui-av')).toEqual({ box: [18, 18], spill: 6 });
   await expect.poll(() => size('[data-testid="avatar-edit"] .ui-av')).toEqual({ box: [64, 64], spill: 21.5 });
@@ -163,7 +164,7 @@ test("with reduced motion no face moves; without it the face that waits for the 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect.poll(moving).toBe(0);
   // and a face drawn after it ends its moves at once (motion.css: 0.01 ms, one run), within the frame it is drawn in
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   await page.getByTestId("menu-team").click();
   await expect(face(page, "team-nam", "nam").locator("span.face")).toHaveAttribute("data-st", "ask");
   await expect.poll(moving, { intervals: [50, 50, 100] }).toBe(0);
@@ -182,7 +183,7 @@ for (const theme of ["light", "dark"] as const) {
     await namAsks(page);
     await page.waitForTimeout(500);
     await shoot(page, "chat-nam", theme);
-    await page.getByTestId("menu-home").click();
+    await page.getByTestId("menu-new").click();
     await expect(page.getByTestId("page-home")).toBeVisible();
     await page.waitForTimeout(800);
     await shoot(page, "home", theme);
@@ -199,11 +200,11 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByTestId("who")).toBeVisible();
     await page.waitForTimeout(500);
     await shoot(page, "chat-buddy", theme);
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("settings-nav-bot-nam").click();
     await page.waitForTimeout(500);
     await shoot(page, "settings", theme);
-    await page.getByTestId("menu-history").click();
+    await openHistory(page);
     await page.waitForTimeout(500);
     await shoot(page, "history", theme);
 

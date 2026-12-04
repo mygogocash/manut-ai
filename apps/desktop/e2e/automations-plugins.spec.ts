@@ -3,7 +3,7 @@
 // button; the "say it in words" box, Run now and Edit go to the bot's chat; the cards a bot's own changes leave in
 // its chat; the language picker (ko, ja) with no raw keys on either page.
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, openChat, openCustomize } from "./start";
+import { chatOpen, openChat, openCustomize, settingsFromMenu, openMore } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 
@@ -60,7 +60,7 @@ test("Automations lists every bot's jobs with status, filters by bot and counts 
   const rows = page.getByTestId("auto-list").getByRole("listitem");
   await expect(rows).toHaveCount(6);
   // the Customize page's Automations row counts them, as the sidebar's button did
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   await expect(page.getByTestId("nav-automations")).toContainText("6");
   await page.getByTestId("nav-automations").click();
   await expect(page.getByTestId("auto-summary")).toHaveText("1 failed · 1 paused");
@@ -209,7 +209,7 @@ test("an automation the bot made in chat leaves a card there: run, open, undo", 
   await expect(card).toContainText("New automation");
   await expect(card).toContainText("every 15 min");
   await expect(card).toContainText("Kami chat (Manut AI)");
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   await expect(page.getByTestId("nav-automations")).toContainText("7");
   await openChat(page, "kami");
   // Run once is the quiet last action: a click asks first, Run sends the run message to the bot
@@ -356,16 +356,15 @@ const RAW_KEY = /\b(auto|plug|nav|card|page|ask|lang|time|sched)\.[a-z][A-Za-z0-
 
 test("the language picker switches at once (ko, ja); both pages translate and show no raw keys", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   const seg = page.getByTestId("language");
   await expect(seg.getByRole("radio")).toHaveText(["English", "한국어", "日本語", "中文"]);
   await expect(seg.getByRole("radio", { name: "English" })).toHaveAttribute("aria-checked", "true");
 
   await seg.getByRole("radio", { name: "한국어" }).click();
   expect(await page.evaluate(() => localStorage.getItem("manut.lang"))).toBe("ko");
-  // the side menu is behind the Settings window (item 326): the window is closed first, by its ×, whatever language it is in
-  await page.getByTestId("settings-close").click();
-  await page.getByTestId("menu-customize").click();
+  // the side menu is behind the Settings window (item 326), so `openMore` first closes the window by its ×, whatever language it is in
+  await openMore(page, "customize");
   // Customize's entry is "All routines" since item 85i
   await expect(page.getByTestId("nav-automations")).toContainText("모든 루틴");
   await page.getByTestId("nav-automations").click();
@@ -389,10 +388,10 @@ test("the language picker switches at once (ko, ja); both pages translate and sh
   // the choice stays after a reload, and Japanese works the same way
   await page.reload();
   await chatOpen(page);
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   // "Skills and tools" since item 85i
   await expect(page.getByTestId("nav-plugins")).toContainText("기술과 도구");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("language").getByRole("radio", { name: "日本語" }).click();
   await page.getByTestId("settings-close").click();
   await openCustomize(page, "automations");
@@ -405,13 +404,13 @@ test("the language picker switches at once (ko, ja); both pages translate and sh
   await page.getByTestId("plug-tab-browse").click();
   await expect(page.getByTestId("plug-install-babysit")).toHaveText("インストール");
   expect(await page.getByTestId("plugins").innerText()).not.toMatch(RAW_KEY);
-  // the side menu speaks it too: its Team row
-  await expect(page.getByTestId("menu-team")).toHaveText("チーム");
+  // the side menu speaks it too: its My team row (item 323)
+  await expect(page.getByTestId("menu-team")).toHaveText("マイチーム");
 
   // back to English for the other specs on this browser
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("language").getByRole("radio", { name: "English" }).click();
-  await expect(page.getByTestId("menu-team")).toHaveText("Team");
+  await expect(page.getByTestId("menu-team")).toHaveText("My team");
 });
 
 // ---- the back arrow ---------------------------------------------------------------------------------------------
@@ -433,7 +432,7 @@ test("Automations and Plugins have a back arrow top left that returns to where t
   };
   // Automations and Plugins open from the Customize page and return to it (store.ts, backOf)
   for (const [nav, view] of [["nav-automations", "automations"], ["nav-plugins", "plugins"]]) {
-    await page.getByTestId("menu-customize").click();
+    await openMore(page, "customize");
     await page.getByTestId(nav).click();
     await leavesBy(view);
     await expect(page.getByTestId("page-customize")).toBeVisible();
@@ -441,17 +440,17 @@ test("Automations and Plugins have a back arrow top left that returns to where t
   // Settings opens from the menu's account row over the chat, as a window (item 326): it has no back arrow in the header, and each of
   // its three ways out (the ×, Esc, a press on the dimmed app) leaves the chat as it was
   await openChat(page, "kami");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-window")).toBeVisible();
   await expect(page.getByTestId("header").getByTestId("page-back")).toHaveCount(0);
   await page.getByRole("button", { name: "Close settings" }).click();
   await expect(page.getByTestId("settings-window")).toHaveCount(0);
   await expect(page.getByTestId("composer")).toBeVisible();
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("settings-window")).toHaveCount(0);
   await expect(page.getByTestId("composer")).toBeVisible();
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-scrim").click({ position: { x: 4, y: 4 } });
   await expect(page.getByTestId("settings-window")).toHaveCount(0);
   await expect(page.getByTestId("composer")).toBeVisible();
