@@ -193,6 +193,41 @@ test("the empty room's starters fill the box and send nothing, and come back whe
   await expect(box.getByRole("list", { name: "Starters" }).getByRole("button")).toHaveCount(3);
 });
 
+test("two folders of one name are told apart by the folder each is in, and a folder chosen stays with the box's words when the view changes", async ({ page }) => {
+  const [code, work] = ["/home/you/code/shop", "/home/you/work/shop"];
+  await page.addInitScript(
+    ([a, b]) => {
+      const now = Date.now();
+      localStorage.setItem("manut.sessions.recent", JSON.stringify([{ agent: "claude", cwd: a, at: now }, { agent: "claude", cwd: b, at: now - 1000 }]));
+    },
+    [code, work] as const,
+  );
+  await inView(page, "owner");
+  await openCode(page);
+  const box = page.getByTestId("next-step");
+  const chip = box.getByTestId("next-folder");
+  await expect(chip).toHaveText("shop (in code)");
+  await chip.click();
+  const menu = page.getByTestId("next-folder-menu");
+  await expect(menu.getByTestId("next-recent")).toHaveText(["shop (in code)", "shop (in work)"]);
+  await expect(menu).not.toContainText("/home/you");
+  await menu.getByTestId("next-recent").filter({ hasText: "shop (in work)" }).click();
+  await expect(chip).toHaveText("shop (in work)");
+  await box.getByTestId("composer").fill("Add a PromptPay QR to the checkout.");
+
+  // the box is drawn anew under the other view: the words come with the folder they were written for, not the newest one
+  await developer(page).click();
+  await expect(column(page)).toHaveAttribute("data-view", "developer");
+  await expect(box.getByTestId("composer")).toHaveValue("Add a PromptPay QR to the checkout.");
+  await expect(chip).toHaveAttribute("title", work);
+  await simple(page).click();
+  await expect(column(page)).toHaveAttribute("data-view", "owner");
+  await expect(box.getByTestId("composer")).toHaveValue("Add a PromptPay QR to the checkout.");
+  await expect(chip).toHaveText("shop (in work)");
+  // nothing was sent by any of it
+  expect((await calls(page)).filter((c) => c.op === "chat.start" || c.op === "chat.input")).toEqual([]);
+});
+
 test("offline, the room says so at the top and the cards stay as they are; online again, the line goes", async ({ page, context }) => {
   await inView(page, "owner");
   const id = await startIn(page, "Add a PromptPay QR to the checkout.");

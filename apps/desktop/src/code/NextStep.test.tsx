@@ -18,7 +18,7 @@ import { resetKitAsks } from "./kitAsks";
 import { KitPanelView, offersNextStep } from "./KitPanel";
 import { laneRowOf } from "./Lanes";
 import { emptyLane } from "./lane";
-import { fillNext, NEXT_BOX, NEXT_SUGGESTIONS, NextFootView, nextAgent, nextAgents, nextLevel, NextStepView, NextToolsView, OWNER_STARTERS, simpleHead, startNextLane, type NextChips } from "./NextStep";
+import { chipsAtStart, fillNext, NEXT_BOX, NEXT_SUGGESTIONS, NextFootView, nextAgent, nextAgents, nextLevel, NextStepView, NextToolsView, OWNER_STARTERS, simpleHead, startNextLane, type KeptChips, type NextChips } from "./NextStep";
 import { LANE_OPENS, LaneOpensView, laneOpenRows } from "./LaneOpens";
 import { defaultKeys } from "../app/keys";
 
@@ -176,6 +176,36 @@ describe("the box in the Simple view (item 328)", () => {
     const dev = renderToString(createElement(NextFootView, { c: chips(), recent: [], onFolder: vi.fn(), onChoose: vi.fn() }));
     expect(dev).toContain(`title="${DEV}"`);
     expect(dev).toContain('data-testid="next-branch"');
+  });
+
+  it("tells the folder apart from a recent folder of the same name by the folder each is in, still with no path", () => {
+    const recent = [
+      { agent: "claude" as const, cwd: "/home/you/code/shop", at: 2 },
+      { agent: "claude" as const, cwd: "/home/you/work/shop", at: 1 },
+    ];
+    const html = renderToString(createElement(NextFootView, { c: chips({ folder: "/home/you/code/shop" }), recent, onFolder: vi.fn(), onChoose: vi.fn(), simple: true }));
+    expect(html).toMatch(/data-testid="next-folder"[^>]*>.*shop \(in code\)/);
+    expect(html).toContain('aria-label="Folder: shop (in code)"');
+    expect(html).not.toContain("/home/you");
+    // a folder no other shares its name with is its name alone
+    const alone = renderToString(createElement(NextFootView, { c: chips({ folder: "/home/you/code/shop" }), recent: recent.slice(0, 1), onFolder: vi.fn(), onChoose: vi.fn(), simple: true }));
+    expect(alone).toContain('aria-label="Folder: shop"');
+  });
+});
+
+describe("the chips a box starts with (item 328)", () => {
+  const kept: KeptChips = { root: "/home/you/code/baanmali-preorder", folder: "/home/you/code/storefront", agent: "codex" };
+
+  it("are the ones kept with unsent words, so the words go where the person chose, after the box is drawn under the other view", () => {
+    expect(chipsAtStart(kept, "/home/you/code/baanmali-preorder", true)).toEqual({ folder: "/home/you/code/storefront", agent: "codex" });
+  });
+
+  it("keep the agent but not the folder once the page shows another project, whose own folder the box starts from", () => {
+    expect(chipsAtStart(kept, "/home/you/code/storefront", true)).toEqual({ folder: null, agent: "codex" });
+  });
+
+  it("are none for an empty box: the page's project and the preferred agent, as a new box always has", () => {
+    expect(chipsAtStart(kept, "/home/you/code/baanmali-preorder", false)).toEqual({ folder: null, agent: null });
   });
 });
 

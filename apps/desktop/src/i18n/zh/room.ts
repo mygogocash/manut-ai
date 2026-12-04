@@ -43,4 +43,5 @@ export const room: Record<keyof typeof en, string> = {
   "room.error": "无法加载代码室。Kit 仍在工作。",
   "room.retry": "重试",
   "room.offline": "你已离线。Kit 需要网络连接才能继续制作。",
+  "room.folderIn": "{name}（在 {parent} 中）",
 };

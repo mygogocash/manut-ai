@@ -46,4 +46,6 @@ export const room = {
   "room.error": "Couldn't load the Code room. Kit keeps working.",
   "room.retry": "Try again",
   "room.offline": "You are offline. Kit needs a connection to keep building.",
+  // two folders of one name, told apart in the Simple view by the folder each is in: a name, never a path
+  "room.folderIn": "{name} (in {parent})",
 };

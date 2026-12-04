@@ -43,4 +43,5 @@ export const room: Record<keyof typeof en, string> = {
   "room.error": "コードルームを読み込めませんでした。Kitは作業を続けています。",
   "room.retry": "もう一度",
   "room.offline": "オフラインです。Kitが作業を続けるには接続が必要です。",
+  "room.folderIn": "{name}（{parent} 内）",
 };

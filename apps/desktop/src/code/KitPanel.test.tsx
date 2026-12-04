@@ -86,6 +86,14 @@ describe("how much Kit does alone", () => {
     expect(html(p)).toContain("storefront");
   });
 
+  it("tells two projects of one name apart in the picker by the folder each is in, with no path, in both views", () => {
+    for (const view of ["owner", "developer"] as const) {
+      const out = html(props({ projects: ["/Users/fon/code/shop", "/Users/fon/work/shop"], root: "/Users/fon/code/shop", view }));
+      expect(out, view).toMatch(/<option value="\/Users\/fon\/code\/shop"[^>]*>shop \(in code\)<\/option>/);
+      expect(out, view).toMatch(/<option value="\/Users\/fon\/work\/shop"[^>]*>shop \(in work\)<\/option>/);
+    }
+  });
+
   it("is in all four languages", () => {
     for (const [lang, words] of [
       ["ko", "편집과 안전한 명령은 혼자"],

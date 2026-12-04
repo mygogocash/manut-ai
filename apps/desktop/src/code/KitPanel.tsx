@@ -51,6 +51,7 @@ import { NextStep } from "./NextStep";
 import { useCodeView, type CodeView } from "./codeView";
 import { OwnerWorkView, useCardNews } from "./OwnerWork";
 import { RoomLoading } from "./roomStates";
+import { folderLabels } from "./folderLabels";
 
 /** A session of this project whose changes hold a key. */
 interface KeyNote {
@@ -112,6 +113,7 @@ const tilde = (path: string, home: string | null) => (home && (path === home || 
 export function KitPanelView(p: KitPanelProps) {
   const { root, project, home } = p;
   const name = projectName(root);
+  const projectLabels = folderLabels(p.projects);
   const owner = p.view === "owner";
   return (
     <section className="kitp" aria-labelledby="kit-dial-title" data-testid="kit-panel" data-view={owner ? "owner" : "developer"}>
@@ -136,9 +138,10 @@ export function KitPanelView(p: KitPanelProps) {
           <ProjectIconView icon={p.icon ?? null} />
           {p.projects.length > 1 ? (
             <select aria-label={t("kit.project")} value={root} onChange={(e) => p.onProject(e.currentTarget.value)} data-testid="kit-project">
+              {/* two projects of one name are told apart by the folder each is in: the picker shows no path in either view */}
               {p.projects.map((r) => (
                 <option key={r} value={r}>
-                  {projectName(r)}
+                  {projectLabels.get(r) ?? projectName(r)}
                 </option>
               ))}
             </select>

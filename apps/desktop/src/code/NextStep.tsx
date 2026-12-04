@@ -11,7 +11,7 @@
 // box offers no mode that skips an ask. `NextStepView` and `NextChipsView` take everything as props and use no store, so a test
 // draws them; `NextStep` reads the stores.
 import "./nextstep.css";
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { KIT_LEVELS, type KitLevel } from "@manut/member-grants";
 import { t, type Key } from "../i18n";
 import { Composer } from "../chat/parts/Composer";
@@ -34,6 +34,7 @@ import { MenuIcon } from "../sidebar/menuIcons";
 import { setLevel, updateKitProjects, useKitProject } from "./project";
 import { projectName } from "./kitAsks";
 import { useCodePreferences } from "./codeVisitState";
+import { folderLabels } from "./folderLabels";
 
 /** The box's own key: its unsent text is kept as any chat's is (app/drafts.ts), so it outlasts a visit to another page. */
 export const NEXT_BOX = "agent:next-step";
@@ -232,12 +233,16 @@ export function NextToolsView({ c, agents, onAgent, onKitLevel }: { c: NextChips
 
 /** The line under the box: the folder a lane is made from (a menu of the recent folders, Choose folder… and home, as the + menu's
  *  chip), then the branch it starts from, read only. In the Simple view (`simple`) the folder is its name alone, in the chip and in its
- *  menu, and the branch is not drawn: that view never shows a file path or a branch (docs/design/redesign/flows/code.md, Edge cases). */
+ *  menu, with two folders of one name told apart by the folder each is in (folderLabels.ts), and the branch is not drawn: that view
+ *  never shows a file path or a branch (docs/design/redesign/flows/code.md, Edge cases). */
 export function NextFootView({ c, recent, onFolder, onChoose, simple = false }: { c: NextChips; recent: Recent[]; onFolder: (cwd: string) => void; onChoose: () => void; simple?: boolean }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const name = c.folder ? folderName(c.folder) : t("sessions.findingHome");
   const choices = folderChoices(recent, c.home);
+  // with no path to tell them apart, the Simple view names two folders of one name by the folder each is in
+  const labels = simple ? folderLabels([...(c.folder ? [c.folder] : []), ...choices.recent]) : null;
+  const label = (cwd: string) => labels?.get(cwd) ?? folderName(cwd);
+  const name = c.folder ? label(c.folder) : t("sessions.findingHome");
   const row = (cwd: string, label: string, testid: string, path = true) => {
     const on = cwd === c.folder;
     return (
@@ -284,7 +289,7 @@ export function NextFootView({ c, recent, onFolder, onChoose, simple = false }: 
         <Popover open={open} onClose={close} side="bottom" align="left" width={280} label={t("sessions.folder")} className="ss-dpop">
           <div data-testid="next-folder-menu">
             {choices.recent.length > 0 && <div className="ss-h">{t("sessions.recent")}</div>}
-            {choices.recent.map((cwd) => row(cwd, folderName(cwd), "next-recent"))}
+            {choices.recent.map((cwd) => row(cwd, label(cwd), "next-recent"))}
             {choices.recent.length > 0 && <div className="ss-sep" />}
             <button
               type="button"
@@ -343,6 +348,25 @@ function useBranch(folder: string): string | null {
 
 const emptyNow = () => !getDraft(NEXT_BOX).trim();
 
+/** The chips the person set in the box: the folder chosen, for the project the page showed (`root`), and the agent picked. */
+export interface KeptChips {
+  root: string;
+  folder: string | null;
+  agent: AgentId | null;
+}
+
+/** The chips of the box last drawn. The box is drawn anew under each view of the Code room, and when the page opens again, and its
+ *  unsent words are kept (app/drafts.ts): words kept without the folder and agent they were written for would start a lane where the
+ *  person did not choose (CodeRabbit on #476). */
+const keptChips: KeptChips = { root: "", folder: null, agent: null };
+
+/** The chips a box drawn now starts with: with unsent words, the ones kept with them, the folder only while the page shows the project
+ *  it was chosen for; with none, the page's project and the preferred agent, as a new box always has. */
+export function chipsAtStart(kept: KeptChips, root: string, words: boolean): { folder: string | null; agent: AgentId | null } {
+  if (!words) return { folder: null, agent: null };
+  return { folder: kept.root === root ? kept.folder : null, agent: kept.agent };
+}
+
 /** The box on the Code page. `root` is the project the page shows ("" with none yet): the folder chip starts on it, else where a New
  *  session would (the last folder used, else home). `simple` draws it for the Simple view (item 328): no path and no branch, and while
  *  `nothing` is being built the flow's empty room over it with the owner's three starters, else the box's own question alone. What Send
@@ -354,11 +378,22 @@ export function NextStep({ root, simple = false, nothing = false, focus = true }
   useEffect(() => {
     if (ss.agents === null) void getSessions().loadAgents();
   }, [ss.agents]);
-  // the folder the person chose in the chip, until the page shows another project
-  const [chosen, setChosen] = useState<string | null>(null);
-  useEffect(() => setChosen(null), [root]);
+  // the folder the person chose in the chip, until the page shows another project, and the agent picked: both come back with unsent words
+  const [start] = useState(() => chipsAtStart(keptChips, root, !emptyNow()));
+  const [chosen, setChosen] = useState<string | null>(start.folder);
+  const shownRoot = useRef(root);
+  useEffect(() => {
+    if (shownRoot.current === root) return;
+    shownRoot.current = root;
+    setChosen(null);
+  }, [root]);
   const folder = chosen ?? (root || draftFolder(ss.recent, ss.home));
-  const [picked, setPicked] = useState<AgentId | null>(null);
+  const [picked, setPicked] = useState<AgentId | null>(start.agent);
+  useEffect(() => {
+    keptChips.root = root;
+    keptChips.folder = chosen;
+    keptChips.agent = picked;
+  }, [root, chosen, picked]);
   const offered = nextAgents(ss.agents, ss.recent);
   const preferred = useCodePreferences();
   const agent = nextAgent(offered, picked ?? preferred.agent, ss.recent, ss.agents);

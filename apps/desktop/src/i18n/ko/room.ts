@@ -43,4 +43,5 @@ export const room: Record<keyof typeof en, string> = {
   "room.error": "코드 룸을 불러오지 못했습니다. Kit은 계속 작업합니다.",
   "room.retry": "다시 시도",
   "room.offline": "오프라인입니다. Kit이 계속 만들려면 연결이 필요합니다.",
+  "room.folderIn": "{name} ({parent} 안)",
 };
