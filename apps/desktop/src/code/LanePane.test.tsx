@@ -5,8 +5,9 @@
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLang } from "../i18n";
+import { DICT, LANGS, setLang } from "../i18n";
 import type { DiffFile } from "../lib/protocol";
+import { getStore } from "../state/store";
 import type { LaneReview } from "./laneFolder";
 import type { PaneScopes } from "./PaneDiff";
 import { newestFirst } from "./changes";
@@ -33,7 +34,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-const { LanePaneView, ownFolderOf } = await import("./LanePane");
+const { LanePaneView, openCodeSettings, ownFolderOf } = await import("./LanePane");
 type LanePaneProps = Parameters<typeof LanePaneView>[0];
 
 const KEY = "sk-FAKE0000000000000000TEST";
@@ -177,6 +178,61 @@ describe("the pane's four chips", () => {
       for (const other of ["diff", "preview", "tests"] as const) {
         expect(out.includes(`data-testid="lane-view-${other}"`), `${view} holds the ${other} view`).toBe(other === view);
         expect(out.includes(`data-testid="${says[other]}"`), `${view} shows what ${other} says`).toBe(other === view);
+      }
+    }
+  });
+});
+
+// item 251b: the canvas's Code board ends on this line, which says what the owner's view is and links to the setting that chooses it. The
+// pane is the developer's view, so the line is the way to the other.
+describe("the board's last line under the chips", () => {
+  const marked = (out: string, id: string) => out.indexOf(`data-testid="${id}"`);
+
+  it("is drawn once, between the chips and the view they pick, in the pane's own quiet text", () => {
+    const out = html(props());
+    expect(out.match(/data-testid="lane-pane-hint"/g)).toHaveLength(1);
+    expect(marked(out, "lane-chip-files")).toBeLessThan(marked(out, "lane-pane-hint"));
+    expect(marked(out, "lane-pane-hint")).toBeLessThan(marked(out, "lane-view-diff"));
+    expect(out).toMatch(/<p class="mut lp-hint" data-testid="lane-pane-hint">/);
+    expect(words(props())).toContain("An owner sees only Kit's note. A developer gets the Diff, the Preview and the Tests.");
+  });
+
+  it("is under every chip, since the chips are one group and the line belongs to the pane", () => {
+    for (const view of ["diff", "preview", "tests", "files"] as const) expect(html(props({ view })), view).toContain('data-testid="lane-pane-hint"');
+  });
+
+  it("has no link until the pane is told where it goes, and then one, a button that submits nothing and sends the person there once", () => {
+    expect(byId(props(), "lane-pane-hint-link")).toHaveLength(0);
+    expect(html(props())).not.toContain("Change what you see in Settings");
+    const onSettings = vi.fn();
+    const link = byId(props({ onSettings }), "lane-pane-hint-link");
+    expect(link).toHaveLength(1);
+    expect(link[0].type).toBe("button");
+    expect(link[0].props.type).toBe("button");
+    expect(link[0].props.className).toBe("lk");
+    expect(link[0].props.children).toBe("Change what you see in Settings");
+    (link[0].props.onClick as () => void)();
+    expect(onSettings).toHaveBeenCalledTimes(1);
+    // the link ends the line it belongs to
+    expect(words(props({ onSettings }))).toContain("the Tests. Change what you see in Settings");
+  });
+
+  it("goes to Settings › Under the hood › Code, where Show the code is", () => {
+    openCodeSettings();
+    const { ui } = getStore().getState();
+    expect(ui.view).toBe("settings");
+    expect(ui.settingsPage).toBe("code");
+  });
+
+  it("is said in each language with that language's own words, line and link", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const out = words(props({ onSettings: vi.fn() }));
+      expect(out, lang).toContain(DICT[lang]["lane.pane.viewHint"]);
+      expect(out, lang).toContain(DICT[lang]["lane.pane.viewLink"]);
+      if (lang !== "en") {
+        expect(DICT[lang]["lane.pane.viewHint"], lang).not.toBe(DICT.en["lane.pane.viewHint"]);
+        expect(DICT[lang]["lane.pane.viewLink"], lang).not.toBe(DICT.en["lane.pane.viewLink"]);
       }
     }
   });

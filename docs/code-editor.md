@@ -4202,3 +4202,43 @@ Built on 3 Dec 2026, with its calls in `docs/decisions/251a-code-view.md`. `src/
   Skip and Skip all, the row's switch, the first read before the first choice, Settings' search finding the row),
   `settings/search/coverage.test.tsx` (the index holds the row) and `e2e/code-first-visit.spec.ts`. Each guard was removed once and a
   test failed, and the code was put back after each.
+
+### Row 251b, built
+
+Built on 4 Dec 2026, with its calls in `docs/decisions/251b-owner-lane.md`. A lane draws from the choice of view that row 251a keeps
+(`useCodeView()`), in the main window and in the lane's own window. Nothing it hides is removed: the developer's view is the lane as it
+was, with one new line, and a switch changes what is drawn and nothing that is asked.
+
+- **The owner's lane.** The chat takes the whole width of the lane: no pane, no edge to drag it by, and no line under chips that are not
+  there. The header keeps the title, Kit's state (the status word, and the lane's tag once a turn has shown something, which is Kit's),
+  the one button and the request's number and state beside it, and the Details panel's toggle. It drops the agent's mark, the folder, the
+  agent's name, the request's link, the branch tag, Fork, Open in a window, and the pane and terminal toggles. A lane whose session
+  shows its terminal is that terminal's header in either view, so there is always a way back to the chat. The step's panel and the ask's
+  card under the header (`LaneTop`) are drawn in both views.
+- **The developer's lane** is as it was, and the board's last line is a paragraph of its own under the pane's chips: "An owner sees only
+  Kit's note. A developer gets the Diff, the Preview and the Tests.", with a link that opens Settings › Under the hood › Code, where the
+  switch is. The words are the first design's line (`docs/decisions/archive.md:541`) in the app's own terms.
+- **What only the pane had goes with it.** The palette's Show the Diff, Preview and Tests, the same three entries in a lane's More
+  menu, the pane's keys (show or hide, and its three chips) and Quick open are not offered in the owner's view: a press that shows
+  nothing, or a key that sets a chip nobody sees, would be a defect. The keys do nothing there and set nothing the person chose. The
+  More menu's Fork and Open in a window, the palette's window row and the open-window key are left as they were: the row names the
+  header, and whether those go too is the owner's.
+- **A switch changes no ask.** `LaneSplitView` (`src/code/ownerLane.tsx`) keeps `LaneTop` and the chat in slots that are the same in
+  both views, and only the pane and its edge come and go. React keeps a part by its place, its type and its key, so `LaneTop`, whose
+  unmounting is what takes a waiting ask back (`ReviewFlow.drop`), is never unmounted by a switch: its draft, its open step and its ask
+  stay, and approval-core's record of the ask stays `pending` and the shell's `waiting`. Leaving the lane still takes the ask back in
+  either view, as it did.
+- **The lane's own window** follows the same choice but only reads it (`windows/codeViewRead.ts`): when another window writes it (the
+  `storage` event) and when the window is brought to the front (`focus`). It draws the pane, with the same line without the link, in
+  the developer's view only; a value that is absent, unreadable or neither view draws the owner's. It never loads `codeView.ts`, which
+  can write a default, and `windows/secondary.test.ts` pins that. The names both windows use are in the pure `code/viewChoice.ts`.
+- **The view is read when the app starts** (`startMain`), so a lane started before Code was ever opened cannot make a new person a
+  developer. Every spec before this row starts as a developer, through the seed in `playwright.config.ts`.
+- **Tests.** `code/ownerLane.test.tsx` (both views drawn from props, the slots of a switch, and an ask's record in approval-core through
+  every switch and through leaving the lane),
+  `code/LaneStep.test.tsx` (the branch tag left out and the state tag kept), `code/LanePane.test.tsx` (the line and its link),
+  `code/Lanes.test.tsx` (the entries `paneInMain` offers for each view), `app/shortcuts.paneView.test.ts` (the pane's keys in each
+  view), `windows/laneCodeView.test.tsx`, `windows/SecondaryView.test.tsx`, `windows/PaneView.test.tsx`, `windows/secondary.test.ts` and
+  `windows/startMain.test.ts` (the window, and the read at start), and `e2e/lane-owner.spec.ts`: both views of a lane in a browser, a
+  switch with an ask waiting, the window following the choice, every way into the pane absent in the owner's view, and pictures of both
+  views, dark and light, with `MANUT_SHOTS=<dir>`. Each guard was removed once and a test failed, and the code was put back after each.
