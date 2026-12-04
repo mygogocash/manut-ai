@@ -214,6 +214,11 @@ describe("the switch between the room's two views (item 328)", () => {
   it("stands before New project in the developer's view, which keeps its button", () => {
     const html = page("developer");
     expect(html.indexOf('data-testid="code-view-switch"')).toBeLessThan(html.indexOf('data-testid="np-open"'));
+    // and it is the kit's secondary button, which says whether the panel it opens is shown
+    const open = html.match(/<button[^>]*data-testid="np-open"[^>]*>/)![0];
+    expect(open).toMatch(/class="k-btn"/);
+    expect(open).toContain('aria-expanded="false"');
+    expect(open).not.toMatch(/class="btn/);
   });
 
   it("is not drawn while the first visit lasts, since its fourth card asks the same", () => {

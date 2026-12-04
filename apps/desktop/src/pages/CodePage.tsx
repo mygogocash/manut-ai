@@ -18,6 +18,7 @@
 // (its fourth card asks the same). The room has its own states around Kit's panel: a line while the window is offline, and the
 // flow's words with Try again in place of the panel if drawing it threw, so the rest of the page and the lanes go on.
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Button } from "@manut/ui-kit";
 import { t } from "../i18n";
 import "../sessions/sessions.css";
 import { SESSIONS_ENTRY } from "../sessions/entry";
@@ -96,9 +97,9 @@ export function CodePage() {
           <>
             <CodeViewSwitch />
             {offerNew && (
-              <button type="button" className="btn" aria-expanded={making} onClick={() => setMaking((v) => !v)} title={t("proj.newTip")} data-testid="np-open">
+              <Button aria-expanded={making} onClick={() => setMaking((v) => !v)} title={t("proj.newTip")} testId="np-open">
                 {t("proj.new")}
-              </button>
+              </Button>
             )}
           </>
         ) : undefined

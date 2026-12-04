@@ -152,6 +152,13 @@ describe("the box in the Simple view (item 328)", () => {
       ["shop", "A shop page"],
       ["prices", "A price list"],
     ]);
+    // each is the kit's chip, and a chip that only acts says nothing of being on (no aria-pressed), so a screen reader reads a plain button
+    const chips = [...html.matchAll(/<button[^>]*data-testid="next-s-\w+"[^>]*>/g)].map((m) => m[0]);
+    expect(chips).toHaveLength(3);
+    for (const chip of chips) {
+      expect(chip).toMatch(/class="k-chip"/);
+      expect(chip).not.toMatch(/aria-pressed/);
+    }
     const rows = drawn(NextStepView({ box: null, empty: true, onFill, head: simpleHead(true), suggestions: OWNER_STARTERS, suggestLabel: "room.starters" })).filter((e) => String(e.props["data-testid"] ?? "").startsWith("next-s-"));
     (rows[2].props.onClick as () => void)();
     expect(onFill).toHaveBeenCalledWith(t("room.s.pricesAsk"));

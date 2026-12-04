@@ -13,6 +13,7 @@
 import "./nextstep.css";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { KIT_LEVELS, type KitLevel } from "@manut/member-grants";
+import { Chip } from "@manut/ui-kit";
 import { t, type Key } from "../i18n";
 import { Composer } from "../chat/parts/Composer";
 import { ApprovalMenu, DialRows } from "../chat/box/ApprovalMenu";
@@ -139,15 +140,16 @@ export function NextStepView({
         <p>{t(head.text)}</p>
       </div>
       {box}
-      {/* as Paradev's, they go once the box holds words, and come back when it is empty again; a box offered none draws no list */}
+      {/* as Paradev's, they go once the box holds words, and come back when it is empty again; a box offered none draws no list.
+          Each is the kit's chip (a suggestion in a pill, item 321), which leaves `on` out so it is a plain button that acts. */}
       {empty && suggestions.length > 0 && (
         <ul className="next-sugg" aria-label={t(suggestLabel)} data-testid="next-suggestions">
           {suggestions.map((s) => (
             <li key={s.id}>
-              <button type="button" className="next-s" title={t(s.ask)} onClick={() => onFill(t(s.ask))} data-testid={`next-s-${s.id}`}>
+              <Chip title={t(s.ask)} onClick={() => onFill(t(s.ask))} testId={`next-s-${s.id}`}>
                 <Icon name="sparkle" />
                 <span>{t(s.label)}</span>
-              </button>
+              </Chip>
             </li>
           ))}
         </ul>

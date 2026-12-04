@@ -27,6 +27,7 @@ import { portSource } from "../running/portSources";
 import type { LanePort } from "../running/portTypes";
 import { dragRef } from "../chat/box/threadContext";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Chip } from "@manut/ui-kit";
 import { elapsed, hhmm } from "../app/time";
 import { t, type Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
@@ -830,7 +831,8 @@ export function LanesView({ rows, now, onOpen, onPull, onFix, onNew, newKey = nu
       <div className="band" data-testid="lanes-band">
         <span>{t("lane.title")}</span>
         <span className="lane-views" role="group" aria-label={t("lane.view")}>
-          {(["list", "board"] as const).map(v => <button type="button" key={v} className="lk" aria-pressed={view === v} onClick={() => onView?.(v)} data-testid={`lane-view-${v}`}>{t(`lane.view.${v}`)}</button>)}
+          {/* the kit's chips (item 328): a choice says whether it is on with aria-pressed and is filled when it is, so the view in use is never told by colour alone */}
+          {(["list", "board"] as const).map(v => <Chip key={v} on={view === v} onClick={() => onView?.(v)} testId={`lane-view-${v}`}>{t(`lane.view.${v}`)}</Chip>)}
         </span>
         {onNew && (
           <span className="lk-w">

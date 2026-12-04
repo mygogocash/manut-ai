@@ -189,8 +189,14 @@ describe("the fourth card: what to see of Kit's work (item 251a)", () => {
 
   it("is the card whose Next says Done, and the three before it say Next", () => {
     for (const step of ORDER) {
-      const next = /data-testid="code-visit-next">([^<]*)</.exec(renderToString(<CodePreferences visit />))?.[1];
+      const html = renderToString(<CodePreferences visit />);
+      // the words follow the kit button's own attributes (its class comes after the test id)
+      const next = /data-testid="code-visit-next"[^>]*>([^<]*)</.exec(html)?.[1];
       expect(next, step).toBe(step === "view" ? "Done" : "Next");
+      // the card's one action is the kit's primary button, and the two ways past it are the kit's quiet ones
+      expect(html, step).toMatch(/<button[^>]*data-testid="code-visit-next"[^>]*class="k-btn k-primary"/);
+      for (const id of ["code-visit-skip", "code-visit-skip-all"]) expect(html, `${step} ${id}`).toMatch(new RegExp(`<button[^>]*data-testid="${id}"[^>]*class="k-btn k-quiet"`));
+      expect(html, step).not.toMatch(/class="btn"/);
       advanceCodeVisit();
       resetCodeVisit();
     }
