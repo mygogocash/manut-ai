@@ -7,6 +7,7 @@ type RemovalDetails = {
   chat: { action: "chat.thread.remove"; threadId: string; title: string };
   artifact: { action: "artifact.remove"; artifactId: string; title: string };
   memory: { action: "memory.forget"; factId: string; text: string };
+  routine: { action: "routine.remove"; routineId: string; name: string };
 };
 export type RemovalDetail<K extends keyof RemovalDetails = keyof RemovalDetails> =
   { tenant: string; shopName: string } & RemovalDetails[K];
@@ -102,4 +103,9 @@ export const artifactRemoval = removalApproval<"artifact">({
 export const memoryRemoval = removalApproval<"memory">({
   prefix: "memory-removal", action: "memory.forget", idField: "factId", label: "Forget fact",
   blank: detail => ({ ...detail, text: "" }),
+});
+/// A routine's name is the owner's own words but no secret the team was told, so it stays with the consumed marker as a
+/// conversation's title does (item 238b).
+export const routineRemoval = removalApproval<"routine">({
+  prefix: "routine-removal", action: "routine.remove", idField: "routineId", label: "Remove routine",
 });
