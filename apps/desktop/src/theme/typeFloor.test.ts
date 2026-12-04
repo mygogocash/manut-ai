@@ -21,7 +21,7 @@ const EXEMPT: Record<string, string> = {
 
 /** The px size a declaration sets, if it sets one in px. */
 function pxSize(prop: string, value: string): number | null {
-  if (prop === "font-size") return /^([\d.]+)px$/.exec(value.trim())?.[1] ? Number.parseFloat(value) : null;
+  if (prop === "font-size") return /^([\d.]+)px(?:\s*!important)?$/i.exec(value.trim())?.[1] ? Number.parseFloat(value) : null;
   if (prop === "font") {
     const m = /(?:^|\s)([\d.]+)px(?:\/|\s|$)/.exec(value);
     return m ? Number.parseFloat(m[1]) : null;
@@ -53,6 +53,8 @@ describe("nothing under 12px", () => {
     expect(pxSize("font", "600 11px var(--mono)")).toBe(11);
     expect(pxSize("font", "400 11.5px/1 var(--font)")).toBe(11.5);
     expect(pxSize("font-size", "12px")).toBe(12);
+    // An `!important` suffix must not hide a small size from the floor.
+    expect(pxSize("font-size", "11px !important")).toBe(11);
     expect(pxSize("font-size", "var(--fs-msg)")).toBeNull();
   });
 
