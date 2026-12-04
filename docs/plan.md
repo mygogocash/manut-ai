@@ -561,6 +561,7 @@ Mac; each starts when a slot frees and what it waits on has merged.
 | next | 332. The operator console restyled, with its states (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md`, brief `docs/briefs/332-redesign.md`). Branch `feat/redesign-console`, ticket #460. |  | Sonnet |
 | later | 333. Manut's update feed on the Manut page (redesign; needs proactive updates in the runtime, and a decision on where its items come from). | 323 | |
 | later | 334. The Thai dictionary for the app, from `docs/design/redesign/flows/words.html` after the owner's read as a Thai speaker (redesign). | 320 | |
+| started (`feat/new-chat-keys`) | 301. A new chat is one keystroke, and Home's box is the chat's box (the lead's UX cross-check of 4 Dec 2026, for ChatGPT users and small businesses): ⌘N and ⌘⇧O open Home with the cursor in its box, a new coding session or terminal moves to ⌘⇧N on the Code page only, and Home's box is the chat's own box, which item 248 built and this item only hands the cursor to (`docs/decisions/301-new-chat-keys.md`) | | Sonnet |
 
 ## Queue for cloud routines
 

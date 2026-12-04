@@ -353,8 +353,8 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
   const first = parts ? menuFocus(parts.shown, ss.recent) : null;
   useEffect(() => {
     if (!placed) return;
-    // New lane in the Lanes band asks for the chat choice, so the first Chat with Kit row takes the focus; the + button, ⌘N
-    // and ⌘T keep the terminal row (decisions, 25 Nov 2026)
+    // New lane in the Lanes band asks for the chat choice, so the first Chat with Kit row takes the focus; the + button and ⌘⇧N
+    // keep the terminal row (decisions, 25 Nov 2026)
     const chat = start?.chat ? box.current?.querySelector<HTMLButtonElement>('[data-testid^="session-chat-"][role="menuitem"]') : null;
     if (chat) {
       chat.focus({ preventScroll: true });
