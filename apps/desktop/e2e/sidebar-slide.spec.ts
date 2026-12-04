@@ -9,7 +9,7 @@ import { chatOpen, homeOpen } from "./start";
 
 const SHOTS = process.env.SIDEBAR_SHOTS || "test-results";
 const width = (page: Page) => page.getByTestId("sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width));
-/** The mode menu arrives with a short Rise (ui.css `.ui-pop`); a screenshot taken before it lands shows no menu. */
+/** The mode menu arrives with a short Rise (the kit's controls.css `.ui-pop`); a screenshot taken before it lands shows no menu. */
 const landed = (page: Page) => page.locator(".ui-pop").evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
 
 test("the side menu is sized by its edge, hidden and shown again by its buttons and ⌘⇧S, kept after a reload", async ({ page }) => {
