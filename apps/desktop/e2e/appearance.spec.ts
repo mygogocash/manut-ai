@@ -205,3 +205,23 @@ test("screenshots: the chat in several looks, and the Appearance page", async ({
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "appearance-dark.png") });
 });
+
+// Item 303: Text size scales the whole interface, not only messages. NOT RUN when written (no Playwright browser on the
+// machine that wrote it): the lead's CI run is its first.
+test("text size scales the side menu and Settings too, and the largest size breaks no layout", async ({ page }) => {
+  await open(page);
+  const menuSize = () => page.getByTestId("nav-settings").evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+  const medium = await menuSize();
+  await appearance(page);
+  await page.getByTestId("text-seg").getByRole("radio", { name: "Large" }).click();
+  // the menu's own text moved by the scale (17/15), not only the chat's
+  expect(await menuSize()).toBeCloseTo(medium * (17 / 15), 0);
+  // nothing in the menu, Settings or the chat is pushed sideways past the window at the largest size
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(await overflow()).toBeLessThanOrEqual(0);
+  await page.getByRole("button", { name: "Close settings" }).click();
+  expect(await overflow()).toBeLessThanOrEqual(0);
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("text-seg").getByRole("radio", { name: "Small" }).click();
+  expect(await menuSize()).toBeCloseTo(medium * (14 / 15), 0);
+});
