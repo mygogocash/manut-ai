@@ -1264,7 +1264,9 @@ const OPS = {
       .map(([thread, f]) => ({ thread, title: f.title, cwd: f.listedCwd ?? f.cwd, started_at: f.started, running: Boolean(turns[folderTurnKey(b.name, thread)]),
         needs: [...pending.values()].some((w) => w.bot === folderTurnKey(b.name, thread)), message_count: threadHistory.get(thread)?.length ?? 0,
         // as Hermes' session.list: the session's first user message
-        preview: threadHistory.get(thread)?.find((m) => m.role === "user")?.text ?? "" }))
+        preview: threadHistory.get(thread)?.find((m) => m.role === "user")?.text ?? "",
+        // only a thread mock.threads gave a kind has one, as only the connected runtime marks its threads
+        ...(f.kind ? { kind: f.kind } : {}) }))
       .sort((x, y) => y.started_at - x.started_at);
     return { threads };
   },
@@ -1958,7 +1960,9 @@ const OPS = {
         // `at` (seconds since epoch) pins the time for a test that fixes the page's clock; else `ago` before now
         started: at(t), archived: false, key: null,
         // a restored row the bridge lists before it attaches the thread: `listedCwd` (often "") until thread.open
-        ...(typeof t.listedCwd === "string" ? { listedCwd: t.listedCwd } : {}) });
+        ...(typeof t.listedCwd === "string" ? { listedCwd: t.listedCwd } : {}),
+        // the kind a connected runtime marks its threads with ("chat" or "task"): a "chat" row offers Delete… (canRemove)
+        ...(t.kind === "chat" || t.kind === "task" ? { kind: t.kind } : {}) });
       threadHistory.set(thread, (t.messages ?? []).map(([role, text], i) => ({ id: `seed-${thread}-${i}`, role, text, ts: at(t) + i })));
       ids.push(thread);
     }

@@ -14,7 +14,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
-import { chatOpen, openChat, openThread } from "./start";
+import { chatOpen, openChat, openThread, openHistory } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS || process.env.MANUT_SHOTS_DIR || "";
@@ -62,7 +62,7 @@ async function seed(page: Page) {
   await chatOpen(page);
   const [notes, nightly, slack, docs, og] = threads as string[];
   // History lists the threads and their states, as the thread tree under the bot row did
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await expect(historyRow(page, "OG 대시보드 502 원인 찾기")).toBeVisible();
   const sub = (id: string, index: number, extra: Record<string, unknown>) => ({
     event: "subagent", bot: "kami", session: og, id, index, count: 2, delegation: "deleg_og", state: "running", ...extra,
@@ -306,7 +306,7 @@ test("split: link lines are a tight underlined list; Send there is primary; the 
   expect(deco).toContain("underline");
   const ids = await links.evaluateAll((els) => els.map((e) => e.getAttribute("data-thread")!));
   // both threads did their task, as History says (the thread tree under the bot row did before)
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   for (const title of ["A 스레드", "B 스레드"]) await expect(historyRow(page, title)).toContainText("Done");
   await openChat(page, "kami");
   await mock("mock.answer", { bot: "kami", text: "그 스레드에서 이어가요.\n" + fence("manut-thread-route", { thread: ids[0] }) });

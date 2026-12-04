@@ -67,7 +67,7 @@ test("Home's mode at the top left: a menu of the modes, with Chat alone while th
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.goto("/");
   await chatOpen(page);
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   const pick = page.getByTestId("home-mode-pick");
   await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
   await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
