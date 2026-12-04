@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BridgeClient } from "../lib/bridge";
 import { ALL_CAPABILITIES, NO_CAPABILITIES } from "./adapter";
 import { HTTP_CAPABILITIES, HttpRuntime, sharedHttpHost } from "./http";
-import { answersOnSend, can, createRuntime, forgetStartedRuntime, runtimeCapabilities, runtimeKind, startedRuntime } from "./index";
+import { answersOnSend, can, createRuntime, forgetStartedRuntime, runtimeCapabilities, runtimeKind, startedRuntime, teamKey } from "./index";
 import { MockRuntime } from "./mock";
 import { RUNTIME_KEY } from "./setting";
 
@@ -47,6 +47,18 @@ describe("the runtime this computer chose", () => {
     win.window = { __MANUT_BRIDGE_URL__: async () => "ws://127.0.0.1:5308/?token=e2e" };
     expect(runtimeKind(CONNECTED)).toBe("websocket");
     expect(createRuntime(CONNECTED)).toBeInstanceOf(BridgeClient);
+  });
+
+  it("names the team the app shows by the runtime it started with and the shop being viewed, so what is kept by member stays with its team", () => {
+    // Practice, a runtime on this computer and every connected shop each have a Nam: each team is its own
+    expect(teamKey(null)).toBe("practice");
+    expect(teamKey(null, CONNECTED)).toBe("https://dev.manut.xyz");
+    expect(teamKey("s1", CONNECTED)).toBe("https://dev.manut.xyz s1");
+    expect(teamKey("s2", CONNECTED)).not.toBe(teamKey("s1", CONNECTED));
+    // the same shop id on another origin is another shop
+    expect(teamKey("s1", { mode: "connected", origin: "https://manut.xyz" })).not.toBe(teamKey("s1", CONNECTED));
+    win.window = { __MANUT_BRIDGE_URL__: async () => "ws://127.0.0.1:5308/?token=e2e" };
+    expect(teamKey(null, CONNECTED)).toBe("local");
   });
 
   it("reads the choice once: one saved later waits for the next start, as the store keeps the runtime it was built with", () => {

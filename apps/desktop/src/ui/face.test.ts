@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { FAMILY, MANUT_LOOK, OWNER_LOOK, SWATCHES, lookOf, type FacePick } from "@manut/faces";
 import { BUDDY, DEFAULT_PICKS, DOT_BELOW, DOT_STATES, faceState, faceStateIn, lookIn, memberLook, personFace, pickIn, teamLooks, wearsDot } from "./face";
 import type { MemberStatus } from "../pages/team";
+import { teamKey } from "../runtime";
 import type { AppState } from "../state/store";
 
 const FACE_CSS = readFileSync(join(__dirname, "face.css"), "utf8");
@@ -132,11 +133,11 @@ describe("a member's look", () => {
 
   it("reads the store's team and choices, the same object until either changes, so a face draws again only then", () => {
     const bots = [{ name: "nam" }, { name: "stock" }];
-    const s = { bots, ui: { faces: {} } } as unknown as AppState;
+    const s = { bots, ui: { faces: {} }, shops: { current: null } } as unknown as AppState;
     const first = lookIn(s, "stock");
     expect(lookIn(s, "stock")).toBe(first);
     expect(lookIn({ ...s, ui: { ...s.ui } } as AppState, "stock")).toBe(first);
-    const chose = { bots, ui: { faces: { stock: { colour: "rose", accessory: "flower" } } } } as unknown as AppState;
+    const chose = { bots, ui: { faces: { [teamKey(null)]: { stock: { colour: "rose", accessory: "flower" } } } } } as unknown as AppState;
     expect(lookIn(chose, "stock")).toEqual(lookOf({ colour: "rose", accessory: "flower" }));
     expect(lookIn(chose, "gone")).toEqual(memberLook("gone"));
     // a state with no choices at all (a test's stand-in) reads as none chosen
@@ -149,8 +150,20 @@ describe("a member's look", () => {
     const stock = pickIn(s, "stock");
     expect(stock.accessory).toBe("none");
     expect(lookOf(stock).ground).toBe(lookIn(s, "stock").ground);
-    const chose = { ...s, ui: { faces: { nam: { colour: "aqua", accessory: "cap" } } } } as unknown as AppState;
+    const chose = { ...s, ui: { faces: { [teamKey(null)]: { nam: { colour: "aqua", accessory: "cap" } } } } } as unknown as AppState;
     expect(pickIn(chose, "nam")).toEqual({ colour: "aqua", accessory: "cap" });
+  });
+
+  it("draws a look only on the team it was chosen in: Practice's Nam and each shop's Nam are their own", () => {
+    // every team has a Nam (runtime/index.ts teamKey), so a choice for one never dresses another
+    const bots = [{ name: "nam" }, { name: "pim" }];
+    const faces = { [teamKey(null)]: { nam: { colour: "aqua", accessory: "cap" } }, [teamKey("s1")]: { nam: { colour: "rose", accessory: "flower" } } };
+    const at = (current: string | null) => ({ bots, ui: { faces }, shops: { current } }) as unknown as AppState;
+    expect(lookIn(at(null), "nam")).toEqual(lookOf({ colour: "aqua", accessory: "cap" }));
+    expect(lookIn(at("s1"), "nam")).toEqual(lookOf({ colour: "rose", accessory: "flower" }));
+    // a shop with no choices of its own: each member's own default, in the editor too
+    expect(lookIn(at("s2"), "nam")).toEqual(FAMILY.mali);
+    expect(pickIn(at("s2"), "nam")).toEqual(DEFAULT_PICKS.nam);
   });
 });
 

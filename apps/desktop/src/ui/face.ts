@@ -3,11 +3,12 @@
 // and which state its face shows; Avatar.tsx draws it, and face.css sizes its box and the small state dot.
 //
 // Manut (the lead, whose id is still `buddy`) is the logo itself and cannot be changed. Every other member wears the look the
-// person chose for them in the look editor (the store's `ui.faces`, kept on this computer), else its own default: the app's
-// own members dress for their jobs as the redesign's members who do the same work, and a member the person added takes a
-// colour no one else on the team has. A person (the owner, a helper) is round and wears nothing, so nobody mistakes an AI
-// member for a person.
+// person chose for them in the look editor (the store's `ui.faces`, kept on this computer for the team it was chosen in:
+// Practice, or a shop), else its own default: the app's own members dress for their jobs as the redesign's members who do
+// the same work, and a member the person added takes a colour no one else on the team has. A person (the owner, a helper)
+// is round and wears nothing, so nobody mistakes an AI member for a person.
 import { MANUT_LOOK, OWNER_LOOK, SWATCH_IDS, lookOf, personLook, type FaceLook, type FacePick, type FaceState, type SwatchId } from "@manut/faces";
+import { teamKey } from "../runtime";
 import type { AppState } from "../state/store";
 import { selectAsks } from "../state/store";
 import { asksOf, memberStatus, type MemberStatus } from "../pages/team";
@@ -98,8 +99,12 @@ export function memberLook(member: string, chosen: Readonly<Record<string, FaceP
   return lookOf(pick ?? { colour: SWATCH_IDS[hashOf(member) % SWATCH_IDS.length]!, accessory: "none" });
 }
 
+/** What of the store a member's look is read from: the team the runtime lists, the person's choices and the shop being
+ *  viewed. */
+type LookState = Pick<AppState, "bots"> & { ui?: Pick<AppState["ui"], "faces">; shops?: Pick<AppState["shops"], "current"> };
+
 /** What a member wears as the look editor opens on it: what the team list draws, said as a choice of the set. */
-export function pickIn(state: Pick<AppState, "bots"> & { ui?: Pick<AppState["ui"], "faces"> }, member: string): FacePick {
+export function pickIn(state: LookState, member: string): FacePick {
   const look = lookIn(state, member);
   const colour = SWATCH_IDS.find((c) => lookOf({ colour: c, accessory: "none" }).ground === look.ground) ?? SWATCH_IDS[0]!;
   return { colour, accessory: look.accessory ?? "none" };
@@ -108,10 +113,17 @@ export function pickIn(state: Pick<AppState, "bots"> & { ui?: Pick<AppState["ui"
 let looksMemo: { bots: AppState["bots"]; chosen: Readonly<Record<string, FacePick>>; looks: Map<string, FaceLook> } | null = null;
 const NONE: Readonly<Record<string, FacePick>> = {};
 
+/** The looks the person chose for the team being viewed (runtime/index.ts `teamKey`: this run's runtime and the shop the
+ *  switcher shows), by member: Practice's Nam and a shop's Nam are each their own. The same object while neither the
+ *  choices nor the shop change, so lookIn's memo holds. */
+export function chosenIn(state: Pick<LookState, "ui" | "shops">): Readonly<Record<string, FacePick>> {
+  return own(state.ui?.faces ?? {}, teamKey(state.shops?.current ?? null)) ?? NONE;
+}
+
 /** A member's look as the store has the team and the person's choices, the same object while neither changes (so a face
  *  that subscribes to it draws again only when the team or a look changes, never on a streamed token). */
-export function lookIn(state: Pick<AppState, "bots"> & { ui?: Pick<AppState["ui"], "faces"> }, member: string): FaceLook {
-  const chosen = state.ui?.faces ?? NONE;
+export function lookIn(state: LookState, member: string): FaceLook {
+  const chosen = chosenIn(state);
   if (!looksMemo || looksMemo.bots !== state.bots || looksMemo.chosen !== chosen)
     looksMemo = { bots: state.bots, chosen, looks: teamLooks(state.bots.map((b) => b.name), chosen) };
   let look = looksMemo.looks.get(member);

@@ -37,30 +37,45 @@ describe("the saved look", () => {
 });
 
 describe("the members' chosen looks (item 322)", () => {
-  it("are kept on this computer under their own key, a choice of the set for each member", () => {
+  it("are kept on this computer under their own key, by team and then by member, a choice of the set for each", () => {
     expect(FACES_KEY).toBe("manut.faces");
-    const saved = { nam: { colour: "mint", accessory: "glasses" }, "omh-tui": { colour: "rose", accessory: "none" } };
+    // every team has a Nam: Practice's and a connected shop's are each their own
+    const saved = {
+      practice: { nam: { colour: "mint", accessory: "glasses" }, "omh-tui": { colour: "rose", accessory: "none" } },
+      "https://dev.manut.xyz s1": { nam: { colour: "sky", accessory: "cap" } },
+    };
     expect(parseFaces(JSON.stringify(saved))).toEqual(saved);
     expect(parseFaces(null)).toEqual({});
   });
 
-  it("drop what is not a colour of the set and a thing of the list, so nothing else saved there reaches a face", () => {
+  it("drop what is not a colour of the set and a thing of the list, and a team left with none, so nothing else saved there reaches a face", () => {
     const raw = JSON.stringify({
-      nam: { colour: "mint", accessory: "glasses", fill: "url(javascript:x)" },
-      pim: { colour: "#ff0000", accessory: "beret" },
-      ton: { colour: "butter", accessory: "crown" },
-      kit: "sky",
-      "": { colour: "sky", accessory: "cap" },
-      ["x".repeat(129)]: { colour: "sky", accessory: "cap" },
+      practice: {
+        nam: { colour: "mint", accessory: "glasses", fill: "url(javascript:x)" },
+        pim: { colour: "#ff0000", accessory: "beret" },
+        ton: { colour: "butter", accessory: "crown" },
+        kit: "sky",
+        "": { colour: "sky", accessory: "cap" },
+        ["x".repeat(129)]: { colour: "sky", accessory: "cap" },
+      },
+      local: { pim: { colour: "#ff0000", accessory: "beret" } },
+      // a look saved by member alone, before looks were kept by team, is no team
+      nam: { colour: "sky", accessory: "cap" },
+      "": { nam: { colour: "sky", accessory: "cap" } },
+      ["x".repeat(513)]: { nam: { colour: "sky", accessory: "cap" } },
+      flat: [{ colour: "sky", accessory: "cap" }],
     });
-    expect(parseFaces(raw)).toEqual({ nam: { colour: "mint", accessory: "glasses" } });
+    expect(parseFaces(raw)).toEqual({ practice: { nam: { colour: "mint", accessory: "glasses" } } });
     for (const bad of ["[1,2]", '"nam"', "7", "null", "{not json"]) expect(parseFaces(bad), bad).toEqual({});
   });
 
-  it("keep a member saved as __proto__ as an entry of its own, never as what the record is", () => {
-    const read = parseFaces('{"__proto__":{"colour":"mint","accessory":"none"}}');
+  it("keep a team or a member saved as __proto__ as an entry of its own, never as what the record is", () => {
+    const read = parseFaces('{"__proto__":{"__proto__":{"colour":"mint","accessory":"none"}}}');
     expect(Object.getPrototypeOf(read)).toBe(Object.prototype);
     expect(Object.keys(read)).toEqual(["__proto__"]);
+    const team = Object.getOwnPropertyDescriptor(read, "__proto__")?.value as object;
+    expect(Object.getPrototypeOf(team)).toBe(Object.prototype);
+    expect(Object.keys(team)).toEqual(["__proto__"]);
   });
 });
 

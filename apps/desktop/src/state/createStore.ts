@@ -6,7 +6,7 @@ import { changes } from "../lib/changes";
 import { errText } from "../lib/errText";
 import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
-import type { RuntimeAdapter } from "../runtime";
+import { teamKey, type RuntimeAdapter } from "../runtime";
 import type { MemoryFact } from "../runtime/memory";
 import type { ActivityEvent, Job, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineRow } from "../runtime/routines";
@@ -247,7 +247,8 @@ export interface Actions {
   /** Sidebar row menu: pin to top (saved on this computer). */
   pinBot(bot: string, on: boolean): void;
   /** A member's look from the look editor (item 322), or null for its own default look again: every face of the member
-   *  draws it at once. Saved on this computer (`manut.faces`). */
+   *  draws it at once. Kept for the team being viewed (runtime/index.ts `teamKey`), since every team has a Nam, and saved
+   *  on this computer (`manut.faces`). */
   setFaceLook(bot: string, pick: FacePick | null): void;
   /** Put a bot in the roster (the sidebar list) or take it out ("Remove from list"; the profile stays). The last
    *  listed bot is never taken out; taking out the open bot opens the first one left. Saved on this computer. */
@@ -1460,7 +1461,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       saveList("manut.pinned", state.ui.pinned);
     },
     setFaceLook(bot, pick) {
-      dispatch({ type: "ui.face", bot, pick });
+      dispatch({ type: "ui.face", team: teamKey(state.shops.current), bot, pick });
       try {
         if (typeof localStorage !== "undefined") localStorage.setItem(FACES_KEY, JSON.stringify(state.ui.faces));
       } catch {

@@ -488,9 +488,10 @@ export interface Ui {
   /** Sidebar: bots pinned to the top (in pin order). Saved on this computer. */
   pinned: string[];
   /** Each member's look as the person chose it in the look editor (item 322): a colour of the fixed set and a thing to
-   *  wear, by member. Kept on this computer as `manut.faces`; a member not in it is drawn in its own default look
-   *  (src/ui/face.ts). */
-  faces: Readonly<Record<string, FacePick>>;
+   *  wear, by team (runtime/index.ts `teamKey`: the runtime and the shop it was chosen in), then by member, since every
+   *  team has a Nam. Kept on this computer as `manut.faces`; a member with no look in the team being viewed is drawn in
+   *  its own default look (src/ui/face.ts). */
+  faces: Readonly<Record<string, Readonly<Record<string, FacePick>>>>;
   /** The roster: the bots the sidebar lists, in the order they joined (`manut.roster`). null until the first run of
    *  this build has chosen it (seedRoster). Others join from Settings › All bots. */
   roster: string[] | null;
