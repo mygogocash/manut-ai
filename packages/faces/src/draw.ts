@@ -135,8 +135,9 @@ export function face(member: string | FaceLook, state: FaceState = "idle", size 
 
 /** A name's look: the family's own, or a colour of the set from the name's letters, wearing nothing. */
 export function familyLook(name: string): FaceLook {
-  const own = FAMILY[name];
-  if (own) return own;
+  // Only the family's own entries: a name such as "constructor" or "__proto__" would otherwise read through to what every
+  // object inherits, and draw that instead of a look.
+  if (Object.prototype.hasOwnProperty.call(FAMILY, name)) return FAMILY[name]!;
   let h = 7;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return lookOf({ colour: SWATCH_IDS[h % SWATCH_IDS.length]!, accessory: "none" });
