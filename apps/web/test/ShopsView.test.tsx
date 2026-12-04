@@ -380,6 +380,31 @@ describe("the states of the table", () => {
     expect(screen.getByRole("status").textContent).toBe("Offline. Showing shops as of 14:08. Actions are off.");
   });
 
+  it("says the time of the rows on screen in the offline note, not of a shop a search has filtered out", async () => {
+    // Everything is read at 14:05. At 14:09 Refresh reads again: Sabai Tea's answers come in, and Baan Mali's (the shop left on screen by the
+    // search) do not, nor does the gate's. The table shows Baan Mali as of 14:05, so the note must not say 14:09.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(Date.parse("2026-12-04T07:05:00Z"));
+    const stuck = new Promise<never>(() => {});
+    const asks = { usage: 0, routines: 0, gate: 0 };
+    const getModelUsage = vi.fn((tenant: string) =>
+      tenant === "t1" && ++asks.usage > 1 ? stuck : Promise.resolve(usage(tenant, 41250, 100000)));
+    const getRoutines = vi.fn((tenant: string) =>
+      tenant === "t1" && ++asks.routines > 1 ? stuck : Promise.resolve(routinesView(tenant)));
+    const getGate = vi.fn(() => (++asks.gate > 1 ? stuck : Promise.resolve(GATE)));
+    const { rerender } = show(reads({ getModelUsage, getRoutines, getGate }));
+    await loaded();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search shops" }), { target: { value: "Baan" } });
+    await waitFor(() => expect(table().map((row) => row[0])).toEqual(["Baan Mali"]));
+    vi.setSystemTime(Date.parse("2026-12-04T07:09:00Z"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    // Sabai Tea (a shop that is not on screen) was read again at 14:09.
+    await waitFor(() => expect(getModelUsage.mock.calls.filter(([tenant]) => tenant === "t2")).toHaveLength(2));
+    await settle(50);
+    rerender({ online: false });
+    expect(screen.getByRole("status").textContent).toBe("Offline. Showing shops as of 14:05. Actions are off.");
+  });
+
   it("is frozen while offline: nothing is read, the table keeps what it had with its time, and Refresh and Try again are off", async () => {
     const api = reads();
     const { rerender } = show(api);
@@ -609,13 +634,30 @@ describe("the table at phone width", () => {
 });
 
 describe("opening one shop from the table", () => {
-  it("opens a shop on a click anywhere in its row, and from the keyboard on its name, and says so with focus", async () => {
+  it("opens a shop on a click anywhere in its row, and says so with focus", async () => {
     show(reads());
     await loaded();
     fireEvent.click(within(screen.getByRole("table", { name: "Every shop" })).getAllByRole("row")[2]!);
     const heading = await screen.findByRole("heading", { name: "Sabai Tea" });
     expect(document.activeElement).toBe(heading);
     expect(screen.queryByRole("table", { name: "Every shop" })).toBeNull();
+  });
+
+  it("gives a keyboard its own way in: the shop's name is a real button that takes focus, and what Enter or Space does to it opens the shop", async () => {
+    show(reads());
+    await loaded();
+    const name = screen.getByRole("button", { name: "Sabai Tea" }) as HTMLButtonElement;
+    // A browser turns Enter and Space on a button into a click, which is what opens the shop; jsdom does not, so only what a keyboard
+    // needs is checked here (a button, on, in the tab order, able to hold focus) and the click is made by hand. The real keys are in
+    // the browser spec, e2e/console.spec.ts.
+    expect(name.tagName).toBe("BUTTON");
+    expect(name.type).toBe("button");
+    expect(name.disabled).toBe(false);
+    expect(name.tabIndex).toBe(0);
+    name.focus();
+    expect(document.activeElement).toBe(name);
+    fireEvent.click(name);
+    expect(document.activeElement).toBe(await screen.findByRole("heading", { name: "Sabai Tea" }));
   });
 
   it("goes back to the table with focus on the shop that was open, and reads what is on screen again", async () => {

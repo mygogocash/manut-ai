@@ -23,7 +23,7 @@ import { consoleStrings } from "./console/strings";
 import { SKELETON_AFTER_MS, STILL_LOADING_AFTER_MS, useDelayed } from "./console/useDelayed";
 import { useDebounced } from "./console/useDebounced";
 import { useNarrow } from "./console/useNarrow";
-import { useShopReadings } from "./console/useShopReadings";
+import { newestReadAt, useShopReadings } from "./console/useShopReadings";
 import { useLoad } from "./useLoad";
 import { isAuthError } from "./words";
 import "./console/console.css";
@@ -118,6 +118,13 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
     [visible, readings.byTenant],
   );
 
+  // The offline note says when the table on screen was read, so only the rows on screen count: a shop that a search has filtered out may
+  // have been read later, and would make the note newer than anything the reader can see.
+  const shownReadAt = useMemo(
+    () => newestReadAt(readings.byTenant, visible.map((row) => row.tenant)),
+    [visible, readings.byTenant],
+  );
+
   const refused = readings.refused || isAuthError(gate.error) || isAuthError(list.error);
   useEffect(() => {
     if (refused) onRefused();
@@ -180,7 +187,7 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
       </div>
       <div className="con-body" ref={root}>
         {online ? null : (
-          <OfflineBanner>{offlineText(list.loadedAt, readings.lastReadAt, gateRead.status === "ok" ? gateRead.at : null)}</OfflineBanner>
+          <OfflineBanner>{offlineText(list.loadedAt, shownReadAt, gateRead.status === "ok" ? gateRead.at : null)}</OfflineBanner>
         )}
         {list.error && !refused ? (
           <ReadBanner tone="err" tryAgain={W.shops.tryAgain} onTryAgain={list.reload} disabled={!online}>

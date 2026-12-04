@@ -104,6 +104,20 @@ test.describe("the Shops page at phone width", () => {
     await expect(page.getByRole("button", { name: "Pause this shop's team…", exact: true })).toBeFocused();
   });
 
+  test("opens a shop from the keyboard on its card's name, and comes back with focus on that card", async ({ page }) => {
+    // The unit tests cannot press a key (jsdom turns no Enter or Space into a click); a browser does, so the keys are pressed here.
+    await openShops(page);
+    const name = page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Sabai Tea", exact: true });
+    await name.focus();
+    await expect(name).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Sabai Tea", exact: true })).toBeFocused();
+    await page.getByRole("button", { name: "All shops", exact: true }).press("Enter");
+    await expect(name).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(page.getByRole("heading", { name: "Sabai Tea", exact: true })).toBeFocused();
+  });
+
   test("says what a pause did in four lines that start at one edge, at every text size", async ({ page }) => {
     await openShops(page);
     await page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();

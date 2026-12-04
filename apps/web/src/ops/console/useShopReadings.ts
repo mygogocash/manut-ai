@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ModelUsage, PilotApi, RoutinesView } from "../../api";
 import { isAuthError } from "../words";
 import type { Reading, ShopReading } from "./rows";
@@ -67,10 +67,21 @@ type Part = "usage" | "routines";
 /// `all` reads every part again; `unread` only the parts that have no good answer.
 type Mode = "all" | "unread";
 
+/// When the newest good read of any of `tenants` came in, in epoch milliseconds, or null when none has. The caller names the shops it
+/// draws, so a read of a shop that is not on screen (one a search filtered out, say) is never given as the time of what is.
+export function newestReadAt(byTenant: ReadonlyMap<string, ShopReading>, tenants: readonly string[]): number | null {
+  let newest: number | null = null;
+  for (const tenant of tenants) {
+    const entry = byTenant.get(tenant);
+    for (const reading of entry ? [entry.usage, entry.routines] : []) {
+      if (reading.status === "ok" && (newest === null || reading.at > newest)) newest = reading.at;
+    }
+  }
+  return newest;
+}
+
 export type ShopReadings = {
   byTenant: ReadonlyMap<string, ShopReading>;
-  /// When the newest good read of any shop on screen came in, in epoch milliseconds, or null before there is one.
-  lastReadAt: number | null;
   /// Reads everything on screen again now.
   reload: () => void;
   /// An answer refused the operator key or the staff sign-in: nothing more is drawn from what the API sends.
@@ -229,16 +240,5 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
     };
   }, [api, key, paused, tick]);
 
-  const lastReadAt = useMemo(() => {
-    let newest: number | null = null;
-    for (const tenant of key === "" ? [] : key.split("\n")) {
-      const entry = byTenant.get(tenant);
-      for (const reading of entry ? [entry.usage, entry.routines] : []) {
-        if (reading.status === "ok" && (newest === null || reading.at > newest)) newest = reading.at;
-      }
-    }
-    return newest;
-  }, [byTenant, key]);
-
-  return { byTenant, lastReadAt, reload, refused };
+  return { byTenant, reload, refused };
 }

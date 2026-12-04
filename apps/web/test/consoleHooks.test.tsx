@@ -1,11 +1,19 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type ModelUsage, type RoutinesView } from "../src/api";
+import type { ShopReading } from "../src/ops/console/rows";
 import { useDebounced } from "../src/ops/console/useDebounced";
 import { IDLE_MS, useIdleTimeout } from "../src/ops/console/useIdleTimeout";
 import { useNarrow } from "../src/ops/console/useNarrow";
 import { useOnline } from "../src/ops/console/useOnline";
-import { READ_CONCURRENCY, READ_TIMEOUT_MS, RECHECK_MS, REREAD_MS, useShopReadings } from "../src/ops/console/useShopReadings";
+import {
+  newestReadAt,
+  READ_CONCURRENCY,
+  READ_TIMEOUT_MS,
+  RECHECK_MS,
+  REREAD_MS,
+  useShopReadings,
+} from "../src/ops/console/useShopReadings";
 import { deferred, stubApi } from "./helpers";
 
 describe("whether the browser is online", () => {
@@ -245,7 +253,7 @@ describe("each shop's spend and routines, read a few at a time", () => {
     expect(result.current.byTenant.get("t2")).toMatchObject({ usage: { status: "ok", value: { spentSatang: 250 } } });
     expect(getModelUsage.mock.calls).toEqual([["t1"], ["t2"]]);
     expect(getRoutines.mock.calls).toEqual([["t1"], ["t2"]]);
-    expect(result.current.lastReadAt).not.toBeNull();
+    expect(newestReadAt(result.current.byTenant, ["t1", "t2"])).not.toBeNull();
   });
 
   it("has at most six reads on their way at once, however many shops there are", async () => {
@@ -511,6 +519,38 @@ describe("each shop's spend and routines, read a few at a time", () => {
     const { result } = renderHook(() => useShopReadings(api, [], false));
     await settle(REREAD_MS);
     expect(result.current.byTenant.size).toBe(0);
-    expect(result.current.lastReadAt).toBeNull();
+    expect(newestReadAt(result.current.byTenant, [])).toBeNull();
+  });
+});
+
+describe("the time of the newest good read of the shops named", () => {
+  const ok = (tenant: string, at: number): ShopReading => ({
+    usage: { status: "ok", value: usageOf(tenant), at },
+    routines: { status: "ok", value: routinesOf(tenant), at },
+  });
+  const readings = new Map<string, ShopReading>([
+    ["t1", ok("t1", 1_000)],
+    ["t2", ok("t2", 5_000)],
+    // A part that failed, or has not answered, gives no time: it has nothing on screen.
+    ["t3", { usage: { status: "failed", error: new Error("x") }, routines: { status: "pending" } }],
+    ["t4", { usage: { status: "ok", value: usageOf("t4"), at: 3_000 }, routines: { status: "failed", error: new Error("x") } }],
+  ]);
+
+  it("counts only the shops it is asked about, so a read of one that is not on screen is not the time of what is", () => {
+    expect(newestReadAt(readings, ["t1"])).toBe(1_000);
+    expect(newestReadAt(readings, ["t1", "t2"])).toBe(5_000);
+    expect(newestReadAt(readings, ["t2"])).toBe(5_000);
+  });
+
+  it("takes the newest of a shop's two parts, and ignores the part that failed or has not answered", () => {
+    expect(newestReadAt(readings, ["t4"])).toBe(3_000);
+    expect(newestReadAt(readings, ["t3"])).toBeNull();
+    expect(newestReadAt(readings, ["t1", "t3"])).toBe(1_000);
+  });
+
+  it("is null for no shops and for a shop that was never read", () => {
+    expect(newestReadAt(readings, [])).toBeNull();
+    expect(newestReadAt(readings, ["t9"])).toBeNull();
+    expect(newestReadAt(new Map(), ["t1"])).toBeNull();
   });
 });
