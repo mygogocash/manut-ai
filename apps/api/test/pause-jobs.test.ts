@@ -1,5 +1,5 @@
 import { adminFetch, trustedTaskPut } from "./authenticated-fixtures";
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import type { ApprovalRecord, Standing } from "@manut/approval-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/index";
@@ -86,7 +86,8 @@ function task(s: Shop) {
 async function exported(s: Shop) {
   const response = await task(s).fetch(new Request("https://task/export", { headers: { "x-tenant": s.tenant } }));
   expect(response.status).toBe(200);
-  return (await response.json()) as { attempts: AttemptJSON[]; actions: ActionProposalJSON[]; requests: ApprovalRecord[] };
+  return (await response.json()) as { attempts: AttemptJSON[]; actions: ActionProposalJSON[]; requests: ApprovalRecord[];
+    drafts: unknown[] };
 }
 
 async function request(s: Shop, requestId: string) {
@@ -164,6 +165,108 @@ describe("Pause everyone and a running job", () => {
     expect(after.attempts).toEqual([expect.objectContaining({ outcome: "cancelled", reason: "team_paused" })]);
     expect(after.requests).toEqual([expect.objectContaining({ status: "decided" })]);
     expect(linear.calls).toHaveLength(1);
+  });
+
+  it("lets a job waiting for the owner only read while paused: every step that acts is refused", async () => {
+    const s = await shop();
+    const linear = linearStub();
+    const j = await job(s);
+    const port = workerPort(flowEnv, j, { flags: on, fetchImpl: linear.fetchImpl });
+    const worker = new StandInWorker(port, SCRIPT);
+    await worker.start();
+    const requestId = worker.requestId!;
+    const before = await request(s, requestId);
+
+    await team(s, true);
+    // Each step that would spend, ask, write or touch a site is refused, and none of them ends the attempt, since that
+    // would supersede the request: a new request B is never opened to renew the wait.
+    const paused = { ok: false, error: "team_paused" };
+    expect(await port.callModel({ model: STAND_IN_MODEL, system: "s", messages: [{ role: "user", content: "hi" }],
+      maxOutputTokens: 50 })).toEqual(paused);
+    expect(await port.ask({ operationType: "linear.issue.create", targetResourceId: PROJECT,
+      payload: { title: "Another" } })).toEqual(paused);
+    expect(await port.askSubmit({} as never)).toEqual(paused);
+    expect(await port.askBooks("2026-11")).toEqual(paused);
+    expect(await port.draft({ member: "nam", job: "reply", text: "a reply" })).toEqual(paused);
+    expect(await port.report([{ type: "turnStarted" }])).toEqual(paused);
+    expect(await port.signIn("sign-in-1", "outpost-1")).toEqual(paused);
+    expect(await port.signInBroken("sign-in-1")).toEqual(paused);
+    expect(await port.browserStep({ kind: "read", outpostId: "outpost-1", url: "https://example.com" } as never))
+      .toEqual(paused);
+    // A write step carries out only what the owner approved, and this request is not approved.
+    expect(await port.browserStep({ kind: "submit", outpostId: "outpost-1", requestId, revision: 1 } as never))
+      .toEqual({ ok: false, error: "request_not_found" });
+    // Reads go on.
+    expect(await port.heartbeat()).toEqual({ ok: true, value: { leaseUntil: expect.any(Number) } });
+    expect(await port.outcome(requestId)).toMatchObject({ ok: true, value: { standing: "open", action: "proposed" } });
+
+    // The request is exactly as it was, the attempt still runs, nothing was sent and nothing more was asked.
+    expect(await request(s, requestId)).toEqual(before);
+    const after = await exported(s);
+    expect(after.attempts).toEqual([expect.objectContaining({ id: j.attemptId, status: "active" })]);
+    expect(after.requests).toEqual([expect.objectContaining({ status: "pending" })]);
+    expect(after.actions).toHaveLength(1);
+    expect(linear.calls).toHaveLength(0);
+    expect((await audit(s)).filter((entry) => entry.action === "approval.requested")).toHaveLength(1);
+  });
+
+  it("does not let a request stored as pending after its expiry keep a paused job acting", async () => {
+    const s = await shop();
+    const j = await job(s);
+    const port = workerPort(flowEnv, j, { flags: on });
+    const worker = new StandInWorker(port, SCRIPT);
+    await worker.start();
+    const requestId = worker.requestId!;
+    // Past its time, but still written as pending, as a request nobody has read since it lapsed is.
+    await runInDurableObject(task(s), async (_instance, state) => {
+      const record = await state.storage.get<ApprovalRecord>(`request:${requestId}`);
+      await state.storage.put(`request:${requestId}`,
+        { ...record!, request: { ...record!.request, expiresAt: Date.now() - 1 } });
+    });
+    expect((await request(s, requestId)).record.status).toBe("pending");
+
+    await team(s, true);
+    // It still holds the attempt (ending it would write over the request), but it holds it only for reads.
+    expect(await port.callModel({ model: STAND_IN_MODEL, system: "s", messages: [{ role: "user", content: "hi" }],
+      maxOutputTokens: 50 })).toEqual({ ok: false, error: "team_paused" });
+    expect(await port.ask({ operationType: "linear.issue.create", targetResourceId: PROJECT,
+      payload: { title: "Another" } })).toEqual({ ok: false, error: "team_paused" });
+    expect(await port.draft({ member: "nam", job: "reply", text: "a reply" })).toEqual({ ok: false, error: "team_paused" });
+    const after = await exported(s);
+    expect(after.requests).toEqual([expect.objectContaining({ status: "pending" })]);
+    expect(after.actions).toHaveLength(1);
+    expect(after.drafts).toEqual([]);
+  });
+
+  it("sends an action approved while paused once from the worker's read, then stops the job", async () => {
+    const s = await shop();
+    const linear = linearStub();
+    const j = await job(s);
+    const port = workerPort(flowEnv, j, { flags: on, fetchImpl: linear.fetchImpl });
+    const worker = new StandInWorker(port, SCRIPT);
+    await worker.start();
+    const requestId = worker.requestId!;
+
+    await team(s, true);
+    // The owner approves while paused, and the process that would have begun the send stops right after the decision
+    // is recorded: the decision is written straight to the task object, and nothing is sent.
+    const decided = await task(s).fetch(new Request(`https://task/requests/${requestId}/decision`, { method: "POST",
+      headers: { "x-tenant": s.tenant, "content-type": "application/json" },
+      body: JSON.stringify({ optionId: "approve", seenRevision: 1, decidedBy: "owner-phone-1", role: "owner" }) }));
+    expect(decided.status).toBe(200);
+    expect(linear.calls).toHaveLength(0);
+    // Approved and not begun, it holds the attempt: anything new is still refused.
+    expect(await port.draft({ member: "nam", job: "reply", text: "a reply" })).toEqual({ ok: false, error: "team_paused" });
+
+    // The worker's read begins the send the owner approved, once.
+    expect(await port.outcome(requestId)).toMatchObject({ ok: true, value: { approved: true, action: "confirmed" } });
+    expect(linear.calls).toHaveLength(1);
+    // Begun, nothing holds the attempt: its next step is its safe point.
+    expect(await port.heartbeat()).toEqual({ ok: false, error: "team_paused", ended: true });
+    expect(await port.outcome(requestId)).toEqual({ ok: false, error: "stale_attempt", ended: true });
+    expect(linear.calls).toHaveLength(1);
+    expect((await exported(s)).attempts).toEqual([expect.objectContaining({ id: j.attemptId, outcome: "cancelled",
+      reason: "team_paused" })]);
   });
 
   it("keeps a job that stopped to wait for the owner waiting, and resuming runs nothing", async () => {

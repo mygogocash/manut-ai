@@ -548,8 +548,9 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
 - **Pause everyone's words.** Since item 239 apps/api's pause holds the team's routines and stops each running job at its
   next safe point: the worker's next call to its port ends its attempt (`cancelled`, `team_paused`), and no attempt starts
   while paused, a pass-on to another member included. A job whose request waits for the owner is not stopped while it
-  waits, since ending it would supersede the request and a pause never cancels or answers an ask; its next step after the
-  request settles is its safe point. Resuming starts nothing. A request keeps its own expiry, so the canvas's "Nothing
+  waits, since ending it would supersede the request and a pause never cancels or answers an ask, nor while an action the
+  owner approved has not begun; held, it may only read and carry out that approved action (once, through the begin gate),
+  and every other step answers `team_paused`. Its next step once nothing holds it is its safe point. Resuming starts nothing. A request keeps its own expiry, so the canvas's "Nothing
   expires while the team is paused" is still not said. The team's read says `jobs: "safe_point"`, and with it
   `TeamState.holds` is `jobs`: the page says the canvas's "{names} stop at the next safe point.", "What has already gone
   out stays out." and its hint, and the API's own "A job waiting for your answer keeps waiting. Requests in Needs you keep
