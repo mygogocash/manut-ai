@@ -210,33 +210,3 @@ it("once the store has resumed a wait's end writes the whole snapshot", async ()
   expect(resumeWrites()).toBe(before + 1);
   expect(parseResume(values.get(RESUME_KEY) ?? null)?.sessions.map((s) => s.id)).toEqual(["s1", "s9"]);
 });
-
-// Item 326: Settings is a window over the place it was opened from, and Settings › Updates restarts the app from inside it. The snapshot
-// taken then is of the place that is drawn behind the window (a session only while it is still open), as closing the window lands, and
-// not of "settings", which a restart turns into the chat whatever the person was looking at.
-/** The store with `ui` of the given parts over a plain chat's. */
-const withUi = (ui: Record<string, unknown>) =>
-  f.getState.mockReturnValue({ selectedBot: "kami", bots: [{ name: "kami" }], chats: {}, ui: { view: "chat", back: "chat", session: null, panelOpen: false, panelTab: "details", panelMax: false, runId: null, ...ui } });
-const OPEN_SESSION = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running" }];
-
-it.each([
-  ["a session that is still open", { back: "session", session: "s1" }, "session", "s1"],
-  ["a session that has been closed since", { back: "session", session: null }, "chat", null],
-  ["Home", { back: "home" }, "home", null],
-  ["the chat", { back: "chat" }, "chat", null],
-  ["a page of the menu, which a restart does not open", { back: "history" }, "chat", null],
-])("a snapshot taken with Settings open is of what is drawn behind the window: %s", async (_place, ui, view, session) => {
-  f.list = OPEN_SESSION;
-  withUi({ view: "settings", ...ui });
-  const { snapshot } = await import("./resumeBoot");
-  expect(snapshot()).toMatchObject({ view, session });
-});
-
-it("a snapshot taken without Settings open is of the view as it is, whatever Settings was opened from before", async () => {
-  f.list = OPEN_SESSION;
-  const { snapshot } = await import("./resumeBoot");
-  withUi({ view: "session", session: "s1", back: "home" });
-  expect(snapshot()).toMatchObject({ view: "session", session: "s1" });
-  withUi({ view: "home", back: "session", session: "s1" });
-  expect(snapshot()).toMatchObject({ view: "home", session: null });
-});

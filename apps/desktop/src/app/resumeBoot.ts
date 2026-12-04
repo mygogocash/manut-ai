@@ -46,10 +46,7 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
     {
       bot: st.selectedBot,
       bots: st.bots.map((b) => b.name),
-      // Settings is a window over the place it was opened from (item 326), and Settings › Updates restarts the app from inside it, so a
-      // snapshot taken while it is open is of that place, which is still drawn behind it: what `back` holds, a session only while it is
-      // still open, as closing the window lands (the reducer's `ui.closeSettings`, and `shown` in App.tsx).
-      view: st.ui.view === "settings" ? (st.ui.back === "session" && !st.ui.session ? "chat" : st.ui.back) : st.ui.view,
+      view: st.ui.view,
       session: st.ui.session,
       panelOpen: st.ui.panelOpen,
       panelTab: st.ui.panelTab,
