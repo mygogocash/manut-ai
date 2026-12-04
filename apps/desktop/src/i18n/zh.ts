@@ -179,6 +179,7 @@ import { vault } from "./zh/vault";
 import { voice } from "./zh/voice";
 import { watch } from "./zh/watch";
 import { wf } from "./zh/wf";
+import { wfform } from "./zh/wfform";
 import { win } from "./zh/win";
 import { worktrees } from "./zh/worktrees";
 import { zone } from "./zh/zone";
@@ -363,6 +364,7 @@ export const zh: Record<Key, string> = {
   ...voice,
   ...watch,
   ...wf,
+  ...wfform,
   ...win,
   ...worktrees,
   ...zone,
