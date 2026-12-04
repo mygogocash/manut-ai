@@ -25,4 +25,10 @@ cd "$repo"
 git fetch -q origin
 git worktree add -q "$wt" -b "$branch" "origin/$pr_base"
 ( cd "$wt" && pnpm install --frozen-lockfile --prefer-offline > /dev/null 2>&1 )
+# The same setup a Paradev workspace gets (.paradev/config.toml): the main checkout's ignored env files, so `wrangler
+# dev` has apps/api/.dev.vars, and a block of ports of its own, so the helper's browser tests and dev servers never meet
+# another worktree's. A branch from before those scripts has neither, and goes without. Only the path is printed, as
+# before, since the lead's routine reads it.
+if [ -x "$wt/.paradev/setup.sh" ]; then SUPERSET_ROOT_PATH="$repo" "$wt/.paradev/setup.sh" > /dev/null; fi
+if [ -x "$wt/.paradev/ports.sh" ]; then "$wt/.paradev/ports.sh" claim > /dev/null; fi
 echo "$wt"
