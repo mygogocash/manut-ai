@@ -1437,6 +1437,8 @@ describe("the audit log's words for the owner's Connections", () => {
     expect(said({ actor: shopSession, action: "signin.members_changed", subject: { signInId: "s1" } }))
       .toBe("Fon (the shop's own session) changed who may use a site sign-in.");
     expect(said({ actor: owner, action: "signin.members_changed" })).not.toContain("signin.members_changed");
+    expect(said({ actor: owner, action: "signin.renamed", subject: { signInId: "s1" } }))
+      .toBe("Fon (linked account owner-1) renamed a site sign-in.");
   });
 });
 

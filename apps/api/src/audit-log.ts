@@ -120,6 +120,8 @@ export const AUDIT_ACTIONS = [
   // The owner changing a sign-in's account or its addresses, from Customize › Connections: `changed` with its password typed
   // again in the same change, as anything that could send the password somewhere new must be; `narrowed` with addresses
   // only taken away and the password kept. The subject is the sign-in's id only: never the account or an address.
+  // The owner renaming a sign-in's site, from Customize › Connections. Its subject is the sign-in's id only: never the name.
+  "signin.renamed",
   "signin.changed",
   "signin.narrowed",
   // The shop's vault sealed again under the current key after a rotation (vault-reseal.ts). It names no id: it is the

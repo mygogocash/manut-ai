@@ -767,6 +767,7 @@ What is written, and by whom:
 | `signin.created`, `signin.password_replaced` | operator, or the owner from a session (the linked account's id; `owner-session` for the shop's own session) | `signInId` | `ok` |
 | `signin.removed` | operator, or the owner from a session (as above) | `signInId` | `ok` |
 | `signin.members_changed` | the owner from a session (as above), or an operator on the owner's word, choosing who may use the sign-in | `signInId` | `ok` |
+| `signin.renamed` | the owner from a session (as above), renaming a sign-in's site | `signInId` | `ok` |
 | `signin.changed` | the owner from a session (as above), changing a sign-in's account or addresses with its password typed again | `signInId` | `ok` |
 | `signin.narrowed` | the owner from a session (as above), taking addresses away from a sign-in and keeping its password | `signInId` | `ok` |
 | `outpost.registered` | operator, or the owner from a session registering this Mac | `outpostId` | `ok` |
@@ -1423,6 +1424,7 @@ signed-in session, and the shop is the session's: no route reads one from a body
 | `POST /v1/vault/sign-ins` | `{ site, origins, username, password, members }` | `{ signIn: SignIn }`, added to the shop's vault as the operator's route adds it, with the password sealed |
 | `POST /v1/vault/sign-ins/password` | `{ signInId, password }` | `{ signIn: SignIn }`, with the new password sealed; a broken sign-in is `working` again |
 | `POST /v1/vault/sign-ins/members` | `{ signInId, members }` | `{ signIn: SignIn }` with its new members; nothing else about it changes |
+| `POST /v1/vault/sign-ins/rename` | `{ signInId, site }` | `{ signIn: SignIn }` with its new site, trimmed (1 to 80 letters, as adding takes one); nothing else about it changes. `invalid_site`, `sign_in_not_found`. Logged `signin.renamed` |
 | `POST /v1/vault/sign-ins/change` | `{ signInId, origins, username, password }`, `password` a string or null | `{ signIn: SignIn }` with its new account and addresses; with a password, that password sealed and a broken sign-in `working` again |
 | `POST /v1/vault/sign-ins/remove` | `{ signInId }` | `{ removed: true, signInId }`, as the operator's removal answers |
 | `GET /v1/vault/outposts` | none | `{ tenant, outposts: Outpost[] }`, as the operator's list answers it for the shop |
@@ -1473,7 +1475,7 @@ signed-in session, and the shop is the session's: no route reads one from a body
 - **The password** goes from the body straight into the vault, a new sign-in's as a new password or one typed again with a
   change. It is never kept, logged or answered: the answer is the sign-in's public view, which says only when its password
   was set.
-- **The log.** `signin.created`, `signin.password_replaced`, `signin.members_changed`, `signin.changed` (a change with the
+- **The log.** `signin.created`, `signin.password_replaced`, `signin.members_changed`, `signin.renamed`, `signin.changed` (a change with the
   password typed again), `signin.narrowed` (addresses only taken away), `signin.removed`, `outpost.renamed` and
   `outpost.removed`, by `{ kind: "owner", id }` (the linked account's id, or `owner-session` for the shop's own session),
   with the record's id only: never a password, an account's name, an address, who may use a sign-in, or the name typed. A

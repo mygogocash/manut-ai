@@ -74,6 +74,7 @@ const API_AUDIT_ACTIONS = [
   "signin.requested",
   "signin.redeemed",
   "signin.members_changed",
+  "signin.renamed",
   "signin.changed",
   "signin.narrowed",
   "vault.resealed",
