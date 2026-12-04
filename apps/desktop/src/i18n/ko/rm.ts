@@ -5,7 +5,7 @@ export const rm: Record<keyof typeof en, string> = {
   // rm.consent.operator is a marked placeholder the owner writes: who runs the relay, and where.
   "rm.intro": "어디에 있든 휴대폰으로 채팅을 보고 요청에 답하세요. 허용할 때마다 Face ID나 휴대폰 암호가 필요합니다.",
   "rm.switch": "휴대폰에서 이 Mac에 접속",
-  "rm.state.off": "꺼짐. 이 Mac 밖에서는 아무것도 접속할 수 없습니다.",
+  "rm.state.off": "꺼짐. 휴대폰에서 이 Mac에 접속할 수 없습니다.",
   "rm.state.connecting": "켜짐. 릴레이에 연결하는 중입니다.",
   "rm.state.ready": "켜짐. 페어링된 휴대폰이 이 Mac에 접속할 수 있습니다.",
   "rm.state.waiting": "켜짐. 지금은 릴레이에 연결할 수 없어 다시 시도합니다.",

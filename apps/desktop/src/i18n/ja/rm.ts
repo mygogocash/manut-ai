@@ -5,7 +5,7 @@ export const rm: Record<keyof typeof en, string> = {
   // rm.consent.operator is a marked placeholder the owner writes: who runs the relay, and where.
   "rm.intro": "どこにいても、スマートフォンでチャットを見て、確認に答えられます。許可するたびに Face ID かスマートフォンのパスコードが必要です。",
   "rm.switch": "スマートフォンからこの Mac に接続",
-  "rm.state.off": "オフ。この Mac の外からは何も接続できません。",
+  "rm.state.off": "オフ。スマートフォンからこの Mac には接続できません。",
   "rm.state.connecting": "オン。リレーに接続しています。",
   "rm.state.ready": "オン。ペアリングしたスマートフォンからこの Mac に接続できます。",
   "rm.state.waiting": "オン。いまはリレーに接続できません。もう一度試しています。",

@@ -915,7 +915,7 @@ address takes at most 100
 deliveries in a clock hour and remembers at most 10,000 ids: a burst is refused for the rest of its hour, and Stripe's
 own retries bring it in over the next hours, while GitHub's deliveries past 100 in an hour wait for Redeliver. A
 refused delivery is taken only if its sender tries again while it is still fresh (Stripe's own retries, for three
-days; GitHub's Redeliver, within a day), so one refused longer than that is lost. One host id, which needs no account,
+days; GitHub's Redeliver, within three days and an hour), so one refused longer than that is lost. One host id, which needs no account,
 holds at most 20 addresses and makes at most 30 a clock hour (its `hook` allowance), so what one can leave behind is
 bounded: 200,000 ids at most, each address gone within a day of its relay no longer keeping it while that relay
 answers its daily check, and a day later for each check it does not. What many host ids can
@@ -927,7 +927,7 @@ is started at most once per delivery, never twice: a delivery the Mac noted and
 then could not start (the app closed in that moment) is not made up later, and a copy that arrived while the first was
 still being passed to the relay was answered 200, so a sender that does not retry by itself (GitHub) does not send it
 again; GitHub's own log shows the first one's failure, and Redeliver sends it again. A redelivery more than
-24 hours after a pull request opened is refused. GitHub and Stripe send from addresses all their customers share, so the
+three days and an hour after a pull request opened is refused. GitHub and Stripe send from addresses all their customers share, so the
 per-source limit counts every address's deliveries from one of them together. One payment service, chosen for its
 documented signing, until the owner names the one the shops use.
 

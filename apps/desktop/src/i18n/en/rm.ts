@@ -3,7 +3,7 @@ export const rm = {
   // rm.consent.operator is a marked placeholder the owner writes: who runs the relay, and where.
   "rm.intro": "Watch your chats and answer their asks from your phone, wherever you are. Every Allow needs Face ID or the phone's passcode.",
   "rm.switch": "Reach this Mac from your phone",
-  "rm.state.off": "Off. Nothing outside this Mac can reach it.",
+  "rm.state.off": "Off. No phone can reach this Mac.",
   "rm.state.connecting": "On. Connecting to the relay.",
   "rm.state.ready": "On. Your paired phones can reach this Mac.",
   "rm.state.waiting": "On. The relay can't be reached right now. Trying again.",

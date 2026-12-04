@@ -5,7 +5,7 @@ export const rm: Record<keyof typeof en, string> = {
   // rm.consent.operator is a marked placeholder the owner writes: who runs the relay, and where.
   "rm.intro": "无论身在何处，都能在手机上查看聊天并回答请求。每次允许都需要面容 ID 或手机密码。",
   "rm.switch": "从手机访问这台 Mac",
-  "rm.state.off": "已关闭。这台 Mac 之外的任何东西都无法访问它。",
+  "rm.state.off": "已关闭。手机无法访问这台 Mac。",
   "rm.state.connecting": "已开启。正在连接中继。",
   "rm.state.ready": "已开启。已配对的手机可以访问这台 Mac。",
   "rm.state.waiting": "已开启。暂时无法连接中继，正在重试。",

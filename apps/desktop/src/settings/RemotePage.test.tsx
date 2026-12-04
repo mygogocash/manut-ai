@@ -60,7 +60,7 @@ describe("Settings › Sharing and access", () => {
   it("starts off, says so, and offers no pairing until it is on and the relay answers", () => {
     const html = view({});
     expect(html).toContain('aria-checked="false"');
-    expect(words(html)).toContain("Off. Nothing outside this Mac can reach it.");
+    expect(words(html)).toContain("Off. No phone can reach this Mac.");
     expect(words(html)).toContain("Turn on Reach this Mac from your phone first.");
     expect(html).toMatch(/data-testid="remote-pair"[^>]*disabled|disabled=""[^>]*data-testid="remote-pair"/);
     expect(words(html)).toContain("No phones are paired.");

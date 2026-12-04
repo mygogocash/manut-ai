@@ -63,6 +63,7 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       onCopy={noop}
       onOpenSharing={noop}
       hooksOnly={false}
+      phonesOn={false}
       onHooksOnly={noop}
       onHooksOnlyOff={noop}
       {...over}
@@ -283,6 +284,12 @@ describe("Settings › Workflows", () => {
       expect(words(waiting)).toContain("The link for webhooks is not up just now.");
       expect(waiting).not.toContain('data-testid="workflow-hook-only"');
       expect(waiting).not.toContain('data-testid="workflow-hook-sharing"');
+    });
+
+    it("does not offer webhooks only while phone sharing is on, since accepting would change nothing (item 274b)", () => {
+      const html = card(draw({ files: hookFiles, allowed: allowedHooks, phonesOn: true }), "pr.json");
+      expect(html).not.toContain('data-testid="workflow-hook-only"');
+      expect(html).toContain('data-testid="workflow-hook-sharing"');
     });
 
     it("words the webhook-only sheet so it says no phone gets in, and turns on only at its own press (item 274)", () => {
