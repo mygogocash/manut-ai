@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../../i18n";
 import type { TimelineItem } from "../../state/store";
-import { endWords, hearEnds, startHeard, turnEnds, type TurnEnd } from "./turnEnd";
+import { endWords, hearEnds, lostFromView, replayTarget, startHeard, turnEnds, type TurnEnd } from "./turnEnd";
 
 const item = (over: Record<string, unknown>) => ({ ts: 1, ...over }) as unknown as TimelineItem;
 const user = (id: string, text: string, over: Record<string, unknown> = {}) => item({ kind: "user", id, text, ...over });
@@ -122,6 +122,15 @@ describe("turnEnds", () => {
       expect(turnEnds([user("u1", "Post the sale"), run("t1", "error", { error: "offline" }), user("u2", "then", { held: true })]).get("act-t1")).not.toHaveProperty("retry");
     });
 
+    it("is offered for the chat's last turn alone, however many failed before it", () => {
+      const ends = turnEnds([user("u1", "one"), run("t1", "error"), user("u2", "two"), run("t2", "error"), user("u3", "three"), run("t3", "error")]);
+      expect([...ends].map(([id, end]) => [id, end.retry])).toEqual([
+        ["act-t1", undefined],
+        ["act-t2", undefined],
+        ["act-t3", "three"],
+      ]);
+    });
+
     it("is not offered once the chat has moved on", () => {
       const ends = turnEnds([user("u1", "one"), run("t1", "error"), user("u2", "two"), run("t2", "done"), bot("a2", "ok")]);
       expect(ends.get("act-t1")).not.toHaveProperty("retry");
@@ -133,6 +142,34 @@ describe("turnEnds", () => {
       }
       expect(turnEnds([user("u1", "  "), run("t1", "error")]).get("act-t1")).not.toHaveProperty("retry");
     });
+  });
+});
+
+describe("replayTarget: the answer that offers Regenerate, or Try again when it was cut short", () => {
+  const lost = () => run("t1", "interrupted", { error: "Connection lost" });
+
+  it("is the last answer of a turn that finished, that the person stopped, or that failed outright", () => {
+    expect(replayTarget([user("u1", "hi"), run("t1", "done"), bot("a1", "hello")])).toEqual({ answer: "a1", text: "hi" });
+    expect(replayTarget([user("u1", "hi"), run("t1", "interrupted"), bot("a1", "Half an", { partial: "stopped" })])).toEqual({ answer: "a1", text: "hi" });
+    expect(replayTarget([user("u1", "hi"), run("t1", "error", { error: "offline" }), bot("a1", "The first", { partial: "failed" })])).toEqual({ answer: "a1", text: "hi" });
+  });
+
+  it("is none for an answer whose turn was lost from view, as no Try again goes on that turn's own line", () => {
+    const items = [user("u1", "hi"), lost(), bot("a1", "Half an", { partial: "stopped" })];
+    expect(lostFromView(items, "a1")).toBe(true);
+    expect(replayTarget(items)).toBeNull();
+    expect(turnEnds(items).get("a1")).not.toHaveProperty("retry");
+  });
+
+  it("looks at the answer's own turn only: an earlier turn that was lost does not take a later answer's control", () => {
+    expect(replayTarget([user("u1", "one"), lost(), user("u2", "two"), run("t2", "done"), bot("a2", "ok")])).toEqual({ answer: "a2", text: "two" });
+    // nor when the later turn left no activity row of its own
+    expect(replayTarget([user("u1", "one"), lost(), user("u2", "two"), bot("a2", "ok")])).toEqual({ answer: "a2", text: "two" });
+  });
+
+  it("goes back past a message that only waits to the turn it was typed in, and past an answer that is not found to nothing", () => {
+    expect(lostFromView([user("u1", "hi"), lost(), user("u2", "then", { held: true }), bot("a1", "Half an")], "a1")).toBe(true);
+    expect(lostFromView([user("u1", "hi"), lost()], "nothing")).toBe(false);
   });
 });
 

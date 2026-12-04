@@ -19,9 +19,8 @@ export interface SessionQueue {
 }
 import { quoteFor } from "./answers";
 import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
-import { regenerateTarget } from "./regenerate";
 import { TurnEndLine } from "./TurnEndLine";
-import { endWords, hearEnds, startHeard, turnEnds } from "./turnEnd";
+import { endWords, hearEnds, replayTarget, startHeard, turnEnds } from "./turnEnd";
 import { silentSince } from "./slow";
 import { askModelMenu, useModelMenuOffered } from "../box/askModel";
 import { takeJump } from "./jump";
@@ -130,8 +129,8 @@ export function Timeline({
   const lastBot = useRef<string | null>(null);
   // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind)
   const lastUser = onEditLast ? [...items].reverse().find((i) => i.kind === "user") : undefined;
-  // the answer that carries Regenerate (regenerate.ts)
-  const regen = onRegenerate ? regenerateTarget(items) : null;
+  // the answer that carries Regenerate, or Try again when it was cut short (regenerate.ts); not one whose turn was lost from view
+  const regen = onRegenerate ? replayTarget(items) : null;
   // the chat's last answer: its row of Copy, Regenerate and the cost stays shown (item 324), the cost only under an answer to
   // something the person sent (answered.ts)
   const { id: lastAnswer, cost: costShown } = lastAnswerOf(items);

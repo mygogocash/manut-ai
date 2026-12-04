@@ -5,6 +5,7 @@
 // is asked as ever.
 import type { TimelineItem } from "../../state/store";
 import { t } from "../../i18n";
+import { regenerateTarget, type RegenerateTarget } from "./regenerate";
 
 export interface TurnEnd {
   kind: "stopped" | "failed";
@@ -37,6 +38,10 @@ const waiting = (it: TimelineItem) => it.kind === "user" && !!(it.held || it.wai
  *  and the words after one were still this turn's. The line goes after the last of them that is not the person's own. */
 export function turnEnds(items: readonly TimelineItem[]): Map<string, TurnEnd> {
   const out = new Map<string, TurnEnd>();
+  // the last row that is the person's or a turn's own: a turn is the chat's last when none comes after it, which one look from the end
+  // tells for every turn, where a scan of the rest of the list for each would copy the list once per stopped turn
+  let lastOwn = -1;
+  for (let k = items.length - 1; k >= 0 && lastOwn < 0; k--) if (items[k].kind === "user" || items[k].kind === "activity") lastOwn = k;
   for (let i = 0; i < items.length; i++) {
     const a = items[i];
     if (a.kind !== "activity") continue;
@@ -61,7 +66,7 @@ export function turnEnds(items: readonly TimelineItem[]): Map<string, TurnEnd> {
     // "You stopped this turn. Nothing was sent."; it reads as a turn that did not finish, with its reason.
     const failed = outcome === "error" || !!why;
     // the chat's last turn: nothing of the person's, waiting or not, and no turn, comes after it
-    const last = !items.slice(i + 1).some((it) => it.kind === "user" || it.kind === "activity");
+    const last = lastOwn <= i;
     let retry: string | undefined;
     // Only a turn that failed outright can be sent again from here: one that was lost from view may still be running, and a second
     // send would start another.
@@ -75,6 +80,25 @@ export function turnEnds(items: readonly TimelineItem[]): Map<string, TurnEnd> {
     out.set(items[end].id, { kind: failed ? "failed" : "stopped", allowed, kept, ...(why ? { why } : {}), ...(retry ? { retry } : {}) });
   }
   return out;
+}
+
+/** Whether the turn an answer belongs to was lost from view: the connection went while it ran (state/reducer.ts ends what ran as
+ *  interrupted, with its reason), so the runtime may be running it still and a second send would start another. The scan goes back
+ *  from the answer to its own turn, and no further than the person's last message that started one. */
+export function lostFromView(items: readonly TimelineItem[], answerId: string): boolean {
+  for (let i = items.findIndex((it) => it.id === answerId) - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind === "user" && !waiting(it)) return false;
+    if (it.kind === "activity") return it.turn.outcome === "interrupted" && !!it.turn.error?.trim();
+  }
+  return false;
+}
+
+/** The answer that carries Regenerate, or Try again when it was cut short, and the words it sends again (regenerate.ts), left out when
+ *  its turn was lost from view: the line that ends such a turn offers no way to send it again, so its answer does not either. */
+export function replayTarget(items: readonly TimelineItem[]): RegenerateTarget | null {
+  const target = regenerateTarget(items);
+  return target && !lostFromView(items, target.answer) ? target : null;
 }
 
 /** What a thread has told a screen reader of how its turns ended: the chat it is for, whether that chat's history had arrived when it
