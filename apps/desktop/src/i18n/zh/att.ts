@@ -16,4 +16,10 @@ export const att: Record<keyof typeof en, string> = {
   "att.tooBig": "超过 100 MB",
   "att.failed": "无法添加 {name} · {error}",
   "att.readFailed": "无法读取文件",
+  "att.cantRead": "无法读取此文件",
+  "att.stuck": "无法读取 {name}，消息暂不发送。移除它即可发送。",
+  "att.many": "{n} 个文件 · {size}",
+  "att.manyShow": "{n} 个文件，{size}。展开查看每个文件",
+  "att.manyHide": "{n} 个文件，{size}。收起列表",
+  "att.manyLeft": "{n} 个未添加",
 };

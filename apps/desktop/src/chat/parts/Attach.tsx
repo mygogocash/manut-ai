@@ -6,8 +6,9 @@ import type { OutFile, SentFile } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { PlugIcon } from "../../pages/icons";
 import { isMac } from "../../app/shortcuts";
-import { PlusIcon } from "../../ui";
-import { attachKind, badgeFor, chipKey, fileSig, limitReason, previewKind } from "./attachFiles";
+import { Spinner } from "@manut/ui-kit";
+import { ChevronDown, PlusIcon } from "../../ui";
+import { COLLAPSE_AT, attachKind, badgeFor, chipKey, fileSig, limitReason, previewKind } from "./attachFiles";
 import { fileSize } from "./mediaLines";
 import { FileRow, gridOf, ImageTile } from "./Media";
 import { t } from "../../i18n";
@@ -19,6 +20,12 @@ export interface Chip extends OutFile {
   sig: string;
   /** Why it will not be sent (red chip), or null. */
   reason: string | null;
+  /** The file could not be read when the message was sent (taken off the disk since it was chosen, or changed under us): its chip is
+   *  red and the message waits until the chip is removed, where any other red chip is simply left out of the message. */
+  broken?: true;
+  /** Whether the file can still be read, found out by reading one byte, so a file gone from the disk is known before anything is
+   *  sent and without holding the whole file in memory. A chip with none (a draft's file) is taken as readable. */
+  probe?: () => Promise<boolean>;
 }
 
 let chipSeq = 0;
@@ -46,6 +53,7 @@ export function chipsFor(files: File[], have: number): Chip[] {
       attach: attachKind(f.name, f.type),
       url: !reason && kind !== "file" ? URL.createObjectURL(f) : null,
       read: () => readBase64(f),
+      probe: () => f.slice(0, 1).arrayBuffer().then(() => true, () => false),
       reason,
     };
   });
@@ -427,12 +435,40 @@ const ClipIcon = () => (
  *
  *  Each chip's × is in the tab order and says what it is on ("File, menu-dec.txt, 4.2 KB, remove": the flow's reading), and Delete (or
  *  Backspace) on it removes the chip: the focus moves to the next chip first, else the one before, else `onEmpty` (the box), so the
- *  keyboard is not dropped out of the page with the chip it was on. */
-export function Chips({ chips, onRemove, onEmpty }: { chips: Chip[]; onRemove: (id: string) => void; onEmpty?: () => void }) {
+ *  keyboard is not dropped out of the page with the chip it was on.
+ *
+ *  While the message is on its way (`reading`) each file that goes shows a small ring and the row is marked busy: the flow's "Each chip
+ *  shows a small ring while the file is read". From ten chips (attachFiles.ts COLLAPSE_AT) the row is one chip that says how many and how
+ *  big, and opens to the files; it stays open while a chip is red because it could not be read, so the one to remove is never hidden. */
+export function Chips({ chips, onRemove, onEmpty, reading = false }: { chips: Chip[]; onRemove: (id: string) => void; onEmpty?: () => void; reading?: boolean }) {
+  const [open, setOpen] = useState(false);
   if (!chips.length) return null;
+  const many = chips.length >= COLLAPSE_AT;
+  const shown = !many || open || chips.some((c) => c.broken);
+  const going = chips.filter((c) => !c.reason);
+  const left = chips.length - going.length;
+  const size = fileSize(going.reduce((n, c) => n + c.size, 0));
   return (
-    <div className="att-chips" data-testid="attach-chips">
-      {chips.map((c) => {
+    <div className="att-chips" data-testid="attach-chips" aria-busy={reading || undefined}>
+      {many && (
+        // the one chip for many files: a button that opens and closes the row, so a keyboard reaches each file too
+        <button
+          type="button"
+          className={`att-chip att-many${left ? " bad" : ""}`}
+          aria-expanded={shown}
+          aria-label={t(shown ? "att.manyHide" : "att.manyShow", { n: chips.length, size })}
+          onClick={() => setOpen((v) => !v)}
+          data-testid="attach-many"
+        >
+          <span className="att-thumb att-badge" aria-hidden="true">
+            <Icon name="paperclip" />
+          </span>
+          <span className="att-name">{t("att.many", { n: chips.length, size })}</span>
+          {left > 0 && <span className="att-size">{t("att.manyLeft", { n: left })}</span>}
+          <ChevronDown />
+        </button>
+      )}
+      {shown && chips.map((c) => {
         const tile = !c.reason && !!c.url && (c.kind === "image" || c.kind === "video");
         const note = c.reason ?? fileSize(c.size);
         const label = `${c.name} · ${note}`;
@@ -444,6 +480,8 @@ export function Chips({ chips, onRemove, onEmpty }: { chips: Chip[]; onRemove: (
             data-chip={c.id}
             data-name={c.name}
             data-tile={tile || undefined}
+            data-reading={reading && !c.reason ? "true" : undefined}
+            data-broken={c.broken || undefined}
             title={label}
             onKeyDown={(e) => {
               const hit = chipKey(e, chips.map((x) => x.id), c.id);
@@ -456,6 +494,11 @@ export function Chips({ chips, onRemove, onEmpty }: { chips: Chip[]; onRemove: (
           >
             <Thumb chip={c} />
             <span className={tile ? "att-name att-vh" : "att-name"}>{c.name}</span>
+            {reading && !c.reason && (
+              <span className="att-reading" aria-hidden="true" data-testid="attach-reading">
+                <Spinner size={tile ? 22 : 12} />
+              </span>
+            )}
             <span className={tile ? "att-size att-vh" : "att-size"} data-testid="attach-chip-note">
               {note}
             </span>

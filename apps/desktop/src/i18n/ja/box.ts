@@ -15,7 +15,7 @@ export const box: Record<keyof typeof en, string> = {
   "box.mentionResumeFailed": "チームを再開できませんでした。「マイチーム」からもう一度お試しください。",
   "box.folderLine": "フォルダー: {path}",
   "box.folderFailed": "フォルダーを選べませんでした · {error}",
-  "box.approval": "承認",
+  "box.approval": "承認レベル",
   "box.appliesChat": "このチャットに適用",
   "box.modelsLater": "{agent} は起動するとモデルの一覧を出します。メッセージを送ってから、ここで選んでください。",
   "box.noModels": "答えられるコーディングエージェントがまだないため、選べるモデルはありません。",

@@ -6,6 +6,9 @@ import { t } from "../../i18n";
 
 const MAX_FILES = 20;
 export const MAX_BYTES = 100 * 1024 * 1024;
+/** From this many chips on, the row is one chip that says how many files and how big, and opens to them (the flow's "Many files: Ten
+ *  or more collapse into one chip"). Under it each file keeps its own chip, so a person is never made to open a list to remove one. */
+export const COLLAPSE_AT = 10;
 
 /** Hermes' own image extensions (`cli._IMAGE_EXTENSIONS`); anything else that is not a PDF goes as a file. */
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "svg", "ico"]);

@@ -255,6 +255,7 @@ export function Timeline({
             onQueue={off ? (queue ? (c: QueueChoice) => queue.pick(it.id, c) : queuePick(it.id)) : undefined}
             queueBusy={it.held && chat?.steering === it.id}
             queueOff={off ?? undefined}
+            queuedFor={bot.display_name}
             last={it.id === lastSent}
             // Didn't send · Try again (item 324): the words back in this chat's box, in front of anything typed since
             onRetry={it.error && it.text.trim() ? () => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: editBack(it.text, getDraft(bot.name)) }) : undefined}

@@ -92,6 +92,45 @@ describe("a message that did not send", () => {
   });
 });
 
+describe("a message that waits for the member to finish", () => {
+  const held = { kind: "user" as const, text: "And the second shelf too", held: true };
+  const chip = (props: Partial<Parameters<typeof Bubble>[0]> = {}, item: Partial<typeof held> & { wait?: "queued"; steerUnknown?: boolean; autoSteer?: boolean } = {}) =>
+    renderToStaticMarkup(<Bubble item={{ ...held, ...item }} queuedFor="Kami" onQueue={() => {}} {...props} />);
+
+  it("wears the flow's blue Queued chip, naming who it waits for", () => {
+    const out = chip();
+    expect(out).toContain('<div class="msg-queued" data-testid="queued-chip"><span class="msg-queued-dot" aria-hidden="true"></span>Queued: sends when Kami finishes</div>');
+    // the chip sits under the bubble, and the ↵ ↓ × buttons that are its Edit and × stay beside it
+    expect(out.indexOf("And the second shelf too")).toBeLessThan(out.indexOf("queued-chip"));
+    expect(out).toContain('data-testid="queue-edit"');
+    expect(out).toContain('data-testid="queue-delete"');
+  });
+
+  it("is worn by a message queued inside the agent too, which also goes when the turn ends", () => {
+    expect(chip({}, { held: undefined as never, wait: "queued" })).toContain("Queued: sends when Kami finishes");
+  });
+
+  it("is not worn by a message that was sent, one steered into the running answer, or one that may already be in the answer", () => {
+    expect(chip({}, { held: undefined as never })).not.toContain("queued-chip");
+    expect(chip({}, { autoSteer: true })).not.toContain("queued-chip");
+    expect(chip({}, { steerUnknown: true })).not.toContain("queued-chip");
+    // and with nobody to name there is no half-sentence
+    expect(chip({ queuedFor: undefined as never })).not.toContain("queued-chip");
+  });
+
+  it("speaks each language", () => {
+    const words = {
+      ja: "順番待ち: Kami が終わったら送信します",
+      ko: "대기 중: Kami 님이 끝나면 보내요",
+      zh: "排队中：Kami 完成后发送",
+    } as const;
+    for (const [lang, said] of Object.entries(words) as [keyof typeof words, string][]) {
+      setLang(lang);
+      expect(chip(), lang).toContain(said);
+    }
+  });
+});
+
 describe("the copy control", () => {
   it("draws its word beside the icon when asked, and is named by it either way", () => {
     const worded = renderToStaticMarkup(<CopyButton text={() => "x"} words testId="c" />);

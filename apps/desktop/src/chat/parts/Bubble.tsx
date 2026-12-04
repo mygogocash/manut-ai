@@ -8,6 +8,7 @@ import { splitMedia } from "./mediaLines";
 import { SentFiles } from "./Attach";
 import { SkillText } from "./Skills";
 import { CopyButton } from "./Copy";
+import { sayInBox } from "./boxNotes";
 import { AgentChips } from "./AgentChip";
 import { draftsAllowed, stripDrafts } from "./agentDraft";
 import { t } from "../../i18n";
@@ -49,6 +50,7 @@ export const Bubble = memo(function Bubble({
   who,
   onRetry,
   cost,
+  queuedFor,
 }: {
   item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "partial">;
   streaming?: boolean;
@@ -95,6 +97,10 @@ export const Bubble = memo(function Bubble({
   onRetry?: () => void;
   /** The turn's cost goes in this answer's row: the chat's last answer, when it answers something the person sent. */
   cost?: boolean;
+  /** A message that waits for the member to finish (held by Manut, or queued in the agent): who it waits for, by the name the team
+   *  uses. The bubble says so in a blue chip, the flow's "Queued: sends when Mali finishes" (item 324). A string, so the bubble stays
+   *  memoized. */
+  queuedFor?: string;
 }) {
   if (item.kind === "user") {
     // one being steered into the running answer reads as a plain sent message (messenger style), not a held one
@@ -153,6 +159,14 @@ export const Bubble = memo(function Bubble({
               {copy}
             </div>
           ))}
+        {/* the flow's blue Queued chip: this message waits and goes when the turn ends. Its ↵ ↓ × are the buttons beside the bubble
+            (the flow's Edit and ×). One whose steer never answered may already be in the answer, and says that instead. */}
+        {(held || item.wait === "queued") && !item.steerUnknown && queuedFor && (
+          <div className="msg-queued" data-testid="queued-chip">
+            <span className="msg-queued-dot" aria-hidden="true" />
+            {t("sq.queued", { name: queuedFor })}
+          </div>
+        )}
         {item.files?.length ? <SentFiles files={item.files} /> : null}
         {item.reply && (
           <div className="msg-reply" data-testid="bubble-reply">
@@ -219,7 +233,9 @@ export const Bubble = memo(function Bubble({
   // reports a turn's cost to the chat yet, so the row says so, as the flow asks of a runtime that reports none.
   const acts = !streaming && (shown.trim() || onRegenerate) && (
     <div className={`msg-acts${last ? " last" : ""}`} role="group" aria-label={t("ans.acts")} data-testid="answer-acts">
-      {shown.trim() && <CopyButton className="msg-act" words text={() => shown} testId="copy-answer" />}
+      {/* "Copied" on the button for 2 seconds and in the box's toast for 4 (the flow's Copy); a copy the system blocked says only on
+          the button, in its own words */}
+      {shown.trim() && <CopyButton className="msg-act" words text={() => shown} testId="copy-answer" onDone={bot ? () => sayInBox(bot, t("copy.done")) : undefined} />}
       {onRegenerate && (
         <button
           type="button"

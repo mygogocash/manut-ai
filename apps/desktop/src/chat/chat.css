@@ -524,6 +524,29 @@
 .msg.u.held .b {
   opacity: 0.72;
 }
+/* the flow's blue Queued chip (item 324), under a message that waits for the member to finish: the kit's info ground and a dot, one
+   line. A waiting message always sits last in the thread, since the live answer lands above it, so the chip reads as sitting just
+   above the box. Its Edit and × are the ↵ ↓ × buttons beside the bubble. */
+.msg-queued {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 3px 10px;
+  border-radius: var(--rad-pill);
+  background: var(--bluebg);
+  color: var(--aui-info);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+.msg-queued-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
 .sq-w {
   flex: none;
   display: inline-flex;

@@ -32,6 +32,7 @@ import { filesOf, stashDraft, takeHanded, takeLoose } from "../../app/stash";
 import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
 import { lengthOf, wordsAsFile } from "./length";
+import { listenInBox } from "./boxNotes";
 
 const MAX_H = 200;
 
@@ -210,8 +211,8 @@ export function Composer({
   const [text, setText] = useState(() => getDraft(bot.name));
   useEffect(() => setDraft(bot.name, text), [bot.name, text]);
   const [chips, setChips] = useState<Chip[]>([]);
-  /** The toasts this box says (the design system's Toast: 4 seconds, held while the pointer or the focus is on one): for now only
-   *  "Already attached". */
+  /** The toasts this box says (the design system's Toast: 4 seconds, held while the pointer or the focus is on one): "Already attached",
+   *  and what the chat's answers say here, which is "Copied" (boxNotes.ts). */
   const toasts = useToasts();
   /** Folders named for the next message (Add context › Folder), by path. */
   const [folders, setFolders] = useState<string[]>([]);
@@ -230,6 +231,10 @@ export function Composer({
   const anchor = useRef<HTMLSpanElement>(null);
   const pop = useRef<HTMLDivElement>(null);
   const good = chips.filter((c) => !c.reason);
+  /** A file that could not be read when the message was sent (its chip is red): the message waits until the chip is removed. */
+  const stuck = chips.find((c) => c.broken);
+  /** The one red line over the box: what went wrong with the last send, else why the message waits for a red file to be removed. */
+  const redLine = err ?? (stuck ? t("att.stuck", { name: stuck.name }) : null);
   // notes and other chats' context this chat's box carries (item 97); only the ones that may go here count as something to send
   const carried = useCarried(bot.name);
   const going = goes(carried, scope);
@@ -603,10 +608,13 @@ export function Composer({
   // batch) is left out and the box says so, in a toast: the flow's "The same file twice: the second is ignored with a toast
   // 'Already attached'". `latest` is kept ahead of the render here, so two adds before it still see each other.
   const say = toasts.say;
+  // What this chat's answers say in the shelf too: the Copy under an answer says "Copied" here for 4 seconds (boxNotes.ts).
+  useEffect(() => listenInBox(bot.name, say), [bot.name, say]);
   const add = useCallback(
     (files: File[]) => {
       setErr(null);
-      const { fresh, same } = withoutSame(files, latest.current.map((c) => c.sig));
+      // a chip whose file could not be read does not count: the same file may be added again once it can be read
+      const { fresh, same } = withoutSame(files, latest.current.filter((c) => !c.broken).map((c) => c.sig));
       if (same) say(t("att.already"));
       if (fresh.length) {
         const made = chipsFor(fresh, latest.current.filter((c) => !c.reason).length);
@@ -714,7 +722,7 @@ export function Composer({
 
   /** Send with Enter or Cmd+Enter (`key`): while an answer runs they choose between waiting for it and adding it now. */
   const send = async (key: "enter" | "cmd" = "enter") => {
-    if (!has || offline || away || sending || waitNote || !canSend || len?.over) return;
+    if (!has || offline || away || sending || waitNote || !canSend || len?.over || stuck) return;
     const how = running ? whileRunning(key, steers, follow) : undefined;
     vc.sending();
     if (threadCmd && onNewThread) {
@@ -758,6 +766,25 @@ export function Composer({
       }
     };
     try {
+      // Each file is asked for one byte first, so one that can no longer be read (taken off the disk since it was chosen) turns its own
+      // chip red and the message waits for it to be removed, as the flow says. Nothing is sent, and no file is held whole to find out.
+      const lost = new Set<string>();
+      await Promise.all(
+        good.map(async (c) => {
+          if ((await c.probe?.()) === false) lost.add(c.id);
+        }),
+      );
+      if (lost.size) {
+        releaseFailed();
+        setChips((cur) =>
+          cur.map((c) => {
+            if (!lost.has(c.id)) return c;
+            if (c.url) URL.revokeObjectURL(c.url);
+            return { ...c, url: null, reason: t("att.cantRead"), broken: true as const };
+          }),
+        );
+        return;
+      }
       if ((await onSendFiles(body, good, how, key)) === false) {
         releaseFailed();
         return;
@@ -1021,7 +1048,7 @@ export function Composer({
       className="send"
       aria-label={t("cmp.send")}
       title={sendTitle ?? t("cmp.send")}
-      disabled={!has || offline || !!away || sending || !!waitNote || !canSend || !!len?.over}
+      disabled={!has || offline || !!away || sending || !!waitNote || !canSend || !!len?.over || !!stuck}
       onClick={() => void send()}
       data-testid="send"
     >
@@ -1122,12 +1149,12 @@ export function Composer({
             {t("carry.drop")}
           </div>
         )}
-        <Chips chips={chips} onRemove={remove} onEmpty={() => ref.current?.focus()} />
+        <Chips chips={chips} onRemove={remove} onEmpty={() => ref.current?.focus()} reading={sending} />
         <FolderChips folders={folders} onRemove={(f) => setFolders((cur) => cur.filter((x) => x !== f))} />
         <CarriedChips chatKey={bot.name} list={carried} scope={scope} onRemoved={() => ref.current?.focus()} />
-        {err && (
+        {redLine && (
           <div className="att-err" role="alert" data-testid="attach-error">
-            {err}
+            {redLine}
           </div>
         )}
         {reply && (

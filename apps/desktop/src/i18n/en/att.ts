@@ -14,4 +14,10 @@ export const att = {
   "att.tooBig": "Over 100 MB",
   "att.failed": "Couldn't attach {name} · {error}",
   "att.readFailed": "could not read the file",
+  "att.cantRead": "Can't read this file",
+  "att.stuck": "{name} can't be read, so the message waits. Remove it to send.",
+  "att.many": "{n} files · {size}",
+  "att.manyShow": "{n} files, {size}. Show each file",
+  "att.manyHide": "{n} files, {size}. Hide the list",
+  "att.manyLeft": "{n} not attached",
 };

@@ -140,6 +140,9 @@ test.describe("Manut's chat in Practice", () => {
     await expect(page.getByTestId("head-right").getByTestId("model-pill")).toHaveCount(0);
     await expect(box(page).getByTestId("model-label")).toHaveText("Claude Code");
     await expect(page.getByTestId("box-approval")).toHaveText("Ask");
+    // the chip is a button that reads its value (the flow's keyboard line: "Approval level: asks first"), and says it opens a dialog
+    await expect(page.getByTestId("box-approval")).toHaveAttribute("aria-label", "Approval level: Ask");
+    await expect(page.getByRole("button", { name: "Approval level: Ask" })).toHaveAttribute("aria-haspopup", "dialog");
     await box(page).getByTestId("model-pill").click();
     // nothing listed yet: the card says why in the slider's place, and so does the list behind its title
     await expect(page.getByTestId("effort-none")).toHaveText("Claude Code lists its models once it has started. Send a message, then pick one here.");
@@ -171,6 +174,7 @@ test.describe("Manut's chat in Practice", () => {
     await expect(menu).not.toContainText(/Accept edits|bypass|skip|danger/i);
     await page.getByTestId("box-approval-opt").filter({ hasText: "Plan" }).click();
     await expect(page.getByTestId("box-approval")).toHaveText("Plan");
+    await expect(page.getByTestId("box-approval")).toHaveAttribute("aria-label", "Approval level: Plan");
     const sent = (await calls(page)).filter((c) => c.op === "buddy.input").map((c) => c.input);
     expect(sent).toContainEqual({ kind: "model", model: "haiku" });
     expect(sent).toContainEqual({ kind: "effort", effort: "low" });

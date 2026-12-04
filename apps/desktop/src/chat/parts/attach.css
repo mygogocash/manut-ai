@@ -146,9 +146,40 @@
   background: var(--soft);
   font-size: var(--fs-12-5);
 }
+/* a file that could not be read says so in words: room for "Can't read this file" and still the start of the name */
+.att-chip[data-broken] {
+  max-width: 320px;
+}
 .att-chip.bad {
   border-color: color-mix(in srgb, var(--danger) 60%, transparent);
   background: color-mix(in srgb, var(--danger) 10%, var(--raise));
+}
+/* a small ring on a file while the message is on its way and the file is read (the flow's "Reading"); on a picture's tile it sits over
+   the picture */
+.att-reading {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+}
+.att-chip.tile .att-reading {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+}
+/* ten or more files as one chip (the flow's "Many files"): a button that opens the row, drawn as the chips beside it are */
+.att-many {
+  color: var(--ink);
+  cursor: pointer;
+}
+.att-many:hover {
+  background: var(--raise2);
+}
+.att-many svg {
+  flex: none;
+  color: var(--muted);
+}
+.att-many[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 .att-thumb {
   flex: none;

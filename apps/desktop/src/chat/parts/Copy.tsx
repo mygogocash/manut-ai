@@ -19,7 +19,20 @@ export const COPIED_MS = 2_000;
 /** Copies `text` (a function: read when clicked, so a code block's text is never held twice). `words` draws the label
  *  beside the icon. When the system refuses the clipboard, the control says to select the text instead (the flow's "Copy
  *  blocked by the system"), so a copy never fails without a word. */
-export function CopyButton({ text, className, testId, words }: { text: () => string; className?: string; testId?: string; words?: boolean }) {
+export function CopyButton({
+  text,
+  className,
+  testId,
+  words,
+  onDone,
+}: {
+  text: () => string;
+  className?: string;
+  testId?: string;
+  words?: boolean;
+  /** Called when the words were copied, for a caller that says so elsewhere too (the answer's row, in the box's toast). */
+  onDone?: () => void;
+}) {
   const [state, setState] = useState<"idle" | "done" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
@@ -41,7 +54,10 @@ export function CopyButton({ text, className, testId, words }: { text: () => str
         const wrote = navigator.clipboard?.writeText(text());
         if (wrote === undefined) return show("failed");
         void wrote.then(
-          () => show("done"),
+          () => {
+            show("done");
+            onDone?.();
+          },
           () => show("failed"),
         );
       }}

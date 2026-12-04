@@ -15,7 +15,7 @@ export const box: Record<keyof typeof en, string> = {
   "box.mentionResumeFailed": "팀을 다시 시작하지 못했어요. 내 팀에서 다시 시도해 주세요.",
   "box.folderLine": "폴더: {path}",
   "box.folderFailed": "폴더를 고르지 못했습니다 · {error}",
-  "box.approval": "승인",
+  "box.approval": "승인 수준",
   "box.appliesChat": "이 채팅에 적용",
   "box.modelsLater": "{agent}는 시작하면 모델 목록을 알려 줍니다. 메시지를 보낸 뒤 여기서 고르세요.",
   "box.noModels": "답할 수 있는 코딩 에이전트가 아직 없어 고를 모델이 없습니다.",

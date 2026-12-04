@@ -16,4 +16,10 @@ export const att: Record<keyof typeof en, string> = {
   "att.tooBig": "100 MB を超えています",
   "att.failed": "{name} を添付できませんでした · {error}",
   "att.readFailed": "ファイルを読み込めませんでした",
+  "att.cantRead": "このファイルを読み込めません",
+  "att.stuck": "{name} を読み込めないため、メッセージは待機中です。外すと送信できます。",
+  "att.many": "{n} 個のファイル · {size}",
+  "att.manyShow": "{n} 個のファイル、{size}。1 つずつ表示",
+  "att.manyHide": "{n} 個のファイル、{size}。一覧を閉じる",
+  "att.manyLeft": "{n} 個は添付されません",
 };

@@ -94,6 +94,43 @@ test("each answer is an article named by its member; with the focus in it C copi
   await expect(page.getByTestId("bubble-user").filter({ hasText: "And yesterday?" })).toHaveCount(2);
 });
 
+test("Copy says Copied on its button for 2 seconds and in a toast over the box for 4 (the flow's Copy)", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const { last } = await twoAnswers(page);
+  const copy = last.getByTestId("copy-answer");
+  const shelf = page.getByTestId("composer-toasts");
+  const toast = shelf.locator(".k-toast");
+  await expect(toast).toHaveCount(0);
+
+  await copy.click();
+  expect((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n")).toBe(SECOND);
+  await expect(copy).toHaveText("Copied");
+  await expect(toast).toHaveText("Copied");
+  // a screen reader hears it once, politely, from the shelf's own live region
+  await expect(shelf.locator("[role=status]")).toHaveText("Copied");
+  // it rises just above the box, as every toast of the box does
+  const t = (await toast.boundingBox())!;
+  const box = (await page.getByTestId("composer-box").boundingBox())!;
+  expect(t.y + t.height).toBeLessThanOrEqual(box.y + 0.5);
+
+  // the button's word goes back after 2 seconds; the toast is still up then, and goes of itself after 4
+  await expect(copy).toHaveText("Copy", { timeout: 4_000 });
+  await expect(toast).toHaveText("Copied");
+  await expect(toast).toHaveCount(0, { timeout: 6_000 });
+});
+
+test("the person's own message copies with Copied on its button only: the box's toast is the answer row's", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await twoAnswers(page);
+  const prompt = page.getByTestId("bubble-user").filter({ hasText: "And yesterday?" });
+  const copy = prompt.getByTestId("copy-prompt");
+  await prompt.hover();
+  await expect.poll(() => copy.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+  await copy.click();
+  await expect(copy).toHaveAttribute("aria-label", "Copied");
+  await expect(page.getByTestId("composer-toasts").locator(".k-toast")).toHaveCount(0);
+});
+
 test("the finished answer is said politely once its turn is over, and the history a chat opens with is not", async ({ page }) => {
   await twoAnswers(page);
   const said = page.getByTestId("answer-said");
