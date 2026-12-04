@@ -174,9 +174,11 @@ impl Page {
         let mut h = self.held();
         let at = h.notices.iter().position(|(n, _)| *n == seq)?;
         let taken = h.notices.remove(at).map(|(_, notice)| notice);
-        // an acknowledged end was kept only for this notice
+        // an acknowledged end was kept only for its notice, so only the end whose notice was just taken goes: another end whose
+        // notice still waits stays, or a reload past the bound could not offer that notice
         let acked = h.acked;
-        h.ends.retain(|(n, _)| *n > acked);
+        let waiting: Vec<u64> = h.notices.iter().map(|(n, _)| *n).collect();
+        h.ends.retain(|(n, _)| *n > acked || waiting.contains(n));
         taken
     }
 
@@ -809,6 +811,26 @@ mod tests {
         assert!(ends[0].get("unhandled").is_none(), "the end's own work is not repeated");
         assert!(p.take_notice(end).is_some());
         assert!(events(&adopt(&p, &[])).iter().all(|e| s(e, "event") != "turn.end"), "taken and acknowledged, so the end is let go");
+    }
+
+    #[test]
+    fn past_the_bound_taking_one_notice_keeps_another_acknowledged_end_whose_notice_waits() {
+        let (p, _seen, mut sink) = page(1);
+        for said in ["first", "second"] {
+            sink(ChatOut::Event(ev("turn.start", json!({}))));
+            sink(line(said));
+            sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        }
+        let all = events(&adopt(&p, &[]));
+        let ends: Vec<u64> = all.iter().filter(|e| s(e, "event") == "turn.end").map(seq_of).collect();
+        assert_eq!(ends.len(), 2, "{all:?}");
+        p.ack(ends[1]).unwrap();
+        assert!(p.take_notice(ends[0]).is_some());
+        let back = events(&adopt(&p, &[]));
+        let left: Vec<&Event> = back.iter().filter(|e| s(e, "event") == "turn.end").collect();
+        assert_eq!(left.len(), 1, "{back:?}");
+        assert_eq!(seq_of(left[0]), ends[1]);
+        assert_eq!(left[0]["notice"], true);
     }
 
     #[test]
