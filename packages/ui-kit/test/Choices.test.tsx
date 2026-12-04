@@ -1,0 +1,106 @@
+// The small choosers and markers: the chip (a toggle only when it is a choice), the segmented control (the one segmented
+// switch, Modes, with the radio group's arrow keys) and the tag (a word and a dot, the dot moving only while working).
+import { fireEvent, render, screen } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { Chip } from "../src/Chip";
+import { Modes } from "../src/Modes";
+import { Segmented } from "../src/Segmented";
+import { Tag } from "../src/Tag";
+
+const SIZES = [
+  { value: "short", label: "Short" },
+  { value: "normal", label: "Normal" },
+  { value: "long", label: "Long" },
+];
+
+function Sizes({ onChange = () => {}, disabled }: { onChange?: (v: string) => void; disabled?: boolean }) {
+  const [value, setValue] = useState("short");
+  return (
+    <Segmented
+      label="Reply length"
+      value={value}
+      options={SIZES}
+      disabled={disabled ?? false}
+      onChange={(v) => {
+        setValue(v);
+        onChange(v);
+      }}
+    />
+  );
+}
+
+describe("Chip", () => {
+  it("says it is on or off only when it is a choice, and calls its caller", () => {
+    const onClick = vi.fn();
+    render(
+      <div>
+        <Chip on onClick={onClick}>
+          All
+        </Chip>
+        <Chip on={false} onClick={onClick}>
+          Asks first
+        </Chip>
+        <Chip onClick={onClick}>Try “ทำโพสต์ปีใหม่”</Chip>
+      </div>,
+    );
+    expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Asks first" }).getAttribute("aria-pressed")).toBe("false");
+    const act = screen.getByRole("button", { name: "Try “ทำโพสต์ปีใหม่”" });
+    expect(act.hasAttribute("aria-pressed")).toBe(false);
+    fireEvent.click(act);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Segmented", () => {
+  it("is the one segmented switch with the board's states added, and Settings' switch is drawn as before", () => {
+    expect(renderToStaticMarkup(<Segmented label="Reply length" value="short" options={SIZES} onChange={() => {}} />)).toContain(
+      'class="ui-modes k-seg" role="radiogroup" aria-label="Reply length"',
+    );
+    expect(renderToStaticMarkup(<Modes label="Theme" value="dark" options={[{ value: "dark", label: "Dark" }]} onChange={() => {}} />)).toContain(
+      'class="ui-modes" role="radiogroup" aria-label="Theme"',
+    );
+  });
+
+  it("moves and chooses with the arrows, wraps at the ends, and goes to them with Home and End", () => {
+    const onChange = vi.fn();
+    render(<Sizes onChange={onChange} />);
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    radio("Short").focus();
+    fireEvent.keyDown(radio("Short"), { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith("normal");
+    expect(document.activeElement).toBe(radio("Normal"));
+    expect(radio("Normal").getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(radio("Normal"), { key: "End" });
+    expect(onChange).toHaveBeenLastCalledWith("long");
+    fireEvent.keyDown(radio("Long"), { key: "ArrowDown" });
+    expect(onChange).toHaveBeenLastCalledWith("short");
+    expect(document.activeElement).toBe(radio("Short"));
+    fireEvent.keyDown(radio("Short"), { key: "ArrowLeft" });
+    expect(onChange).toHaveBeenLastCalledWith("long");
+    fireEvent.keyDown(radio("Long"), { key: "Home" });
+    expect(onChange).toHaveBeenLastCalledWith("short");
+  });
+
+  it("leaves other keys alone, and does nothing while disabled", () => {
+    const onChange = vi.fn();
+    render(<Sizes onChange={onChange} disabled />);
+    fireEvent.keyDown(screen.getByRole("radio", { name: "Short" }), { key: "ArrowRight" });
+    fireEvent.keyDown(screen.getByRole("radio", { name: "Short" }), { key: "a" });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("Tag", () => {
+  it("says the state in a word, with a dot no screen reader reads, idle when no tone is named", () => {
+    const html = renderToStaticMarkup(
+      <>
+        <Tag tone="work">Working</Tag>
+        <Tag>Paused</Tag>
+      </>,
+    );
+    expect(html).toBe('<span class="k-tag" data-tone="work"><i aria-hidden="true"></i>Working</span><span class="k-tag" data-tone="idle"><i aria-hidden="true"></i>Paused</span>');
+  });
+});
