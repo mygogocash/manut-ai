@@ -172,7 +172,7 @@ test("the closed panel takes no focus; it comes after the chat in tab order", as
   await expect(page.locator(".cw").getByTestId("model-pill")).toBeFocused();
   await page.keyboard.press("Tab");
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
-  // the next stop is the page's first control: the side menu's brand mark (the sidebar's Add a bot before)
+  // the next stop is the page's first control: the side menu's brand mark (the sidebar's Add a team member before)
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("menu-home")).toBeFocused();
   // walk the whole page: no stop lands inside the closed panel

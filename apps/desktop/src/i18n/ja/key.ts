@@ -1,7 +1,7 @@
 import type { key as en } from "../en/key";
 
 export const key: Record<keyof typeof en, string> = {
-  "key.openBot": "ボット 1〜9 を開く",
+  "key.openBot": "チームメンバー 1〜9 を開く",
   "key.search": "コマンドパレット: どこへでも移動、何でも操作",
   "key.find": "チャット内または設定内を検索",
   "key.details": "詳細の表示/非表示",

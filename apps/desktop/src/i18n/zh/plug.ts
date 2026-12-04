@@ -3,7 +3,7 @@ import type { plug as en } from "../en/plug";
 export const plug: Record<keyof typeof en, string> = {
   // plugins (the page)
   "plug.title": "技能和工具",
-  "plug.sub": "为机器人添加新工具和连接",
+  "plug.sub": "为团队成员添加新工具和连接",
   "plug.scope": "{bot} 的插件",
   "plug.placeholder": "说说你需要什么。例如：装一个能盯着训练日志、结束时通知我的插件",
   "plug.tab.installed": "已安装",

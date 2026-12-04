@@ -11,7 +11,7 @@ export const auto = {
   "auto.nPaused": "{n} paused",
   "auto.new": "New",
   "auto.empty": "No automations yet.",
-  "auto.emptyHint": "Ask a bot above, e.g. \"Every weekday at 9, summarize open PRs\".",
+  "auto.emptyHint": "Ask a team member above, e.g. \"Every weekday at 9, summarize open PRs\".",
   "auto.emptyBot": "{bot} has no automations.",
   "auto.next": "next: {when}",
   "auto.nextNone": "not scheduled",

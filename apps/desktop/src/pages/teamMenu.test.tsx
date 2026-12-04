@@ -68,7 +68,7 @@ describe("a member's menu on the Team page", () => {
     expect(html).toMatch(/aria-label="More for Nam"[^>]*aria-expanded="true"/);
     expect(html).toMatch(/aria-label="More for Pim"[^>]*aria-expanded="false"/);
     const menu = words(html.slice(html.indexOf('role="menu"'), html.indexOf("</ul>", html.indexOf('role="menu"'))));
-    expect(menu).toContain("New thread · Nam");
+    expect(menu).toContain("New chat · Nam");
     expect(menu).toContain("Pin to top");
     expect(menu).toContain("Restart");
     for (const id of ["team-menu-new-nam", "team-menu-pin-nam", "team-menu-restart-nam"]) expect(html, id).toContain(`data-testid="${id}"`);

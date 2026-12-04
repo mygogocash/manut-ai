@@ -1,7 +1,7 @@
 import type { key as en } from "../en/key";
 
 export const key: Record<keyof typeof en, string> = {
-  "key.openBot": "打开第 1–9 个机器人",
+  "key.openBot": "打开第 1–9 个团队成员",
   "key.search": "命令面板：前往任何页面，执行任何操作",
   "key.find": "在聊天或设置中查找",
   "key.details": "显示或隐藏详情",

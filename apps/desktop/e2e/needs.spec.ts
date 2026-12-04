@@ -278,7 +278,7 @@ test("Team's menu: Pin to top moves a member to the top and marks them, Unpin pu
   await expect(page.locator('[data-testid^="team-pinned-"]')).toHaveCount(0);
 
   await page.getByTestId("team-more-default").click();
-  await expect(page.getByTestId("team-menu-default").getByRole("menuitem")).toHaveText([/^New thread · /, "Pin to top", "Restart"]);
+  await expect(page.getByTestId("team-menu-default").getByRole("menuitem")).toHaveText([/^New chat · /, "Pin to top", "Restart"]);
   await page.getByTestId("team-menu-pin-default").click();
   await expect.poll(order).toEqual(["team-row-default", "team-row-kami", "team-row-friren", "team-row-omh-tui"]);
   await expect(page.getByTestId("team-pinned-default")).toBeVisible();

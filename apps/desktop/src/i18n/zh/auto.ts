@@ -13,7 +13,7 @@ export const auto: Record<keyof typeof en, string> = {
   "auto.nPaused": "已暂停 {n}",
   "auto.new": "新建",
   "auto.empty": "还没有自动化。",
-  "auto.emptyHint": "在上方告诉机器人，例如：“每个工作日 9 点整理未合并的 PR”。",
+  "auto.emptyHint": "在上方告诉团队成员，例如：“每个工作日 9 点整理未合并的 PR”。",
   "auto.emptyBot": "{bot} 没有自动化。",
   "auto.next": "下次：{when}",
   "auto.nextNone": "未安排",

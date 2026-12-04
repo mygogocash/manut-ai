@@ -2,10 +2,10 @@ export const box = {
   // the chat box (item 80): Add context, the model with its effort, and the approval level (src/chat/box/)
   "box.addContext": "Add context",
   "box.folder": "Folder",
-  "box.mention": "Mention a teammate",
+  "box.mention": "Mention a team member",
   "box.actions": "Actions and skills",
-  "box.mentions": "Teammates",
-  "box.mentionNone": "No teammate has that name",
+  "box.mentions": "Team members",
+  "box.mentionNone": "No team member has that name",
   "box.folderLine": "Folder: {path}",
   "box.folderFailed": "Couldn't pick a folder · {error}",
   "box.approval": "Approval",

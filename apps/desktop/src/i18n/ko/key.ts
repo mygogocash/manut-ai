@@ -1,7 +1,7 @@
 import type { key as en } from "../en/key";
 
 export const key: Record<keyof typeof en, string> = {
-  "key.openBot": "봇 1~9 열기",
+  "key.openBot": "팀원 1~9 열기",
   "key.search": "명령 팔레트: 어디로든 이동, 무엇이든 실행",
   "key.find": "채팅 또는 설정에서 찾기",
   "key.details": "상세 보기/숨기기",

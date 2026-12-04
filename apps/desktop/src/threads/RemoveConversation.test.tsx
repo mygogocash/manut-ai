@@ -23,12 +23,12 @@ describe("the question", () => {
     const html = draw();
     expect(html).toContain('role="alertdialog"');
     expect(html).toContain('aria-modal="true"');
-    expect(html).toMatch(/<h2[^>]*data-testid="remove-title"[^>]*>Remove this conversation\?<\/h2>/);
+    expect(html).toMatch(/<h2[^>]*data-testid="remove-title"[^>]*>Remove this chat\?<\/h2>/);
     expect(html).toMatch(/data-testid="remove-name"[^>]*>“Which prices changed\?”<\/p>/);
     expect(html).toMatch(/data-testid="remove-body"[^>]*>This deletes every message in it for good\. It cannot be taken back\.<\/p>/);
     // Cancel is the safe answer, and holds the focus
     expect(html).toMatch(/<button[^>]*data-autofocus[^>]*data-testid="remove-cancel"[^>]*>Cancel<\/button>/);
-    expect(html).toMatch(/<button[^>]*class="rm-btn danger"[^>]*data-testid="remove-yes"[^>]*>Remove conversation<\/button>/);
+    expect(html).toMatch(/<button[^>]*class="rm-btn danger"[^>]*data-testid="remove-yes"[^>]*>Remove chat<\/button>/);
     // no reason before anything was pressed
     expect(html).not.toContain('data-testid="remove-error"');
   });
@@ -82,7 +82,7 @@ describe("Remove on a conversation's row menu", () => {
     const at = (id: string) => html.indexOf(`data-testid="${id}"`);
     expect(at("row-pin")).toBeGreaterThan(-1);
     expect(at("row-remove")).toBeGreaterThan(at("row-archive"));
-    expect(html).toMatch(/role="separator"[^>]*><\/div><button[^>]*class="row-mi danger"[^>]*data-testid="row-remove"[^>]*>.*Remove conversation…<\/button>/);
+    expect(html).toMatch(/role="separator"[^>]*><\/div><button[^>]*class="row-mi danger"[^>]*data-testid="row-remove"[^>]*>.*Remove chat…<\/button>/);
   });
 
   it("is not on the menu of a row that is not a conversation, nor of several rows selected at once", () => {

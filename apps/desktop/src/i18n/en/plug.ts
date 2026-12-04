@@ -1,7 +1,7 @@
 export const plug = {
   // plugins (the page)
   "plug.title": "Skills and tools",
-  "plug.sub": "Add new tools and connections to a bot",
+  "plug.sub": "Add new tools and connections to a team member",
   "plug.scope": "{bot}'s plugins",
   "plug.placeholder": "Say what you need. e.g. Install something that watches my training log and tells me when it ends",
   "plug.tab.installed": "Installed",

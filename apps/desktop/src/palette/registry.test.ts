@@ -213,7 +213,7 @@ describe("an action that needs a place that is not open is not listed", () => {
   it("offers no new chat when Buddy cannot be reached", () => {
     expect(doRows(ctx({ buddy: null })).map((r) => r.id)).not.toContain("do:new-chat");
     const row = doRows(ctx()).find((r) => r.id === "do:new-chat")!;
-    expect(row.label).toBe("New thread with Buddy");
+    expect(row.label).toBe("New chat with Buddy");
     row.run();
     expect(calls).toEqual(["newThread(buddy)"]);
   });

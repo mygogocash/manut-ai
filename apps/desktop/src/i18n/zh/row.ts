@@ -2,12 +2,12 @@ import type { row as en } from "../en/row";
 
 export const row: Record<keyof typeof en, string> = {
   "row.remove": "从列表移除",
-  "row.removeLast": "列表里的最后一个机器人不能移除",
+  "row.removeLast": "列表里的最后一个团队成员不能移除",
   "row.offline": "未连接",
   "row.thinking": "思考中…",
   "row.unpin": "取消置顶",
   "row.pin": "置顶",
-  "row.edit": "编辑机器人",
+  "row.edit": "编辑团队成员",
   "row.actions": "{name} 的操作",
   "row.answering": "正在回复",
   "row.pinned": "已置顶",
@@ -47,5 +47,5 @@ export const row: Record<keyof typeof en, string> = {
   "row.why.quiet1": "安静了一天，暂时完成",
   "row.why.merged": "暂时完成：拉取请求已合并",
   // Remove, on a conversation's row menu (item 102l-6)
-  "row.removeChat": "Remove conversation…",
+  "row.removeChat": "删除聊天…",
 };

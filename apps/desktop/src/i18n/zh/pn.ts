@@ -20,7 +20,7 @@ export const pn: Record<keyof typeof en, string> = {
   "pn.readOnly": "这里只读 · 请在 {app} 中回复",
   "pn.fewer": "收起",
   "pn.all": "显示全部 {n} 个",
-  "pn.note": "在这里和 {bot} 对话，它知道自己在 {places} 做过什么。按「在那边回复」让下一条消息发往那个话题，↗ 在对应应用中打开。",
+  "pn.note": "在这里和 {bot} 对话，它知道自己在 {places} 做过什么。按「在那边回复」让下一条消息发往那个聊天，↗ 在对应应用中打开。",
   "pn.slackDiscord": "其他应用",
   "pn.routines": "定时任务",
   "pn.noRoutines": "还没有定时任务。",

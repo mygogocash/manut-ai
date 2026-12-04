@@ -2,8 +2,8 @@ export const history = {
   "history.find": "Search history",
   "history.findPh": "Search titles and latest messages",
   "history.emptyTitle": "Nothing here yet",
-  "history.emptyText": "Threads with Buddy and the team show here, newest first.",
-  "history.none": "No thread matches “{q}”",
+  "history.emptyText": "Chats with Buddy and the team show here, newest first.",
+  "history.none": "No chat matches “{q}”",
   // where a job's page and the activity log are opened from
   "history.kind.job": "Job",
   "history.show": "Show",
@@ -11,5 +11,5 @@ export const history = {
   "history.archive": "Archive",
   "history.archiveN": "Archive ({n})",
   // under the list when the folders brought over from Claude Code and Codex hold more conversations than it shows (item 101e)
-  "history.pastMore": "Showing the newest {n} conversations of each of Claude Code and Codex from the projects brought over.",
+  "history.pastMore": "Showing the newest {n} chats of each of Claude Code and Codex from the projects brought over.",
 };

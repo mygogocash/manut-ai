@@ -9,7 +9,7 @@ afterEach(() => setLang("en"));
 describe("a thread's kind", () => {
   it("names a conversation and the team's work apart, and a thread of one kind only not at all", () => {
     setLang("en");
-    expect(kindWord("chat")).toBe("Conversation");
+    expect(kindWord("chat")).toBe("Chat");
     expect(kindWord("task")).toBe("Team's work");
     expect(kindWord(undefined)).toBeNull();
   });

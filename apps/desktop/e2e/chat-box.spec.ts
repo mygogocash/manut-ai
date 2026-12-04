@@ -208,7 +208,7 @@ test.describe("Buddy's chat in Practice", () => {
 
   test("Add context: a file's copy and a folder are named in the message, a teammate by @, and the demo's and agent's actions", async ({ page }) => {
     await page.getByTestId("attach").click();
-    await expect(page.getByTestId("attach-menu").getByRole("menuitem")).toHaveText([/^Add photos and files/, /^Folder/, /Mention a teammate/, /Actions and skills/, /^Bring context from…$/]);
+    await expect(page.getByTestId("attach-menu").getByRole("menuitem")).toHaveText([/^Add photos and files/, /^Folder/, /Mention a team member/, /Actions and skills/, /^Bring context from…$/]);
     // a file: the shell keeps a copy outside Buddy's folder, and the message names it, so the agent asks before reading
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("attach-files").click();

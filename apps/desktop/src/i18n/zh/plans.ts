@@ -6,7 +6,7 @@ export const plans: Record<keyof typeof en, string> = {
   "plans.of": "{bot}的计划",
   "plans.all": "全部 {n} 个计划",
   "plans.none": "还没有计划。",
-  "plans.noneHint": "这个机器人把工作分给子代理后，每个部分和进度都会实时显示在这里。",
+  "plans.noneHint": "这个团队成员把工作分给子代理后，每个部分和进度都会实时显示在这里。",
   "plans.noneHow": "要开始，请让它把任务拆成并行部分，或连同任务发送 {cmd}。",
   "plans.noneHowHermes": "机器人要把大任务分成几部分来计划，需要 oh-my-hermes，但这台电脑上没有。可在终端的 + 中添加。",
   "plans.stale": "{t}无更新",

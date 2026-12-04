@@ -3,9 +3,9 @@ export const mode = {
   "mode.practice": "Practice mode",
   "mode.connected": "Connected to {host}",
   "mode.connecting": "Connecting to {host}…",
-  "mode.signedOut": "Signed out · {host}",
-  "mode.offline": "Offline · {host}",
-  "mode.unavailable": "Not answering · {host}",
+  "mode.signedOut": "Signed out of {host}. Sign in again to go on.",
+  "mode.offline": "Offline. Check your internet, then try again.",
+  "mode.unavailable": "{host} is not answering. Try again in a moment.",
   "mode.cachedOffline": "Offline. Showing what was here at {time}",
   "mode.cachedUnavailable": "Not answering. Showing what was here at {time}",
   "mode.oldOffline": "Offline. The saved copy is more than 7 days old, so it is not shown",
@@ -13,5 +13,5 @@ export const mode = {
   // no keychain to keep the saved copy's key in (anything but macOS today), so no copy is kept at all
   "mode.unkeptOffline": "Offline. This computer cannot keep a saved copy yet, so none is shown",
   "mode.unkeptUnavailable": "Not answering. This computer cannot keep a saved copy yet, so none is shown",
-  "mode.open": "Runtime settings",
+  "mode.open": "Connection settings",
 };

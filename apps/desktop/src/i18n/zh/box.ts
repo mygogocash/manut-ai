@@ -4,10 +4,10 @@ export const box: Record<keyof typeof en, string> = {
   // the chat box (item 80): Add context, the model with its effort, and the approval level (src/chat/box/)
   "box.addContext": "添加上下文",
   "box.folder": "文件夹",
-  "box.mention": "提及队友",
+  "box.mention": "提及团队成员",
   "box.actions": "操作和技能",
-  "box.mentions": "队友",
-  "box.mentionNone": "没有这个名字的队友",
+  "box.mentions": "团队成员",
+  "box.mentionNone": "没有这个名字的团队成员",
   "box.folderLine": "文件夹：{path}",
   "box.folderFailed": "无法选择文件夹 · {error}",
   "box.approval": "审批",

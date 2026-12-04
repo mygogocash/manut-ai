@@ -14,7 +14,7 @@
 //    the gateway did not reload, "Load now" asks for Hermes' reload-plugins (never a restart);
 // 8. ko/ja/zh: no raw keys.
 // Not carried over: the old menu's second line under Restart ("with Kami and Hermes", who goes down with the bot, said
-// before the press) and its "Edit bot" and "Remove from list" neighbours, which Team's menu does not have.
+// before the press) and its "Edit team member" and "Remove from list" neighbours, which Team's menu does not have.
 // Shots: MANUT_SHOTS=<dir> MANUT_SHOT_TAG=before|after (bot-restart-<what>-<tag>-<theme>.png).
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
@@ -90,7 +90,7 @@ for (const theme of ["dark", "light"] as const) {
   test(`a member's menu on Team has New thread, Pin to top, then Restart; an offline member's has Start (${theme})`, async ({ page }) => {
     await setup(page, theme);
     const menu = await menuOf(page, "friren");
-    await expect(menu.getByRole("menuitem")).toHaveText([/^New thread · /, "Pin to top", "Restart"]);
+    await expect(menu.getByRole("menuitem")).toHaveText([/^New chat · /, "Pin to top", "Restart"]);
     // the menu stays inside the window
     const box = (await menu.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
