@@ -4,8 +4,11 @@
 // screen reader says which of how many is chosen; Home's ask box draws the same classes on its pressed buttons. It
 // replaced Settings' own 22px rectangles (`Seg`) in item 85h.
 //
-// The arrow keys move between the choices and choose, as a radio group's do (item 321); Home and End go to the ends.
-// Each choice stays a stop of its own for Tab, as it always was.
+// With `arrows` (the kit's Segmented), the arrow keys move between the choices and choose, as a radio group's do, and
+// Home and End go to the ends (item 321). Without it, as on every page before item 321, each choice is a stop of its own
+// for Tab and is chosen with a click, Enter or Space. The keys stay off there because some of these switches set a
+// policy: an arrow on Settings' machine role would change the role as focus moved, and leaving "These projects only"
+// empties its list. A page that moves to Segmented decides that per switch.
 //
 // One choice can be off on its own, with the reason (item 324: the new chat's "Make with Kit" needs a connection). It keeps
 // its place in the Tab order and says why, as the kit's Button does with `why` (aria-disabled, not native disabled, so a
@@ -31,11 +34,14 @@ export interface ModesProps {
   testId?: string;
   /** More classes for the group: the kit's Segmented adds the board's hover, focus and disabled states with one. */
   className?: string;
+  /** The arrow keys, Home and End move between the choices and choose. Off unless asked for, since choosing must not
+   *  follow focus on a switch that sets a policy. */
+  arrows?: boolean | undefined;
 }
 
 const STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
-export function Modes({ value, options, onChange, label, disabled, testId, className }: ModesProps) {
+export function Modes({ value, options, onChange, label, disabled, testId, className, arrows }: ModesProps) {
   const off = (o: ModesOption | undefined) => !o || !!disabled || !!o.disabled;
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     if (disabled || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -65,7 +71,7 @@ export function Modes({ value, options, onChange, label, disabled, testId, class
     if (o.value !== value) onChange(o.value);
   };
   return (
-    <div className={className ? `ui-modes ${className}` : "ui-modes"} role="radiogroup" aria-label={label} data-testid={testId} onKeyDown={move}>
+    <div className={className ? `ui-modes ${className}` : "ui-modes"} role="radiogroup" aria-label={label} data-testid={testId} onKeyDown={arrows ? move : undefined}>
       {options.map((o) => {
         const on = o.value === value;
         // only this choice is off: it stays reachable and says why (the group's own `disabled` still turns every choice off)

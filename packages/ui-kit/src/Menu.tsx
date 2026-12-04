@@ -95,8 +95,8 @@ export function Menu(p: MenuProps) {
     else if (e.key.length === 1 && e.key.trim() && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLocaleLowerCase();
       for (let s = 1; s <= all.length; s++) {
-        const el = all[(at + s) % all.length];
-        if (el?.textContent?.trim().toLocaleLowerCase().startsWith(k)) {
+        const label = ordered[(at + s) % all.length]?.label;
+        if (label?.trim().toLocaleLowerCase().startsWith(k)) {
           go(at + s);
           break;
         }
