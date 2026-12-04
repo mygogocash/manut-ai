@@ -148,4 +148,5 @@ export const ss: Record<keyof typeof en, string> = {
   // oh-my-pi in a folder whose own tools, plugins or .env variables would act as it starts (item 139b)
   "ss.ompProjectCode": "このフォルダーには独自のコードや変数（{what}）があり、起動した時点で、何も確認されないうちに実行・適用されてしまうため、{agent} は起動しませんでした。それらを使うには、このフォルダーを {agent} のターミナルセッションで開いてください。使わない場合は {what} を削除して（.env なら PI_ か OMP_ で始まる行だけ）、もう一度チャットを始めてください。",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
+  "ss.plan": "Your {agent} plan",
 };
