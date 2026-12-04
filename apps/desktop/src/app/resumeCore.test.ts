@@ -174,6 +174,8 @@ describe("joinResume", () => {
     expect(joinResume(values.get(RESUME_KEY), { saved: true, at: 1, list })?.sessions.map((s) => s.id)).toEqual(["s7"]);
     expect(joinResume(values.get(RESUME_KEY), { saved: false, at: 0, list: [] })?.sessions.map((s) => s.id)).toEqual(["s7"]);
     expect(joinResume(values.get(RESUME_KEY), { saved: true, at: 60, list })?.sessions.map((s) => s.id)).toEqual(["s1", "s2"]);
+    // the same time: a failed core save left the page's full copy, which is the newer state (a queued lane forgotten stays forgotten)
+    expect(joinResume(values.get(RESUME_KEY), { saved: true, at: 50, list })?.sessions.map((s) => s.id)).toEqual(["s7"]);
   });
   it("keeps the session shown in the view alone, which the store reads, and checks it against the core's list once joined", () => {
     stored([row("s2")], 50, true);

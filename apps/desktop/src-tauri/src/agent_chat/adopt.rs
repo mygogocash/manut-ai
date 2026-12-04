@@ -157,6 +157,12 @@ impl Page {
         Some(Listed { id, session, agent: h.agent.clone(), exited: h.exit.is_some() })
     }
 
+    /// tests: how many turn ends are recorded that no page has acknowledged.
+    #[cfg(test)]
+    pub(crate) fn unacked_ends(&self) -> usize {
+        self.held().ends.len()
+    }
+
     /// A page handled every turn end up to ordinal `seq`. An ordinal not yet given is refused, so a page cannot acknowledge a turn
     /// end that has not happened.
     pub(crate) fn ack(&self, seq: u64) -> Result<(), String> {
@@ -535,7 +541,8 @@ mod tests {
         c.detach_pages();
         send("please fill 30 now", "local-2");
         assert!(wait_for(|| std::fs::read_to_string(&note).unwrap().contains(" filling 30 messages"), 10));
-        thread::sleep(Duration::from_millis(600));
+        // wait for the turn's end to be recorded while no page listens, so the adoption below replays it and never hears it live
+        assert!(wait_for(|| c.unacked_ends(id) >= 1, 10));
         let (third, out) = channel();
         c.adopt(id, "s41", out).unwrap();
         let ends = named(&third, "turn.end");
@@ -665,14 +672,17 @@ mod tests {
         let j = Arc::new(Journal::open(dir.join("journal")));
         c.set_journal(j.clone());
         let id = c.start_recorded_mine("claude", &dir.join("project"), "s12", &mine, CHAT_RECORD, |_| {}).unwrap();
-        c.input(id, Input::Send { text: "please fill 2 now".into(), images: vec![], id: "local-1".into() }).unwrap();
+        c.input(id, Input::Send { text: "please fill 400 now".into(), images: vec![], id: "local-1".into() }).unwrap();
         let read = || j.read("s12", None, READ_MAX).entries;
+        // a steer the chat took is the person's message too, and nothing in the agent's own events repeats it
+        c.input(id, Input::Steer { text: "and also this".into(), id: "local-2".into() }).unwrap();
         assert!(wait_for(|| read().iter().any(|e| s(&e.event, "event") == "turn.end"), 10), "{:?}", read());
         let entries = read();
         let user: Vec<&Value> = entries.iter().map(|e| &e.event).filter(|e| s(e, "event") == "user.message").collect();
-        assert_eq!(user.len(), 1);
-        assert_eq!(s(user[0], "text"), "please fill 2 now");
+        assert_eq!(user.len(), 2);
+        assert_eq!(s(user[0], "text"), "please fill 400 now");
         assert_eq!(s(user[0], "id"), "local-1");
+        assert_eq!((s(user[1], "text"), s(user[1], "id")), ("and also this".to_string(), "local-2".to_string()));
         let at = |kind: &str| entries.iter().position(|e| s(&e.event, "event") == kind).unwrap();
         assert!(at("user.message") < at("turn.end"));
         assert!(entries.windows(2).all(|w| w[0].seq + 1 == w[1].seq && w[0].cursor < w[1].cursor));

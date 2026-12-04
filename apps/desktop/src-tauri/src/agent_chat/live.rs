@@ -359,6 +359,12 @@ impl ChatSessions {
         }
     }
 
+    /// tests: the turn ends chat `id` has recorded that no page has acknowledged.
+    #[cfg(test)]
+    pub(crate) fn unacked_ends(&self, id: u32) -> usize {
+        self.pages.lock().unwrap().get(&id).map(|p| p.unacked_ends()).unwrap_or(0)
+    }
+
     /// The chats a page that loads may take up again, with the SESSIONS id each was started for.
     pub fn list(&self) -> Vec<super::adopt::Listed> {
         let mut v: Vec<_> = self.pages.lock().unwrap().iter().filter_map(|(id, p)| p.listed(*id)).collect();
@@ -400,6 +406,7 @@ impl ChatSessions {
         let dsh: Vec<u32> = self.dsh.lock().unwrap().keys().copied().collect();
         let handles: Vec<_> = others.into_iter().chain(dsh).map(|id| {
             self.pages.lock().unwrap().remove(&id);
+            self.journaled.lock().unwrap().remove(&id);
             let live = self.live.lock().unwrap().remove(&id);
             let chat = self.dsh.lock().unwrap().remove(&id);
             thread::spawn(move || {
@@ -1018,7 +1025,7 @@ impl ChatSessions {
         // what the person sent joins the chat's journal (item 217) once the chat has taken it, since an agent's events never
         // repeat the person's message and a journal without them could not draw the chat again
         let sent = match &input {
-            Input::Send { text, id: local, .. } => self.journaled.lock().unwrap().get(&id).cloned().map(|session| (session, text.clone(), local.clone())),
+            Input::Send { text, id: local, .. } | Input::Steer { text, id: local } => self.journaled.lock().unwrap().get(&id).cloned().map(|session| (session, text.clone(), local.clone())),
             _ => None,
         };
         let taken = self.input_now(id, input);
@@ -1084,6 +1091,7 @@ impl ChatSessions {
         #[cfg(target_os = "macos")]
         self.close_remotes(false);
         self.pages.lock().unwrap().clear();
+        self.journaled.lock().unwrap().clear();
         let all: Vec<ChatLive> = self.live.lock().unwrap().drain().map(|(_, s)| s).collect();
         let dsh: Vec<DshChat> = self.dsh.lock().unwrap().drain().map(|(_, c)| c).collect();
         let mut handles: Vec<_> = all.into_iter().map(|s| thread::spawn(move || stop(s, Duration::from_millis(400)))).collect();

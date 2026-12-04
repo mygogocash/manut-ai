@@ -495,8 +495,10 @@ fn read_lines(path: &Path) -> Vec<(String, Entry)> {
     let Ok(f) = File::open(path) else { return vec![] };
     let mut out = Vec::new();
     let mut started = String::new();
-    for line in BufReader::new(f).lines() {
-        let Ok(line) = line else { break };
+    for line in BufReader::new(f).split(b'\n') {
+        let Ok(bytes) = line else { break };
+        // a line a crash cut inside a multi-byte character is not valid UTF-8; it is passed over like any torn line
+        let Ok(line) = String::from_utf8(bytes) else { continue };
         match parse_line(&line) {
             Some(Line::Marker { version, .. }) if version > VERSION as u64 => break,
             Some(Line::Marker { started: s, .. }) => started = s,
@@ -715,6 +717,22 @@ mod tests {
         writeln!(f, "{}", json!({"journal": VERSION + 1, "session": "s2", "started": "new"})).unwrap();
         writeln!(f, "{}", json!({"cursor": 1, "session": "s2", "seq": 3, "event": msg("unknown")})).unwrap();
         assert_eq!(texts(&j.read("s2", None, READ_MAX).entries), ["kept", "next"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_line_cut_inside_a_multi_byte_character_is_passed_over_and_the_lines_after_it_still_read() {
+        let dir = temp("utf8");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s3.jsonl");
+        let mut bytes = format!("{}\n{}\n", json!({"journal": 1, "session": "s3", "started": "old"}), json!({"cursor": 1, "session": "s3", "seq": 1, "event": msg("kept")})).into_bytes();
+        // the first byte of a three-byte Thai letter, then the line ends: invalid UTF-8
+        bytes.extend_from_slice(b"{\"cursor\":2,\"text\":\"\xE0");
+        bytes.push(b'\n');
+        bytes.extend_from_slice(format!("{}\n", json!({"cursor": 3, "session": "s3", "seq": 2, "event": msg("after")})).as_bytes());
+        fs::write(&path, bytes).unwrap();
+        let j = Journal::open(dir.clone());
+        assert_eq!(texts(&j.read("s3", None, READ_MAX).entries), ["kept", "after"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

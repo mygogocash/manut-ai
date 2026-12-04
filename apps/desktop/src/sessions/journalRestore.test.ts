@@ -74,6 +74,14 @@ test("a chat the app started again shows its whole conversation, the journal's o
   expect(t.notify).not.toHaveBeenCalled();
 });
 
+test("a chat restored twice does not draw the journal's messages again: ids that carry the r- of two restores still match", async () => {
+  const twice = row({ messages: snapshot(30, 20).map((m) => ({ ...m, id: `r-r-${m.id}` })) });
+  const t = await rig([twice]);
+  await vi.waitFor(() => expect(t.reads).toEqual(["s1"]));
+  await vi.waitFor(() => expect(t.texts("s1")).toHaveLength(60));
+  expect(new Set(t.ids("s1")).size).toBe(60);
+});
+
 test("a journal that holds nothing older, or a read that fails, leaves the snapshot's messages as they were", async () => {
   const same = await rig([row({ messages: snapshot(3, 3) })], { read: async (s) => ({ entries: journal(s, 3), more: false }) });
   await vi.waitFor(() => expect(same.reads).toEqual(["s1"]));
