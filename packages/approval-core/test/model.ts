@@ -501,8 +501,10 @@ export function explore(onStep?: (world: World, op: Op, code: Step) => void): Re
     if (decides === undefined) decidesByRevision.set(revision, (decides = decidesFor(revision)));
     // Reduced: the empty store is opened at time 0 only, since the time of opening becomes the
     // request's `createdAt`, which no rule reads. A settled request is checked at the time it
-    // settled only, since no answer about a decided or withdrawn request reads the clock.
-    const ticks = DEEP || (record !== undefined && !settled);
+    // settled only, since no answer about a decided request reads the clock, and a withdrawn one is read at later times too, for the second withdrawal.
+    // A withdrawn request is also given later times, since a second withdrawal answers with the first time and a port that
+    // returned the clock instead would pass at time zero.
+    const ticks = DEEP || (record !== undefined && (!settled || record.status === "withdrawn"));
     const alphabet: readonly Op[] = [
       ...(ticks ? [tick] : []),
       withdraw,

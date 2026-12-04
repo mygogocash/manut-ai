@@ -171,6 +171,8 @@ export function modelClass(world: World, op: Op, code: Step): string {
         ? `invalid:${code.result.problem}`
         : code.result.refused;
   const head = [op.op, record?.status ?? "empty", answer];
+  // A second withdrawal answers with the first time, so one asked later than that is its own class.
+  if (op.op === "withdraw" && record?.status === "withdrawn") return [...head, `later:${world.now > record.withdrawnAt}`].join("|");
   if (record !== undefined && record.status !== "pending") return head.join("|");
   const presence = (value: unknown): string => (value === undefined ? "missing" : value === null ? "null" : typeof value === "number" && !Number.isFinite(value) ? "nonfinite" : "given");
   const asked = (body: RequestRevision): string[] => [
@@ -182,6 +184,7 @@ export function modelClass(world: World, op: Op, code: Step): string {
   ];
   switch (op.op) {
     case "tick":
+      return head.join("|");
     case "withdraw":
       return head.join("|");
     case "open": {
@@ -221,6 +224,7 @@ export function modelClass(world: World, op: Op, code: Step): string {
         `role:${op.decision.role}`,
         `named:${op.decision.requestId === request.id}`,
         `offered:${request.options.some((option) => option.id === op.decision.optionId)}`,
+        `effect:${request.options.find((option) => option.id === op.decision.optionId)?.effect ?? "none"}`,
         `seen:${Math.sign(op.decision.seenRevision - request.revision)}`,
         `turn:${pair(request.turnId, op.running.turnId)}`,
         `attempt:${pair(request.attemptId, op.running.attemptId)}`,
