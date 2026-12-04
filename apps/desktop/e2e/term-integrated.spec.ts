@@ -36,6 +36,9 @@ const show = async (page: Page, id: string) => {
   await expect(page.getByTestId("terminal")).toHaveAttribute("data-session", id);
 };
 const settings = async (page: Page) => {
+  // Settings is a window over whatever page is open (item 326), so a terminal on the page would stay drawn behind it. The tests
+  // that need no terminal on the page leave for a bot's chat first, as they did for Settings, and open the window over that
+  await openChat(page, "kami");
   await page.getByTestId("nav-settings").click();
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("term-settings")).toBeVisible();

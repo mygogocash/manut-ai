@@ -191,6 +191,8 @@ for (const theme of ["light", "dark"] as const) {
       const row = recent(page, "Check the books");
       await expect(row).toHaveAttribute("data-place", "settled");
       await expect(row.getByTestId("menu-recent-why")).toHaveText("Done after 3 quiet days");
+      // the side menu is behind the Settings window (item 326): the person closes it, and sees the row
+      await page.getByTestId("settings-close").click();
       await shot(page, `settled-why-${theme}`);
       await row.getByTestId("menu-recent").click();
       await expect(row).not.toHaveAttribute("data-place", "settled");

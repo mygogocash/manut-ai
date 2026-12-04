@@ -99,9 +99,9 @@ test("Terminal is the first page under the hood; manut's own two themes lead the
   await page.getByTestId("nav-settings").click();
   const nav = page.locator(".st-nav button");
   const names = await nav.allTextContents();
-  // General, Shortcuts (item 99) and Voice lead the list (Voice since the chat box got its microphone, item 81); Terminal opens
-  // the developer pages under "Under the hood" (item 85h)
-  expect(names.slice(0, 3)).toEqual(["General", "Shortcuts", "Voice"]);
+  // General, Appearance (a page of its own since item 326), Shortcuts (item 99) and Voice lead the list (Voice since the chat box
+  // got its microphone, item 81); Terminal opens the developer pages under "Under the hood" (item 85h)
+  expect(names.slice(0, 4)).toEqual(["General", "Appearance", "Shortcuts", "Voice"]);
   expect(names[names.indexOf("Under the hood") + 1]).toBe("Terminal");
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("settings-nav-terminal")).toHaveAttribute("aria-current", "page");
@@ -138,7 +138,7 @@ test("Dracula picked for dark reaches the open terminal at once and is still the
   await settings(page);
   await page.getByTestId("term-theme-dracula").click();
   await expect(page.getByTestId("term-theme-dracula")).toHaveAttribute("aria-checked", "true");
-  // the terminal is off the page while Settings is open, and has the theme already
+  // the terminal stays drawn behind the Settings window, and has the theme already
   expect((await look(page))?.background).toBe("#282a36");
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("manut.term") || "{}").themeDark)).toBe("dracula");
 
@@ -172,7 +172,8 @@ test("a light app theme uses the light pick, a dark one the dark pick", async ({
   // the app is dark: the open terminal keeps the dark pick
   expect((await look(page))?.background).toBe("#282a36");
 
-  await page.getByTestId("settings-nav-general").click();
+  // the app theme is on the Appearance page (item 326)
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await session(page);
@@ -182,7 +183,7 @@ test("a light app theme uses the light pick, a dark one the dark pick", async ({
   await expect(page.getByTestId("term-slot").getByRole("radio", { name: "Light app theme" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("term-preview")).toHaveAttribute("data-theme-id", "solarized-light");
 
-  await page.getByTestId("settings-nav-general").click();
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Dark" }).click();
   await session(page);
   await expect.poll(async () => (await look(page))?.background).toBe("#282a36");

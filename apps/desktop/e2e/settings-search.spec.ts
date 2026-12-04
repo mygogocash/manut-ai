@@ -62,7 +62,7 @@ test("the field heads Settings' list, empty, with no count and no banner, and th
   expect(f!.y + f!.height).toBeLessThanOrEqual(g!.y);
   expect(f!.height).toBeGreaterThanOrEqual(40);
   const names = await page.locator(".st-nav button").allTextContents();
-  expect(names.slice(0, 3)).toEqual(["General", "Shortcuts", "Voice"]);
+  expect(names.slice(0, 4)).toEqual(["General", "Appearance", "Shortcuts", "Voice"]);
   expect(names.at(-1)).toBe("Under the hood");
   // no page has a count while nothing is typed, but the team's own
   expect((await listed(page)).filter(([, n]) => n).map(([id]) => id)).toEqual(["bots"]);
@@ -74,7 +74,8 @@ test("⌘F in Settings goes to the field with its words selected; in a chat it o
   await page.keyboard.press(`${mod}+f`);
   await expect(field(page)).toBeFocused();
   await field(page).fill("font");
-  await page.getByTestId("settings-view").click({ position: { x: 600, y: 700 } });
+  // a press on the page's name leaves the field (a press outside the window would close it: item 326)
+  await page.getByTestId("settings-title").click();
   await expect(field(page)).not.toBeFocused();
   await page.keyboard.press(`${mod}+f`);
   await expect(field(page)).toBeFocused();

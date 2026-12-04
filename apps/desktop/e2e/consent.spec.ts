@@ -125,7 +125,10 @@ test("a shop listed with no name reads as your shop in the link's words, in the 
 
 test("a shop the person only helps at has no Permission: no entry, and nothing of it on the page", async ({ page }) => {
   await openConsent(page);
-  // choosing a shop shows it on every page, which leaves Settings for the chat as it does for any page
+  // the shop switch is in the side menu, behind the Settings window (item 326): the window is closed first, as a press on the dimmed
+  // app would; choosing a shop shows it on every page, which leaves Settings for the chat as it does for any page
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
   await page.getByTestId("shop-switch").click();
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
   await page.getByTestId("nav-settings").click();
@@ -134,6 +137,8 @@ test("a shop the person only helps at has no Permission: no entry, and nothing o
   await expect(page.getByTestId("consent")).toHaveCount(0);
   await expect(page.getByTestId("consent-switch")).toHaveCount(0);
   // switching back lists it again, as it was
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
   await page.getByTestId("shop-switch").click();
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(0).click();
   await page.getByTestId("nav-settings").click();

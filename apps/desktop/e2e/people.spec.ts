@@ -274,7 +274,11 @@ test("reads the list again when the window comes back to the front, and keeps wh
 
 test("a shop the person only helps at has no people to change: the page says whose they are", async ({ page }) => {
   await openPeople(page);
-  // choosing a shop shows it on every page, which leaves Settings for the chat as it does for any page; People is opened again
+  // the shop switch is in the side menu, behind the Settings window (item 326): the person closes the window, as a press on the
+  // dimmed app would, and chooses a shop, which shows it on every page and leaves Settings for the chat as it does for any page;
+  // People is opened again
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
   await page.getByTestId("shop-switch").click();
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
   await expect(page.getByTestId("people")).toHaveCount(0);
@@ -287,6 +291,8 @@ test("a shop the person only helps at has no people to change: the page says who
   await expect(page.getByTestId("people-who")).toHaveCount(0);
   await expect(page.getByTestId("people-remove")).toHaveCount(0);
   // switching back shows the person's own shop's people again
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
   await page.getByTestId("shop-switch").click();
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(0).click();
   await page.getByTestId("nav-settings").click();
@@ -295,15 +301,19 @@ test("a shop the person only helps at has no people to change: the page says who
   await expect(page.getByTestId("people-owner")).toContainText("Fon (you)");
 });
 
-test("People sits under Shop in the Settings list, in its own group, between the bots and Under the hood", async ({ page }) => {
+test("People sits in the Shop group of the Settings list, after the team and before Permission, and Under the hood comes after every group", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId("nav-settings").click();
-  const headings = await page.locator(".st-nav .st-sh").allTextContents();
-  expect(headings.map((h) => h.trim())).toEqual(["Team members", "Shop"]);
-  // the shop's Permission follows its People (item 232), and the developer pages' one entry comes after the shop's (item 85h)
+  // the window's list is You, Shop and App (item 326); the team and its people were two bands of the page's list before it
+  const headings = await page.locator(".st-nav .st-gl").allTextContents();
+  expect(headings.map((h) => h.trim())).toEqual(["You", "Shop", "App"]);
+  const shop = await page.getByTestId("settings-group-shop").locator("[data-testid^=settings-nav-]").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
+  expect(shop[0]).toBe("settings-nav-bots");
+  expect(shop.slice(-2)).toEqual(["settings-nav-people", "settings-nav-consent"]);
+  // the shop's Permission follows its People (item 232), and the developer pages' one entry comes after the groups (item 85h)
   const order = await page.locator(".st-nav").evaluate((nav) => [...nav.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")));
   expect(order.indexOf("settings-nav-consent")).toBe(order.indexOf("settings-nav-people") + 1);
-  expect(order.indexOf("settings-hood")).toBe(order.indexOf("settings-nav-consent") + 1);
+  expect(order.indexOf("settings-hood")).toBeGreaterThan(order.indexOf("settings-group-app"));
   await expect(page.getByTestId("settings-nav-people")).toHaveText("People");
   await page.getByTestId("settings-nav-people").click();
   await expect(page.getByTestId("settings-nav-people")).toHaveAttribute("aria-current", "page");

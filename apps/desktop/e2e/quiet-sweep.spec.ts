@@ -194,10 +194,12 @@ test("the Voice board's words on everyday pages: team members, Routines, Skills 
   await expect(page.getByTestId("nav-automations").locator(".l1")).toHaveText("All routines");
   await expect(page.getByTestId("nav-plugins").locator(".l1")).toHaveText("Skills and tools");
   expect(await page.getByTestId("page-customize").innerText()).not.toMatch(/Automations|Plugins/);
-  // Settings names the team, never bots, on its everyday side
+  // Settings names the team, never bots, on its everyday side: the team is the Shop group's, "All members" and one entry for each
+  // (the heading read "Team members" before the window's groups, item 326)
   await page.getByTestId("nav-settings").click();
   const list = page.locator(".st-nav");
-  await expect(list).toContainText("Team members");
+  await expect(page.getByTestId("settings-group-shop")).toContainText("All members");
+  await expect(list).toContainText("Shop");
   await expect(list).toContainText("All members");
   expect(await list.innerText()).not.toMatch(/\bbots?\b/i);
   await page.locator(".st-nav").getByText("Kami", { exact: true }).click();

@@ -42,8 +42,10 @@ const css = (page: Page, testId: string, prop: string) =>
     .locator(".b")
     .evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
 
+// Appearance is a page of its own in the Settings window (item 326), the second of the You group, not a group of General
 async function appearance(page: Page) {
   await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-appearance").click();
   await expect(page.getByTestId("appearance")).toBeVisible();
 }
 
@@ -222,6 +224,7 @@ test("text size scales the side menu and Settings too, and the largest size brea
   await page.getByRole("button", { name: "Close settings" }).click();
   expect(await overflow()).toBeLessThanOrEqual(0);
   await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("text-seg").getByRole("radio", { name: "Small" }).click();
   expect(await menuSize()).toBeCloseTo(medium * (14 / 15), 0);
 });

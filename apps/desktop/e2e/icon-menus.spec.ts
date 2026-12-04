@@ -83,7 +83,8 @@ function oneColumn(rows: { icon: number; size: string; words: number; gap: numbe
 test("Settings' list: every entry leads with its icon, on one column of icons and one of words", async ({ page }) => {
   await start(page, "light", 1280);
   await openSettings(page, "providers");
-  const rows = await column(page, ".st-nav", ":scope > button, .st-hood-list > button", ".st-nav-i, .face, .ui-av", ".st-nav-n");
+  // the entries are tabs in the three groups (.st-gnav, item 326), the hood's entry is the list's own button, and its pages follow it
+  const rows = await column(page, ".st-nav", ":scope > button, .st-gnav > button, .st-hood-list > button", ".st-nav-i, .face, .ui-av", ".st-nav-n");
   // the team's members lead with their faces at 18px; every other entry with a 16px icon
   const icons = rows.filter((r) => r.size === "16x16");
   expect(icons.length).toBeGreaterThanOrEqual(14);

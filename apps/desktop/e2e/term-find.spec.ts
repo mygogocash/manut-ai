@@ -250,13 +250,25 @@ test("leaving the terminal with find open takes the highlights with the bar: bac
   await expect(bar(page)).toHaveCount(0);
   await expect.poll(() => fills(page)).toEqual({ cells: 0, active: 0, plain: 0, outlines: 0, selection: "" });
 
-  // to Settings and back
+  // to another page (History) and back
   await search();
-  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("menu-history").click();
   await expect(page.getByTestId("terminal")).toHaveCount(0);
   await back();
   await expect(bar(page)).toHaveCount(0);
   await expect.poll(() => fills(page)).toEqual({ cells: 0, active: 0, plain: 0, outlines: 0, selection: "" });
+
+  // Settings is a window over the page (item 326), not another page: the terminal stays drawn behind it with its bar and its
+  // highlights, and closing the window leaves them as they were
+  await search();
+  await page.getByTestId("nav-settings").click();
+  await expect(page.getByTestId("settings-window")).toBeVisible();
+  await expect(page.getByTestId("terminal")).toHaveCount(1);
+  await expect(bar(page)).toBeVisible();
+  await page.getByTestId("settings-close").click();
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
+  await expect(bar(page)).toBeVisible();
+  await expect.poll(async () => (await fills(page)).cells).toBe(18);
 
   // find still works on the terminal afterwards
   await search();

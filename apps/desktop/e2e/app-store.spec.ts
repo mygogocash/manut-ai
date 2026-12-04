@@ -40,15 +40,18 @@ async function shot(page: Page, testId: string, name: string) {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`${theme}: Settings › General says the Mac App Store keeps it up to date, and no update is asked for`, async ({ page }) => {
+  test(`${theme}: Settings › Updates says the Mac App Store keeps it up to date, and no update is asked for`, async ({ page }) => {
     await open(page, theme);
     await page.getByTestId("nav-settings").click();
-    const system = page.getByTestId("set-system");
-    await expect(system).toContainText("Updates");
-    await expect(system).toContainText("This edition comes from the Mac App Store, which keeps it up to date. It does not update itself.");
-    await expect(system).toContainText("Mac App Store");
-    await system.scrollIntoViewIfNeeded();
-    await shot(page, "set-system", `app-store-updates-${theme}.png`);
+    // the page is the App group's Updates (item 326); the store's line was a row of General › System
+    await page.getByTestId("settings-nav-updates").click();
+    const updates = page.getByTestId("updates-page");
+    await expect(page.getByTestId("settings-title")).toHaveText("Updates");
+    await expect(updates).toContainText("Updates");
+    await expect(updates).toContainText("This edition comes from the Mac App Store, which keeps it up to date. It does not update itself.");
+    await expect(updates).toContainText("Mac App Store");
+    await updates.scrollIntoViewIfNeeded();
+    await shot(page, "updates-page", `app-store-updates-${theme}.png`);
     // an update was waiting, and nothing asked for it: no check, no button
     expect(await updCalls(page)).toEqual([]);
     await expect(page.getByTestId("update-btn")).toHaveCount(0);
