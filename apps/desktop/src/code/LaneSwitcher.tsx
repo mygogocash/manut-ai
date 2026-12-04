@@ -2,7 +2,7 @@
 import { useEffect, useRef } from "react";
 import { t, type Key } from "../i18n";
 import { LaneDot } from "./LaneDot";
-import { laneMarkOf } from "./laneMark";
+import { laneMarkOf, markWords } from "./laneMark";
 import { cancelLaneSwitcher, pickLaneSwitcher, useLaneSwitcher } from "./switcherState";
 import "../palette/palette.css";
 
@@ -26,11 +26,11 @@ export function LaneSwitcher() {
               <div className="pal-h">{t(`pal.bucket.${g.bucket}` as Key)}</div>
               <ul role="presentation">
                 {g.rows.map((r) => {
-                  const mark = laneMarkOf(r.status, r.notLooked);
+                  const mark = laneMarkOf(r.status, r.notLooked, null, r.passed);
                   return <li id={`lane-switcher-${r.id}`} key={r.id} role="option" aria-selected={held.cycle.selected === r.id} className={`pal-row${held.cycle.selected === r.id ? " on" : ""}${mark.notLooked ? " unread" : ""}`} onMouseDown={(e) => e.preventDefault()} onClick={() => pickLaneSwitcher(r.id)} data-testid="lane-switcher-row" data-lane={r.id}>
                     <LaneDot mark={mark} />
                     <span className="pal-n">{r.title}</span>
-                    <span className="vh">{t(mark.words)}{mark.notLooked ? `, ${t("lane.notLooked")}` : ""}</span>
+                    <span className="vh">{markWords(mark)}{mark.notLooked ? `, ${t("lane.notLooked")}` : ""}</span>
                     {r.branch && <span className="pal-sub">{r.branch.name}</span>}
                   </li>;
                 })}

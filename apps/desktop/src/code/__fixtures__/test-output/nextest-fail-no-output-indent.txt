@@ -1,0 +1,75 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID 93ad8e94-d192-4469-8304-4239e710cc76 with nextest profile: default
+    Starting 6 tests across 3 binaries (1 test skipped)
+        PASS [   0.007s] (1/6) shop tests::builds_the_payload
+        FAIL [   0.007s] (2/6) shop tests::locks_the_amount_into_the_qr
+── stdout ──
+
+running 1 test
+test tests::locks_the_amount_into_the_qr ... FAILED
+
+failures:
+
+failures:
+    tests::locks_the_amount_into_the_qr
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+── stderr ──
+
+thread 'tests::locks_the_amount_into_the_qr' (167382325) panicked at src/lib.rs:21:9:
+assertion `left == right` failed
+  left: "59.00"
+ right: "590.00"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 4 tests still running
+        FAIL [   0.007s] (3/6) shop::slow fails_at_once
+── stdout ──
+
+running 1 test
+test fails_at_once ... FAILED
+
+failures:
+
+failures:
+    fails_at_once
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+── stderr ──
+
+thread 'fails_at_once' (167382324) panicked at tests/slow.rs:15:5:
+assertion `left == right` failed
+  left: "59.00"
+ right: "590.00"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.007s] (4/6) shop::flaky passes_on_the_second_try
+── stdout ──
+
+running 1 test
+test passes_on_the_second_try ... FAILED
+
+failures:
+
+failures:
+    passes_on_the_second_try
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+── stderr ──
+
+thread 'passes_on_the_second_try' (167382328) panicked at tests/flaky.rs:12:5:
+first attempt
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   5.014s] (5/6) shop::slow slow_two
+        PASS [   5.014s] (6/6) shop::slow slow_one
+────────────
+     Summary [   5.015s] 6 tests run: 3 passed, 3 failed, 1 skipped
+        FAIL [   0.007s] (2/6) shop tests::locks_the_amount_into_the_qr
+        FAIL [   0.007s] (3/6) shop::slow fails_at_once
+        FAIL [   0.007s] (4/6) shop::flaky passes_on_the_second_try
+error: test run failed
