@@ -39,7 +39,7 @@
   padding: 16px;
   border-left: 1px solid var(--line);
   overflow-y: auto;
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1.5;
   color: var(--ink);
 }
@@ -56,7 +56,7 @@
   padding: 0 10px;
   border-radius: var(--rad-pill);
   border: 1px solid var(--line);
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .lpane .fchip:hover {
@@ -89,9 +89,18 @@
   margin: 0;
   color: var(--aui-muted);
 }
+/* The desktop's own (item 251b): the line under the chips that says the pane is the developer's view and links to the setting. It is a
+   size smaller than the pane's text and its link takes that size, so the two read as one quiet sentence. */
+.lpane .lp-hint {
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+.lpane .lp-hint .lk {
+  font-size: inherit;
+}
 .lpane .mono {
   font-family: var(--aui-font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
 }
 .lpane .box {
   border: 1px solid var(--line);
@@ -156,7 +165,7 @@
   border: 1px solid var(--line);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -263,13 +272,13 @@
   border-radius: var(--rad-pill);
   background: var(--aui-subtle);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 500;
   white-space: nowrap;
 }
 .lpane .lk {
   position: relative;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--aui-muted);
   text-decoration: underline;
@@ -315,7 +324,7 @@
   margin: 0;
   padding: 0 6px;
   border-radius: var(--rad);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   line-height: 1.4;
   text-align: left;
@@ -350,7 +359,7 @@
 }
 :is(.lpane, .prs-pull-diff) .pd-n {
   flex: none;
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 400;
 }
 :is(.lpane, .prs-pull-diff) .pd-nav {
@@ -362,7 +371,7 @@
 :is(.lpane, .prs-pull-diff) .pd-place {
   min-width: 5ch;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-variant-numeric: tabular-nums;
   color: var(--aui-muted);
 }
@@ -371,7 +380,7 @@
   align-items: baseline;
   gap: 8px;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   min-width: 0;
 }
@@ -502,7 +511,7 @@
 .lf-hit span + span { opacity: .7; }
 .lf-content { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
 .lf-path { overflow-wrap: anywhere; margin: 8px 0; }
-.lf-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.lf-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-12); }
 .lf-image { display: block; max-width: 100%; height: auto; margin-top: 12px; }
 
 /* Editing remains inside the pane, with the conflict choices beside the draft they affect. */

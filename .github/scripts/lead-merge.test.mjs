@@ -17,6 +17,8 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { pullRequest, setOpen, standInGh } from "../../.claude/skills/lead-merge/scripts/stand-in-gh.mjs";
 import "../../.claude/skills/lead-merge/scripts/item-pr.test.mjs";
+// The merge queue's CI step (item 299b), tested beside its script for the same reason.
+import "../../.claude/skills/lead-merge/scripts/merge-queue.test.mjs";
 
 const scripts = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".claude", "skills", "lead-merge", "scripts");
 const scratch = mkdtempSync(join(tmpdir(), "lead-merge-"));

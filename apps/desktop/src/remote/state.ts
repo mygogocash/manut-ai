@@ -238,8 +238,8 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       ...(inTauri() ? { views: new MachineViews(viewHosts(previewViewHost(), simulatorViewHost()), { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) }) } : {}),
       ...(inTauri() ? { simulators: machineSimulators() } : {}),
       ...(localMoves() ? { moves: localMoves()! } : {}),
-      // A remote lane's files, read only (item 278h): the same host commands the local Files pane reads with, so a shell
-      // without them answers `not_offered` rather than the list being left out.
+      // A remote lane's files (items 278h and 278i): the same host commands the local Files pane reads and saves with, so a
+      // shell without them answers `not_offered` rather than the list being left out.
       files: machineFiles({ sessions, host: getHost() }),
       chats: fromStore(store),
       actions: storeActions(store),

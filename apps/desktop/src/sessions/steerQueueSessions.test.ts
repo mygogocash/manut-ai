@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { queueOff, STEERS, steersOf } from "./controls";
 import { createSessions } from "./sessions";
 import { createStore, type BridgeLike } from "../state/store";
+import { learnPrompt, promptLog, reloadPromptLog } from "../chat/box/promptLog";
 import type { ChatEvent, ChatInput, SessionHost } from "./host";
 
 test("Steer is offered only to the agents with their own mid-turn input; the others say why", () => {
@@ -21,7 +22,8 @@ test("Steer is offered only to the agents with their own mid-turn input; the oth
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 
-async function setup(agent = "codex", failSends: string[] = [], interruptEnds = true) {
+/** `learn`: the store has the prompt history's tap in its way, as the app's own store has (state/store.ts, item 248). */
+async function setup(agent = "codex", failSends: string[] = [], interruptEnds = true, learn = false) {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   let sink: (e: ChatEvent) => void = () => {};
   const inputs: ChatInput[] = [];
@@ -43,7 +45,7 @@ async function setup(agent = "codex", failSends: string[] = [], interruptEnds = 
     },
     chatClose: async () => {},
   } as unknown as SessionHost;
-  const store = createStore(bridge);
+  const store = createStore(bridge, learn ? { onAction: (a, s) => learnPrompt(a, s) } : {});
   const ss = createSessions(host, () => store);
   await ss.loadAgents();
   const id = ss.draft(agent as never);
@@ -51,7 +53,7 @@ async function setup(agent = "codex", failSends: string[] = [], interruptEnds = 
   await ss.start(id, "first");
   const key = ss.chatKey(id)!;
   const chat = () => store.getState().chats[key]!;
-  const row = (text: string) => chat().items.find((i) => i.kind === "user" && i.text === text) as { id: string; held?: boolean; wait?: string } | undefined;
+  const row = (text: string) => chat().items.find((i) => i.kind === "user" && i.text === text) as { id: string; held?: boolean; wait?: string; posted?: boolean } | undefined;
   const tick = () => new Promise((r) => setTimeout(r, 5));
   return { ss, id, key, chat, row, inputs, end: (outcome = "done") => sink({ event: "turn.end", outcome }), emit: (e: ChatEvent) => sink(e), tick, store };
 }
@@ -95,6 +97,46 @@ test("Stop throws away what waited, as the agents do", async () => {
   expect(sends(t.inputs)).toEqual(["first"]);
   expect(t.row("B")).toMatchObject({ wait: "dropped" });
   expect(t.chat().queue ?? []).toEqual([]);
+});
+
+test("Stop leaves what waited out of the prompt history: the queue lets each row go first, and the chat says it was dropped after (item 248)", async () => {
+  reloadPromptLog();
+  const t = await setup("codex", [], true, true);
+  const kept = () => promptLog().map((l) => l.text);
+  await t.ss.send(t.id, "B");
+  await t.ss.send(t.id, "C");
+  // typed while the turn runs: waiting in manut, not sent, so not history yet
+  expect(kept()).toEqual(["first"]);
+  await t.ss.interrupt(t.id);
+  await t.tick();
+  expect(t.row("B")).toMatchObject({ wait: "dropped" });
+  expect(t.row("C")).toMatchObject({ wait: "dropped" });
+  // thrown away unread: its own chat no longer walks them, and neither does any other
+  expect(kept()).toEqual(["first"]);
+  // sent once the agent is free again, it is history as any other
+  await t.ss.send(t.id, "D");
+  expect(kept()).toEqual(["first", "D"]);
+  reloadPromptLog();
+});
+
+test("a message a card put in a busy chat waits as a posted row, and is not history when it goes out (item 248)", async () => {
+  reloadPromptLog();
+  const t = await setup("codex", [], true, true);
+  const kept = () => promptLog().map((l) => l.text);
+  // `posted` (the fourth word of send) is what the reach cards say: these are not the person's own words
+  await t.ss.send(t.id, "from a card", "queue", true);
+  await t.ss.send(t.id, "typed");
+  expect(t.row("from a card")).toMatchObject({ held: true, posted: true });
+  expect(t.row("typed")?.posted).toBeUndefined();
+  t.end();
+  await t.tick();
+  expect(t.row("from a card")?.held).toBeUndefined();
+  expect(kept()).toEqual(["first"]);
+  t.end();
+  await t.tick();
+  expect(sends(t.inputs)).toEqual(["first", "from a card", "typed"]);
+  expect(kept()).toEqual(["first", "typed"]);
+  reloadPromptLog();
 });
 
 test("Steer hands it to the running turn with the agent's own steer; Edit and Delete only while manut holds it", async () => {

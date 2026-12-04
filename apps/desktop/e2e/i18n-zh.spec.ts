@@ -135,7 +135,7 @@ for (const width of [1280, 900]) {
     await page.getByTestId("settings-nav-general").click();
     await expect(page.getByTestId("theme-seg")).toContainText("深色");
     await expect(page.getByTestId("settings-nav-general")).toHaveText("通用");
-    await expect(page.getByTestId("set-system")).toContainText("在最新的 nightly-<date> 发布中下载每日构建版");
+    await expect(page.getByTestId("set-system")).toContainText("在最新的 nightly-<date> 发布中下载 Alpha 版（抢先体验版）");
     await expect(page.getByTestId("update-channel-seg").getByRole("radio")).toHaveCount(1);
     await expect(page.getByTestId("update-channel-seg").getByRole("radio", { name: "稳定版" })).toBeChecked();
     // every shortcut is on its own page (item 99): its rows, the fixed ones with the reason, in Chinese

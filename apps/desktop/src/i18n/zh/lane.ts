@@ -294,4 +294,15 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.kept.closedNote": "Kit's folder for {branch} is kept.",
   "lane.kept.closedWhere": "It is listed on the Code page under Kit's folders kept.",
   "lane.kept.dismiss": "Dismiss",
+  // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
+  "lane.pane.viewHint": "店主只会看到 Kit 的说明。开发者还能看到 Diff、预览和测试。",
+  "lane.pane.viewLink": "在设置中更改显示内容",
+  // English for now: the owner's one line for a running preview, and its Stop (item 251b)
+  "lane.owner.previewStarting": "Preview starting",
+  "lane.owner.previewRunning": "Preview running",
+  "lane.owner.previewStop": "Stop",
+  "lane.fix": "Ask Kit to fix it",
+  "lane.fixTip": "Send Kit a message to look at the failing check. Anything it then pushes asks you first.",
+  "lane.fixAsk": "The checks on pull request #{n} failed. Please read what failed, fix it, and tell me what you changed.",
+  "lane.free": "Costs nothing from the AI budget."
 };

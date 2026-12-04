@@ -17,7 +17,7 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 
 | State | Desktop | Where |
 | --- | --- | --- |
-| Lanes: a band with New lane, a row per lane with its title, "Kit, Careful" and a status tag | Part (this branch): the Kit panel opens with a Lanes band with a quiet New lane link (drawn even while the project has no lane), a row for each coding session that runs as a chat, with its title, "Kit · Claude Code", its branch and a state tag. Terminals stay in their folder groups below. Under the lanes, Kit's folders kept: a lane's folder that outlived its session, with Show folder and Remove. A lane is started from the + menu's Chat with Kit (item 66), or from New lane in the band, which opens that menu (item 68; see [Starting a lane](#starting-a-lane)). No effort word. The board keeps the band over an open lane; since item 167a the side menu lists every project's lanes instead while the code mode is open, each with one state mark and the open one marked, and ⌥⌘↑ and ⌥⌘↓ open the previous and next (see [Lanes in the side menu](#lanes-in-the-side-menu-item-167a)) | `code/Lanes.tsx`, `code/KeptLanes.tsx`, `code/KitPanel.tsx`, `sessions/SessionsSection.tsx` (`ChatWay`), `sidebar/MenuLanes.tsx` |
+| Lanes: a band with New lane, a row per lane with its title, "Kit, Careful" and a status tag | Part (this branch): the Kit panel opens with a Lanes band with a quiet New lane link (drawn even while the project has no lane), a row for each coding session that runs as a chat, with its title, "Kit · Claude Code", its branch and a state tag. Terminals stay in their folder groups below. Under the lanes, Kit's folders kept: a lane's folder that outlived its session, with Show folder and Remove. A lane is started from the + menu's Chat with Kit (item 66), or from New lane in the band, which opens that menu (item 68; see [Starting a lane](#starting-a-lane)). Since item 252 the row names the dial's level beside the agent ("Kit · Claude Code · High"), and a pull request with a failing check offers Ask Kit to fix it with that word. The board keeps the band over an open lane; since item 167a the side menu lists every project's lanes instead while the code mode is open, each with one state mark and the open one marked, and ⌥⌘↑ and ⌥⌘↓ open the previous and next (see [Lanes in the side menu](#lanes-in-the-side-menu-item-167a)) | `code/Lanes.tsx`, `code/KeptLanes.tsx`, `code/KitPanel.tsx`, `sessions/SessionsSection.tsx` (`ChatWay`), `sidebar/MenuLanes.tsx` |
 | The lane's own branch (`kit/promptpay-qr`): "Kit works on a separate branch. Nothing is live." | Has (this branch): a chat session gets a branch of its own as it starts, named from its first message and made from the branch the developer's folder is on, checked out in a folder of its own (a git worktree under `~/.manut/lanes`), where its agent works. Several lanes work at once, none touching another's files or the developer's folder, whose branch, index, stash and HEAD never change because of a lane. The row and the composer's foot show the branch. Nothing is pushed or merged but through the asks of [Source control](#source-control). See [Where a lane works](#where-a-lane-works) | `code/laneBranch.ts`, `src-tauri/src/lane.rs`, `sessions/sessions.ts` (`startLane`) |
 | "Checked: 14 tests passed" | Has (item 250): the lane's one tag says it, "Checked: 14 tests passed" ("Checked: 1 test passed" for one), in the band, the side menu, the palette and the open lane's top bar, all made by `markWords` (`code/laneMark.ts`); a runner that prints no count (`go test` without `-v`) says plain "Checked". It is read from the test run's output (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test, Python's `unittest`, Cypress, ava, `deno test` and `cargo nextest`). A run that cannot be read is Not confirmed, never Checked | `code/testRun.ts`, `code/lane.ts`, `code/laneMark.ts` |
 | Revert this turn | Has: Rewind, on the line under the box beside the branch, puts back the files and the chat of a kept turn; the newest is picked first. Claude Code and Codex only. The agent's own Edit on the last message still takes back the chat only, and then the lane says the files stay as they are | `sessions/RewindPanel.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs`, `code/lane.ts` |
@@ -138,9 +138,9 @@ reload and skipping through the cards. Browser execution and visual verification
 
 | State | Desktop | Where |
 | --- | --- | --- |
-| Working on your plan: "Costs nothing from the AI budget." | Part: sessions run on the developer's own sign-in; nothing says so | |
+| Working on your plan: "Costs nothing from the AI budget." | Part (item 252): a working lane says it under its row; the model menu names "Your Claude Code plan" | `code/Lanes.tsx`, `sessions/SessionView.tsx` |
 | Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
-| Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`) |
+| Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`); Cursor and Antigravity too since item 260, from `sessions/providerSignins.ts` |
 | Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm). The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) but handed to no agent until slice b, so its section is off behind a Developer switch | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
 
 ### Watching it run
@@ -4325,6 +4325,46 @@ Built on 3 Dec 2026, with its calls in `docs/decisions/251a-code-view.md`. `src/
   Skip and Skip all, the row's switch, the first read before the first choice, Settings' search finding the row),
   `settings/search/coverage.test.tsx` (the index holds the row) and `e2e/code-first-visit.spec.ts`. Each guard was removed once and a
   test failed, and the code was put back after each.
+
+### Row 251b, built
+
+Built on 4 Dec 2026, with its calls in `docs/decisions/251b-owner-lane.md`. A lane draws from the choice of view that row 251a keeps
+(`useCodeView()`), in the main window and in the lane's own window. Nothing it hides is removed: the developer's view is the lane as it
+was, with one new line, and a switch changes what is drawn and nothing that is asked.
+
+- **The owner's lane.** The chat takes the whole width of the lane: no pane, no edge to drag it by, and no line under chips that are not
+  there. The header keeps the title, Kit's state (the status word, and the lane's tag once a turn has shown something, which is Kit's),
+  the one button and the request's number and state beside it, and the Details panel's toggle. It drops the agent's mark, the folder, the
+  agent's name, the request's link, the branch tag, Fork, Open in a window, and the pane and terminal toggles. A lane whose session
+  shows its terminal is that terminal's header in either view, so there is always a way back to the chat. The step's panel and the ask's
+  card under the header (`LaneTop`) are drawn in both views.
+- **The developer's lane** is as it was, and the board's last line is a paragraph of its own under the pane's chips: "An owner sees only
+  Kit's note. A developer gets the Diff, the Preview and the Tests.", with a link that opens Settings › Under the hood › Code, where the
+  switch is. The words are the first design's line (`docs/decisions/archive.md:541`) in the app's own terms.
+- **What only the pane had goes with it.** The palette's Show the Diff, Preview and Tests, the same three entries in a lane's More
+  menu, the pane's keys (show or hide, and its three chips) and Quick open are not offered in the owner's view: a press that shows
+  nothing, or a key that sets a chip nobody sees, would be a defect. The keys do nothing there and set nothing the person chose. The
+  More menu's Fork and Open in a window, the palette's window row and the open-window key are left as they were: the row names the
+  header, and whether those go too is the owner's.
+- **A switch changes no ask.** `LaneSplitView` (`src/code/ownerLane.tsx`) keeps `LaneTop` and the chat in slots that are the same in
+  both views, and only the pane and its edge come and go. React keeps a part by its place, its type and its key, so `LaneTop`, whose
+  unmounting is what takes a waiting ask back (`ReviewFlow.drop`), is never unmounted by a switch: its draft, its open step and its ask
+  stay, and approval-core's record of the ask stays `pending` and the shell's `waiting`. Leaving the lane still takes the ask back in
+  either view, as it did.
+- **The lane's own window** follows the same choice but only reads it (`windows/codeViewRead.ts`): when another window writes it (the
+  `storage` event) and when the window is brought to the front (`focus`). It draws the pane, with the same line without the link, in
+  the developer's view only; a value that is absent, unreadable or neither view draws the owner's. It never loads `codeView.ts`, which
+  can write a default, and `windows/secondary.test.ts` pins that. The names both windows use are in the pure `code/viewChoice.ts`.
+- **The view is read when the app starts** (`startMain`), so a lane started before Code was ever opened cannot make a new person a
+  developer. Every spec before this row starts as a developer, through the seed in `playwright.config.ts`.
+- **Tests.** `code/ownerLane.test.tsx` (both views drawn from props, the slots of a switch, and an ask's record in approval-core through
+  every switch and through leaving the lane),
+  `code/LaneStep.test.tsx` (the branch tag left out and the state tag kept), `code/LanePane.test.tsx` (the line and its link),
+  `code/Lanes.test.tsx` (the entries `paneInMain` offers for each view), `app/shortcuts.paneView.test.ts` (the pane's keys in each
+  view), `windows/laneCodeView.test.tsx`, `windows/SecondaryView.test.tsx`, `windows/PaneView.test.tsx`, `windows/secondary.test.ts` and
+  `windows/startMain.test.ts` (the window, and the read at start), and `e2e/lane-owner.spec.ts`: both views of a lane in a browser, a
+  switch with an ask waiting, the window following the choice, every way into the pane absent in the owner's view, and pictures of both
+  views, dark and light, with `MANUT_SHOTS=<dir>`. Each guard was removed once and a test failed, and the code was put back after each.
 
 ### Row 251e, built
 

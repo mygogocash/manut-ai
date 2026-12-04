@@ -294,4 +294,15 @@ export const lane = {
   "lane.kept.closedNote": "Kit's folder for {branch} is kept.",
   "lane.kept.closedWhere": "It is listed on the Code page under Kit's folders kept.",
   "lane.kept.dismiss": "Dismiss",
+  // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
+  "lane.pane.viewHint": "An owner sees only Kit's note. A developer gets the Diff, the Preview and the Tests.",
+  "lane.pane.viewLink": "Change what you see in Settings",
+  // The owner's header, in place of the pane's Preview view: one line while the lane's preview runs, and its Stop (item 251b)
+  "lane.owner.previewStarting": "Preview starting",
+  "lane.owner.previewRunning": "Preview running",
+  "lane.owner.previewStop": "Stop",
+  "lane.fix": "Ask Kit to fix it",
+  "lane.fixTip": "Send Kit a message to look at the failing check. Anything it then pushes asks you first.",
+  "lane.fixAsk": "The checks on pull request #{n} failed. Please read what failed, fix it, and tell me what you changed.",
+  "lane.free": "Costs nothing from the AI budget."
 };

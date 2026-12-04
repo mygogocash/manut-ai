@@ -383,6 +383,8 @@ export type MacStrings = {
   forgottenBody: string;
   states: { working: string; needs_you: string; done: string };
   loadingChats: string;
+  /// Under an open chat whose answer is slower than 3 seconds (docs/multi-machine.md, part 13).
+  stillLoading: string;
   /// What stands in place of a chat's messages while nothing of it is held: never an empty chat.
   chatLoading: string;
   chatNotLoaded: string;
@@ -451,7 +453,11 @@ export type MacStrings = {
     | "too_long"
     | "no_lane"
     | "path_refused"
-    | "unread",
+    | "unread"
+    | "not_editable"
+    | "too_large"
+    | "unwritten"
+    | "displaced_kept",
     string
   >;
   outcomes: { allowed: string; declined: string; expired: string; answered: string };
@@ -786,6 +792,7 @@ export const en: AppStrings = {
     forgottenBody: "It was unpaired on the Mac. Forget this Mac here, then pair again from your Mac if you want to.",
     states: { working: "Working", needs_you: "Needs you", done: "Done" },
     loadingChats: "Loading your Mac's chats",
+    stillLoading: "Still loading",
     chatLoading: "Loading",
     chatNotLoaded: "Not loaded. Your Mac is not connected.",
     chatGone: "That chat is no longer on your Mac.",
@@ -849,6 +856,10 @@ export const en: AppStrings = {
       no_lane: "That lane is no longer on your Mac.",
       path_refused: "Your Mac doesn't show that file from here. List the files again and try once more.",
       unread: "Your Mac could not read that. Try again.",
+      not_editable: "Your Mac does not save that file from here: it shows it masked, cut short or as not text. Nothing was written.",
+      too_large: "That text is over the 256 KiB a save carries. Nothing was written.",
+      unwritten: "Your Mac could not write the file. Nothing was written.",
+      displaced_kept: "Your Mac may have written your draft, and a newer version of the file was kept beside it in a .manut-edit file. Look at the file before you save again.",
     },
     outcomes: { allowed: "Allowed", declined: "Declined", expired: "Nobody answered in time", answered: "Answered" },
     stop: "Stop",

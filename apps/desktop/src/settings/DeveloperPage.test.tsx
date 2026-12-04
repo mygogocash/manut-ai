@@ -83,7 +83,7 @@ describe("Settings › Developer", () => {
   it("offers a restart when the saved choice is not the one running, and says what a restart stops", () => {
     const html = draw({ saved: CONNECTED, mode: "connected", originText: CONNECTED.origin, restart: true, signIn: { kind: "signed_out" } });
     expect(html).toMatch(/data-testid="dev-restart"[^>]*>Restart to apply</);
-    expect(words(html)).toContain("Restarting stops the terminals and coding sessions it runs.");
+    expect(words(html)).toContain("Restarting stops the terminals it runs and other agents' chats; Claude Code and Codex chats carry on, except a helper's.");
   });
 
   it("signs in with an identity token kept out of sight and its nonce", () => {
