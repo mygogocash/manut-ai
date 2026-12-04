@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { useApiSetup } from "../api";
 import {
   AuditIcon,
@@ -16,6 +16,11 @@ import {
   useColorScheme,
 } from "../ui/marks";
 import { AuditView } from "./AuditView";
+import type { ShopPage } from "./console/pages";
+import { NotStaff, OfflineBanner, SessionEnded } from "./console/screens";
+import { consoleStrings } from "./console/strings";
+import { useIdleTimeout } from "./console/useIdleTimeout";
+import { useOnline } from "./console/useOnline";
 import { ConnectionsView } from "./ConnectionsView";
 import { DeletionNotices } from "./DeletionNotices";
 import { DraftsView } from "./DraftsView";
@@ -31,7 +36,7 @@ import { PeopleView } from "./PeopleView";
 import { QuestionsTab } from "./QuestionsTab";
 import { RoutinesView } from "./RoutinesView";
 import { ShopDataTab } from "./ShopDataTab";
-import { ShopsView, type ShopPage } from "./ShopsView";
+import { ShopsView } from "./ShopsView";
 import { SwitchesView } from "./SwitchesView";
 import { useLoad } from "./useLoad";
 import { deletionOf, isDeleting, useShopDeletion } from "./useShopDeletion";
@@ -79,10 +84,31 @@ type Tab = "messages" | "payments" | "data" | "owner" | "questions";
 type Page = "overview" | "shop" | "gate" | "audit" | "memory" | "drafts" | "people" | "model" | "connections" | "routines" |
   "switches";
 
+/// The side menu's pages, in order, under the "Console" label. A shop's own page is not here: it is the shop list below them.
+const NAV: readonly { page: Page; Icon: () => ReactElement; label: string }[] = [
+  { page: "overview", Icon: ShopsIcon, label: shopsWords.nav },
+  { page: "gate", Icon: FlagIcon, label: gateWords.nav },
+  { page: "audit", Icon: AuditIcon, label: auditWords.nav },
+  { page: "memory", Icon: MemoryIcon, label: memoryWords.nav },
+  { page: "drafts", Icon: DraftIcon, label: draftsWords.nav },
+  { page: "people", Icon: PeopleIcon, label: peopleWords.nav },
+  { page: "model", Icon: SpendIcon, label: modelSpendWords.nav },
+  { page: "connections", Icon: ConnectionsIcon, label: connectionsWords.nav },
+  { page: "routines", Icon: RoutinesIcon, label: routinesWords.nav },
+  { page: "switches", Icon: SwitchesIcon, label: switchesWords.nav },
+];
+
 export function OpsConsole() {
   const { api, mode } = useApiSetup();
   const scheme = useColorScheme();
+  const online = useOnline();
   const [hasKey, setHasKey] = useState(() => readOperatorKey() !== null);
+  /// Staff sessions end after 30 minutes idle: the key is forgotten, and the page says so until the person signs in again.
+  const [ended, setEnded] = useState(false);
+  /// An answer refused the key, which the Shops page, a shop's page or the lists say: the console then draws nothing but that.
+  const [refused, setRefused] = useState(false);
+  /// Each press of Shops in the menu starts that page again from its table, even from inside one shop.
+  const [overviewKey, setOverviewKey] = useState(0);
   const [tenant, setTenant] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("messages");
   const [page, setPage] = useState<Page>("shop");
@@ -147,9 +173,32 @@ export function OpsConsole() {
   const forget = () => {
     forgetOperatorKey();
     setHasKey(false);
+    setRefused(false);
     setTenant(null);
     setPage("shop");
   };
+
+  /// Thirty minutes without use: the key is forgotten, as Forget does, and the page says why it asks for the key again.
+  const endSession = () => {
+    forget();
+    setEnded(true);
+  };
+  useIdleTimeout(hasKey, endSession);
+
+  // Back online after being offline, what the side menu and the shop on screen show is read again at once.
+  const wasOffline = useRef(false);
+  const { reload: reloadShops } = shops;
+  useEffect(() => {
+    if (!online) {
+      wasOffline.current = true;
+      return;
+    }
+    if (!wasOffline.current) return;
+    wasOffline.current = false;
+    reloadShops();
+    reloadMessages();
+    reloadActions();
+  }, [online, reloadShops, reloadMessages, reloadActions]);
 
   const refresh = () => {
     shops.reload();
@@ -158,6 +207,23 @@ export function OpsConsole() {
   };
 
   const authFailed = [shops.error, messages.error, actions.error].some(isAuthError);
+
+  // Signed in, but the API says this is not a staff key, or the session ended: the page is that, and nothing else. No shop, no
+  // number and no menu is drawn, so nothing is shown to someone who is not meant to see it.
+  if (ended) {
+    return (
+      <div className="r" data-t={scheme} style={{ minHeight: "100vh" }}>
+        <SessionEnded onSignIn={() => setEnded(false)} />
+      </div>
+    );
+  }
+  if (hasKey && (refused || authFailed)) {
+    return (
+      <div className="r" data-t={scheme} style={{ minHeight: "100vh" }}>
+        <NotStaff onEnterAnother={forget} />
+      </div>
+    );
+  }
 
   return (
     <div className="r app" data-t={scheme}>
@@ -170,106 +236,25 @@ export function OpsConsole() {
         </div>
         {hasKey && (
           <>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "overview" ? "page" : undefined}
-              onClick={() => setPage("overview")}
-            >
-              <ShopsIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{shopsWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "gate" ? "page" : undefined}
-              onClick={() => setPage("gate")}
-            >
-              <FlagIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{gateWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "audit" ? "page" : undefined}
-              onClick={() => setPage("audit")}
-            >
-              <AuditIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{auditWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "memory" ? "page" : undefined}
-              onClick={() => setPage("memory")}
-            >
-              <MemoryIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{memoryWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "drafts" ? "page" : undefined}
-              onClick={() => setPage("drafts")}
-            >
-              <DraftIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{draftsWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "people" ? "page" : undefined}
-              onClick={() => setPage("people")}
-            >
-              <PeopleIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{peopleWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "model" ? "page" : undefined}
-              onClick={() => setPage("model")}
-            >
-              <SpendIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{modelSpendWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "connections" ? "page" : undefined}
-              onClick={() => setPage("connections")}
-            >
-              <ConnectionsIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{connectionsWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "routines" ? "page" : undefined}
-              onClick={() => setPage("routines")}
-            >
-              <RoutinesIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{routinesWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "switches" ? "page" : undefined}
-              onClick={() => setPage("switches")}
-            >
-              <SwitchesIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{switchesWords.nav}</span>
-            </button>
+            <div className="con-label" aria-hidden="true">
+              {consoleStrings.navGroup}
+            </div>
+            {NAV.map(({ page: target, Icon, label }) => (
+              <button
+                key={target}
+                type="button"
+                className="nav"
+                style={{ width: "100%" }}
+                aria-current={page === target ? "page" : undefined}
+                onClick={() => {
+                  setPage(target);
+                  if (target === "overview") setOverviewKey((key) => key + 1);
+                }}
+              >
+                <Icon />
+                <span style={{ flex: 1, minWidth: 0 }}>{label}</span>
+              </button>
+            ))}
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 10px 4px" }}>
               <span className="mut" style={{ flex: 1, fontSize: 12 }} id="shops-label">
                 Shops
@@ -338,15 +323,29 @@ export function OpsConsole() {
       </nav>
 
       <div className="mainc">
+        {/* The Shops page says its own offline state, with the time its table is frozen at; every other page gets this line. */}
+        {hasKey && !online && page !== "overview" ? (
+          <div style={{ padding: "12px 16px 0" }}>
+            <OfflineBanner>{consoleStrings.offline.elsewhere}</OfflineBanner>
+          </div>
+        ) : null}
         {!hasKey ? (
           <KeyForm
             practice={mode === "fake"}
             onSaved={() => {
+              setRefused(false);
               setHasKey(true);
             }}
           />
         ) : page === "overview" ? (
-          <ShopsView shops={shopList} listError={shops.error} onRetry={shops.reload} onOpen={open} onForget={forget} />
+          <ShopsView
+            key={overviewKey}
+            shops={shopList}
+            list={{ error: shops.error, loadedAt: shops.loadedAt, reload: shops.reload }}
+            online={online}
+            onOpen={open}
+            onRefused={() => setRefused(true)}
+          />
         ) : page === "gate" ? (
           <GateView onForget={forget} />
         ) : page === "audit" ? (
@@ -468,17 +467,7 @@ export function OpsConsole() {
                 onForget={forget}
               />
             )}
-            {authFailed && (
-              <div style={{ padding: "12px 16px 0" }}>
-                <div className="banner err" role="alert">
-                  <span className="grow">{errorText(shops.error ?? messages.error ?? actions.error)}</span>
-                  <button type="button" className="btn" style={{ color: "var(--ink)" }} onClick={forget}>
-                    Enter another key
-                  </button>
-                </div>
-              </div>
-            )}
-            {shops.error && !authFailed ? (
+            {shops.error ? (
               <div style={{ padding: 16 }}>
                 <div className="banner err" role="alert">
                   <span className="grow">{errorText(shops.error)}</span>

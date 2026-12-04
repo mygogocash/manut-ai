@@ -1,13 +1,11 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import { ApiError, type AuditPage, type ModelUsage, type PilotGate, type Shop } from "../src/api";
-import { createFakeApi } from "../src/api/fake";
-import { OpsConsole } from "../src/ops/OpsConsole";
-import { readOperatorKey } from "../src/ops/operatorKey";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { ApiError, ApiProvider, type ModelUsage, type PilotApi, type PilotGate, type RoutinesView, type Shop } from "../src/api";
 import { ShopsView } from "../src/ops/ShopsView";
+import { routine, routinesView, usage } from "./consoleFixtures";
 import { deferred, renderWithApi, stubApi } from "./helpers";
 
-const NOW = Date.parse("2026-11-23T03:00:00Z");
+const LOADED_AT = Date.parse("2026-12-04T07:02:00Z");
 
 const SHOPS: Shop[] = [
   { tenant: "t1", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
@@ -15,315 +13,526 @@ const SHOPS: Shop[] = [
 ];
 
 const GATE: PilotGate = {
-  asOf: "2026-11-23T03:00:00.000Z",
+  asOf: "2026-12-04T07:00:00.000Z",
   rules: { trialDays: 14, priceSatang: 49900, activeWindowDays: 7 },
   shops: [
-    { tenant: "t1", name: "Baan Mali", trialStartedAt: "2026-11-10T03:00:00.000Z", day: 14, trialEnded: false, paid: true,
-      paidAt: "2026-11-20T03:00:00.000Z", paidSatang: 49900, activeOnDay14: "yes", lastDecisionAt: "2026-11-23T02:00:00.000Z" },
-    { tenant: "t2", name: "Sabai Tea", trialStartedAt: null, day: null, trialEnded: false, paid: false, paidSatang: 20000,
+    { tenant: "t1", name: "Baan Mali", trialStartedAt: "2026-11-30T03:00:00.000Z", day: 5, trialEnded: false, paid: false, paidSatang: 0,
       activeOnDay14: "not_yet" },
+    { tenant: "t2", name: "Sabai Tea", trialStartedAt: "2026-11-01T03:00:00.000Z", day: 34, trialEnded: true, paid: true,
+      paidAt: "2026-11-20T03:00:00.000Z", paidSatang: 49900, activeOnDay14: "yes" },
   ],
-  cohort: { counted: 0, paid: { count: 0, percent: null, thresholdPercent: 25, met: false },
-    active: { count: 0, percent: null, thresholdPercent: 50, met: false }, status: "not_enough_data" },
+  cohort: { counted: 1, paid: { count: 1, percent: 100, thresholdPercent: 25, met: true },
+    active: { count: 1, percent: 100, thresholdPercent: 50, met: true }, status: "on_track" },
 };
 
-function usage(tenant: string, spentSatang: number, capSatang: number): ModelUsage {
-  return { tenant, month: "2026-11", capSatang, capSource: "default", capOverride: null, spentSatang,
-    spentMillisatang: spentSatang * 1000, heldSatang: 0, heldMillisatang: 0, remainingSatang: capSatang - spentSatang,
-    counts: { ok: spentSatang > 0 ? 1 : 0, failed: 0, unreadable: 0, abandoned: 0, refused: 0 },
-    tokens: { input: 0, output: 0 }, calls: [], holds: [] };
-}
-
-function audit(tenant: string, at?: string): AuditPage {
-  return { tenant, entries: at ? [{ id: "aud-mi8x2k4c0-001-0a1b2c3d", at, actor: { kind: "system" }, action: "shop.created",
-    subject: {}, outcome: "ok" }] : [], next: null, missed: null };
-}
-
-/// The four reads of the overview answering as the sample shops would, each a mock so a test can read the calls.
+/// The reads of the table answering as the sample shops would, each a mock so a test can read the calls: Baan Mali has a failed
+/// routine, Sabai Tea is past half its cap.
 function reads(overrides: Parameters<typeof stubApi>[0] = {}) {
   return stubApi({
     getGate: vi.fn(async () => GATE),
-    getModelUsage: vi.fn(async (tenant: string) => tenant === "t1" ? usage(tenant, 18600, 30000) : usage(tenant, 0, 20000)),
-    listAudit: vi.fn(async (tenant: string) => tenant === "t1" ? audit(tenant, "2026-11-23T02:50:00.000Z") : audit(tenant)),
+    getModelUsage: vi.fn(async (tenant: string) => (tenant === "t1" ? usage(tenant, 41250, 100000) : usage(tenant, 120400, 200000))),
+    getRoutines: vi.fn(async (tenant: string) =>
+      tenant === "t1" ? routinesView(tenant, { routines: [routine("a", "failed")] }) : routinesView(tenant)),
+    listActions: vi.fn(async () => []),
     ...overrides,
   });
+}
+
+const noop = () => {};
+
+function list(overrides: Partial<{ error: unknown; loadedAt: number | null; reload: () => void }> = {}) {
+  return { error: null, loadedAt: LOADED_AT, reload: vi.fn(), ...overrides };
+}
+
+type Props = Partial<Parameters<typeof ShopsView>[0]>;
+
+/// Draws the Shops page as the console does. `rerender` keeps the API in place, so a test can change what the console passes
+/// down (the browser going offline, a list read that failed) and see the page react.
+function show(api: PilotApi, props: Props = {}) {
+  const onOpen = vi.fn();
+  const onRefused = vi.fn();
+  const base = { shops: SHOPS, list: list(), online: true, onOpen, onRefused };
+  const utils = renderWithApi(<ShopsView {...base} {...props} />, api);
+  const rerender = (next: Props) =>
+    utils.rerender(
+      <ApiProvider value={{ api, mode: "live" }}>
+        <ShopsView {...base} {...props} {...next} />
+      </ApiProvider>,
+    );
+  return { ...utils, onOpen, onRefused, rerender };
 }
 
 /// Each shop's row as an operator reads it: the shop first, then the cells in order.
 function table(): string[][] {
   const rows = within(screen.getByRole("table", { name: "Every shop" })).getAllByRole("row").slice(1);
-  return rows.map((row) => [...within(row).getAllByRole("rowheader"), ...within(row).getAllByRole("cell")]
-    .map((cell) => cell.textContent ?? ""));
+  return rows.map((row) => [...within(row).getAllByRole("rowheader"), ...within(row).getAllByRole("cell")].map((cell) => cell.textContent ?? ""));
 }
 
-const noop = () => {};
+/// Waits until both sample shops have been read in full, so a test starts from the settled table and never from a half-drawn one.
+async function loaded() {
+  await screen.findByRole("table", { name: "Every shop" });
+  await waitFor(() => {
+    for (const row of table()) {
+      expect(row[2]).toMatch(/฿/);
+      expect(row[3]).not.toBe("Checking…");
+    }
+  });
+}
 
-describe("the Shops overview", () => {
-  it("opens first in the side menu and lists every shop with its trial, payment, activity, month's spend and last audit change", async () => {
-    sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
-    renderWithApi(<OpsConsole />,
-      createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" }));
+/// Lets a short while pass, for a test that asserts something did not happen.
+async function settle(ms = 250) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  });
+}
 
-    await screen.findByRole("button", { name: "Baan Mali" });
-    const menu = within(screen.getByRole("navigation", { name: "Console" })).getAllByRole("button");
-    expect(menu.slice(0, 2).map((button) => button.textContent)).toEqual(["Shops", "Pilot gate"]);
-    fireEvent.click(menu[0]!);
-    expect(await screen.findByRole("heading", { name: "Shops" })).toBeTruthy();
-    expect(menu[0]!.getAttribute("aria-current")).toBe("page");
-    await screen.findByRole("table", { name: "Every shop" });
-    await waitFor(() => expect(table()[0]![4]).toContain("฿186 of ฿300"));
+function stubNarrow(narrow: boolean) {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: narrow, addEventListener: noop, removeEventListener: noop })));
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+}
 
+describe("the Shops table", () => {
+  it("shows each shop's four facts: its name, its plan, this month's spend with two decimals, and its state in words", async () => {
+    show(reads());
+    await loaded();
+    expect(screen.getByRole("heading", { name: "Shops" })).toBeTruthy();
+    expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Shop", "Plan", "This month", "State"]);
     const [baanMali, sabaiTea] = table();
-    expect(baanMali![0]).toContain("Baan Mali");
-    expect(baanMali![0]).toContain("Fon");
-    expect(baanMali![1]).toBe("Day 14 of 14");
-    expect(baanMali![2]).toBe("Not yet");
-    expect(baanMali![3]).toBe("Yes");
-    expect(baanMali![4]).toContain("฿186 of ฿300");
-    expect(baanMali![4]).toContain("Over half of the cap");
-    // The newest entry of the log is Fon's reply proposal, ten minutes before the practice clock.
-    expect(baanMali![5]).toContain("09:50");
-    expect(sabaiTea![0]).toContain("Sabai Tea");
-    expect(sabaiTea![1]).toBe("Starts when LINE is connected");
-    expect(sabaiTea![2]).toBe("Not yet");
-    expect(sabaiTea![3]).toBe("Not yet");
-    expect(sabaiTea![4]).toContain("฿0 of ฿200");
-    expect(sabaiTea![4]).toContain("No spend yet");
-    expect(sabaiTea![5]).toContain("10:00");
-    // The gate's own words head the column, naming the trial's length.
-    expect(screen.getByRole("columnheader", { name: "Active on day 14" })).toBeTruthy();
+    expect(baanMali).toEqual(["Baan Mali", "Free trialDay 5 of 14", "฿412.50", "1 failed"]);
+    // Past half the cap, the cap and the level are said in words under the figure.
+    expect(sabaiTea).toEqual(["Sabai Tea", "PaidPaid 20 November", "฿1,204.00of ฿2,000.00Over half of the cap", "OK"]);
   });
 
-  it("links each shop to its other pages, and each page opens on that shop", async () => {
-    sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
-    renderWithApi(<OpsConsole />,
-      createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" }));
-    await screen.findByRole("button", { name: "Baan Mali" });
-    const openOverview = async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Shops" }));
-      await screen.findByRole("table", { name: "Every shop" });
-    };
-
-    await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Audit for Sabai Tea" }));
-    expect(await screen.findByRole("heading", { name: "Audit" })).toBeTruthy();
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("shop_sabaitea");
-
-    await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Drafts for Baan Mali" }));
-    expect(await screen.findByRole("heading", { name: "Drafts" })).toBeTruthy();
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("shop_baanmali");
-    await screen.findByRole("list", { name: "Baan Mali's worker jobs" });
-
-    await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Memory for Sabai Tea" }));
-    expect(await screen.findByRole("heading", { name: "Memory" })).toBeTruthy();
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("shop_sabaitea");
-
-    await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "People for Baan Mali" }));
-    expect(await screen.findByRole("heading", { name: "People" })).toBeTruthy();
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("shop_baanmali");
-    await screen.findByRole("list", { name: "Baan Mali's people" });
-
-    await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Model spend for Baan Mali" }));
-    expect(await screen.findByRole("heading", { name: "Model spend" })).toBeTruthy();
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("shop_baanmali");
-
-    await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Connections for Baan Mali" }));
-    expect(await screen.findByRole("heading", { name: "Connections" })).toBeTruthy();
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("shop_baanmali");
-    await screen.findByRole("list", { name: "Baan Mali's site sign-ins" });
-    await screen.findByRole("list", { name: "Baan Mali's outposts" });
-
-    await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Routines for Baan Mali" }));
-    expect(await screen.findByRole("heading", { name: "Routines" })).toBeTruthy();
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("shop_baanmali");
-    await screen.findByRole("list", { name: "Baan Mali's routines" });
-
-    await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Messages for Sabai Tea" }));
-    expect(await screen.findByRole("heading", { name: "Sabai Tea" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Messages" }).getAttribute("aria-selected")).toBe("true");
+  it("shows no owner's name and nothing from a customer's message, and nothing that sends", async () => {
+    const listActions = vi.fn(async () => []);
+    const { container } = show(reads({ listActions }));
+    await loaded();
+    expect(container.textContent).not.toContain("Fon");
+    expect(container.textContent).not.toContain("Dao");
+    expect(listActions).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /send|post|publish|approve|propose|reply|pay/i })).toBeNull();
+    // The controls are Refresh, one button for each shop, and the sort buttons.
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(
+      ["Refresh", "Shop", "Plan", "This month", "State", "Baan Mali", "Sabai Tea"]);
   });
 
-  it("reads the gate and every shop's spend and audit at once, one request each, and again on Refresh", async () => {
-    const gate = deferred<PilotGate>();
-    const spend = [deferred<ModelUsage>(), deferred<ModelUsage>()];
-    const logs = [deferred<AuditPage>(), deferred<AuditPage>()];
-    const getGate = vi.fn(() => gate.promise);
-    const getModelUsage = vi.fn((tenant: string) => spend[tenant === "t1" ? 0 : 1]!.promise);
-    const listAudit = vi.fn((tenant: string) => logs[tenant === "t1" ? 0 : 1]!.promise);
-    renderWithApi(<ShopsView shops={SHOPS} onOpen={noop} onForget={noop} />,
-      stubApi({ getGate, getModelUsage, listAudit }));
-
-    // Nothing has answered, and every read is already on its way.
-    expect(getGate).toHaveBeenCalledTimes(1);
-    expect(getModelUsage.mock.calls).toEqual([["t1"], ["t2"]]);
-    expect(listAudit.mock.calls).toEqual([["t1", { limit: 1 }], ["t2", { limit: 1 }]]);
-    expect(screen.getByLabelText("Loading the shops overview")).toBeTruthy();
-
-    gate.resolve(GATE);
-    spend[0]!.resolve(usage("t1", 18600, 30000));
-    spend[1]!.resolve(usage("t2", 0, 20000));
-    logs[0]!.resolve(audit("t1", "2026-11-23T02:50:00.000Z"));
-    logs[1]!.resolve(audit("t2"));
-    await screen.findByRole("table", { name: "Every shop" });
-    expect(screen.queryByLabelText("Loading the shops overview")).toBeNull();
-    expect(table()).toHaveLength(2);
-
-    getGate.mockImplementation(() => Promise.resolve(GATE));
-    getModelUsage.mockImplementation((tenant: string) => Promise.resolve(usage(tenant, 100, 20000)));
-    listAudit.mockImplementation((tenant: string) => Promise.resolve(audit(tenant)));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(table()[0]![4]).toContain("฿1 of ฿200"));
-    expect(getGate).toHaveBeenCalledTimes(2);
-    expect(getModelUsage).toHaveBeenCalledTimes(4);
-    expect(listAudit).toHaveBeenCalledTimes(4);
+  it("says a shop's state with a word beside its dot: OK, how many failed, Paused", async () => {
+    show(reads({
+      getRoutines: vi.fn(async (tenant: string) =>
+        tenant === "t1"
+          ? routinesView(tenant, { team: { paused: true, since: "2026-12-04T05:00:00.000Z", members: ["nam"] } })
+          : routinesView(tenant)),
+    }));
+    await loaded();
+    expect(table().map((row) => row[3])).toEqual(["Paused", "OK"]);
+    expect(document.querySelectorAll(".dotst[aria-hidden='true']")).toHaveLength(2);
   });
 
   it("marks a shop its owner made in the app, so an operator sees where it came from, and no other", async () => {
     const own: Shop = { tenant: "t3", name: "Khao Hom", ownerName: "Dao", template: "food", selfServe: true, consent: false };
-    const gate: PilotGate = { ...GATE, shops: [...GATE.shops, { tenant: "t3", name: "Khao Hom", trialStartedAt: null, day: null,
-      trialEnded: false, paid: false, paidSatang: 0, activeOnDay14: "not_yet", selfServe: true, inCohort: false }] };
-    renderWithApi(<ShopsView shops={[...SHOPS, own]} onOpen={noop} onForget={noop} />, reads({ getGate: vi.fn(async () => gate) }));
+    show(reads(), { shops: [...SHOPS, own] });
     await screen.findByRole("table", { name: "Every shop" });
-    const rows = table();
-    expect(rows[2]![0]).toBe("Khao HomDaoMade by its owner");
-    expect(rows[0]![0]).toBe("Baan MaliFon");
-    expect(rows[1]![0]).toBe("Sabai TeaDao");
     const tag = within(screen.getByRole("rowheader", { name: /Khao Hom/ })).getByText("Made by its owner");
     expect(tag.getAttribute("title")).toBe(
       "Its owner made it in the app, signed in, with no operator. The pilot gate leaves it out unless an operator adds it.");
+    expect(screen.getAllByText("Made by its owner")).toHaveLength(1);
   });
 
-  it("says which shop could not be read, and in what, and still shows every part that was", async () => {
+  it("reads the gate once and each shop's spend and routines, one request each, and again on Refresh", async () => {
+    const api = reads();
+    const { container } = show(api);
+    await loaded();
+    expect(api.getGate).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.getModelUsage).mock.calls).toEqual([["t1"], ["t2"]]);
+    expect(vi.mocked(api.getRoutines).mock.calls).toEqual([["t1"], ["t2"]]);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(api.getModelUsage).toHaveBeenCalledTimes(4));
+    expect(api.getRoutines).toHaveBeenCalledTimes(4);
+    expect(api.getGate).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("table")).toBeTruthy();
+  });
+
+  it("is a real table with a header cell for every column and a row header for every shop", async () => {
+    show(reads());
+    await loaded();
+    const grid = screen.getByRole("table", { name: "Every shop" });
+    expect(within(grid).getAllByRole("columnheader")).toHaveLength(4);
+    expect(within(grid).getAllByRole("rowheader").map((header) => header.textContent)).toEqual(["Baan Mali", "Sabai Tea"]);
+    expect(grid.querySelectorAll("th[scope='col']")).toHaveLength(4);
+    expect(grid.querySelectorAll("tbody th[scope='row']")).toHaveLength(2);
+  });
+});
+
+describe("sorting the table by a column", () => {
+  it("announces each sortable header as sortable, and the sorted one as ascending, then descending, then not sorted", async () => {
+    show(reads());
+    await loaded();
+    const header = (name: string) => screen.getByRole("columnheader", { name });
+    expect(header("Shop").getAttribute("aria-sort")).toBe("none");
+    expect(header("This month").getAttribute("aria-sort")).toBe("none");
+
+    fireEvent.click(within(header("This month")).getByRole("button"));
+    expect(header("This month").getAttribute("aria-sort")).toBe("ascending");
+    expect(header("Shop").getAttribute("aria-sort")).toBe("none");
+    expect(table().map((row) => row[0])).toEqual(["Baan Mali", "Sabai Tea"]);
+
+    fireEvent.click(within(header("This month")).getByRole("button"));
+    expect(header("This month").getAttribute("aria-sort")).toBe("descending");
+    expect(table().map((row) => row[0])).toEqual(["Sabai Tea", "Baan Mali"]);
+
+    fireEvent.click(within(header("This month")).getByRole("button"));
+    expect(header("This month").getAttribute("aria-sort")).toBe("none");
+    expect(table().map((row) => row[0])).toEqual(["Baan Mali", "Sabai Tea"]);
+  });
+
+  it("sorts by state with what needs a person first, and by shop name", async () => {
+    show(reads());
+    await loaded();
+    fireEvent.click(within(screen.getByRole("columnheader", { name: "State" })).getByRole("button"));
+    expect(table().map((row) => row[3])).toEqual(["1 failed", "OK"]);
+    fireEvent.click(within(screen.getByRole("columnheader", { name: "State" })).getByRole("button"));
+    expect(table().map((row) => row[3])).toEqual(["OK", "1 failed"]);
+    fireEvent.click(within(screen.getByRole("columnheader", { name: "Shop" })).getByRole("button"));
+    expect(table().map((row) => row[0])).toEqual(["Baan Mali", "Sabai Tea"]);
+    fireEvent.click(within(screen.getByRole("columnheader", { name: "Shop" })).getByRole("button"));
+    expect(table().map((row) => row[0])).toEqual(["Sabai Tea", "Baan Mali"]);
+  });
+});
+
+describe("searching the table", () => {
+  it("filters by shop name after a pause in typing, and says how many of the shops are shown", async () => {
+    show(reads());
+    await loaded();
+    expect(screen.getByText("2 shops")).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search shops" }), { target: { value: "sabai" } });
+    await screen.findByText("1 of 2 shops");
+    expect(table().map((row) => row[0])).toEqual(["Sabai Tea"]);
+  });
+
+  it("says what was searched when no shop matches, and Clear brings every shop back at once", async () => {
+    show(reads());
+    await loaded();
+    const box = screen.getByRole("searchbox", { name: "Search shops" }) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "xyz" } });
+    expect(await screen.findByText("No shops match “xyz”.")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    // No wait for a pause: the shops are back in the same moment.
+    expect(box.value).toBe("");
+    expect(table()).toHaveLength(2);
+    expect(screen.queryByText(/No shops match/)).toBeNull();
+  });
+
+  it("searches only the shop's name: an owner's name finds nothing", async () => {
+    show(reads());
+    await loaded();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search shops" }), { target: { value: "Fon" } });
+    expect(await screen.findByText("No shops match “Fon”.")).toBeTruthy();
+  });
+});
+
+describe("the states of the table", () => {
+  it("says there are no shops yet, reading nothing, with where they come from, and no search box", async () => {
+    // Every route fails loudly if it is reached, so reading for no shops would fail this test.
+    show(stubApi({}), { shops: [] });
+    expect(await screen.findByText("No shops yet.")).toBeTruthy();
+    expect(screen.getByText(/Shops appear here when an owner signs up/)).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    // No count either: "0 shops" would say less than "No shops yet."
+    expect(screen.queryByText(/^\d+ shops?$/)).toBeNull();
+  });
+
+  it("shows skeleton rows in the table's shape only after 0.2 s, and says it is still loading after 10 s", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    show(stubApi({}), { shops: null, list: list({ loadedAt: null }) });
+    // A fast answer never flashes a skeleton: nothing yet.
+    expect(screen.queryByRole("status")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("Loading shops");
+    expect(within(status).getByRole("table", { hidden: true }).querySelectorAll("tbody tr")).toHaveLength(4);
+    expect(within(status).getByRole("table", { hidden: true }).getAttribute("aria-hidden")).toBe("true");
+    // The shop count is not drawn while loading, so a zero is never shown.
+    expect(screen.queryByText(/^\d+ shops?$/)).toBeNull();
+    expect(screen.queryByText("0")).toBeNull();
+    expect(screen.queryByText("Still loading. You can leave this page.")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(screen.getByText("Still loading. You can leave this page.")).toBeTruthy();
+  });
+
+  it("shows a bar and the word Loading in the spend cell, never a zero, until the shop's spend has been read", async () => {
+    const spend = deferred<ModelUsage>();
+    show(reads({ getModelUsage: vi.fn(() => spend.promise) }));
+    await screen.findByRole("table", { name: "Every shop" });
+    await waitFor(() => expect(table()[0]![3]).toBe("1 failed"));
+    expect(table()[0]![2]).toBe("Loading");
+    expect(table()[0]![2]).not.toMatch(/฿/);
+    spend.resolve(usage("t1", 0, 100000));
+    await waitFor(() => expect(table()[0]![2]).toBe("฿0.00"));
+  });
+
+  it("shows Checking… for a shop whose state is not read yet, never OK, and says so only in its own cell", async () => {
+    const health = deferred<RoutinesView>();
+    show(reads({ getRoutines: vi.fn(() => health.promise) }));
+    await screen.findByRole("table", { name: "Every shop" });
+    await waitFor(() => expect(table()[0]![2]).toBe("฿412.50"));
+    expect(table().map((row) => row[3])).toEqual(["Checking…", "Checking…"]);
+    expect(screen.queryByText("OK")).toBeNull();
+    // It is plain words: no pill and no dot beside it.
+    expect(screen.getAllByText("Checking…")[0]!.className).toBe("con-checking");
+    health.resolve(routinesView("t1"));
+    await waitFor(() => expect(table()[0]![3]).toBe("OK"));
+  });
+
+  it("keeps a shop whose health could not be read at Checking…, never OK, names it in a banner, and asks again on Try again", async () => {
+    let failing = true;
     const api = reads({
-      getModelUsage: vi.fn(async (tenant: string) => {
-        if (tenant === "t2") throw new ApiError(503, "meter_unavailable");
-        return usage(tenant, 18600, 30000);
-      }),
-      listAudit: vi.fn(async (tenant: string) => {
-        if (tenant === "t1") throw new ApiError(503, "audit_unavailable");
-        return audit(tenant, "2026-11-23T02:50:00.000Z");
+      getRoutines: vi.fn(async (tenant: string) => {
+        if (tenant === "t2" && failing) throw new ApiError(503, "routines_unavailable");
+        return routinesView(tenant);
       }),
     });
-    renderWithApi(<ShopsView shops={SHOPS} onOpen={noop} onForget={noop} />, api);
+    show(api);
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain(
-      "Some shops could not be read in full: Baan Mali (audit log) and Sabai Tea (model spend). Try again.");
-
-    const [baanMali, sabaiTea] = table();
-    // Each shop shows what was read, and says what was not, in the cell it belongs to.
-    expect(baanMali![4]).toContain("฿186 of ฿300");
-    expect(baanMali![5]).toBe("Could not be read");
-    expect(sabaiTea![4]).toBe("Could not be read");
-    expect(sabaiTea![5]).toContain("09:50");
-    // The gate was read, so the trial, payment and activity are still there.
-    expect(baanMali![1]).toBe("Day 14 of 14");
-    expect(baanMali![2]).toContain("Paid");
-    expect(sabaiTea![2]).toBe("฿200 of ฿499");
-    // Try again reads everything once more.
+    expect(alert.textContent).toContain("Some shops could not be read in full: Sabai Tea (health). Try again.");
+    expect(table()[1]![3]).toBe("Checking…");
+    expect(table()[1]![3]).not.toBe("OK");
+    // The rest of the shop's row is still there.
+    expect(table()[1]![2]).toContain("฿1,204.00");
+    failing = false;
     fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(api.getGate).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(table()[1]![3]).toBe("OK"));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("says when the gate could not be read, and still shows each shop's spend and audit", async () => {
-    renderWithApi(<ShopsView shops={SHOPS} onOpen={noop} onForget={noop} />,
-      reads({ getGate: vi.fn(async () => { throw new ApiError(503, "gate_unavailable"); }) }));
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "The pilot gate could not be read, so trials, payments and activity are not shown.");
-    const [baanMali, sabaiTea] = table();
-    expect(baanMali!.slice(1, 4)).toEqual(["Could not be read", "Could not be read", "Could not be read"]);
-    expect(sabaiTea!.slice(1, 4)).toEqual(["Could not be read", "Could not be read", "Could not be read"]);
-    expect(baanMali![4]).toContain("฿186 of ฿300");
-    expect(baanMali![5]).toContain("09:50");
-    // Without the gate the column cannot name the trial's length.
-    expect(screen.getByRole("columnheader", { name: "Active" })).toBeTruthy();
-    // No shop could not be read in full: only the gate failed, so only the gate is said.
-    expect(screen.queryByText(/Some shops could not be read in full/)).toBeNull();
+  it("names a shop whose spend could not be read, in its own cell, and still shows the rest", async () => {
+    show(reads({
+      getModelUsage: vi.fn(async (tenant: string) => {
+        if (tenant === "t2") throw new ApiError(503, "meter_unavailable");
+        return usage(tenant, 41250, 100000);
+      }),
+    }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Some shops could not be read in full: Sabai Tea (model spend). Try again.");
+    expect(table()[1]![2]).toBe("Could not be read");
+    expect(table()[0]![2]).toBe("฿412.50");
   });
 
-  it("offers another key when the API refuses this one, instead of a table of shops that could not be read", async () => {
-    const onForget = vi.fn();
-    renderWithApi(<ShopsView shops={SHOPS} onOpen={noop} onForget={onForget} />,
-      reads({ getGate: vi.fn(async () => { throw new ApiError(403, "forbidden"); }) }));
-    await screen.findByText(/The API refused the operator key/);
-    fireEvent.click(screen.getByRole("button", { name: "Enter another key" }));
-    expect(onForget).toHaveBeenCalledTimes(1);
+  it("says when the gate could not be read, so no plan is shown, and still shows each shop's spend and state", async () => {
+    const getGate = vi.fn(async () => {
+      throw new ApiError(503, "gate_unavailable");
+    });
+    show(reads({ getGate }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("The pilot gate could not be read, so plans are not shown. Try again.");
+    await waitFor(() => expect(table()[0]![3]).toBe("1 failed"));
+    expect(table().map((row) => row[1])).toEqual(["Could not be read", "Could not be read"]);
+    expect(table()[0]![2]).toBe("฿412.50");
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(getGate).toHaveBeenCalledTimes(2));
   });
 
-  it("says there are no shops, reading nothing, and shows a busy state while the shop list itself is loading", async () => {
-    // Every route fails loudly if it is reached, so reading for no shops would fail this test.
-    const first = renderWithApi(<ShopsView shops={[]} onOpen={noop} onForget={noop} />, stubApi({}));
-    expect(await screen.findByText("No shops yet.")).toBeTruthy();
-    expect(screen.getByText(/Add a shop with POST \/v1\/admin\/pilot\/shops/)).toBeTruthy();
+  it("says the shop list could not be loaded, with what is safe and Try again, and the last good time when there was one", async () => {
+    const reload = vi.fn();
+    const first = show(stubApi({}), { shops: null, list: list({ error: new ApiError(503, "http_503"), loadedAt: null, reload }) });
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't load shops. Nothing was changed.Try again");
     expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(reload).toHaveBeenCalledTimes(1);
     first.unmount();
-    renderWithApi(<ShopsView shops={null} onOpen={noop} onForget={noop} />, stubApi({}));
-    expect(screen.getByLabelText("Loading the shops overview")).toBeTruthy();
+    // A refresh that failed after a good load keeps the table, and says when that was: 14:02 in the shop's zone.
+    show(reads(), { list: list({ error: new ApiError(503, "http_503"), loadedAt: Date.parse("2026-12-04T07:02:00Z") }) });
+    expect((await screen.findByRole("alert")).textContent).toContain("Couldn't load shops. Nothing was changed. Last loaded 14:02.");
+    expect(await screen.findByRole("table", { name: "Every shop" })).toBeTruthy();
   });
 
-  it("says so when the shop list itself cannot be read, and offers to try again or to enter another key", async () => {
-    const onRetry = vi.fn();
-    const onForget = vi.fn();
-    const first = renderWithApi(
-      <ShopsView shops={null} listError={new ApiError(503, "http_503")} onRetry={onRetry} onOpen={noop} onForget={onForget} />,
-      stubApi({}));
-    expect((await screen.findByRole("alert")).textContent).toContain("The API answered with an error (http_503).");
-    expect(screen.queryByLabelText("Loading the shops overview")).toBeNull();
+  it("is frozen while offline: nothing is read, the table keeps what it had with its time, and Refresh and Try again are off", async () => {
+    const api = reads();
+    const { rerender } = show(api);
+    await loaded();
+    const calls = vi.mocked(api.getModelUsage).mock.calls.length;
+    const reload = vi.fn();
+    rerender({ list: list({ reload, error: new ApiError(0, "network") }), online: false });
+    const banner = screen.getByRole("status");
+    expect(banner.textContent).toMatch(/^Offline\. Showing shops as of \d\d:\d\d\. Actions are off\.$/);
+    expect(screen.getByRole("button", { name: "Refresh" }).hasAttribute("disabled")).toBe(true);
+    expect(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }).hasAttribute("disabled")).toBe(true);
+    // The figures on screen are the ones it had.
+    expect(table()[0]![2]).toBe("฿412.50");
+    await settle();
+    expect(vi.mocked(api.getModelUsage).mock.calls.length).toBe(calls);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("reads everything again when the browser is back online", async () => {
+    const api = reads();
+    const { rerender } = show(api);
+    await loaded();
+    rerender({ online: false });
+    await settle();
+    const calls = vi.mocked(api.getRoutines).mock.calls.length;
+    rerender({ online: true });
+    await waitFor(() => expect(vi.mocked(api.getRoutines).mock.calls.length).toBe(calls + 2));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("says so when nothing was ever loaded while offline", async () => {
+    show(stubApi({}), { shops: null, list: list({ loadedAt: null }), online: false });
+    expect(screen.getByRole("status").textContent).toBe("Offline. Shops will load when you are back. Actions are off.");
+    expect(screen.getByRole("button", { name: "Refresh" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("tells the console when the API refuses the key, so it draws nothing but the not-staff page, and draws no banner of its own", async () => {
+    const { onRefused } = show(reads({ getModelUsage: vi.fn(async () => { throw new ApiError(403, "forbidden"); }) }));
+    await waitFor(() => expect(onRefused).toHaveBeenCalled());
+    const refusedByList = show(stubApi({}), { shops: null, list: list({ error: new ApiError(403, "forbidden"), loadedAt: null }) });
+    await waitFor(() => expect(refusedByList.onRefused).toHaveBeenCalled());
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
+  });
+});
+
+describe("a long table", () => {
+  const MANY: Shop[] = Array.from({ length: 612 }, (_, i) => ({
+    tenant: `m${i + 1}`, name: `Shop ${String(i + 1).padStart(3, "0")}`, ownerName: "Owner", consent: true,
+  }));
+
+  /// Every shop is on the gate and none has started its trial, so the Plan column is settled and no banner is in the way.
+  const MANY_GATE: PilotGate = {
+    ...GATE,
+    shops: MANY.map((shop) => ({
+      tenant: shop.tenant, name: shop.name, trialStartedAt: null, day: null, trialEnded: false, paid: false, paidSatang: 0,
+      activeOnDay14: "not_yet" as const,
+    })),
+  };
+
+  function manyReads() {
+    return reads({
+      getGate: vi.fn(async () => MANY_GATE),
+      getModelUsage: vi.fn(async (tenant: string) => usage(tenant, 100, 100000)),
+      getRoutines: vi.fn(async (tenant: string) => routinesView(tenant)),
+    });
+  }
+
+  it("shows fifty shops at a time with the count, and reads only the page on screen", async () => {
+    const api = manyReads();
+    show(api, { shops: MANY });
+    await screen.findByText("Showing 1 to 50 of 612 shops");
+    expect(table()).toHaveLength(50);
+    expect(table()[0]![0]).toBe("Shop 001");
+    expect(table()[49]![0]).toBe("Shop 050");
+    await waitFor(() => expect(api.getRoutines).toHaveBeenCalledTimes(50));
+    expect(api.getModelUsage).toHaveBeenCalledTimes(50);
+    expect(screen.getByText("Page 1 of 13")).toBeTruthy();
+
+    const pager = screen.getByRole("navigation", { name: "Pages of shops" });
+    expect(within(pager).getByRole("button", { name: "Previous page" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(within(pager).getByRole("button", { name: "Next page" }));
+    await screen.findByText("Showing 51 to 100 of 612 shops");
+    expect(table()[0]![0]).toBe("Shop 051");
+    await waitFor(() => expect(api.getRoutines).toHaveBeenCalledTimes(100));
+    fireEvent.click(within(pager).getByRole("button", { name: "Previous page" }));
+    await screen.findByText("Showing 1 to 50 of 612 shops");
+    // A page that was read is not read again.
+    await settle();
+    expect(api.getRoutines).toHaveBeenCalledTimes(100);
+  });
+
+  it("keeps the spend and state columns from sorting, since only one page is read, and sorts by name across every page", async () => {
+    show(manyReads(), { shops: MANY });
+    await screen.findByText("Showing 1 to 50 of 612 shops");
+    expect(within(screen.getByRole("columnheader", { name: "This month" })).queryByRole("button")).toBeNull();
+    expect(within(screen.getByRole("columnheader", { name: "State" })).queryByRole("button")).toBeNull();
+    fireEvent.click(within(screen.getByRole("columnheader", { name: "Shop" })).getByRole("button"));
+    fireEvent.click(within(screen.getByRole("columnheader", { name: "Shop" })).getByRole("button"));
+    expect(table()[0]![0]).toBe("Shop 612");
+  });
+
+  it("searches every shop and pages the matches, with the count of them", async () => {
+    show(manyReads(), { shops: MANY });
+    await screen.findByText("Showing 1 to 50 of 612 shops");
+    // "Shop 0" is Shop 001 to Shop 099: ninety-nine matches, so two pages of them.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search shops" }), { target: { value: "Shop 0" } });
+    await screen.findByText("Showing 1 to 50 of 99 shops");
+    expect(screen.getByText("Page 1 of 2")).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search shops" }), { target: { value: "Shop 012" } });
+    await screen.findByText("Showing 1 to 1 of 1 shop");
+    expect(table().map((row) => row[0])).toEqual(["Shop 012"]);
+    expect(screen.queryByRole("navigation", { name: "Pages of shops" })).toBeNull();
+  });
+});
+
+describe("the table at phone width", () => {
+  it("is a real list of cards, each with the same four facts, and no table", async () => {
+    stubNarrow(true);
+    show(reads());
+    const cards = await screen.findByRole("list", { name: "Every shop" });
     expect(screen.queryByRole("table")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(onRetry).toHaveBeenCalledTimes(1);
-    first.unmount();
-    renderWithApi(
-      <ShopsView shops={null} listError={new ApiError(403, "forbidden")} onRetry={onRetry} onOpen={noop} onForget={onForget} />,
-      stubApi({}));
-    await screen.findByText(/The API refused the operator key/);
-    fireEvent.click(screen.getByRole("button", { name: "Enter another key" }));
-    expect(onForget).toHaveBeenCalledTimes(1);
+    const items = within(cards).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    await waitFor(() => expect(items[0]!.textContent).toContain("1 failed"));
+    expect(items[0]!.textContent).toBe("Baan MaliPlanFree trialDay 5 of 14This month฿412.50State1 failed");
+    expect(within(items[1]!).getAllByRole("term").map((term) => term.textContent)).toEqual(["Plan", "This month", "State"]);
+    expect(items[1]!.textContent).toContain("฿1,204.00");
+    expect(items[1]!.textContent).toContain("OK");
   });
 
-  it("shows the shop list's failure on the overview inside the console, and reads the list again on Try again", async () => {
-    sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
-    const api = createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" });
-    const real = api.listShops.bind(api);
-    const listShops = vi.spyOn(api, "listShops").mockRejectedValueOnce(new ApiError(503, "http_503"));
-    renderWithApi(<OpsConsole />, api);
-    fireEvent.click(await screen.findByRole("button", { name: "Shops" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("The API answered with an error (http_503).");
-    listShops.mockImplementation(real);
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByRole("table", { name: "Every shop" });
-    expect(listShops).toHaveBeenCalledTimes(2);
-    expect(table()).toHaveLength(2);
+  it("opens a shop from the one button on its card", async () => {
+    stubNarrow(true);
+    show(reads());
+    const cards = await screen.findByRole("list", { name: "Every shop" });
+    fireEvent.click(within(cards).getByRole("button", { name: "Sabai Tea" }));
+    expect(await screen.findByRole("heading", { name: "Sabai Tea" })).toBeTruthy();
+  });
+});
+
+describe("opening one shop from the table", () => {
+  it("opens a shop on a click anywhere in its row, and from the keyboard on its name, and says so with focus", async () => {
+    show(reads());
+    await loaded();
+    fireEvent.click(within(screen.getByRole("table", { name: "Every shop" })).getAllByRole("row")[2]!);
+    const heading = await screen.findByRole("heading", { name: "Sabai Tea" });
+    expect(document.activeElement).toBe(heading);
+    expect(screen.queryByRole("table", { name: "Every shop" })).toBeNull();
   });
 
-  it("offers nothing that sends: the controls are Refresh and one link to each page of each shop", async () => {
-    const { container } = renderWithApi(<ShopsView shops={SHOPS} onOpen={noop} onForget={noop} />, reads());
+  it("goes back to the table with focus on the shop that was open, and reads what is on screen again", async () => {
+    const api = reads();
+    show(api);
+    await loaded();
+    const button = screen.getByRole("button", { name: "Baan Mali" });
+    fireEvent.click(button);
+    await screen.findByRole("heading", { name: "Baan Mali" });
+    const calls = vi.mocked(api.getRoutines).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "All shops" }));
     await screen.findByRole("table", { name: "Every shop" });
-    const pages = ["Messages", "Drafts", "Audit", "Memory", "People", "Model spend", "Connections", "Routines"];
-    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Refresh", ...pages, ...pages]);
-    expect(screen.queryByRole("button", { name: /send|post|publish|approve|propose|reply/i })).toBeNull();
-    expect(container.querySelector("form, textarea, input, select")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Baan Mali" }));
+    // The states are the table's own: both shops are read again on return, which is when a pause made in the shop shows.
+    await waitFor(() => expect(vi.mocked(api.getRoutines).mock.calls.length).toBeGreaterThanOrEqual(calls + 2));
   });
 
-  it("opens a shop's page with the shop's tenant, whichever shop's link was used", async () => {
-    const onOpen = vi.fn();
-    renderWithApi(<ShopsView shops={SHOPS} onOpen={onOpen} onForget={noop} />, reads());
-    await screen.findByRole("table", { name: "Every shop" });
-    fireEvent.click(screen.getByRole("button", { name: "Audit for Sabai Tea" }));
-    fireEvent.click(screen.getByRole("button", { name: "Messages for Baan Mali" }));
-    fireEvent.click(screen.getByRole("button", { name: "Drafts for Baan Mali" }));
-    fireEvent.click(screen.getByRole("button", { name: "Memory for Sabai Tea" }));
-    fireEvent.click(screen.getByRole("button", { name: "People for Sabai Tea" }));
-    fireEvent.click(screen.getByRole("button", { name: "Model spend for Sabai Tea" }));
-    fireEvent.click(screen.getByRole("button", { name: "Connections for Baan Mali" }));
-    fireEvent.click(screen.getByRole("button", { name: "Routines for Sabai Tea" }));
-    expect(onOpen.mock.calls).toEqual([["t2", "audit"], ["t1", "shop"], ["t1", "drafts"], ["t2", "memory"], ["t2", "people"],
-      ["t2", "model"], ["t1", "connections"], ["t2", "routines"]]);
+  it("does not open a shop when a drag across its row ended in a click that left text selected", async () => {
+    show(reads());
+    await loaded();
+    vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "Baan" } as Selection);
+    fireEvent.click(within(screen.getByRole("table", { name: "Every shop" })).getAllByRole("row")[1]!, { detail: 1 });
+    expect(screen.queryByRole("heading", { name: "Baan Mali" })).toBeNull();
+    expect(screen.getByRole("table", { name: "Every shop" })).toBeTruthy();
+  });
+
+  it("hands another page of a shop to the console, with the shop's tenant", async () => {
+    const { onOpen } = show(reads());
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Baan Mali" }));
+    await screen.findByRole("heading", { name: "Baan Mali" });
+    fireEvent.click(screen.getByRole("button", { name: "Audit for Baan Mali" }));
+    expect(onOpen).toHaveBeenCalledWith("t1", "audit");
   });
 });

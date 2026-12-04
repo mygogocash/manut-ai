@@ -1,287 +1,287 @@
-import type { CSSProperties } from "react";
-import { useApi, type AuditPage, type GateShop, type ModelUsage, type PilotApi, type PilotGate, type Shop } from "../api";
-import { formatDate, formatStamp } from "../format";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useApi, type Shop } from "../api";
+import { formatClock } from "../format";
+import { BrandMark } from "../ui/marks";
+import { SearchIcon } from "./console/icons";
+import { OneShop } from "./console/OneShop";
+import type { ShopPage } from "./console/pages";
+import {
+  buildRows,
+  filterRows,
+  nextSort,
+  PAGING_OVER,
+  pageOf,
+  readingOf,
+  sortRows,
+  type ShopReading,
+  type SortColumn,
+  type SortState,
+} from "./console/rows";
+import { OfflineBanner, ReadBanner } from "./console/screens";
+import { ShopCards, ShopsSkeleton, ShopsTable } from "./console/ShopsTable";
+import { consoleStrings } from "./console/strings";
+import { SKELETON_AFTER_MS, STILL_LOADING_AFTER_MS, useDelayed } from "./console/useDelayed";
+import { useDebounced } from "./console/useDebounced";
+import { useNarrow } from "./console/useNarrow";
+import { useShopReadings } from "./console/useShopReadings";
 import { useLoad } from "./useLoad";
-import { errorText, gateWords, isAuthError, modelSpendWords, shopsWords, spendLevel } from "./words";
+import { isAuthError } from "./words";
+import "./console/console.css";
 
-/// The Shops overview: every pilot shop on one page, from routes the console already reads and nothing new. The shop list
-/// (read by the console's side menu and passed in) gives the rows; the pilot gate gives each shop's trial day, whether it has
-/// paid and whether it is active; the model meter gives this month's spend against the shop's cap; and the newest entry of
-/// its audit log says when the log last changed. All of it is read at once, one request each, so a slow shop never holds
-/// up another. A part that could not be read says so in its own cell and is named, with its shop, in a banner above the
-/// table, and is never left out in silence. Each row links to the shop's other pages: the page opens on that shop.
+const W = consoleStrings;
 
-/// The pages a shop's row opens, as the console names them. `shop` is the shop's own messages page.
-export type ShopPage = "shop" | "drafts" | "audit" | "memory" | "people" | "model" | "connections" | "routines";
+/// The Shops page of the redesigned operator console (docs/design/redesign/flows/weblinks.md, "The operator console"): every shop
+/// as a table of four facts, its name, its plan (where it stands on the pilot gate), this month's spend, and its state in
+/// words, with a search on top; a click on a row opens that shop (one shop: its team, its failed runs, its waiting approvals, its
+/// spend, and the one thing an operator may do, pause its team). At phone width the table is a list of cards with the same
+/// four facts, and a table of more than 500 shops is shown 50 at a time with the count.
+///
+/// Nothing here is guessed. The shop list is read by the console's side menu and passed in; the pilot gate gives every plan in
+/// one read; and each shop's spend and routines are read by themselves, a few at a time, so a slow shop never holds up another.
+/// A part not read yet is a bar, a part that could not be read says so in its own cell and is named in a banner, and a state
+/// that is not known says "Checking…" and is never drawn as OK. No customer's message, name or file is read onto this page.
+/// While the browser is offline nothing is read and the table is frozen at what it had, with the time of it, and its actions
+/// are off.
 
-const OPEN_ORDER: readonly ShopPage[] = ["shop", "drafts", "audit", "memory", "people", "model", "connections", "routines"];
+const NO_READINGS: ReadonlyMap<string, ShopReading> = new Map();
 
-/// What reading one thing came to: its answer, or why there is none.
-type Reading<T> = { ok: true; value: T } | { ok: false; error: unknown };
-type ShopReading = { tenant: string; usage: Reading<ModelUsage>; audit: Reading<AuditPage> };
-type Overview = { gate: Reading<PilotGate>; shops: ShopReading[] };
-
-function settle<T>(promise: Promise<T>): Promise<Reading<T>> {
-  return promise.then((value): Reading<T> => ({ ok: true, value }), (error: unknown): Reading<T> => ({ ok: false, error }));
+/// A table of more than 500 shops holds only one page's readings, so it cannot be ordered by what is read: its spend and state
+/// columns are not sortable, and a sort left on one of them from before the table grew is not applied.
+function sortWithoutReadings(sort: SortState | null): SortState | null {
+  return sort && (sort.column === "shop" || sort.column === "plan") ? sort : null;
 }
 
-/// Starts every read before waiting for any, then collects them: one failure never stops another.
-async function readOverview(api: PilotApi, shops: readonly Shop[]): Promise<Overview> {
-  const gate = settle(api.getGate());
-  const each = shops.map((shop) => ({
-    tenant: shop.tenant,
-    usage: settle(api.getModelUsage(shop.tenant)),
-    audit: settle(api.listAudit(shop.tenant, { limit: 1 })),
-  }));
-  return {
-    gate: await gate,
-    shops: await Promise.all(each.map(async (read) => ({ tenant: read.tenant, usage: await read.usage, audit: await read.audit }))),
-  };
-}
-
-export function ShopsView({ shops, listError, onRetry, onOpen, onForget }: {
+export function ShopsView({ shops, list, online, onOpen, onRefused }: {
   shops: Shop[] | null;
-  /// Why the shop list itself could not be read, which the console's side menu reads, when it could not.
-  listError?: unknown;
-  onRetry?: () => void;
+  /// The shop list's own read, which the console's side menu makes: why it failed, if it did, and when it last read well.
+  list: { error: unknown; loadedAt: number | null; reload: () => void };
+  online: boolean;
+  /// Opens another of the console's pages on a shop.
   onOpen: (tenant: string, page: ShopPage) => void;
-  onForget: () => void;
+  /// The API refused the key: the console draws nothing more.
+  onRefused: () => void;
 }) {
   const api = useApi();
-  const overview = useLoad(shops && shops.length > 0 ? () => readOverview(api, shops) : null,
-    `overview:${shops?.map((shop) => shop.tenant).join(",") ?? ""}`);
-  const data = overview.data;
+  const narrow = useNarrow();
+  const [query, setQuery] = useState("");
+  const typed = useDebounced(query);
+  // Clearing the search shows every shop at once; only typing waits for a pause.
+  const applied = query === "" ? "" : typed;
+  const [sort, setSort] = useState<SortState | null>(null);
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<string | null>(null);
 
-  // What could not be read: the gate as a whole, and each shop's parts, so the banner can name them.
-  const failures = data
-    ? (shops ?? []).flatMap((shop) => {
-      const read = data.shops.find((entry) => entry.tenant === shop.tenant);
-      const parts = [
-        ...(read && !read.usage.ok ? [shopsWords.parts.usage] : []),
-        ...(read && !read.audit.ok ? [shopsWords.parts.audit] : []),
-      ];
-      return parts.length > 0 ? [{ name: shop.name, parts }] : [];
-    })
-    : [];
-  const refused = data ? [
-    ...(data.gate.ok ? [] : [data.gate.error]),
-    ...data.shops.flatMap((read) => [...(read.usage.ok ? [] : [read.usage.error]), ...(read.audit.ok ? [] : [read.audit.error])]),
-  ].find(isAuthError) : undefined;
-  const now = Date.now();
-  // Without a shop list there are no rows to read, and the page says why rather than wait for ever.
-  const listFailed = !shops && Boolean(listError);
+  const total = shops?.length ?? 0;
+  const paged = total > PAGING_OVER;
 
+  const gate = useLoad(shops && shops.length > 0 ? () => api.getGate() : null, `gate:${shops?.map((shop) => shop.tenant).join(",") ?? ""}`);
+  const gateRead = useMemo(
+    () => readingOf({ data: gate.data, error: gate.error, loadedAt: gate.loadedAt }),
+    [gate.data, gate.error, gate.loadedAt],
+  );
+
+  // Which shops to read: every one, or on a table of more than 500 only the page on screen.
+  const wanted = useMemo(() => {
+    if (!shops) return [];
+    if (!paged) return shops.map((shop) => shop.tenant);
+    const plain = sortRows(filterRows(buildRows(shops, gateRead, NO_READINGS), applied), sortWithoutReadings(sort));
+    return pageOf(plain, page).items.map((row) => row.tenant);
+  }, [shops, paged, gateRead, applied, sort, page]);
+  const chosen = selected === null ? null : (shops?.find((shop) => shop.tenant === selected) ?? null);
+  const readings = useShopReadings(api, wanted, !online || chosen !== null);
+
+  const rows = useMemo(() => buildRows(shops ?? [], gateRead, readings.byTenant), [shops, gateRead, readings.byTenant]);
+  const shownSort = paged ? sortWithoutReadings(sort) : sort;
+  const ordered = useMemo(() => sortRows(filterRows(rows, applied), shownSort), [rows, applied, shownSort]);
+  const view = paged ? pageOf(ordered, page) : null;
+  const visible = view ? view.items : ordered;
+  const sortable: Record<SortColumn, boolean> = { shop: true, plan: true, month: !paged, state: !paged };
+
+  const failures = useMemo(
+    () =>
+      visible.flatMap((row) => {
+        const read = readings.byTenant.get(row.tenant);
+        const parts = [
+          ...(read?.usage.status === "failed" ? [W.shops.parts.usage] : []),
+          ...(read?.routines.status === "failed" ? [W.shops.parts.health] : []),
+        ];
+        return parts.length > 0 ? [{ name: row.name, parts }] : [];
+      }),
+    [visible, readings.byTenant],
+  );
+
+  const refused = readings.refused || isAuthError(gate.error) || isAuthError(list.error);
+  useEffect(() => {
+    if (refused) onRefused();
+  }, [refused, onRefused]);
+
+  // Back on the table, focus returns to the shop that was open, so a keyboard user is where they were.
+  useEffect(() => {
+    if (chosen !== null || returnTo.current === null) return;
+    const tenant = returnTo.current;
+    returnTo.current = null;
+    const buttons = root.current?.querySelectorAll<HTMLButtonElement>("button[data-tenant]") ?? [];
+    for (const button of buttons) {
+      if (button.dataset.tenant === tenant) button.focus();
+    }
+  }, [chosen]);
+
+  const loadingList = shops === null && !list.error;
+  const showSkeleton = useDelayed(loadingList, SKELETON_AFTER_MS);
+  const stillLoading = useDelayed(loadingList, STILL_LOADING_AFTER_MS);
+
+  function refresh() {
+    list.reload();
+    gate.reload();
+    readings.reload();
+  }
+
+  function open(tenant: string) {
+    returnTo.current = tenant;
+    setSelected(tenant);
+  }
+
+  if (chosen) {
+    return (
+      <OneShop
+        shop={chosen}
+        online={online}
+        offlineNote={offlineText(list.loadedAt, readings.lastReadAt)}
+        onBack={() => setSelected(null)}
+        onOpen={(next) => onOpen(chosen.tenant, next)}
+        onRefused={onRefused}
+      />
+    );
+  }
+
+  const searching = applied.trim() !== "";
   return (
     <>
       <div className="top">
-        <h1>{shopsWords.title}</h1>
+        <h1>{W.shops.title}</h1>
         <div className="acts">
-          <button type="button" className="btn ghost" onClick={overview.reload}>
-            {shopsWords.refresh}
+          <button type="button" className="btn ghost" disabled={!online} onClick={refresh}>
+            {W.shops.refresh}
           </button>
         </div>
       </div>
-      <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-        <p className="hint" style={{ margin: 0, maxWidth: 880 }}>
-          {shopsWords.intro}
-        </p>
-        {listFailed ? (
-          <div className="banner err" role="alert">
-            <span className="grow">{errorText(listError)}</span>
-            {isAuthError(listError) ? (
-              <button type="button" className="btn" style={{ color: "var(--ink)" }} onClick={onForget}>
-                {shopsWords.anotherKey}
-              </button>
-            ) : onRetry ? (
-              <button type="button" className="btn" style={{ color: "var(--ink)" }} onClick={onRetry}>
-                {shopsWords.tryAgain}
-              </button>
-            ) : null}
-          </div>
-        ) : refused ? (
-          <div className="banner err" role="alert">
-            <span className="grow">{errorText(refused)}</span>
-            <button type="button" className="btn" style={{ color: "var(--ink)" }} onClick={onForget}>
-              {shopsWords.anotherKey}
-            </button>
-          </div>
-        ) : data ? (
+      <div className="con-body" ref={root}>
+        {online ? null : <OfflineBanner>{offlineText(list.loadedAt, readings.lastReadAt)}</OfflineBanner>}
+        {list.error && !refused ? (
+          <ReadBanner tone="err" tryAgain={W.shops.tryAgain} onTryAgain={list.reload} disabled={!online}>
+            {W.shops.couldntLoad}
+            {list.loadedAt !== null ? ` ${W.shops.lastLoaded(clockOf(list.loadedAt))}` : ""}
+          </ReadBanner>
+        ) : null}
+        {gate.error && !refused ? (
+          <ReadBanner tone="warn" tryAgain={W.shops.tryAgain} onTryAgain={gate.reload} disabled={!online}>
+            {W.shops.gateFailed}
+          </ReadBanner>
+        ) : null}
+        {failures.length > 0 && !refused ? (
+          <ReadBanner tone="warn" tryAgain={W.shops.tryAgain} onTryAgain={readings.reload} disabled={!online}>
+            {W.shops.partsFailed(failures)}
+          </ReadBanner>
+        ) : null}
+
+        {shops && shops.length > 0 ? (
           <>
-            {!data.gate.ok ? (
-              <div className="banner warn" role="alert">
-                <span className="grow">{shopsWords.gateFailed}</span>
-                <button type="button" className="btn" style={{ color: "var(--ink)" }} onClick={overview.reload}>
-                  {shopsWords.tryAgain}
-                </button>
-              </div>
-            ) : null}
-            {failures.length > 0 ? (
-              <div className="banner warn" role="alert">
-                <span className="grow">{shopsWords.shopsFailed(failures)}</span>
-                <button type="button" className="btn" style={{ color: "var(--ink)" }} onClick={overview.reload}>
-                  {shopsWords.tryAgain}
-                </button>
-              </div>
-            ) : null}
+            <div className="con-search">
+              <SearchIcon />
+              <input
+                type="search"
+                className="input"
+                aria-label={W.shops.searchLabel}
+                placeholder={W.shops.searchLabel}
+                autoComplete="off"
+                spellCheck={false}
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setPage(1);
+                }}
+              />
+            </div>
+            <div className="con-meta" aria-live="polite">
+              {view ? W.shops.range(view.from, view.to, view.total) : W.shops.count(ordered.length, total)}
+            </div>
           </>
         ) : null}
-        {shops && shops.length === 0 ? (
+
+        {shops === null ? (
+          list.error ? null : showSkeleton ? (
+            <>
+              <ShopsSkeleton />
+              {stillLoading ? (
+                <p className="con-meta" role="status">
+                  {W.shops.stillLoading}
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <div className="con-hold" />
+          )
+        ) : shops.length === 0 ? (
           <div className="empty">
-            <h3>{shopsWords.noShops}</h3>
-            <p>{shopsWords.noShopsHint}</p>
+            <BrandMark size={44} />
+            <h3>{W.shops.noShops}</h3>
+            <p>{W.shops.noShopsHint}</p>
           </div>
-        ) : listFailed ? null : !data ? (
-          <div className="skel" style={{ height: 160 }} aria-label={shopsWords.loading} />
+        ) : ordered.length === 0 ? (
+          <div className="empty">
+            <h3>{W.shops.noMatch(applied.trim())}</h3>
+            {searching ? (
+              <button
+                type="button"
+                className="lk"
+                onClick={() => {
+                  setQuery("");
+                  setPage(1);
+                }}
+              >
+                {W.shops.clear}
+              </button>
+            ) : null}
+          </div>
+        ) : narrow ? (
+          <ShopCards rows={visible} onOpen={open} />
         ) : (
-          <div className="tblw">
-            <table aria-label={shopsWords.tableLabel} style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr>
-                  <th scope="col" style={HEAD}>{shopsWords.columns.shop}</th>
-                  <th scope="col" style={HEAD}>{shopsWords.columns.trial}</th>
-                  <th scope="col" style={HEAD}>{shopsWords.columns.paid}</th>
-                  <th scope="col" style={HEAD}>
-                    {data.gate.ok ? shopsWords.columns.active(data.gate.value.rules.trialDays) : shopsWords.columns.activeUnknown}
-                  </th>
-                  <th scope="col" style={HEAD}>{shopsWords.columns.spend}</th>
-                  <th scope="col" style={HEAD}>{shopsWords.columns.audit}</th>
-                  <th scope="col" style={HEAD}>{shopsWords.columns.open}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(shops ?? []).map((shop) => (
-                  <ShopRow
-                    key={shop.tenant}
-                    shop={shop}
-                    gate={data.gate}
-                    read={data.shops.find((entry) => entry.tenant === shop.tenant)}
-                    now={now}
-                    onOpen={onOpen}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ShopsTable
+            rows={visible}
+            sort={shownSort}
+            sortable={sortable}
+            onSort={(column) => {
+              setSort((current) => nextSort(current, column));
+              setPage(1);
+            }}
+            onOpen={open}
+          />
         )}
+
+        {view && view.pageCount > 1 ? (
+          <nav className="con-pager" aria-label={W.shops.pagesLabel}>
+            <button type="button" className="btn" disabled={view.page <= 1} onClick={() => setPage(view.page - 1)}>
+              {W.shops.previous}
+            </button>
+            <span className="grow">{W.shops.pageOf(view.page, view.pageCount)}</span>
+            <button type="button" className="btn" disabled={view.page >= view.pageCount} onClick={() => setPage(view.page + 1)}>
+              {W.shops.next}
+            </button>
+          </nav>
+        ) : null}
       </div>
     </>
   );
 }
 
-/// The canvas's data table look, as the Pilot gate's table has it, kept a real table so a screen reader announces each
-/// shop's row and column.
-const HEAD: CSSProperties = {
-  position: "sticky",
-  top: 0,
-  zIndex: 1,
-  padding: "10px",
-  textAlign: "left",
-  background: "var(--bg)",
-  boxShadow: "0 1px 0 var(--line)",
-  color: "var(--mut)",
-  fontSize: 12.5,
-  fontWeight: 500,
-  whiteSpace: "nowrap",
-};
-const CELL: CSSProperties = {
-  padding: "10px",
-  textAlign: "left",
-  verticalAlign: "top",
-  borderTop: "1px solid var(--line)",
-  fontSize: 13,
-  fontVariantNumeric: "tabular-nums",
-};
-
-const ACTIVE_TAG: Record<GateShop["activeOnDay14"], string> = { yes: "tag ok", no: "tag warn", not_yet: "tag" };
-
-function ShopRow({ shop, gate, read, now, onOpen }: {
-  shop: Shop;
-  gate: Reading<PilotGate>;
-  read: ShopReading | undefined;
-  now: number;
-  onOpen: (tenant: string, page: ShopPage) => void;
-}) {
-  const measured = gate.ok ? gate.value.shops.find((entry) => entry.tenant === shop.tenant) : undefined;
-  const rules = gate.ok ? gate.value.rules : undefined;
-  const unreadable = <span className="mut">{shopsWords.unreadable}</span>;
-  return (
-    <tr>
-      <th scope="row" style={{ ...CELL, fontWeight: 500, whiteSpace: "nowrap" }}>
-        {shop.name}
-        <div className="mut" style={{ fontSize: 12, fontWeight: 400 }}>
-          {shop.ownerName}
-        </div>
-        {/* Where the shop came from: its owner made it in the app, so no operator spoke with them first. */}
-        {shop.selfServe ? (
-          <div style={{ fontWeight: 400, marginTop: 4 }}>
-            <span className="tag" title={shopsWords.selfServeHelp}>
-              {shopsWords.selfServe}
-            </span>
-          </div>
-        ) : null}
-      </th>
-      <td style={CELL}>{measured && rules ? <Trial shop={measured} trialDays={rules.trialDays} /> : unreadable}</td>
-      <td style={{ ...CELL, whiteSpace: "nowrap" }}>
-        {measured && rules ? <Paid shop={measured} priceSatang={rules.priceSatang} /> : unreadable}
-      </td>
-      <td style={CELL}>
-        {measured ? <span className={ACTIVE_TAG[measured.activeOnDay14]}>{gateWords.active[measured.activeOnDay14]}</span> : unreadable}
-      </td>
-      <td style={CELL}>
-        {read?.usage.ok ? (
-          <>
-            <div>{shopsWords.spendOf(read.usage.value.spentSatang, read.usage.value.capSatang)}</div>
-            <span className={modelSpendWords.level[spendLevel(read.usage.value)].className}>
-              {modelSpendWords.level[spendLevel(read.usage.value)].label}
-            </span>
-          </>
-        ) : unreadable}
-      </td>
-      <td style={CELL}>
-        {read?.audit.ok ? (
-          read.audit.value.entries[0] ? formatStamp(read.audit.value.entries[0].at, now) : <span className="mut">{shopsWords.nothingRecorded}</span>
-        ) : unreadable}
-      </td>
-      <td style={CELL}>
-        <span style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px" }}>
-          {OPEN_ORDER.map((page) => (
-            <button
-              key={page}
-              type="button"
-              className="lk"
-              aria-label={shopsWords.openLabel(shopsWords.open[page], shop.name)}
-              onClick={() => onOpen(shop.tenant, page)}
-            >
-              {shopsWords.open[page]}
-            </button>
-          ))}
-        </span>
-      </td>
-    </tr>
-  );
+function clockOf(ms: number): string {
+  return formatClock(new Date(ms).toISOString());
 }
 
-/// The shop's trial as the Pilot gate says it.
-function Trial({ shop, trialDays }: { shop: GateShop; trialDays: number }) {
-  if (shop.day === null) return <span className="mut">{gateWords.startsWhen}</span>;
-  if (shop.trialEnded) {
-    return (
-      <>
-        {gateWords.dayAfter(shop.day)} <span className="tag">{gateWords.trialEnded}</span>
-      </>
-    );
-  }
-  return <>{gateWords.dayOf(shop.day, trialDays)}</>;
-}
-
-function Paid({ shop, priceSatang }: { shop: GateShop; priceSatang: number }) {
-  if (shop.paid && shop.paidAt) {
-    return (
-      <>
-        <span className="tag ok">{gateWords.paidTag}</span> {formatDate(shop.paidAt)}
-      </>
-    );
-  }
-  if (shop.paidSatang > 0) return <>{gateWords.partly(shop.paidSatang, priceSatang)}</>;
-  return <span className="mut">{gateWords.notYet}</span>;
+/// What the offline banner says: the time of the last good read of anything on screen, or that nothing was read yet.
+function offlineText(listLoadedAt: number | null, lastReadAt: number | null): string {
+  const asOf = Math.max(listLoadedAt ?? 0, lastReadAt ?? 0);
+  return asOf > 0 ? W.offline.asOf(clockOf(asOf)) : W.offline.nothingLoaded;
 }
