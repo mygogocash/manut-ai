@@ -256,10 +256,12 @@ describe("238b: removing a routine", () => {
     const shop = await setupShop(); const { headers } = await linkedOwner(shop); const id = await make(headers);
     const ask = await open(headers, id); expect((await settle(headers, ask)).status).toBe(200);
     for (const actor of [undefined, { kind: "system" }, { kind: "owner", id: "owner-session" }]) {
-      const direct = await tenantCall(bindings, shop.tenant, "/routines/remove", { method: "POST",
-        headers: { "content-type": "application/json", "x-routines": "1" },
-        body: JSON.stringify({ tenant: shop.tenant, routineId: id, ...(actor ? { actor } : {}) }) });
-      expect([actor, direct.status, await direct.json()]).toEqual([actor, 400, { error: "invalid_request" }]);
+      for (const owner of [{}, { owner: "owner-session" }]) {
+        const direct = await tenantCall(bindings, shop.tenant, "/routines/remove", { method: "POST",
+          headers: { "content-type": "application/json", "x-routines": "1" },
+          body: JSON.stringify({ tenant: shop.tenant, routineId: id, ...owner, ...(actor ? { actor } : {}) }) });
+        expect([actor, owner, direct.status, await direct.json()]).toEqual([actor, owner, 400, { error: "invalid_request" }]);
+      }
     }
     expect(await listed(headers)).toEqual([id]);
     expect(await admin("POST", "/v1/admin/routines/remove", { tenant: shop.tenant, routineId: id }))

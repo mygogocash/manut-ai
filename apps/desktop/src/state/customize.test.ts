@@ -88,7 +88,9 @@ describe("what the store asks of the runtime for the team's routines", () => {
     expect(routine).toMatchObject({ when: "Every day at 15:00", enabled: true, asksFirst: false });
     expect((await actions.routinePause(shop, routine.id)).routine).toMatchObject({ enabled: false, next: null });
     expect((await actions.routineResume(shop, routine.id)).routine).toMatchObject({ enabled: true });
-    expect(await actions.routineRemove(shop, routine.id)).toEqual({ routine: routine.id });
+    const ask = await actions.routineRemoval(shop, routine.id, routine.name);
+    await actions.routineRemovalDecision(shop, ask, true);
+    expect(await actions.routineRemove(shop, routine.id, ask.id)).toEqual({ routine: routine.id });
     expect((await actions.routineList()).routines.map((r) => r.id)).not.toContain(routine.id);
   });
 

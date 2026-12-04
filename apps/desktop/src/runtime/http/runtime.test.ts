@@ -274,7 +274,7 @@ describe("writing", () => {
     // What the team knows, the team it gives routines to, and Buddy's chat are a shop's, so a person in no shops has none: it says so.
     // Every other write of theirs says it is not yet.
     const noShop = (op: string) => (op.startsWith("memory.") ? t("memory.err.noShop") : op === "chat.send" || op === "thread.create" ? t("rt.chat.noShop") : t("routines.err.noShop"));
-    const shopOnly = (op: string) => op.startsWith("memory.") || op === "routine.create" || op === "routine.remove" || op === "chat.send" || op === "thread.create";
+    const shopOnly = (op: string) => op.startsWith("memory.") || op === "routine.create" || op.startsWith("routine.remov") || op === "chat.send" || op === "thread.create";
     for (const op of WRITE_OPS.filter((op) => op !== "approval.respond" && op !== "clarify.respond"))
       expect(await refusal(req(op, { bot: "buddy", request_id: "action-1@1", choice: "once", text: "hi", job: "sched-1", shop: null, fact: "f1", routine: "sched-1", name: "Remind me", action: "draft", trigger: { kind: "daily", at: "15:00" } })), op).toEqual(
         shopOnly(op) ? { code: "no_shop", message: noShop(op) } : { code: "not_yet", message: t("rt.notYet") },

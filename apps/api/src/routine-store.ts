@@ -22,6 +22,10 @@
 /// here: they are the owner's fact in what the team knows (memory-store.ts), and a question keeps only that fact's id,
 /// so the owner's Forget removes the words everywhere.
 ///
+/// Removal. An owner removes a routine only through the shared removal approval (item 238b, removal-approval.ts): each ask is a
+/// record of its own, `routine-removal:${tenant}:${approvalId}`, and the yes is consumed in the transaction that removes the
+/// routine. The operator's relay alone still removes on the id (`routineTenantRoute`).
+///
 /// Only the Worker reaches these paths, and writes also need its `x-routines` header, the same defence in depth as
 /// `x-memory` and `x-pilot`.
 

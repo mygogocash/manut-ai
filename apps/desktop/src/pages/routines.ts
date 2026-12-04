@@ -243,7 +243,7 @@ export interface RoutineCalls {
   routineCreate(params: NewRoutine): Promise<{ routine: RoutineRow }>;
   routinePause(routine: string): Promise<{ routine: RoutineRow }>;
   routineResume(routine: string): Promise<{ routine: RoutineRow }>;
-  routineRemove(routine: string): Promise<{ routine: string }>;
+  routineRemove(routine: string, approval: string): Promise<{ routine: string }>;
 }
 
 /** The store's actions as the page calls them: each change names the shop (`routine.*` in src/runtime/routines.ts). */
@@ -251,7 +251,7 @@ export interface RoutineActions {
   routineCreate(shop: string | null, params: NewRoutine): Promise<{ routine: RoutineRow }>;
   routinePause(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineResume(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
-  routineRemove(shop: string | null, routine: string): Promise<{ routine: string }>;
+  routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
 }
 
 /** The actions for `shop`, the one the list on the page was read for. A change never goes to the shop the switcher shows by the
@@ -261,12 +261,13 @@ export function routineCallsFor(actions: RoutineActions, shop: string | null): R
     routineCreate: (params) => actions.routineCreate(shop, params),
     routinePause: (routine) => actions.routinePause(shop, routine),
     routineResume: (routine) => actions.routineResume(shop, routine),
-    routineRemove: (routine) => actions.routineRemove(shop, routine),
+    routineRemove: (routine, approval) => actions.routineRemove(shop, routine, approval),
   };
 }
 
-/** What the owner did: added the routine the form describes, flipped a routine's switch, or removed one. */
-export type RoutineDo = { what: "save"; form: RoutineForm } | { what: "switch"; row: RoutineRow } | { what: "remove"; row: RoutineRow };
+/** What the owner did: added the routine the form describes, flipped a routine's switch, or removed one with the settled yes its
+ *  Remove question holds (`approval`, item 238b). */
+export type RoutineDo = { what: "save"; form: RoutineForm } | { what: "switch"; row: RoutineRow } | { what: "remove"; row: RoutineRow; approval: string };
 
 export interface RoutineStep {
   rows: RoutineRow[];
@@ -284,7 +285,7 @@ const MOVED_ON = new Set(["unavailable"]);
 export async function routineDo(calls: RoutineCalls, rows: readonly RoutineRow[], todo: RoutineDo): Promise<RoutineStep> {
   const done = await routineStep<RoutineRow | string>(async () => {
     if (todo.what === "save") return (await calls.routineCreate(formParams(todo.form))).routine;
-    if (todo.what === "remove") return (await calls.routineRemove(todo.row.id)).routine;
+    if (todo.what === "remove") return (await calls.routineRemove(todo.row.id, todo.approval)).routine;
     return (await (todo.row.enabled ? calls.routinePause(todo.row.id) : calls.routineResume(todo.row.id))).routine;
   });
   if (done.ok) {
