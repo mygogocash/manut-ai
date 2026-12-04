@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { removalAsk, type RemovalCalls } from "./automationRemoval";
+import { formLife, removalAsk, type RemovalCalls } from "./automationRemoval";
 
 function calls(over: Partial<RemovalCalls> = {}) {
   const log: unknown[][] = [];
@@ -50,5 +50,18 @@ describe("the Automations page's Delete question on Connected", () => {
     await ask.approve();
     shop = "shop-b";
     expect(log.map((l) => l[1])).toEqual(["shop-a", "shop-a"]);
+  });
+});
+
+describe("a save that outlives its form", () => {
+  it("closes the form it began in, and does not close one that replaced it", () => {
+    const first = formLife();
+    const second = formLife();
+    let closed = 0;
+    first.end();
+    first.closeIfAlive(() => closed++);
+    expect(closed).toBe(0);
+    second.closeIfAlive(() => closed++);
+    expect(closed).toBe(1);
   });
 });

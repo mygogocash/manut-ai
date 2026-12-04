@@ -9,7 +9,7 @@ import { useStore } from "../state/store";
 import { t } from "../i18n";
 import { runtimeKind } from "../runtime";
 import { RemovalIntent } from "../runtime/removalIntent";
-import { removalAsk } from "./automationRemoval";
+import { formLife, removalAsk } from "./automationRemoval";
 import { RoutineFormView } from "./CustomizePage";
 import { FORM_START, formProblem, ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutinesAction } from "./routines";
 import { RunOnce } from "./RunOnce";
@@ -498,9 +498,18 @@ function Detail({
 function NewRoutineForm({ onDone }: { onDone: () => void }) {
   const s = useStore();
   const [ui, dispatch] = useReducer(routinesReduce, ROUTINES_START, (start) => routinesReduce(start, { type: "open" }));
+  // The form is remounted by a shop switch while a save may still be pending; that save must not close the new form.
+  const life = useRef(formLife());
+  useEffect(() => {
+    // Strict mode runs an effect's cleanup and then the effect again on the same instance, so a fresh life begins each time.
+    life.current = formLife();
+    const mine = life.current;
+    return () => mine.end();
+  }, []);
   const add = async () => {
     const form = ui.form;
     if (!form || ui.saving) return;
+    const mine = life.current;
     // The package says whether this is a routine before anything is sent; the runtime says it again.
     const problem = formProblem(form);
     if (problem) return dispatch({ type: "problem", reason: problem });
@@ -511,7 +520,7 @@ function NewRoutineForm({ onDone }: { onDone: () => void }) {
       dispatch(step.action);
       // Whether it was made or the answer was lost, the list is read again, so the page shows what the API holds.
       if (step.action.type === "done" || step.reread) await s.loadAutomations();
-      if (step.action.type === "done") onDone();
+      if (step.action.type === "done") mine.closeIfAlive(onDone);
     } catch (e) {
       dispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
     }

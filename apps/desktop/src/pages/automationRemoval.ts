@@ -23,3 +23,19 @@ export function removalAsk(calls: RemovalCalls, routine: string, name: string): 
     decide: (approval, approve) => calls.routineRemovalDecision(shop, approval, approve).then(() => undefined),
   });
 }
+
+/** Whether one mounted instance of a form is still the one on screen. A save that outlives its form (a shop switch remounts it) must
+ *  not close the replacement form the owner has since started typing in, so `onDone` runs only while the instance that began the
+ *  save is alive. The routine itself is made either way; only the close is skipped. */
+export function formLife(): { alive: () => boolean; end: () => void; closeIfAlive: (close: () => void) => void } {
+  let live = true;
+  return {
+    alive: () => live,
+    end: () => {
+      live = false;
+    },
+    closeIfAlive: (close) => {
+      if (live) close();
+    },
+  };
+}
