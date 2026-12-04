@@ -322,7 +322,8 @@ export function OpsConsole() {
         </div>
       </nav>
 
-      <div className="mainc">
+      {/* The page's main landmark, so a screen reader can jump past the side menu to what the page is about. */}
+      <main className="mainc">
         {/* The Shops page says its own offline state, with the time its table is frozen at; every other page gets this line. */}
         {hasKey && !online && page !== "overview" ? (
           <div style={{ padding: "12px 16px 0" }}>
@@ -517,7 +518,7 @@ export function OpsConsole() {
             ) : null}
           </>
         )}
-      </div>
+      </main>
     </div>
   );
 }

@@ -209,6 +209,16 @@ describe("the side menu", () => {
     expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBeNull();
   });
 
+  it("has one main landmark beside the menu, holding the page, so a screen reader can skip the menu", async () => {
+    signedIn();
+    renderWithApi(<OpsConsole />, fakeApi());
+    const nav = await menu();
+    const main = screen.getByRole("main");
+    expect(main.contains(nav)).toBe(false);
+    fireEvent.click(within(nav).getByRole("button", { name: "Shops" }));
+    expect(await within(main).findByRole("heading", { name: "Shops" })).toBeTruthy();
+  });
+
   it("opens the Shops table from Shops, one shop from its row, and another page on that shop from its Open links", async () => {
     signedIn();
     const api = fakeApi();
