@@ -4,6 +4,7 @@ import { formatStamp } from "../../format";
 import { useLoad } from "../useLoad";
 import { isAuthError, memberName, routinesErrorText, runText, shopsWords } from "../words";
 import { Pending, SpendCell, StateCell, Unreadable } from "./cells";
+import { withDeadline } from "./deadline";
 import { ageText, failedRunsOf, healthOf, waitingOf, type Health } from "./health";
 import { ArrowLeftIcon } from "./icons";
 import { offlineText } from "./offline";
@@ -18,6 +19,23 @@ import "./console.css";
 const W = consoleStrings;
 
 const MEMBERS: readonly WorkerMember[] = ["nam", "pim", "ton"];
+
+/// What a pause that went through left behind on the page.
+type Done = {
+  /// The reason that was typed, which is shown back and never sent.
+  reason: string;
+  /// The team as the pause answered, or null when it did not say.
+  team: Team | null;
+  /// The routines read that was on screen when the pause answered: it says nothing about the pause, so only another read, made after it,
+  /// may outdate the confirmation. A read is told from another by being a different object, not by its time, which two reads may share
+  /// and a clock may take back.
+  readBefore: RoutinesView | null;
+  /// When the pause answered, in epoch milliseconds: the time of the team the page shows until a read made after it has come back.
+  at: number;
+  /// A read made after the pause has come back well. From then on the page is told what it read, and the pause's own answer is never
+  /// asked again, even when a later read fails: it would bring back a team that the read after the pause had already corrected.
+  superseded: boolean;
+};
 
 /// How often the age of the oldest waiting approval is drawn again while the page is open and online: often enough that "under 1 min"
 /// is not still there ten minutes later, and no request is made for it.
@@ -51,17 +69,25 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
 }) {
   const api = useApi();
   // Held while offline, as the table's reads are: an answer that lands after the browser went offline does not move a page that
-  // says it is frozen, and the page reads again when the browser is back.
-  const routines = useLoad(() => api.getRoutines(shop.tenant), `one:routines:${shop.tenant}`, { hold: !online });
-  const usage = useLoad(() => api.getModelUsage(shop.tenant), `one:usage:${shop.tenant}`, { hold: !online });
-  const actions = useLoad(() => api.listActions(shop.tenant), `one:actions:${shop.tenant}`, { hold: !online });
+  // says it is frozen, and the page reads again when the browser is back. Each read is given up on at the deadline, as the table's are:
+  // a request that never comes back is a fact that could not be read, with the way to read again, and not a bar for ever, and Pause is
+  // not kept off for ever by the read that checks a failed pause.
+  const routines = useLoad(
+    () => withDeadline((options) => api.getRoutines(shop.tenant, options)),
+    `one:routines:${shop.tenant}`,
+    { hold: !online },
+  );
+  const usage = useLoad(
+    () => withDeadline((options) => api.getModelUsage(shop.tenant, undefined, options)),
+    `one:usage:${shop.tenant}`,
+    { hold: !online },
+  );
+  const actions = useLoad(() => withDeadline(() => api.listActions(shop.tenant)), `one:actions:${shop.tenant}`, { hold: !online });
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pauseError, setPauseError] = useState<string | null>(null);
-  /// The reason that was typed, once the team is paused, the team as the pause left it, and the routines read that was on screen at
-  /// that moment: it says nothing about the pause, so only another read, made after it, may outdate the confirmation (see below).
-  /// A read is told from another by being a different object, not by its time, which two reads may share and a clock may take back.
-  const [done, setDone] = useState<{ reason: string; team: Team | null; readBefore: RoutinesView | null } | null>(null);
+  /// Set once the team is paused (see `Done`, and below).
+  const [done, setDone] = useState<Done | null>(null);
   const routinesOnScreen = useRef(routines.data);
   routinesOnScreen.current = routines.data;
   /// A pause that failed is being checked: the team is read again, and Pause is not offered until that read has answered, so a
@@ -114,10 +140,16 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   const usageRead = readingOf(usage);
   const actionsRead = readingOf(actions);
   const read = routinesRead.status === "ok" ? routinesRead.value : null;
+  // A read made after the pause has come back well: the pause's own answer has done its work and is not asked again (`Done.superseded`).
+  // Set in the render, so that no drawing of the page can show the old answer after the read that corrected it.
+  if (done !== null && !done.superseded && read !== null && read !== done.readBefore) setDone({ ...done, superseded: true });
   // What the pause answered with stands for the team until a read made after it has come back: while the read on screen is the one from
   // before the pause, and also while there is none, because the routines had not been read when the pause was made or could not be since.
-  // The confirmation and the team do not disagree for as long as the read is slow, or fails.
-  const acknowledged = done !== null && done.team !== null && (read === null || read === done.readBefore) ? done.team : null;
+  // The confirmation and the team do not disagree for as long as the read is slow, or fails; and once a newer read has come back, a
+  // later one that fails leaves the team unread, and does not bring the pause's answer back.
+  const acknowledged = done !== null && done.team !== null && !done.superseded && (read === null || read === done.readBefore) ? done.team : null;
+  // The team on screen is the pause's answer for as long as that stands, and the page says when it was read like any other fact.
+  const acknowledgedAt = acknowledged !== null && done !== null ? done.at : null;
   // The routines, which carry the failed runs, are only ever what was read; only their team is the acknowledged one.
   const view: RoutinesView | null = read !== null && acknowledged !== null ? { ...read, team: acknowledged } : read;
   const team: Team | null = view?.team ?? acknowledged;
@@ -173,7 +205,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
     try {
       const team = await api.pauseTeam({ tenant: shop.tenant });
       if (!live.current) return;
-      setDone({ reason, team: team ?? null, readBefore: routinesOnScreen.current });
+      setDone({ reason, team: team ?? null, readBefore: routinesOnScreen.current, at: Date.now(), superseded: false });
       setUnsure(false);
       setAsking(false);
       routines.reload();
@@ -219,7 +251,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
       </div>
       <div className="con-one">
         {online ? null : (
-          <OfflineBanner>{offlineText(shownAt(routinesRead), shownAt(usageRead), shownAt(actionsRead))}</OfflineBanner>
+          <OfflineBanner>{offlineText(shownAt(routinesRead), shownAt(usageRead), shownAt(actionsRead), acknowledgedAt)}</OfflineBanner>
         )}
         {couldntRead ? (
           <ReadBanner tone="warn" tryAgain={W.oneShop.tryAgain} onTryAgain={refresh} disabled={!online}>
