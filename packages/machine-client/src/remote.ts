@@ -154,7 +154,9 @@ export type AskNote =
   /// The machine does not show that file from afar: its lane does not list it now, or it is git's own or ignored (item 278h).
   | "path_refused"
   /// The machine could not read the lane's files or that file, or sent something this client cannot show (item 278h).
-  | "unread";
+  | "unread"
+  /// The machine is kept for other projects than the one a start named, and refused it (part 14, item 278f): its role changed after the pick was shown.
+  | "role";
 
 export interface AskState {
   readonly busy: "allow" | "no" | "answer" | null;
@@ -284,6 +286,9 @@ export function noteFor(reason: unknown, request?: string): AskNote {
       return "path_refused";
     case "unread":
       return "unread";
+    // A start outside what the machine is kept for (part 14, item 278f): said in its own words, never as a passkey's.
+    case "role":
+      return "role";
     default:
       // Every passkey refusal (wrong_credential, no_verification, counter, bad_signature, ...).
       return "passkey_refused";
