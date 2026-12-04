@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { MockHost, type MockCall } from "../sessions/host";
-import { editorsOf, editorWhy, EDITOR_IDS, openFileInEditor, openFolderInEditor, readEditorPref, resolveEditor, setEditorPref, type EditorAt, type EditorHost, type EditorInfo } from "./editor";
+import { editorPrefFor, editorsOf, editorWhy, EDITOR_IDS, openFileInEditor, openFolderInEditor, parseProjectEditors, projectEditor, projectOfFolder, projectsWithOwnEditor, readEditorPref, resolveEditor, setEditorPref, setFolderRows, setProjectEditor, type EditorAt, type EditorHost, type EditorInfo } from "./editor";
 
 const VS = { id: "vscode", label: "Visual Studio Code" };
 const CUR = { id: "cursor", label: "Cursor" };
@@ -197,5 +197,72 @@ describe("the mock host", () => {
     await expect(openFolderInEditor(host, "/w/shop")).rejects.toThrow("not there any more");
     g.__manutEditors = [];
     expect(await host.editors()).toEqual([]);
+  });
+});
+
+describe("an editor chosen for one project (item 280)", () => {
+  const rows = [
+    { cwd: "/w/shop", lane: { dir: "/w/shop-lanes/a" } },
+    { cwd: "/w/blog" },
+  ];
+
+  it("keeps an id of the list by the project's folder, and nothing else", () => {
+    expect(projectEditor("/w/shop")).toBeNull();
+    expect(setProjectEditor("/w/shop/", "zed")).toBe(true);
+    // the trailing slash is the same project
+    expect(projectEditor("/w/shop")).toBe("zed");
+    expect(projectsWithOwnEditor()).toEqual(["/w/shop"]);
+    // a command, a path or an empty folder is refused and changes nothing
+    for (const bad of ["/usr/bin/code", "code --wait", "", "idea"]) expect(setProjectEditor("/w/shop", bad)).toBe(false);
+    expect(setProjectEditor("", "zed")).toBe(false);
+    expect(projectEditor("/w/shop")).toBe("zed");
+    expect(setProjectEditor("/w/shop", null)).toBe(true);
+    expect(projectEditor("/w/shop")).toBeNull();
+    expect(projectsWithOwnEditor()).toEqual([]);
+  });
+
+  it("reads a damaged or foreign record as none, and drops a value outside the list or a relative folder", () => {
+    expect(parseProjectEditors("{not json")).toEqual({});
+    expect(parseProjectEditors("[1]")).toEqual({});
+    expect(parseProjectEditors(JSON.stringify({ "/w/a": "cursor", "/w/b": "sh", rel: "zed", "C:\\w\\c": "vscode", "\\\\srv\\s": "zed" }))).toEqual({ "/w/a": "cursor", "C:\\w\\c": "vscode", "\\\\srv\\s": "zed" });
+  });
+
+  it("finds a folder's project: a lane's own folder, a folder inside it, the project itself, else the folder", () => {
+    expect(projectOfFolder("/w/shop-lanes/a", rows)).toBe("/w/shop");
+    expect(projectOfFolder("/w/shop-lanes/a/src", rows)).toBe("/w/shop");
+    expect(projectOfFolder("/w/shop/", rows)).toBe("/w/shop");
+    expect(projectOfFolder("/w/shop-lanes/ab", rows)).toBe("/w/shop-lanes/ab");
+    expect(projectOfFolder("/w/other", rows)).toBe("/w/other");
+    // the longest working folder wins: a lane of another project inside this project's folder
+    const nested = [...rows, { cwd: "/w/blog", lane: { dir: "/w/shop/lane" } }];
+    expect(projectOfFolder("/w/shop/lane/x", nested)).toBe("/w/blog");
+  });
+
+  it("opens a project's folders, a lane's too, in its own editor and every other in the one for all projects", async () => {
+    setFolderRows(() => rows);
+    setEditorPref("vscode");
+    setProjectEditor("/w/shop", "zed");
+    const f = fake([VS, ZED]);
+    await openFolderInEditor(f.host, "/w/shop");
+    await openFolderInEditor(f.host, "/w/shop-lanes/a");
+    await openFolderInEditor(f.host, "/w/blog");
+    expect(f.opened).toEqual([["/w/shop", "zed"], ["/w/shop-lanes/a", "zed"], ["/w/blog", "vscode"]]);
+    expect(editorPrefFor("/w/shop")).toBe("zed");
+    expect(editorPrefFor(null)).toBe("vscode");
+    // a project's editor removed from this computer falls back to the first found, as the one for all projects does
+    const g = fake([VS]);
+    await openFolderInEditor(g.host, "/w/shop");
+    expect(g.opened).toEqual([["/w/shop", "vscode"]]);
+    setFolderRows(() => []);
+  });
+
+  it("opens a file the same way", async () => {
+    setFolderRows(() => rows);
+    setProjectEditor("/w/shop", "cursor");
+    const seen: [string, string, string | undefined][] = [];
+    const host: EditorHost = { editors: async () => [VS, CUR], openInEditor: async (cwd, id, at) => void seen.push([cwd, id, at?.path]) };
+    await openFileInEditor(host, "/w/shop-lanes/a", { path: "a.ts" });
+    expect(seen).toEqual([["/w/shop-lanes/a", "cursor", "a.ts"]]);
+    setFolderRows(() => []);
   });
 });

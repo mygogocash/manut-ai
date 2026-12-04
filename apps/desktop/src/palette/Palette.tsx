@@ -191,7 +191,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   const windowOn = useSecondWindowOn();
   const codeView = useCodeView();
   const files = useFiles(places.laneFiles?.dir ?? null, "", mode === "files");
-  const editor = useEditorChoice(getHost());
+  const editor = useEditorChoice(getHost(), places.editorSession?.folder ?? places.editorProject?.folder);
   const { jobs } = useJobList();
   const wf = useWorkflows();
   const wfOn = useWorkflowSettings().on;
