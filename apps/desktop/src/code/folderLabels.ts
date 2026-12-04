@@ -25,11 +25,14 @@ function holders(path: string): string[] {
  *  of the others, so "in a" says which one it is: `/home/you/code/shop` and `/home/you/work/shop` are "shop (in code)" and "shop (in
  *  work)", `/a/site/shop` and `/b/site/shop` are "shop (in a)" and "shop (in b)". A folder with no such holder is named by the folder
  *  it is in; where two would meet, the one with fewer holders left keeps the name and the other moves up to one no label names yet,
- *  whatever the order of `paths`. Still one name each, never the names between, which would be a path in all but its slashes;
- *  folders nested so that no single name is left for one stay alike (rare). */
+ *  and a tie goes to the path first in order, so the labels never hang on the order of `paths`. Still one name each, never the names
+ *  between, which would be a path in all but its slashes. The one exception: folders left with no holder's name of their own, as
+ *  `/work/shop` and `/work/work/shop`, every folder above both being "work", stay alike, since only a path would tell them apart; the
+ *  Developer view shows it. */
 export function folderLabels(paths: readonly string[]): Map<string, string> {
   const byName = new Map<string, string[]>();
-  for (const p of new Set(paths)) {
+  // in one order whatever order they came in, so equal claims on a name always settle the same way
+  for (const p of [...new Set(paths)].sort()) {
     const name = folderName(p);
     byName.set(name, [...(byName.get(name) ?? []), p]);
   }

@@ -83,6 +83,22 @@ describe("a folder's name where the room shows no path", () => {
     for (const order of orders) expect(folderLabels(order), order.join(" ")).toEqual(want);
   });
 
+  it("settles two equal claims on one name the same way in either order", () => {
+    // both start as "in a" and each has two holders left; by order alone they came out as a and b one way, c and a the other
+    const want = new Map([
+      ["/b/c/a/shop", "shop (in a)"],
+      ["/c/b/a/shop", "shop (in b)"],
+    ]);
+    expect(folderLabels(["/b/c/a/shop", "/c/b/a/shop"])).toEqual(want);
+    expect(folderLabels(["/c/b/a/shop", "/b/c/a/shop"])).toEqual(want);
+  });
+
+  it("leaves alike only folders that no single name tells apart, as /work/shop and /work/work/shop, where only a path would", () => {
+    const labels = folderLabels(["/work/shop", "/work/work/shop"]);
+    expect(labels.get("/work/shop")).toBe("shop (in work)");
+    expect(labels.get("/work/work/shop")).toBe("shop (in work)");
+  });
+
   it("names a folder at the disk's top by its name alone: the top is no folder's name to go by", () => {
     const labels = folderLabels(["/shop", "/x/shop"]);
     expect(labels.get("/shop")).toBe("shop");
