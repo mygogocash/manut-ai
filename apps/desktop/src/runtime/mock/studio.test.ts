@@ -38,7 +38,14 @@ describe("Practice's sample world is a design studio", () => {
   it("keeps a money request among the sample asks, so a refund still waits for its owner as before", () => {
     const money = sampleAsks("buddy", T0).filter((a) => a.kind === "money");
     expect(money.length).toBeGreaterThanOrEqual(2);
-    expect(money.every((a) => a.ev.choices.length > 0 || a.ev.pass_on !== undefined || a.shop.role === "helper" || a.shop.role === "owner")).toBe(true);
+    // Each role is checked on its own: the owner may decide (once or deny), the helper may only pass it on.
+    for (const a of money.filter((m) => m.shop.role === "owner")) expect(a.ev.choices).toEqual(["once", "deny"]);
+    for (const a of money.filter((m) => m.shop.role === "helper")) {
+      expect(a.ev.choices).toEqual([]);
+      expect(a.ev.pass_on).toBe(true);
+    }
+    expect(money.some((m) => m.shop.role === "owner")).toBe(true);
+    expect(money.some((m) => m.shop.role === "helper")).toBe(true);
   });
 
   it("serves the sample sign-ins, books and people through the runtime without the old words", async () => {

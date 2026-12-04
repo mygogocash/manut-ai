@@ -15,7 +15,7 @@ export const home: Record<keyof typeof en, string> = {
   "home.chip.chat2": "解释昨天的销售",
   "home.chip.chat3": "起草 12.12 帖子",
   "home.chip.chat4": "设置例行任务",
-  "home.chip.make1": "做一个预订页面",
+  "home.chip.make1": "做一个客户门户页面",
   "home.chip.make2": "修复库存同步",
   "home.chip.make3": "做一个预约表单",
   "home.chip.make4": "在结账中加入 PromptPay",

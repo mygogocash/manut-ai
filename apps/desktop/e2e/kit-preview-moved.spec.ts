@@ -112,9 +112,9 @@ test("a project whose main has not moved under it says nothing, and the note goe
   await expect(page.getByTestId("kit-moved")).toHaveCount(0);
 });
 
-test("a secret the code reads is a sample until the owner adds one, and Add the shop ID says the vault comes later", async ({ page }) => {
+test("a secret the code reads is a sample until the owner adds one, and Add the merchant ID says the vault comes later", async ({ page }) => {
   await startIn(page, "/kit shop");
-  await expect(page.getByText("The QR code reads the shop ID from PROMPTPAY_ID.")).toBeVisible();
+  await expect(page.getByText("The QR code reads the merchant ID from PROMPTPAY_ID.")).toBeVisible();
   await openCode(page);
   const row = page.getByTestId("kit-sample");
   await expect(row).toHaveCount(1);

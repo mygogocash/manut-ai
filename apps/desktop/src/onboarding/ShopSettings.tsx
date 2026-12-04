@@ -8,7 +8,8 @@ import { Row } from "../settings/DevRow";
 import { accountLabel, type ShopProfile } from "./shop";
 
 export function ShopSettings({ shop, onSetUp }: { shop: ShopProfile; onSetUp: () => void }) {
-  const known = !!(shop.person || shop.shop);
+  // A profile with no name but a chosen kind, member or line about the work is still saved, so it is not "not set up".
+  const known = !!(shop.person || shop.shop || shop.does || shop.role || shop.kinds.length || shop.members.length);
   return (
     <>
       <div className="st-gh st-gh0">{t("onb.set.title")}</div>

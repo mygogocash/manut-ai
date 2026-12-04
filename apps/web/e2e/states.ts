@@ -190,7 +190,7 @@ export const STATES: PageState[] = [
     name: "the permission step, for a workspace with a long Thai name",
     path: "/approve/demo-long-thai",
     reach: (page) => tap(page, "Approve"),
-    shows: "Allow Manut AI to send messages for ร้านเทียนหอมและน้ำมันหอมระเหยบ้านสวนมะลิ",
+    shows: "Allow Manut AI to send messages for สตูดิโอออกแบบนอร์ทไลท์และบริการถ่ายภาพแบรนด์ สาขาเชียงใหม่ ถนนนิมมานเหมินท์",
     buttons: ["Allow and send this reply", "Not now"],
   },
   {
@@ -295,7 +295,7 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "a workspace with a long Thai name waits for the owner",
     path: "/delete/demo-delete-long",
-    shows: "Delete everything Manut AI stores for ร้านขนมไทยโบราณและเครื่องแกงสดบ้านคุณยายสมศรี",
+    shows: "Delete everything Manut AI stores for สตูดิโอปั้นดินและเวิร์กช็อปงานฝีมือของคุณยายสมศรี สาขาเชียงใหม่ ถนนนิมมานเหมินท์ ซอย 9",
     buttons: ["Delete everything", "Keep my data"],
   },
   {

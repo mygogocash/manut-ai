@@ -122,6 +122,28 @@ describe("the first-run setup in the store", () => {
     expect(store.getState()).toBe(s);
   });
 
+  it("keeps adding the other chosen members when one addition is refused", async () => {
+    memoryStorage();
+    const store = await demoStore();
+    const a = store.actions;
+    const offered = (templates?: string[]): TeamState => ({ paused: false, since: null, members: [], routines: 0, running: [], templates });
+    vi.spyOn(a, "teamState").mockResolvedValue(offered(["nam", "ton"]));
+    const add = vi.spyOn(a, "teamAdd").mockImplementation(async (name) => {
+      if (name === "nam") throw new Error("refused");
+      return offered([]);
+    });
+    a.firstRunDo({ type: "next" });
+    a.firstRunDo({ type: "next" });
+    a.firstRunDo({ type: "kind", kind: "customers" });
+    a.firstRunDo({ type: "kind", kind: "documents" });
+    a.firstRunDo({ type: "next" });
+    a.firstRunDo({ type: "member", name: "nam" });
+    a.firstRunDo({ type: "member", name: "ton" });
+    a.firstRunEnd();
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(2));
+    expect(add.mock.calls.map((c) => c[0]).sort()).toEqual(["nam", "ton"]);
+  });
+
   it("adds the members chosen on Your team where the runtime offers them, and nothing in Practice's fixed team", async () => {
     memoryStorage();
     const store = await demoStore();

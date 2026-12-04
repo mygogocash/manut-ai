@@ -131,10 +131,10 @@ test("asks from both shops wait in one Needs you, each naming its shop, and a he
   await expect(rows).toHaveCount(2);
   // newest first, each naming its shop
   await expect(rows.nth(0)).toContainText("Noi Photography");
-  await expect(rows.nth(0)).toContainText("RP-118");
+  await expect(rows.nth(0)).toContainText("NP-118");
   await expect(rows.nth(1)).toContainText("Baan Mali");
   await rows.nth(0).getByTestId("needs-open").click();
-  const card = page.getByTestId("card-approval").filter({ hasText: "RP-118" });
+  const card = page.getByTestId("card-approval").filter({ hasText: "NP-118" });
   await expect(card.getByTestId("card-shop")).toHaveText("Noi Photography");
   await expect(card.getByTestId("card-only")).toHaveText("Only Noi can approve money");
   await expect(card.locator("[data-choice]")).toHaveCount(0);
