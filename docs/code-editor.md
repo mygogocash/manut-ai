@@ -3018,18 +3018,24 @@ user settings. Not confirmed by running Claude Code: whether a folder's local-sc
 connect (the SDK page says the file is always read), and whether output styles or Claude Code workflows in the project are
 held by the source list (neither can run a program or allow a tool on its own).
 
-**The other agents, by agent.** Each one's project files read from its own help and documentation (no agent was run):
+**The other agents, by agent.** Each one's project files read from its own help and documentation (no agent was run).
+Since item 233 one module, `src-tauri/src/project_files.rs`, decides for each agent it holds, called from the one chat start
+every chat and lane's chat passes (`agent_chat::live`): a **switch** that leaves the project's files out, or, where the agent
+has none, a **refusal** of a folder that holds them, which names what it found and points to a terminal session of that agent,
+where it asks its own questions (`ss.projectFiles`). The third way, a **guard**, is Kit's dial: a change to any of these agents'
+folders asks at every level (`src/code/command/protected.ts`). Nothing new is asked: approvals still settle once through
+approval-core. Adding an agent is one row of `project_files::ROWS`.
 
 | Agent | Project files that can allow a tool or run a program | Switch | Here |
 | --- | --- | --- | --- |
-| Codex | `.codex/config.toml` (approval, sandbox, MCP servers, hooks), loaded only for a project the person trusted in Codex | none that leaves out the project layer; `-c` sets single keys | the thread's mode is named (above). Open: a project the person trusted in Codex still starts its MCP servers and hooks |
+| Codex | `.codex/config.toml` (approval, sandbox, MCP servers, hooks), `.codex/hooks.json` and exec policies, each `.codex` folder from the session's up to the project root a layer "loaded but disabled when untrusted" (its source, `codex-rs/config/src/loader/mod.rs`) | `-c projects={...}`: each folder's own trust entry is read first, from the configuration merged with `-c` before trust is decided | item 233: every chat starts with `-c projects={'<folder>'={trust_level='untrusted'},...}` for every folder from its own up, as given and as its real path, for that session alone (the person's `config.toml` is not written), so a project they trusted brings no config, MCP servers, hooks or exec policies into an app chat; a path with `'` or a control character refuses. The thread's mode is named (above) |
 | OpenCode | `opencode.json(c)`, `.opencode/` (permissions, MCP servers, plugins, formatters, agents) | `OPENCODE_DISABLE_PROJECT_CONFIG` | on (above) |
 | Gemini CLI | `.gemini/settings.json` (`tools.allowed`, `general.defaultApprovalMode`, MCP servers, hooks), `.gemini/.env`, `.env` | folder trust (`security.folderTrust.enabled`), which the documentation calls both off and on by default; nothing found that leaves out project settings and keeps the person's | open: whether trust holds under `--acp` is not documented |
-| Qwen Code | `.qwen/settings.json` (`permissions.allow`, `tools.approvalMode`, MCP servers, hooks) | folder trust, off by default | open (not installed here) |
+| Qwen Code | `.qwen/settings.json` (`permissions.allow`, `tools.approvalMode`, MCP servers, hooks) | folder trust, off by default ("every folder counts as trusted"), and only the person's or the system's settings turn it on | item 233: a folder from the chat's up to the project's top (never the home folder) whose `.qwen` holds anything refuses the chat; a plain `.env` is left to Qwen, which refuses its own loader variables from it |
 | Kimi Code | none found: its hooks are user-level only ("there is no project-level hook file") | none needed for hooks | open for MCP and permission files (not installed here) |
 | Copilot CLI | `.github/copilot/settings.json`, part of `.claude/settings.json`, `.github/hooks/*.json` (after workspace admission), `.mcp.json` and `.github/mcp.json` | none found | open (not installed here) |
 | Cline | `.cline/hooks/`, `.clinerules` | none found (`--hooks-dir` only adds) | open |
-| Cursor | `.cursor/cli.json` (`permissions.allow`), `.cursor/hooks.json` (needs workspace trust), `.cursor/mcp.json` (needs approval) | none found; `--trust` is the opposite and is refused | open |
+| Cursor | `.cursor/cli.json` (`permissions.allow`), `.cursor/hooks.json` (needs workspace trust), `.cursor/mcp.json` (needs approval) | none found; `--trust` is the opposite and is refused | item 233: a folder from the chat's up to the project's top (never the home folder) holding any of the three refuses the chat; `.cursor/rules`, words only, stays |
 | Antigravity | not read: its hooks, MCP and project pages were not reached | `--include-default-customizations=false` is untested | open |
 | Grok | `.grok/config.toml` (`[permission]` rules, MCP servers, plugins, and `[env]` in a trusted folder), `.claude/settings.json` and `.claude/settings.local.json` up to the repository's root (permission rules, `defaultMode`), `.mcp.json`, and hooks, project skills and `AGENTS.md` after folder trust | folder trust (`--trust`, `GROK_FOLDER_TRUST`), whose `0` lets all of them in and is refused as a variable; none found that leaves out a project's permission rules | a `defaultMode` that skips asks refuses the start (item 101b); a project's allow rules: open |
 | pi | `.pi/extensions` (code), `.pi/settings.json` (`packages`, `extensions`), loaded after project trust (`defaultProjectTrust`, agent-folder settings only) | none for the rpc mode found | no app-started chat, lane or terminal since item 170; a person's own typing in a Shell row is unchanged |
