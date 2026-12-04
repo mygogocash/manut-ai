@@ -60,6 +60,27 @@
   color: var(--ink);
   font-weight: 600;
 }
+/* item 235: said once, above the list, until the person presses OK: why the workflows they allowed wait to be allowed again.
+   Still, as the standing line is: it asks nothing urgent, it explains what every card's standing line now says */
+.wf-again {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+}
+.wf-again span {
+  flex: 1 1 280px;
+}
+.wf-again .st-btn {
+  flex: none;
+  border: 1px solid var(--line);
+}
 /* "Steps and project", the kit's accordion (KitMore: acch, accp) in the card's own band */
 .wf-look {
   border-top: 1px solid var(--line);
