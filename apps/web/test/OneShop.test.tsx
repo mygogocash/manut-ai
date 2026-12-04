@@ -44,10 +44,10 @@ function teamThatPauses(pause: (input: { tenant: string }) => Promise<Team> = as
   };
 }
 
-/// Draws one shop as the Shops page does, at 14:00 Bangkok time on 4 December 2026, so a run's time says "08:00" and a reply's age is
-/// the same on every machine. `rerender` keeps the API in place.
-function show(api: PilotApi, props: Props = {}) {
-  vi.setSystemTime(NOW);
+/// Draws one shop as the Shops page does, at 14:00 Bangkok time on 4 December 2026 unless another time is given, so a run's time says
+/// "08:00" and a reply's age is the same on every machine. `rerender` keeps the API in place.
+function show(api: PilotApi, props: Props = {}, at: number = NOW) {
+  vi.setSystemTime(at);
   const onBack = vi.fn();
   const onOpen = vi.fn();
   const onRefused = vi.fn();
@@ -109,6 +109,28 @@ describe("one shop's facts", () => {
     expect(fact("Spend this month").textContent).toBe("฿412.50 of ฿1,000.00 Under half of the cap");
     // The state beside the name is the one the table gives.
     expect(screen.getByText("1 failed")).toBeTruthy();
+  });
+
+  it("keeps the stamps of a frozen page on the clock it froze at, so midnight passing adds no date to them, and brings the date back with the browser", async () => {
+    const failed = routine("a", "failed", "shop_unavailable");
+    // A run that failed, and a team that was paused, at 23:50 Bangkok time, on a page drawn at 23:55 the same day.
+    const late = { ...failed, lastRun: { ...failed.lastRun!, at: "2026-12-04T16:50:00.000Z" } };
+    const paused: Team = { ...PAUSED, since: "2026-12-04T16:50:00.000Z" };
+    const getRoutines = vi.fn(async () => routinesView("t1", { routines: [late], team: paused }));
+    const { rerender } = show(reads({ getRoutines }), {}, Date.parse("2026-12-04T16:55:00Z"));
+    await waitFor(() => expect(fact("Routine a").textContent).toBe("Failed 23:50 · The shop's record could not be read."));
+    expect(fact("Team").textContent).toContain("23:50");
+    expect(fact("Team").textContent).not.toContain("December");
+    rerender({ online: false });
+    // Midnight passes while it is frozen, and the page is drawn again (the ask opened and cancelled, say): the stamps are as they were.
+    vi.setSystemTime(Date.parse("2026-12-04T17:05:00Z"));
+    rerender({ online: false });
+    expect(fact("Routine a").textContent).toBe("Failed 23:50 · The shop's record could not be read.");
+    expect(fact("Team").textContent).toContain("23:50");
+    expect(fact("Team").textContent).not.toContain("December");
+    rerender({ online: true });
+    expect(fact("Routine a").textContent).toBe("Failed 4 December 23:50 · The shop's record could not be read.");
+    expect(fact("Team").textContent).toContain("4 December 23:50");
   });
 
   it("draws the age of the oldest waiting approval again as time passes, with no new read, and lets it stand while offline", async () => {
@@ -687,6 +709,106 @@ describe("pausing a shop's team", () => {
     expect(fact("Team").querySelector(".tag")?.textContent).toBe("On");
     expect(screen.queryByText(/Paused Baan Mali's team/)).toBeNull();
     expect(screen.getByRole("button", { name: "Pause this shop's team…" })).toBeTruthy();
+  });
+
+  it("shows the team as paused from the pause's own answer when the routines have not been read yet, and does not make up what it has not read", async () => {
+    // The routines are still on their way when the pause is made, and they are not answered after it either.
+    const getRoutines = vi.fn(() => new Promise<RoutinesView>(() => {}));
+    const pauseTeam = vi.fn(async (_input: { tenant: string }) => PAUSED);
+    show(reads({ pauseTeam, getRoutines }));
+    await settled();
+    expect(fact("Team").textContent).toBe("Loading");
+    const ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    expect(fact("Team").querySelector(".tag")?.textContent).toBe("Paused");
+    expect(within(fact("Team")).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Nam Paused", "Pim Paused", "Ton Paused"]);
+    expect(screen.getByText("Paused", { selector: ".top .tag" })).toBeTruthy();
+    // The failed runs are the routines' own fact, and the routines have not been read: no "No failed runs" from nowhere.
+    expect(fact("Last failed runs").textContent).toBe("Loading");
+  });
+
+  it("shows the team as paused from the pause's own answer when the routines could not be read, and the failed runs as not read", async () => {
+    const getRoutines = vi.fn(async (): Promise<RoutinesView> => {
+      throw new ApiError(503, "routines_unavailable");
+    });
+    const pauseTeam = vi.fn(async (_input: { tenant: string }) => PAUSED);
+    show(reads({ pauseTeam, getRoutines }));
+    await waitFor(() => expect(fact("Team").textContent).toBe("Could not be read"));
+    const ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    await waitFor(() => expect(getRoutines).toHaveBeenCalledTimes(2));
+    await settled();
+    expect(fact("Team").querySelector(".tag")?.textContent).toBe("Paused");
+    expect(screen.getByText("Paused", { selector: ".top .tag" })).toBeTruthy();
+    expect(fact("Last failed runs").textContent).toBe("Could not be read");
+  });
+
+  it("does not say that nothing was changed beside a pause that was confirmed, or a team that is found paused", async () => {
+    const getModelUsage = vi.fn(async (): Promise<ModelUsage> => {
+      throw new ApiError(503, "meter_unavailable");
+    });
+    show(reads({ ...teamThatPauses(), getModelUsage }));
+    expect(await screen.findByText("Couldn't read all of this shop. Nothing was changed.")).toBeTruthy();
+    const ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    expect(screen.getByText("Couldn't read all of this shop.")).toBeTruthy();
+    expect(screen.queryByText(/Nothing was changed/)).toBeNull();
+    // The way to read again is still there.
+    expect(within(screen.getByText("Couldn't read all of this shop.").closest("[role=status]") as HTMLElement).getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("does not say that nothing was changed beside a team that another operator paused", async () => {
+    const getModelUsage = vi.fn(async (): Promise<ModelUsage> => {
+      throw new ApiError(503, "meter_unavailable");
+    });
+    show(reads({ getRoutines: vi.fn(async () => routinesView("t1", { team: PAUSED })), getModelUsage }));
+    expect(await screen.findByText("This shop's team is already paused.")).toBeTruthy();
+    expect(screen.getByText("Couldn't read all of this shop.")).toBeTruthy();
+    expect(screen.queryByText(/Nothing was changed/)).toBeNull();
+  });
+
+  describe("when the team is found paused while the ask is open after a pause whose answer was lost", () => {
+    /// The write lands and the answer does not come back; the read that checks is held until the test lets it answer.
+    async function lostAnswer() {
+      const reread = deferred<RoutinesView>();
+      let calls = 0;
+      const pauseTeam = vi.fn(async (_input: { tenant: string }): Promise<Team> => {
+        throw new ApiError(503, "routines_unavailable");
+      });
+      const getRoutines = vi.fn(() => (++calls === 1 ? Promise.resolve(routinesView("t1", { team: TEAM_ON })) : reread.promise));
+      show(reads({ pauseTeam, getRoutines }));
+      await settled();
+      const ask = openAsk();
+      type(ask, "Owner asked us to stop");
+      fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+      await within(ask).findByRole("alert");
+      return { ask, found: () => act(async () => reread.resolve(routinesView("t1", { team: PAUSED }))) };
+    }
+
+    it("puts focus on the shop's name when the keyboard was in the ask", async () => {
+      const { ask, found } = await lostAnswer();
+      within(ask).getByRole("button", { name: "Cancel" }).focus();
+      expect(ask.contains(document.activeElement)).toBe(true);
+      await found();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByText("This shop's team is already paused.")).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Baan Mali" }));
+    });
+
+    it("leaves focus where the operator had moved it, outside the ask", async () => {
+      const { found } = await lostAnswer();
+      const refresh = screen.getByRole("button", { name: "Refresh" });
+      refresh.focus();
+      await found();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(refresh);
+    });
   });
 
   it("brings the pause button back when a read after the pause shows the team on again, and not before", async () => {

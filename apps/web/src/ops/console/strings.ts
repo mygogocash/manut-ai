@@ -102,9 +102,9 @@ export type ConsoleStrings = {
     couldntRead: string;
     loading: string;
     couldntLoad: string;
-    /// The same banner once a pause has failed and the team has not been read well since: what became of the pause is not known, so it
-    /// does not say that nothing was changed.
-    couldntLoadUnsure: string;
+    /// The same banner beside a pause: while a failed pause has not been followed by a good read of the team (what became of it is not
+    /// known), and once a pause is confirmed or the team is found paused (something was changed), so it does not say that nothing was.
+    couldntLoadNeutral: string;
     tryAgain: string;
   };
 
@@ -216,7 +216,7 @@ export const consoleStrings: ConsoleStrings = {
     couldntRead: "Could not be read",
     loading: "Loading this shop",
     couldntLoad: "Couldn't read all of this shop. Nothing was changed.",
-    couldntLoadUnsure: "Couldn't read all of this shop.",
+    couldntLoadNeutral: "Couldn't read all of this shop.",
     tryAgain: "Try again",
   },
 

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from "react";
 import { consoleStrings } from "./strings";
 
 const W = consoleStrings.pause;
@@ -10,7 +10,9 @@ const W = consoleStrings.pause;
 ///
 /// The reason is asked for and shown back, but it is not sent: the API's pause route takes no reason, and nothing it writes
 /// (the audit log is ids and codes only) could hold one, so the ask says so rather than promise the owner will read it.
-export function PauseAsk({ shop, busy, checking, error, offline, onPause, onCancel }: {
+export function PauseAsk({ ref, shop, busy, checking, error, offline, onPause, onCancel }: {
+  /// The ask's own box, so the page that puts the ask away can tell whether the keyboard was in it.
+  ref?: Ref<HTMLDivElement>;
   shop: string;
   /// The pause is on its way: nothing can be pressed, and Escape and Cancel wait, since a write cannot be taken back.
   busy: boolean;
@@ -49,7 +51,7 @@ export function PauseAsk({ shop, busy, checking, error, offline, onPause, onCanc
   }
 
   return (
-    <div className="dialog con-ask" role="dialog" aria-labelledby={titleId} aria-describedby={helpId} onKeyDown={closeOnEscape}>
+    <div ref={ref} className="dialog con-ask" role="dialog" aria-labelledby={titleId} aria-describedby={helpId} onKeyDown={closeOnEscape}>
       <h3 id={titleId}>{W.title(shop)}</h3>
       <form onSubmit={submit} noValidate>
         <div className="field">

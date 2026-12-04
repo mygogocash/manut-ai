@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useApi, type RoutinesView, type Shop, type Team, type WorkerMember } from "../../api";
 import { formatStamp } from "../../format";
 import { useLoad } from "../useLoad";
 import { isAuthError, memberName, routinesErrorText, runText, shopsWords } from "../words";
 import { Pending, SpendCell, StateCell, Unreadable } from "./cells";
-import { ageText, failedRunsOf, healthOf, waitingOf } from "./health";
+import { ageText, failedRunsOf, healthOf, waitingOf, type Health } from "./health";
 import { ArrowLeftIcon } from "./icons";
 import { offlineText } from "./offline";
 import { OPEN_ORDER, type ShopPage } from "./pages";
@@ -30,9 +30,9 @@ function shownAt(read: Reading<unknown>): number | null {
 }
 
 /// A member's state as the team has it: off when its shop turned it off, paused with the whole team, on otherwise.
-function memberState(view: RoutinesView, member: WorkerMember): { label: string; className: string } {
-  if (!view.team.members.includes(member)) return { label: W.oneShop.teamOff, className: "tag" };
-  return view.team.paused ? { label: W.shops.state.paused, className: "tag warn" } : { label: W.oneShop.teamOn, className: "tag ok" };
+function memberState(team: Team, member: WorkerMember): { label: string; className: string } {
+  if (!team.members.includes(member)) return { label: W.oneShop.teamOff, className: "tag" };
+  return team.paused ? { label: W.shops.state.paused, className: "tag warn" } : { label: W.oneShop.teamOn, className: "tag ok" };
 }
 
 /// One shop, in the redesign's words: how its team is, what failed last and why, the approvals waiting by how long they have
@@ -80,6 +80,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const doneBox = useRef<HTMLDivElement>(null);
+  const askBox = useRef<HTMLDivElement>(null);
   const focusOpener = useRef(false);
 
   useEffect(() => {
@@ -113,11 +114,15 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   const usageRead = readingOf(usage);
   const actionsRead = readingOf(actions);
   const read = routinesRead.status === "ok" ? routinesRead.value : null;
-  // The read that follows a pause is still on its way while the read on screen is the one from before it. Until it lands the page
-  // shows the team as the pause left it, so the confirmation and the team do not disagree for as long as the read is slow.
-  const view: RoutinesView | null =
-    read !== null && done !== null && done.team !== null && read === done.readBefore ? { ...read, team: done.team } : read;
-  const health = healthOf(view);
+  // What the pause answered with stands for the team until a read made after it has come back: while the read on screen is the one from
+  // before the pause, and also while there is none, because the routines had not been read when the pause was made or could not be since.
+  // The confirmation and the team do not disagree for as long as the read is slow, or fails.
+  const acknowledged = done !== null && done.team !== null && (read === null || read === done.readBefore) ? done.team : null;
+  // The routines, which carry the failed runs, are only ever what was read; only their team is the acknowledged one.
+  const view: RoutinesView | null = read !== null && acknowledged !== null ? { ...read, team: acknowledged } : read;
+  const team: Team | null = view?.team ?? acknowledged;
+  // A paused team is said before anything else about the shop, so it needs no read of the routines to be said.
+  const health: Health = view === null && acknowledged?.paused ? { kind: "paused", since: acknowledged.since } : healthOf(view);
   const failedRuns = view ? failedRunsOf(view) : [];
   const waiting = actionsRead.status === "ok" ? waitingOf(actionsRead.value, now) : null;
   const refused = [routines.error, usage.error, actions.error].some(isAuthError);
@@ -146,8 +151,12 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   // A team found paused, by the read after a failed pause or because another operator paused it, has nothing to ask: the ask and its
   // error are put away, so they do not come back with the team when it is on again.
   const teamIsPaused = health.kind === "paused";
-  useEffect(() => {
+  // A layout effect, so it runs while the ask is still on screen and before the browser paints: if the keyboard is in the ask (on Cancel,
+  // while the read was on its way), focus goes to the shop's name and not to nothing, and focus that the operator had already moved
+  // elsewhere is left where it is.
+  useLayoutEffect(() => {
     if (!teamIsPaused) return;
+    if (askBox.current?.contains(document.activeElement)) focusOpener.current = true;
     setAsking(false);
     setPauseError(null);
   }, [teamIsPaused]);
@@ -214,7 +223,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
         )}
         {couldntRead ? (
           <ReadBanner tone="warn" tryAgain={W.oneShop.tryAgain} onTryAgain={refresh} disabled={!online}>
-            {unsure ? W.oneShop.couldntLoadUnsure : W.oneShop.couldntLoad}
+            {unsure || done !== null || teamIsPaused ? W.oneShop.couldntLoadNeutral : W.oneShop.couldntLoad}
           </ReadBanner>
         ) : null}
 
@@ -222,19 +231,13 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
           <div>
             <dt>{W.oneShop.team}</dt>
             <dd>
-              {routinesRead.status === "pending" ? (
-                <Pending />
-              ) : view === null ? (
-                <Unreadable />
-              ) : (
+              {team !== null ? (
                 <>
-                  <span className={view.team.paused ? "tag warn" : "tag ok"}>
-                    {view.team.paused ? W.shops.state.paused : W.oneShop.teamOn}
-                  </span>
-                  {view.team.paused && view.team.since ? W.oneShop.since(formatStamp(view.team.since)) : null}
+                  <span className={team.paused ? "tag warn" : "tag ok"}>{team.paused ? W.shops.state.paused : W.oneShop.teamOn}</span>
+                  {team.paused && team.since ? W.oneShop.since(formatStamp(team.since, now)) : null}
                   <ul className="con-members">
                     {MEMBERS.map((member) => {
-                      const state = memberState(view, member);
+                      const state = memberState(team, member);
                       return (
                         <li key={member}>
                           {memberName(member)} <span className={state.className}>{state.label}</span>
@@ -243,6 +246,10 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
                     })}
                   </ul>
                 </>
+              ) : routinesRead.status === "pending" ? (
+                <Pending />
+              ) : (
+                <Unreadable />
               )}
             </dd>
           </div>
@@ -252,7 +259,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
               <div key={failed.routineId}>
                 <dt>{failed.name}</dt>
                 <dd>
-                  {W.oneShop.failedAt(formatStamp(failed.run.at))}
+                  {W.oneShop.failedAt(formatStamp(failed.run.at, now))}
                   {runText(failed.run) ? ` · ${runText(failed.run)}` : ""}
                 </dd>
               </div>
@@ -310,13 +317,11 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
             <p>{W.pause.ownerNotTold}</p>
             <p>{W.pause.resumeWhere}</p>
           </div>
-        ) : health.kind === "paused" ? (
-          <div className="con-done">
-            <p>{W.pause.alreadyPaused}</p>
-            <p className="mut">{W.pause.resumeWhere}</p>
-          </div>
         ) : asking ? (
+          // Before the paused note, so that the ask is still there for the one frame in which the team is found paused and the page
+          // puts it away (above), and can tell where the keyboard is.
           <PauseAsk
+            ref={askBox}
             shop={shop.name}
             busy={busy}
             checking={checking !== null}
@@ -325,6 +330,11 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
             onPause={(reason) => void pause(reason)}
             onCancel={closeAsk}
           />
+        ) : health.kind === "paused" ? (
+          <div className="con-done">
+            <p>{W.pause.alreadyPaused}</p>
+            <p className="mut">{W.pause.resumeWhere}</p>
+          </div>
         ) : (
           <div className="con-acts">
             <button
