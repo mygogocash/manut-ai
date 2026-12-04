@@ -144,67 +144,67 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
         >
           <DrawnFace look={look} size={BIG} label={words} className="le-face" testId="look-preview" />
           {!manut && (
-          <div className="le-side">
-            <fieldset className="le-set" disabled={!open || saving}>
-              <legend>{t("face.colour")}</legend>
-              <div className="le-sws">
-                {SWATCHES.map((sw) => (
-                  <label key={sw.id} className="le-sw" title={t(`face.colour.${sw.id}` as Key)} style={{ "--sw": sw.ground, "--sw-fg": sw.figure } as React.CSSProperties}>
-                    <input
-                      ref={draft.colour === sw.id ? (el) => void (first.current = el) : undefined}
-                      type="radio"
-                      name={`${id}-colour`}
-                      value={sw.id}
-                      checked={draft.colour === sw.id}
-                      aria-label={t(`face.colour.${sw.id}` as Key)}
-                      onChange={() => pick({ colour: sw.id as SwatchId })}
-                      data-testid={`look-colour-${sw.id}`}
-                    />
-                    <span className="le-dot" aria-hidden="true" />
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <fieldset className="le-set" disabled={!open || saving}>
-              <legend>{t("face.accessory")}</legend>
-              <div className="le-accs">
-                {things.map(({ a, look: worn }) => (
-                  <label key={a} className="le-acc">
-                    <input
-                      type="radio"
-                      name={`${id}-thing`}
-                      value={a}
-                      checked={draft.accessory === a}
-                      onChange={() => pick({ accessory: a as Accessory })}
-                      data-testid={`look-thing-${a}`}
-                    />
-                    <DrawnFace look={worn} size={SMALL} className="le-acc-f" />
-                    <span className="le-acc-l">{t(`face.acc.${a}` as Key)}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <label className="le-name">
-              <span className="le-lbl">{t("face.name")}</span>
-              <input
-                className="le-in"
-                value={draft.name}
-                maxLength={64}
-                placeholder={member}
-                disabled={!open || saving}
-                readOnly={!renames}
-                onChange={(e) => pick({ name: e.target.value })}
-                data-testid="look-name"
-              />
-              {renames ? (
-                <span className="le-hint">{tx("id.nameHint", { id: <code>{member}</code> })}</span>
-              ) : (
-                <span className="le-hint" data-testid="look-name-fixed">
-                  {t("face.nameFixed")}
-                </span>
-              )}
-            </label>
-          </div>
+            <div className="le-side">
+              <fieldset className="le-set" disabled={!open || saving}>
+                <legend>{t("face.colour")}</legend>
+                <div className="le-sws">
+                  {SWATCHES.map((sw) => (
+                    <label key={sw.id} className="le-sw" title={t(`face.colour.${sw.id}` as Key)} style={{ "--sw": sw.ground, "--sw-fg": sw.figure } as React.CSSProperties}>
+                      <input
+                        ref={draft.colour === sw.id ? (el) => void (first.current = el) : undefined}
+                        type="radio"
+                        name={`${id}-colour`}
+                        value={sw.id}
+                        checked={draft.colour === sw.id}
+                        aria-label={t(`face.colour.${sw.id}` as Key)}
+                        onChange={() => pick({ colour: sw.id as SwatchId })}
+                        data-testid={`look-colour-${sw.id}`}
+                      />
+                      <span className="le-dot" aria-hidden="true" />
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <fieldset className="le-set" disabled={!open || saving}>
+                <legend>{t("face.accessory")}</legend>
+                <div className="le-accs">
+                  {things.map(({ a, look: worn }) => (
+                    <label key={a} className="le-acc">
+                      <input
+                        type="radio"
+                        name={`${id}-thing`}
+                        value={a}
+                        checked={draft.accessory === a}
+                        onChange={() => pick({ accessory: a as Accessory })}
+                        data-testid={`look-thing-${a}`}
+                      />
+                      <DrawnFace look={worn} size={SMALL} className="le-acc-f" />
+                      <span className="le-acc-l">{t(`face.acc.${a}` as Key)}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <label className="le-name">
+                <span className="le-lbl">{t("face.name")}</span>
+                <input
+                  className="le-in"
+                  value={draft.name}
+                  maxLength={64}
+                  placeholder={member}
+                  disabled={!open || saving}
+                  readOnly={!renames}
+                  onChange={(e) => pick({ name: e.target.value })}
+                  data-testid="look-name"
+                />
+                {renames ? (
+                  <span className="le-hint">{tx("id.nameHint", { id: <code>{member}</code> })}</span>
+                ) : (
+                  <span className="le-hint" data-testid="look-name-fixed">
+                    {t("face.nameFixed")}
+                  </span>
+                )}
+              </label>
+            </div>
           )}
         </form>
         {error && (
