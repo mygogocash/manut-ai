@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FAMILY, MANUT_LOOK, OWNER_LOOK, SWATCHES, lookOf, type FacePick } from "@manut/faces";
-import { BUDDY, DEFAULT_PICKS, DOT_BELOW, DOT_STATES, faceState, faceStateIn, lookIn, memberLook, personFace, pickIn, teamLooks, wearsDot } from "./face";
+import { BUDDY, DEFAULT_PICKS, DOT_BELOW, DOT_STATES, faceState, faceStateIn, lookIn, memberLook, personFace, pickIn, shownId, teamLooks, wearsDot } from "./face";
 import type { MemberStatus } from "../pages/team";
 import { teamKey } from "../runtime";
 import type { AppState } from "../state/store";
@@ -68,6 +68,18 @@ describe("a member's face state", () => {
   it("always puts the dot over the member's own picture, which cannot show a state, and only for a state that has one", () => {
     for (const st of ["ask", "done", "work"] as const) expect(wearsDot(st, 56, true), st).toBe(true);
     for (const st of ["idle", "join", "paused", null] as const) expect(wearsDot(st, 56, true), String(st)).toBe(false);
+  });
+});
+
+describe("a member's id as a person reads it (item 320)", () => {
+  it("reads Manut's id, which is `buddy` on the wire, as manut, and leaves every other member's id as it is", () => {
+    expect(BUDDY).toBe("buddy");
+    expect(shownId(BUDDY)).toBe("manut");
+    expect(shownId("nam")).toBe("nam");
+    expect(shownId("kit")).toBe("kit");
+    expect(shownId("kami")).toBe("kami");
+    // only the whole id is Manut's: an id that merely holds the letters is not
+    expect(shownId("buddy-2")).toBe("buddy-2");
   });
 });
 

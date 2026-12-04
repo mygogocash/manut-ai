@@ -3,6 +3,7 @@ import { beginMachineInput, clearMachineInputs, machineUpdateHeld } from "../rem
 // (item 125d), which keeps the app's one store and re-exports every name here.
 import { recordError } from "../report/errors";
 import { changes } from "../lib/changes";
+import { memberName } from "../lib/lead";
 import { errText } from "../lib/errText";
 import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
@@ -924,9 +925,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const key = threadKey(bot, thread);
     threadKeys.add(key);
     setChatRoute(key, {
-      label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${
-        state.bots.find((b) => b.name === bot)?.display_name ?? bot
-      }`,
+      label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${memberName(state.bots, bot)}`,
       open: () => void actions.openThread(bot, thread),
       send: (text) => actions.threadSend(bot, thread, text),
       interrupt: () => actions.threadInterrupt(bot, thread),

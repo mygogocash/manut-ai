@@ -9,6 +9,7 @@
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import "./mission.css";
 import { hhmm, monthDay } from "../app/time";
+import { memberName } from "../lib/lead";
 import { t, type Key } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
@@ -623,7 +624,7 @@ export function ActivityPage() {
   }, [reads, helped?.id]);
 
   const listed = selectSidebarBots(s);
-  const nameOf = (who: string) => (who === OWNER ? t("act.you") : (s.bots.find((b) => b.name === who)?.display_name ?? who));
+  const nameOf = (who: string) => (who === OWNER ? t("act.you") : memberName(s.bots, who));
   const owner = [s.ui.shop.person, s.ui.shop.shop].filter(Boolean).join(", ");
   const people: Person[] = [...listed.map((b) => ({ id: b.name, label: b.display_name })), { id: OWNER, label: t("act.you") }];
 

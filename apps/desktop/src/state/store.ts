@@ -31,7 +31,8 @@ import type { BridgeEvent, Msg } from "../lib/protocol";
 import type { ApprovalItem, AppState } from "./types";
 import { readList } from "./prefs";
 import { chatRoute, folderKey, isSessionChat } from "./chatRoutes";
-import { askOpen, selectAsks } from "./selectors";
+import { askFrom, askOpen, selectAsks } from "./selectors";
+import { memberName } from "../lib/lead";
 import type { Action } from "./reducer";
 import { createStore, type Actions, type Store } from "./createStore";
 
@@ -175,7 +176,7 @@ export function notifySessionEvent(ev: BridgeEvent, state: AppState, store?: Pic
     return;
   }
   const watching = (bot: string) => watchingChat(state, bot);
-  const name = (bot: string) => chatRoute(bot)?.label ?? state.bots.find((b) => b.name === bot)?.display_name ?? bot;
+  const name = (bot: string) => askFrom(state, bot);
   const note = noteFor(ev, { name, watching, errors: notifyErrorsEnabled(), waiting: () => selectAsks(state).length });
   if (!note) return;
   const asks = ev.event === "approval.request" || ev.event === "clarify.request";
@@ -240,7 +241,7 @@ export async function approveFromNotification(store: Pick<Store, "getState" | "a
 /** One note for the automation answers `bot` got while manut was closed ("<bot>: N watch alerts"). */
 export function notifyWatchMissed(bot: string, rows: Msg[], state: AppState): void {
   if (!notifyEnabled() || watchingChat(state, bot)) return;
-  const who = state.bots.find((b) => b.name === bot)?.display_name ?? bot;
+  const who = memberName(state.bots, bot);
   const note = watchMissedNote(who, bot, rows);
   if (note) void showNote(note, () => void singleton?.actions.selectBot(bot), true);
 }

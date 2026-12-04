@@ -8,6 +8,7 @@
 // the same work, and a member the person added takes a colour no one else on the team has. A person (the owner, a helper)
 // is round and wears nothing, so nobody mistakes an AI member for a person.
 import { MANUT_LOOK, OWNER_LOOK, SWATCH_IDS, lookOf, personLook, type FaceLook, type FacePick, type FaceState, type SwatchId } from "@manut/faces";
+import { BUDDY } from "../lib/lead";
 import { teamKey } from "../runtime";
 import type { AppState } from "../state/store";
 import { selectAsks } from "../state/store";
@@ -33,9 +34,10 @@ export function faceState(status: MemberStatus): FaceState | null {
   return STATE_OF[status];
 }
 
-/** The member who is Manut: the lead, whom every runtime lists by this id (runtime/http/view.ts `TEAM`). The words say
- *  Manut; the id stays. Its face is the logo and the look editor is not offered for it. */
-export const BUDDY = "buddy";
+// Manut's id and how a person reads an id are in lib/lead.ts, since the state layer needs them and this file imports the store; they
+// are exported from here as well, where the faces' code has always found them. Manut's face is the logo, and the look editor is
+// not offered for it.
+export { BUDDY, shownId } from "../lib/lead";
 
 /** The app's own members' looks, each dressed as the redesign's member who does the same work: Nam answers customers as
  *  Mali does (peach, a headset), Pim makes posts as Ploy (lilac, a beret), Ton keeps the books and the money as Arm
