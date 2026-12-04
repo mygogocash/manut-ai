@@ -210,6 +210,51 @@ describe("a night reply under the allowance", () => {
     expect(line.pushes()).toBe(0);
   });
 
+  // The lead's review of #421: a Turn off that lands after the runner has read the allowance, and before the task
+  // object settles, must still stop that one reply. The task's binding is wrapped so the owner's revoke runs at exactly
+  // that point, as the runner's settle call leaves for the task object.
+  for (const regrant of [false, true]) {
+    it(`sends nothing when the owner turns it off ${regrant ? "and on again " : ""}between the runner's read and the settle`, async () => {
+      const { shop, owner } = await nightShop();
+      await orderPaid(shop, "ORD-2101");
+      const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+      const first = (await grant(owner, routine.id)).body.routine.allowance!.id;
+      await customerWrites(shop, "Where is my order ORD-2101?");
+      let raced = 0;
+      const later = Date.now() + 4 * DAY;
+      const task = flowEnv.TASK;
+      const racedEnv = { ...flowEnv, TASK: {
+        idFromName: (name: string) => task.idFromName(name),
+        get: (id: DurableObjectId) => {
+          const stub = task.get(id);
+          return { fetch: async (request: Request) => {
+            if (new URL(request.url).pathname.endsWith("/allowance")) {
+              // The owner presses on the real clock, where their session still holds; the run's clock comes back after.
+              clock.mockRestore();
+              const off = await revoke(owner, routine.id);
+              const on = regrant ? await grant(owner, routine.id) : null;
+              clock = vi.spyOn(Date, "now").mockReturnValue(later);
+              // Counted only once the presses took, so a press that failed (and the runner swallowed) fails the test.
+              if (off.body.routine?.allowance === null &&
+                  (!regrant || (on?.body.routine?.allowance && on.body.routine.allowance.id !== first))) raced += 1;
+            }
+            return stub.fetch(request);
+          } };
+        },
+      } } as unknown as typeof flowEnv;
+      let clock = vi.spyOn(Date, "now").mockReturnValue(later);
+      expect(await runRoutineOccurrence(racedEnv, { tenant: shop.tenant, routineId: routine.id, instant: later,
+        late: false }, { flags: ON })).toMatchObject({ status: "done" });
+      expect(raced).toBe(1);
+      const [reply] = await replies(shop);
+      expect(reply).toMatchObject({ state: "proposed" });
+      const { record } = await storedRequest(shop.tenant, reply!.taskId, reply!.actionId);
+      expect(record.status).toBe("pending");
+      expect(line.pushes()).toBe(0);
+      expect((await auditEntries(shop.tenant)).some((entry) => entry.action === "reply.allowed")).toBe(false);
+    });
+  }
+
   it("asks the owner for a reply over the rules: the request stays open and nothing is sent", async () => {
     const { shop, owner } = await nightShop();
     await orderPaid(shop, "ORD-3003");

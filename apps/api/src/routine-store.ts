@@ -234,6 +234,14 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
       if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);
       return json({ runs: [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })].map(([, run]) => run) });
     }
+    // The allowance on one routine that holds at this instant, or null (item 237j). The task object reads it here inside
+    // a night reply's settle, so an owner's Turn off that this object has written stops any settle that reads after it.
+    if (route === "GET /routines/allowance") {
+      const routineId = url.searchParams.get("routineId") ?? "";
+      if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);
+      const routine = readState(kv, tenant).routines.find((candidate) => candidate.id === routineId);
+      return json({ allowance: routine ? activeAllowance(routine) : null });
+    }
     if (route === "GET /routines/export") {
       return json({ ...readState(kv, tenant), runs: [...kv.list<RoutineRun>({ prefix: keys.allRuns(tenant) })].map(([, run]) => run) });
     }

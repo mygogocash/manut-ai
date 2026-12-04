@@ -2674,8 +2674,11 @@ runner claims an order status only when the customer's message names exactly one
 where it is, and says nothing about money (`apps/api/src/night-replies.ts`; the model's words are never read for it). With no
 claim nothing is opened and the draft waits, as before. With one, the reply is proposed through the pilot's reply flow, the
 ordinary `reply` request opening with it (the claim beside the text in its `detail`), and only then the task object's
-`POST /requests/:id/allowance` (the runner's own mark, `x-routines`) hands approval-core's `settleByAllowance` the allowance read
-from the routine at that moment. A covered reply settles once through the same `settleSync` a press uses, decided by
+`POST /requests/:id/allowance` (the runner's own mark, `x-routines`, with exactly the `{ allowanceId }` the runner saw) reads the
+routine's current allowance from the routine's own record (the shop object's `GET /routines/allowance`, for the routine the
+reply's claim names) as the last step before the settle, and hands approval-core's `settleByAllowance` only that one, and only if
+its id is still the one the runner saw: a Turn off, or a Turn off and on again, that lands after the runner's read answers
+`{ settled: false, reason: "revoked" | "changed" }` and settles nothing. A covered reply settles once through the same `settleSync` a press uses, decided by
 `allowance:<id>` as the owner, and is sent through the broker's begin and finish; the log adds `reply.allowed`, naming the routine,
 the allowance and the reply's action, whose record keeps the exact text. Anything not covered (outside the window, longer than
 400 characters, money words, an allowance turned off) stays proposed for the owner, whose LINE card goes out as for any proposed

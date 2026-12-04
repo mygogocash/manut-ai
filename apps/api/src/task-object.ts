@@ -33,7 +33,7 @@ import { isValidCompanyId } from "./companies";
 import { isValidLinePushProposal, LINE_PUSH_OPERATION, lineReplyText } from "./connectors/line";
 import { isPrunableAction, isPrunableAttempt } from "./retention";
 import { listingOf, MAX_LISTED_ATTEMPTS } from "./task-listing";
-import type { TenantDataEnv } from "./tenant-data";
+import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 type TaskCriterionJSON = {
   id: string;
@@ -353,14 +353,17 @@ function replyClaimOf(value: unknown): ReplyClaim | null {
   return { routineId: claim.routineId, topic: "order_status", orderId: claim.orderId, orderFound: true };
 }
 
-/// A standing allowance as the routine runner sends it, read back from the routine (routine-store.ts), or null when it
-/// is not one. Checked for shape only: what it covers is approval-core's to decide (`allowanceCovers`).
+/// A standing allowance's id as routine-store.ts mints it (`alw-` and a UUID).
+const ALLOWANCE_ID = /^alw-[0-9a-f-]{36}$/;
+
+/// A standing allowance as the routine's own record holds it (routine-store.ts, `GET /routines/allowance`), or null when
+/// it is not one. Checked for shape only: what it covers is approval-core's to decide (`allowanceCovers`).
 function standingAllowanceOf(value: unknown): StandingAllowance | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const a = value as Record<string, unknown>;
   const window = a.window as Record<string, unknown> | null | undefined;
   const time = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
-  if (typeof a.id !== "string" || !/^alw-[0-9a-f-]{36}$/.test(a.id) || a.scope !== "order_status_reply" ||
+  if (typeof a.id !== "string" || !ALLOWANCE_ID.test(a.id) || a.scope !== "order_status_reply" ||
       typeof a.routineId !== "string" || typeof a.grantedBy !== "string" || a.grantedBy === "" || !time(a.grantedAt) ||
       (a.revokedAt !== undefined && !time(a.revokedAt)) || window === null || typeof window !== "object" ||
       typeof window.from !== "string" || typeof window.to !== "string" || typeof window.timeZone !== "string") {
@@ -1588,22 +1591,38 @@ export class TaskObject extends DurableObject {
     }));
   }
 
-  /// `POST /requests/:id/allowance` with `x-routines` and `{ allowance }` (item 237j): the routine runner, having opened a
-  /// night reply's ordinary request, asks approval-core's `settleByAllowance` whether the owner's standing allowance covers
-  /// it. This route adds no rule of its own: it gives approval-core a store over this object (`allowanceStore`) whose
-  /// `decide` is the very `settleSync` a person's press goes through, so a covered reply settles once, under every rule a
-  /// press meets, naming the allowance as its decider; anything not covered is left pending for a person, with
-  /// approval-core's reason. Only the runner calls it, and the allowance is the one it has just read from the routine.
+  /// `POST /requests/:id/allowance` with `x-routines` and `{ allowanceId }` (item 237j): the routine runner, having opened
+  /// a night reply's ordinary request, asks approval-core's `settleByAllowance` whether the owner's standing allowance
+  /// covers it. This route adds no rule of its own: it gives approval-core a store over this object (`allowanceStore`)
+  /// whose `decide` is the very `settleSync` a person's press goes through, so a covered reply settles once, under every
+  /// rule a press meets, naming the allowance as its decider; anything not covered is left pending for a person, with
+  /// approval-core's reason. Only the runner calls it.
+  ///
+  /// The allowance it settles under is never the runner's copy. It is read here from the routine's own record, for the
+  /// routine the reply's own claim names, as the last thing before the settle, and the id the runner saw must still be
+  /// the one that holds. So an owner's Turn off (or a Turn off and on again, which mints a new id) that the shop's object
+  /// wrote before this read settles nothing: the reply stays pending for the owner (`revoked` or `changed`). Between that
+  /// read and the settle this object does only its own synchronous work, so nothing else it holds can move in between.
   private async settleByAllowance(request: Request, requestId: string): Promise<Response> {
     if (request.headers.get("x-routines") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
     const parsed = await readJsonBody<Record<string, unknown>>(request, MAX_BODY_BYTES);
     if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
-    const allowance = standingAllowanceOf(parsed.value.allowance);
-    if (!allowance) return Response.json({ error: "invalid_request" }, { status: 400 });
-    if (!(await this.load())) return Response.json({ error: "not_found" }, { status: 404 });
+    const seen = parsed.value.allowanceId;
+    if (typeof seen !== "string" || !ALLOWANCE_ID.test(seen)) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    const doc = await this.load();
+    if (!doc) return Response.json({ error: "not_found" }, { status: 404 });
     const kv = this.ctx.storage.kv;
     const action = kv.get<ActionProposalJSON>(`action:${requestId}`);
     if (!action || this.foreignAction(action, request)) return Response.json({ error: "not_found" }, { status: 404 });
+    // A reply with no runner's claim names no routine, so no allowance can cover it.
+    if (!action.claim) return Response.json({ settled: false, reason: "not_covered" });
+    const current = await this.currentAllowance(this.ownerOf(doc, request), action.claim.routineId);
+    if (current === "unavailable") return Response.json({ error: "routines_unavailable" }, { status: 503 });
+    if (current === null) return Response.json({ settled: false, reason: "revoked" });
+    if (current.id !== seen) return Response.json({ settled: false, reason: "changed" });
+    const allowance = current;
     const now = Date.now();
     const settled = await settleByAllowance(this.allowanceStore(request), allowance, requestId,
       { running: { attemptId: this.runningAttemptSync(kv, now / 1000) }, now });
@@ -1611,6 +1630,25 @@ export class TaskObject extends DurableObject {
     if (settled.settled) return Response.json({ settled: true, action: after });
     return Response.json("reason" in settled ? { settled: false, reason: settled.reason }
       : { settled: false, refused: settled.result.refused });
+  }
+
+  /// The allowance that holds on `routineId` at this instant, read from the routine's own record in the shop's object
+  /// (routine-store.ts, `GET /routines/allowance`): null when there is none (never granted, turned off, or the routine
+  /// gone), and `unavailable` when it cannot be read, which settles nothing either.
+  private async currentAllowance(tenant: string, routineId: string): Promise<StandingAllowance | null | "unavailable"> {
+    try {
+      const response = await tenantCall(this.tenantEnv, tenant,
+        `/routines/allowance?tenant=${encodeURIComponent(tenant)}&routineId=${encodeURIComponent(routineId)}`);
+      if (!response.ok) {
+        await response.body?.cancel();
+        return "unavailable";
+      }
+      const body = (await response.json()) as { allowance?: unknown };
+      if (body.allowance === null) return null;
+      return standingAllowanceOf(body.allowance) ?? "unavailable";
+    } catch {
+      return "unavailable";
+    }
   }
 
   /// approval-core's store over this object, for `settleByAllowance` only: it reads a request as a decision reads it

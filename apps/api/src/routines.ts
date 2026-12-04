@@ -586,9 +586,11 @@ export type AllowedReply =
 ///    is opened: the draft waits for the owner, as every night reply did before.
 /// 3. The ordinary reply, opened through the pilot's reply flow (`proposeRoutineReply`) with its approval-core request and
 ///    the owner's link, exactly as an operator's proposal would open it.
-/// 4. Only then, approval-core's `settleByAllowance` (task-object.ts, `/requests/:id/allowance`), with the allowance read
-///    from the routine again at that moment, so one the owner turned off meanwhile settles nothing. A reply it does not
-///    cover stays open for the owner, who gets its card on LINE as for any proposed reply.
+/// 4. Only then, approval-core's `settleByAllowance` (task-object.ts, `/requests/:id/allowance`). The runner sends only
+///    the id of the allowance it saw; the task object reads the routine's current allowance from the routine's own record
+///    inside the settle and settles nothing unless that same allowance still holds, so a Turn off that lands at any point
+///    before then, even after the runner's own read here, stops this reply. A reply it does not cover stays open for the
+///    owner, who gets its card on LINE as for any proposed reply.
 /// 5. A reply it settled is sent through the broker's begin gate and finish, as an approved link's is, and the log says the
 ///    allowance approved it (`reply.allowed`: the decision, not LINE's delivery, which `confirmed` reports), naming the reply's action, whose record keeps its exact text.
 export async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: string, messageId: string,
@@ -608,7 +610,8 @@ export async function replyUnderAllowance(env: RoutineEnv, tenant: string, routi
     await ownerCardOnProposal(env, async () => ({ ownerLine: current.ownerLine === true }), tenant, actionId);
     return { result: "asks", actionId, why };
   };
-  // Read again now: the owner may have turned it off while Nam was drafting.
+  // Read again now: the owner may have turned it off while Nam was drafting, and then no settle is asked at all. This read
+  // only saves a call: the task object reads the allowance again inside the settle, which is the read that decides.
   const state = await readRoutines(env, tenant);
   const routine = state?.routines.find((candidate) => candidate.id === routineId);
   const allowance = routine ? activeAllowance(routine) : null;
@@ -616,7 +619,7 @@ export async function replyUnderAllowance(env: RoutineEnv, tenant: string, routi
   const answer = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request(
     `https://task/requests/${enc(actionId)}/allowance`, { method: "POST",
       headers: { "content-type": "application/json", "x-tenant": tenant, "x-routines": "1" },
-      body: JSON.stringify({ allowance }) }));
+      body: JSON.stringify({ allowanceId: allowance.id }) }));
   const settled = (await answer.json().catch(() => null)) as
     | { settled: true; action: ActionProposalJSON }
     | { settled: false; reason?: string; refused?: string }
