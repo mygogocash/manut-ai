@@ -229,6 +229,21 @@ describe("what an allowance covers", () => {
     expect(touchesMoney("REFUND")).toBe(true);
     expect(touchesMoney(TEXT)).toBe(false);
   });
+
+  it("reads full-width letters and text split by an invisible character", () => {
+    expect(touchesMoney("ｒｅｆｕｎｄ")).toBe(true);
+    expect(touchesMoney("ＰＡＹ now")).toBe(true);
+    expect(touchesMoney("re​fund")).toBe(true);
+    expect(touchesMoney("ค​ืนเงิน")).toBe(true);
+  });
+
+  it("reads payment words that name no amount", () => {
+    expect(touchesMoney("ส่งแล้วค่ะ บัญชี 123-4-56789-0 กสิกร")).toBe(true);
+    expect(touchesMoney("Please send the deposit to this account")).toBe(true);
+    expect(touchesMoney("ค่าส่ง 40")).toBe(true);
+    expect(touchesMoney("มัดจำ")).toBe(true);
+    expect(touchesMoney("invoice attached")).toBe(true);
+  });
 });
 
 describe("settling by the allowance, through the store", () => {
