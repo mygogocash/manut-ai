@@ -1,13 +1,13 @@
 // The chat-first sidebar (item 323; chat.md "Rename, pin, share or delete a chat", "Search everything" and "Shortcuts, find in
 // chat and the sidebar"; more.md "Open More"; account.md "Switch workspace" and "The Settings window" step 1), against the
 // mock bridge: its order, what its three menus do from the pointer and the keyboard, a chat row's menu and its delete key, and
-// Search's ways forward. The unit tests draw each state; this file presses them. `SIDEBAR_SHOTS=<dir>` keeps pictures of the
+// Search's ways forward and the archived chats it leaves out. The unit tests draw each state; this file presses them. `SIDEBAR_SHOTS=<dir>` keeps pictures of the
 // sidebar at rest, a row hovered, the row menu, More, the account menu, the switcher and ⌘K, in light and dark.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen, homeAsk } from "./start";
+import { chatOpen, homeAsk, openHistory } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -30,12 +30,19 @@ const calls = async (op: RegExp) => ((await mock("mock.calls")).calls as { op: s
 
 const DIR = process.env.SIDEBAR_SHOTS || "";
 const TITLES = ["Late parcels", "The 12.12 teaser", "Check the books"];
+/** The moment the page and the bridge agree it is: noon, in the machine's own time zone (the page's too, since the config sets
+ *  none). The chats are a few minutes old, so with the real clock the oldest of them belonged to Yesterday for the first three minutes
+ *  after midnight and the Today assertions failed at that hour; a fixed noon keeps all of them Today's at any hour the suite runs,
+ *  as threads.spec.ts fixes its clock. */
+const NOW_MS = new Date(2026, 11, 4, 12, 0, 0).getTime();
 
-/** Kami's chat open, with three of Kami's chats from the last few minutes in the sidebar, each a conversation the way the
- *  connected runtime marks one (`kind: "chat"`), so its row offers Delete…. */
+/** Kami's chat open, with three of Kami's chats from the last few minutes before NOW_MS in the sidebar, each a conversation the way
+ *  the connected runtime marks one (`kind: "chat"`), so its row offers Delete…. A chat's `ago` is seconds before NOW_MS. */
 async function begin(page: Page, theme: "light" | "dark" = "light", threads = TITLES.map((title, i) => ({ title, ago: 60 * (i + 1), kind: "chat" }))) {
   await mock("mock.reset");
-  await mock("mock.threads", { bot: "kami", threads });
+  // the bridge stamps each chat by `at`, never by its own clock, so what the page reads as Today is the same moment
+  await mock("mock.threads", { bot: "kami", threads: threads.map(({ ago, ...chat }) => ({ ...chat, at: NOW_MS / 1000 - ago })) });
+  await page.clock.setFixedTime(NOW_MS);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript((t) => localStorage.setItem("manut.theme", t), theme);
   await usePlatform(page);
@@ -291,6 +298,36 @@ test("Search: the newest chats before typing, a member by name with the count sa
   await expect(page.getByTestId("page-home")).toBeVisible();
   await expect(homeAsk(page)).toHaveValue("zzzz");
   expect(await calls(/^chat\.send$|^thread\.create$/)).toEqual([]);
+});
+
+test("Search leaves out a chat the person archived: not among the newest before typing, not found by its title, and still in History's Archive", async ({ page }) => {
+  await begin(page);
+  // put "Late parcels" away from its row's menu: it leaves the sidebar
+  const r = row(page, "Late parcels");
+  await r.hover();
+  await expect(r.getByTestId("row-more")).toBeVisible();
+  await r.getByTestId("row-more").click();
+  await page.getByTestId("row-menu").getByTestId("row-archive").click();
+  await expect(row(page, "Late parcels")).toHaveCount(0);
+
+  // before typing, the newest chats are the ones still in the list
+  await page.getByTestId("menu-search").click();
+  await expect(page.getByTestId("palette")).toBeVisible();
+  await expect(page.getByTestId("palette-group-recent")).toContainText("The 12.12 teaser");
+  await expect(page.getByTestId("palette-group-recent")).not.toContainText("Late parcels");
+
+  // typed, its own title finds no chat: the way on to History's search is there, and it is the only row that carries the words
+  await page.getByTestId("palette-input").fill("Late parcels");
+  await expect(page.locator('[data-testid="palette-row"][data-row="history:search"]')).toBeVisible();
+  await expect(page.locator('[data-testid="palette-row"][data-row^="chat:"]').filter({ hasText: "Late parcels" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("palette")).toHaveCount(0);
+
+  // the Archive under History's days is where it is found, and it is the only one there
+  await openHistory(page);
+  await expect(page.getByTestId("history-archive-toggle")).toHaveText("Archive (1)");
+  await page.getByTestId("history-archive-toggle").click();
+  await expect(page.getByTestId("history-archive-row")).toContainText("Late parcels");
 });
 
 test("pictures: the sidebar at rest, a row hovered, the row menu, More, the account menu, the switcher and ⌘K, light and dark", async ({ page }) => {
