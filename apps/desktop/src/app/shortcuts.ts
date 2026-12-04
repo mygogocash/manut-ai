@@ -46,7 +46,7 @@ import { isFirstRunOpen } from "../onboarding/flow";
 import { listenMenuClose } from "./menuClose";
 import { paletteOpen, togglePalette, openQuickOpen } from "../palette/state";
 import { keySheetOpen, toggleKeySheet } from "../keysheet/state";
-import { currentKeys, familyDigit, isBareEsc, KEY_ACTIONS, keysRecording, matches, sameChord, type KeyAction, type Keys } from "./keys";
+import { currentKeys, defaultKeys, familyDigit, isBareEsc, KEY_ACTIONS, keysRecording, matches, sameChord, type Chord, type KeyAction, type Keys } from "./keys";
 import { toggleSide } from "../sidebar/sideState";
 import { keepsFind, openChatFind } from "../chat/find/host";
 import { focusSettingsSearch } from "../settings/search/state";
@@ -73,8 +73,11 @@ export function shortcutFor(
   const hit = (a: KeyAction) => keys[a].some((c) => matches(c, e));
   // Settings never lets two actions share a chord, so a chord two actions hold is a new default (item 301) that landed on a key the
   // person had already saved for another action. The saved one wins, and the default sits out, so a saved Find on ⌘⇧N or a saved
-  // Stop on ⌘⇧O keeps working; both defaults stay in `currentKeys` so Settings still lists them.
-  const hitOwn = (a: KeyAction) => keys[a].some((c) => matches(c, e) && !KEY_ACTIONS.some((o) => o !== a && keys[o].some((d) => sameChord(c, d))));
+  // Stop on ⌘⇧O keeps working; both defaults stay in `currentKeys` so Settings still lists them. A chord is saved, not a default,
+  // for an action that holds it without it being in `defaultKeys`; only a default gives way, so a New session saved on ⌘N keeps it.
+  const defaults = defaultKeys(mac);
+  const isDefault = (a: KeyAction, c: Chord) => defaults[a].some((d) => sameChord(c, d));
+  const hitOwn = (a: KeyAction) => keys[a].some((c) => matches(c, e) && !(isDefault(a, c) && KEY_ACTIONS.some((o) => o !== a && keys[o].some((d) => sameChord(c, d)) && !isDefault(o, c))));
   // the bottom terminal panel first: its key is taken before a terminal sees it (onTerminalKey)
   if (hit("terminal")) return { kind: "terminal" };
   const member = familyDigit("member", keys.member, e);

@@ -127,4 +127,10 @@ describe("a saved key wins over a new default on the same chord (CodeRabbit, #43
     expect(shortcutFor(ev(O, true), true, keys)).toEqual({ kind: "stop" });
     expect(shortcutFor(ev(O, true), true, defaultKeys(true))).toEqual({ kind: "new-chat" });
   });
+
+  it("a New session saved on ⌘N keeps ⌘N, and New chat keeps its other default, ⌘⇧O", () => {
+    const keys = { ...defaultKeys(true), "new-session": [chordOf("KeyN", false)] };
+    expect(shortcutFor(ev(N, false), true, keys)).toEqual({ kind: "new-session" });
+    expect(shortcutFor(ev(O, true), true, keys)).toEqual({ kind: "new-chat" });
+  });
 });
