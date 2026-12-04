@@ -380,8 +380,20 @@ describe("Settings › Workflows", () => {
       expect(runLine(run({ by: "webhook", event: "github.pull_request.opened", state: "skipped", why: "event" }))).toContain("Its file does not start on that webhook now.");
     });
 
+    it("says in the history that a run went on after a restart, and why one did not (item 272)", () => {
+      pinComputerZone("Asia/Bangkok");
+      expect(runLine(run({ state: "running", reached: 2, resumed: 1 }))).toContain("Running · step 2 of 2 · went on after the app opened again");
+      expect(runLine(run({ state: "stopped", why: "resume_asked" }))).toContain("had asked before doing something, so that step was not sent again");
+      expect(runLine(run({ state: "stopped", why: "resume_unsure" }))).toContain("whether it finished is not known");
+      for (const l of LANGS) {
+        setLang(l);
+        for (const why of ["resume_asked", "resume_unsure"] as const) expect(runLine(run({ state: "stopped", why, resumed: 1 })), l).not.toMatch(/wf\.(why|resumed)/);
+      }
+      setLang("en");
+    });
+
     it("has its words in every language", () => {
-      const hooks = { [ID]: { file: "pay.json", event: "stripe.payment_intent.succeeded" as const, at: 1, kept: false } };
+      const hooks ={ [ID]: { file: "pay.json", event: "stripe.payment_intent.succeeded" as const, at: 1, kept: false } };
       for (const l of LANGS) {
         setLang(l);
         const html = draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [], hookNotes: { "pay.json": { why: "timeout" } } });

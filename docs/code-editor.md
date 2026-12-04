@@ -3560,6 +3560,21 @@ is there and chose to act on that project, so git runs with their settings and t
   stopped. The mark (`SessionRec.workflow`) is saved with the session, so a lane that comes back after a restart stays careful. The
   lane's box shows that level and says why instead of the dial; the chat says it as the lane starts; the page says it under the
   switch.
+- **It survives a restart (item 272).** A run's record keeps the digest of the file it started from, how many steps ended done,
+  and the step in which the agent first asked before doing something, written as the ask arrives and before anyone can answer
+  it. When the app opens again, a run left going holds its workflow (a time or a press meanwhile is "running") while it is
+  checked again as a new run is: Workflows on, the file still the exact text it started from and still allowed, the agent still
+  offered, the project still the folder allowed. Its lane comes back as the sessions' restore puts it: paused, as every chat
+  that was running does, or running when the terminal helper kept it. The run then picks up at its last finished step
+  (`history.ts` `resumePlan`). A turn still running is the step itself, and the run waits for its end. A step that had ended
+  done is followed by the next one. A step that was sent but had not ended goes again only when it never asked: every send,
+  post or payment goes through an ask, so a step that never asked did nothing public. One that asked is never sent again; the
+  run ends, "The app closed during a step that had asked before doing something, so that step was not sent again". In a lane
+  the helper kept, a step that had not ended and is not running now may have finished or asked while the app was closed, so
+  it is not sent again either. Only when the run sends a step does it press its paused lane's Resume, once, which continues
+  the same conversation in the same lane folder and Ask mode. A record from before item 272, Workflows off, or a lane that
+  ended, failed or was closed ends the run as before ("The app closed while it ran", or its own reason). The history says "went
+  on after the app opened again" on a run picked up.
 
 **Started by a webhook (item 109).** A workflow whose file names a `webhook` says under Steps and project what starts it ("Starts
 when a pull request opens on GitHub"), so allowing it allows that too. Once it is allowed, and while Settings › Sharing and access

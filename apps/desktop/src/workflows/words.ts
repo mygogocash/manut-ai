@@ -91,6 +91,8 @@ export function runLine(r: RunRec): string {
   if (r.by === "webhook" && r.event) parts.push(t(`wf.hook.by.${hookKind(r.event)}` as Key));
   parts.push(stateWords(r));
   if (r.state !== "skipped") parts.push(t("wf.reached", { step: r.reached, steps: r.steps }));
+  // item 272: a run picked up after a restart says so, since its lane's chat holds the step twice when it was sent again
+  if (r.resumed) parts.push(t("wf.resumed"));
   const why = whyWords(r);
   if (why) parts.push(why);
   return parts.join(" · ");
