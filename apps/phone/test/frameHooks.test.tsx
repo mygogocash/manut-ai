@@ -61,15 +61,21 @@ describe("the keyboard", () => {
     const { result } = renderHook(() => useKeyboardInset());
     expect(result.current).toBe(0);
     view.height = 500;
-    act(() => view.dispatchEvent(new Event("resize")));
+    act(() => {
+      view.dispatchEvent(new Event("resize"));
+    });
     expect(result.current).toBe(300);
     // the page was scrolled up by 40 to keep the field in view: that much of the viewport's top is not the keyboard's
     view.offsetTop = 40;
-    act(() => view.dispatchEvent(new Event("scroll")));
+    act(() => {
+      view.dispatchEvent(new Event("scroll"));
+    });
     expect(result.current).toBe(260);
     view.height = 800;
     view.offsetTop = 0;
-    act(() => view.dispatchEvent(new Event("resize")));
+    act(() => {
+      view.dispatchEvent(new Event("resize"));
+    });
     expect(result.current).toBe(0);
   });
 
@@ -80,7 +86,9 @@ describe("the keyboard", () => {
     const { result } = renderHook(() => useKeyboardInset());
     expect(result.current).toBe(0);
     view.height = 499.6;
-    act(() => view.dispatchEvent(new Event("resize")));
+    act(() => {
+      view.dispatchEvent(new Event("resize"));
+    });
     expect(result.current).toBe(300);
   });
 
@@ -120,10 +128,14 @@ describe("the tablet", () => {
     expect(asked.every((text) => text === TABLET)).toBe(true);
     expect(TABLET).toBe("(min-width: 600px)");
     query.matches = true;
-    act(() => query.dispatchEvent(new Event("change")));
+    act(() => {
+      query.dispatchEvent(new Event("change"));
+    });
     expect(result.current).toBe(true);
     query.matches = false;
-    act(() => query.dispatchEvent(new Event("change")));
+    act(() => {
+      query.dispatchEvent(new Event("change"));
+    });
     expect(result.current).toBe(false);
   });
 
