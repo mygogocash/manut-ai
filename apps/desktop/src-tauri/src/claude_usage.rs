@@ -197,11 +197,18 @@ fn sweep_tmp(dir: &Path) {
 /// Lay `record` over `account`'s record ([`merge`]) and replace the file: written to a temporary file beside it, then
 /// renamed over it. Nothing is written when the windows and status are what the file already holds (`Ok(false)`).
 pub fn write_record(home: &Path, account: &str, record: &Value, now: f64) -> Result<bool, String> {
+    write_record_then(home, account, record, now, || {})
+}
+
+/// `write_record`, running `after_rename` just after the file is in place and before the folder is checked again; a
+/// test uses it to stand in for a removal that lands in that gap.
+fn write_record_then(home: &Path, account: &str, record: &Value, now: f64, after_rename: impl FnOnce()) -> Result<bool, String> {
     static SEQ: AtomicU32 = AtomicU32::new(0);
     let file = record_path(home, account).ok_or("bad account")?;
     // A session still running for an account that was removed must not bring its meter back: only the default account
     // has no folder, so an added account whose folder is gone is refused (a later `add` may reuse the id).
-    if account != "default" && !home.join(".manut").join("accounts").join("claude").join(account).is_dir() {
+    let folder = home.join(".manut").join("accounts").join("claude").join(account);
+    if account != "default" && !folder.is_dir() {
         return Err("account removed".into());
     }
     let dir = file.parent().ok_or("no folder")?;
@@ -219,6 +226,14 @@ pub fn write_record(home: &Path, account: &str, record: &Value, now: f64) -> Res
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
     })?;
+    after_rename();
+    // A removal (possibly in another process: the status line relay writes too) deletes the folder and then the
+    // record. If it ran between the check above and this rename, our rename put the record back after its delete, so
+    // look again: the folder being gone now means the record must not stay.
+    if account != "default" && !folder.is_dir() {
+        let _ = std::fs::remove_file(&file);
+        return Err("account removed".into());
+    }
     Ok(true)
 }
 
@@ -697,6 +712,11 @@ mod tests {
         // a removed account (no folder) cannot get its meter back from a session that is still writing
         assert_eq!(write_record(&home, "gone", &r(1.0, 1.0), 0.0), Err("account removed".to_string()));
         assert!(!record_path(&home, "gone").unwrap().exists());
+        // a removal that lands after the folder check but before the rename must not leave the record behind
+        std::fs::create_dir_all(home.join(".manut/accounts/claude/racy")).unwrap();
+        let racy = write_record_then(&home, "racy", &r(1.0, 1.0), 0.0, || std::fs::remove_dir_all(home.join(".manut/accounts/claude/racy")).unwrap());
+        assert_eq!(racy, Err("account removed".to_string()));
+        assert!(!record_path(&home, "racy").unwrap().exists());
         // a chat line that is not a rate_limit_event writes nothing
         record_chat_line(&home, "chatonly", r#"{"type":"assistant","message":{}}"#);
         assert!(!dir.join("chatonly.json").exists());
