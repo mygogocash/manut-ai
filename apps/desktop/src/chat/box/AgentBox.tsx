@@ -82,6 +82,8 @@ export function AgentBoxTools({ bot, thread, box, onChoose, side }: { bot: strin
         }
         foot={t("box.appliesChat")}
         side={side}
+        // a chat's own thread can open this menu (askModel.ts); Home's box, which has no thread beside it, is left out (`onChoose`)
+        chat={onChoose ? undefined : thread ? folderKey(bot, thread) : bot}
       />
       <ApprovalMenu
         modes={box.approvals}

@@ -1,11 +1,13 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Chat } from "../../state/store";
 import { answerSoFar, askOpen } from "../../state/store";
 import { Avatar, LiveRing, StatusCapsule, WaitingFace, type CapsuleState } from "../../ui";
 import { BUDDY } from "../../ui/face";
 import { chatTarget } from "../../state/store";
 import { t } from "../../i18n";
+import { onClockTick } from "../../app/clock";
 import { ANSWER_FACE } from "./faceSize";
+import { slowOf, type Slow } from "./slow";
 
 /** True while the bot works on an answer and nothing of it shows yet: a turn is running, no line of the answer
  *  shows, no answer of this turn landed, and the bot is not waiting on the person (an open card says that instead).
@@ -56,13 +58,71 @@ export function LiveFace({ bot, face, testId = "face-ring", waiting = false }: {
  *
  *  The capsule is the row's one status region, so a screen reader hears "Kami is writing. Thinking…" once and then each new word
  *  alone (the row used to carry the `aria-label` of the dots, which would have said the same twice). */
-export function TypingRow({ bot, name, face, capsule = "thinking" }: { bot: string; name: string; face?: ReactNode; capsule?: CapsuleState }) {
+export function TypingRow({
+  bot,
+  name,
+  face,
+  capsule = "thinking",
+  since,
+  onStop,
+  onFaster,
+}: {
+  bot: string;
+  name: string;
+  face?: ReactNode;
+  capsule?: CapsuleState;
+  /** When the member last showed a sign of life, in ms (slow.ts `silentSince`): from 10 seconds after it the bubble says the model is
+   *  slow, and from a minute after it offers the two ways out. Left out, the row never says so. */
+  since?: number;
+  /** Stop, among the two ways out: the very stop the box's own button is (the thread's `onStop`). */
+  onStop?: () => void;
+  /** Try a faster model, the other: opens the box's model menu, and only when the chat's box has one (askModel.ts). */
+  onFaster?: () => void;
+}) {
+  const slow = useSlow(since);
+  const sentence = slow ? t("ty.slow") : undefined;
   return (
     <div className="msg a typing" data-testid="typing">
       <LiveFace bot={bot} face={face} testId="typing-ring" />
       <div className="b" data-testid="typing-bubble">
-        <StatusCapsule state={capsule} lead={t("ty.writing", { name })} testId="typing-capsule" />
+        {/* the sentence is said once, in the capsule's own region, so it is no second one; the line beside it is for the eye */}
+        <StatusCapsule state={capsule} lead={t("ty.writing", { name })} note={sentence} testId="typing-capsule" />
+        {sentence && (
+          <span className="ty-slow" aria-hidden="true" data-testid="typing-slow">
+            {sentence}
+          </span>
+        )}
+        {slow === 2 && (onStop || onFaster) && (
+          <span className="ty-ways" data-testid="typing-ways">
+            {onStop && (
+              <button type="button" className="ty-way" onClick={onStop} data-testid="typing-stop">
+                {t("cmp.stop")}
+              </button>
+            )}
+            {onFaster && (
+              <button type="button" className="ty-way" onClick={onFaster} data-testid="typing-faster">
+                {t("ty.faster")}
+              </button>
+            )}
+          </span>
+        )}
       </div>
     </div>
   );
+}
+
+/** Which of the slow stages the silence since `since` is in, read on the app's one clock (app/clock.ts) and drawn again only when the
+ *  stage changes, not on each of its ticks. */
+function useSlow(since: number | undefined): Slow {
+  const [slow, setSlow] = useState<Slow>(() => (since === undefined ? 0 : slowOf(Date.now() - since)));
+  useEffect(() => {
+    if (since === undefined) {
+      setSlow(0);
+      return;
+    }
+    const read = () => setSlow(slowOf(Date.now() - since));
+    read();
+    return onClockTick(read);
+  }, [since]);
+  return slow;
 }

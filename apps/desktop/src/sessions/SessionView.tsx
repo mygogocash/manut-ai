@@ -809,6 +809,8 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
       efforts={efforts}
       effort={effort}
       onEffort={(v) => getSessions().setEffort(rec.id, v)}
+      // this chat's thread can open the menu from its slow-model line (chat/box/askModel.ts)
+      chat={getSessions().chatKey(rec.id) ?? undefined}
       // the effort card's one-click Ultrathink row is Claude Code's keyword, so only its chats offer it (item 132)
       ultrathink={rec.agent === "claude"}
       empty={live ? tr("ss.loadingModels") : tr("ss.agentNotRunning", { agent: label })}

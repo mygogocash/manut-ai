@@ -892,6 +892,37 @@
 .row-typing.above-line {
   margin-bottom: -20px;
 }
+/* a model that has said nothing for a while (the flow's "Loading": after 10 seconds one sentence beside the capsule, after a minute
+   two ways out). The bubble is one line tall until then, and wraps only where the window is too narrow for all of it. */
+.msg.a.typing .b:has(.ty-slow) {
+  height: auto;
+  min-height: max(28px, var(--ans-line));
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.ty-slow {
+  font-size: var(--fs-12-5);
+  color: var(--muted);
+}
+.ty-ways {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+}
+.ty-way {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+  color: var(--body);
+  background: var(--hov);
+  transition: var(--tr-control);
+}
+.ty-way:hover,
+.ty-way:focus-visible {
+  color: var(--ink);
+}
 [data-bubbles="open"] .msg.a.typing .b {
   padding: 0;
 }

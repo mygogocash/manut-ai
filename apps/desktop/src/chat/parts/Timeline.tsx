@@ -22,6 +22,8 @@ import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
 import { regenerateTarget } from "./regenerate";
 import { TurnEndLine } from "./TurnEndLine";
 import { endWords, turnEnds } from "./turnEnd";
+import { silentSince } from "./slow";
+import { askModelMenu, useModelMenuOffered } from "../box/askModel";
 import { takeJump } from "./jump";
 import { SystemDetail } from "./SystemDetail";
 import { ErrorBoundary } from "../../ui/ErrorBoundary";
@@ -103,6 +105,8 @@ export function Timeline({
   // the answer being written, in whole lines: never word by word, never the commentary beside a tool call
   const writing = chat?.turn ? answerSoFar(chat.turn) : "";
   const typing = awaitingFirstToken(chat) || (answersOnSend && answeringOnSend(chat));
+  // the typing bubble's "Try a faster model" (after a minute of silence) opens the box's own model menu, when this chat's box has one
+  const modelMenu = useModelMenuOffered(bot.name);
   // rows that arrived while this chat was open Rise once; the answer that was already on screen as it streamed, an
   // error and a note do not (docs/motion.md)
   const wasWriting = useRef(false);
@@ -342,7 +346,15 @@ export function Timeline({
   const aboveLine = !!liveId && items.some((i) => i.kind === "activity" && i.id === liveId);
   const typingRow = typing ? (
     <div className={`row row-assistant row-typing${aboveLine ? " above-line" : ""}`} data-kind="typing">
-      <TypingRow bot={bot.name} name={bot.display_name} face={face} capsule={capsuleOf(chat?.turn) ?? "thinking"} />
+      <TypingRow
+        bot={bot.name}
+        name={bot.display_name}
+        face={face}
+        capsule={capsuleOf(chat?.turn) ?? "thinking"}
+        since={silentSince(chat)}
+        onStop={onStop}
+        onFaster={modelMenu ? () => void askModelMenu(bot.name) : undefined}
+      />
     </div>
   ) : null;
 
