@@ -488,7 +488,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const kept = !c.turn ? "" : ev.outcome === "done" ? said : halfway ? answerSoFar(c.turn) : "";
         if (c.turn && kept) {
           const slot = answerSlot(c);
-          const partial = halfway ? { partial: ev.outcome === "interrupted" ? ("stopped" as const) : ("failed" as const) } : {};
+          // cut short with a reason of its own (the runtime says why) is not the person's stop: it reads as failed, as turnEnd.ts says
+          const partial = halfway ? { partial: ev.outcome === "interrupted" && !ev.error?.trim() ? ("stopped" as const) : ("failed" as const) } : {};
           base = withItems(c, [...c.items.slice(0, slot), { kind: "assistant", id: `${c.turn.id}-a`, ts: now / 1000, text: kept, ...partial }, ...c.items.slice(slot)]);
           base = patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined }));
         }

@@ -65,7 +65,20 @@ describe("turnEnds", () => {
     expect(none.get("act-t1")).not.toHaveProperty("why");
   });
 
+  it("does not say the person stopped a turn that was cut short for a reason, such as the connection going", () => {
+    // the store ends what ran as interrupted with "Connection lost" when the bridge goes (state/reducer.ts, the conn case)
+    const lost = turnEnds([user("u1", "hi"), run("t1", "interrupted", { error: "Connection lost" })]);
+    expect(lost.get("act-t1")).toMatchObject({ kind: "failed", kept: false, why: "Connection lost" });
+    expect(endWords(lost.get("act-t1") as TurnEnd, true)).toBe("No answer came: Connection lost");
+    // a stop with no reason, and one whose reason is only spaces, is still the person's
+    expect(turnEnds([user("u1", "hi"), run("t1", "interrupted", { error: "  " })]).get("act-t1")).toMatchObject({ kind: "stopped" });
+  });
+
   describe("Try again", () => {
+    it("is not offered for a turn lost from view: the runtime may still be on it, and a second send would start another", () => {
+      expect(turnEnds([user("u1", "hi"), run("t1", "interrupted", { error: "Connection lost" })]).get("act-t1")).not.toHaveProperty("retry");
+    });
+
     it("is the person's message, for a failed last turn that kept nothing", () => {
       expect(turnEnds([user("u1", "Post the sale"), run("t1", "error", { error: "offline" })]).get("act-t1")?.retry).toBe("Post the sale");
     });

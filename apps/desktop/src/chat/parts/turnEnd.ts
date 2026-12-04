@@ -45,11 +45,16 @@ export function turnEnds(items: readonly TimelineItem[]): Map<string, TurnEnd> {
       if (it.kind === "approval" && it.resolved && it.resolved !== "deny" && !it.expired) allowed += 1;
       if (it.kind === "assistant" && it.partial) kept = true;
     }
-    const failed = outcome === "error";
     const why = a.turn.error?.trim();
+    // A turn cut short that carries a reason of its own was not stopped by the person: the connection went (state/reducer.ts, the `conn`
+    // case ends what ran as interrupted with "Connection lost"). The app cannot say what the runtime did meanwhile, so it must not say
+    // "You stopped this turn. Nothing was sent."; it reads as a turn that did not finish, with its reason.
+    const failed = outcome === "error" || !!why;
     const last = !items.slice(j).some((it) => it.kind === "user" || it.kind === "activity");
     let retry: string | undefined;
-    if (failed && last && !kept) {
+    // Only a turn that failed outright can be sent again from here: one that was lost from view may still be running, and a second
+    // send would start another.
+    if (outcome === "error" && last && !kept) {
       for (let p = i - 1; p >= 0; p--) {
         if (items[p].kind !== "user") continue;
         retry = repeatText(items[p]);

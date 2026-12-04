@@ -250,6 +250,21 @@ describe("reducer: a full turn", () => {
     expect(ended.chats.kami.items.some((i) => i.kind === "assistant")).toBe(false);
   });
 
+  it("a turn cut short with a reason of its own is not marked as the person's stop, and a bridge that goes away keeps no words it did not show", () => {
+    // the runtime says why it was cut short: that is a failure to read, not a stop
+    const cut = run(initialState(), [
+      { event: "turn.start", bot: "kami" },
+      { event: "delta", bot: "kami", text: "Half an answer.\nAnd more" },
+      { event: "turn.end", bot: "kami", outcome: "interrupted", error: "the helper was closed" },
+    ]);
+    expect(cut.chats.kami.items.find((i) => i.kind === "assistant")).toMatchObject({ text: "Half an answer.", partial: "failed" });
+    // the bridge going away ends what ran as interrupted, with "Connection lost" for its reason (never "stopped by the person")
+    const running = run(initialState(), [{ event: "turn.start", bot: "kami" }, { event: "delta", bot: "kami", text: "Writing.\n" }]);
+    const gone = reduce(reduce(running, { type: "conn", status: "open" }), { type: "conn", status: "closed" });
+    expect(gone.chats.kami.lastTurn).toMatchObject({ outcome: "interrupted", error: "Connection lost" });
+    expect(gone.chats.kami.turn).toBeNull();
+  });
+
   it("a stopped turn with nothing written yet, or only a code block left open, keeps no answer", () => {
     const nothing = run(initialState(), [{ event: "turn.start", bot: "kami" }, { event: "turn.end", bot: "kami", outcome: "interrupted" }]);
     expect(nothing.chats.kami.items.some((i) => i.kind === "assistant")).toBe(false);
