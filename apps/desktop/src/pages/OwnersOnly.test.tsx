@@ -1,7 +1,7 @@
 // A shop the person only helps at, drawn with react-dom/server on the app's own store (docs/runtime-adapter.md, "A shop the person
 // helps at"): the account row marks it, and each page that is the owner's (the team and Pause everyone, past work, the activity
 // log, the routines, who is working on Home) says whose it is, in place of the empty list a helper's session would leave, and offers
-// nothing it could only be refused. Practice's Ran Pa Noi is such a shop, and back at the person's own shop every page is as it was.
+// nothing it could only be refused. Practice's Noi Photography is such a shop, and back at the person's own shop every page is as it was.
 // The connected runtime's side, what a helper's session reads and is refused, is src/runtime/http/helper.test.ts.
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
@@ -21,7 +21,7 @@ import { PAUSE_START } from "./pause";
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 const has = (html: string, testid: string) => html.includes(`data-testid="${testid}"`);
 const noop = () => {};
-const NOI = { name: "Ran Pa Noi", owner: "Noi" };
+const NOI = { name: "Noi Photography", owner: "Noi" };
 
 async function until(ok: () => boolean): Promise<void> {
   for (let i = 0; i < 200 && !ok(); i += 1) await new Promise((r) => setTimeout(r, 5));
@@ -42,15 +42,15 @@ async function viewing(shop: string) {
 
 afterEach(() => setLang("en"));
 
-describe("at Ran Pa Noi, where the person helps Noi", () => {
+describe("at Noi Photography, where the person helps Noi", () => {
   it("marks the shop on the account row and on Home, and says only Noi sees who is working", async () => {
     await viewing(HELPED_SHOP);
     const menu = renderToString(<Sidebar />);
     expect(menu).toMatch(/<span class="acct-role" data-testid="acct-role">Helper<\/span>/);
-    expect(words(menu)).toContain("Ran Pa Noi");
+    expect(words(menu)).toContain("Noi Photography");
     const home = renderToString(<HomePage />);
-    expect(words(home)).toContain("Helping Noi at Ran Pa Noi");
-    expect(words(home)).toContain("Only Noi sees who is working at Ran Pa Noi.");
+    expect(words(home)).toContain("Helping Noi at Noi Photography");
+    expect(words(home)).toContain("Only Noi sees who is working at Noi Photography.");
     expect(has(home, "home-idle")).toBe(false);
     // no count of routines the helper may not see
     expect(has(home, "home-automations")).toBe(false);
@@ -60,7 +60,7 @@ describe("at Ran Pa Noi, where the person helps Noi", () => {
     await viewing(HELPED_SHOP);
     const html = renderToString(<TeamPage />);
     expect(words(html)).toContain("Only Noi sees this");
-    expect(words(html)).toContain("You help at Ran Pa Noi. Its team, what each member is doing and Pause everyone are Noi's. What waits for you there is in Needs you.");
+    expect(words(html)).toContain("You help at Noi Photography. Its team, what each member is doing and Pause everyone are Noi's. What waits for you there is in Needs you.");
     expect(has(html, "team-buddy")).toBe(true);
     expect(has(html, "owners-needs")).toBe(true);
     for (const id of ["pause-open", "pause-side", "pause-error", "team-empty"]) expect(has(html, id), id).toBe(false);
@@ -69,15 +69,15 @@ describe("at Ran Pa Noi, where the person helps Noi", () => {
   it("says past work, the activity log and the routines are Noi's, with no list, search, export or form", async () => {
     await viewing(HELPED_SHOP);
     const history = renderToString(<HistoryPage />);
-    expect(words(history)).toContain("You help at Ran Pa Noi. Its past work is Noi's to see.");
+    expect(words(history)).toContain("You help at Noi Photography. Its past work is Noi's to see.");
     for (const id of ["history-find", "history-activity", "history-empty", "history-row"]) expect(has(history, id), id).toBe(false);
     const log = renderToString(<ActivityPage />);
-    expect(words(log)).toContain("You help at Ran Pa Noi. Its activity log is Noi's to see.");
+    expect(words(log)).toContain("You help at Noi Photography. Its activity log is Noi's to see.");
     for (const id of ["act-loading", "act-empty", "act-export", "act-find"]) expect(has(log, id), id).toBe(false);
     // the log's tab back to History stays, so the page is not a dead end
     expect(has(log, "act-tab-jobs")).toBe(true);
     const auto = renderToString(<AutomationsPage />);
-    expect(words(auto)).toContain("You help at Ran Pa Noi. Its routines are Noi's to see and change.");
+    expect(words(auto)).toContain("You help at Noi Photography. Its routines are Noi's to see and change.");
     for (const id of ["auto-new", "watch-new", "auto-empty", "auto-list", "suggestions"]) expect(has(auto, id), id).toBe(false);
   });
 
@@ -108,7 +108,7 @@ describe("the views, told the shop is a helper's", () => {
       const log = renderToString(<ActivityView {...({ load: LOADING, helped: NOI, onBack: noop } as unknown as ActivityViewProps)} />);
       expect(has(log, "owners-activity"), lang).toBe(true);
       for (const html of [team, history, log]) {
-        expect(words(html), lang).toContain("Ran Pa Noi");
+        expect(words(html), lang).toContain("Noi Photography");
         expect(words(html), lang).not.toContain("{");
       }
     }

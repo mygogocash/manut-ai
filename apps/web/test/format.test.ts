@@ -22,7 +22,7 @@ describe("money and time", () => {
     expect(parseBahtToSatang("")).toBeNull();
   });
 
-  it("writes 24-hour times in the shop's time zone", () => {
+  it("writes 24-hour times in the workspace's time zone", () => {
     expect(formatClock("2026-11-23T12:42:00Z")).toBe("19:42");
     expect(formatClock("2026-11-22T17:05:00Z")).toBe("00:05");
     const now = Date.parse("2026-11-23T03:00:00Z");
@@ -32,7 +32,7 @@ describe("money and time", () => {
     expect(formatStamp("2026-11-24T03:00:00Z", now)).toBe("24 November 10:00");
   });
 
-  it("writes the shop's calendar day as an ISO 8601 date", () => {
+  it("writes the workspace's calendar day as an ISO 8601 date", () => {
     expect(formatIsoDate("2026-11-23T03:00:00Z")).toBe("2026-11-23");
     expect(formatIsoDate("2026-11-23T16:59:00Z")).toBe("2026-11-23");
     expect(formatIsoDate("2026-11-23T17:00:00Z")).toBe("2026-11-24");
@@ -44,7 +44,7 @@ describe("money and time", () => {
     expect(langOf("Thank you")).toBeUndefined();
   });
 
-  it("writes a day with its weekday on the shop's calendar, whatever the viewer's zone", () => {
+  it("writes a day with its weekday on the workspace's calendar, whatever the viewer's zone", () => {
     expect(formatWeekdayDate("2026-11-27T03:00:00Z")).toBe("Friday 27 November");
     expect(formatWeekdayDate("2026-11-27T16:59:59Z")).toBe("Friday 27 November");
     // 17:00 UTC is already the next morning in Bangkok.
@@ -52,7 +52,7 @@ describe("money and time", () => {
     expect(formatWeekdayDate("2026-11-22T03:00:00Z")).toBe("Sunday 22 November");
   });
 
-  it("finds the last moment of a day on the shop's calendar, and refuses what is not a day", () => {
+  it("finds the last moment of a day on the workspace's calendar, and refuses what is not a day", () => {
     expect(endOfShopDay("2026-11-27")).toBe("2026-11-27T16:59:59.000Z");
     expect(endOfShopDay("2026-12-31")).toBe("2026-12-31T16:59:59.000Z");
     expect(formatIsoDate(endOfShopDay("2026-11-27")!)).toBe("2026-11-27");

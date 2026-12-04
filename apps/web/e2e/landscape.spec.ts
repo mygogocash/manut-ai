@@ -15,7 +15,7 @@ test.describe("a phone on its side, with a notch", () => {
   for (const [name, path, shows] of [
     ["a reply that waits", "/approve/demo", "Sends a reply to Khun Ploy on LINE."],
     ["a long Thai reply that waits", "/approve/demo-long-thai", "Sends a reply to ศิริพรรณเจริญสุขสวัสดิ์ on LINE."],
-    ["the shop's data that waits", "/delete/demo-delete", "Delete everything Manut AI stores for Khao Soi Nimman?"],
+    ["the workspace's data that waits", "/delete/demo-delete", "Delete everything Manut AI stores for Khao Soi Nimman?"],
   ] as const) {
     test(`keeps ${name} clear of the notch`, async ({ page }) => {
       const portrait = page.viewportSize();

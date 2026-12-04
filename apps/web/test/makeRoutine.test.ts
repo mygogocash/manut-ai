@@ -221,9 +221,9 @@ describe("the routine as the question says it, before anything is sent", () => {
     expect(makeNextText({ next: "2026-11-24T01:00:00.000Z", member: "ton" }, TEAM_ON, NOW)).toBe("Next run on 24 November at 08:00.");
     expect(makeNextText({ next: "2026-11-23T10:30:00.000Z", member: "ton" }, TEAM_ON, NOW)).toBe("Next run at 17:30.");
     expect(makeNextText({ next: null, member: "ton" }, { ...TEAM_ON, paused: true }, NOW)).toBe("No next run: everyone is paused.");
-    expect(makeNextText({ next: null, member: "pim" }, { ...TEAM_ON, members: ["nam", "ton"] }, NOW)).toBe("No next run: Pim is not on this shop's team.");
+    expect(makeNextText({ next: null, member: "pim" }, { ...TEAM_ON, members: ["nam", "ton"] }, NOW)).toBe("No next run: Pim is not on this workspace's team.");
     expect(makeNextText({ next: null, member: "pim" }, { paused: true, since: null, members: ["nam", "ton"] }, NOW))
-      .toBe("No next run: everyone is paused and Pim is not on this shop's team.");
+      .toBe("No next run: everyone is paused and Pim is not on this workspace's team.");
   });
 
   it("says a stock routine waits until stock levels are connected, and what else would keep it from running", () => {
@@ -232,7 +232,7 @@ describe("the routine as the question says it, before anything is sent", () => {
     expect(makeNextText({ next: null, member: "ton", waitsFor: "stock_feed" }, { ...TEAM_ON, paused: true }, NOW))
       .toBe(`${stock} It will also not run: everyone is paused.`);
     expect(makeNextText({ next: null, member: "pim", waitsFor: "stock_feed" }, { paused: true, since: null, members: ["ton"] }, NOW))
-      .toBe(`${stock} It will also not run: everyone is paused and Pim is not on this shop's team.`);
+      .toBe(`${stock} It will also not run: everyone is paused and Pim is not on this workspace's team.`);
     expect(W.stockWaits).toBe(stock);
   });
 });
@@ -286,16 +286,16 @@ describe("which field each refusal is about, and what is said of it", () => {
 
   it("says a failure no field is to blame for in words that say whether the routine may exist", () => {
     expect(makeErrorText(new ApiError(409, "full"), "Baan Mali"))
-      .toBe("Baan Mali already has 50 routines, which is the most a shop may have. Remove one, then make this one. What you typed is kept.");
+      .toBe("Baan Mali already has 50 routines, which is the most a workspace may have. Remove one, then make this one. What you typed is kept.");
     expect(makeErrorText(new ApiError(503, "routines_unavailable"), "Baan Mali"))
-      .toBe("The API could not reach this shop's routines, so this routine may or may not have been made. Press Refresh and look at the list before making it again.");
+      .toBe("The API could not reach this workspace's routines, so this routine may or may not have been made. Press Refresh and look at the list before making it again.");
     expect(makeErrorText(new ApiError(503, "clock_unavailable"), "Baan Mali"))
       .toBe("The API could not set this routine's clock, so nothing was made. What you typed is kept. Try again.");
     expect(makeErrorText(new ApiError(0, "network"), "Baan Mali"))
       .toBe("Could not reach the API. This routine may or may not have been made: press Refresh and look at the list before making it again.");
-    expect(makeErrorText(new ApiError(404, "shop_not_found"), "Baan Mali")).toBe("This is not one of the pilot's shops, so it has no routines. It may have been deleted.");
+    expect(makeErrorText(new ApiError(404, "shop_not_found"), "Baan Mali")).toBe("This is not one of the pilot's workspaces, so it has no routines. It may have been deleted.");
     expect(makeErrorText(new ApiError(503, "shop_unavailable"), "Baan Mali"))
-      .toBe("The API could not read this shop's record, so it cannot say whether it is a pilot shop. Nothing was changed. Try again.");
+      .toBe("The API could not read this workspace's record, so it cannot say whether it is a pilot workspace. Nothing was changed. Try again.");
     expect(makeErrorText(new ApiError(403, "forbidden"), "Baan Mali")).toContain("The API refused the operator key");
     expect(makeErrorText(new ApiError(0, "operator_key_missing"), "Baan Mali")).toContain("The API refused the operator key");
     expect(makeErrorText(new ApiError(400, "invalid_request"), "Baan Mali")).toBe("The API did not accept this (invalid_request).");

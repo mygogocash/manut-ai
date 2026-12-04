@@ -88,7 +88,7 @@ describe("opening the app", () => {
 });
 
 describe("signing in", () => {
-  it("signs in with the join page's steps and words, then opens the person's shops", async () => {
+  it("signs in with the join page's steps and words, then opens the person's workspaces", async () => {
     let signedIn = false;
     const webSignIn = vi.fn(async () => {
       signedIn = true;
@@ -123,8 +123,8 @@ describe("signing in", () => {
   });
 });
 
-describe("what waits across the shops", () => {
-  it("greets the owner, counts what waits, and shows each request's exact words in its own shop", async () => {
+describe("what waits across the workspaces", () => {
+  it("greets the owner, counts what waits, and shows each request's exact words in its own workspace", async () => {
     const { api } = twoShops();
     renderWithApi(<OwnerApp />, api);
     expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
@@ -153,11 +153,11 @@ describe("what waits across the shops", () => {
     const helped = card("ksn-books");
     expect(within(helped).getByText(/^Khao Soi Nimman, asked /)).toBeTruthy();
     expect(within(helped).getByTestId("ask-words").textContent).toBe(HELPER_BOOKS);
-    expect(within(helped).getByText("Only the owner can approve changes to the shop's own records. It waits for Lek.")).toBeTruthy();
+    expect(within(helped).getByText("Only the owner can approve changes to the workspace's own records. It waits for Lek.")).toBeTruthy();
     expect(within(helped).queryByRole("button")).toBeNull();
   });
 
-  it("approves with that shop's own session, by the option that approves, and says it was sent", async () => {
+  it("approves with that workspace's own session, by the option that approves, and says it was sent", async () => {
     const { api, decisions } = twoShops();
     renderWithApi(<OwnerApp />, api);
     await openNeeds();
@@ -226,13 +226,13 @@ describe("what waits across the shops", () => {
 });
 
 describe("the other tabs", () => {
-  it("says chat with Buddy waits for a model, lists the shops and roles, and signs out", async () => {
+  it("says chat with Buddy waits for a model, lists the workspaces and roles, and signs out", async () => {
     const webSignOut = vi.fn(async () => undefined);
     const { api } = twoShops({ webSignOut });
     renderWithApi(<OwnerApp />, api);
     fireEvent.click(await screen.findByRole("link", { name: "Chat" }));
     expect(await screen.findByText(s.chatBody)).toBeTruthy();
-    fireEvent.click(screen.getByRole("link", { name: "Shops" }));
+    fireEvent.click(screen.getByRole("link", { name: "Workspaces" }));
     expect(await screen.findByText(s.youOwn)).toBeTruthy();
     expect(screen.getByText("You help Lek")).toBeTruthy();
     expect(screen.getByText(s.helperRule("Lek"))).toBeTruthy();
@@ -243,7 +243,7 @@ describe("the other tabs", () => {
 
   it("keeps the person signed in when signing out gets no answer, and says why", async () => {
     renderWithApi(<OwnerApp />, twoShops({ webSignOut: async () => Promise.reject(new ApiError(0, "network")) }).api);
-    fireEvent.click(await screen.findByRole("link", { name: "Shops" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Workspaces" }));
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     expect(await screen.findByText(s.signOutOffline)).toBeTruthy();
   });

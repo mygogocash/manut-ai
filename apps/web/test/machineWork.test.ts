@@ -27,7 +27,7 @@ async function setup(initial: Grant = WORK, first: (m: Message) => Message = (m)
   const chats = new FakeChats();
   chats.chats.push({ ...chats.chats[1]!, key: "agent:one" });
   const work = { status: vi.fn(async () => ({ name: "Mini", memory: null, atOnce: 2, working: 1, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [{ id: "claude", name: "Claude Code", ready: true }], version: "1.0.0", update: { newest: "1.1.0", state: "idle" as const, reason: null } })),
-    projects: vi.fn(async () => [{ id: "p", name: "Shop", identity: null }]), start: vi.fn(async (_request: unknown, _may: unknown) => ({ ok: true as const, chat: "agent:one" })), send: vi.fn(async () => null),
+    projects: vi.fn(async () => [{ id: "p", name: "Workspace", identity: null }]), start: vi.fn(async (_request: unknown, _may: unknown) => ({ ok: true as const, chat: "agent:one" })), send: vi.fn(async () => null),
     picture: vi.fn(async (p: { offset: number }) => ({ mime: "image/png", data: toBase64Url(new Uint8Array(Math.min(32768, 40000 - p.offset)).fill(1)), total: 40000, offset: p.offset })) };
   const revoke = vi.fn(async (id: string) => { if (id === DEVICE) paired = false; });
   const manage = { report: vi.fn(async () => "Masked report"), update: vi.fn(async () => null) };

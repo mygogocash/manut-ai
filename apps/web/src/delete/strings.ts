@@ -63,16 +63,16 @@ function count(n: number, one: string, many: string): string {
 
 export const en: DeleteStrings = {
   locale: "en-GB",
-  documentTitle: "Delete your shop's data",
+  documentTitle: "Delete your workspace's data",
   brand: "Manut AI",
   practiceMode: "Practice mode. This page uses sample data and deletes nothing real.",
   loading: "Loading the request",
 
   kindTag: "Delete data",
   title: (shop) => `Delete everything Manut AI stores for ${shop}?`,
-  intro: "The Manut AI team asked to delete your shop's data. Nothing is deleted unless you say yes here.",
+  intro: "The Manut AI team asked to delete your workspace's data. Nothing is deleted unless you say yes here.",
   whatGoes: "This deletes:",
-  goesDetails: "Your shop's details",
+  goesDetails: "Your workspace's details",
   goesMessages: (n) => count(n, "customer message", "customer messages"),
   goesReplies: (n) => count(n, "reply", "replies"),
   goesPayments: (n) => count(n, "payment record", "payment records"),
@@ -95,7 +95,7 @@ export const en: DeleteStrings = {
   deletedTag: "Deleted",
   deletedTitle: (shop) => `Done. ${shop}'s data is deleted.`,
   deletedBody:
-    "Manut AI no longer stores your shop's customer messages, replies or payments. Your chats in LINE itself are not touched.",
+    "Manut AI no longer stores your workspace's customer messages, replies or payments. Your chats in LINE itself are not touched.",
   answeredAt: (clock) => `Answered at ${clock}.`,
   keptTag: "Kept",
   keptTitle: "You kept your data. Nothing was deleted.",

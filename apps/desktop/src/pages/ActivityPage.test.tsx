@@ -153,13 +153,13 @@ describe("the activity log as the canvas draws it", () => {
     expect(text.indexOf("Yesterday Saturday 21 November")).toBeLessThan(text.indexOf("Friday 20 November"));
     expect(count(html, 'data-testid="act-row"')).toBe(12);
     expect(text).toContain("09:30");
-    expect(text).toContain("Kit pushed 2 changes to the PromptPay branch Code kit/promptpay-qr No approval needed Checked");
-    expect(text).toContain("Nam sent 3 LINE replies about late parcels Messages Replies about late parcels You approved it Sent");
+    expect(text).toContain("Kit pushed 2 changes to the client portal branch Code kit/client-portal No approval needed Checked");
+    expect(text).toContain("Nam sent 3 email replies about overdue invoices Messages Replies about overdue invoices You approved it Sent");
     expect(html).toMatch(/<span class="tag warn">Needs you<\/span>/);
     expect(html).toMatch(/<span class="tag ok">Posted<\/span>/);
     expect(html).toMatch(/<span class="tag">Changed<\/span>/);
     // the events before the seven days are not in the list
-    expect(text).not.toContain("You added the Carrier portal sign-in to the vault");
+    expect(text).not.toContain("You added the Accounting portal sign-in to the vault");
   });
 });
 
@@ -170,14 +170,14 @@ describe("an event's details", () => {
     expect(html).toMatch(/<aside[^>]*id="act-detail"[^>]*aria-label="Event details"/);
     expect(text).toContain("Event details");
     expect(text).toContain("Kit Engineer");
-    expect(text).toContain("Kit pushed 2 changes to the PromptPay branch");
+    expect(text).toContain("Kit pushed 2 changes to the client portal branch");
     expect(text).toMatch(/When Today, Sunday 22 November at 09:30/);
     expect(text).toMatch(/Kind Code/);
-    expect(text).toMatch(/Item kit\/promptpay-qr/);
+    expect(text).toMatch(/Item kit\/client-portal/);
     expect(text).toMatch(/Approved No approval needed/);
-    expect(text).toMatch(/Where GitHub, project baanmali-preorder/);
+    expect(text).toMatch(/Where GitHub, project studio-site/);
     expect(text).toMatch(/Can it be undone Yes\. The branch keeps every earlier version\./);
-    expect(text).toContain("14 tests passed. Customers see nothing until you put the page live.");
+    expect(text).toContain("14 tests passed. Clients see nothing until you put the page live.");
     // an item that is not a job is not a link, so no button pretends it opens something
     expect(html).not.toContain('data-testid="act-open-job"');
   });
@@ -187,7 +187,7 @@ describe("an event's details", () => {
     expect(html).toMatch(/aria-pressed="true"[^>]*data-testid="act-pick-e2"/);
     expect(html).toMatch(/aria-pressed="false"[^>]*data-testid="act-pick-e1"/);
     expect(words(after(html, "act-details"))).toContain("Nam Sales chat");
-    expect(html).toMatch(/<button[^>]*data-testid="act-open-job"[^>]*>Open Replies about late parcels<\/button>/);
+    expect(html).toMatch(/<button[^>]*data-testid="act-open-job"[^>]*>Open Replies about overdue invoices<\/button>/);
   });
 
   it("hides a customer's message, and says it stays out of exports unless chosen", async () => {
@@ -197,14 +197,14 @@ describe("an event's details", () => {
     expect(text).toContain("It stays out of exports unless you choose it.");
     expect(html).toMatch(/<button[^>]*data-testid="act-show"[^>]*>Show the message<\/button>/);
     // the words themselves are nowhere in the page, hidden or not
-    expect(html).not.toContain("ขออภัยที่พัสดุล่าช้านะคะ");
+    expect(html).not.toContain("Hi Ploy, a gentle reminder that invoice 118 is now two weeks overdue");
   });
 
   it("shows the message once the owner asks, as it was sent, with a way to hide it again", async () => {
     const html = draw({ load: { kind: "ready", value: await demoLog() }, pickedId: "e2", shown: new Set(["e2"]) });
     const text = words(after(html, "act-details"));
     expect(text).toContain("The message as sent");
-    expect(html).toContain("ขออภัยที่พัสดุล่าช้านะคะ");
+    expect(html).toContain("Hi Ploy, a gentle reminder that invoice 118 is now two weeks overdue");
     expect(html).toMatch(/<button[^>]*data-testid="act-hide"[^>]*>Hide<\/button>/);
     expect(html).not.toContain('data-testid="act-show"');
     expect(text).not.toContain("Customer message text is hidden");
@@ -213,7 +213,7 @@ describe("an event's details", () => {
   it("shows the shop's own post text as it is, with nothing to hide", async () => {
     const html = draw({ load: { kind: "ready", value: await demoLog() }, pickedId: "e7" });
     expect(words(after(html, "act-details"))).toContain("Post text");
-    expect(html).toContain("12.12 นี้ เซ็ตของขวัญปีใหม่กลับมาแล้วค่ะ");
+    expect(html).toContain("The spring portfolio is almost here");
     expect(html).not.toContain('data-testid="act-hide"');
     expect(html).not.toContain('data-testid="act-show"');
   });
@@ -247,8 +247,8 @@ describe("the filters at work", () => {
 
   it("search by words, and say nothing matches, in the canvas's words, with a way to clear", async () => {
     const value = await demoLog();
-    const found = draw({ load: { kind: "ready", value } }, { query: "jasmine" });
-    expect(found).toContain('value="jasmine"');
+    const found = draw({ load: { kind: "ready", value } }, { query: "photo" });
+    expect(found).toContain('value="photo"');
     expect(count(found, 'data-testid="act-row"')).toBe(1);
     const none = draw({ load: { kind: "ready", value } }, { who: "kit", kind: "post" });
     const text = words(none);
@@ -328,8 +328,8 @@ describe("making the file", () => {
     expect(saved[0].name).toBe("manut-activity-2026-11-22.csv");
     expect(saved[0].text.split("\r\n")).toHaveLength(1 + 12);
     expect(saved[0].text.startsWith("Date,Time,Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text\r\n2026-11-22,09:30,Kit,Code,")).toBe(true);
-    expect(saved[0].text).not.toContain("ขออภัยที่พัสดุล่าช้านะคะ");
-    expect(saved[0].text).toContain("12.12 นี้ เซ็ตของขวัญปีใหม่กลับมาแล้วค่ะ");
+    expect(saved[0].text).not.toContain("Hi Ploy, a gentle reminder that invoice 118 is now two weeks overdue");
+    expect(saved[0].text).toContain("The spring portfolio is almost here");
     expect(await downloadCsv(events, { ...EXPORT_START, kinds: [] }, NOW, words, save)).toBe("nothing");
     expect(saved).toHaveLength(1);
   });
@@ -341,7 +341,7 @@ describe("making the file", () => {
       text = body;
       return "saved";
     });
-    expect(text).toContain("ขออภัยที่พัสดุล่าช้านะคะ");
+    expect(text).toContain("Hi Ploy, a gentle reminder that invoice 118 is now two weeks overdue");
   });
 
   it("is not yet possible in the desktop shell, which has no save dialog or file writer, and says so", async () => {

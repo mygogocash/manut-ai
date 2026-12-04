@@ -53,7 +53,7 @@ async function stage(grant: Grant = WORK, integrated = false) {
       sent.push(request);
       if (request.t === "status") return status();
       if (request.t === "list") return { t: "chats", chats: [] };
-      if (request.t === "projects") return { t: "projects", projects: [{ id: "shop", name: "Shop", identity: null }] };
+      if (request.t === "projects") return { t: "projects", projects: [{ id: "shop", name: "Workspace", identity: null }] };
       if (request.t === "term_input" && state.inputRefused) return { t: "refused", reason: "no_terminal" };
       if (request.t === "term_open") {
         if (state.throwOpen) throw new Error("stand-in transport failed");
@@ -96,7 +96,7 @@ it("the machines page actually mounts the terminal card for the selected machine
 });
 it("offers only home and listed projects, and asks a fresh passkey for each opening", async () => {
   const s = await stage();
-  expect([...screen.getByLabelText(m.terminalFolder).querySelectorAll("option")].map((o) => o.textContent)).toEqual([m.terminalHome, "Shop"]);
+  expect([...screen.getByLabelText(m.terminalFolder).querySelectorAll("option")].map((o) => o.textContent)).toEqual([m.terminalHome, "Workspace"]);
   fireEvent.change(screen.getByLabelText(m.terminalFolder), { target: { value: "shop" } });
   await s.open();
   expect(s.sent.filter((r) => r.t === "term_open")[0]).toEqual({ t: "term_open", project: "shop", cols: 80, rows: 24 });

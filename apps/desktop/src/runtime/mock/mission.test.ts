@@ -41,7 +41,7 @@ describe("the staged jobs", () => {
       expect(BOT_SEED.some((b) => b.name === j.bot && !b.is_default), `${j.id} belongs to a team member`).toBe(true);
       expect(j.at).toBeLessThanOrEqual(T0);
     }
-    expect(jobs.find((j) => j.title === "Replies about late parcels")).toMatchObject({ bot: "nam", stage: "checked" });
+    expect(jobs.find((j) => j.title === "Replies about overdue invoices")).toMatchObject({ bot: "nam", stage: "checked" });
   });
 
   it("gives one job whole: its goal, timeline, what happened, who it went to, cost and trace", async () => {
@@ -49,8 +49,8 @@ describe("the staged jobs", () => {
     const job = await rt.request("jobs.get", { job: "late-parcels" });
     expect(job).toMatchObject({
       id: "late-parcels",
-      title: "Replies about late parcels",
-      goal: "Reply to customers whose parcels are late.",
+      title: "Replies about overdue invoices",
+      goal: "Reply to clients whose invoices are overdue.",
       bot: "nam",
       stage: "checked",
       costSatang: 120,
@@ -59,11 +59,11 @@ describe("the staged jobs", () => {
     expect(job.steps.map((s) => s.stage)).toEqual(["proposed", "approved", "sent", "checked"]);
     expect(job.summary.length).toBeGreaterThan(0);
     expect(job.recipients.map((r) => [r.name, r.status])).toEqual([
-      ["Khun Ploy", "read"],
-      ["Khun Mint", "read"],
-      ["Khun Tee", "delivered"],
+      ["Ploy", "read"],
+      ["Mint", "read"],
+      ["Tee", "delivered"],
     ]);
-    expect(job.trace.map((s) => s.tool)).toEqual(["shopee.list_orders", "carrier.track × 3", "draft_reply", "approval.wait", "line.send × 3", "verify.delivery"]);
+    expect(job.trace.map((s) => s.tool)).toEqual(["invoices.list", "calendar.check × 3", "draft_reply", "approval.wait", "email.send × 3", "verify.delivery"]);
   });
 
   it("refuses a job it does not have", async () => {
@@ -101,7 +101,7 @@ describe("Replay as a test", () => {
     const test = await rt.request("jobs.replay", { job: "late-parcels" });
     expect(test.id).not.toBe("late-parcels");
     expect(test).toMatchObject({ bot: "nam", stage: "drafted", at: T0, goal: before.goal, again: null, recipients: [], costSatang: 0 });
-    expect(test.title).toBe("Test run: Replies about late parcels");
+    expect(test.title).toBe("Test run: Replies about overdue invoices");
     expect(test.steps.map((s) => s.stage)).toEqual(["proposed", "drafted"]);
     expect(test.summary).toContain("sent nothing to anyone");
     // its trace holds no send of any kind, only what the test did
@@ -211,7 +211,7 @@ describe("Pause everyone", () => {
     const { rt, events } = await open();
     await rt.request("team.pause", {});
     const before = (await rt.request("chat.open", { bot: "nam" })).messages.length;
-    await expect(rt.request("chat.send", { bot: "nam", text: "reply to Khun Mali" })).rejects.toMatchObject({ code: "paused" });
+    await expect(rt.request("chat.send", { bot: "nam", text: "reply to Mali" })).rejects.toMatchObject({ code: "paused" });
     expect((await rt.request("chat.open", { bot: "nam" })).messages).toHaveLength(before);
     await vi.advanceTimersByTimeAsync(3_000);
     expect(events.some((e) => e.event === "turn.start" && e.bot === "nam")).toBe(false);
@@ -303,7 +303,7 @@ describe("Pause everyone", () => {
     expect(state).toMatchObject({ paused: false, since: null });
     expect(events.filter((e) => e.event === "bots.update")).not.toHaveLength(0);
     expect((await rt.request("bots.list", {})).bots.some((b) => b.paused)).toBe(false);
-    await rt.request("chat.send", { bot: "nam", text: "reply to Khun Mali" });
+    await rt.request("chat.send", { bot: "nam", text: "reply to Mali" });
     await vi.advanceTimersByTimeAsync(3_000);
     expect(events.some((e) => e.event === "turn.end" && e.bot === "nam")).toBe(true);
     // resuming a team that is not paused changes nothing and does not fail

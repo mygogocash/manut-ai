@@ -1,5 +1,5 @@
 // Practice's Google Sheets (docs/connectors.md, 4b), so Customize › Connections can be seen and tried without an API: the person's
-// own shop starts connected to a sample sheet, "Manut AI books: Baan Mali", with two months already sent to it (one confirmed, one
+// own shop starts connected to a sample sheet, "Manut AI books: Northlight Studio", with two months already sent to it (one confirmed, one
 // whose answer Google never gave), as the design canvas's Connections board draws a connected app. The row can be tried from there:
 // Disconnect asks first and leaves the sheet and what was sent to it where they are, Connect brings it back, and asking Ton for a
 // month answers that Ton kept a draft and sent nothing, because Practice is always in its practice days with Google.
@@ -32,7 +32,7 @@ const HOUR = 3600;
 const DAY = 24 * HOUR;
 /** The consent page of a real connection is good ten minutes; Practice says the same, though it has no page. */
 const CONSENT_SECONDS = 600;
-const SAMPLE_TITLE = "Manut AI books: Baan Mali";
+const SAMPLE_TITLE = "Manut AI books: Northlight Studio";
 const SAMPLE_URL = "https://docs.google.com/spreadsheets/d/practice-sample/edit";
 
 const refused = (code: string, message: string): GoogleResult<never> => ({ ok: false, code, message });
