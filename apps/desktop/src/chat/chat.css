@@ -29,6 +29,59 @@
   font-weight: 600;
   color: var(--ink);
 }
+/* An empty member chat's welcome (Greeting.tsx, item 306): face, name, role and three starters, centred in the thread's column.
+   It is a thread child, so the column's own width and gap apply; it holds no motion, so Reduce Motion has nothing to turn off. */
+.thread > .greet {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  margin-bottom: auto;
+  padding: 24px 0;
+  text-align: center;
+}
+.greet-name {
+  margin: 8px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+}
+.greet-role {
+  margin: 0;
+  max-width: 420px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.greet-hi {
+  margin: 2px 0 0;
+  font-size: 15px;
+  color: var(--body);
+}
+.greet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.greet-chip {
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color var(--tr-hover);
+}
+.greet-chip:hover {
+  background: var(--hov);
+}
 .chat-empty code {
   font-family: var(--mono);
   font-size: 11.5px;
@@ -87,11 +140,25 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 0 20px;
+  /* The bottom padding is as tall as the fade below (.thread::after), so the last message rests clear of it and only text
+     scrolling toward the box dissolves, rather than running under it (item 306). */
+  padding: 18px 0 40px;
   display: flex;
   flex-direction: column;
   gap: 18px;
   mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
+}
+/* The bottom fade is a --bg gradient stuck to the scroll area's lower edge, not a second mask stop: a mask would also dim the
+   Jump to bottom pill, which sits in that strip. The negative margin undoes the column's gap, as the anchors below do. */
+.thread::after {
+  content: "";
+  flex: none;
+  position: sticky;
+  bottom: -40px;
+  height: 40px;
+  margin: -18px 0 -22px;
+  background: linear-gradient(to bottom, transparent, var(--bg));
+  pointer-events: none;
 }
 .thread > * {
   width: min(var(--thread-w), calc(100% - 48px));
@@ -124,7 +191,7 @@
   margin-bottom: -18px;
 }
 .thread > .tl-anchor-bottom {
-  bottom: -20px;
+  bottom: -40px;
   margin-top: -18px;
 }
 /* the top edge fades the messages under it; with the header there, it sits on a solid band instead */
@@ -912,8 +979,10 @@
   min-height: 46px;
   border-radius: var(--r-bubble);
   border: 1px solid var(--line);
-  background: var(--side);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  /* One surface for every ask box (item 306): the elevated ground, a hairline and the light card shadow. Home's box and the
+     job page's are this same Composer, so none is drawn separately. */
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -946,11 +1015,12 @@
   color: var(--quiet);
 }
 .send {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--r);
-  background: var(--g-accent);
-  color: #fff;
+  width: 34px;
+  height: 34px;
+  /* the black circle in light and the near-white one in dark: the kit's primary pair, so the glyph keeps its contrast */
+  border-radius: var(--rad-pill);
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
   display: grid;
   place-items: center;
   flex: none;

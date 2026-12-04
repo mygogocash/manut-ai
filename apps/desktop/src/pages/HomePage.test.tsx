@@ -255,7 +255,7 @@ describe("Home's Needs you", () => {
     expect(count(html, 'data-testid="home-need"')).toBe(2);
     expect(text).toContain("Send a reply to a customer");
     // the exact action, as the card shows it
-    expect(html).toContain('<code class="act">Reply to Khun Mali on LINE: &quot;Your order ships tomorrow morning.&quot;</code>');
+    expect(html).toContain('<code class="act quote">Reply to Khun Mali on LINE: &quot;Your order ships tomorrow morning.&quot;</code>');
     expect(text).toContain("Which page should the post go on?");
     expect(text).toMatch(/Nam · 3m/);
     expect(text).toMatch(/Pim · now/);

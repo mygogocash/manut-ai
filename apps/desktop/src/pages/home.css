@@ -255,6 +255,16 @@
   max-height: 160px;
   overflow-y: auto;
 }
+/* A customer's message or a draft reply (item 306): words, so the reading face at 15px on the same quiet ground with a rule at its
+   left, as a quote. A command stays mono above. */
+.home .act.quote {
+  font-family: var(--font-read);
+  font-size: 15px;
+  line-height: 1.55;
+  padding: 8px 12px;
+  border-left: 3px solid var(--line-strong);
+  border-radius: var(--rad-sm);
+}
 /* A browser write's sentence is read whole before Approve, as its card shows it (cards.css .card-cmd.whole): no height
    it is cut at, nothing scrolled out of sight. */
 .home .act.whole {

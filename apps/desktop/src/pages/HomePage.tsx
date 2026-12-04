@@ -37,6 +37,7 @@ import {
   canApproveHere,
   elapsed,
   FIRST_MODE,
+  actClass,
   HOME_BOX,
   homeAsks,
   kitOf,
@@ -211,7 +212,7 @@ export function HomeView(p: HomeViewProps) {
                     </span>
                     <span className="grow">
                       {r.action ? (
-                        <code className={r.whole ? "act whole" : "act"}>{r.action}</code>
+                        <code className={actClass(r.action, r.whole)}>{r.action}</code>
                       ) : (
                         <span className="l2">
                           <AskLine text={r.title} />
@@ -226,7 +227,7 @@ export function HomeView(p: HomeViewProps) {
                       <span className="l1" id={`home-need-${i}`}>
                         <AskLine text={r.title} />
                       </span>
-                      {r.action && <code className={r.whole ? "act whole" : "act"}>{r.action}</code>}
+                      {r.action && <code className={actClass(r.action, r.whole)}>{r.action}</code>}
                       <span className="l2">{[r.who, r.shop, r.age].filter(Boolean).join(" · ")}</span>
                     </span>
                     {/* Approve sends the card's Allow once through the card's own path (respond.ts), and only where

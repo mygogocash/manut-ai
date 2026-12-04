@@ -7,5 +7,9 @@ export const tl = {
   "tl.jumpNew": "{n} new",
   "tl.pinnedOwn": "Your message: {text}",
   "tl.sayHi": "Say hi to {bot}",
+  "tl.greet.label": "Ways to start",
+  "tl.greet.1": "Tell me what you are working on",
+  "tl.greet.2": "What can you do for me?",
+  "tl.greet.3": "Help me write a reply to a customer",
   "tl.rowFailed": "This part of the chat could not be shown.",
 };

@@ -60,11 +60,13 @@ export const SKILL_SEED: readonly Skill[] = [
 
 /** The composer's `/` menu: the demo runtime's own scripted turns, so they can be found without reading this file. */
 export const COMMAND_SEED: readonly SlashCommand[] = [
-  { name: "approve", description: "Demo: the team asks before it sends something", hint: "", kind: "command", prefix: "/" },
-  { name: "clarify", description: "Demo: the team asks one question", hint: "", kind: "command", prefix: "/" },
-  { name: "interview", description: "Demo: the team asks several questions at once", hint: "", kind: "command", prefix: "/" },
-  { name: "delegate", description: "Demo: two helpers work side by side", hint: "[fail]", kind: "command", prefix: "/" },
-  { name: "shops", description: "Demo: requests from both of your shops wait in Needs you", hint: "", kind: "command", prefix: "/" },
+  // No "Demo:" lead and no "[fail]" hint (item 306): a person sees this menu in Practice, so each row reads as a plain command.
+  // `/delegate fail` still makes the second helper fail (host.ts); only the menu stopped advertising it.
+  { name: "approve", description: "The team asks before it sends something", hint: "", kind: "command", prefix: "/" },
+  { name: "clarify", description: "The team asks one question", hint: "", kind: "command", prefix: "/" },
+  { name: "interview", description: "The team asks several questions at once", hint: "", kind: "command", prefix: "/" },
+  { name: "delegate", description: "Two helpers work side by side", hint: "", kind: "command", prefix: "/" },
+  { name: "shops", description: "Requests from both of your shops wait in Needs you", hint: "", kind: "command", prefix: "/" },
 ];
 
 /** What the scripted approval asks for: an outward-facing action, named exactly, as every real one will be. */

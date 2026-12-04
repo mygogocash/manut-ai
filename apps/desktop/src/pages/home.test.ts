@@ -381,3 +381,15 @@ describe("sending from the ask box, on the demo runtime", () => {
     expect(selectAsks(store.getState())).toEqual([]);
   });
 });
+
+// Customer and draft text reads as words (item 306): a quoted message is a quote in the reading face, a command stays mono.
+describe("how an ask's action is drawn", () => {
+  it("draws a quoted reply or a browser write's sentence as a quote, and a command as code", async () => {
+    const { actClass, isQuote } = await import("./home");
+    expect(actClass('Reply to Khun Mali on LINE: "Your order ships tomorrow morning."', false)).toBe("act quote");
+    expect(actClass("Reply to Khun Mali on LINE: “Your order ships.”", false)).toBe("act quote");
+    expect(actClass("On shop.example, type the name Mali", true)).toBe("act whole quote");
+    expect(actClass("rm -rf build && pnpm test", false)).toBe("act");
+    expect(isQuote("git commit -m fix", false)).toBe(false);
+  });
+});
