@@ -335,6 +335,15 @@ impl Journal {
             log.lose(entry);
             return;
         }
+        // One entry that alone is past the file's bound could never be shortened to fit: the compaction always keeps the newest
+        // entry. It stays in memory (itself bounded) and is told as lost, so the file's bound holds and a catch-up says so.
+        // An entry that fits the file but not the compaction's half is written and kept whole.
+        let line = serde_json::to_string(entry).unwrap_or_default();
+        if line.len() as u64 + 1 > self.session_file {
+            log.lose(entry);
+            eprintln!("Manut AI: an entry of the journal of {session} is bigger than the file's bound, so it was not written");
+            return;
+        }
         let result = (|| -> std::io::Result<u64> {
             if let Some(dir) = path.parent() {
                 if !dir.exists() {
@@ -357,7 +366,7 @@ impl Journal {
                 text.push_str(&json!({"journal": VERSION, "session": session, "started": self.started}).to_string());
                 text.push('\n');
             }
-            text.push_str(&serde_json::to_string(entry).map_err(std::io::Error::other)?);
+            text.push_str(&line);
             text.push('\n');
             f.write_all(text.as_bytes())?;
             log.marked = true;
@@ -915,6 +924,24 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// CodeRabbit on #419: an entry bigger than the file's whole bound is not written, so the file never passes its bound; one
+    /// that fits the file whole is kept whole.
+    #[test]
+    fn an_entry_bigger_than_the_files_bound_is_not_written() {
+        let dir = temp("huge-entry");
+        let j = Journal::with_bounds(Some(dir.clone()), 100_000, 100_000, 1_000);
+        j.append("s6", msg("small"));
+        j.append("s6", msg(&"x".repeat(5_000)));
+        assert!(fs::metadata(dir.join("s6.jsonl")).unwrap().len() <= 1_000);
+        assert_eq!(j.state().logs["s6"].lost, 2, "the big entry is told as lost");
+        // one past the compaction's half but inside the bound stays whole in the file
+        let k = Journal::with_bounds(Some(dir.clone()), 100_000, 100_000, 1_000);
+        k.append("s7", msg(&"y".repeat(320)));
+        let r = k.read("s7", None, READ_MAX).unwrap();
+        assert_eq!(r.entries.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_catch_up_the_file_no_longer_reaches_says_the_session_is_missing_history() {
         let dir = temp("missing");
@@ -1014,8 +1041,9 @@ mod tests {
         let dir = temp("big");
         let j = Journal::with_bounds(Some(dir.clone()), SESSION_MEMORY, TOTAL_MEMORY, 1_000);
         j.append("s1", msg("small"));
-        j.append("s1", msg(&"x".repeat(900)));
-        j.append("s1", msg(&"y".repeat(700)));
+        // an entry's line is about twice its text here (the test's ids repeat it): 320 is past the compaction's half and inside the bound
+        j.append("s1", msg(&"x".repeat(300)));
+        j.append("s1", msg(&"y".repeat(320)));
         let r = j.read("s1", None, READ_MAX).unwrap();
         assert!(!r.entries.is_empty(), "compaction never leaves an empty file");
         assert!(r.entries.last().unwrap().event["text"].as_str().unwrap().starts_with('y'));

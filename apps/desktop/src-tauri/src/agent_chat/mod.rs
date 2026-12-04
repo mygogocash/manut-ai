@@ -314,6 +314,11 @@ pub trait Adapter: Send {
     fn on_line(&mut self, line: &str) -> Step;
     /// One thing the person did. `Err` = refused (unknown request, nothing running …).
     fn on_input(&mut self, input: Input) -> Result<Step, String>;
+    /// The lines `on_input` just returned for a send could not be written to the agent (its stdin was full or gone): take back
+    /// what that send settled, so nothing waits for a reply that will never come. The default has nothing to take back.
+    fn input_unsent(&mut self) -> Step {
+        Step::default()
+    }
     /// Whether a turn is running (so an exit mid-turn ends it as an error).
     fn in_turn(&self) -> bool;
     /// Native replay filters historical asks against the adapter's final open requests.
@@ -391,6 +396,9 @@ impl Adapter for Unrecognized {
     fn on_input(&mut self, input: Input) -> Result<Step, String> {
         self.inner.on_input(input)
     }
+    fn input_unsent(&mut self) -> Step {
+        self.inner.input_unsent()
+    }
     fn in_turn(&self) -> bool {
         self.inner.in_turn()
     }
@@ -449,6 +457,9 @@ impl Adapter for UsageTap {
     }
     fn on_input(&mut self, input: Input) -> Result<Step, String> {
         self.inner.on_input(input)
+    }
+    fn input_unsent(&mut self) -> Step {
+        self.inner.input_unsent()
     }
     fn in_turn(&self) -> bool {
         self.inner.in_turn()

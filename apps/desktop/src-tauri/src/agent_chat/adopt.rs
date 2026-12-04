@@ -91,6 +91,11 @@ impl JournalGate {
 
     /// Journal `event`, or hold it back behind the input being sent.
     fn keep(&self, event: Value) {
+        // A streamed piece of an answer is never journalled (the `message` after it repeats it whole), so it is dropped before
+        // the hold-back buffer too: a long send would otherwise keep every piece in memory outside the journal's own bounds.
+        if event.get("event").and_then(Value::as_str) == Some("delta") {
+            return;
+        }
         let mut g = self.lock();
         if g.to.is_none() {
             return;
@@ -542,6 +547,20 @@ mod tests {
 
     fn line(text: &str) -> ChatOut {
         ChatOut::Event(ev("message", json!({"text": text})))
+    }
+
+    /// CodeRabbit on #419: a delta that arrives while an input is being sent is not buffered for the journal at all.
+    #[test]
+    fn a_delta_is_not_held_back_behind_a_send() {
+        use crate::session_core::journal::{Journal, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let p = Page::new("claude", Some("s9")).with_journal(Some(j));
+        let mut sink = p.recorder(|_| {});
+        let holding = p.journal_gate().hold();
+        sink(ChatOut::Event(ev("delta", json!({"text": "par"}))));
+        sink(line("whole"));
+        assert_eq!(p.journal_gate().lock().held_back.len(), 1, "only the message waits");
+        holding.taken(json!({"event": "user.message", "text": "hi", "id": "local-1"}));
     }
 
     #[test]
@@ -1245,6 +1264,33 @@ mod tests {
         p.stop_journal();
         held.taken(json!({"event": "user.message", "id": "local-4", "text": "gone"}));
         assert_eq!(texts().len(), 5);
+    }
+
+    /// CodeRabbit on #419: a chat closed between its spawn and its journal route being registered leaves no route open.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_closed_while_it_starts_keeps_no_journal_route() {
+        let base = std::env::temp_dir().join(format!("manut-journal-start-close-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, _j, id) = {
+            // the chat is started by hand here so the close can land inside the start
+            use crate::providers::{Stored, Var};
+            std::fs::create_dir_all(dir.join("tmp")).unwrap();
+            std::fs::create_dir_all(dir.join("project")).unwrap();
+            let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+            let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+            let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+            let c = crate::agent_chat::ChatSessions::default();
+            let j = Arc::new(crate::session_core::journal::Journal::open(dir.join("journal")));
+            c.set_journal(j.clone());
+            *c.in_start.lock().unwrap() = Some(Box::new(|c| c.close_all()));
+            let id = c.start_recorded_mine("claude", &dir.join("project"), "s15", &mine, CHAT_RECORD, |_| {}).unwrap();
+            (c, j, id)
+        };
+        assert_eq!(c.journal_routes(), 0, "chat {id} was closed, so its route is not left open");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A page that begins loading while a chat is starting is one `detach_pages` cannot see the record of yet: the chat must not

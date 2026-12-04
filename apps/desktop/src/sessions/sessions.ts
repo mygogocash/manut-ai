@@ -1157,7 +1157,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const key = keys.get(id);
     const chat = key ? store().getState().chats[key] : undefined;
     if (!key || !chat || !got?.entries.length) return;
-    const held = chat.messages.map((m) => (m.id.startsWith("r-") ? m.id.slice(2) : m.id));
+    // every restore's prefix goes, however many restarts the message has been through (a restore keeps one, see `restore`)
+    const held = chat.messages.map((m) => m.id.replace(/^(?:r-)+/, ""));
     const older = olderThan(foldJournal(got.entries), held);
     if (older.length) store().dispatch({ type: "chat.older", bot: key, messages: older.map((m) => ({ ...m, id: `r-${m.id}` })), older: null });
   };
@@ -2609,6 +2610,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // chats drawn again from the journal once the shell answers (item 217): every chat row but those taken up or kept, whose replay
     // brings their history itself
     const fills: string[] = [];
+    const opened: Promise<void>[] = [];
     // issue lanes that were waiting for a place when the app closed: they wait again, in their saved order (item 259)
     const waiting: (SavedQueued & { id: string })[] = [];
     // generic ACP agents the shell has not described yet (it answers after this): whether they continue by themselves
@@ -2755,8 +2757,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           for (const message of s.messages ?? []) localSeq = Math.max(localSeq, Number(/^local-[sa](\d+)$/.exec(message.id)?.[1]) || 0);
         }
         // fresh ids: the agent's own message ids start over in its new process
-        const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts }));
-        if (sentFiles.has(s.id)) void openWithFiles(s.id, s.model ?? "", msgs);
+        // one `r-` however many restarts: a message already restored once keeps the prefix it has, so its id still matches the journal's
+        const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id.replace(/^(?:r-)+/, "")}`, role: m.role, text: m.text, ts: m.ts }));
+        // the journal fill below waits for these, since it finds the chat in the store only once it was opened
+        if (sentFiles.has(s.id)) opened.push(openWithFiles(s.id, s.model ?? "", msgs));
         else openChat(s.id, s.model ?? "", msgs);
       }
       if (mode !== "terminal" && !takeUp && !s.daemonKept) fills.push(s.id);
@@ -2801,6 +2805,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // and the journals of sessions that are gone, then each chat kept is filled in from its own (item 217)
     void ready().then(async () => {
       await host.journalPrune?.(ids).catch(() => undefined);
+      await Promise.allSettled(opened);
       await Promise.all(fills.map((id) => fillFromJournal(id)));
     });
     // and the kept turns of sessions that are gone

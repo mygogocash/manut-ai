@@ -374,6 +374,13 @@ impl ChatSessions {
         };
         if let (Some(_), Some(session)) = (self.journal(), page.session()) {
             self.journaled.lock().unwrap().insert(id, (session, page.clone()));
+            // A reset or close that ran between the chat's spawn and this insert found no route to stop, and takes the chat out of
+            // `live` only after it stopped routes. Looked at after the insert, a chat that is no longer live is one nobody will
+            // close again, so its route closes here; one still live is closed by whichever close removes it ([`ChatSessions::close`]
+            // forgets the route again after it removed the chat).
+            if !self.live.lock().unwrap().contains_key(&id) {
+                self.forget_journal(id);
+            }
         }
         let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone());
         match adapter {
@@ -427,6 +434,12 @@ impl ChatSessions {
     #[cfg(test)]
     pub(crate) fn unacked_ends(&self, id: u32) -> usize {
         self.pages.lock().unwrap().get(&id).map(|p| p.unacked_ends()).unwrap_or(0)
+    }
+
+    /// How many chats have an open journal route (a test's look).
+    #[cfg(test)]
+    pub(crate) fn journal_routes(&self) -> usize {
+        self.journaled.lock().unwrap().len()
     }
 
     /// Whether chat `id`'s record has let some event go past its bound (a test's wait).
@@ -1202,18 +1215,34 @@ impl ChatSessions {
         // too: otherwise that question's card would stay in the record for good.
         let answer = matches!(input, Input::Approve { .. } | Input::Clarify { .. } | Input::Send { .. });
         let page = if answer { self.pages.lock().unwrap().get(&id).cloned() } else { None };
+        let is_send = matches!(input, Input::Send { .. });
         let step = {
             let mut a = adapter.lock().unwrap();
             let step = a.on_input(input)?;
             // An answered ask is no longer one a page that loads must be put (item 213): the record lets its event go. The
             // record is pruned under the adapter's lock, the order an adoption takes them in, so an ask the agent emits
             // meanwhile is either in this snapshot or recorded after it, and never pruned unseen.
-            if let Some(p) = page {
+            if let Some(p) = &page {
                 p.keep_asks(&a.pending_requests());
             }
             step
         };
-        write_lines(&stdin, &step.write)?;
+        if let Err(e) = write_lines(&stdin, &step.write) {
+            // The agent never got a send that answered a question: the question is open again, on the page and in the record,
+            // since no reply will come to settle or reopen it.
+            if is_send {
+                let reopened = {
+                    let mut a = adapter.lock().unwrap();
+                    let reopened = a.input_unsent();
+                    if let Some(p) = &page {
+                        p.keep_asks(&a.pending_requests());
+                    }
+                    reopened
+                };
+                deliver(&sink, reopened.events);
+            }
+            return Err(e);
+        }
         deliver(&sink, step.events);
         Ok(())
     }
@@ -1221,7 +1250,11 @@ impl ChatSessions {
     /// Stop the program (stdin closed, then hang-up, then a hard kill after a grace period) and forget it.
     pub fn close_checked(&self, id: u32) -> Result<(), String> {
         #[cfg(target_os = "macos")]
-        if let Some(result) = self.checked_remote_close(id) { return result; }
+        if let Some(result) = self.checked_remote_close(id) {
+            // a closed chat journals nothing more, a late exit included; a refused close keeps recording
+            if result.is_ok() { self.forget_journal(id); }
+            return result;
+        }
         self.close(id);
         Ok(())
     }
@@ -1235,6 +1268,9 @@ impl ChatSessions {
         }
         self.pages.lock().unwrap().remove(&id);
         let live = self.live.lock().unwrap().remove(&id);
+        // again, now the chat is out of `live`: a route registered since the first call is seen by [`ChatSessions::keep_page`]'s
+        // own check or by this one, never by neither
+        self.forget_journal(id);
         if let Some(s) = live {
             thread::spawn(move || stop(s, Duration::from_millis(1500)));
         }

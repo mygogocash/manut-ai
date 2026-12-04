@@ -430,8 +430,8 @@ per run, 32 MiB a file). The whole interface, small on purpose:
 | In Rust (`Journal`) | Command | What it does |
 | --- | --- | --- |
 | `append(session, event)` | (none: the core's own) | Keep an event; send it to every subscription |
-| `hello()` | `core_hello` | `{ protocol, started, cursor }` |
-| `subscribe(webview, after, started, send)` | `core_subscribe({ after, started }, onEvent)` | Catch-up after the cursor (`replay: true`), then live, until the window's page loads again; `missing` names sessions the file no longer reaches |
+| `hello(webview)` | `core_hello` | `{ protocol, started, cursor, page }`: `page` is the token this window's page subscribes with, moved on when the window's page loads again |
+| `subscribe(webview, page, after, started, send)` | `core_subscribe({ page, after, started }, onEvent)`, `page` from `core_hello` (a request of a page the window has left is refused) | Catch-up after the cursor (`replay: true`), then live, until the window's page loads again; `missing` names sessions the file no longer reaches |
 | `read(session, before, max)` | `journal_read({ session, before?, max? })` | A page of one session, oldest first, newest before `before`; `more` when older entries exist |
 | `prune(keep)` | `journal_prune({ keep })` | Forget every session not in `keep` |
 | `drop_webview(label)` | (page load, `chat_pages`) | End a window's subscriptions |

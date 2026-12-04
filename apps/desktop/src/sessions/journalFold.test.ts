@@ -89,6 +89,17 @@ describe("a journal folded into a chat", () => {
     expect(olderThan(folded, ["local-s1", "m3", "local-s2"]).map((m) => m.text)).toEqual(["old 1", "old answer 1", "old 2", "old answer 2"]);
   });
 
+  it("leaves out a steer the agent refused, and only the one the drop followed, not a later message that reused its id", () => {
+    const got = foldJournal(entries([
+      { event: "user.message", id: "local-1", text: "refused steer" },
+      { event: "message.dropped", id: "local-1" },
+      { event: "user.message", id: "local-2", text: "taken steer" },
+      { event: "message.taken", id: "local-2" },
+      { event: "user.message", id: "local-1", text: "same id, new run" },
+    ]));
+    expect(got.map((m) => m.text)).toEqual(["taken steer", "same id, new run"]);
+  });
+
   it("puts nothing above a chat whose messages the page of the journal does not reach", () => {
     const folded = foldJournal(entries([
       { event: "user.message", id: "x", text: "newer than the chat" },

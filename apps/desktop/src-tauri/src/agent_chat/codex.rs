@@ -64,6 +64,9 @@ pub struct Codex {
     /// questions a message answered that waits for the thread (`queued`): they go with the first of those messages to be sent,
     /// and are open again if the queue is dropped unsent
     answer_queued: Vec<(String, CodexAsk)>,
+    /// the request ids the last normal message answered, so a send that could not be written ([`Adapter::input_unsent`]) puts
+    /// back exactly those and no question another call still carries
+    sending: Vec<String>,
     /// the sub-agent thread that asked each pending request, when one did
     ask_helpers: HashMap<String, String>,
     /// diff summaries of fileChange items, shown on their approval card
@@ -120,6 +123,7 @@ impl Codex {
             pending: HashMap::new(),
             answered: HashMap::new(),
             answer_queued: vec![],
+            sending: vec![],
             ask_helpers: HashMap::new(),
             changes: HashMap::new(),
             change_paths: HashMap::new(),
@@ -445,6 +449,23 @@ impl Adapter for Codex {
 
     fn pending_requests(&self) -> Vec<String> {
         self.pending.keys().cloned().collect()
+    }
+
+    // Codex never saw the message, so no response will settle or reopen its questions: they are open again here, each with its
+    // card. A question asked again under the same id in the meantime is newer and stays.
+    fn input_unsent(&mut self) -> Step {
+        let mut st = Step::default();
+        let keys = std::mem::take(&mut self.sending);
+        let mut back: Vec<(String, CodexAsk)> = vec![];
+        for list in self.answered.values_mut().chain(std::iter::once(&mut self.answer_queued)) {
+            let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(list).into_iter().partition(|(k, _)| keys.contains(k));
+            *list = rest;
+            back.extend(mine);
+        }
+        self.answered.retain(|_, v| !v.is_empty());
+        back.retain(|(k, _)| !self.pending.contains_key(k));
+        self.reopen(&mut st, back);
+        st
     }
 
     // every request Codex waits on is in `pending`, by the RPC id it is answered with (`codex.rs`, item 213)
@@ -895,6 +916,7 @@ impl Adapter for Codex {
                 // reported to a page that adopts the chat, and the chat would never count as idle
                 let asked: Vec<String> = self.pending.iter().filter(|(_, a)| matches!(a, CodexAsk::Message(_))).map(|(k, _)| k.clone()).collect();
                 let asks: Vec<(String, CodexAsk)> = asked.into_iter().filter_map(|k| self.pending.remove(&k).map(|a| (k, a))).collect();
+                self.sending = asks.iter().map(|(k, _)| k.clone()).collect();
                 // a message sent while a turn runs joins it once Codex records it
                 self.waiting.push(&mut st, id.clone(), self.turn);
                 if !self.turn {
@@ -1304,6 +1326,22 @@ mod tests {
         assert_eq!(x.pending_requests(), [s(&q, "request_id")]);
         x.on_input(Input::send("just this")).unwrap();
         assert!(x.pending_requests().is_empty(), "the answered question is not still open");
+    }
+
+    /// CodeRabbit on #419: a message that could not be written to Codex never gets a response, so the question it answered is
+    /// put back by the sender, with its card.
+    #[test]
+    fn a_message_that_could_not_be_written_leaves_the_answered_question_open() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        let st = run(&mut x, &real("codex-5-question.jsonl"));
+        let q = s(&of(&st.events, "clarify.request")[0], "request_id");
+        x.on_input(Input::send("just this")).unwrap();
+        assert!(x.pending_requests().is_empty());
+        let back = x.input_unsent();
+        assert_eq!(x.pending_requests(), [q.clone()]);
+        assert_eq!(of(&back.events, "clarify.request").len(), 1, "the card comes back with the question");
+        assert!(x.input_unsent().events.is_empty(), "nothing is put back twice");
     }
 
     #[test]
