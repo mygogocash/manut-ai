@@ -142,7 +142,11 @@ export interface WorkflowsViewProps {
   /** item 271: the form that writes a workflow, when open (`form`), the button that opens it, and the file it last saved */
   form?: ReactNode;
   onNewWorkflow?: () => void;
+  /** item 271b: opens the form on this workflow (its Edit button) */
+  onEditWorkflow?: (file: string) => void;
   savedFile?: string | null;
+  /** item 271b: the saved file was an edit, so it must be allowed again */
+  savedEdited?: boolean;
   onRunNow: (file: string) => void;
   onOpenLane: (session: string) => void;
   onStopAfter: (file: string) => void;
@@ -446,7 +450,7 @@ export function WorkflowsView(p: WorkflowsViewProps) {
       )}
       {p.savedFile && (
         <p className="st-note" role="status" data-testid="workflows-saved">
-          {t("wfform.saved", { file: p.savedFile })}
+          {t(p.savedEdited ? "wfform.saved.edit" : "wfform.saved", { file: p.savedFile })}
         </p>
       )}
       {readable.length === 0 && bad.length === 0 && (
@@ -472,6 +476,11 @@ export function WorkflowsView(p: WorkflowsViewProps) {
                   {next ? `${whenWords(wf, p.now)} · ${next}` : whenWords(wf, p.now)}
                 </span>
               </div>
+              {p.onEditWorkflow && (
+                <button type="button" className="st-btn" disabled={!!l} aria-label={t("wfform.edit.aria", { name: wf.name })} onClick={() => p.onEditWorkflow?.(wf.file)} data-testid="workflow-edit">
+                  {t("wfform.edit")}
+                </button>
+              )}
               <button
                 type="button"
                 className="st-btn"
@@ -589,8 +598,12 @@ export function WorkflowsPage() {
   const [keptText, setKeptText] = useState(String(settings.skippedKept));
   const [now, setNow] = useState(() => Date.now());
   // item 271: the form that writes a workflow, and the file it saved last
-  const [formOpen, setFormOpen] = useState(false);
+  // `formOpen`: true for a new workflow, or the file of the one being edited (item 271b)
+  const [formOpen, setFormOpen] = useState<boolean | string>(false);
   const [savedFile, setSavedFile] = useState<string | null>(null);
+  const [savedEdited, setSavedEdited] = useState(false);
+  // the workflow being edited, as the folder lists it now; one that stopped being a readable workflow cannot be edited here
+  const editedWorkflow = typeof formOpen === "string" ? wf.files.flatMap((f) => ("workflow" in f && f.file === formOpen ? [f.workflow] : []))[0] : undefined;
   // the folder is read again as the page opens, so a file saved a moment ago is listed
   useEffect(() => {
     void getWorkflows().refresh();
@@ -654,16 +667,24 @@ export function WorkflowsPage() {
         setSavedFile(null);
         setFormOpen(true);
       }}
+      onEditWorkflow={(file) => {
+        setSavedFile(null);
+        setFormOpen(file);
+      }}
       savedFile={savedFile}
+      savedEdited={savedEdited}
       form={
-        formOpen ? (
+        formOpen && (typeof formOpen !== "string" || editedWorkflow) ? (
           <WorkflowForm
+            key={String(formOpen)}
             agents={ss.agents}
             files={wf.files}
+            editing={editedWorkflow}
             onCancel={() => setFormOpen(false)}
-            onSaved={(file) => {
+            onSaved={(file, edited) => {
               setFormOpen(false);
               setSavedFile(file);
+              setSavedEdited(edited);
               // read the folder again so the new card shows, not yet allowed
               void getWorkflows().refresh();
             }}

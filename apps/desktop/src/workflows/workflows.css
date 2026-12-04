@@ -285,3 +285,14 @@
   display: flex;
   gap: 8px;
 }
+
+/* item 271b: the project field with its folder button beside it */
+.wf-pick {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.wf-pick .dev-in {
+  flex: 1;
+  min-width: 0;
+}

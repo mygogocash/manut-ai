@@ -73,6 +73,19 @@ afterEach(() => {
 });
 
 describe("Settings › Workflows", () => {
+  it("offers Edit on a workflow that reads, once the page can open the form (item 271b), and on no file that does not read", () => {
+    expect(draw()).not.toContain("workflow-edit");
+    const html = draw({ onEditWorkflow: noop });
+    expect(html.match(/data-testid="workflow-edit"/g)).toHaveLength(1);
+    expect(words(html)).toContain("Edit");
+    expect(html).toContain('aria-label="Edit workflow: Nightly tests"');
+  });
+
+  it("says a saved edit has to be allowed again (item 271b)", () => {
+    expect(words(draw({ savedFile: "nightly.json", savedEdited: true }))).toContain("Saved changes to nightly.json. Read its steps below and allow it to run again.");
+    expect(words(draw({ savedFile: "nightly.json" }))).toContain("Saved as nightly.json.");
+  });
+
   it("starts off, says what turning it on does, and Run now cannot be pressed", () => {
     pinComputerZone("Asia/Bangkok");
     const html = draw();

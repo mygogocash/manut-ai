@@ -67,3 +67,26 @@ describe("writing a new workflow file (item 271)", () => {
     expect(await host("command not found").h.write("a.json", "{}")).toEqual({ ok: false, why: "unwritable" });
   });
 });
+
+describe("replace, through the shell (item 271b)", () => {
+  it("sends the name, the text and the digest it was read as, and reads the shell's refusal as a code", async () => {
+    const calls: [string, unknown][] = [];
+    class T extends TauriWorkflowsHost {
+      protected override async core() {
+        return {
+          invoke: (async (cmd: string, args: unknown) => {
+            calls.push([cmd, args]);
+            if ((args as { name: string }).name === "gone.json") throw "missing";
+            if ((args as { name: string }).name === "moved.json") throw new Error("changed");
+            return "/w/a.json";
+          }) as never,
+        };
+      }
+    }
+    const h = new T();
+    expect(await h.replace("a.json", "{}", "abc")).toEqual({ ok: true, path: "/w/a.json" });
+    expect(calls[0]).toEqual(["workflows_replace", { name: "a.json", text: "{}", was: "abc" }]);
+    expect(await h.replace("gone.json", "{}", "abc")).toEqual({ ok: false, why: "missing" });
+    expect(await h.replace("moved.json", "{}", "abc")).toEqual({ ok: false, why: "changed" });
+  });
+});

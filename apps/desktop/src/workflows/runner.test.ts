@@ -108,7 +108,7 @@ async function setup(
   let readFails = false;
   const folder: WorkflowsHost = {
     kind: "mock",
-    write: async () => ({ ok: false, why: "unwritable" }),
+    write: async () => ({ ok: false, why: "unwritable" }), replace: async () => ({ ok: false, why: "unwritable" }),
     read: async () => {
       if (readFails) throw new Error("the folder could not be read");
       return { path: "/w/.manut/workflows", state: "ok", files, more: 0 };
@@ -599,7 +599,7 @@ describe("the clock", () => {
     m.set("manut.workflows.runs", JSON.stringify([{ id: "w1", file: "nightly.json", name: "Nightly tests", by: "schedule", at: DUE, steps: 3, reached: 2, state: "running" }]));
     const store = createStore(bridge);
     const ss = createSessions({ kind: "mock", reset: async () => {}, agents: async () => [], home: async () => "/w" } as unknown as SessionHost, () => store);
-    const wf = createWorkflows({ sessions: () => ss, store: () => store, host: { kind: "mock", write: async () => ({ ok: false, why: "unwritable" }), read: async () => ({ path: "", state: "missing", files: [], more: 0 }), folder: async () => "", project: async () => ({ why: "not_repo" }) }, now: () => DUE + 1000 });
+    const wf = createWorkflows({ sessions: () => ss, store: () => store, host: { kind: "mock", write: async () => ({ ok: false, why: "unwritable" }), replace: async () => ({ ok: false, why: "unwritable" }), read: async () => ({ path: "", state: "missing", files: [], more: 0 }), folder: async () => "", project: async () => ({ why: "not_repo" }) }, now: () => DUE + 1000 });
     expect(wf.getState().runs[0]).toMatchObject({ state: "stopped", why: "app_closed", reached: 2 });
   });
 });
