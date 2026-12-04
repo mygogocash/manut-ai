@@ -51,6 +51,8 @@ const CELLS: [string, Form, string, Passkey][] = [
   ["files_list", {}, "001111", "none"],
   ["file_read", {}, "001111", "session"],
   ["term_open", {}, "000101", "each"],
+  // item 278k: a lane or a listed project opened in an editor on the machine's own screen (part 15's table)
+  ["editor_open", {}, "000101", "each"],
   ["term_input", {}, "000101", "none"],
   ["term_resize", {}, "000101", "none"],
   ["term_close", {}, "000101", "none"],

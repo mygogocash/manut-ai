@@ -25,6 +25,7 @@ import { fromMachine, machineActivity, knownMachineProjects, terminalFolder } fr
 import { readRole } from "./role";
 import { localMoves } from "./localMoves";
 import { machineFiles } from "./filesHost";
+import { machineEditors } from "./editorsHost";
 import { MachineUpdater, machineUpdateHost } from "./update";
 import { reserveMachineUpdate } from "./updateGate";
 import { holdResumeForMachineUpdate } from "../app/resumeBoot";
@@ -225,8 +226,12 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       changed: () => { if (made?.isOn) made.publish(); },
     });
     let facts: ReturnType<typeof systemFacts> | null = null;
-    const terminals = new MachineTerminals(getShellHost(), terminalFolder(knownMachineProjects({ sessions, host: getHost() })),
+    const projectFolder = terminalFolder(knownMachineProjects({ sessions, host: getHost() }));
+    const terminals = new MachineTerminals(getShellHost(), projectFolder,
       { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) });
+    // Opening a lane or a listed project in an editor on this machine's screen (item 278k): the folder from the same list a
+    // terminal from afar starts in, and the shell's own list of editors and its one launcher (item 107).
+    const editors = machineEditors({ sessions, folder: (project) => projectFolder(project), host: getHost() });
     made = new RemoteMac({
       keyring: shellKeyring(),
       origin,
@@ -241,6 +246,7 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       // A remote lane's files, read only (item 278h): the same host commands the local Files pane reads with, so a shell
       // without them answers `not_offered` rather than the list being left out.
       files: machineFiles({ sessions, host: getHost() }),
+      editors,
       chats: fromStore(store),
       actions: storeActions(store),
       manage: {
@@ -251,6 +257,7 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
         sessions, store, host: getHost(),
         // What this machine is for (part 14, item 278e): set in Settings, kept in page storage as `manut.remote.role`, and read at each use.
         role: () => readRole(),
+        editors: () => editors.installed(),
         telemetry: async () => {
           // A slow release feed must not hold status past the client's request timeout.
           void updater.refresh();

@@ -43,6 +43,17 @@ it("uses the machine's own name and reports agent sign-in flags and active turn 
   expect(JSON.stringify(status)).not.toContain("/private/");
 });
 
+it("names the editors this machine has, ids only, and none when they cannot be read (item 278k)", async () => {
+  const s = setup();
+  expect((await s.work.status()).editors).toBeUndefined();
+  s.d.editors = async () => ["vscode", "zed"];
+  expect((await s.work.status()).editors).toEqual(["vscode", "zed"]);
+  s.d.editors = async () => { throw new Error("/private/shell"); };
+  const status = await s.work.status();
+  expect(status.editors).toEqual([]);
+  expect(JSON.stringify(status)).not.toContain("/private");
+});
+
 it("counts an open ask after the turn ends, and preparing lanes and agent terminals before a chat exists", () => {
   const s = setup(), chat = s.d.store.getState().chats["agent:s1"]!;
   chat.turn = null;
