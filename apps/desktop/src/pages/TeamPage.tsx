@@ -248,14 +248,14 @@ function RemoveQuestion({ r }: { r: TeamRosterProps }) {
   if (!r.removing) return null;
   const name = r.removing.displayName;
   return (
-    <div className="dialog" role="dialog" aria-labelledby="team-remove-title" onKeyDown={(e) => e.key === "Escape" && r.onKeep()} data-testid="team-remove-dialog">
+    <div className="dialog" role="dialog" aria-labelledby="team-remove-title" onKeyDown={(e) => e.key === "Escape" && !r.busy && r.onKeep()} data-testid="team-remove-dialog">
       <h3 id="team-remove-title">{t("team.members.removeQ", { name })}</h3>
       <p>{t("team.members.removeBody", { name })}</p>
       <div className="chips">
         <button type="button" className="btn danger solid" disabled={r.busy} onClick={r.onRemove} data-testid="team-remove-confirm">
           {t("team.members.removeYes", { name })}
         </button>
-        <button type="button" className="btn" autoFocus onClick={r.onKeep} data-testid="team-remove-keep">
+        <button type="button" className="btn" autoFocus disabled={r.busy} onClick={r.onKeep} data-testid="team-remove-keep">
           {t("team.members.keep", { name })}
         </button>
       </div>
@@ -570,7 +570,12 @@ export function TeamPage() {
     templates: templates.map((name) => ({ name, displayName: MEMBER_TEMPLATES[name]?.name ?? name,
       description: MEMBER_TEMPLATES[name] ? t(MEMBER_TEMPLATES[name].role) : "" })),
     busy,
-    onAdd: (name) => void changeTeam(() => s.teamAdd(name), t("team.members.added", { name: MEMBER_TEMPLATES[name]?.name ?? name })),
+    // The new member joins the roster the page lists from, so their row (and its Remove) shows without a restart.
+    onAdd: (name) => void changeTeam(async () => {
+      const next = await s.teamAdd(name);
+      s.listBot(name, true);
+      return next;
+    }, t("team.members.added", { name: MEMBER_TEMPLATES[name]?.name ?? name })),
     removing,
     onRemove: () => {
       if (!removing) return;
@@ -583,6 +588,8 @@ export function TeamPage() {
       }, t("team.members.removed", { name: displayName })).then((ok) => ok && setRemoving(null));
     },
     onKeep: () => {
+      // Once the owner said yes the removal is on its way and cannot be taken back from here: Keep waits for it (the view disables it).
+      if (busy) return;
       if (removing) void removing.intent.cancel().catch(() => undefined);
       setRemoving(null);
     },
@@ -604,7 +611,12 @@ export function TeamPage() {
     };
     // `helped` is read by its id: a new object for the same shop reads nothing again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [held, helped?.id]);
+  }, [held, helped?.id, s.shops.current]);
+  // A removal question belongs to the shop it was opened for: another shop's page never carries it.
+  useEffect(() => {
+    setRemoving(null);
+    setDone(null);
+  }, [s.shops.current]);
 
   // The command palette offers Pause everyone while this page offers it: the button's own question, nothing more.
   const offersPause = !helped && members.length > 0 && !(state.kind === "ready" && (state.value.paused || state.value.members.length === 0)) && state.kind !== "loading" && !ui.busy;

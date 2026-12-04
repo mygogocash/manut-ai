@@ -97,6 +97,8 @@ export interface MineProps {
   onTo: (v: string) => void;
   onSave: () => void;
   onClear: () => void;
+  /** Reads the person's own hours and permission again: after a read that failed, or once the owner has given the permission. */
+  onReload: () => void;
 }
 
 /** The pastel behind a person's initial, as the board gives each person one of their own. */
@@ -568,10 +570,20 @@ export function MyHoursPane({ m, shop }: { m: MineProps; shop: string }) {
           {refusalText(state.code, state.message)}
         </p>
       )}
+      {state.kind === "unavailable" && (
+        <button type="button" className="btn" onClick={m.onReload} data-testid="people-mine-retry">
+          {t("people.retry")}
+        </button>
+      )}
       {state.kind === "ready" && !state.value.mayHours && (
-        <p className="none" data-testid="people-mine-not-allowed">
-          {t("people.mine.notAllowed", { owner: m.owner || t("shops.owner"), shop: shop || t("people.thisShop") })}
-        </p>
+        <>
+          <p className="none" data-testid="people-mine-not-allowed">
+            {t("people.mine.notAllowed", { owner: m.owner || t("shops.owner"), shop: shop || t("people.thisShop") })}
+          </p>
+          <button type="button" className="btn" onClick={m.onReload} data-testid="people-mine-reload">
+            {t("people.retry")}
+          </button>
+        </>
       )}
       {state.kind === "ready" && state.value.mayHours && (
         <form
@@ -701,6 +713,8 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
   viewing.current = shop;
   /** Counts the changes made, so a read that was on its way when one began is not put over what the change left. */
   const changes = useRef(0);
+  /** Counts the visits to a shop's page, so a save that was on its way when the person left and came back does not write over this visit. */
+  const visits = useRef(0);
   const again = useRef<() => void>(() => undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [state, setState] = useState<Load<ShopPeople>>(LOADING);
@@ -746,6 +760,7 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
 
   useEffect(() => {
     if (!offered) return;
+    visits.current += 1;
     setState(LOADING);
     dispatch({ type: "reset" });
     setMine(LOADING);
@@ -785,11 +800,11 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
   /** Saves (or, with null, clears) the person's own usual hours at the shop they help at, and says how it went beside the fields. */
   const saveHours = async (hours: { from: string; to: string } | null) => {
     if (!shop || mine.kind !== "ready" || mineForm.busy) return;
-    const at = shop;
+    const visit = visits.current;
     setMineForm((f) => ({ ...f, busy: true, error: null, notice: null }));
     try {
-      const done = await ask("people.setHours", { shop: at, hours });
-      if (viewing.current !== at) return;
+      const done = await ask("people.setHours", { shop, hours });
+      if (visits.current !== visit) return;
       setMine({ kind: "ready", value: { ...mine.value, hours: done.hours } });
       const owner = row?.owner || t("shops.owner");
       setMineForm((f) => ({
@@ -800,12 +815,26 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
         notice: done.hours ? t("people.mine.saved", { owner, from: done.hours.from, to: done.hours.to }) : t("people.mine.cleared"),
       }));
     } catch (e) {
-      if (viewing.current !== at) return;
+      if (visits.current !== visit) return;
       const failed = unavailable(e);
       // The owner took the grant away meanwhile: say so where the fields were, as the page now stands.
       if (failed.kind === "unavailable" && failed.code === "owner_only") setMine({ kind: "ready", value: { ...mine.value, mayHours: false, hours: null } });
       setMineForm((f) => ({ ...f, busy: false, error: failed.kind === "unavailable" ? refusalText(failed.code, failed.message) : t("people.err.failed") }));
     }
+  };
+
+  /** Reads the person's own hours and permission again. A read that did not work leaves what is shown; only a page that had nothing
+   *  to show goes back to "reading" while it tries. A read from an earlier visit to the shop is dropped. */
+  const reloadMine = () => {
+    if (!only || mineForm.busy) return;
+    const visit = visits.current;
+    if (mine.kind === "unavailable") setMine(LOADING);
+    void load(() => ask("people.mine", {})).then((r) => {
+      if (visits.current !== visit) return;
+      if (r.kind !== "ready" && mine.kind === "ready") return;
+      setMine(r);
+      if (r.kind === "ready" && r.value.hours) setMineForm((f) => ({ ...f, from: r.value.hours!.from, to: r.value.hours!.to }));
+    });
   };
 
   /** Reads the list again without blanking it, so the owner sees how things stand after a refusal that says the list moved on. A
@@ -886,6 +915,7 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
             if (hoursReady(mineForm.from, mineForm.to)) void saveHours({ from: mineForm.from, to: mineForm.to });
           },
           onClear: () => void saveHours(null),
+          onReload: reloadMine,
         }
       : undefined,
     onRetry: () => {

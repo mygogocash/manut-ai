@@ -365,6 +365,7 @@ describe("a helper's own usual hours", () => {
     onTo: () => {},
     onSave: () => {},
     onClear: () => {},
+    onReload: () => {},
     ...over,
   });
   const helperPage = (m: MineProps) => props({ only: "Only Noi can see and change who can use Manut AI for Ran Pa Noi.", shop: "Ran Pa Noi", state: LOADING, mine: m });
@@ -373,6 +374,19 @@ describe("a helper's own usual hours", () => {
     const p = helperPage(mine({ state: { kind: "ready", value: { shop: SHOP, hours: null, mayHours: false } } }));
     expect(words(view(p))).toContain("Your usual hours Noi has not let you set usual hours at Ran Pa Noi. Ask Noi if you would like to.");
     expect(byTestId(p, "people-mine-form")).toEqual([]);
+  });
+
+  it("offers a reload, reading only the person's own hours, after a read that failed and while the owner has not let them", () => {
+    const reads: string[] = [];
+    const onReload = () => reads.push("mine");
+    const failed = helperPage(mine({ state: { kind: "unavailable", code: "unreachable", message: "No connection" }, onReload }));
+    (byTestId(failed, "people-mine-retry")[0]!.props.onClick as () => void)();
+    const waiting = helperPage(mine({ state: { kind: "ready", value: { shop: SHOP, hours: null, mayHours: false } }, onReload }));
+    (byTestId(waiting, "people-mine-reload")[0]!.props.onClick as () => void)();
+    expect(reads).toEqual(["mine", "mine"]);
+    // the owner's own retry is not the helper's
+    expect(byTestId(failed, "people-retry")).toEqual([]);
+    expect(byTestId(helperPage(mine({ onReload })), "people-mine-reload")).toEqual([]);
   });
 
   it("shows the two times once let, saves only two different times, and clears what is set", () => {

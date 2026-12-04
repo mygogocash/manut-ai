@@ -55,6 +55,14 @@ describe("choosing the team on the Team page", () => {
     expect(words(html)).toContain("Keep Nam");
   });
 
+  it("holds Keep and Escape while the removal is on its way, so a Keep pressed then cannot be followed by the removal", () => {
+    setLang("en");
+    const busy = renderToString(<TeamView members={rows} pause={pause(team())} roster={roster({ busy: true, removing: { name: "nam", displayName: "Nam" } })} />);
+    expect(busy).toMatch(/<button[^>]*disabled=""[^>]*data-testid="team-remove-keep"|<button[^>]*data-testid="team-remove-keep"[^>]*disabled/i);
+    const idle = renderToString(<TeamView members={rows} pause={pause(team())} roster={roster({ removing: { name: "nam", displayName: "Nam" } })} />);
+    expect(idle).not.toMatch(/<button[^>]*disabled[^>]*data-testid="team-remove-keep"/i);
+  });
+
   it("says what the last change did", () => {
     setLang("en");
     const html = renderToString(<TeamView members={rows} pause={pause(team())} roster={roster({ done: t("team.members.added", { name: "Pim" }) })} />);

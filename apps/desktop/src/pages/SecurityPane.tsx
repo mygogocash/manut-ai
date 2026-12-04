@@ -169,6 +169,8 @@ function useSecurity(shop: string | null): SecurityProps {
   const client = useRef<RuntimeAdapter | null>(null);
   const viewing = useRef<string | null>(shop);
   viewing.current = shop;
+  /** Counts the sign-outs that worked, so a read that began before the latest one is not put over the list it left. */
+  const signedOut = useRef(0);
   const [state, setState] = useState<Load<ShopSecurity>>(LOADING);
   const [ui, setUi] = useState<SecurityUi>(SECURITY_START);
 
@@ -218,9 +220,11 @@ function useSecurity(shop: string | null): SecurityProps {
       setUi({ ...ui, busy: true });
       void signOutStep((at, helper, device) => ask("people.signOutDevice", { shop: at, helper, device }), data, open).then((step) => {
         if (viewing.current !== shop) return;
+        if (step.data !== data) signedOut.current += 1;
         setState({ kind: "ready", value: step.data });
         setUi(step.ui);
-        if (step.reread) void read().then((r) => viewing.current === shop && r.kind === "ready" && setState(r));
+        const began = signedOut.current;
+        if (step.reread) void read().then((r) => viewing.current === shop && signedOut.current === began && r.kind === "ready" && setState(r));
       });
     },
     onRetry: () => {

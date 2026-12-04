@@ -25,7 +25,12 @@ test.use({
   },
 });
 
+/** 24 November 2026, 17:30 in Bangkok. A fixed clock keeps "Last seen today" on the day it was seeded: the phone was last seen 12 minutes
+ *  before the page starts, and a run just after local midnight would put that on yesterday. No timezone has its midnight at 10:30 UTC. */
+const NOW = new Date("2026-11-24T10:30:00Z");
+
 test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(NOW);
   await page.addInitScript(() => {
     (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
   });
