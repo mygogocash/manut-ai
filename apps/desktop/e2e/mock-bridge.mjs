@@ -44,6 +44,12 @@
 // mock.ready {bot, ok, signIn?} (what `bots.ready` answers for a bot: ok false = Hermes says it cannot answer; with
 // signIn: the strict check for that provider passes, as after `hermes auth add <id>`, and its models show in
 // models.options),
+// mock.team {on, templates?, paused?} (My team, item 327: the connected runtime's team.state / team.pause / team.resume / team.add /
+// team.removal / team.removalDecision / team.remove. Off, and after every reset, they answer unknown_op as the Hermes bridge does, which
+// is what most specs want: the team page then says it could not read the team. On, Pause everyone holds every member but the lead, a
+// member is added from its template (nam, pim, ton) and a removal is an approval that settles once; `templates` limits which are on offer,
+// `paused` starts the team paused. mock.teamRefuse {which, code, message} makes the next call of the team op `which` refuse with that code
+// (`which`, since the frame's own `op` already says it is mock.teamRefuse). A member taken off keeps its template, so it can be added again),
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
 import http from "node:http";
@@ -612,6 +618,7 @@ let bots, history, models, turns, pending, idSeq, queues, avatars, folders, runs
 let automations, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
+let team; // My team: null while the team ops are off, else { paused, since, removals: Map, refuse: Map }
 const STANDALONE = new Set(["omh-tui"]);
 const gatewayOf = (name) => (STANDALONE.has(name) ? name : "default");
 const gatewayBots = (gw) => Object.values(bots).filter((x) => gatewayOf(x.name) === gw);
@@ -815,6 +822,7 @@ function reset() {
   restartTimers.clear();
   restartRefused = new Set();
   pluginLoadNext = null;
+  team = null;
   pending = new Map();
   asked = new Map();
   noBotChat = new Set();
@@ -833,6 +841,95 @@ function reset() {
 reset();
 
 const nextId = (p) => `${p}-${++idSeq}`;
+
+// ---- My team (item 327): the connected runtime's team ops, turned on by `mock.team` --------------------------------------------
+// The members of the roster the owner can add from a template, in the runtime's order, with what each does as the app words it.
+const TEAM_TEMPLATES = {
+  nam: { display_name: "Nam", description: "Drafts replies to customers" },
+  pim: { display_name: "Pim", description: "Drafts posts and captions for your shop" },
+  ton: { display_name: "Ton", description: "Drafts the daily sales summary and flags refunds" },
+};
+/** A member of the team is any bot that is not the lead, not another computer's and not a standalone profile. */
+const isTeamMember = (b) => !b.is_default && !b.name.includes(":") && !STANDALONE.has(b.name);
+const teamNames = () => Object.values(bots).filter(isTeamMember).map((b) => b.name);
+function needTeam(op) {
+  if (!team) throw new OpError("unknown_op", `no such op: ${op}`);
+  const refusal = team.refuse.get(op);
+  if (refusal) {
+    team.refuse.delete(op);
+    throw new OpError(refusal.code, refusal.message);
+  }
+}
+function teamState() {
+  return {
+    paused: team.paused,
+    since: team.paused ? team.since : null,
+    members: teamNames(),
+    routines: 0,
+    running: [],
+    holds: "team",
+    templates: [...new Set([...team.templates, ...team.kept.keys()])].filter((n) => !bots[n]),
+  };
+}
+/** What the runtime adds a member from: a ready role on offer, or the template of a member taken off the team, which the runtime keeps. */
+const templateOf = (member) => {
+  if (typeof member !== "string") return undefined;
+  if (Object.hasOwn(TEAM_TEMPLATES, member) && team.templates.includes(member)) return TEAM_TEMPLATES[member];
+  return team.kept.get(member);
+};
+/** `on`: the member must be on the team now (a removal); otherwise it must have a template and not be on the team (an add). */
+function teamTemplate(member, on) {
+  const b = typeof member === "string" ? bots[member] : undefined;
+  if (on ? b && !isTeamMember(b) : !templateOf(member)) throw new OpError("not_found", "no such member");
+  if (Boolean(b) !== on) throw new OpError("not_found", on ? "This member is not on the team any more." : "This member is already on the team.");
+  return member;
+}
+function teamPause(on) {
+  needTeam(on ? "team.pause" : "team.resume");
+  team.paused = on;
+  team.since = on ? now() : null;
+  broadcast({ event: "bots.update", bot: "" });
+  return teamState();
+}
+function teamAdd(member) {
+  needTeam("team.add");
+  teamTemplate(member, false);
+  const t = templateOf(member);
+  const lead = bots.default;
+  bots[member] = { name: member, display_name: t.display_name, is_default: false, model: lead.model, provider: lead.provider, description: t.description, status: "online", running: false, reasoning: "medium" };
+  models[member] = { model: lead.model, provider: lead.provider, reasoning: "medium" };
+  history[member] ??= [];
+  broadcast({ event: "bots.update", bot: member });
+  return teamState();
+}
+function teamRemoval(member) {
+  needTeam("team.removal");
+  teamTemplate(member, true);
+  const approval = { id: nextId("team-removal"), revision: 1 };
+  team.removals.set(approval.id, { member, decided: null });
+  return approval;
+}
+function teamDecision(approval, approve) {
+  needTeam("team.removalDecision");
+  const held = approval && typeof approval === "object" ? team.removals.get(approval.id) : null;
+  if (!held) throw new OpError("approval_required", "That question is not open any more.");
+  // an approval settles once: a second answer to it is refused, as the approval core refuses it
+  if (held.decided !== null) throw new OpError("already_decided", "That question was already answered.");
+  held.decided = approve === true;
+  return {};
+}
+function teamRemove(member, approval) {
+  needTeam("team.remove");
+  teamTemplate(member, true);
+  const held = typeof approval === "string" ? team.removals.get(approval) : null;
+  if (!held || held.member !== member || held.decided !== true) throw new OpError("approval_required", "That removal was not approved.");
+  // consumed in the same write: the one yes takes one member off, and nothing of the member's is deleted
+  team.removals.delete(approval);
+  team.kept.set(member, { display_name: bots[member].display_name, description: bots[member].description });
+  delete bots[member];
+  broadcast({ event: "bots.update", bot: member });
+  return teamState();
+}
 
 // ---- SSH peers (the bridge's multiplexer, BOUNDARY rule 31) ------------------------------------
 const PEER_URL = /^ws:\/\/127\.0\.0\.1:[0-9]{1,5}\/\?token=[0-9a-f]{32}$/;
@@ -861,6 +958,7 @@ const peerAsk = (text) =>
   !text.includes("manut-peer") && /(?<![A-Za-z])ssh(?![A-Za-z])|맥\s*미니|mac\s*mini|다른\s*컴퓨터|another\s+(computer|machine)/i.test(text) && /hermes|헤르메스|bot|봇|붙|연결|connect|attach|add/i.test(text);
 const publicBot = ({ reasoning, ...b }) => ({
   ...b,
+  ...(team?.paused && isTeamMember(b) ? { paused: true } : {}),
   model: models[b.name].model,
   provider: models[b.name].provider,
   avatar_rev: avatars[b.name]?.rev ?? null,
@@ -1457,6 +1555,13 @@ const OPS = {
     broadcast({ event: "bots.update", bot: b.name });
     return { avatar_rev: avatars[b.name]?.rev ?? null };
   },
+  "team.state": () => (needTeam("team.state"), teamState()),
+  "team.pause": () => teamPause(true),
+  "team.resume": () => teamPause(false),
+  "team.add": (p) => teamAdd(p.member),
+  "team.removal": (p) => teamRemoval(p.member),
+  "team.removalDecision": (p) => teamDecision(p.approval, p.approve),
+  "team.remove": (p) => teamRemove(p.member, p.approval),
   "bots.info": (p) => {
     const b = needBot(p);
     const i = INFO_SEED[b.name] ?? { places: {}, first: null, skills: 0 };
@@ -1978,6 +2083,17 @@ const OPS = {
     const b = needBot(p);
     if (p.server) linearMcp.set(b.name, String(p.server));
     else linearMcp.delete(b.name);
+    return {};
+  },
+  "mock.team": (p) => {
+    const templates = Array.isArray(p.templates) ? p.templates.filter((n) => Object.hasOwn(TEAM_TEMPLATES, n)) : Object.keys(TEAM_TEMPLATES);
+    team = p.on === false ? null : { paused: p.paused === true, since: p.paused === true ? now() : null, templates, removals: new Map(), refuse: new Map(), kept: new Map() };
+    broadcast({ event: "bots.update", bot: "" });
+    return {};
+  },
+  "mock.teamRefuse": (p) => {
+    if (!team) throw new OpError("bad_request", "turn the team on first (mock.team)");
+    team.refuse.set(needStr(p, "which"), { code: needStr(p, "code"), message: typeof p.message === "string" ? p.message : p.code });
     return {};
   },
   "mock.shops": (p) => {
