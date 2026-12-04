@@ -1,4 +1,5 @@
 // The machine's Work boundary, supplied by fromMachine.ts. It has no socket, agent transport or approval action of its own.
+import type { MachineRole, RoleStatus } from "./role";
 
 export const WORK_IDLE_MS = 15 * 60_000;
 export interface MachineStatus {
@@ -17,6 +18,9 @@ export interface MachineStatus {
   roads?: { relay: boolean; tailnet: boolean; local?: boolean };
   lanes?: { id: string; title: string }[];
   pairing?: { phase: string; link?: string; expiresAt?: number };
+  /** What this machine is kept for (part 14, item 278e). The project ids of "These projects only" are for a connection that may read
+   *  `projects` alone (serve.ts `#statusFor`). A machine that sends no role is read as Anything, as one built before roles is. */
+  role?: RoleStatus;
 }
 export interface ProjectIdentity { remote: string; first: string }
 export interface MachineProject { id: string; name: string; identity: ProjectIdentity | null }
@@ -31,4 +35,7 @@ export interface MachineWork {
   start(request: WorkStart, may: MayWork): Promise<{ ok: true; chat: string } | { ok: false; why: string }>;
   send(chat: string, message: string, may: MayWork): Promise<string | null>;
   picture(request: PictureRequest): Promise<PictureChunk | null>;
+  /** What this machine is kept for, read now and never kept by the caller (part 14): serve.ts refuses a `start` outside it as `role` before any
+   *  passkey challenge, and `start` asks again just before its lane opens. Left out, the machine is for Anything. */
+  role?(): MachineRole;
 }

@@ -1901,6 +1901,32 @@ from afar (question 10; recommended yes, with a passkey each time).
 
 Nothing.
 
+#### What 278e built (4 Dec 2026)
+
+The role, set at the machine, and the two refusals it makes. Picking by role in the clients (278f) and changing a role
+from afar (278g) are not built.
+
+- **The role** (`src/remote/role.ts`). `manut.remote.role` holds `{kind, projects: [{id, name}]}`: the names stay on the
+  machine and `status` sends ids only. It is read at every use and never cached, so a change in any window holds from the
+  next request. A record the build does not understand reads as Anything; a damaged list narrows and never widens (an entry
+  that is not a project, a repeat and any project past the twentieth are left out, and an empty list is still These
+  projects only, which takes nothing). One rule, `roleTakes`, serves both guards.
+- **The first refusal** (`serve.ts`, `#work`). A `start` outside the role is refused as `role` after the level and before
+  every passkey step, the passkey's own step included, so a role changed while the person used their passkey refuses that
+  step and spends its challenge.
+- **The second** (`fromMachine.ts`). The same rule rides in `start`'s `may`, which `openLane` asks again when a lane's turn
+  comes, so a start that waited for its lane while the role changed does not open.
+- **`status`** says the kind to every connection, and the ids to one that may read `projects` (`ruleFor("projects", {})`,
+  the row that guards that request), leaving out a project the machine no longer lists. A change reaches a connected
+  device on the status push that already runs every 5 seconds.
+- **Settings** (`src/settings/MachineRole.tsx`, under Run as a machine; the words are the `role` area of the four
+  dictionaries, English in all four until they are translated). One switch for the three roles; for These projects only, a checklist of the projects `projects` lists (by
+  the same function, `knownMachineProjects`), none ticked at first, with this part's notes for a project that is gone and
+  for none ticked. The twenty-first box is disabled. A change the storage refuses leaves the role as it was and says so.
+- **Not yet.** A client that does not know `role` says a refused start as a passkey refusal, because `noteFor` in
+  `packages/machine-client/src/remote.ts` words every reason it does not list that way; 278f words `role` and draws the
+  chip. `send`, moves, terminals and every start at the machine itself are untouched.
+
 ### 15. A project in an editor, on another machine
 
 `docs/t3code-parity.md` has T3 Code opening a project in VS Code on a remote host too. How T3 Code does that was not

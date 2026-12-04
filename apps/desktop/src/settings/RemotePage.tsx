@@ -24,6 +24,7 @@ import { readTailscale, tailscaleLine, type TailscaleState } from "../remote/tai
 import { Row } from "./DevRow";
 import { LocalRoadSection } from "./LocalRoadSection";
 import { MachineSection } from "./MachineSection";
+import { MachineRoleSection } from "./MachineRole";
 
 /** The consent sheet's points, in order. `rm.consent.operator` is the owner's to write (a marked placeholder). */
 export const CONSENT_POINTS: Key[] = ["rm.consent.encrypted", "rm.consent.relaySees", "rm.consent.operator", "rm.consent.retention", "rm.consent.boundary", "rm.consent.stop"];
@@ -406,7 +407,7 @@ export function RemotePage() {
   }, [counting]);
   return (
     <RemoteView
-      machine={<MachineSection />}
+      machine={<><MachineSection /><MachineRoleSection /></>}
       snapshot={snapshot}
       consenting={consenting}
       now={now}

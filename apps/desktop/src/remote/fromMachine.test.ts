@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { fromMachine, knownMachineProjects, machineActivity, raster, terminalFolder, MAX_PICTURE_BYTES, PICTURE_CHUNK_BYTES, type MachineDeps } from "./fromMachine";
 import { fromStore } from "./fromStore";
 import { Projector } from "./project";
+import { ANYTHING, type MachineRole } from "./role";
 import type { AgentInfo } from "../sessions/agents";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -15,10 +16,14 @@ function setup() {
   const diskWatch = vi.fn(async () => ({ level: "ok", free_bytes: 123, volume: "/private/volume" }));
   const signedIn = vi.fn(async () => true);
   const identity = vi.fn(async () => ({ remote: "example.com/shop/till", first: "a".repeat(40) }));
-  const d = { sessions: { getState: () => state, loadAgents: async () => {}, openLane, route, byKey: (key: string) => key === "agent:s1" ? state.list[0] : null }, store: { getState: () => ({ chats, bots: [] }), actions: { readMedia } }, host: { diskWatch, machineMemory: async () => 8 * 1024 ** 3, laneProjects: async () => [] }, signedIn, identity } as unknown as MachineDeps;
+  const laneProjects = vi.fn(async () => [] as string[]);
+  const d = { sessions: { getState: () => state, loadAgents: async () => {}, openLane, route, byKey: (key: string) => key === "agent:s1" ? state.list[0] : null }, store: { getState: () => ({ chats, bots: [] }), actions: { readMedia } }, host: { diskWatch, machineMemory: async () => 8 * 1024 ** 3, laneProjects }, signedIn, identity } as unknown as MachineDeps;
   d.sessions.machineLoad = () => ({ working: 1, waiting: 0 });
+  // What the machine is kept for, read at each use as in the app (role.ts); Anything until a test sets one.
+  let role: MachineRole = ANYTHING;
+  d.role = () => role;
   const image = vi.fn(async () => ({ mime: "image/png", bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]) }));
-  return { work: fromMachine(d, image), d, state, chats, openLane, route, readMedia, diskWatch, signedIn, identity, image };
+  return { work: fromMachine(d, image), d, state, chats, openLane, route, readMedia, diskWatch, signedIn, identity, image, laneProjects, setRole: (next: MachineRole) => { role = next; } };
 }
 
 it("returns selected status fields, never program paths, mount paths, accounts or credentials", async () => {
@@ -60,7 +65,8 @@ it("lists opaque project ids and their shell-read identity, and starts only a li
   const may = () => null;
   const p = { project: projects[0].id, agent: "claude", title: "Check", message: "Tests", model: "small", effort: "low" };
   expect(await s.work.start(p, may)).toEqual({ ok: true, chat: "agent:s2" });
-  expect(s.openLane).toHaveBeenCalledWith({ agent: "claude", cwd: "/private/till", title: "Check", first: "Tests", from: "remote", model: "small", effort: "low" }, may);
+  // The lane is given a recheck that answers as `may` does, and also for the role (the tests of the role below).
+  expect(s.openLane).toHaveBeenCalledWith({ agent: "claude", cwd: "/private/till", title: "Check", first: "Tests", from: "remote", model: "small", effort: "low" }, expect.any(Function));
   expect(await s.work.start({ ...p, project: "/private/till" }, may)).toEqual({ ok: false, why: "no_project" });
   expect(await s.work.start({ ...p, agent: "pi" }, may)).toEqual({ ok: false, why: "agent_unavailable" });
   s.signedIn.mockResolvedValue(false);
@@ -138,4 +144,95 @@ it("re-encodes and scales a large raster, closing the decoder after use", async 
   expect(canvas.width).toBeLessThan(4096);
   expect(drawImage).toHaveBeenCalledTimes(2);
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+// A machine's role (docs/multi-machine.md, part 14; item 278e): what `status` says of it, and the second place a start outside it is refused,
+// just before the lane opens. The first place, before any passkey challenge, is serve.ts's and is tested in work.test.ts.
+const kept = (...ids: string[]): MachineRole => ({ kind: "projects", projects: ids.map((id) => ({ id, name: `Name of ${id}` })) });
+const aStart = async (s: ReturnType<typeof setup>) => ({ project: (await s.work.projects())[0]!.id, agent: "claude", title: "Check", message: "Tests" });
+
+it("says the machine's role in status: its kind, and for These projects only the ids it lists now, never a name", async () => {
+  const s = setup();
+  const id = (await s.work.projects())[0]!.id;
+  expect((await s.work.status()).role).toEqual({ kind: "any" });
+  s.setRole({ kind: "named" });
+  expect((await s.work.status()).role).toEqual({ kind: "named" });
+  s.setRole(kept(id, "gone-id"));
+  const status = await s.work.status();
+  expect(status.role).toEqual({ kind: "projects", projects: [id] });
+  expect(JSON.stringify(status)).not.toContain("Name of");
+  expect(JSON.stringify(status)).not.toContain("/private");
+  // A project the machine no longer lists is left out when read, and a role whose projects have all gone is still a role, with none.
+  s.state.list.length = 0;
+  expect((await s.work.status()).role).toEqual({ kind: "projects", projects: [] });
+});
+
+it("reads the machine's project listing for status only when the role names projects", async () => {
+  const s = setup();
+  await s.work.status();
+  s.setRole({ kind: "named" });
+  await s.work.status();
+  expect(s.laneProjects).not.toHaveBeenCalled();
+  s.setRole(kept("some-id"));
+  await s.work.status();
+  expect(s.laneProjects).toHaveBeenCalledTimes(1);
+});
+
+it("gives the server the role as it is now, and Anything when the machine keeps none", async () => {
+  const s = setup();
+  expect(s.work.role!()).toEqual(ANYTHING);
+  s.setRole({ kind: "named" });
+  expect(s.work.role!()).toEqual({ kind: "named" });
+  s.setRole(kept("some-id"));
+  expect(s.work.role!()).toEqual(kept("some-id"));
+  delete s.d.role;
+  expect(s.work.role!()).toEqual(ANYTHING);
+});
+
+it("refuses a start outside the role as `role` and opens nothing, and opens one in a project the role names", async () => {
+  const s = setup();
+  const p = await aStart(s);
+  for (const outside of [kept("some-other-id"), kept()]) {
+    s.setRole(outside);
+    expect(await s.work.start(p, () => null)).toEqual({ ok: false, why: "role" });
+  }
+  expect(s.openLane).not.toHaveBeenCalled();
+  s.setRole(kept("some-other-id", p.project));
+  expect(await s.work.start(p, () => null)).toEqual({ ok: true, chat: "agent:s2" });
+  // Picking by name is the clients' to hold: the machine cannot tell a named pick from a Freest one.
+  s.setRole({ kind: "named" });
+  expect(await s.work.start(p, () => null)).toEqual({ ok: true, chat: "agent:s2" });
+  expect(s.openLane).toHaveBeenCalledTimes(2);
+});
+
+it("asks the role again after everything the start awaited, so a role changed while the person used their passkey holds", async () => {
+  const s = setup();
+  const p = await aStart(s);
+  s.setRole(kept(p.project));
+  // The role changes during the last thing the start awaits before it would open the lane.
+  s.diskWatch.mockImplementation(async () => { s.setRole(kept("some-other-id")); return { level: "ok", free_bytes: 123, volume: "/" }; });
+  expect(await s.work.start(p, () => null)).toEqual({ ok: false, why: "role" });
+  expect(s.openLane).not.toHaveBeenCalled();
+});
+
+it("gives the lane a recheck for the role as well as the level, so a lane waiting for its place is refused when its turn comes", async () => {
+  const s = setup();
+  const p = await aStart(s);
+  let level: string | null = null;
+  s.setRole(kept(p.project));
+  expect(await s.work.start(p, () => level)).toEqual({ ok: true, chat: "agent:s2" });
+  const again = (s.openLane.mock.calls[0] as unknown[])[1] as () => string | null;
+  expect(again()).toBeNull();
+  s.setRole(kept("some-other-id"));
+  expect(again()).toBe("role");
+  // The level is asked first and says what it always said.
+  level = "level";
+  expect(again()).toBe("level");
+});
+
+it("leaves send untouched by a role: a chat already running is not new work", async () => {
+  const s = setup();
+  s.setRole(kept("some-other-id"));
+  expect(await s.work.send("agent:s1", "allow", () => null)).toBeNull();
+  expect(s.route).toHaveBeenCalledWith("s1", "allow");
 });
