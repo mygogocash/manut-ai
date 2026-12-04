@@ -99,6 +99,22 @@ describe("the operator console", () => {
     expect(screen.queryByRole("tab")).toBeNull();
   });
 
+  it("opens a shop pressed in the menu on its LINE account, not on the Shop data tab the last shop was left on", async () => {
+    sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
+    renderWithApi(<OpsConsole />, fakeApi());
+    await openShopPage("Baan Mali");
+
+    // The Shop data tab holds a shop's deletion, so a menu press must not carry it over to the next shop.
+    fireEvent.click(screen.getByRole("tab", { name: "Shop data" }));
+    expect(screen.getByRole("tab", { name: "Shop data" }).getAttribute("aria-selected")).toBe("true");
+
+    const nav = screen.getByRole("navigation", { name: "Console" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Sabai Tea" }));
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Sabai Tea" }).getAttribute("aria-current")).toBe("page"));
+    expect(screen.getByRole("tab", { name: "LINE account" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Shop data" }).getAttribute("aria-selected")).toBe("false");
+  });
+
   it("shows the PromptPay QR and records a payment checked in the bank app", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     const api = fakeApi();

@@ -152,7 +152,9 @@ export function OpsConsole() {
     if (tab === "questions" && shop && !shop.template) setTab("line");
   }, [tab, shop]);
 
-  /// The overview's links: the page opens on that shop, a shop's own page on its LINE account.
+  /// The overview's links and the menu's shops: the page opens on that shop, a shop's own page on its LINE account. The menu
+  /// goes through here too, so that moving from one shop's Shop data tab, which holds its deletion, to another shop never
+  /// lands on that shop's deletion, as a finished deletion never does (see `useShopDeletion` above).
   const open = (target: string, next: ShopPage) => {
     setTenant(target);
     setPage(next);
@@ -267,12 +269,7 @@ export function OpsConsole() {
                       className="nav"
                       style={{ width: "100%" }}
                       aria-current={page === "shop" && s.tenant === tenant ? "page" : undefined}
-                      onClick={() => {
-                        setTenant(s.tenant);
-                        setPage("shop");
-                        setCreating(false);
-                        deletion.dismissFinished();
-                      }}
+                      onClick={() => open(s.tenant, "shop")}
                     >
                       <StoreIcon />
                       <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
