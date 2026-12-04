@@ -202,8 +202,10 @@ describe("the side menu", () => {
         .slice(0, 10)
         .map((button) => button.textContent),
     ).toEqual(["Shops", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines", "Switches"]);
-    // The console opens on a shop's messages, so that shop is the page.
-    expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBe("page");
+    // The console opens on a shop's messages, so that shop is the page. It lands on the first shop in an effect that runs a
+    // render after the list arrives, so this waits for it: read straight after the shop's button appears, a busy machine
+    // (the whole suite at once) reads it between the two renders and finds nothing marked.
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBe("page"));
     fireEvent.click(within(nav).getByRole("button", { name: "Pilot gate" }));
     expect(within(nav).getByRole("button", { name: "Pilot gate" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBeNull();
