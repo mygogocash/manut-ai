@@ -5,6 +5,7 @@ import type { Place } from "./navigation";
 import { t as tr, type Lang } from "../i18n";
 import type { FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
+import type { FacePick } from "@manut/faces";
 import type {
   Away,
   ApprovalChoice,
@@ -178,6 +179,8 @@ export type Action =
   | { type: "ui.closeSettings" }
   | { type: "system.note"; bot: string; text: string; now: number; detail?: { label: string; text: string } }
   | { type: "ui.pin"; bot: string; on: boolean }
+  /** A member's look as the look editor saved it (item 322), or null to draw the member in its own default look again. */
+  | { type: "ui.face"; team: string; bot: string; pick: FacePick | null }
   | { type: "ui.roster"; roster: string[] }
   /** A sidebar row moved (drag or ⌥↑/⌥↓): the pin list and roster in their new order. */
   | { type: "ui.order"; pinned: string[]; roster: string[] }
@@ -195,6 +198,8 @@ export type Action =
   | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[]; older: string | null }
   /** A bot's threads as `thread.list` read them (rows the app already holds keep their live title and time). */
   | { type: "threads"; bot: string; threads: ThreadRow[] }
+  /** The start or a switch of shop begins (`on`) or has ended reading the members' lists (`State.threadsLoading`). */
+  | { type: "threads.loading"; on: boolean }
   /** One thread joined (made here, or the bot opened one) or changed (named, active). */
   | { type: "thread.upsert"; bot: string; row: ThreadRow }
   /** A thread was archived: its row, its chat and the asks in it go. */
@@ -635,6 +640,9 @@ export function reduce(state: AppState, a: Action): AppState {
       });
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
     }
+    case "threads.loading":
+      // the same state back when nothing changes, so the sidebar is not drawn again for the end of a read that was not begun
+      return state.threadsLoading === a.on ? state : { ...state, threadsLoading: a.on };
     case "thread.upsert": {
       const list = state.threads[a.bot] ?? [];
       const i = list.findIndex((r) => r.thread === a.row.thread);
@@ -941,6 +949,14 @@ export function reduce(state: AppState, a: Action): AppState {
     case "ui.pin": {
       const rest = state.ui.pinned.filter((b) => b !== a.bot);
       return { ...state, ui: { ...state.ui, pinned: a.on ? [...rest, a.bot] : rest } };
+    }
+    case "ui.face": {
+      // The team's looks are a new object each time, so every face that reads them draws again, and only then (src/ui/face.ts
+      // lookIn); another team's stay the same objects. A team left with no look of its own is dropped.
+      const { [a.team]: was = {}, ...others } = state.ui.faces;
+      const { [a.bot]: _gone, ...rest } = was;
+      const team = a.pick ? { ...rest, [a.bot]: a.pick } : rest;
+      return { ...state, ui: { ...state.ui, faces: Object.keys(team).length ? { ...others, [a.team]: team } : others } };
     }
     case "ui.roster":
       return { ...state, ui: { ...state.ui, roster: a.roster } };

@@ -51,4 +51,5 @@ export const vault: Record<keyof typeof en, string> = {
   "vault.narrowSaved": "已保存。保险库不会再在你去掉的地址上输入 {site} 的密码。",
   "vault.removeAsk": "要删除 {site} 上账户 {account} 的登录吗？你的团队将无法再在那里登录。此操作无法撤销：要再次使用，请连同密码重新添加。",
   "vault.removedNotice": "已删除 {site}。你的团队无法再在那里登录。",
+  "vault.renamed": "已重命名为 {site}。",
 };

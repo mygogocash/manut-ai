@@ -25,6 +25,8 @@ describe("i18n", () => {
     const same = ["ctl.mode.ask", "ctl.mode.plan", "ctl.mode.acceptEdits", "ctl.mode.readOnly", "ctl.mode.auto", "sq.steer",
       "pn.diff", "pn.worktree", "pn.worktrees", "pn.detached", "rn.chainHead", "rn.fallback", "graph.effort", "graph.main",
       "term.scrollback", "term.gpu", "set.machines",
+      // More's entry for that page is named as the page is (item 323), and Manut is a name
+      "menu.machines", "menu.manut",
       // the five tones are named as Android names them (item 131)
       "sounds.tone.heaven", "sounds.tone.highwire", "sounds.tone.iridium", "sounds.tone.krypton", "sounds.tone.kzurbSonar"] as const;
     // (the colour sets' names, Graphite, Ocean, Forest, Sunset and Rose, left with the colour picker in item 85i)

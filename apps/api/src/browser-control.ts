@@ -629,6 +629,7 @@ const OWNER_VAULT_ROUTES: ReadonlyMap<string, Readonly<{ GET?: typeof LIST; POST
     POST: { keys: ["site", "origins", "username", "password", "members"], strings: [] } }],
   ["/v1/vault/sign-ins/password", { POST: { keys: ["signInId", "password"], strings: ["signInId", "password"] } }],
   ["/v1/vault/sign-ins/members", { POST: { keys: ["signInId", "members"], strings: ["signInId"] } }],
+  ["/v1/vault/sign-ins/rename", { POST: { keys: ["signInId", "site"], strings: ["signInId", "site"] } }],
   ["/v1/vault/sign-ins/change", { POST: { keys: ["signInId", "origins", "username", "password"], strings: ["signInId"],
     stringsOrNull: ["password"] } }],
   ["/v1/vault/sign-ins/remove", { POST: { keys: ["signInId"], strings: ["signInId"] } }],
@@ -645,6 +646,7 @@ const OWNER_SIGN_IN_CHANGES: Readonly<Record<string, { path: string; action: Aud
   "/v1/vault/sign-ins": { path: "/sign-ins", action: "signin.created" },
   "/v1/vault/sign-ins/password": { path: "/sign-ins/password", action: "signin.password_replaced" },
   "/v1/vault/sign-ins/members": { path: "/sign-ins/members", action: "signin.members_changed" },
+  "/v1/vault/sign-ins/rename": { path: "/sign-ins/rename", action: "signin.renamed" },
   "/v1/vault/sign-ins/change": { path: "/sign-ins/change", action: "signin.changed", keptPassword: "signin.narrowed" },
   "/v1/vault/sign-ins/remove": { path: "/sign-ins/remove", action: "signin.removed" },
 };
