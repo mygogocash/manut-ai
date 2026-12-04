@@ -16,7 +16,7 @@ one call it adds to a chat's start hands the agent's command back exactly as it 
 - **It found one hole a plain "write only in the lane" profile would have had.** A lane is a git worktree, so its commits
   land in the developer's repository's `.git`. Allowing that whole folder would let an agent plant a hook or a
   `core.hooksPath` that runs the next time the developer commits in their own folder, outside any profile. The profile
-  keeps `.git/hooks` and `.git/config` read-only and the rest writable; a test plants both and is refused.
+  keeps `.git/hooks`, `.git/config` and both `config.worktree` files read-only and the rest writable, and the same for git's and the shells' folders under `~/.config`; a test plants each and is refused.
 - **It cannot sit around an agent that brings its own sandbox.** macOS refuses `sandbox_apply` inside a Seatbelt profile
   (exit 71, "Operation not permitted"), even when the inner profile allows everything and the outer allows everything but
   one folder's writes. Codex wraps each command it runs in its own Seatbelt profile, and this app starts Codex with
@@ -39,10 +39,11 @@ one call it adds to a chat's start hands the agent's command back exactly as it 
   each root folder with Codex's anchor deny (the folder itself cannot be removed or renamed); the full network, with
   Codex's network services and TLS trust; preferences (only because reads are unrestricted); last, Codex's deny of the two
   fcntls that write through a read-only descriptor.
-- The writable roots (`fence_for`): the lane; the repository's git folder less `hooks` and `config` (read from the
-  lane's `.git` file and its `commondir`, without running git); `~/.claude`, `~/.codex`, `~/.gemini`, `~/.grok`, `~/.pi`;
+- The writable roots (`fence_for`): the lane; the repository's git folder less `hooks`, `config` and `config.worktree` (read from the
+  lane's `.git` file and its `commondir`, without running git, and accepted only as `<common>/worktrees/<name>`, since the
+  agent can forge both files); `~/.claude`, `~/.codex`, `~/.gemini`, `~/.grok`, `~/.pi`;
   an added account's home when the chat's account variable points elsewhere (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, ...);
-  `~/.config`, `~/.cache`, `~/.npm`, `~/.local/share`, `~/.local/state`, `~/Library/Caches`; `~/.claude.json` and its
+  `~/.config` less `git`, `fish`, `nushell`, `zsh`, `bash`, `elvish` and `xonsh`, `~/.cache`, `~/.npm`, `~/.local/share`, `~/.local/state`, `~/Library/Caches`; `~/.claude.json` and its
   write-then-rename copies; `/private/tmp`, `~/.manut/tmp` and this user's `/var/folders/../T` and `../C`. Never the home
   folder itself, `~/.manut`, another lane or the developer's folder.
 - A root reached through a link below the top level is refused, as Codex refuses one: whoever can change the link could
@@ -69,7 +70,7 @@ in the terminal daemon and the rule probes are not wrapped.
 | Its home | `~/.claude`, `~/.claude.json` (rewritten through a copy beside it) | `~/.codex` (sessions, logs, `config.toml`) | Writable, with an added account's home | Writes to both stand-ins succeed |
 | Sign-in in the keychain | Reads and refreshes its token through the Security framework | Its own file under `~/.codex`, or the keychain when set so | `com.apple.SecurityServer` is open (Codex's network profile); keychain files are written by the system's service, not the agent | **Not measured**: touching the keychain can put a password dialog on the owner's screen |
 | The network | The model's API, updates | The model's API | All outbound and inbound open | Name resolution only (`dscacheutil`); no request was sent |
-| git | Commits, branches in the lane | The same | The lane and the repository's git folder, less hooks and config | A real commit in a worktree lane lands; a hook and a `core.hooksPath` are refused |
+| git | Commits, branches in the lane | The same | The lane and the repository's git folder, less hooks and configs | A real commit in a worktree lane lands; a hook and a `core.hooksPath` are refused |
 | Temporary files | `/tmp/claude-<uid>`, `CLAUDE_CODE_TMPDIR` | `TMPDIR` | `/private/tmp`, `~/.manut/tmp`, this user's `/var/folders` | Not separately; the test's own temporary folder is left out of its fence on purpose |
 | Tools they run | npm, pip, cargo caches; `~/.local` installs | The same | `~/.npm`, `~/.cache`, `~/Library/Caches`, `~/.local/share`, `~/.local/state` | No |
 

@@ -46,6 +46,9 @@ pub struct LaneFence {
     pub lane: PathBuf,
     /// Where the lane's commits land: the repository's own git folder, for a lane that is a worktree.
     pub git_common: Option<PathBuf>,
+    /// The worktree's own folder inside the repository's (`<common>/worktrees/<name>`), where `config.worktree` of a
+    /// linked worktree lives.
+    pub git_admin: Option<PathBuf>,
     /// The agents' own folders (`~/.claude`, `~/.codex`, an added account's home, ...), whole.
     pub homes: Vec<PathBuf>,
     /// Single files an agent rewrites beside its folder, matched with anything after the name so its write-then-rename
@@ -166,6 +169,10 @@ fn regex_escape(s: &str) -> String {
     out
 }
 
+/// Folders of `~/.config` that hold files something runs outside the profile: git's global config, and shells' startup
+/// files. They stay read-only inside the otherwise writable `~/.config`.
+const CONFIG_EXECUTABLE: [&str; 7] = ["git", "fish", "nushell", "zsh", "bash", "elvish", "xonsh"];
+
 /// The whole profile and its parameters for `fence`. The order is Codex's: its base (deny by default, processes, the
 /// sysctls and the pseudo-terminal), reads, writes, the network, preferences (only because reads are unrestricted),
 /// then the denies that must come last so nothing broader reopens them.
@@ -175,10 +182,23 @@ pub fn profile(fence: &LaneFence) -> Result<(String, Vec<(String, PathBuf)>), St
         // The repository's hooks and config stay read-only: a hook written there would run the next time the developer
         // commits in their own folder, outside any profile, and `core.hooksPath` or `core.fsmonitor` in the config would
         // do the same. Objects, refs, logs and the worktree's own note stay writable, so `git commit` in the lane works.
-        roots.push(WriteRoot { path: common.clone(), excluded: vec![common.join("hooks"), common.join("config")] });
+        // `config.worktree` is read when `extensions.worktreeConfig` is on, so it can set `core.hooksPath` just the same,
+        // both in the repository's folder and in the worktree's own.
+        let mut excluded = vec![common.join("hooks"), common.join("config"), common.join("config.worktree")];
+        if let Some(admin) = &fence.git_admin {
+            excluded.push(admin.join("config.worktree"));
+        }
+        roots.push(WriteRoot { path: common.clone(), excluded });
     }
     for home in fence.homes.iter().chain(&fence.scratch) {
-        roots.push(WriteRoot { path: home.clone(), excluded: vec![] });
+        // Git reads `~/.config/git/config` for every repository and a shell reads its startup files from here, so what is
+        // written there runs the next time the developer uses git or a shell, outside any profile.
+        let excluded = if home.file_name().is_some_and(|n| n == ".config") {
+            CONFIG_EXECUTABLE.iter().map(|d| home.join(d)).collect()
+        } else {
+            vec![]
+        };
+        roots.push(WriteRoot { path: home.clone(), excluded });
     }
     let (writes, params) = write_policy(roots, &fence.home_files)?;
     let network = format!("(allow network-outbound)\n(allow network-inbound)\n{NETWORK_POLICY}{TLS_TRUST_POLICY}");
@@ -209,24 +229,10 @@ pub fn wrap(argv: Vec<OsString>, fence: &LaneFence) -> Result<Vec<OsString>, Str
     Ok(out)
 }
 
-/// Where a worktree's commits land: `<lane>/.git` is a file `gitdir: <repo>/.git/worktrees/<name>`, and that folder's
-/// `commondir` names the repository's git folder relative to it. Read without running git. A lane whose `.git` is a
-/// folder (a plain clone) keeps its commits inside the lane already, so it needs nothing more: None.
-pub fn git_common_dir(lane: &Path) -> Option<PathBuf> {
-    let dot_git = lane.join(".git");
-    let meta = std::fs::symlink_metadata(&dot_git).ok()?;
-    if !meta.is_file() || meta.len() > 4096 {
-        return None;
-    }
-    let text = std::fs::read_to_string(&dot_git).ok()?;
-    let gitdir = text.lines().next()?.strip_prefix("gitdir:")?.trim();
-    let gitdir = if Path::new(gitdir).is_absolute() { PathBuf::from(gitdir) } else { lane.join(gitdir) };
-    let common = std::fs::read_to_string(gitdir.join("commondir")).ok()?;
-    let common = common.lines().next()?.trim();
-    let joined = if Path::new(common).is_absolute() { PathBuf::from(common) } else { gitdir.join(common) };
-    // `..` is folded by hand rather than with canonicalize, so a link on the way is kept as written and refused later.
+/// `..` and `.` folded by hand rather than with canonicalize, so a link on the way is kept as written and refused later.
+fn fold(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
-    for c in joined.components() {
+    for c in path.components() {
         match c {
             Component::ParentDir => {
                 out.pop();
@@ -235,7 +241,38 @@ pub fn git_common_dir(lane: &Path) -> Option<PathBuf> {
             other => out.push(other),
         }
     }
-    Some(out)
+    out
+}
+
+/// Where a worktree's commits land: `<lane>/.git` is a file `gitdir: <repo>/.git/worktrees/<name>`, and that folder's
+/// `commondir` names the repository's git folder relative to it. Read without running git. Returns the worktree's own
+/// folder and the repository's. A lane whose `.git` is a folder (a plain clone) keeps its commits inside the lane
+/// already, so it needs nothing more: None.
+///
+/// The lane is writable by the agent, so both files are its to forge. Only the layout git itself creates is accepted
+/// (`gitdir` is `<common>/worktrees/<name>`), so a forged pair cannot name the home folder as a writable root.
+pub fn git_dirs(lane: &Path) -> Option<(PathBuf, PathBuf)> {
+    let dot_git = lane.join(".git");
+    let meta = std::fs::symlink_metadata(&dot_git).ok()?;
+    if !meta.is_file() || meta.len() > 4096 {
+        return None;
+    }
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    let gitdir = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    let gitdir = fold(&if Path::new(gitdir).is_absolute() { PathBuf::from(gitdir) } else { lane.join(gitdir) });
+    let common = std::fs::read_to_string(gitdir.join("commondir")).ok()?;
+    let common = common.lines().next()?.trim();
+    let common = fold(&if Path::new(common).is_absolute() { PathBuf::from(common) } else { gitdir.join(common) });
+    let admin = gitdir.parent()?;
+    if admin.file_name()? != "worktrees" || admin.parent()? != common.as_path() {
+        return None;
+    }
+    Some((gitdir, common))
+}
+
+/// The repository's git folder for a worktree lane (see `git_dirs`).
+pub fn git_common_dir(lane: &Path) -> Option<PathBuf> {
+    git_dirs(lane).map(|(_, common)| common)
 }
 
 /// The per-user temporary and cache folders macOS gives this user (`/var/folders/../T` and `../C`), from `confstr`.
@@ -273,9 +310,11 @@ pub fn fence_for(home: &Path, lane: &Path, account_env: &[(String, String)], dar
     homes.dedup();
     let mut scratch = vec![PathBuf::from("/private/tmp"), home.join(".manut").join("tmp")];
     scratch.extend(darwin_dirs.iter().cloned());
+    let git = git_dirs(lane);
     LaneFence {
         lane: lane.to_path_buf(),
-        git_common: git_common_dir(lane),
+        git_admin: git.as_ref().map(|(admin, _)| admin.clone()),
+        git_common: git.map(|(_, common)| common),
         homes,
         home_files: vec![home.join(".claude.json")],
         scratch,
