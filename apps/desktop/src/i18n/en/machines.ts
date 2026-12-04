@@ -105,6 +105,13 @@ export const machines = {
   "machines.chat.loading": "Opening the chat...",
   "machines.chat.greyed": "The machine is not connected. What you see is what it last said, and nothing can be answered until it is back.",
   "machines.chat.cleared": "The machine has been away for 15 minutes, so what it showed is gone from this window.",
+  // Kept chats (item 278c): a chat left and come back to shows at once, as of a time, and its asks wait for the machine
+  "machines.chat.asOf": "As of {time}.",
+  "machines.chat.catchingUp": "As of {time}. Bringing it up to date.",
+  "machines.chat.waitingAsk": "Waiting for your machine",
+  "machines.chat.loadingNow": "Loading",
+  "machines.chat.notLoaded": "Not loaded. Your machine is not connected.",
+  "machines.chat.gone": "That chat is no longer on your machine.",
   "machines.chat.state.working": "Working",
   "machines.chat.state.needs_you": "Needs you",
   "machines.chat.state.done": "Done",

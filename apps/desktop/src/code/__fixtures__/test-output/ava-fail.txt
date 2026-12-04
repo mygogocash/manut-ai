@@ -1,0 +1,26 @@
+
+  - [skip] promptpay > handles a refund
+  ✔ promptpay > builds the payload
+  ✘ [fail]: promptpay > locks the amount into the QR
+  ─
+
+  promptpay > locks the amount into the QR
+
+  tests/promptpay.js:10
+
+    9: test("promptpay > locks the amount into the QR", (t) => {
+   10:   t.is(qr("590"), process.env.WANT ?? "590.00");         
+   11: });                                                      
+
+  Difference (- actual, + expected):
+
+  - '59.00'
+  + '590.00'
+
+  › file://tests/promptpay.js:10:5
+  › async Promise.all (index 1)
+
+  ─
+
+  1 test failed
+  1 test skipped
