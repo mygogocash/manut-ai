@@ -34,6 +34,7 @@ import {
   pickedConversations,
   setImportRecord,
   shouldLook,
+  storedWritesCode,
   skipParts,
   useImportOpen,
   type ImportEvent,
@@ -58,14 +59,16 @@ function listedFolders(): string[] {
 /** The first launch's look: once the first-run setup is out of the way, look once; open the offer when a folder that is not a
  *  project yet was found (`open`), and count the offer as made when nothing new was (`none`; a later Bring over… still looks).
  *  A failed look (`failed`) is tried again on the next launch. `skip`: no look, as `shouldLook` says. `live` is asked once the
- *  look answers: a launch that is gone by then opens nothing. */
+ *  look answers: a launch that is gone by then opens nothing. `codes`: whether the person said in the setup that they write
+ *  code; only then does a launch look (item 310), and a launch that does not look leaves the offer unmade. */
 export async function offerOnLaunch(
   host: Pick<SessionHost, "importScan">,
   firstRun: boolean,
   listed: () => string[] = listedFolders,
   live: () => boolean = () => true,
+  codes: () => boolean = storedWritesCode,
 ): Promise<"skip" | "open" | "none" | "failed"> {
-  if (!shouldLook(getImportRecord(), { can: canImport(host), firstRun }) || !host.importScan) return "skip";
+  if (!shouldLook(getImportRecord(), { can: canImport(host), firstRun, codes: codes() }) || !host.importScan) return "skip";
   let found;
   try {
     found = await host.importScan();

@@ -14,6 +14,7 @@ import {
   pickedConversations,
   readFound,
   shouldLook,
+  writesCode,
   skipParts,
   type ImportFound,
   type ImportStep,
@@ -170,9 +171,24 @@ describe("the record this computer keeps", () => {
 
   it("looks on a launch only where it can, after the first-run setup, and only until the offer was made", () => {
     const fresh = { offered: false, folders: [] };
-    expect(shouldLook(fresh, { can: true, firstRun: false })).toBe(true);
-    expect(shouldLook(fresh, { can: true, firstRun: true })).toBe(false);
-    expect(shouldLook(fresh, { can: false, firstRun: false })).toBe(false);
-    expect(shouldLook({ offered: true, folders: [] }, { can: true, firstRun: false })).toBe(false);
+    expect(shouldLook(fresh, { can: true, firstRun: false, codes: true })).toBe(true);
+    expect(shouldLook(fresh, { can: true, firstRun: true, codes: true })).toBe(false);
+    expect(shouldLook(fresh, { can: false, firstRun: false, codes: true })).toBe(false);
+    // item 310: not for someone who did not say they write code
+    expect(shouldLook(fresh, { can: true, firstRun: false, codes: false })).toBe(false);
+    expect(shouldLook({ offered: true, folders: [] }, { can: true, firstRun: false, codes: true })).toBe(false);
+  });
+});
+
+describe("whether the person said they write code (item 310)", () => {
+  it("is yes only when the setup's saved kinds of work include coding", () => {
+    expect(writesCode(JSON.stringify({ person: "Fon", kinds: ["writing", "coding"] }))).toBe(true);
+    expect(writesCode(JSON.stringify({ kinds: ["writing", "research"] }))).toBe(false);
+    expect(writesCode(JSON.stringify({ kinds: [] }))).toBe(false);
+  });
+
+  it("is no for a copy an earlier version kept, a missing one and storage that is not JSON", () => {
+    expect(writesCode(JSON.stringify({ shop: "Baan Mali", sells: "Candles", places: ["line"] }))).toBe(false);
+    for (const raw of [null, "", "not json", "[]", "7", JSON.stringify({ kinds: "coding" })]) expect(writesCode(raw)).toBe(false);
   });
 });

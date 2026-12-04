@@ -46,11 +46,13 @@ export const PAGES: Page[] = [
   { id: "shortcuts", label: "set.shortcuts", icon: "keyboard", where: "everyday", view: ShortcutsPage },
   // the chat box's microphone and voice mode: the language spoken, this Mac or Apple, the voice (VoicePage.tsx)
   { id: "voice", label: "set.voice", icon: "mic", where: "everyday", view: VoicePage },
+  // The next two led the everyday list until item 310 (the owner, 4 Dec 2026: a person who uses ChatGPT for work has no
+  // second computer or phone to pair at first), so they sit first under the hood and keep their ids, links and search rows.
   // reaching this Mac from a paired phone: the switch behind a consent sheet, off by default, pairing with the typed code,
-  // the paired phones and Unpair (item 78b, RemotePage.tsx). An owner's page, not a developer's, so it is not under the hood.
-  { id: "remote", label: "set.remote", icon: "smartphone", where: "everyday", view: RemotePage },
+  // the paired phones and Unpair (item 78b, RemotePage.tsx)
+  { id: "remote", label: "set.remote", icon: "smartphone", where: "hood", view: RemotePage },
   // the machines this desktop paired with: each one's state, Pair a machine, Forget and Revoke (item 108e, MachinesPage.tsx)
-  { id: "machines", label: "set.machines", icon: "hard-drive", where: "everyday", view: MachinesPage },
+  { id: "machines", label: "set.machines", icon: "hard-drive", where: "hood", view: MachinesPage },
   { id: "terminal", label: "set.terminal", icon: "terminal", where: "hood", view: TerminalPage },
   { id: "code", label: "codevisit.settings", icon: "laptop", where: "hood", view: CodeView },
   // every coding agent: on or off, its program, home, arguments and variables; your own agents; the accounts (item 74)
