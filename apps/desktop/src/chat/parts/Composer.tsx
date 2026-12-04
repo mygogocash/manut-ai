@@ -550,9 +550,11 @@ export function Composer({
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
+    // The ref holds one Set for the composer's whole life (only what it holds changes), so the cleanup keeps this one.
+    const handed = handedOver.current;
     return () => {
       mounted.current = false;
-      latest.current.forEach((c) => c.url && !handedOver.current.has(c.id) && URL.revokeObjectURL(c.url));
+      latest.current.forEach((c) => c.url && !handed.has(c.id) && URL.revokeObjectURL(c.url));
     };
   }, []);
 
