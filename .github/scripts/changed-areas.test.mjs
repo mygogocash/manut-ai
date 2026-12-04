@@ -478,6 +478,15 @@ describe("ci.yml and this script agree", () => {
       [true, true, true, false, false, false, false, false]);
   });
 
+  // Item 299b: a pull request's scan was mostly cancelled, and alpha, where every item lands, was never scanned.
+  it("scans with CodeQL what merges, on pushes to main and alpha and weekly, and never a pull request", () => {
+    const codeql = readFileSync(join(root, ".github/workflows/codeql.yml"), "utf8");
+    const on = /\non:\n([\s\S]*?)\n(?=[a-z])/.exec(codeql)?.[1] ?? "";
+    assert.match(on, /\n {2}push:\n {4}branches: \[main, alpha\]\n/);
+    assert.match(on, /\n {2}schedule:\n {4}- cron: "[^"]+"/);
+    assert.doesNotMatch(on, /pull_request/);
+  });
+
   it("saves the Rust cache from pushes to main, alpha and the pilot branches only, which every helper branch cannot fill", () => {
     assert.match(ci, /\n {10}save-if: \$\{\{ github\.event_name == 'push' && \(github\.ref == 'refs\/heads\/main' \|\| github\.ref == 'refs\/heads\/alpha' \|\| startsWith\(github\.ref, 'refs\/heads\/pilot\/'\)\) \}\}\n/);
   });
