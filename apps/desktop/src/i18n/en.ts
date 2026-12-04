@@ -152,6 +152,7 @@ import { src } from "./en/src";
 import { ss } from "./en/ss";
 import { st } from "./en/st";
 import { stash } from "./en/stash";
+import { states } from "./en/states";
 import { sub } from "./en/sub";
 import { suggest } from "./en/suggest";
 import { tailscale } from "./en/tailscale";
@@ -335,6 +336,7 @@ export const en = {
   ...ss,
   ...st,
   ...stash,
+  ...states,
   ...sub,
   ...suggest,
   ...tailscale,

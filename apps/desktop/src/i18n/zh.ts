@@ -151,6 +151,7 @@ import { src } from "./zh/src";
 import { ss } from "./zh/ss";
 import { st } from "./zh/st";
 import { stash } from "./zh/stash";
+import { states } from "./zh/states";
 import { sub } from "./zh/sub";
 import { suggest } from "./zh/suggest";
 import { tailscale } from "./zh/tailscale";
@@ -334,6 +335,7 @@ export const zh: Record<Key, string> = {
   ...ss,
   ...st,
   ...stash,
+  ...states,
   ...sub,
   ...suggest,
   ...tailscale,
