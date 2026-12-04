@@ -93,4 +93,6 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.opaque": "미리 읽을 수 없는 명령을 실행해요.",
   "kit.say.gitRuns": "git 설정에 적힌 프로그램을 실행해요. 미리 확인되지 않은 프로그램이에요.",
   "kit.say.gitKey": "git 설정에 저장된 키를 보여 줘요.",
+  // item 251e: the owner's view draws the project's lanes as rows of work under this heading
+  "kit.work": "Kit의 작업",
 };

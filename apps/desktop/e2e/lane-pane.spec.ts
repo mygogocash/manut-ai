@@ -1,6 +1,6 @@
 // The pane beside a lane (src/code/LanePane.tsx, the design canvas's Code board, "What to look at"), walked in a browser: Diff, Preview
 // and Tests beside the session's chat (the preview's run itself is walked by e2e/preview-run.spec.ts). The stand-in coding agent
-// (src/sessions/host.ts) edits a file and runs the tests when told `/kit pass`, `fail`, `unread` or `slow`, and reads the shop ID from
+// (src/sessions/host.ts) edits a file and runs the tests when told `/kit pass`, `fail`, `unread`, `silent` (a run that printed nothing) or `slow`, and reads the shop ID from
 // the environment when told `/kit shop`. The lane runs as a chat, as the canvas's Code board draws it. The spec starts it through the sessions
 // store, as the + menu's Chat with Kit does and as kit-lanes.spec.ts does, and opens it as a notification would.
 import { expect, test, type Page } from "@playwright/test";
@@ -162,20 +162,50 @@ test("Tests shows the last result with its command and when it finished, and say
   await expect(page.getByTestId("lane-tests-result")).toHaveText("14 tests passed.");
   await ready(page);
 
-  // a run that fails, with the test the run named
+  // a run that fails, with the test the run named and, under it, the lines the runner said were wrong, as it printed them (item 250)
   await send(page, id, "/kit fail");
   await expect(page.getByTestId("lane-tests-result")).toHaveText("1 of 14 tests failed. Nothing is live.");
   await expect(page.getByTestId("lane-tests-result")).toHaveAttribute("data-tone", "err");
-  await expect(page.getByTestId("lane-tests-names")).toHaveText("promptpay > locks the amount into the QR");
+  await expect(page.getByTestId("lane-tests-names")).toContainText("promptpay > locks the amount into the QR");
+  await expect(page.getByTestId("lane-tests-wrong")).toHaveText("AssertionError: expected '59.00' to be '590.00' // Object.is equality");
   await expect(page.getByTestId("lane-tests-stale")).toHaveCount(0);
+  // the end of what the run printed is behind a fold that is shut until the person opens it, and holds the runner's own totals
+  const output = page.getByTestId("lane-tests-output");
+  await expect(output).toHaveJSProperty("open", false);
+  await expect(page.getByTestId("lane-tests-output-text")).toBeHidden();
+  await output.locator("summary").click();
+  await expect(page.getByTestId("lane-tests-output-text")).toContainText("Tests  1 failed | 13 passed (14)");
   await ready(page);
 
-  // output that no runner printed: not confirmed, with why in words, and nothing is marked as passed
+  // a run that printed nothing has no fold, and the choice the person made is not lost with it
+  await send(page, id, "/kit silent");
+  await expect(page.getByTestId("lane-tests-result")).toHaveText("Kit ran the tests, but the result could not be read. Nothing is marked as passed.");
+  await expect(page.getByTestId("lane-tests-why")).toHaveText("The agent did not hand on what the run printed.");
+  await expect(page.getByTestId("lane-tests-output")).toHaveCount(0);
+  await ready(page);
+
+  // output that no runner printed: not confirmed, with why in words, and nothing is marked as passed; what it printed is still there to read
   await send(page, id, "/kit unread");
   await expect(page.getByTestId("lane-tests-result")).toHaveText("Kit ran the tests, but the result could not be read. Nothing is marked as passed.");
   await expect(page.getByTestId("lane-tests-why")).toHaveText("What it printed has no test summary that the app can read.");
   await expect(page.getByTestId("lane-tests-result")).toHaveAttribute("data-tone", "");
+  await expect(page.getByTestId("lane-tests-wrong")).toHaveCount(0);
   await expect(page.getByTestId("lane-view-tests")).not.toContainText(/tests? passed/);
+  // the fold the person opened for the failing run is open still, after a run that had none to keep it, and holds this run's output
+  await expect(page.getByTestId("lane-tests-output")).toHaveJSProperty("open", true);
+  await expect(page.getByTestId("lane-tests-output-text")).toBeVisible();
+  await expect(page.getByTestId("lane-tests-output-text")).toHaveText("Done in 2.1s");
+  // the Tests view is not drawn while the Diff is up, and the fold is as it was left when the person comes back to it
+  await chip(page, "diff").click();
+  await expect(page.getByTestId("lane-tests-output")).toHaveCount(0);
+  await chip(page, "tests").click();
+  await expect(page.getByTestId("lane-tests-output")).toHaveJSProperty("open", true);
+  // and shut again where the person shuts it: the next run that has output draws it shut
+  await page.getByTestId("lane-tests-output").locator("summary").click();
+  await expect(page.getByTestId("lane-tests-output")).toHaveJSProperty("open", false);
+  await send(page, id, "/kit pass");
+  await expect(page.getByTestId("lane-tests-result")).toHaveText("14 tests passed.");
+  await expect(page.getByTestId("lane-tests-output")).toHaveJSProperty("open", false);
   await ready(page);
 });
 

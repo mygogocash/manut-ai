@@ -24,6 +24,10 @@ export interface MachineInfo {
   grant: Grant;
   requests: string[];
   binding: string;
+  /// The machine says it answers a `catchup` that asks for it with the chat's changes (docs/multi-machine.md, part 13). It
+  /// stands at the top of `status`, beside `binding`, because it is about this machine's answers and not about its work. Only
+  /// a machine that says so is ever sent `compact: true`; absent means it does not know the field.
+  compact?: true;
 }
 export interface MachineProject { id: string; name: string; identity: { remote: string; first: string } | null }
 export interface WorkStart { project: string; agent: string; title: string; message: string; model?: string; effort?: string }
@@ -72,7 +76,9 @@ export function readMachine(message: Message): MachineInfo | null {
     extra.pairing = { phase: p.phase, ...(typeof p.link === "string" ? { link: p.link } : {}), ...(typeof p.expiresAt === "number" ? { expiresAt: p.expiresAt } : {}) };
   }
   return { status: { name: s.name, atOnce: s.atOnce, working: s.working, waiting: s.waiting, disk: { level: disk.level as MachineStatus["disk"]["level"], free: disk.free }, agents, ...extra },
-    grant: { level: message.grant.level, terminal: message.grant.terminal, manage: message.grant.manage }, requests: [...message.requests], binding: message.binding };
+    grant: { level: message.grant.level, terminal: message.grant.terminal, manage: message.grant.manage }, requests: [...message.requests], binding: message.binding,
+    // Only the word `true` counts: a machine that sends anything else, or nothing, is one that does not take the field.
+    ...(message.compact === true ? { compact: true as const } : {}) };
 }
 
 export function readProjects(value: unknown): MachineProject[] | null {

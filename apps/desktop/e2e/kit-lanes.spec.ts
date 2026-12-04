@@ -155,11 +155,13 @@ test("is Checked only after a run whose output says its tests passed, with their
   await openCode(page);
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Not run yet");
   await send(page, id, "/kit pass");
-  await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Checked");
+  // the canvas's one tag, with the number of tests that passed (item 250)
+  await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Checked: 14 tests passed");
   await expect(lane(page, id).getByTestId("lane-state")).toHaveClass(/\bok\b/);
   // the turn ends while the person is on the Code page, so the lane is not looked at (item 167b) and its line says when it finished first;
-  // a turn that ended before the page changed was looked at, which e2e/lane-mark.spec.ts holds, so the words are optional here
-  await expect(lane(page, id).getByTestId("lane-line")).toHaveText(/^(Finished at \d\d:\d\d\. )?14 tests passed\.$/);
+  // a turn that ended before the page changed was looked at, which e2e/lane-mark.spec.ts holds, so the words are optional here. The
+  // stand-in agent edits one file (src/checkout.tsx) before it runs the tests, and the line says both, as the canvas's does
+  await expect(lane(page, id).getByTestId("lane-line")).toHaveText(/^(Finished at \d\d:\d\d\. )?Edited 1 file and ran 14 tests\.$/);
 });
 
 test("is Tests failed after a run that failed, with how many, and which test", async ({ page }) => {
@@ -192,7 +194,7 @@ test("is Working while the turn runs, names the step and the time, and says noth
   await expect(state).toContainText(/\d+s/);
   await expect(lane(page, id).getByTestId("lane-line")).toHaveText("Kit works on a separate branch. Nothing is live.");
   // the run ends, and its output says the tests passed
-  await expect(state).toHaveText("Checked", { timeout: 10_000 });
+  await expect(state).toHaveText("Checked: 14 tests passed", { timeout: 10_000 });
 });
 
 test("is Needs you while Kit asks, and Answer Kit opens the lane", async ({ page }) => {
@@ -210,7 +212,7 @@ test("is Reverted after the turn is taken back, and the next turn is a lane at w
   const id = await startIn(page, "Add a PromptPay QR to the checkout.");
   await send(page, id, "/kit pass");
   await openCode(page);
-  await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Checked");
+  await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Checked: 14 tests passed");
   await page.evaluate((i) => (window as any).__manutSessions.rewind(i), id);
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Reverted");
   await expect(lane(page, id).getByTestId("lane-line")).toContainText("The files stay as they are.");
@@ -230,8 +232,8 @@ test("two lanes work at once, each in a folder of its own on its own branch, bot
   await expect(lane(page, a).getByTestId("lane-state")).toContainText("Running tests");
   // each agent works in its own folder, at the same time
   await send(page, b, "/kit pass");
-  await expect(lane(page, b).getByTestId("lane-state")).toHaveText("Checked");
-  await expect(lane(page, a).getByTestId("lane-state")).toHaveText("Checked", { timeout: 10_000 });
+  await expect(lane(page, b).getByTestId("lane-state")).toHaveText("Checked: 14 tests passed");
+  await expect(lane(page, a).getByTestId("lane-state")).toHaveText("Checked: 14 tests passed", { timeout: 10_000 });
   expect((await calls(page)).filter((c) => c.op === "chat.start").map((c) => c.cwd)).toEqual([`${LANES}/thai-date-format`, `${LANES}/fix-stock-sync-shopee`]);
   expect(await branchOf(page)).toBe("main");
   // a lane started after the first stopped is made from main too

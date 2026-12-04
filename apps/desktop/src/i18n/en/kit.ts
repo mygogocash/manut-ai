@@ -95,4 +95,6 @@ export const kit = {
   "kit.say.opaque": "Runs a command that can't be read in advance.",
   "kit.say.gitRuns": "Runs a program that git's settings name, which is not checked in advance.",
   "kit.say.gitKey": "Shows a key kept in git's settings.",
+  // item 251e: the owner's view draws the project's lanes as rows of work under this heading
+  "kit.work": "Kit's work",
 };
