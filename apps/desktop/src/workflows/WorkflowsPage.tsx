@@ -34,7 +34,7 @@ import { getHost } from "../sessions/host";
 import { standingOf, type Allowances, type Standing } from "./allow";
 import { getWorkflows, useWorkflows, type HookRefusal, type LiveRun, type RunRefusal, type WorkflowsState, type WorkflowsStore } from "./runner";
 import { bindingOf, hookAddress, hookKind, stripeSecretOk, type HookBinding, type HookBindings, type HookRoad } from "./hooks";
-import { remoteMac, useRemote } from "../remote/state";
+import { acceptHooksOnlyAndTurnOn, remoteMac, turnHooksOnlyOff, useRemote } from "../remote/state";
 import { readRuntimeSetting } from "../runtime/setting";
 import { keptOk, useWorkflowSettings, type WorkflowSettings } from "./settings";
 import { fileWhyWords, hookRefusalWords, hookStartsWords, nextWords, refusedWords, runLine, standingWords, whenWords } from "./words";
@@ -162,6 +162,11 @@ export interface WorkflowsViewProps {
   onHookNoteDone: (file: string) => void;
   onCopy: (text: string) => void;
   onOpenSharing: () => void;
+  /** item 274: the relay link is on for webhooks alone */
+  hooksOnly: boolean;
+  /** item 274: the person accepted the webhook-only sheet */
+  onHooksOnly: () => void;
+  onHooksOnlyOff: () => void;
 }
 
 /** The number "Skipped runs kept" holds, or null when it is not one the page takes. */
@@ -253,6 +258,24 @@ function HookLine({ label, value, testId, onCopy }: { label: string; value: stri
   );
 }
 
+/** Item 274: the webhook-only link's sheet. Its words say what turning it on does and what it never does (no phone gets in),
+ *  and nothing is turned on until Turn on is pressed under them. */
+export function HooksOnlySheet(props: { onAccept: () => void; onCancel: () => void }) {
+  return (
+    <div className="wf-hook-once" data-testid="workflow-hook-only-sheet">
+      <p className="wf-sub">{t("wf.hook.only.consent")}</p>
+      <span className="st-pair">
+        <button type="button" className="st-btn" onClick={props.onAccept} data-testid="workflow-hook-only-accept">
+          {t("wf.hook.only.accept")}
+        </button>
+        <button type="button" className="st-btn" onClick={props.onCancel} data-testid="workflow-hook-only-cancel">
+          {t("wf.hook.only.cancel")}
+        </button>
+      </span>
+    </div>
+  );
+}
+
 /** Item 109: a workflow's webhook address. It is made only for an allowed workflow while the relay link is up and the server
  *  takes addresses; once made it can be stopped whatever else holds. */
 function HookPanel(props: {
@@ -278,9 +301,12 @@ function HookPanel(props: {
   // item 109b: the server keeps the address but cannot open its secret, so a secret given again repairs it
   const unreadable = up && !!hit && !lost && p.unreadableHooks.includes(hit.id);
   const askSecret = kind === "stripe" && !!hit && !other && (!hit.binding.kept || changing || unreadable);
+  // item 274: the webhook-only link's sheet, open after the person pressed Webhooks only
+  const [askingOnly, setAskingOnly] = useState(false);
+  const offerOnly = relay === "down" && !p.hooksOnly && !other;
   let status: string | null = null;
   if (other) status = t("wf.hook.mismatch");
-  else if (relay === "down") status = t("wf.hook.needsLink");
+  else if (relay === "down") status = t(p.hooksOnly ? "wf.hook.only.waiting" : "wf.hook.needsLink");
   else if (relay === null) status = t("wf.hook.serverOff");
   else if (!hit && !allowed) status = t("wf.hook.allowFirst");
   else if (lost) status = t("wf.hook.lost");
@@ -300,11 +326,33 @@ function HookPanel(props: {
       {status && (
         <div className="wf-sub" role="status" data-testid="workflow-hook-status">
           {status}
-          {relay === "down" && (
+          {offerOnly && !askingOnly && (
+            <button type="button" className="st-btn wf-hook-go" onClick={() => setAskingOnly(true)} data-testid="workflow-hook-only">
+              {t("wf.hook.only.ask")}
+            </button>
+          )}
+          {relay === "down" && !p.hooksOnly && (
             <button type="button" className="st-btn wf-hook-go" onClick={p.onOpenSharing} data-testid="workflow-hook-sharing">
               {t("set.remote")}
             </button>
           )}
+        </div>
+      )}
+      {offerOnly && askingOnly && (
+        <HooksOnlySheet
+          onAccept={() => {
+            setAskingOnly(false);
+            p.onHooksOnly();
+          }}
+          onCancel={() => setAskingOnly(false)}
+        />
+      )}
+      {p.hooksOnly && (
+        <div className="wf-sub" data-testid="workflow-hook-only-on">
+          {t("wf.hook.only.on")}
+          <button type="button" className="st-btn wf-hook-go" onClick={p.onHooksOnlyOff} data-testid="workflow-hook-only-off">
+            {t("wf.hook.only.off")}
+          </button>
         </div>
       )}
       {note && "secret" in note && (
@@ -676,6 +724,9 @@ export function WorkflowsPage() {
       onHookNoteDone={(file) => note(file, null)}
       onCopy={(text) => void navigator.clipboard?.writeText(text).catch(() => undefined)}
       onOpenSharing={() => getStore().actions.openSettings("remote")}
+      hooksOnly={remote.hooksOnly === true}
+      onHooksOnly={() => void acceptHooksOnlyAndTurnOn().catch(() => undefined)}
+      onHooksOnlyOff={turnHooksOnlyOff}
     />
   );
 }
