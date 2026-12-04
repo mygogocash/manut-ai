@@ -56,7 +56,7 @@ describe("at Noi Photography, where the person helps Noi", () => {
     expect(has(home, "home-automations")).toBe(false);
   });
 
-  it("says the team and Pause everyone are Noi's, lists Buddy, who holds what waits, and offers no Pause", async () => {
+  it("says the team and Pause everyone are Noi's, lists Manut, who holds what waits, and offers no Pause", async () => {
     await viewing(HELPED_SHOP);
     const html = renderToString(<TeamPage />);
     expect(words(html)).toContain("Only Noi sees this");
@@ -98,7 +98,7 @@ describe("the views, told the shop is a helper's", () => {
   it("draw the owner's words whatever else they are given, and in every language", () => {
     for (const lang of ["en", "ko", "ja", "zh"] as const) {
       setLang(lang);
-      const member = { name: "buddy", displayName: "Buddy", description: "", status: "idle" as const, open: noop };
+      const member = { name: "buddy", displayName: "Manut", description: "", status: "idle" as const, open: noop };
       const pause = { state: LOADING, ui: PAUSE_START, nowMs: 0, nameOf: (b: string) => b, onAsk: noop, onKeep: noop, onPause: noop, onResume: noop, onOpenJob: noop };
       const team = renderToString(<TeamView members={[member]} pause={pause} helped={NOI} />);
       expect(has(team, "owners-team"), lang).toBe(true);

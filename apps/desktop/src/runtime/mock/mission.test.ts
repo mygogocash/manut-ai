@@ -181,7 +181,7 @@ describe("Pause everyone", () => {
     expect(state.running.find((j) => j.id === "teaser-draft")).toMatchObject({ bot: "pim", out: null });
   });
 
-  it("pauses the team: members are paused, Buddy is not, and the app is told to read the team again", async () => {
+  it("pauses the team: members are paused, Manut is not, and the app is told to read the team again", async () => {
     const { rt, events } = await open();
     const state = await rt.request("team.pause", {});
     expect(state).toMatchObject({ paused: true, since: T0, members: ["nam", "pim", "ton", "kit"] });
@@ -192,7 +192,7 @@ describe("Pause everyone", () => {
     expect(state.running.map((j) => j.id)).toEqual(expect.arrayContaining(["weekend-replies", "teaser-draft"]));
   });
 
-  it("stops a running turn of a member at once and leaves Buddy's turn alone", async () => {
+  it("stops a running turn of a member at once and leaves Manut's turn alone", async () => {
     const { rt, events } = await open();
     await rt.request("chat.send", { bot: "pim", text: "draft the post" });
     await rt.request("chat.send", { bot: "buddy", text: "what needs me today?" });
@@ -207,7 +207,7 @@ describe("Pause everyone", () => {
     expect((await rt.request("bots.list", {})).bots.find((b) => b.name === "pim")?.running).toBe(false);
   });
 
-  it("starts nothing new: a message to a paused member is refused and not kept, while Buddy still answers", async () => {
+  it("starts nothing new: a message to a paused member is refused and not kept, while Manut still answers", async () => {
     const { rt, events } = await open();
     await rt.request("team.pause", {});
     const before = (await rt.request("chat.open", { bot: "nam" })).messages.length;

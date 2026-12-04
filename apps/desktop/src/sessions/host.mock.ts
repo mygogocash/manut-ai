@@ -72,6 +72,7 @@ export interface MockCall {
     | "lane.file.remove"
     | "lane.root"
     | "lane.release"
+    | "lane.status"
     | "lane.clean"
     | "source.tools"
     | "source.pull"
@@ -992,7 +993,7 @@ export class MockHost implements SessionHost, BuddyHost {
   private buddies = new Map<number, MockChat>();
   async buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void) {
     // as the shell refuses it (buddy_chat::may_answer), and only once the agent is there
-    if (agent !== "claude") throw new Error(`${agent} cannot answer as Buddy`);
+    if (agent !== "claude") throw new Error(`${agent} cannot answer as Manut`);
     if (!(this.g.__manutMockAgents ?? ["claude", "codex", "omh"]).includes(agent)) throw new Error(`${agentDef(agent).label} is not installed (no \`${agentDef(agent).program}\` found)`);
     const id = ++this.next;
     this.log({ op: "buddy.start", id, agent, prompt });
@@ -1006,7 +1007,7 @@ export class MockHost implements SessionHost, BuddyHost {
     const c = this.buddies.get(id);
     if (!c) throw new Error("no such session");
     // as the shell's `buddy_chat::check`: Buddy's own approval levels only, and a model the agent listed
-    if (input.kind === "mode" && !["default", "plan"].includes(input.mode)) throw new Error("Buddy's chat takes a message, Stop, an answer, or a model, effort or approval level it offers");
+    if (input.kind === "mode" && !["default", "plan"].includes(input.mode)) throw new Error("Manut's chat takes a message, Stop, an answer, or a model, effort or approval level it offers");
     if (input.kind === "model" && !(MOCK_MODELS.claude ?? []).some((m) => m.id === input.model)) throw new Error(`${input.model} is not a model Claude Code offered in this chat`);
     c.input(input);
   }
@@ -1422,6 +1423,12 @@ export class MockHost implements SessionHost, BuddyHost {
     return (this.g.__manutLanes ?? [])
       .filter((l) => l.project === repo)
       .map((l) => ({ worktree: l.worktree, dir: l.dir, branch: l.branch, base: l.base, made: l.made, exists: true, changed: this.g.__manutLaneChanged?.[l.worktree] ?? 0, ahead: this.g.__manutLaneAhead?.[l.worktree] ?? 0, unpushed: this.g.__manutLaneUnpushed?.[l.worktree] ?? 0 }));
+  }
+  async laneStatus(worktree: string): Promise<KeptLane> {
+    const lane = (this.g.__manutLanes ?? []).find((l) => l.worktree === worktree);
+    if (!lane) throw new Error("not_a_lane");
+    this.log({ op: "lane.status", path: worktree });
+    return { worktree: lane.worktree, dir: lane.dir, branch: lane.branch, base: lane.base, made: lane.made, exists: true, changed: this.g.__manutLaneChanged?.[worktree] ?? 0, ahead: this.g.__manutLaneAhead?.[worktree] ?? 0, unpushed: this.g.__manutLaneUnpushed?.[worktree] ?? 0 };
   }
   async laneProjects(): Promise<string[]> {
     return [...new Set((this.g.__manutLanes ?? []).map((l) => l.project))].sort();

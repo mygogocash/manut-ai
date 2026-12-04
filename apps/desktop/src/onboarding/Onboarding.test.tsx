@@ -109,9 +109,9 @@ describe("the steps' frame", () => {
   it("has the brand, the three steps with the current one marked, and how far along the person is", () => {
     const html = draw("help");
     expect(html).toMatch(/<ol class="stepper" aria-label="Setup steps"/);
-    expect(words(html)).toMatch(/1 About you 2 Buddy's help 3 Your team/);
+    expect(words(html)).toMatch(/1 About you 2 Manut's help 3 Your team/);
     expect(html).toMatch(/<li class="stp done"><i>1<\/i>About you<\/li>/);
-    expect(html).toMatch(/<li class="stp now" aria-current="step"><i>2<\/i>Buddy&#x27;s help<\/li>/);
+    expect(html).toMatch(/<li class="stp now" aria-current="step"><i>2<\/i>Manut&#x27;s help<\/li>/);
     expect(html).toMatch(/<li class="stp"><i>3<\/i>Your team<\/li>/);
     expect(count(html, 'aria-current="step"')).toBe(1);
     expect(words(html)).toContain("Step 2 of 3");
@@ -132,8 +132,8 @@ describe("About you", () => {
   it("asks for the person's name, what they call their work, what they do and their role, all optional, holding what was typed", () => {
     const html = draw("about");
     const text = words(html);
-    expect(html).toMatch(/<h1[^>]*>Tell Buddy about you<\/h1>/);
-    expect(text).toContain("Buddy uses this to work the way you do. It stays on this computer, and you can change it later in Settings.");
+    expect(html).toMatch(/<h1[^>]*>Tell Manut about you<\/h1>/);
+    expect(text).toContain("Manut uses this to work the way you do. It stays on this computer, and you can change it later in Settings.");
     expect(html).toMatch(/<label for="frun-person">Your name <span class="mut">Optional<\/span><\/label><input id="frun-person"[^>]*value="Fon"/);
     expect(html).toMatch(/<label for="frun-shop">What you call your work <span class="mut">Optional<\/span><\/label><input id="frun-shop"[^>]*value="Bright Studio"/);
     expect(text).toContain("A company, a studio, or just your own name.");
@@ -147,13 +147,13 @@ describe("About you", () => {
   });
 });
 
-describe("What Buddy helps with", () => {
+describe("What Manut helps with", () => {
   afterEach(() => setLang("en"));
 
   it("offers the kinds of work as chips, the picked ones pressed", () => {
     const html = draw("help");
     const text = words(html);
-    expect(html).toMatch(/<h1[^>]*>What should Buddy help with\?<\/h1>/);
+    expect(html).toMatch(/<h1[^>]*>What should Manut help with\?<\/h1>/);
     expect(html).toMatch(/role="group" aria-labelledby="frun-kinds"/);
     const chips = [...html.matchAll(/<button type="button" class="fchip" aria-pressed="(true|false)"[^>]*>([^<]*)<\/button>/g)].map((m) => `${m[2]}:${m[1]}`);
     expect(chips).toEqual([
@@ -210,10 +210,10 @@ describe("Your team", () => {
     expect(html).toMatch(/aria-pressed="false" aria-label="Add Nam"/);
   });
 
-  it("says Buddy handles the work alone when no member fits, and names the person before the work has a name", () => {
+  it("says Manut handles the work alone when no member fits, and names the person before the work has a name", () => {
     const html = draw("team", { draft: { ...EMPTY_SHOP, kinds: ["research", "coding"] } });
     expect(html).not.toContain('class="tag"');
-    expect(words(html)).toContain("Buddy handles this work on its own. You can add members later on the Team screen.");
+    expect(words(html)).toContain("Manut handles this work on its own. You can add members later on the Team screen.");
     expect(words(html)).toContain("Working for you");
     expect(words(draw("team", { draft: { ...EMPTY_SHOP, person: "Fon" } }))).toContain("Working for Fon");
   });

@@ -10,7 +10,7 @@ export const make: Record<keyof typeof en, string> = {
   "make.owner": "あなたの名前",
   "make.ownerHint": "ワークスペースであなたを呼ぶ名前です。",
   "make.kind": "ビジネスの種類",
-  "make.kindHint": "Buddy が種類に合わせてチームを用意します。誰が働くか、あなたがオンにするまで待つルーティン、最初の週に聞くいくつかの質問です。",
+  "make.kindHint": "Manut が種類に合わせてチームを用意します。誰が働くか、あなたがオンにするまで待つルーティン、最初の週に聞くいくつかの質問です。",
   "make.kind.handmade": "ハンドメイドとギフト",
   "make.kind.fashion": "服とアクセサリー",
   "make.kind.food": "包装食品と飲み物",

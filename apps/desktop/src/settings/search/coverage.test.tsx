@@ -38,7 +38,7 @@ const OWN: Record<string, string[]> = {
 
 /** A row whose name is the person's own, drawn for the line of its note (`Row`'s `as`). */
 const ALIAS: Record<string, Record<string, string>> = {
-  general: { "Not set up yet": "Your name, your work and what Buddy helps with, kept on this computer." },
+  general: { "Not set up yet": "Your name, your work and what Manut helps with, kept on this computer." },
 };
 
 /** Pages a render in node cannot draw: the page reads the Mac's shell as it draws. The Playwright spec draws them. */

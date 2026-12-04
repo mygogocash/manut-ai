@@ -14,7 +14,7 @@ import { createStore } from "../state/store";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
-const NAMES: Record<string, string> = { buddy: "Buddy", nam: "Nam", pim: "Pim", ton: "Ton", kit: "Kit" };
+const NAMES: Record<string, string> = { buddy: "Manut", nam: "Nam", pim: "Pim", ton: "Ton", kit: "Kit" };
 const nameOf = (bot: string) => NAMES[bot] ?? bot;
 
 const words = (html: string) =>

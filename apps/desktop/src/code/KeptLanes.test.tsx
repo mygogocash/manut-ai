@@ -4,7 +4,7 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
-import { KeptLanesView, askOf, type KeptLanesProps, type KeptOpen } from "./KeptLanes";
+import { KeptLanesView, afterRemove, askOf, failedRemove, removeAll, type KeptBatch, type KeptLanesProps, type KeptOpen } from "./KeptLanes";
 import type { KeptLane } from "./laneBranch";
 
 const HOME = "/Users/fon";
@@ -213,4 +213,82 @@ it("Make again chooses the kept branch whether its folder still exists or is gon
     expect(p.onMake).toHaveBeenCalledWith(k);
     expect(html(p)).toContain("Make again");
   }
+});
+
+describe("Kit's folders kept: several in one go and past the newest twenty (item 256)", () => {
+  const other = kept({ worktree: `${HOME}/.manut/lanes/baanmali-preorder/line-login`, branch: "kit/line-login", changed: 1 });
+
+  it("ticks folders only when there is more than one, and offers Remove for the ticked ones", () => {
+    const alone = props({ onPick: vi.fn(), picked: new Set() });
+    expect(byId(alone, "kept-pick")).toHaveLength(0);
+    const two = props({ rows: [kept(), other], onPick: vi.fn(), picked: new Set() });
+    expect(byId(two, "kept-pick")).toHaveLength(2);
+    expect(byId(two, "kept-remove-picked")).toHaveLength(0);
+    (byId(two, "kept-pick")[1].props.onChange as (e: unknown) => void)({ currentTarget: { checked: true } });
+    expect(two.onPick).toHaveBeenCalledWith(other, true);
+    const ticked = props({ rows: [kept(), other], onPick: vi.fn(), picked: new Set([other.worktree]), onBatch: vi.fn() });
+    expect(html(ticked)).toContain("Remove 1 picked folders…");
+    press(ticked, "kept-remove-picked");
+    expect(ticked.onBatch).toHaveBeenCalled();
+    // without the page's handlers (the Board's stand-in) nothing is ticked
+    expect(byId(props({ rows: [kept(), other] }), "kept-pick")).toHaveLength(0);
+  });
+
+  it("names the folders and the total of changed files that go, says the branches stay, and removes only on the press", () => {
+    const batch: KeptBatch = { asks: [{ worktree: kept().worktree, branch: "kit/promptpay-qr", changed: 3 }, { worktree: other.worktree, branch: "kit/line-login", changed: 1 }], busy: false, done: null };
+    const p = props({ rows: [kept(), other], batch, onBatchConfirm: vi.fn(), onBatchCancel: vi.fn() });
+    const out = html(p);
+    expect(out).toContain("Remove Kit&#x27;s folders for 2 lanes?");
+    expect(out).toContain("kit/promptpay-qr, kit/line-login");
+    expect(String(byId(p, "kept-batch-lose")[0].props.children)).toBe("4 changed files in it go with it.");
+    expect(out).toContain("The branches stay, with their commits.");
+    expect(p.onBatchConfirm).not.toHaveBeenCalled();
+    press(p, "kept-batch-remove");
+    expect(p.onBatchConfirm).toHaveBeenCalledTimes(1);
+    press(p, "kept-batch-cancel");
+    expect(p.onBatchCancel).toHaveBeenCalledTimes(1);
+    // the press is off while it runs
+    expect(byId(props({ batch: { ...batch, busy: true } }), "kept-batch-remove")[0].props.disabled).toBe(true);
+  });
+
+  it("says how many went and how many stayed, even when the list is now empty", () => {
+    const done: KeptBatch = { asks: [], busy: false, done: { removed: 1, left: 2 } };
+    const out = html(props({ rows: [], batch: done }));
+    expect(out).toContain("Removed 1 folders.");
+    expect(out).toContain("2 stayed: what is in them changed since");
+    expect(html(props({ rows: [], batch: { ...done, done: { removed: 3, left: 0 } } }))).not.toContain("stayed");
+  });
+
+  it("removes one after another with each folder's own number and never a branch, counting what the shell refused as left", async () => {
+    const calls: [string, unknown][] = [];
+    const remove = vi.fn(async (worktree: string, ask: unknown) => {
+      calls.push([worktree, ask]);
+      if (worktree === "/b") return { removed: false, deleted: false, changed: 5, ahead: null, error: null };
+      if (worktree === "/c") throw new Error("lane_scripts_needed");
+      return { removed: true, deleted: false, changed: null, ahead: null, error: null };
+    });
+    const got = await removeAll(remove, [
+      { worktree: "/a", branch: "kit/a", changed: 2 },
+      { worktree: "/b", branch: "kit/b", changed: 1 },
+      { worktree: "/c", branch: "kit/c", changed: 0 },
+      { worktree: "/d", branch: "kit/d", changed: 0 },
+    ]);
+    expect(got).toEqual({ removed: 2, left: 2 });
+    expect(calls).toEqual([
+      ["/a", { changed: 2, branch: false, ahead: null }],
+      ["/b", { changed: 1, branch: false, ahead: null }],
+      ["/c", { changed: 0, branch: false, ahead: null }],
+      ["/d", { changed: 0, branch: false, ahead: null }],
+    ]);
+    expect(await removeAll(remove, [])).toEqual({ removed: 0, left: 0 });
+  });
+
+  it("settles a single press the same way from the kept list and from a lane's own row", () => {
+    const open = opened({ branch: true });
+    expect(afterRemove(open, { removed: true, deleted: true, changed: null, ahead: null, error: null })).toBeNull();
+    // what is there is not what was shown: nothing removed, the new numbers shown
+    expect(afterRemove({ ...open, busy: true }, { removed: false, deleted: false, changed: 7, ahead: 4, error: null })).toMatchObject({ busy: false, why: "changed", changed: 7, ahead: 4 });
+    expect(afterRemove(opened(), { removed: false, deleted: false, changed: null, ahead: 9, error: null })).toMatchObject({ changed: 3, ahead: 2 });
+    expect(failedRemove(open, new Error("locked"))).toMatchObject({ why: "failed", error: "locked", busy: false });
+  });
 });

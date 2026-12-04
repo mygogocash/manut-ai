@@ -8,7 +8,7 @@ export const buddy: Record<keyof typeof en, string> = {
   "buddy.none": "我通过这台电脑上的编程代理、用你自己的账号回复，但还没有安装我能用的代理。Claude Code 可以用：它的安装命令在「代码」页面 + 菜单的「更多代理」下。安装后，在终端运行 {cmd} 登录，然后再发一次消息。",
   "buddy.notYet": "这台电脑上有 {agents}，但我暂时还不能通过它回复。",
   "buddy.signedOut": "{agent} 还没有登录，所以我暂时无法回复。在终端运行 {cmd} 登录，然后再发一次消息。",
-  "buddy.old": "这台电脑上的 {agent} 版本太旧，无法作为 Buddy 回复。用 {cmd} 更新后，再发一次消息。",
+  "buddy.old": "这台电脑上的 {agent} 版本太旧，无法作为 Manut 回复。用 {cmd} 更新后，再发一次消息。",
   "buddy.failed": "{agent} 这次没能回复。它说：{why}\n\n再发一次消息即可重试。",
   "buddy.stopped": "{agent} 在回复之前停止了。再发一次消息即可重试。",
   "buddy.off": "{agent} 在「设置 › 提供方」中已关闭，所以我无法回复。请在那里打开它，然后再发一次消息。",

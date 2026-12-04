@@ -10,7 +10,7 @@ export const home = {
   "home.word.make": "make",
   "home.ph.chat": "Ask anything or give the team a job, in Thai or English",
   "home.ph.make": "What should Manut make?",
-  "home.sugg.chat": "Ask Buddy, or give the team a job",
+  "home.sugg.chat": "Ask Manut, or give the team a job",
   "home.sugg.make": "Ask Manut to make something",
   "home.chip.chat1": "Reply to waiting customers",
   "home.chip.chat2": "Explain yesterday’s sales",

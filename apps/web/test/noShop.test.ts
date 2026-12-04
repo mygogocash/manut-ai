@@ -18,7 +18,7 @@ const SOURCES = import.meta.glob(["../src/**/*.ts", "../src/**/*.tsx"], { query:
 /** The sentences in a source file: its string and template literals and its JSX text, with a space in them. */
 function prose(source: string): string[] {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
-  const literals = code.match(/"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g) ?? [];
+  const literals = code.match(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g) ?? [];
   const jsx = [...code.matchAll(/>([^<>{}=;]*[A-Za-z][^<>{}=;]*)</g)].map((m) => m[1] ?? "");
   // A template's `${...}` holds code, not words, so it is taken out before the words are read.
   // JSX text sits between a tag's `>` and the next `<`; a stretch of code that happens to sit between them is not words.
@@ -32,6 +32,7 @@ describe("no word of the web app says shop", () => {
   it("finds the word where it is, so the checks below mean something", () => {
     for (const s of ["Your shops", "SHOP", "the shop's name", "the shop’s name"]) expect(says(s), s).toBe(true);
     for (const s of ["Project board", "a workshop", "shop_not_found and more", "POST /v1/admin/pilot/shops now"]) expect(says(s), s).toBe(false);
+    expect(prose("const c = 'Your shop here';")).toEqual(["Your shop here"]);
     expect(prose('const a = "Your shop is open"; const b = <p>Join a shop here</p>;').filter(says)).toEqual(["Your shop is open", "Join a shop here"]);
   });
 

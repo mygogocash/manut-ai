@@ -3,6 +3,7 @@ import { beginMachineInput, clearMachineInputs, machineUpdateHeld } from "../rem
 // (item 125d), which keeps the app's one store and re-exports every name here.
 import { recordError } from "../report/errors";
 import { changes } from "../lib/changes";
+import { memberName } from "../lib/lead";
 import { errText } from "../lib/errText";
 import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
@@ -919,9 +920,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const key = threadKey(bot, thread);
     threadKeys.add(key);
     setChatRoute(key, {
-      label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${
-        state.bots.find((b) => b.name === bot)?.display_name ?? bot
-      }`,
+      label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${memberName(state.bots, bot)}`,
       open: () => void actions.openThread(bot, thread),
       send: (text) => actions.threadSend(bot, thread, text),
       interrupt: () => actions.threadInterrupt(bot, thread),
@@ -1396,18 +1395,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // team state lists templates) and only those it still offers. Practice's sample team is fixed, so there nothing
       // is added. Adding sends, posts, pays and deletes nothing (item 237e), so it asks nothing; a refusal leaves the
       // member on the Team page to add there.
-      const chosen = cleanShop(cur.draft).members;
+      // Only the final button on Your team authorizes the additions: "Skip for now" from an earlier screen may hold
+      // choices saved from an earlier run that the person did not see in this one (CodeRabbit, 4 Dec 2026).
+      const chosen = cur.screen === "team" ? cleanShop(cur.draft).members : [];
       if (chosen.length) {
+        // The host adds to whichever workspace is then viewed, so the additions stop if the person switches workspace
+        // while they are still going on.
+        const where = state.shops.current;
         void actions
           .teamState()
           .then(async (team) => {
-            // One refusal must not stop the members after it: each addition stands on its own.
             for (const m of chosen) {
               if (!team.templates?.includes(m)) continue;
+              if (state.shops.current !== where) return;
               try {
                 await actions.teamAdd(m);
               } catch {
-                // That member stays on the Team page to add there.
+                // One refusal leaves that member on the Team page to add there; the next one is still tried.
               }
             }
           })

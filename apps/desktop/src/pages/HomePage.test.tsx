@@ -99,7 +99,7 @@ describe("Home's ask box", () => {
     expect(words(chat)).toContain("Manut AI chat");
     // the suggestions' title, which also names the box (HomeBox): a question or a job, since Chat is the canvas's Chat and
     // Team made one
-    expect(words(chat)).toContain("Ask Buddy, or give the team a job");
+    expect(words(chat)).toContain("Ask Manut, or give the team a job");
     expect(words(chat)).toMatch(/Reply to waiting customers Explain yesterday’s sales Draft a 12.12 post Set a routine/);
     expect(count(chat, 'data-testid="home-chip"')).toBe(4);
     const make = draw({ mode: "make" });
@@ -110,10 +110,10 @@ describe("Home's ask box", () => {
 
   it("after a send that stayed on Home, one quiet line under the box says where it went, with Open (item 95)", () => {
     const open = vi.fn();
-    const html = draw({ started: { name: "Buddy", words: "Translate a message", open } });
+    const html = draw({ started: { name: "Manut", words: "Translate a message", open } });
     // under the box, over the suggestions
     expect(html).toMatch(/<div data-testid="the-box"><\/div><p class="started mo-rise" role="status" data-testid="home-started">/);
-    expect(words(html)).toContain("Sent to Buddy: Translate a message Open");
+    expect(words(html)).toContain("Sent to Manut: Translate a message Open");
     expect(html).toMatch(/<button type="button" class="lk" data-testid="home-started-open">Open<\/button>/);
     expect(draw()).not.toContain('data-testid="home-started"');
   });
@@ -176,7 +176,7 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     const field = tagOf(html, "composer");
     expect(field).toMatch(/^<textarea/);
     expect(field).toContain('placeholder="Ask anything or give the team a job, in Thai or English"');
-    expect(field).toContain('aria-label="Ask Buddy, or give the team a job"');
+    expect(field).toContain('aria-label="Ask Manut, or give the team a job"');
     // the + is there because a message from Home takes files as a chat's does
     expect(html).toContain('data-testid="attach"');
     expect(tagOf(html, "send")).toContain('disabled=""');
@@ -214,7 +214,7 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     expect(HOME_BOX).toBe("home");
   });
 
-  it("carries Buddy's model and approval level when the runtime lists them: the main chat as it stands, a new thread as it will start", () => {
+  it("carries Manut's model and approval level when the runtime lists them: the main chat as it stands, a new thread as it will start", () => {
     getStore().dispatch({ type: "agentBox", key: "buddy", box: BOX });
     const main = drawBox();
     expect(main).toMatch(/data-testid="model-label"[^>]*>Opus 5.5</);
@@ -227,7 +227,7 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     expect(tagOf(fresh, "box-approval")).not.toContain("Plan");
   });
 
-  it("offers a folder and a teammate to name, with Buddy's box as a chat with Buddy does, and none where no agent of the person's answers", () => {
+  it("offers a folder and a teammate to name, with Manut's box as a chat with Manut does, and none where no agent of the person's answers", () => {
     getStore().dispatch({ type: "agentBox", key: "buddy", box: BOX });
     expect(tagOf(drawBox(), "attach")).toContain('aria-label="Add context"');
     expect(tagOf(drawBox({ mode: "make", route: { to: "thread", bot: "kit" } }), "attach")).not.toContain('aria-label="Add context"');

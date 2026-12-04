@@ -1211,7 +1211,7 @@ export class MockHost {
       const cur = this.models[b.name];
       if (b.name === "buddy") {
         const same = (p.model === undefined || p.model === cur.model) && (p.provider === undefined || p.provider === cur.provider || (!cur.provider && p.provider === "none")) && (p.reasoning === undefined || p.reasoning === cur.reasoning);
-        if (!same) throw new OpError("bad_request", "Buddy answers through your coding agent; its model is chosen in that agent.");
+        if (!same) throw new OpError("bad_request", "Manut answers through your coding agent; its model is chosen in that agent.");
         return { ...cur };
       }
       if (p.provider !== undefined && !PROVIDERS.some((x) => x.slug === p.provider)) throw new OpError("bad_request", `unknown provider ${p.provider}`);
@@ -1233,7 +1233,7 @@ export class MockHost {
     },
     "agent.set": (p) => {
       const key = this.target(p);
-      if (this.needBot(p).name !== "buddy") throw new OpError("bad_request", "only Buddy's chat answers through your coding agent");
+      if (this.needBot(p).name !== "buddy") throw new OpError("bad_request", "only Manut's chat answers through your coding agent");
       const choice = { ...(typeof p.model === "string" ? { model: p.model } : {}), ...(typeof p.effort === "string" ? { effort: p.effort } : {}), ...(typeof p.approval === "string" ? { approval: p.approval } : {}) };
       try {
         return { box: this.mind.set(key, choice) };

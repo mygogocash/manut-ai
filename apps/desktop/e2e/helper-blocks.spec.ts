@@ -153,7 +153,7 @@ test.describe("a lane's chat", () => {
   });
 });
 
-test.describe("Buddy's chat in Practice", () => {
+test.describe("Manut's chat in Practice", () => {
   test.use({
     storageState: {
       cookies: [],
@@ -174,10 +174,10 @@ test.describe("Buddy's chat in Practice", () => {
       (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
     });
     await page.goto("/");
-    await openChat(page, "buddy", "Buddy");
+    await openChat(page, "buddy", "Manut");
   });
 
-  test("has no Helpers switch, and a block Buddy writes is its own words: no card", async ({ page }) => {
+  test("has no Helpers switch, and a block Manut writes is its own words: no card", async ({ page }) => {
     await expect(page.getByTestId("box-approval")).toBeVisible();
     await expect(page.getByTestId("helpers-switch")).toHaveCount(0);
     await page.getByTestId("composer").fill("/helpers two");

@@ -51,7 +51,7 @@ describe("an ask on Needs you", () => {
     expect(html).toContain('<code class="act">Reply to Mali by email: &quot;Your logo files will arrive tomorrow morning.&quot;</code>');
     expect(text).toContain("Nam · Customer messages · Waiting since 09:14");
     // an ask from one of several shops names its shop beside who asks
-    expect(words(renderToString(<NeedsView rows={[{ ...full, who: "Buddy", role: undefined, shop: "Noi Photography" }]} />))).toContain("Buddy · Noi Photography · Waiting since 09:14");
+    expect(words(renderToString(<NeedsView rows={[{ ...full, who: "Manut", role: undefined, shop: "Noi Photography" }]} />))).toContain("Manut · Noi Photography · Waiting since 09:14");
     // one time: when it was asked, not also how long ago
     expect(text).not.toContain("3m");
     // the kind is the card's amber mark, not a button

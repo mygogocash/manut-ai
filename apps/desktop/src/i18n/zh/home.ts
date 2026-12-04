@@ -9,7 +9,7 @@ export const home: Record<keyof typeof en, string> = {
   "home.word.make": "制作",
   "home.ph.chat": "用泰语或英语，提问或给团队安排工作都可以",
   "home.ph.make": "想让 Manut 做什么？",
-  "home.sugg.chat": "问 Buddy，或给团队安排工作",
+  "home.sugg.chat": "问 Manut，或给团队安排工作",
   "home.sugg.make": "让 Manut 做点东西",
   "home.chip.chat1": "回复等待中的顾客",
   "home.chip.chat2": "解释昨天的销售",
