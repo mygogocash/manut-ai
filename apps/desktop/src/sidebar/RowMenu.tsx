@@ -252,14 +252,37 @@ export function useRowMenu(props: { rowKey: string; kind: RowKind; mark: RowMark
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   // what had the focus when the menu opened (its "more" button), or the row a right-click opened it on: where the focus goes back
   const opener = useRef<HTMLElement | null>(null);
-  const close = useCallback((back?: boolean) => {
-    setAt(null);
-    const el = opener.current;
-    opener.current = null;
-    if (!back || !el?.isConnected) return;
-    // a row moves as it is pinned or settled, but it is the same element: focusing it keeps ⌘Z on it
-    (el.matches("button, [tabindex]") ? el : el.querySelector<HTMLElement>("button"))?.focus();
-  }, []);
+  const { rowKey } = props;
+  const close = useCallback(
+    (back?: boolean) => {
+      setAt(null);
+      const el = opener.current;
+      opener.current = null;
+      if (!back || !el?.isConnected) return;
+      const focusIn = (target: HTMLElement) => (target.matches("button, [tabindex]") ? target : target.querySelector<HTMLElement>("button"))?.focus();
+      // a row moves as it is pinned or settled; within its list it is the same element, and focusing it keeps ⌘Z on it
+      focusIn(el);
+      // Into another of the sidebar's groups (Pinned, a day, Done for now: item 323) it is drawn anew, when the choice is applied,
+      // which may be a moment later. Once the old row has gone, the focus goes to the same place in the new one, found by the row's
+      // key in the same list, so ⌘Z still acts on it; but only if the focus went with the old row, never from where the person
+      // has put it since. A row that stays in its list ends the watch after a while.
+      if (!rowKey || typeof MutationObserver === "undefined") return;
+      const scope: HTMLElement = el.closest<HTMLElement>("[data-select-scope]") ?? document.body;
+      const testId = el.dataset.testid;
+      const watch = new MutationObserver(() => {
+        if (el.isConnected) return;
+        watch.disconnect();
+        const now = document.activeElement;
+        if (now && now !== document.body) return;
+        const row = scope.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(rowKey)}"]`);
+        const again = (testId ? row?.querySelector<HTMLElement>(`[data-testid="${CSS.escape(testId)}"]`) : null) ?? row;
+        if (again) focusIn(again);
+      });
+      watch.observe(scope, { childList: true, subtree: true });
+      setTimeout(() => watch.disconnect(), 3000);
+    },
+    [rowKey],
+  );
   const open = (x: number, y: number, from?: HTMLElement | null) => {
     const active = typeof document !== "undefined" ? document.activeElement : null;
     opener.current = from ?? (active instanceof HTMLElement && active !== document.body ? active : null);
