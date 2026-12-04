@@ -499,6 +499,8 @@ export type JoinAnswer =
   }
   | { answer: "wrong_account"; shop: { name: string; ownerName: string }; invitedOn: "line" | "email" }
   | { answer: "already_used" }
+  // The shop already has its three helpers; the invite stays as it was (item 237i).
+  | { answer: "helper_limit" }
   | { answer: "expired" }
   | { answer: "revoked" }
   | { answer: "unknown" };
