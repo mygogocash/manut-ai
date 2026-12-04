@@ -163,6 +163,27 @@ pub fn make(home: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Writes `text` to a temporary dot-file in `dir` and answers its path. A dot-file name is never listed, so a leftover of a
+/// crash is never read as a workflow. The name is unique to this call (process id and a counter), so two saves of the same
+/// workflow at once never share a file, and `create_new` then fails only on a leftover that is not ours: a failure to make the
+/// file removes nothing, and a failure after it was made removes only the file this call made.
+fn stage(dir: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()));
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(&tmp)?;
+    if let Err(e) = std::io::Write::write_all(&mut f, text.as_bytes()) {
+        drop(f);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(tmp)
+}
+
 /// The form's Save (item 271): writes a NEW workflow file `name` holding `text`, and answers its path. It never replaces,
 /// renames or deletes a file: the text goes to a temporary file first and is then hard-linked to its name, which fails when
 /// the name is taken, so a person's own file is never overwritten, not even by a race, and the folder never holds a
@@ -180,15 +201,11 @@ pub fn write_new(home: &Path, name: &str, text: &str) -> Result<PathBuf, &'stati
     if std::fs::symlink_metadata(&dst).is_ok() {
         return Err("exists");
     }
-    // a dot-file name is never listed, so a leftover of a crash is never read as a workflow
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    let wrote = o.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
-    let linked = wrote.and_then(|_| std::fs::hard_link(&tmp, &dst));
-    let _ = std::fs::remove_file(&tmp);
+    let linked = stage(&dir, name, text).and_then(|tmp| {
+        let r = std::fs::hard_link(&tmp, &dst);
+        let _ = std::fs::remove_file(&tmp);
+        r
+    });
     match linked {
         Ok(()) => Ok(dst),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err("exists"),
@@ -227,14 +244,8 @@ pub fn replace(home: &Path, name: &str, text: &str, was: &str) -> Result<PathBuf
     if now.len() as u64 > FILE_MAX || sha2::Sha256::digest(&now).iter().map(|b| format!("{b:02x}")).collect::<String>() != was {
         return Err("changed");
     }
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    let wrote = o.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
-    let done = wrote.and_then(|_| std::fs::rename(&tmp, &dst));
-    if done.is_err() {
+    let tmp = stage(&dir, name, text).map_err(|_| "unwritable")?;
+    if std::fs::rename(&tmp, &dst).is_err() {
         let _ = std::fs::remove_file(&tmp);
         return Err("unwritable");
     }
@@ -508,6 +519,21 @@ mod tests {
         // a file that is not there is never made by an edit
         assert_eq!(replace(&h.0, "b.json", "x", &hex("")), Err("missing"));
         assert!(!folder(&h.0).join("b.json").exists());
+    }
+
+    #[test]
+    fn a_save_never_removes_a_staging_file_it_did_not_make() {
+        use sha2::Digest;
+        let h = Home::new("staging");
+        let dir = h.dir();
+        // what a save of the same name in this process, still in flight, would hold under the old shared name
+        let other = dir.join(format!(".a.json.{}.tmp", std::process::id()));
+        std::fs::write(&other, "in flight").unwrap();
+        let path = write_new(&h.0, "a.json", "one").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
+        let was = sha2::Sha256::digest(b"one").iter().map(|b| format!("{b:02x}")).collect::<String>();
+        replace(&h.0, "a.json", "two", &was).unwrap();
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "in flight");
     }
 
     #[test]

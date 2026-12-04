@@ -54,6 +54,8 @@ export function WorkflowFormView(p: WorkflowFormViewProps) {
     >
       <div className="wf-name">{t(p.editing ? "wfform.title.edit" : "wfform.title")}</div>
       <p className="st-note">{t(p.editing ? "wfform.hint.edit" : "wfform.hint")}</p>
+      {/* the draft cannot change while a save or the folder dialog is pending, so what is saved is what the person sees */}
+      <fieldset className="wf-lock" disabled={p.busy} data-testid="wfform-fields">
       <label className="wf-f">
         <span>{t("wfform.name")}</span>
         <input type="text" className="dev-in" value={d.name} onChange={(e) => set({ name: e.target.value })} autoComplete="off" data-testid="wfform-name" />
@@ -150,6 +152,7 @@ export function WorkflowFormView(p: WorkflowFormViewProps) {
         </select>
         {d.webhook && <small className="st-note">{t("wfform.webhook.note")}</small>}
       </label>
+      </fieldset>
       {reason && (
         <p className="st-note wf-bad-note" role="alert" data-testid="wfform-reason">
           {reason}
@@ -208,7 +211,11 @@ export function WorkflowForm(p: { agents: AgentInfo[] | null; files: WorkflowFil
         setBusy(true);
         void (p.pick ?? pickProject)(draft.project)
           .then((folder) => {
-            if (folder) change({ ...draft, project: folder });
+            // the latest draft, not the one the click saw: only the project changes
+            if (folder) {
+              setFailed(null);
+              setDraft((cur) => ({ ...cur, project: folder }));
+            }
           })
           .catch(() => {})
           .finally(() => setBusy(false));

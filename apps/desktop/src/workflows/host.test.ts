@@ -55,6 +55,16 @@ describe("writing a new workflow file (item 271)", () => {
     return { h, calls };
   };
 
+  it("answers a reason, never a rejection, when the shell's bridge cannot be loaded", async () => {
+    const h = new (class extends TauriWorkflowsHost {
+      protected override async core(): Promise<never> {
+        throw new Error("import failed");
+      }
+    })();
+    expect(await h.write("a.json", "{}")).toEqual({ ok: false, why: "unwritable" });
+    expect(await h.replace("a.json", "{}", "0")).toEqual({ ok: false, why: "unwritable" });
+  });
+
   it("asks the shell once with the name and the text, and answers its path", async () => {
     const { h, calls } = host();
     expect(await h.write("a.json", "{}")).toEqual({ ok: true, path: "/Users/nam/.manut/workflows/a.json" });

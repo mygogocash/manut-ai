@@ -103,16 +103,18 @@ export class TauriWorkflowsHost implements WorkflowsHost {
     return String(await invoke<unknown>("workflows_folder"));
   }
   async write(name: string, text: string): Promise<WriteResult> {
-    const { invoke } = await this.core();
+    // the import is inside the try: a host that cannot load its bridge answers a reason, so the form never stays busy
     try {
+      const { invoke } = await this.core();
       return { ok: true, path: String(await invoke<unknown>("workflows_write", { name, text })) };
     } catch (e) {
       return { ok: false, why: writeWhy(e) };
     }
   }
   async replace(name: string, text: string, was: string): Promise<WriteResult> {
-    const { invoke } = await this.core();
+    // the import is inside the try: a host that cannot load its bridge answers a reason, so the form never stays busy
     try {
+      const { invoke } = await this.core();
       return { ok: true, path: String(await invoke<unknown>("workflows_replace", { name, text, was })) };
     } catch (e) {
       return { ok: false, why: writeWhy(e) };

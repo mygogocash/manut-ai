@@ -598,12 +598,24 @@ export function WorkflowsPage() {
   const [keptText, setKeptText] = useState(String(settings.skippedKept));
   const [now, setNow] = useState(() => Date.now());
   // item 271: the form that writes a workflow, and the file it saved last
-  // `formOpen`: true for a new workflow, or the file of the one being edited (item 271b)
-  const [formOpen, setFormOpen] = useState<boolean | string>(false);
+  // `form`: the open form's own session. `editing` is the workflow as the folder listed it when Edit was pressed, kept for the whole
+  // session with its digest, so a refresh of the list never moves the baseline a save compares against (item 271b). `id` tells one
+  // session from the next: a save that finishes after its form was closed must not close a newer one.
+  const [form, setForm] = useState<{ id: number; editing?: Workflow } | null>(null);
+  const formId = useRef(0);
+  const activeForm = useRef<number | null>(null);
+  const openForm = (editing?: Workflow) => {
+    formId.current += 1;
+    activeForm.current = formId.current;
+    setSavedFile(null);
+    setForm({ id: formId.current, editing });
+  };
+  const closeForm = () => {
+    activeForm.current = null;
+    setForm(null);
+  };
   const [savedFile, setSavedFile] = useState<string | null>(null);
   const [savedEdited, setSavedEdited] = useState(false);
-  // the workflow being edited, as the folder lists it now; one that stopped being a readable workflow cannot be edited here
-  const editedWorkflow = typeof formOpen === "string" ? wf.files.flatMap((f) => ("workflow" in f && f.file === formOpen ? [f.workflow] : []))[0] : undefined;
   // the folder is read again as the page opens, so a file saved a moment ago is listed
   useEffect(() => {
     void getWorkflows().refresh();
@@ -663,28 +675,29 @@ export function WorkflowsPage() {
         const n = keptOf(keptText);
         if (n !== null) getWorkflows().setSkippedKept(n);
       }}
-      onNewWorkflow={() => {
-        setSavedFile(null);
-        setFormOpen(true);
-      }}
+      onNewWorkflow={() => openForm()}
       onEditWorkflow={(file) => {
-        setSavedFile(null);
-        setFormOpen(file);
+        // one that is not a readable workflow in the list cannot be edited here
+        const w = wf.files.flatMap((f) => ("workflow" in f && f.file === file ? [f.workflow] : []))[0];
+        if (w) openForm(w);
       }}
       savedFile={savedFile}
       savedEdited={savedEdited}
       form={
-        formOpen && (typeof formOpen !== "string" || editedWorkflow) ? (
+        form ? (
           <WorkflowForm
-            key={String(formOpen)}
+            key={form.id}
             agents={ss.agents}
             files={wf.files}
-            editing={editedWorkflow}
-            onCancel={() => setFormOpen(false)}
+            editing={form.editing}
+            onCancel={closeForm}
             onSaved={(file, edited) => {
-              setFormOpen(false);
-              setSavedFile(file);
-              setSavedEdited(edited);
+              // a save of a form already closed still refreshes the list, but never closes or retitles the form open now
+              if (activeForm.current === form.id) {
+                closeForm();
+                setSavedFile(file);
+                setSavedEdited(edited);
+              }
               // read the folder again so the new card shows, not yet allowed
               void getWorkflows().refresh();
             }}

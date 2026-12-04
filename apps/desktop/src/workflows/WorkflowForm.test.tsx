@@ -68,6 +68,10 @@ describe("the workflow form", () => {
 
   it("says why a save failed, and holds Save while one is under way", () => {
     expect(words(draw(good, { failed: "exists" }))).toContain("A file with that name is already in the folder");
+    // every field is locked while busy, but Cancel stays outside the lock
+    expect(draw(good, { busy: true })).toMatch(/<fieldset class="wf-lock" disabled=""/);
+    expect(draw(good)).not.toMatch(/<fieldset class="wf-lock" disabled=""/);
+    expect(draw(good, { busy: true }).split("</fieldset>").pop()).toContain("wfform-cancel");
     expect(draw(good, { busy: true })).toMatch(/disabled=""[^>]*data-testid="wfform-save"/);
   });
 
