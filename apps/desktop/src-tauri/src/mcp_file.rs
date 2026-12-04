@@ -4,18 +4,22 @@
 //! It exists so a session the app starts as an added account (`accounts.rs`, "What an added account shares") gets the servers
 //! the person added to their own Claude Code with `claude mcp add`. Those live in the person's `.claude.json`, which Claude
 //! Code rewrites while it runs and which holds the account's own identity beside them, so no part of it is shared with an
-//! account. The next item (an app-managed server list) hands its servers to every Claude Code session through this same
-//! module: it takes a set of entries and the folder the session works in, and knows nothing of where the entries came from.
+//! account. The app's own server list (`mcp_servers.rs`, slice b) hands its servers to every Claude Code session through this
+//! same module: it takes a set of entries and the folder the session works in, and knows nothing of where the entries came from.
 //!
 //! What it keeps to:
 //! - One file per session, this user's alone: `~/.manut/mcp-config/<mark>.json`, mode 0600, in a folder made 0700 that is a
 //!   real folder (not a link) and not inside the session's own project. Never the project, never a shared `/tmp`.
 //! - The servers never go on the command line: an argument shows in `ps`, and these entries hold tokens. Only the file's
 //!   path does.
+//! - The app's own servers' secrets are in the file as values, not as `${NAME}` for Claude Code to fill in from its own
+//!   environment: Claude Code passes that environment to every program it starts, so a value there would reach every server
+//!   and every command its agent runs (`docs/decisions/2026-12-03-mcp-servers.md`). This file is read by Claude Code alone.
 //! - The file goes when the session ends ([`McpFile::remove`], and on drop), or at once when the start is refused. One a
 //!   crashed app left behind, or that a session the terminal helper kept past the app had, is cleared by the next write
 //!   once it is a day old and no session of this app holds it.
-//! - The values are never read here, logged or sent to the page: [`Entries`] says how many it holds and nothing else.
+//! - The values are never read here, logged or sent to the page: [`Entries`] says how many it holds and nothing else, and
+//!   wipes them from memory when it goes, as the file's text is wiped once written.
 //! - Neither the person's `.claude.json` nor an account's is ever written, and `--strict-mcp-config` is never passed, so
 //!   the session keeps every other server it would load (its own account's, its plugins').
 //! - Unix only. Elsewhere a file cannot be made this user's alone the same way, so a session there starts as it always did.
@@ -42,14 +46,52 @@ const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 pub const FOLDER: &str = "mcp-config";
 
 /// Server entries by name, each whole as Claude Code keeps it in `mcpServers` (a command with its arguments and environment,
-/// or an address with its headers). The values are written as they are and never read, so a `${VAR}` stays for Claude Code
-/// to fill in. `Debug` says how many and nothing else, so a value can never reach a log.
+/// or an address with its headers). The values are written as they are and never read, so a `${VAR}` in a person's own
+/// server stays for Claude Code to fill in. `Debug` says how many and nothing else, so a value can never reach a log, and every
+/// string is wiped when the entries go.
 #[derive(Clone, Default, PartialEq)]
 pub struct Entries(Map<String, Value>);
 
 impl std::fmt::Debug for Entries {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Entries({} servers)", self.0.len())
+    }
+}
+
+impl Drop for Entries {
+    fn drop(&mut self) {
+        self.0.values_mut().for_each(crate::mcp_servers::wipe);
+    }
+}
+
+/// The file's whole text, `{"mcpServers": {...}}`, written from the entries where they are, with no copy of them made.
+#[derive(serde::Serialize)]
+struct Doc<'a> {
+    #[serde(rename = "mcpServers")]
+    servers: &'a Map<String, Value>,
+}
+
+/// Counts what is written to it, so the file's text can be made in a buffer of exactly its size: a buffer that grew would
+/// leave each smaller copy of the text, values and all, behind in memory it gave back.
+struct Count(usize);
+
+impl std::io::Write for Count {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0 += b.len();
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The bytes `v` is written as in the file, counted with nothing of it kept. What cannot be written is taken for too big.
+fn size_of(v: &impl serde::Serialize) -> usize {
+    let mut n = Count(0);
+    match serde_json::to_writer(&mut n, v) {
+        Ok(()) => n.0,
+        Err(_) => usize::MAX,
     }
 }
 
@@ -62,12 +104,42 @@ impl Entries {
     /// folder's own server win over the person's everywhere). `false`, and nothing added, for an entry that is not an
     /// object, a name that is empty, long or not one line, and a full set.
     pub fn insert(&mut self, name: &str, entry: &Value) -> bool {
-        let usable = !name.is_empty() && name.chars().count() <= MAX_NAME && !name.chars().any(char::is_control) && entry.is_object();
-        if !usable || (self.0.len() >= MAX_SERVERS && !self.0.contains_key(name)) {
+        if !self.takes(name, entry) {
             return false;
         }
         self.0.insert(name.to_string(), entry.clone());
         true
+    }
+
+    /// Whether [`Entries::insert`] would add `entry` under `name`.
+    fn takes(&self, name: &str, entry: &Value) -> bool {
+        let usable = !name.is_empty() && name.chars().count() <= MAX_NAME && !name.chars().any(char::is_control) && entry.is_object();
+        usable && (self.0.len() < MAX_SERVERS || self.0.contains_key(name))
+    }
+
+    /// Adds the entries of `more` in the order given, each whole or not at all, while the file [`McpFile::write`] would make
+    /// of them stays within its mebibyte and its [`MAX_SERVERS`], and gives back the names of those it left out, in that
+    /// order. Nothing here already is pushed out or replaced to make room, so a name this holds is left out too: a session as
+    /// an added account keeps its own servers whole, and the app's own go in what is left (`accounts::session_mcp`), where
+    /// before one entry too many refused the whole file and the session had none of either. Each entry is taken, not copied,
+    /// and one left out is wiped where it is.
+    pub fn add_what_fits(&mut self, more: Vec<(String, Value)>) -> Vec<String> {
+        // The file's text is `{"mcpServers":{...}}`, the entries joined by commas, each `"name":entry`: what one entry adds is
+        // its name and its value as they are written, the colon between them, and a comma when another entry is already there.
+        // Counted entry by entry, so the whole file is counted once and not again for each entry.
+        let mut size = size_of(&Doc { servers: &self.0 });
+        let mut left = Vec::new();
+        for (name, mut entry) in more {
+            let grows = size_of(&name).saturating_add(1).saturating_add(size_of(&entry)).saturating_add(usize::from(!self.0.is_empty()));
+            if self.0.contains_key(&name) || !self.takes(&name, &entry) || size.saturating_add(grows) > MAX_BYTES {
+                crate::mcp_servers::wipe(&mut entry);
+                left.push(name);
+                continue;
+            }
+            size += grows;
+            self.0.insert(name, entry);
+        }
+        left
     }
 
     pub fn is_empty(&self) -> bool {
@@ -138,12 +210,14 @@ impl McpFile {
         if real_home.join(".manut").join(FOLDER).starts_with(&project) {
             return Err("the app's own folder is inside the project".into());
         }
-        let mut doc = Map::new();
-        doc.insert("mcpServers".into(), Value::Object(entries.0.clone()));
-        let body = serde_json::to_string(&Value::Object(doc)).map_err(|e| e.to_string())?;
-        if body.len() > MAX_BYTES {
+        let doc = Doc { servers: &entries.0 };
+        let mut size = Count(0);
+        serde_json::to_writer(&mut size, &doc).map_err(|e| e.to_string())?;
+        if size.0 > MAX_BYTES {
             return Err("too many servers to hand over".into());
         }
+        let mut body = zeroize::Zeroizing::new(Vec::with_capacity(size.0));
+        serde_json::to_writer(&mut *body, &doc).map_err(|e| e.to_string())?;
         if !manut.is_dir() {
             fs::create_dir_all(&manut).map_err(|e| e.to_string())?;
         }
@@ -155,7 +229,7 @@ impl McpFile {
         let path = dir.join(format!("{}.json", mark()));
         let mut f = new_private_file(&path)?;
         use std::io::Write;
-        if let Err(e) = f.write_all(body.as_bytes()) {
+        if let Err(e) = f.write_all(&body) {
             let _ = fs::remove_file(&path);
             return Err(e.to_string());
         }
@@ -418,6 +492,48 @@ mod tests {
         for d in [project, elsewhere, home, home2, home3, home4, home5] {
             let _ = fs::remove_dir_all(d);
         }
+    }
+
+    /// What is here stays whole, and what is added goes in while the file still fits, to the very byte: an entry that makes the
+    /// file exactly a mebibyte goes in and is written, one a byte longer is left out and named, and one after it that fits still
+    /// goes in. A name already here, an entry that is not an object, and a new name past a full set are left out too.
+    #[cfg(unix)]
+    #[test]
+    fn entries_added_while_they_fit_keep_what_is_there_and_name_what_is_left_out() {
+        let home = tmp("fits");
+        let project = tmp("fits-project");
+        let filled = |pad: usize| {
+            let mut e = entries();
+            let base = size_of(&Doc { servers: &e.0 });
+            // what `"b":{"command":"..."}` and its comma add, with `pad` bytes of command
+            let room = MAX_BYTES - base - size_of(&"b") - 1 - 1 - size_of(&json!({"command": ""}));
+            let left = e.add_what_fits(vec![("b".into(), json!({"command": "x".repeat(room + pad)})), ("small".into(), json!({"command": "s"}))]);
+            (e, left)
+        };
+        // exactly a mebibyte with `b`: it goes in, and the file is written at that size
+        let (exact, left) = filled(0);
+        assert_eq!((left, exact.names()), (vec!["small".to_string()], vec!["b", "db", "github"]), "the small one after it no longer fits");
+        let f = McpFile::write(&home, &project, &exact).unwrap().expect("a file of exactly a mebibyte");
+        assert_eq!(fs::metadata(f.path().unwrap()).unwrap().len(), MAX_BYTES as u64);
+        drop(f);
+        // a byte longer: `b` is left out and named, what was there stays whole, and the small one after it goes in
+        let (over, left) = filled(1);
+        assert_eq!(left, ["b"]);
+        assert_eq!(over.names(), ["db", "github", "small"]);
+        assert_eq!(over.entry("github").unwrap()["headers"]["Authorization"], format!("Bearer {SECRET}"));
+        assert!(McpFile::write(&home, &project, &over).unwrap().is_some());
+        // a name already here is not replaced, and an entry that is not an object is not taken
+        let mut e = entries();
+        assert_eq!(e.add_what_fits(vec![("db".into(), json!({"command": "another"})), ("list".into(), json!(["x"])), ("ok".into(), json!({}))]), ["db", "list"]);
+        assert_eq!((e.entry("db").unwrap()["command"].as_str(), e.names()), (Some("psql-mcp"), vec!["db", "github", "ok"]));
+        // a full set takes no new name
+        let mut full = Entries::new();
+        for i in 0..MAX_SERVERS {
+            assert!(full.insert(&format!("s{i}"), &json!({})));
+        }
+        assert_eq!(full.add_what_fits(vec![("one-more".into(), json!({}))]), ["one-more"]);
+        let _ = fs::remove_dir_all(&home);
+        let _ = fs::remove_dir_all(&project);
     }
 
     #[cfg(unix)]

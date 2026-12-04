@@ -1057,6 +1057,9 @@ pub struct Sessions {
     fg: Mutex<FgInbox>,
     #[cfg(test)]
     fg_stats: FgStats,
+    /// tests: the app's own MCP server list a Claude Code terminal is handed ([`crate::mcp_servers::hand_over_from`]). A test
+    /// that gives none gets none, and the app reads this Mac's.
+    pub(crate) app_servers: Option<crate::mcp_servers::Source>,
 }
 
 impl Default for Sessions {
@@ -1072,6 +1075,7 @@ impl Default for Sessions {
             fg: Mutex::default(),
             #[cfg(test)]
             fg_stats: FgStats::default(),
+            app_servers: None,
         }
     }
 }
@@ -1312,10 +1316,16 @@ impl Sessions {
         home_env.retain(|(k, _)| k != crate::terminal_status::ENV);
         home_env.extend(env.iter().filter(|(k, _)| k == crate::terminal_status::ENV).cloned());
         argv.extend(crate::claude_usage::terminal_args(agent_id, cwd, &home_env, &crate::claude_usage::RelayHost::current()));
-        // An added Claude Code account lacks the servers the person added to their own Claude Code (item 261): they go in a file
-        // of the app's own for this session, named on the command line, which goes when the session ends (or with the sink, when
-        // the start is refused below). Never for "This computer", whose Claude Code reads that file itself.
-        let mut own_servers = crate::accounts::session_mcp(agent_id, cwd, account_env);
+        // Claude Code is handed the app's own servers that are on (mcp_servers.rs, slice b), and an added Claude Code account the
+        // servers the person added to their own Claude Code (item 261): they go in a file of the app's own for this session,
+        // named on the command line, which goes when the session ends (or with the sink, when the start is refused below).
+        // Codex in a terminal is handed none: it would take them only as words on its command line (docs/decisions/2026-12-03-mcp-servers.md).
+        // A terminal has no line of the shell's in it, so a server of the app's the file had no room for, or whose file could not
+        // be written, is left out without one. Whichever agent it runs, the terminal's folder is one it can change files in, and is
+        // noted beside the app's list (`mcp_servers::worked_in_here`).
+        crate::mcp_servers::worked_in_here(cwd);
+        let app = if agent_id == "claude" { crate::mcp_servers::hand_over_from(self.app_servers.as_ref(), cwd) } else { crate::mcp_servers::HandOver::default() };
+        let crate::accounts::SessionMcp { file: mut own_servers, .. } = crate::accounts::session_mcp(agent_id, cwd, account_env, &env, &app);
         if let Some(f) = own_servers.as_mut() {
             f.join(&mut argv, through_cmd);
         }
@@ -2600,6 +2610,61 @@ mod tests {
             s.close(id);
         }
         s.close_all();
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Slice b of Manut AI's own MCP servers: a Claude Code terminal is handed the app's servers that are on, in the one private
+    /// file `--mcp-config` names, with nothing of them on the command line, on the app's own backend and on the terminal
+    /// helper's; one switched off is not handed from the next session on.
+    #[cfg(unix)]
+    #[test]
+    fn a_claude_code_terminal_is_handed_the_apps_servers_that_are_on() {
+        use crate::mcp_servers::testing::{source, TOKEN, VALUE};
+        use std::os::unix::fs::PermissionsExt;
+        let (home, project, _acct, _) = crate::mcp_file::testing::account_home("app-servers-terminal");
+        let prog = home.join("stand-in");
+        let seen = home.join("seen");
+        let copy = home.join("mcp.copy");
+        let body = format!(
+            "#!/bin/sh\nprev=\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; if [ \"$prev\" = --mcp-config ]; then cat \"$a\" > '{c}.tmp'; mv '{c}.tmp' '{c}'; fi; prev=$a; done > '{s}.tmp'\nmv '{s}.tmp' '{s}'\nread line\n",
+            s = seen.display(),
+            c = copy.display()
+        );
+        crate::test_programs::write_program(&prog, body, 0o755);
+        let mine = crate::providers::Stored { path: prog.to_string_lossy().into_owned(), ..Default::default() };
+        let folder = crate::mcp_file::folder(&home);
+        // the message names no path: the folder is the made-up account's home, which is no business of a test's output either
+        let lines = |p: &Path| -> Vec<String> {
+            assert!(wait_for(|| p.exists()), "the stand-in never ran");
+            std::fs::read_to_string(p).unwrap().lines().map(str::to_string).collect()
+        };
+        for mut s in test_backends() {
+            let both = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+            s.app_servers = Some(source(&home, "/usr/local/bin/shop-mcp", both.clone()));
+            for on in [true, false] {
+                both.store(on, Ordering::SeqCst);
+                let _ = std::fs::remove_file(&seen);
+                let _ = std::fs::remove_file(&copy);
+                let id = s.start_agent_mine("claude", &project, None, None, None, &[], &mine, 80, 24, |_| {}).unwrap();
+                let argv = lines(&seen);
+                let at: Vec<usize> = argv.iter().enumerate().filter(|(_, a)| *a == "--mcp-config").map(|(i, _)| i).collect();
+                assert_eq!(at.len(), 1, "{argv:?}");
+                let file = PathBuf::from(&argv[at[0] + 1]);
+                assert!(file.starts_with(&folder) && !file.starts_with(&project), "{file:?}");
+                assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+                for word in [VALUE, TOKEN, "shop-mcp", "SHOP_KEY", "mcp.shop.example", "--strict-mcp-config"] {
+                    assert!(!argv.iter().any(|a| a.contains(word)), "{word}: {argv:?}");
+                }
+                assert!(wait_for(|| copy.exists()));
+                let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&copy).unwrap()).unwrap();
+                let names: Vec<&String> = written["mcpServers"].as_object().unwrap().keys().collect();
+                assert_eq!(names, if on { vec!["shop-api", "shop-db"] } else { vec!["shop-db"] });
+                assert_eq!(written["mcpServers"]["shop-db"]["env"]["SHOP_KEY"], VALUE);
+                s.close(id);
+                assert!(wait_for(|| !file.exists()), "{file:?} outlived its session");
+            }
+            s.close_all();
+        }
         let _ = std::fs::remove_dir_all(&home);
     }
 

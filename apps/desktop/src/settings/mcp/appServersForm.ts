@@ -14,6 +14,8 @@ export interface SecretRow {
 export interface FormState {
   /** Adding a server, or changing one. */
   adding: boolean;
+  /** For a change, what the server was when the form opened (`AppServer.digest`), sent back with the save; empty for an addition. */
+  digest: string;
   name: string;
   kind: ServerKind;
   program: string;
@@ -28,12 +30,16 @@ export interface FormState {
   kept: { names: readonly string[]; bearer: boolean };
 }
 
-export const emptyForm = (): FormState => ({ adding: true, name: "", kind: "program", program: "", args: "", address: "", bearer: false, secrets: [], kept: { names: [], bearer: false } });
+export const emptyForm = (): FormState => ({ adding: true, digest: "", name: "", kind: "program", program: "", args: "", address: "", bearer: false, secrets: [], kept: { names: [], bearer: false } });
 
-/** The form for changing `s`: everything it holds but the values of its secrets, which the page never has. */
+/** The form for changing `s`: everything it holds but the values of its secrets, which the page never has. A server held back because it was
+ *  changed outside the app or saved by an earlier version has no value the shell will keep (its seal is not this entry's), so none shows as kept
+ *  and the person types each again. One held back for where its program is (`agent_folder`) keeps its values. */
 export function formFrom(s: AppServer): FormState {
+  const sealed = s.withheld !== "changed" && s.withheld !== "earlier";
   return {
     adding: false,
+    digest: s.digest,
     name: s.name,
     kind: s.kind,
     program: s.program,
@@ -42,7 +48,7 @@ export function formFrom(s: AppServer): FormState {
     bearer: s.bearer,
     // a bearer token is one value with no name of its own to show
     secrets: s.bearer ? [{ name: "", value: "" }] : s.secrets.map((x) => ({ name: x.name, value: "" })),
-    kept: { names: s.secrets.filter((x) => x.kept).map((x) => x.name), bearer: s.bearer },
+    kept: { names: sealed ? s.secrets.filter((x) => x.kept).map((x) => x.name) : [], bearer: s.bearer },
   };
 }
 
@@ -69,6 +75,7 @@ export function toDraft(f: FormState): AppDraft {
   const bearer = !program && f.bearer;
   return {
     adding: f.adding,
+    digest: f.adding ? "" : f.digest,
     name: f.name.trim(),
     kind: f.kind,
     program: program ? f.program.trim() : "",
@@ -113,8 +120,10 @@ export const REFUSAL_CODES = [
   ["program", "bad"],
   ["program", "relative"],
   ["program", "not_found"],
+  ["program", "reference"],
   ["args", "too_many"],
   ["args", "bad"],
+  ["args", "reference"],
   ["address", "empty"],
   ["address", "bad"],
   ["address", "scheme"],
@@ -128,12 +137,15 @@ export const REFUSAL_CODES = [
   ["secrets", "header_reserved"],
   ["secrets", "value_missing"],
   ["secrets", "value_bad"],
+  ["secrets", "value_reference"],
+  ["secrets", "value_again"],
   ["secrets", "bearer_value"],
   ["form", "unavailable"],
   ["form", "file_unreadable"],
   ["form", "too_many"],
   ["form", "too_big"],
   ["form", "not_listed"],
+  ["form", "list_changed"],
   ["form", "keychain"],
   ["form", "file"],
   ["form", "failed"],
@@ -144,12 +156,15 @@ export const REFUSAL_CODES = [
 export const NAMES_AGENT: ReadonlySet<string> = new Set(["name.agent"]);
 export const NAMES_ROW: ReadonlySet<string> = new Set([
   "args.bad",
+  "args.reference",
   "secrets.env_name",
   "secrets.header_name",
   "secrets.duplicate",
   "secrets.header_reserved",
   "secrets.value_missing",
   "secrets.value_bad",
+  "secrets.value_reference",
+  "secrets.value_again",
 ]);
 
 const known = (k: string): k is Key => k in DICT.en;

@@ -1409,7 +1409,8 @@ async fn skill_install_withdraw(installs: State<'_, Arc<skill_links::Installs>>,
 
 /// Settings › MCP and Skills, "Manut AI's servers" (mcp_servers.rs, slice a of docs/mcp-servers.md): the app's own list of MCP
 /// servers, each secret by name and by whether the keychain holds a value, never the value. Reads `~/.manut/mcp/servers.json` and
-/// asks the keychain whether an item is there; it runs no program and hands the list to no agent yet.
+/// asks the keychain whether an item is there; it runs no program. Each session reads the list again as it starts
+/// (`mcp_servers::hand_over`, slice b).
 #[tauri::command]
 async fn mcp_servers_list() -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
@@ -1419,12 +1420,14 @@ async fn mcp_servers_list() -> Result<mcp_servers::Listing, mcp_servers::Refusal
 /// Adds a server to the list or changes one (`adding` says which) after the shell's own checks. A refusal names the part of the
 /// form and a code, never a word of what was typed. Secret values go straight to the keychain and are written to no file, log or
 /// answer. The draft arrives as bare JSON so that one that does not read is refused by `read_draft` with no echo: serde's own error
-/// names the value that did not fit, and a key can be typed into the wrong box.
+/// names the value that did not fit, and a key can be typed into the wrong box. `cwd` is the project folder the page has chosen,
+/// whose own servers a new name must be new to as well.
 #[tauri::command]
-async fn mcp_servers_save(draft: serde_json::Value) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+async fn mcp_servers_save(draft: serde_json::Value, cwd: Option<String>) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
     let draft = mcp_servers::read_draft(draft)?;
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
-    tauri::async_runtime::spawn_blocking(move || mcp_servers::save(&mcp_servers::Context::system(home), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
+    let cx = move || mcp_servers::Context::system(home).in_project(cwd.map(PathBuf::from));
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::save(&cx(), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
 }
 
 /// Switches server `name` of the app's own list on or off for every agent. The keychain is not asked.
