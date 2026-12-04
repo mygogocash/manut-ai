@@ -412,7 +412,7 @@ export const STATES: PageState[] = [
   },
   {
     page: "app",
-    name: "today: Buddy's brief and the oldest requests",
+    name: "today: Manut's brief and the oldest requests",
     path: "/app/",
     reach: (page) => appTab(page, "Today"),
     shows: "6 requests wait for you.",
@@ -460,7 +460,7 @@ export const STATES: PageState[] = [
     name: "chat waits for the team's model",
     path: "/app/",
     reach: (page) => appTab(page, "Chat"),
-    shows: "Chat with Buddy",
+    shows: "Chat with Manut",
     buttons: [],
   },
   {

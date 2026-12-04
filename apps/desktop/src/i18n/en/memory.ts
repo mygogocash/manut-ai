@@ -1,6 +1,6 @@
 export const memory = {
   // Customize: what the team knows (src/pages/memory.ts, CustomizePage.tsx)
-  "memory.src.owner": "You told Buddy",
+  "memory.src.owner": "You told Manut",
   "memory.src.document": "From your {name}, {date}",
   "memory.src.edits": "Learned from {n} of your edits",
   "memory.src.edit1": "Learned from your edit",
@@ -22,7 +22,7 @@ export const memory = {
   "memory.forget": "Forget",
   "memory.itsTrue": "It's true",
   "memory.remember": "Remember",
-  "memory.rememberLabel": "Tell Buddy something to remember",
+  "memory.rememberLabel": "Tell Manut something to remember",
   "memory.notConfirmed": "Not confirmed",
   "memory.correctLabel": "New words for this fact",
   "memory.save": "Save",

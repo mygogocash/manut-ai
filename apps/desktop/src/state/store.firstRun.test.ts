@@ -144,31 +144,40 @@ describe("the first-run setup in the store", () => {
     state.mockResolvedValue(offered(undefined));
     add.mockClear();
     a.openFirstRun();
+    for (let i = 0; i < 2; i++) a.firstRunDo({ type: "next" });
     a.firstRunEnd();
     await vi.waitFor(() => expect(state).toHaveBeenCalledTimes(2));
     expect(add).not.toHaveBeenCalled();
   });
 
-  it("keeps adding the other chosen members when one addition is refused", async () => {
+  it("still tries the next chosen member when one add is refused, and adds nothing on Skip for now", async () => {
     memoryStorage();
     const store = await demoStore();
     const a = store.actions;
-    const offered = (templates?: string[]): TeamState => ({ paused: false, since: null, members: [], routines: 0, running: [], templates });
-    vi.spyOn(a, "teamState").mockResolvedValue(offered(["nam", "ton"]));
-    const add = vi.spyOn(a, "teamAdd").mockImplementation(async (m) => {
-      if (m === "nam") throw new Error("refused");
-      return offered([]);
-    });
-    a.firstRunDo({ type: "next" });
-    a.firstRunDo({ type: "next" });
-    a.firstRunDo({ type: "kind", kind: "customers" });
-    a.firstRunDo({ type: "kind", kind: "documents" });
-    a.firstRunDo({ type: "next" });
+    const offered: TeamState = { paused: false, since: null, members: [], routines: 0, running: [], templates: ["nam", "ton"] };
+    const state = vi.spyOn(a, "teamState").mockResolvedValue(offered);
+    const add = vi.spyOn(a, "teamAdd").mockRejectedValueOnce(new Error("refused")).mockResolvedValue(offered);
+    const toTeam = () => {
+      a.firstRunDo({ type: "next" });
+      a.firstRunDo({ type: "next" });
+      a.firstRunDo({ type: "kind", kind: "customers" });
+      a.firstRunDo({ type: "kind", kind: "documents" });
+      a.firstRunDo({ type: "next" });
+    };
+    toTeam();
     a.firstRunDo({ type: "member", name: "nam" });
     a.firstRunDo({ type: "member", name: "ton" });
     a.firstRunEnd();
     await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(2));
-    expect(add).toHaveBeenLastCalledWith("ton");
+    expect(add.mock.calls.map((c) => c[0])).toEqual(["nam", "ton"]);
+    // reopened with those members saved, a skip from About you does not add them again
+    state.mockClear();
+    add.mockClear();
+    a.openFirstRun();
+    a.firstRunEnd();
+    await Promise.resolve();
+    expect(state).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
   });
 
   it("asks the runtime nothing at the end when no member was chosen", async () => {

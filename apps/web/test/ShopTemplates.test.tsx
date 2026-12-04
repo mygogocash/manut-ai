@@ -40,11 +40,11 @@ describe("making a workspace from a template", () => {
     fireEvent.change(select, { target: { value: "food" } });
     const summary = within(form).getByRole("region", { name: "What Packaged food and drinks sets up" });
     expect(within(summary).getByText("Workspaces selling packaged food and drinks that keep for a limited time.")).toBeTruthy();
-    expect(within(summary).getByText("Turns on Nam and Ton. Buddy is always on.")).toBeTruthy();
+    expect(within(summary).getByText("Turns on Nam and Ton. Manut is always on.")).toBeTruthy();
     expect(within(summary).getByText("On the last day of the month at 18:00: Send the books to FlowAccount. Asks first."))
       .toBeTruthy();
     expect(within(summary).getByText(/Each starts paused/)).toBeTruthy();
-    expect(within(summary).getByText("4 questions for Buddy to ask Dao in the first week.")).toBeTruthy();
+    expect(within(summary).getByText("4 questions for Manut to ask Dao in the first week.")).toBeTruthy();
 
     fireEvent.click(within(form).getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith({ name: "Sabai Snacks", ownerName: "Dao", template: "food" }));

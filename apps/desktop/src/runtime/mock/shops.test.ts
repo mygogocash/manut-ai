@@ -43,7 +43,7 @@ describe("Practice's sample shops", () => {
     });
   });
 
-  it("waits on nothing until /shops, then asks in Buddy's chat from both shops, each offering what the role there allows", async () => {
+  it("waits on nothing until /shops, then asks in Manut's chat from both shops, each offering what the role there allows", async () => {
     const { rt, asks } = await open();
     expect(asks()).toEqual([]);
     expect((await rt.request("commands.list", { bot: "buddy" })).commands.map((c) => c.name)).toContain("shops");
@@ -74,7 +74,7 @@ describe("Practice's sample shops", () => {
     await expect(rt.request("approval.pass_on", { bot: "buddy", request_id: "shop-ask-reply-ploy", note: "mine" })).rejects.toMatchObject({ code: "not_found" });
   });
 
-  it("viewing Noi Photography shows Buddy alone with the requests, and refuses the demo team's writes in words", async () => {
+  it("viewing Noi Photography shows Manut alone with the requests, and refuses the demo team's writes in words", async () => {
     const { rt, events, asks } = await open();
     await rt.request("chat.send", { bot: "buddy", text: "/shops" });
     await vi.advanceTimersByTimeAsync(400);

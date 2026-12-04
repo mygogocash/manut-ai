@@ -142,7 +142,7 @@ describe("the Routines page, reading a workspace's routines", () => {
   it("says that nothing it does is sent, and offers the form that makes a routine after the team and the routines, and no longer sends an operator to the route", async () => {
     renderPage();
     await screen.findByRole("list", { name: LIST });
-    expect(screen.getByText("What Buddy's team does for this workspace on its own schedule, with each routine's next run in Bangkok time. A routine only makes a draft for the owner to read: nothing it does is sent, posted or paid without the owner's yes."))
+    expect(screen.getByText("What Manut's team does for this workspace on its own schedule, with each routine's next run in Bangkok time. A routine only makes a draft for the owner to read: nothing it does is sent, posted or paid without the owner's yes."))
       .toBeTruthy();
     expect(screen.queryByText(/POST \/v1\/admin\/routines/)).toBeNull();
     expect(screen.queryByText(/does not make routines yet/)).toBeNull();

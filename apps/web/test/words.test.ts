@@ -381,7 +381,7 @@ describe("the memory page's words", () => {
     expect(memoryWords.waitingLabel).toBe("Waiting for your OK: not used until you confirm");
     expect([memoryWords.confirm, memoryWords.correct, memoryWords.forget, memoryWords.remember, memoryWords.notConfirmed])
       .toEqual(["It's true", "Correct", "Forget", "Remember", "Not confirmed"]);
-    expect(memoryWords.tellTitle).toBe("Tell Buddy something to remember");
+    expect(memoryWords.tellTitle).toBe("Tell Manut something to remember");
     expect(memoryWords.tellHelp(0)).toBe("0 of 280 characters. The team uses it as soon as you save it.");
     expect(memoryWords.forgottenNote(1)).toBe(
       "1 text was forgotten. Only a fingerprint of it is kept, so the team does not learn it again.");

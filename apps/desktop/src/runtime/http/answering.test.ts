@@ -335,7 +335,7 @@ describe("through the desktop shell", () => {
 });
 
 describe("Practice", () => {
-  it("answers as it always did: the demo settles it, and nothing reaches an API or the shell but Buddy's look for a coding agent", async () => {
+  it("answers as it always did: the demo settles it, and nothing reaches an API or the shell but Manut's look for a coding agent", async () => {
     const api = fakeApi();
     const shell = desktopShell(api, memoryCacheStore(), storedSession(NOW));
     const rt = createRuntime({ mode: "practice" });

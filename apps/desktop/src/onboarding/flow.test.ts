@@ -30,7 +30,7 @@ describe("whether the setup shows", () => {
 });
 
 describe("the steps", () => {
-  it("are About you, what Buddy helps with and Your team, after Welcome", () => {
+  it("are About you, what Manut helps with and Your team, after Welcome", () => {
     expect(STEPS).toEqual(["about", "help", "team"]);
   });
 
@@ -77,7 +77,7 @@ describe("About you", () => {
   });
 });
 
-describe("What Buddy helps with", () => {
+describe("What Manut helps with", () => {
   it("needs at least one kind of work before Next moves on", () => {
     expect(problemsOf("help", EMPTY_SHOP)).toEqual(["kinds"]);
     expect(problemsOf("help", me())).toEqual([]);

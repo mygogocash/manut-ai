@@ -2,7 +2,7 @@ import type { memory as en } from "../en/memory";
 
 export const memory: Record<keyof typeof en, string> = {
   // Customize: what the team knows (src/pages/memory.ts, CustomizePage.tsx)
-  "memory.src.owner": "你告诉过 Buddy",
+  "memory.src.owner": "你告诉过 Manut",
   "memory.src.document": "来自你的{name}，{date}",
   "memory.src.edits": "从你的 {n} 次修改中学到",
   "memory.src.edit1": "从你的一次修改中学到",
@@ -24,7 +24,7 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.forget": "忘掉",
   "memory.itsTrue": "没错",
   "memory.remember": "记住",
-  "memory.rememberLabel": "告诉 Buddy 一件要记住的事",
+  "memory.rememberLabel": "告诉 Manut 一件要记住的事",
   "memory.notConfirmed": "未确认",
   "memory.correctLabel": "这条内容的新说法",
   "memory.save": "保存",

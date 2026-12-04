@@ -8,7 +8,8 @@ import { Row } from "../settings/DevRow";
 import { accountLabel, type ShopProfile } from "./shop";
 
 export function ShopSettings({ shop, onSetUp }: { shop: ShopProfile; onSetUp: () => void }) {
-  const known = !!(shop.person || shop.shop);
+  // Any saved answer counts, since a person may leave both names empty and still choose what Buddy helps with.
+  const known = !!(shop.person || shop.shop || shop.does || shop.role || shop.kinds.length || shop.members.length);
   return (
     <>
       <div className="st-gh st-gh0">{t("onb.set.title")}</div>

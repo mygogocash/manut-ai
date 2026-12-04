@@ -35,7 +35,7 @@ const after = (html: string, testid: string) => html.slice(html.indexOf(`data-te
 const noop = () => {};
 
 const PEOPLE = [
-  { id: "buddy", label: "Buddy" },
+  { id: "buddy", label: "Manut" },
   { id: "nam", label: "Nam" },
   { id: "pim", label: "Pim" },
   { id: "ton", label: "Ton" },
@@ -43,7 +43,7 @@ const PEOPLE = [
   { id: OWNER, label: "You" },
 ];
 const WHO: Record<string, { name: string; role: string }> = {
-  buddy: { name: "Buddy", role: "Your assistant" },
+  buddy: { name: "Manut", role: "Your assistant" },
   nam: { name: "Nam", role: "Sales chat" },
   pim: { name: "Pim", role: "Content" },
   ton: { name: "Ton", role: "Books" },
@@ -134,7 +134,7 @@ describe("the activity log as the canvas draws it", () => {
   it("offers filters for who, kind and date, each pressed where it stands, and counts what they keep", async () => {
     const html = draw({ load: { kind: "ready", value: await demoLog() } });
     const text = words(html);
-    expect(text).toMatch(/Who Everyone Buddy Nam Pim Ton Kit You/);
+    expect(text).toMatch(/Who Everyone Manut Nam Pim Ton Kit You/);
     expect(text).toMatch(/Kind All kinds Messages Money Posts Code Sign-ins Settings/);
     expect(text).toMatch(/Date Today 7 days 30 days Custom/);
     expect(html).toMatch(/aria-pressed="true"[^>]*data-testid="act-who-all"/);

@@ -73,7 +73,7 @@ describe("the kinds of work and the members that fit them", () => {
     expect(toggleIn(KINDS, kinds, "writing")).toEqual(["coding"]);
   });
 
-  it("offers Nam for customers' messages, Pim for posts and writing, Ton for documents, and nobody for Buddy's own work", () => {
+  it("offers Nam for customers' messages, Pim for posts and writing, Ton for documents, and nobody for Manut's own work", () => {
     expect(templatesFor(["customers"])).toEqual(["nam"]);
     expect(templatesFor(["marketing"])).toEqual(["pim"]);
     expect(templatesFor(["writing"])).toEqual(["pim"]);

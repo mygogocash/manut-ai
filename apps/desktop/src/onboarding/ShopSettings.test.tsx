@@ -16,10 +16,17 @@ describe("Settings' About you group", () => {
     setLang("en");
     const html = renderToString(<ShopSettings shop={{ ...EMPTY_SHOP, person: "Fon", shop: "Bright Studio", kinds: ["writing"] }} onSetUp={noop} />);
     const text = words(html);
-    expect(text).toMatch(/About you Fon, Bright Studio Your name, your work and what Buddy helps with, kept on this computer\. Set up again/);
+    expect(text).toMatch(/About you Fon, Bright Studio Your name, your work and what Manut helps with, kept on this computer\. Set up again/);
     expect(html).toMatch(/<button type="button" class="st-btn"[^>]*data-testid="set-shop-setup"[^>]*>Set up again<\/button>/);
     expect(html.split("<button").length - 1).toBe(1);
     expect(text).not.toMatch(/\bshops?\b/i);
+  });
+
+  it("counts a profile with both names empty but a chosen kind as set up", () => {
+    setLang("en");
+    const text = words(renderToString(<ShopSettings shop={{ ...EMPTY_SHOP, kinds: ["coding"] }} onSetUp={noop} />));
+    expect(text).not.toContain("Not set up yet");
+    expect(text).toMatch(/Set up again/);
   });
 
   it("says nothing is set up yet when the setup was skipped before anything was typed", () => {

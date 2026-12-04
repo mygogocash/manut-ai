@@ -226,7 +226,7 @@ describe("what waits across the workspaces", () => {
 });
 
 describe("the other tabs", () => {
-  it("says chat with Buddy waits for a model, lists the workspaces and roles, and signs out", async () => {
+  it("says chat with Manut waits for a model, lists the workspaces and roles, and signs out", async () => {
     const webSignOut = vi.fn(async () => undefined);
     const { api } = twoShops({ webSignOut });
     renderWithApi(<OwnerApp />, api);

@@ -100,7 +100,7 @@ describe("where a fact came from, in the canvas's words", () => {
   });
 
   it("says the owner told it", () => {
-    expect(line({ kind: "owner" })).toBe("You told Buddy");
+    expect(line({ kind: "owner" })).toBe("You told Manut");
   });
 
   it("says a corrected fact was corrected by the owner, and when, instead of where it first came from", () => {

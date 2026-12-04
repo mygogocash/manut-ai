@@ -3263,7 +3263,7 @@ const SHOP_TEMPLATES: ShopTemplate[] = [
       "How long does each product keep?",
       "Where do you deliver, and what is the day's cut-off time?",
       "Which products must stay cold?",
-      "What should Buddy say when a customer asks about allergies? (Buddy never answers allergy questions from guesswork.)",
+      "What should Manut say when a customer asks about allergies? (Manut never answers allergy questions from guesswork.)",
     ],
   },
 ];

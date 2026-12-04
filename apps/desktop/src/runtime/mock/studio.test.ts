@@ -29,7 +29,7 @@ describe("Practice's sample world is a design studio", () => {
     for (const [name, value] of Object.entries(seeds)) expect(words(value), name).not.toMatch(OLD_WORLD);
   });
 
-  it("names its helped workspace, its requests and what Buddy says there without the old words", () => {
+  it("names its helped workspace, its requests and what Manut says there without the old words", () => {
     const asks = sampleAsks("buddy", T0).map((a) => ({ command: a.ev.command, note: a.ev.passed_on?.note ?? "", workspace: a.shop.name }));
     expect(asks.map((a) => a.workspace)).toContain("Noi Photography");
     expect(words({ rows: sampleShops(), HELPED_INTRO, HELPED_REFUSAL, SHOPS_SAID, asks })).not.toMatch(OLD_WORLD);

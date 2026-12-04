@@ -88,7 +88,7 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | A board of workspaces by state (Idle, Working, Needs attention, Needs review, Merged, Deleted) | part: the Lanes band lists each lane with its state; Recent and History have their sections (item 94); no board | 162 |
 | Ahead and behind counts on a row | has (item 146): a lane row with a branch of its own says, under its line, how far it is ahead of and behind its remote branch (its upstream, else the same name on `origin`), counted from what git already holds in the lane's folder, so nothing is fetched and behind is as of the last fetch or push; at most 999+ each way; a branch no remote has says how many commits are not pushed (`apps/desktop/src/code/LaneSync.tsx`, `src-tauri/src/lane_remote.rs`) | |
 | A pull request's state on a row | has (items 76 and 100) | |
-| Select several to delete or group | part: several rows at once to pin, snooze, settle or archive (item 94); a lane's folder goes one at a time, with its counts | |
+| Select several to delete or group | part: several rows at once to pin, snooze, settle or archive (item 94); several kept folders can be ticked and removed in one go, branches staying (item 256, `apps/desktop/src/code/KeptLanes.tsx`) | |
 | Setup and teardown commands from the repository, with a person's own overrides | part (item 145): the project's `.manut/lane.json`, else `.paradev/config.json`, else `.superset/config.json` names `setup`, `teardown` and `run` lists, each shown whole on a card, and a list runs only on Allow or when that exact list was allowed before for the project (`apps/desktop/src-tauri/src/lane_scripts.rs`); a person's own overrides, `config.local.json` and an implicit `setup.sh` are never read | not planned |
 | A Run button: the project's own dev server command, restartable, in its own pane | has (item 145): a project's `run` list is the lane preview's command, shown whole before Start and started only on Allow or an exact earlier allowance; with no list the preview runs `dev`, `start`, `preview` or `serve` from `package.json` (`@manut/preview-command`); Start and Stop as before | |
 | Each workspace's paths and name as variables in its terminals | has (item 145): every setup, teardown and run command gets `MANUT_ROOT_PATH`, `MANUT_LANE_NAME` and `MANUT_LANE_PATH`, and the `PARADEV_` and `SUPERSET_` names for the same values; the app copies no `.env` by itself | |
@@ -155,7 +155,7 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | A request's whole diff | part: its files and their counts only | 151 |
 | Review threads and comments: read, reply, resolve | no | 151, 158 |
 | Fix checks with an agent, Address comments with an agent | no | 151 |
-| Comment on a request's lines straight to an agent, making a workspace when it has none | no | 151, 147 |
+| Comment on a request's lines straight to an agent, making a workspace when it has none | has (item 254): lines selected on a request's own diff in Tasks are added as a note (the file and the lines, `path:L12-L18`) to the request's lane box; with no lane the note waits, Start lane's menu opens and the chip lands in the box of the lane made (`apps/desktop/src/tasks/pullNotes.ts`). It is unsent, where Paradev sends at once | |
 | Start a workspace from a request | has (item 147): Start lane on this request, in the request's detail in Tasks › Pull requests, for GitHub and GitLab and for a fork's request too | |
 | Merge with a method | has (item 75: one ask with its method and exact message) | |
 | Stacked requests, Merge stack and Restack | no | 159 |
