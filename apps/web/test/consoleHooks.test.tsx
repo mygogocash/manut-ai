@@ -280,6 +280,48 @@ describe("each shop's spend and routines, read a few at a time", () => {
     expect(most).toBe(READ_CONCURRENCY);
   });
 
+  it("counts the reads of a round that was dropped for a new one, so a Refresh pressed again and again never puts more than six on their way", async () => {
+    vi.useFakeTimers();
+    let open = 0;
+    let most = 0;
+    const gates: (() => void)[] = [];
+    const wait = <T,>(value: T) =>
+      new Promise<T>((resolve) => {
+        open += 1;
+        most = Math.max(most, open);
+        gates.push(() => {
+          open -= 1;
+          resolve(value);
+        });
+      });
+    const tenants = Array.from({ length: 20 }, (_, i) => `t${i}`);
+    const api = stubApi({ getModelUsage: (tenant: string) => wait(usageOf(tenant)), getRoutines: (tenant: string) => wait(routinesOf(tenant)) });
+    const { result } = renderHook(() => useShopReadings(api, tenants, false));
+    await settle(0);
+    expect(open).toBe(READ_CONCURRENCY);
+    // Each press drops the round that is running for a new one, and the six reads the old round sent are still on their way: the
+    // new round waits for places and does not start six more beside them.
+    for (let press = 0; press < 3; press += 1) {
+      act(() => {
+        result.current.reload();
+      });
+      await settle(0);
+      expect(open).toBe(READ_CONCURRENCY);
+    }
+    // As they finish, only the last round's reads start, all 40 of them, and never more than six are open.
+    let released = 0;
+    while (released < gates.length) {
+      gates[released]!();
+      released += 1;
+      await settle(0);
+    }
+    expect(released).toBe(READ_CONCURRENCY + 40);
+    expect(most).toBe(READ_CONCURRENCY);
+    expect(open).toBe(0);
+    expect([...result.current.byTenant.values()].every((reading) => reading.usage.status === "ok" && reading.routines.status === "ok")).toBe(true);
+    expect(result.current.byTenant.size).toBe(20);
+  });
+
   it("says a read that failed is failed, and a state whose routines failed is not told as anything else", async () => {
     vi.useFakeTimers();
     const api = stubApi({

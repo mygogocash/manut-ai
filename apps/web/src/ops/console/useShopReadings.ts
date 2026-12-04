@@ -44,6 +44,10 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
   latest.current = byTenant;
   const nextMode = useRef<Mode>("unread");
   const wasPaused = useRef(false);
+  /// The reads on their way, counted across rounds. A round that is dropped for a new one (a Refresh, a page of a long table, the
+  /// browser back online) cannot take back the reads it already sent, so a limit kept by each round alone would let the new
+  /// round's six workers start on top of the old round's six, and a person who presses Refresh again and again would stack them.
+  const pool = useRef<{ inFlight: number; waiting: (() => void)[] }>({ inFlight: 0, waiting: [] });
   const key = tenants.join("\n");
 
   const reload = useCallback(() => {
@@ -114,13 +118,33 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
         return parts.map((part) => (part === "usage" ? () => readUsage(tenant) : () => readRoutines(tenant)));
       });
 
+    // A place among the reads on their way, waited for in the order asked. A waiter that is woken checks again, since a read may
+    // have taken the place in between, and a worker that gets one when its round is over gives it straight back.
+    const acquire = async () => {
+      while (pool.current.inFlight >= READ_CONCURRENCY) await new Promise<void>((resolve) => pool.current.waiting.push(resolve));
+      pool.current.inFlight += 1;
+    };
+    const release = () => {
+      pool.current.inFlight -= 1;
+      pool.current.waiting.shift()?.();
+    };
+
     const round = async (mode: Mode) => {
       const jobs = jobsFor(mode);
       let at = 0;
       const worker = async () => {
         while (at < jobs.length && !cancelled) {
+          await acquire();
+          if (cancelled || at >= jobs.length) {
+            release();
+            return;
+          }
           const job = jobs[at++]!;
-          await job();
+          try {
+            await job();
+          } finally {
+            release();
+          }
         }
       };
       await Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, jobs.length) }, worker));
