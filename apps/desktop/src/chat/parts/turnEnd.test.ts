@@ -62,7 +62,7 @@ describe("turnEnds", () => {
     const held = turnEnds([user("u1", "post it"), run("t1", "interrupted"), user("u2", "and then this", { held: true }), ask("p1", { resolved: "once" })]);
     expect([...held.keys()]).toEqual(["p1"]);
     expect(held.get("p1")).toMatchObject({ kind: "stopped", allowed: 1 });
-    expect(endWords(held.get("p1") as TurnEnd, true)).toBe("You stopped this turn. 1 approved action had already gone out.");
+    expect(endWords(held.get("p1") as TurnEnd, true)).toBe("You stopped this turn. You approved 1 action, and it may already have gone out.");
     // queued, dropped and a steer that got no answer wait the same way
     for (const over of [{ wait: "queued" }, { wait: "dropped" }, { steerUnknown: true }, { steered: true }]) {
       const ends = turnEnds([user("u1", "post it"), run("t1", "interrupted"), user("u2", "more", over), ask("p1", { resolved: "once" })]);
@@ -224,15 +224,25 @@ describe("endWords", () => {
   const stopped = (allowed: number, kept = false): TurnEnd => ({ kind: "stopped", allowed, kept });
   const failed = (kept: boolean, why?: string): TurnEnd => ({ kind: "failed", allowed: 0, kept, ...(why ? { why } : {}) });
 
-  it("says nothing was sent only in a member's chat, and only when nothing had gone out", () => {
+  it("says nothing was sent only in a member's chat, and only when no ask was allowed", () => {
     expect(endWords(stopped(0), true)).toBe("You stopped this turn. Nothing was sent.");
     expect(endWords(stopped(0), false)).toBe("You stopped this turn.");
   });
 
-  it("says how many approved actions had already gone out, one or more, in either kind of chat", () => {
+  it("says how many actions the person approved and that an approved action may already have gone out, one or more, in either kind of chat", () => {
     for (const member of [true, false]) {
-      expect(endWords(stopped(1), member)).toBe("You stopped this turn. 1 approved action had already gone out.");
-      expect(endWords(stopped(3), member)).toBe("You stopped this turn. 3 approved actions had already gone out.");
+      expect(endWords(stopped(1), member)).toBe("You stopped this turn. You approved 1 action, and it may already have gone out.");
+      expect(endWords(stopped(3), member)).toBe("You stopped this turn. You approved 3 actions, and they may already have gone out.");
+    }
+  });
+
+  it("never says that an approved action was sent, since the app holds no receipt of what one did", () => {
+    for (const n of [1, 2, 10]) {
+      const words = endWords(stopped(n), true);
+      // the count is of approvals, and the only word about delivery is the maybe: take it out and none is left
+      expect(words, String(n)).toContain(`approved ${n} action`);
+      expect(words, String(n)).toContain("may already have gone out");
+      expect(words.replace("may already have gone out", ""), String(n)).not.toMatch(/gone out|sent|delivered/i);
     }
   });
 

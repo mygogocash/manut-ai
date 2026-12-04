@@ -105,21 +105,21 @@ test("Stop keeps the whole lines written, marks them, and says in one quiet line
   await shot(page, "stopped-light");
 });
 
-test("Stop says how many approved actions had already gone out, and the card for each stays shown", async ({ page }) => {
+test("Stop says how many actions were approved and that they may already have gone out, and the card for each stays shown", async ({ page }) => {
   await open(page);
   await startManual(page);
   await emit(ev("approval.request", { request_id: "ts-1", title: "Post the sale to LINE", command: "line.post sale", choices: ["once", "deny"] }));
   await allowOnce(page, "ts-1");
   await page.getByTestId("stop").click();
   const line = tl(page).getByTestId("turn-stopped");
-  await expect(line).toHaveText("You stopped this turn. 1 approved action had already gone out.");
+  await expect(line).toHaveText("You stopped this turn. You approved 1 action, and it may already have gone out.");
   await expect(line).toHaveAttribute("data-allowed", "1");
   await expect(line).not.toContainText("Nothing was sent");
   // the sent item is still shown: the card, settled, is the one grey line it is everywhere, and the stop line comes after it
   await expect(tl(page).getByText("Allowed once · line.post sale")).toBeVisible();
 });
 
-test("a message typed while the turn runs does not hide what had gone out: Stop still counts the approved action that came after it", async ({ page }) => {
+test("a message typed while the turn runs does not hide an approval: Stop still counts the approved action that came after it", async ({ page }) => {
   await open(page);
   await startManual(page);
   // the person types again while Kami works and asks it to wait (Cmd+Enter, as Enter adds it to the answer): the message is held in the
@@ -132,11 +132,11 @@ test("a message typed while the turn runs does not hide what had gone out: Stop 
   await allowOnce(page, "ts-q");
   await page.getByTestId("stop").click();
   const line = tl(page).getByTestId("turn-stopped");
-  await expect(line).toHaveText("You stopped this turn. 1 approved action had already gone out.");
+  await expect(line).toHaveText("You stopped this turn. You approved 1 action, and it may already have gone out.");
   await expect(line).toHaveAttribute("data-allowed", "1");
   await expect(line).not.toContainText("Nothing was sent");
   // and the screen reader is told the same line, once
-  await expect(page.getByTestId("answer-said")).toHaveText("You stopped this turn. 1 approved action had already gone out.");
+  await expect(page.getByTestId("answer-said")).toHaveText("You stopped this turn. You approved 1 action, and it may already have gone out.");
 });
 
 test("a turn that fails halfway keeps what arrived and says why in red, and Try again is on the answer", async ({ page }) => {
@@ -169,6 +169,23 @@ test("a turn that fails with nothing written says so, and Try again sends the la
   await line.getByTestId("turn-retry").click();
   // the message is in the thread once more, as a typed one is
   await expect(tl(page).getByTestId("bubble-user")).toHaveCount(before + 1);
+});
+
+test("Try again is a replay of words already in the chat: it neither carries the box's Reply there chip nor uses it up", async ({ page }) => {
+  await open(page);
+  // the person points their next message at a thread elsewhere, and has not typed it yet
+  await page.getByTestId("places").click();
+  const slack = page.getByTestId("details-panel").locator("[data-testid=where-row][data-session=slack-og-dev-502]");
+  await slack.hover();
+  await slack.getByTestId("where-reply").click();
+  await expect(page.getByTestId("reply-chip")).toHaveText("#og-dev · thread");
+  const before = await tl(page).getByTestId("bubble-user").count();
+  await emit(ev("turn.start"), ev("turn.end", { outcome: "error", error: "provider 500" }));
+  await tl(page).getByTestId("turn-failed").getByTestId("turn-retry").click();
+  await expect(tl(page).getByTestId("bubble-user")).toHaveCount(before + 1);
+  // the words went again as they were, with no reply target on them, and the chip is still there for the next message
+  await expect(tl(page).getByTestId("bubble-user").last().getByTestId("bubble-reply")).toHaveCount(0);
+  await expect(page.getByTestId("reply-chip")).toHaveText("#og-dev · thread");
 });
 
 test("a model that says nothing for ten seconds says it is slow, and for a minute offers Stop and a faster model", async ({ page }) => {

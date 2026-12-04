@@ -1,6 +1,6 @@
 // How the thread says a turn ended before its answer was whole (the flow's "Watch a turn run, queue, stop", item 324). A turn the
-// person stopped says so in one quiet line, and says what had already gone out; a turn that failed halfway says why, with one way
-// forward. This file only finds those turns and the words they get; Timeline draws them. It never sends or approves anything: Try
+// person stopped says so in one quiet line, and says how many actions they had approved in it and that an approved action may
+// already have gone out (the app has no receipt of what one did); a turn that failed halfway says why, with one way forward. This file only finds those turns and the words they get; Timeline draws them. It never sends or approves anything: Try
 // again hands the person's last message back to the very send a typed message takes (regenerate.ts), so an approval it leads to
 // is asked as ever.
 import type { TimelineItem } from "../../state/store";
@@ -9,8 +9,11 @@ import { regenerateTarget, type RegenerateTarget } from "./regenerate";
 
 export interface TurnEnd {
   kind: "stopped" | "failed";
-  /** Asks the person allowed while the turn ran. Every path that sends, posts, pays or deletes goes through one, so these are the
-   *  actions that had gone out before the stop: Stop finishes a send already approved and starts nothing after it. */
+  /** Asks the person allowed while the turn ran. Every path that sends, posts, pays or deletes goes through one, so this is how many
+   *  actions they approved: Stop finishes a send already approved and starts nothing after it. It is a count of approvals and not of
+   *  deliveries: an `ApprovalItem` records who settled it and when it expired, not what the action did afterwards, so an approved send
+   *  that failed before it went out is counted too. The line therefore says an approved action "may already have gone out" and never
+   *  that one was sent (the lead's call on the review of #479, 5 Dec 2026). */
   allowed: number;
   /** A failure's own words, when the runtime gave any. */
   why?: string;
@@ -131,8 +134,9 @@ export function hearEnds(heard: Heard, chat: string, loaded: boolean, ends: Read
   return { heard: { chat, loaded, ids }, say };
 }
 
-/** What the line says. A member's chat says "Nothing was sent" when nothing was; a coding chat's agent can also change files and
- *  run commands in modes that never ask, so there the line says only what the asks show. */
+/** What the line says. A member's chat says "Nothing was sent" when no ask was allowed (every send goes through one); with some
+ *  allowed it says how many and that they may already have gone out, never that they did. A coding chat's agent can also change files
+ *  and run commands in modes that never ask, so there the line says only what the asks show. */
 export function endWords(e: TurnEnd, member: boolean): string {
   if (e.kind === "stopped") {
     if (e.allowed > 0) return t(e.allowed === 1 ? "ans.stopSent1" : "ans.stopSent", { n: e.allowed });

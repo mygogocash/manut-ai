@@ -21,10 +21,11 @@ describe("the line after a stopped turn", () => {
     expect(out).toContain("You stopped this turn. Nothing was sent.");
   });
 
-  it("says what had already gone out, and carries the count for the tests that read it", () => {
+  it("says how many actions were approved and that they may already have gone out, and carries the count for the tests that read it", () => {
     const out = renderToStaticMarkup(<TurnEndLine end={stopped(2)} member />);
     expect(out).toContain('data-allowed="2"');
-    expect(out).toContain("2 approved actions had already gone out");
+    expect(out).toContain("You approved 2 actions, and they may already have gone out");
+    expect(out).not.toContain("had already gone out");
     expect(out).not.toContain("Nothing was sent");
   });
 
@@ -61,12 +62,15 @@ describe("the line after a failed turn", () => {
 });
 
 describe("the lines in ja, ko and zh", () => {
-  it("are words in each language, with Try again and the stop line both translated", () => {
-    for (const [lang, again] of [["ja", "もう一度"], ["ko", "다시 시도"], ["zh", "重试"]] as const) {
+  it("are words in each language, with Try again and the stop line both translated, and the stop line only a maybe about what went out", () => {
+    // each language's "may already have gone out", as it reads in the line for one approval and for several
+    for (const [lang, again, maybe] of [["ja", "もう一度", "可能性があります"], ["ko", "다시 시도", "수 있어요"], ["zh", "重试", "可能已经发出"]] as const) {
       setLang(lang);
       const stop = renderToStaticMarkup(<TurnEndLine end={stopped(3)} member />);
       expect(stop, lang).not.toContain("You stopped");
       expect(stop, lang).toContain("3");
+      expect(stop, lang).toContain(maybe);
+      expect(renderToStaticMarkup(<TurnEndLine end={stopped(1)} member />), lang).toContain(maybe);
       const fail = renderToStaticMarkup(<TurnEndLine end={failed({ why: "x" })} member onRetry={() => {}} />);
       expect(fail, lang).not.toContain("No answer came");
       expect(fail, lang).toContain(`>${again}</button>`);

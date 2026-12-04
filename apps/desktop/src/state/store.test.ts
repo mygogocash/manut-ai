@@ -5,6 +5,7 @@ import { answerSlot, answerSoFar, activityText, chatRoute, createStore, FACES_KE
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 import type { ResumeSnap } from "../app/resume";
+import { replayTarget } from "../chat/parts/turnEnd";
 
 // The recorded Hermes turn (real-turn-events.json), already converted to protocol events.
 const T0 = 1_800_000_000_000;
@@ -1271,6 +1272,35 @@ describe("store", () => {
     expect(store.getState().replyTo.kami).toEqual(chip);
     await store.actions.send("from the chat box");
     expect(sent().at(-1)).toEqual({ bot: "kami", text: "from the chat box", reply_to: "e1" });
+    expect(store.getState().replyTo.kami).toBeNull();
+  });
+
+  it("a replay, Regenerate or a turn's Try again, carries no reply target and leaves the Reply there chip for the next message typed in the box (item 324)", async () => {
+    const f = fakeBridge();
+    // a question and its answer: the words Regenerate sends again are the question's
+    f.setHistory([
+      { id: "h1", role: "user", text: "what is the total?", ts: T0 / 1000 - 20 },
+      { id: "h2", role: "assistant" as never, text: "It is 120 baht.", ts: T0 / 1000 - 10 },
+    ]);
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    const chip = replyChipFor(away("e1", T0 / 1000 - 5, { place: "#og-dev", reply_target: "slack:C1:1794.5" }))!;
+    // the person pointed their next message at a thread elsewhere, and has not typed it yet
+    store.actions.setReplyTo(chip, "kami");
+    const sent = () => f.calls.filter((c) => c.op === "chat.send").map((c) => c.params);
+    // the chat hands these words to `sendAway` (chat/Chat.tsx), for the answer row's Regenerate and a failed turn's Try again alike
+    const again = replayTarget(selectTimeline(store.getState(), "kami"));
+    expect(again).toEqual({ answer: "h2", text: "what is the total?" });
+    await store.actions.sendAway("kami", again!.text);
+    // the words went as they were, with no reply target on them, so the bubble shows no thread either
+    expect(sent()).toEqual([{ bot: "kami", text: "what is the total?" }]);
+    expect(store.getState().chats.kami.items.filter((i) => i.kind === "user" && i.reply)).toEqual([]);
+    // and the chip is still there: the replay did not use it up
+    expect(store.getState().replyTo.kami).toEqual(chip);
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    // it is the person's own next message that takes it, once
+    await store.actions.send("and the tax?");
+    expect(sent().at(-1)).toEqual({ bot: "kami", text: "and the tax?", reply_to: "e1" });
     expect(store.getState().replyTo.kami).toBeNull();
   });
 
