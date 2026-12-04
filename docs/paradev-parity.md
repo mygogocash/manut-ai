@@ -155,7 +155,7 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | A request's whole diff | part: its files and their counts only | 151 |
 | Review threads and comments: read, reply, resolve | no | 151, 158 |
 | Fix checks with an agent, Address comments with an agent | no | 151 |
-| Comment on a request's lines straight to an agent, making a workspace when it has none | no | 151, 147 |
+| Comment on a request's lines straight to an agent, making a workspace when it has none | has (item 254): lines selected on a request's own diff in Tasks are added as a note (the file and the lines, `path:L12-L18`) to the request's lane box; with no lane the note waits, Start lane's menu opens and the chip lands in the box of the lane made (`apps/desktop/src/tasks/pullNotes.ts`). It is unsent, where Paradev sends at once | |
 | Start a workspace from a request | has (item 147): Start lane on this request, in the request's detail in Tasks › Pull requests, for GitHub and GitLab and for a fork's request too | |
 | Merge with a method | has (item 75: one ask with its method and exact message) | |
 | Stacked requests, Merge stack and Restack | no | 159 |
