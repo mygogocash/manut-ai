@@ -29,7 +29,9 @@ export function Tabs({ label, value, options, onChange, idBase, testId }: TabsPr
   // the one stop for Tab: the chosen tab, or the first that can be chosen when none is
   const stop = options.some((o) => o.value === value && !o.disabled) ? value : open[0]?.value;
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
-    const at = open.findIndex((o) => o.value === value);
+    const focused = e.currentTarget.ownerDocument.activeElement;
+    const from = open.findIndex((o) => tabId(idBase, o.value) === focused?.id);
+    const at = from === -1 ? open.findIndex((o) => o.value === stop) : from;
     const n = open.length;
     const next =
       e.key === "ArrowRight" ? (at + 1) % n : e.key === "ArrowLeft" ? (at - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
