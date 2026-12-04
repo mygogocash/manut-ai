@@ -25,6 +25,8 @@ import { readAgentConfig, type AgentConfig } from "../settings/mcp/agentConfig";
 import { readPulled, readTools, type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
+import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
+import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
 
 // ---- mock (browser, e2e) --------------------------------------------------------------------
@@ -435,7 +437,7 @@ const MOCK_PAST_MSGS: Record<string, PastMsg[]> = {
 };
 
 /** Echoes typing, answers each line, ends on `exit` or Ctrl+D. Installed: claude, codex, omh. */
-export class MockHost implements SessionHost, BuddyHost {
+export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   readonly kind = "mock" as const;
   private next = 0;
   private live = new Map<number, { agent: string; line: string; out: (d: string) => void; exit: (c: number | null) => void; conv?: string }>();
@@ -1029,6 +1031,52 @@ export class MockHost implements SessionHost, BuddyHost {
     this.files.set(path, data);
     this.log({ op: "buddy.file", name, size: data.length, path });
     return path;
+  }
+
+  // ---- Buddy through the person's own key: a stand-in provider, as own_key.rs would answer -------------------------
+  // The stand-in keeps keys in memory only and never logs one. A made-up key with `bad` in it is refused as a wrong key,
+  // and one with `nocredit` as a key whose account has no credit, so the page's words for both can be seen in a browser.
+  private ownKeys = new Map<Provider, string>();
+  private ownKeyRuns = new Map<number, ReturnType<typeof setTimeout>[]>();
+  private ownKeyFailure(provider: Provider): KeyTest {
+    const key = this.ownKeys.get(provider);
+    if (!key) return "none";
+    if (key.includes("bad")) return "bad_key";
+    if (key.includes("nocredit")) return "no_credit";
+    return "ok";
+  }
+  async ownKeyStatus() {
+    return { openai: this.ownKeys.has("openai"), anthropic: this.ownKeys.has("anthropic") };
+  }
+  async ownKeySave(provider: Provider, key: string) {
+    // as own_key.rs's `checked_key`
+    const prefix = provider === "anthropic" ? "sk-ant-" : "sk-";
+    if (key.length < 20 || key.length > 512 || !key.startsWith(prefix) || !/^[A-Za-z0-9_-]+$/.test(key)) throw new Error("refused");
+    this.ownKeys.set(provider, key);
+  }
+  async ownKeyClear(provider: Provider) {
+    this.ownKeys.delete(provider);
+  }
+  async ownKeyTest(provider: Provider) {
+    return this.ownKeyFailure(provider);
+  }
+  async ownKeyChat(provider: Provider, _system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void) {
+    const found = this.ownKeyFailure(provider);
+    if (found === "none") throw new Error("none");
+    const id = ++this.next;
+    const asked = lines[lines.length - 1]?.text ?? "";
+    const parts = found === "ok" ? ["This is a sample answer ", `through your ${provider === "openai" ? "OpenAI" : "Anthropic"} key. `, `You said: ${asked}`] : [];
+    const timers = parts.map((text, i) => setTimeout(() => onEvent({ event: "delta", text }), 60 * (i + 1)));
+    timers.push(setTimeout(() => {
+      this.ownKeyRuns.delete(id);
+      onEvent(found === "ok" ? { event: "done" } : { event: "error", kind: found });
+    }, 60 * (parts.length + 1)));
+    this.ownKeyRuns.set(id, timers);
+    return id;
+  }
+  async ownKeyStop(id: number) {
+    this.ownKeyRuns.get(id)?.forEach(clearTimeout);
+    this.ownKeyRuns.delete(id);
   }
 
   // ---- files: kept in memory under the same paths the shell would use ------------------------

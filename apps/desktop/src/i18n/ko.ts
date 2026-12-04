@@ -13,6 +13,7 @@ import { att } from "./ko/att";
 import { auto } from "./ko/auto";
 import { aw } from "./ko/aw";
 import { awake } from "./ko/awake";
+import { bai } from "./ko/bai";
 import { bb } from "./ko/bb";
 import { bot } from "./ko/bot";
 import { box } from "./ko/box";
@@ -196,6 +197,7 @@ export const ko: Record<Key, string> = {
   ...auto,
   ...aw,
   ...awake,
+  ...bai,
   ...bb,
   ...bot,
   ...box,

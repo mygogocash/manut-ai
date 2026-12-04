@@ -46,6 +46,7 @@ mod mcp_servers;
 mod move_project;
 mod omp_asks;
 mod outside_use;
+mod own_key;
 mod past_chats;
 mod zst;
 mod import_past;
@@ -126,6 +127,8 @@ struct Shell {
     /// Buddy's chats through the person's own coding agent (buddy_chat.rs), kept apart from the coding sessions' so a
     /// coding session's reset never stops one and the page can send them only what a conversation needs.
     buddy: Arc<ChatSessions>,
+    /// Buddy's answers through the person's own AI key (own_key.rs), so Stop can end one.
+    own_key: Arc<own_key::Chats>,
     /// The lanes' previews (preview.rs): each a project's dev server, started by the page in a lane's own folder.
     previews: Arc<preview::Previews>,
 }
@@ -2049,6 +2052,54 @@ async fn buddy_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether a key is kept for each provider Buddy can answer through (own_key.rs): `{openai, anthropic}` as booleans.
+/// The keys never come back to the page.
+#[tauri::command]
+async fn own_key_status() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(own_key::status).await.map_err(|e| e.to_string())?
+}
+
+/// Keep the key the person pasted for `provider` in the keychain, replacing one kept before. Not a key of that
+/// provider's shape: `refused`.
+#[tauri::command]
+async fn own_key_save(provider: String, key: String) -> Result<(), String> {
+    // wiped when this command is done with it
+    let key = Zeroizing::new(key);
+    tauri::async_runtime::spawn_blocking(move || own_key::save(&provider, &key)).await.map_err(|e| e.to_string())?
+}
+
+/// Remove the key kept for `provider`.
+#[tauri::command]
+async fn own_key_clear(provider: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || own_key::clear(&provider)).await.map_err(|e| e.to_string())?
+}
+
+/// Ask `provider` whether the key kept for it is good, with a request that costs nothing: `ok`, `none` or a reason
+/// (`bad_key`, `no_credit`, `busy`, `model`, `offline`, `failed`).
+#[tauri::command]
+async fn own_key_test(provider: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || own_key::test(&provider).map(String::from)).await.map_err(|e| e.to_string())?
+}
+
+/// Stream Buddy's answer to `lines` through the key kept for `provider`, with Buddy's instructions `system`. Events come
+/// on `on_event`: `{event:"delta", text}` and then one `{event:"done"}` or `{event:"error", kind}`.
+#[tauri::command]
+async fn own_key_chat(shell: State<'_, Shell>, provider: String, system: String, lines: Vec<own_key::Line>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    let chats = shell.own_key.clone();
+    tauri::async_runtime::spawn_blocking(move || own_key::chat(&chats, &provider, &system, &lines, move |out| {
+        let _ = on_event.send(out.wire());
+    }))
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Stop the answer `id` streaming through a key.
+#[tauri::command]
+async fn own_key_stop(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
+    shell.own_key.stop(id);
+    Ok(())
+}
+
 /// Stop every one of Buddy's chats: the page calls it before its first, since a reload keeps the shell and any chat
 /// the page before it started.
 #[tauri::command]
@@ -2568,6 +2619,7 @@ pub fn run() {
                 sessions: Sessions::for_app(user_home().unwrap_or_default()),
                 chats: ChatSessions::for_app(user_home().unwrap_or_default()),
                 buddy: ChatSessions::new(),
+                own_key: own_key::Chats::new(),
                 previews: preview::Previews::new(),
             });
             // the chats' turns keep the Mac awake from the core, whether or not a page is open (item 216b, session_core/turns.rs)
@@ -2833,6 +2885,12 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         buddy_file_save,
         buddy_close,
         buddy_close_all,
+        own_key_status,
+        own_key_save,
+        own_key_clear,
+        own_key_test,
+        own_key_chat,
+        own_key_stop,
         session_reveal,
         session_open_terminal,
         editors_installed,

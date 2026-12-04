@@ -13,6 +13,7 @@ import { att } from "./zh/att";
 import { auto } from "./zh/auto";
 import { aw } from "./zh/aw";
 import { awake } from "./zh/awake";
+import { bai } from "./zh/bai";
 import { bb } from "./zh/bb";
 import { bot } from "./zh/bot";
 import { box } from "./zh/box";
@@ -196,6 +197,7 @@ export const zh: Record<Key, string> = {
   ...auto,
   ...aw,
   ...awake,
+  ...bai,
   ...bb,
   ...bot,
   ...box,
