@@ -420,10 +420,13 @@ describe("the swipe in from the edge", () => {
 });
 
 // An approval waits while the drawer is over the page, since a sheet must not open under a cover. A drawer beside the page covers
-// nothing, so a menu left open when the screen widened must not hold the sheet back for ever.
+// nothing, so a menu left open when the screen widened must not hold the sheet back for ever, nor come back over it when the
+// screen narrows again.
 describe("a sheet that waits behind the drawer", () => {
-  it("is put up once the screen widens and the drawer is a sidebar beside the page, not a cover over it", async () => {
-    const widen = turningScreen();
+  /** A phone with its drawer open over a chat whose approval therefore waits, then the screen widened: returns what turns the
+   *  screen, with the sheet up beside the sidebar. */
+  async function widenedOverTheDrawer() {
+    const turn = turningScreen();
     let release!: () => void;
     const until = new Promise<void>((resolve) => {
       release = resolve;
@@ -438,10 +441,24 @@ describe("a sheet that waits behind the drawer", () => {
     await waitFor(() => expect(thread().querySelectorAll("[data-message]").length).toBeGreaterThan(0));
     expect(screen.queryByTestId("phone-sheet")).toBeNull();
     // the screen widens: the drawer is beside the page now, with no menu button to close it by
-    widen(true);
+    turn(true);
     expect(screen.queryByTestId("phone-menu")).toBeNull();
-    const sheet = await sheetOf();
+    return { turn, sheet: await sheetOf() };
+  }
+
+  it("is put up once the screen widens and the drawer is a sidebar beside the page, not a cover over it", async () => {
+    const { sheet } = await widenedOverTheDrawer();
     expect(within(sheet).getByRole("heading", { name: "Send a LINE broadcast" })).toBeTruthy();
+  });
+
+  it("is not covered by the drawer again when the screen narrows with the sheet still up", async () => {
+    const { turn, sheet } = await widenedOverTheDrawer();
+    turn(false);
+    // nobody opened the phone's drawer since it was left, so it stays shut, and the sheet is still the one thing in front
+    expect(screen.getByTestId("phone-menu")).toBeTruthy();
+    expect(drawerOpen()).toBe(false);
+    expect(screen.getByTestId("phone-sheet")).toBe(sheet);
+    expect(sheet.contains(document.activeElement)).toBe(true);
   });
 });
 

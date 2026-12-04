@@ -133,9 +133,13 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
   const candidateId = candidate?.id ?? null;
   const sheetOn = sheet !== null;
   // The drawer is a cover over the page on a phone only. On a tablet it is a sidebar beside the page and covers nothing, so a
-  // menu left open when the screen widened neither holds a sheet back nor makes the page modal.
+  // menu left open when the screen widened neither holds a sheet back nor makes the page modal; and the open state is let go
+  // of at the widening, or narrowing again would bring back a drawer that nobody opened, over whatever is in front by then.
   const drawerOpen = modal && menu;
   const modalOpen = drawerOpen || sheetOn;
+  useEffect(() => {
+    if (wide) setMenu(false);
+  }, [wide]);
   useEffect(() => {
     if (!sheetOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
   }, [sheetOn, candidateId, chatHost, chatId, drawerOpen]);
