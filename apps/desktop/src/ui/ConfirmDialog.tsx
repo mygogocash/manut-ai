@@ -10,20 +10,27 @@ import { composing } from "../lib/ime";
 const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]):not([type='radio']), input[type='radio']:checked:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 /** Keeps the keyboard inside an open dialog (`box`): the focus starts on `first` and goes back to it when it wanders out, Tab
- *  and Shift+Tab go round the dialog's own controls, and Esc runs `onEscape`. When the dialog goes, the focus goes back to what
- *  held it before it opened. ConfirmDialog keeps its card this way, and the look editor (pages/LookEditor.tsx) its own. */
+ *  and Shift+Tab go round the dialog's own controls, and Esc runs `onEscape`. A caller that names another `first` while the
+ *  dialog is open (the look editor's Keep editing while it asks) moves the focus there. When the dialog goes, the focus goes
+ *  back to what held it before it opened. ConfirmDialog keeps its card this way, and the look editor (pages/LookEditor.tsx) its own. */
 export function useDialogFocus(box: RefObject<HTMLElement | null>, first: RefObject<HTMLElement | null>, onEscape: () => void) {
   useEffect(() => {
     // The caller unmounts this dialog on every way out (a button, Esc, a click on the veil), so the one place that sees them all is
     // this cleanup: the focus goes back to what held it before the dialog opened, so a keyboard user is not dropped at the page's top.
     // Nothing held it (the page itself, as when the menu entry that opened the dialog went with its menu): the caller puts the
-    // focus back where it belongs, and this leaves it there.
+    // focus back where it belongs, and this leaves it there. What held it is read once, as the dialog opens, and given the focus
+    // only as the dialog goes: another `first` named while it is open is no way out, and handing the focus to the page behind
+    // then would let Enter press whatever opened the dialog.
     const held = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const before = held === document.body ? null : held;
-    first.current?.focus();
     return () => {
       if (before?.isConnected) before.focus();
     };
+  }, []);
+  // The focus moves to `first`, and to each control named after it, only once the effect above has read what held it: effects
+  // run in the order they are written, so this one must stay below that one.
+  useEffect(() => {
+    first.current?.focus();
   }, [first]);
   const cancel = useRef(onEscape);
   cancel.current = onEscape;
