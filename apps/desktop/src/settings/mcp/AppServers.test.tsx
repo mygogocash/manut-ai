@@ -190,6 +190,7 @@ describe("the rows", () => {
       ["earlier", "saved by an earlier version of the app, so no agent gets it"],
       ["reference", "hold ${, which an agent would fill in"],
       ["agent_folder", "runs from a folder an agent works in"],
+      ["unmarked", "added or changed outside the app (switched on included)"],
     ] as const) {
       const html = draw({ state: { kind: "list", list: { ...LIST, servers: [{ ...PROGRAM, withheld }, BEARER] } } });
       const held = row(html, "shop-db");

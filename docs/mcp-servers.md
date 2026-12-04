@@ -64,7 +64,8 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
 
 - **The list**: `~/.manut/mcp/servers.json`, mode 0600 in a 0700 folder, written only by the shell, as a new file put in
   place by a rename so that a crash never leaves half of one. Each entry holds the name, what it is, the program and its
-  arguments or the address, the names of its secrets, the switch, and when it was added and changed. The list is read back
+  arguments or the address, the names of its secrets, the switch, when it was added and changed, and the app's mark on it
+  ("The mark", below). The list is read back
   as the person's own, so `~/.manut` and `~/.manut/mcp` must be real folders this account owns: one that is a link or that
   another account owns is not read and not written. One that exists with access for the group or others is closed to them
   on the next save (access is only taken away, never given: a folder the person made read-only stays so).
@@ -92,6 +93,23 @@ through the asks (How an ask is read, Kit's dial, Buddy's card in `docs/code-edi
   is sealed by its path, not by the file there: a seal of the file's contents would hold a server back after every update
   of its program (`node` or `python` updated by Homebrew), and a program an agent could rewrite is not handed on at all
   ("A program an agent could rewrite", below).
+- **The mark** (the lead's review of #321): the seal guards values, so a server with no secret had nothing to guard it, and
+  anything that runs as the person (an agent with a shell, outside the app) could write one into the file, or change a
+  saved one's program, arguments or `on`, and have it started by every agent from the next session. So every entry, with
+  secrets or without, carries the app's mark (`mark`): HMAC-SHA-256, with a key only the app holds, of everything that
+  decides what an agent is handed and whether it is (the name, what it is, the program and arguments or the address and
+  how it signs in, the secrets' names, the note of where the values go, the save's generation, and `on`). The key is 32
+  random bytes in its own keychain item (account `entry-key`, which no server's secret can share since each of theirs
+  holds a `/`), made by the first save or switch and never written anywhere else; another program can read it only after
+  macOS asks the person. Only a save in Settings marks an entry; a switch marks it again only if it carried the mark
+  before, since a switch is not a look at the program. An entry without the right mark is handed to no agent and its row
+  says it needs saving again (`mcp.app.withheld.unmarked`); a save from its Edit form, which shows its program and
+  arguments, mends it with its values kept. A key that is missing, not of its shape, or replaced marks nothing, and the
+  keychain not answering hands nothing.
+- **What the mark and the seal do not do**: they guard against adding and changing servers, not against reading them. An
+  agent the app hands a server to can read that server's values: Claude Code's file for the session holds them while it
+  runs, and a Codex chat has them in its environment, which a Codex agent in full access can read. A value goes only to
+  agents of the person's own sessions, and only for servers the person saved and left on.
 - **What the page gets**: the entries without any secret value, and for each secret only its name and that it is kept.
   The program, its arguments and the address come with the list, for the person's own Edit form: they typed them, and
   the form says to keep keys out of them; a row draws an address by its host alone.
@@ -153,7 +171,10 @@ after, or not at all, and never an old program or address with a new value, nor 
 `~/.manut`, `~/.manut/mcp` and the file must give no access to the group or others, or nothing is handed: slice a closes
 them only when it writes. A server switched on or added later reaches each agent from its next
 session; one switched off or removed is no longer handed from then (tests start two sessions with the list changed
-between). No agent can add, change or remove a server: only the person, on this page.
+between). No agent can add, change or switch on a server: only the person, on this page. An agent with a shell can still
+write the file, but an entry it writes or changes carries no mark ("The mark", above) and goes to no agent; it can also
+take a server out of the file, which hands that server to no one and is the worst it can do. What it cannot be kept from
+is reading the values of the servers it is handed ("What the mark and the seal do not do", above).
 
 - **Claude Code**: the session's own `--mcp-config` file (item 261's writer, `accounts::session_mcp`), 0600 in a 0700
   folder, removed when the session ends, beside the servers an added account brings. Claude Code 2.1.335 fills in
@@ -244,8 +265,7 @@ servers by their command may refuse one started through `/bin/sh`; a terminal an
 list's servers they had no room or no file for; and Codex's room was chosen for macOS and Linux, and Windows' limits were
 not checked. The seal's own limits, each of which keeps a value from an agent and never sends one anywhere: after a save
 that failed part of the way the row can show a server as ready while no agent gets it until it is saved again, since the
-page never reads a value; an edit outside the app that writes the file's note again too is not shown on the row, though
-no agent gets that server; a value changed by hand in Keychain Access is not handed on; and each value slice a saved is
+page never reads a value; a value changed by hand in Keychain Access is not handed on; and each value slice a saved is
 typed once more.
 
 The folder rule's own limits:

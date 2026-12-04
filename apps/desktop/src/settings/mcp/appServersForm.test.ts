@@ -155,7 +155,7 @@ describe("the form for changing a server", () => {
       const f = formFrom({ ...PROGRAM, withheld });
       expect(isKept(f, f.secrets[0]!), withheld).toBe(false);
     }
-    for (const withheld of ["reference", "agent_folder"] as const) {
+    for (const withheld of ["reference", "agent_folder", "unmarked"] as const) {
       const f = formFrom({ ...PROGRAM, withheld });
       expect(isKept(f, f.secrets[0]!), withheld).toBe(true);
     }

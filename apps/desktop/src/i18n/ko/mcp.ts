@@ -63,6 +63,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.app.withheld.changed": "프로그램, 인수 또는 주소가 앱 밖에서 바뀌어서 어떤 에이전트도 받지 않아요. 편집에서 확인하고 저장하세요.",
   "mcp.app.withheld.earlier": "이전 버전의 앱에서 저장되어서 어떤 에이전트도 받지 않아요. 편집에서 비밀 값을 다시 입력하고 저장하세요.",
   "mcp.app.withheld.reference": "프로그램이나 인수에 ${가 있어서 에이전트가 자기 변수로 바꿔 버리므로 어떤 에이전트도 받지 않아요. 편집에서 빼 주세요.",
+  "mcp.app.withheld.unmarked": "앱 밖에서 추가되거나 바뀌었거나(켜기 포함) 이전 버전에서 저장되어서, 여기서 저장할 때까지 어떤 에이전트도 받지 않아요. 편집에서 프로그램, 인수 또는 주소를 확인하고 저장하세요.",
   "mcp.app.agents.program": "Claude Code, Codex, ACP 에이전트용",
   "mcp.app.agents.address": "Claude Code, Codex, 주소를 받는 ACP 에이전트용",
   "mcp.app.agents.off": "꺼짐: 어떤 에이전트도 받지 않아요",

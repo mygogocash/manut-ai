@@ -67,10 +67,10 @@ describe("reading the shell's list", () => {
   });
 
   it("keeps why a server is held back only when it is one of the reasons the page has words for", () => {
-    const servers = ["reference", "changed", "earlier", "agent_folder", "other", 5, null].map((withheld, i) => ({ ...SERVER, name: `s${i}`, withheld }));
+    const servers = ["reference", "changed", "earlier", "agent_folder", "unmarked", "other", 5, null].map((withheld, i) => ({ ...SERVER, name: `s${i}`, withheld }));
     const list = readList({ available: true, readable: true, keychain: true, servers });
-    expect(list.servers.map((s) => s.withheld)).toEqual(["reference", "changed", "earlier", "agent_folder", undefined, undefined, undefined]);
-    expect(list.servers[4]).not.toHaveProperty("withheld");
+    expect(list.servers.map((s) => s.withheld)).toEqual(["reference", "changed", "earlier", "agent_folder", "unmarked", undefined, undefined, undefined]);
+    expect(list.servers[5]).not.toHaveProperty("withheld");
   });
 
   it("keeps a server's digest only when it is 64 lower-case hex digits, as the shell writes one, and an empty one otherwise", () => {

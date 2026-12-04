@@ -64,6 +64,7 @@ export const mcp = {
   "mcp.app.withheld.changed": "Its program, arguments or address were changed outside the app, so no agent gets it. Choose Edit, check them and save.",
   "mcp.app.withheld.earlier": "It was saved by an earlier version of the app, so no agent gets it. Choose Edit, type its secret values again and save.",
   "mcp.app.withheld.reference": "Its program or arguments hold ${, which an agent would fill in from its own variables, so no agent gets it. Choose Edit and take it out.",
+  "mcp.app.withheld.unmarked": "It was added or changed outside the app (switched on included), or saved by an earlier version, so no agent gets it until you save it here. Choose Edit, check its program, arguments or address, and save.",
   "mcp.app.agents.program": "For Claude Code, Codex and the ACP agents",
   "mcp.app.agents.address": "For Claude Code, Codex and the ACP agents that take an address",
   "mcp.app.agents.off": "Off: no agent gets it",

@@ -63,6 +63,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.app.withheld.changed": "プログラム、引数、またはアドレスがアプリの外で変更されたため、どのエージェントも受け取りません。「編集」で確認して保存してください。",
   "mcp.app.withheld.earlier": "以前のバージョンのアプリで保存されたため、どのエージェントも受け取りません。「編集」で秘密の値をもう一度入力して保存してください。",
   "mcp.app.withheld.reference": "プログラムまたは引数に ${ が含まれていて、エージェントが自分の変数で置き換えてしまうため、どのエージェントも受け取りません。「編集」で取り除いてください。",
+  "mcp.app.withheld.unmarked": "アプリの外で追加または変更された（オンへの切り替えも含む）か、以前のバージョンで保存されたため、ここで保存するまでどのエージェントも受け取りません。「編集」でプログラム、引数、またはアドレスを確認して保存してください。",
   "mcp.app.agents.program": "Claude Code、Codex、ACP エージェント向け",
   "mcp.app.agents.address": "Claude Code、Codex、アドレスに対応する ACP エージェント向け",
   "mcp.app.agents.off": "オフ: どのエージェントも受け取りません",

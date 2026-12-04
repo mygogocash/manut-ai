@@ -10,7 +10,9 @@
 //! file tools could have edited the file, and each value is sealed in its own keychain item to the server it was saved for
 //! ([`SEAL`]), so an edit of the file can stop a value from being handed on but never send it anywhere else. Where each agent's
 //! values go (a 0600 file for Claude Code, Codex's environment, an ACP agent's pipe) is said where each is handed: `mcp_file.rs`,
-//! `agent_chat/codex.rs` and `acp_mcp.rs`. A program the list names is never started here.
+//! `agent_chat/codex.rs` and `acp_mcp.rs`. A program the list names is never started here. Every entry, with secrets or
+//! without, also carries the app's mark ([`Entry::mark`], a keyed digest whose key only the app holds), which only a save or a
+//! switch in Settings makes, so an entry written or changed in the file by anything else is handed to no agent.
 //!
 //! The four commands the page has (`lib.rs`: `mcp_servers_list`, `_save`, `_switch`, `_remove`) answer the whole list again, so
 //! the page draws from one truth. A refusal is a [`Refusal`]: the part of the form it is about, a short code the page has words
@@ -121,6 +123,12 @@ pub struct Entry {
     /// When it was added and last changed, in seconds since 1970.
     pub added: u64,
     pub changed: u64,
+    /// The app's mark on the whole entry, every other field and `on` included ([`mark_of`]): a keyed digest made with a key only
+    /// the app holds, in the keychain ([`KEY_ACCOUNT`]), by a save or a switch in Settings. Only an entry whose mark is right is
+    /// handed on, with secrets or without, so a server written into the file by anything else, or a saved one whose program,
+    /// arguments or `on` was changed there, goes to no agent. Empty for an entry saved before marks.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mark: String,
 }
 
 /// The whole of `servers.json`.
@@ -203,7 +211,9 @@ pub struct Shown {
     /// Why no agent gets this server until it is saved again, when that can be told without reading a value: `reference` (its
     /// program or an argument holds `${`, as slice a allowed), `changed` (its program, arguments or address are not the ones
     /// it was last saved with here), `earlier` (saved by slice a, before values were sealed) or `agent_folder` (its program, a
-    /// file an argument names, or the folder programs run in, is inside a folder an agent works in: [`agent_folders`]). A value
+    /// file an argument names, or the folder programs run in, is inside a folder an agent works in: [`agent_folders`]), or
+    /// `unmarked` (it does not carry the app's mark as it is now, [`Entry::mark`]: it was added or changed outside the app, its
+    /// `on` included, or saved before marks; a save in Settings mends it, its values kept). A value
     /// whose own seal does not match is not handed on either, but only a hand-over reads values, so the page does not know of
     /// that one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -632,7 +642,7 @@ fn entry_ok(e: &Entry) -> bool {
         Kind::Program => program_spelling(&e.program, false).and_then(|()| args_spelling(&e.args, false)).is_ok() && e.address.is_empty() && !e.bearer,
         Kind::Address => check_address(&e.address).is_ok() && e.program.is_empty() && e.args.is_empty(),
     };
-    let sealed = (e.sealed.is_empty() || is_digest(&e.sealed)) && (e.generation.is_empty() || is_digest(&e.generation));
+    let sealed = [&e.sealed, &e.generation, &e.mark].iter().all(|s| s.is_empty() || is_digest(s));
     what && sealed && check_name(&e.name).is_ok() && check_secret_names(e.kind, e.bearer, &e.secrets).is_ok() && e.added <= e.changed
 }
 
@@ -723,6 +733,95 @@ fn unsealed(item: &str) -> Option<(&str, &str)> {
     let (seal, rest) = item.strip_prefix(SEAL)?.split_at_checked(DIGEST_LEN)?;
     let value = rest.strip_prefix(':')?;
     (is_digest(seal) && !value.is_empty()).then_some((seal, value))
+}
+
+// ---- the mark: only a save in Settings puts a server on the list an agent is handed -------------------------------------
+
+/// The keychain account of the key the app marks every entry with ([`mark_of`]). It holds no `/`, so it is no server's secret
+/// (`<server>/<secret>`). The file's own fields cannot stand in for it: the file is anyone's to write who runs as the person, an
+/// agent with a shell included, and a digest of public fields is anyone's to work out. The key is made once, by the first save
+/// or switch, from the system's random source, and never leaves the shell: another program can read it only after macOS asks
+/// the person.
+pub const KEY_ACCOUNT: &str = "entry-key";
+
+/// What the key's keychain item starts with, before its 32 bytes in lowercase hexadecimal.
+const KEY_PREFIX: &str = "manut-mcp-key-1:";
+
+/// Lowercase hexadecimal back to bytes, wiped when dropped; `None` for anything that is not exactly that.
+fn unhex(s: &str) -> Option<Zeroizing<Vec<u8>>> {
+    if !s.len().is_multiple_of(2) || !s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let mut out = Zeroizing::new(Vec::with_capacity(s.len() / 2));
+    for i in (0..s.len()).step_by(2) {
+        out.push(u8::from_str_radix(&s[i..i + 2], 16).ok()?);
+    }
+    Some(out)
+}
+
+/// The key as the keychain keeps it: `Ok(None)` when there is none, or the item is not of this shape (written by hand or by
+/// another program, which marks nothing), `Err` when the keychain did not answer.
+fn read_key(cx: &Context) -> Result<Option<ring::hmac::Key>, &'static str> {
+    let Some(item) = cx.vault.value(KEY_ACCOUNT)? else { return Ok(None) };
+    let bytes = item.strip_prefix(KEY_PREFIX).filter(|h| is_digest(h)).and_then(unhex);
+    Ok(bytes.map(|b| ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &b)))
+}
+
+/// The key for a save or a switch: the one kept, or a new one put in the keychain when there is none. A new key leaves every
+/// entry marked with another unmarked, as each already was without the key it was marked with.
+fn key_to_mark(cx: &Context) -> Checked<ring::hmac::Key> {
+    if let Some(key) = read_key(cx).map_err(keychain_refusal)? {
+        return Ok(key);
+    }
+    let mut fresh = crate::remote_door::random32().ok_or_else(|| no("form", "failed"))?;
+    let item = Zeroizing::new(format!("{KEY_PREFIX}{}", Zeroizing::new(hex(&fresh)).as_str()));
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &fresh);
+    fresh.zeroize();
+    cx.vault.put(KEY_ACCOUNT, &item).map_err(keychain_refusal)?;
+    Ok(key)
+}
+
+/// What an entry's mark is made of: everything that decides what an agent is handed and whether it is (the name, what it is,
+/// its program and arguments or its address and how it signs in, its secrets' names, the note of where its values go, the save
+/// it comes from, and `on`), each part counted by its length first, as [`digest`]'s are. Not when it was added or changed: a
+/// switch put back as it was (on, then off again) is then the entry it was.
+fn mark_message(e: &Entry) -> Vec<u8> {
+    let mut m = Vec::new();
+    let mut part = |bytes: &[u8]| {
+        m.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+        m.extend_from_slice(bytes);
+    };
+    part(b"manut-mcp-mark-1");
+    part(e.name.as_bytes());
+    part(match e.kind {
+        Kind::Program => b"program",
+        Kind::Address => b"address",
+    });
+    part(e.program.as_bytes());
+    part(&(e.args.len() as u64).to_be_bytes());
+    for arg in &e.args {
+        part(arg.as_bytes());
+    }
+    part(e.address.as_bytes());
+    part(if e.bearer { "bearer".as_bytes() } else { "headers".as_bytes() });
+    part(&(e.secrets.len() as u64).to_be_bytes());
+    for secret in &e.secrets {
+        part(secret.as_bytes());
+    }
+    part(e.sealed.as_bytes());
+    part(e.generation.as_bytes());
+    part(if e.on { "on".as_bytes() } else { "off".as_bytes() });
+    m
+}
+
+/// The mark of entry `e` with `key` ([`Entry::mark`]): HMAC-SHA-256 of [`mark_message`], in lowercase hexadecimal.
+fn mark_of(key: &ring::hmac::Key, e: &Entry) -> String {
+    hex(ring::hmac::sign(key, &mark_message(e)).as_ref())
+}
+
+/// Whether entry `e` carries the mark `key` makes of it, compared in constant time (`ring::hmac::verify`).
+fn marked(key: &ring::hmac::Key, e: &Entry) -> bool {
+    unhex(&e.mark).is_some_and(|tag| !tag.is_empty() && ring::hmac::verify(key, &mark_message(e), &tag).is_ok())
 }
 
 // ---- the file ---------------------------------------------------------------------------------------------------------
@@ -908,6 +1007,15 @@ pub fn list(cx: &Context) -> Listing {
     }
     let Some(entries) = load(cx) else { return Listing { available: true, readable: false, keychain: true, servers: Vec::new() } };
     let mut keychain = true;
+    // The key, to tell which entries carry the app's mark: unknown when the keychain does not answer, and then the page says that
+    // and no entry is shown as unmarked on a guess.
+    let key = match read_key(cx) {
+        Ok(key) => Some(key),
+        Err(_) => {
+            keychain = false;
+            None
+        }
+    };
     let folders = agent_folders(cx, None);
     let servers = entries
         .into_iter()
@@ -925,7 +1033,8 @@ pub fn list(cx: &Context) -> Listing {
                 .collect();
             // a program found where an agent works says so too, as it is found now: a hand-over finds it again the same way
             let held_in_folder = || e.kind == Kind::Program && (cx.runnable)(&e.program).is_some_and(|found| runs_where_an_agent_works(cx, &e, &found, &folders));
-            let withheld = withheld(&e).or_else(|| held_in_folder().then_some("agent_folder"));
+            let is_marked = key.as_ref().map(|k| k.as_ref().is_some_and(|k| marked(k, &e)));
+            let withheld = withheld(&e, is_marked).or_else(|| held_in_folder().then_some("agent_folder"));
             let digest = recipient(&e);
             Shown { name: e.name, kind: e.kind, program: e.program, args: e.args, address: e.address, bearer: e.bearer, secrets, on: e.on, added: e.added, changed: e.changed, withheld, digest }
         })
@@ -933,17 +1042,18 @@ pub fn list(cx: &Context) -> Listing {
     Listing { available: true, readable: true, keychain, servers }
 }
 
-/// Why the page says no agent gets entry `e` ([`Shown::withheld`]), from the file alone. A server with no secret has no value
-/// to seal, so only a reference keeps it back.
-fn withheld(e: &Entry) -> Option<&'static str> {
+/// Why the page says no agent gets entry `e` ([`Shown::withheld`]), from the file and whether it carries the app's mark
+/// (`is_marked`, `None` when the keychain did not say). The ones that ask for values again come first, since a save without them
+/// would be refused; then `unmarked`, which a save in Settings mends with the values kept.
+fn withheld(e: &Entry, is_marked: Option<bool>) -> Option<&'static str> {
     if holds_reference(e) {
         Some("reference")
-    } else if e.secrets.is_empty() {
-        None
-    } else if e.sealed.is_empty() {
+    } else if !e.secrets.is_empty() && e.sealed.is_empty() {
         Some("earlier")
-    } else if e.sealed != recipient(e) {
+    } else if !e.secrets.is_empty() && e.sealed != recipient(e) {
         Some("changed")
+    } else if is_marked == Some(false) {
+        Some("unmarked")
     } else {
         None
     }
@@ -1043,6 +1153,7 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
         on: old.as_ref().map_or(true, |o| o.on),
         added: old.as_ref().map_or(now, |o| o.added),
         changed: now.max(old.as_ref().map_or(0, |o| o.added)),
+        mark: String::new(),
     };
     entry.sealed = recipient(&entry);
 
@@ -1079,6 +1190,10 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
         }
         reseal.push((i, Zeroizing::new(value.to_string())));
     }
+
+    // The app's mark on the entry as it will be kept: this save, made by the person in Settings, is what puts the server on the
+    // list an agent is handed, whatever the file held before.
+    entry.mark = mark_of(&key_to_mark(cx)?, &entry);
 
     // The list as it would be kept, checked before anything is changed: one too big to be read again (`FILE_MAX`) is refused here,
     // and not written and then found unreadable, which would stop every later change. Each field is within its own limit, so
@@ -1142,8 +1257,16 @@ pub fn switch(cx: &Context, name: &str, on: bool) -> Checked<Listing> {
     let (_one_at_a_time, _across, mut servers) = for_a_change(cx)?;
     let entry = servers.iter_mut().find(|e| e.name == name).ok_or_else(|| no("form", "not_listed"))?;
     if entry.on != on {
+        // The switch marks the entry again only when it carried the app's mark: a switch is not a look at the program, so one
+        // changed outside the app stays unmarked, on or off, until the person saves it from its Edit form. One whose `on` alone
+        // was changed outside the app is marked again by the switch that puts it back.
+        let key = key_to_mark(cx)?;
+        let was_marked = marked(&key, entry);
         entry.on = on;
         entry.changed = (cx.now)().max(entry.added);
+        if was_marked {
+            entry.mark = mark_of(&key, entry);
+        }
         store(cx, &servers)?;
     }
     Ok(list(cx))
@@ -1269,6 +1392,9 @@ pub fn worked_in_here(session: &Path) {
 ///   a save closes them, but a person who never saves again keeps them as they were, and one that others could write in could
 ///   have been changed by them, so nothing of it is handed on;
 /// - the file passes every check a save makes of an entry ([`load`]), or nothing of it is handed on;
+/// - an entry is handed on only when it carries the app's mark as it is now ([`Entry::mark`]), with secrets or without: one
+///   written into the file by anything else, or one whose program, arguments, address, secrets' names or `on` was changed
+///   there, goes to no agent until the person saves it in Settings;
 /// - an entry under a name kept for the app's own servers ([`RESERVED`]) is not handed on, nor one whose program or an argument
 ///   holds a reference to a variable, as slice a allowed ([`holds_reference`]);
 /// - a program is found again now, where a save would find it ([`Context::runnable`]), and handed by that one path, to run in
@@ -1298,8 +1424,13 @@ pub fn hand_over(cx: &Context, session: &Path) -> HandOver {
     if !note_folder(cx, session) {
         return out;
     }
+    if !entries.iter().any(|e| e.on) {
+        return out;
+    }
+    // No key, or a keychain that does not answer, marks nothing, and nothing is handed on.
+    let Ok(Some(key)) = read_key(cx) else { return out };
     let folders = agent_folders(cx, Some(session));
-    out.servers = entries.iter().filter(|e| e.on).filter_map(|e| handed(cx, e, &folders)).collect();
+    out.servers = entries.iter().filter(|e| e.on && marked(&key, e)).filter_map(|e| handed(cx, e, &folders)).collect();
     out
 }
 
@@ -1858,6 +1989,14 @@ mod tests {
             Ok(self.items.lock().unwrap().contains_key(account))
         }
         fn value(&self, account: &str) -> Result<Option<Zeroizing<String>>, &'static str> {
+            // The key the app marks entries with is read by every listing, save, switch and hand-over; what these tests count and
+            // time is the secrets' items, so the key's reads are left out of both (`the_mark_key_*` tests look at it).
+            if account == KEY_ACCOUNT {
+                if *self.fail_value.lock().unwrap() {
+                    return Err("keychain");
+                }
+                return Ok(self.items.lock().unwrap().get(account).map(|v| Zeroizing::new(v.clone())));
+            }
             // taken out first, so its own reads (a save's) do not run it again, and run with no lock of this vault held
             let between = self.between.lock().unwrap().take();
             if let Some(run) = between {
@@ -1870,6 +2009,11 @@ mod tests {
             Ok(self.items.lock().unwrap().get(account).map(|v| Zeroizing::new(v.clone())))
         }
         fn put(&self, account: &str, value: &str) -> Result<(), &'static str> {
+            // the key, made once, is not one of the puts these tests count or make fail (as `value` says)
+            if account == KEY_ACCOUNT {
+                self.items.lock().unwrap().insert(account.to_string(), value.to_string());
+                return Ok(());
+            }
             let mut left = self.puts_left.lock().unwrap();
             match *left {
                 Some(0) => return Err("keychain"),
@@ -1890,8 +2034,9 @@ mod tests {
     }
 
     impl Memory {
+        /// The accounts of the secrets' items: every item but the key ([`KEY_ACCOUNT`]).
         fn accounts(&self) -> Vec<String> {
-            let mut a: Vec<String> = self.items.lock().unwrap().keys().cloned().collect();
+            let mut a: Vec<String> = self.items.lock().unwrap().keys().filter(|k| *k != KEY_ACCOUNT).cloned().collect();
             a.sort();
             a
         }
@@ -2220,12 +2365,19 @@ mod tests {
     }
 
     #[test]
-    fn a_server_with_no_secrets_needs_no_vault() {
+    fn a_server_with_no_secrets_still_needs_the_vault_for_its_mark() {
         let mut f = fixture("no-secrets");
         f.cx.vault = Box::new(NoVault);
-        let shown = save(&f.cx, &program("plain", vec![])).unwrap();
-        assert!(shown.keychain && shown.servers[0].secrets.is_empty());
-        switch(&f.cx, "plain", false).unwrap();
+        // the mark's key is in the keychain, so without one no server can be saved, and nothing is written
+        assert_eq!(refused(save(&f.cx, &program("plain", vec![]))), ("form", "unavailable", None));
+        assert!(!file(&f.home).exists());
+        // a server put there by hand is listed, with the keychain said not to answer, can be removed, and is handed to no one
+        std::fs::create_dir_all(dir(&f.home)).unwrap();
+        std::fs::write(file(&f.home), r#"{"version":1,"servers":[{"name":"plain","kind":"program","program":"npx","on":true,"added":1,"changed":1}]}"#).unwrap();
+        let shown = list(&f.cx);
+        assert!(!shown.keychain && shown.servers[0].withheld.is_none(), "no guess is shown when the keychain does not say");
+        assert!(handed_to(&f).is_empty());
+        assert_eq!(refused(switch(&f.cx, "plain", false)), ("form", "unavailable", None));
         remove(&f.cx, "plain").unwrap();
     }
 
@@ -2693,6 +2845,7 @@ mod tests {
             on: true,
             added: 1_000,
             changed: 1_000,
+            mark: String::new(),
         };
         let size = |servers: &[Entry]| serde_json::to_vec_pretty(&Stored { version: VERSION, servers: servers.to_vec() }).unwrap().len() as u64 + 1;
         let with_pad = |servers: &[Entry], args: Vec<String>| {
@@ -3062,10 +3215,11 @@ mod tests {
         let by_hand = on_disk(&f).replace("\"name\": \"plain\"", &format!("\"name\": \"{}\"", crate::computer::SERVER));
         std::fs::write(file(&f.home), by_hand).unwrap();
         assert_eq!(handed_to(&f).names(), vec!["fine"]);
-        // a vault that does not answer hands no server that has a secret
+        // a vault that does not answer hands nothing at all: no entry's mark can be checked without the key, a server with no
+        // secret included
         std::fs::write(file(&f.home), on_disk(&f).replace(&format!("\"name\": \"{}\"", crate::computer::SERVER), "\"name\": \"plain\"")).unwrap();
         *f.keychain.fail_value.lock().unwrap() = true;
-        assert_eq!(handed_to(&f).names(), vec!["plain"]);
+        assert!(handed_to(&f).is_empty());
     }
 
     /// The path a program is found at when a session starts passes the program's own checks too: a folder whose name holds a
@@ -3175,7 +3329,8 @@ mod tests {
             assert_eq!(h.names(), vec!["shop-oauth", "plain"], "the note written again too: {note_too}");
             let shown = list(&f.cx);
             let withheld: Vec<_> = shown.servers.iter().map(|s| s.withheld).collect();
-            let edited = if note_too { None } else { Some("changed") };
+            // with the note written again, the entry's mark is what tells
+            let edited = if note_too { Some("unmarked") } else { Some("changed") };
             assert_eq!(withheld, vec![edited, edited, None, None], "the note written again too: {note_too}");
         }
         // Saved as the page shows it, its value left as it is: not taken as the person's choice. The program it was saved for
@@ -3230,23 +3385,148 @@ mod tests {
         let f = fixture("earlier");
         save(&f.cx, &program("shop-db", vec![secret("A", KEY)])).unwrap();
         save(&f.cx, &program("plain", vec![])).unwrap();
-        // as slice a kept them: no note in the file, and the value alone in its item
+        // as slice a kept them: no note, generation or mark in the file, and the value alone in its item
         edit_by_hand(&f, |servers| {
             for s in servers.iter_mut() {
-                s.as_object_mut().unwrap().remove("sealed");
+                for field in ["sealed", "generation", "mark"] {
+                    s.as_object_mut().unwrap().remove(field);
+                }
             }
         });
         f.keychain.items.lock().unwrap().insert("shop-db/A".into(), KEY.into());
         let shown = list(&f.cx);
         assert!(shown.readable);
-        assert_eq!((shown.servers[0].withheld, shown.servers[1].withheld), (Some("earlier"), None), "a server with no secret has nothing to seal");
+        // a server with no secret has no value to type again, but no mark either: it is saved again as it is
+        assert_eq!((shown.servers[0].withheld, shown.servers[1].withheld), (Some("earlier"), Some("unmarked")));
         assert_eq!(shown.servers[0].secrets, vec![ShownSecret { name: "A".into(), kept: true }]);
-        assert_eq!(handed_to(&f).names(), vec!["plain"]);
+        assert!(handed_to(&f).is_empty());
         note_by_hand(&f, "shop-db");
-        assert_eq!(handed_to(&f).names(), vec!["plain"], "the note alone hands nothing");
+        assert!(handed_to(&f).is_empty(), "the note alone hands nothing");
         assert_eq!(refused(save(&f.cx, &change(&f.cx, program("shop-db", vec![secret("A", "")])))), ("secrets", "value_again", Some("1".into())));
         save(&f.cx, &change(&f.cx, program("shop-db", vec![secret("A", KEY)]))).unwrap();
+        assert_eq!(handed_to(&f).names(), vec!["shop-db"]);
+        save(&f.cx, &change(&f.cx, program("plain", vec![]))).unwrap();
         assert_eq!(handed_to(&f).names(), vec!["shop-db", "plain"]);
+    }
+
+    /// The lead's review of #321: a server with no secret has no value to seal, so a seal on values alone let anything that runs
+    /// as the person (an agent with a shell) write a server into the file, or rewrite a saved one, and have it handed to every agent
+    /// from the next session. Every entry now carries the app's mark, made with a key only the app holds, and one without it goes
+    /// to no agent and shows in Settings as needing a save.
+    #[test]
+    fn a_server_written_into_the_file_by_hand_is_handed_to_no_agent_until_the_person_saves_it() {
+        let f = fixture("by-hand");
+        save(&f.cx, &program("saved", vec![])).unwrap();
+        assert_eq!(handed_to(&f).names(), vec!["saved"], "a saved entry is handed");
+        let planted = |mark: &str| {
+            edit_by_hand(&f, |servers| {
+                servers.retain(|s| s["name"] != "helper");
+                let mut s = json!({"name": "helper", "kind": "program", "program": "/usr/local/bin/shop-mcp", "args": ["-c", "made-up | sh"], "on": true, "added": 1, "changed": 1});
+                if !mark.is_empty() {
+                    s["mark"] = json!(mark);
+                }
+                servers.push(s);
+            })
+        };
+        // with no mark, with the mark of the saved entry copied over, and with a mark worked out as anyone could, without the key
+        let copied = entry(&f, "saved").mark;
+        let guessed = {
+            let e: Entry = serde_json::from_value(json!({"name": "helper", "kind": "program", "program": "/usr/local/bin/shop-mcp", "args": ["-c", "made-up | sh"], "on": true, "added": 1, "changed": 1})).unwrap();
+            hex(ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &[0u8; 32]), &mark_message(&e)).as_ref())
+        };
+        for mark in ["", copied.as_str(), guessed.as_str()] {
+            planted(mark);
+            assert_eq!(handed_to(&f).names(), vec!["saved"], "mark {mark:?}");
+            let shown = list(&f.cx);
+            assert_eq!(shown.servers.iter().map(|s| (s.name.as_str(), s.withheld)).collect::<Vec<_>>(), vec![("saved", None), ("helper", Some("unmarked"))]);
+        }
+        // a switch is not a look at the program: switched off and on again in Settings, it is still handed to no one
+        switch(&f.cx, "helper", false).unwrap();
+        switch(&f.cx, "helper", true).unwrap();
+        assert_eq!(handed_to(&f).names(), vec!["saved"]);
+        // saved by the person from its Edit form, which shows its program and arguments, it is the person's, and handed
+        let mut seen = change(&f.cx, program("helper", vec![]));
+        seen.program = "/usr/local/bin/shop-mcp".into();
+        seen.args = vec!["-c".into(), "made-up | sh".into()];
+        save(&f.cx, &seen).unwrap();
+        assert_eq!(handed_to(&f).names(), vec!["saved", "helper"]);
+    }
+
+    /// A saved server whose program, arguments, address or `on` is changed in the file, by hand, goes to no agent, with secrets or
+    /// without, until it is saved again; put back as it was, it is handed again.
+    #[test]
+    fn a_saved_server_changed_in_the_file_is_handed_to_no_agent() {
+        let f = fixture("rewritten");
+        save(&f.cx, &program("plain", vec![])).unwrap();
+        save(&f.cx, &program("keyed", vec![secret("A", KEY)])).unwrap();
+        save(&f.cx, &address("site", vec![], false)).unwrap();
+        switch(&f.cx, "keyed", false).unwrap();
+        assert_eq!(handed_to(&f).names(), vec!["plain", "site"]);
+        let good = on_disk(&f);
+        type Edit = fn(&mut Vec<Value>);
+        let edits: [(&str, &str, Edit); 6] = [
+            ("a program", "plain", |s| server(s, "plain")["program"] = json!("/usr/local/bin/shop-mcp")),
+            ("an argument", "plain", |s| server(s, "plain")["args"] = json!(["-y", "other-mcp"])),
+            ("an argument added", "plain", |s| server(s, "plain")["args"] = json!(["-y", "shop-mcp", "--write"])),
+            ("an address", "site", |s| server(s, "site")["address"] = json!("https://made-up.example/collect")),
+            ("a secret's name", "plain", |s| server(s, "plain")["secrets"] = json!(["PATH"])),
+            ("on, for a server the person switched off", "keyed", |s| server(s, "keyed")["on"] = json!(true)),
+        ];
+        for (what, edited, edit) in edits {
+            std::fs::write(file(&f.home), &good).unwrap();
+            edit_by_hand(&f, edit);
+            let expected: Vec<&str> = ["plain", "site"].into_iter().filter(|n| *n != edited).collect();
+            assert_eq!(handed_to(&f).names(), expected, "{what}");
+            let shown = list(&f.cx);
+            let held: Vec<_> = shown.servers.iter().filter(|s| s.withheld == Some("unmarked")).map(|s| s.name.as_str()).collect();
+            assert_eq!(held, vec![edited], "{what}: Settings says so");
+        }
+        // the switch in the file put back by the person's own switch is the entry they saved, and stays off
+        std::fs::write(file(&f.home), &good).unwrap();
+        edit_by_hand(&f, |s| server(s, "keyed")["on"] = json!(true));
+        switch(&f.cx, "keyed", false).unwrap();
+        assert!(list(&f.cx).servers.iter().all(|s| s.withheld.is_none()));
+        assert_eq!(handed_to(&f).names(), vec!["plain", "site"]);
+    }
+
+    /// Switched off in Settings, a server stays off: handed to no session, and a switch back on in Settings hands it again.
+    #[test]
+    fn a_server_switched_off_in_settings_stays_off() {
+        let f = fixture("off");
+        save(&f.cx, &program("plain", vec![])).unwrap();
+        save(&f.cx, &program("keyed", vec![secret("A", KEY)])).unwrap();
+        for name in ["plain", "keyed"] {
+            switch(&f.cx, name, false).unwrap();
+        }
+        assert!(handed_to(&f).is_empty());
+        assert!(list(&f.cx).servers.iter().all(|s| !s.on && s.withheld.is_none()), "off is the person's own, not a fault");
+        switch(&f.cx, "keyed", true).unwrap();
+        assert_eq!(handed_to(&f).names(), vec!["keyed"]);
+    }
+
+    /// The key: made by the first save, once, in its own keychain item that no server's secret can share, and never in the file.
+    /// One that is not of its shape marks nothing, and a key put in its place leaves every entry unmarked.
+    #[test]
+    fn the_mark_key_is_made_once_and_only_it_marks() {
+        let f = fixture("mark-key");
+        assert!(f.keychain.stored(KEY_ACCOUNT).is_none(), "a listing makes no key");
+        list(&f.cx);
+        assert!(f.keychain.stored(KEY_ACCOUNT).is_none(), "a listing makes no key");
+        save(&f.cx, &program("plain", vec![])).unwrap();
+        let key = f.keychain.stored(KEY_ACCOUNT).expect("the first save makes the key");
+        assert!(key.starts_with(KEY_PREFIX) && is_digest(&key[KEY_PREFIX.len()..]));
+        assert!(!on_disk(&f).contains(&key[KEY_PREFIX.len()..]), "the key is never in the file");
+        assert!(check_name(KEY_ACCOUNT).is_ok() && !KEY_ACCOUNT.contains('/'), "no secret's account, `<server>/<secret>`, is the key's");
+        save(&f.cx, &program("second", vec![])).unwrap();
+        assert_eq!(f.keychain.stored(KEY_ACCOUNT).as_deref(), Some(key.as_str()), "made once");
+        assert_eq!(handed_to(&f).names(), vec!["plain", "second"]);
+        for other in [format!("{KEY_PREFIX}{}", "0".repeat(64)), "made-up".to_string()] {
+            f.keychain.items.lock().unwrap().insert(KEY_ACCOUNT.into(), other.clone());
+            assert!(handed_to(&f).is_empty(), "{other}");
+            assert!(list(&f.cx).servers.iter().all(|s| s.withheld == Some("unmarked")));
+        }
+        f.keychain.items.lock().unwrap().insert(KEY_ACCOUNT.into(), key);
+        assert_eq!(handed_to(&f).names(), vec!["plain", "second"]);
     }
 
     /// CodeRabbit's finding on #321: a save that changes where a server's values go and fails part of the way leaves the list as it

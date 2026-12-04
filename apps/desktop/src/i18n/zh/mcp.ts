@@ -63,6 +63,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.app.withheld.changed": "它的程序、参数或地址在应用之外被改过，所以没有智能体会拿到它。选择“编辑”，检查后保存。",
   "mcp.app.withheld.earlier": "它是旧版本的应用保存的，所以没有智能体会拿到它。选择“编辑”，重新填写密钥后保存。",
   "mcp.app.withheld.reference": "它的程序或参数里有 ${，智能体会用它自己的变量把它替换掉，所以没有智能体会拿到它。选择“编辑”把它去掉。",
+  "mcp.app.withheld.unmarked": "它是在应用之外添加或改动的（包括被打开），或是旧版本保存的，所以在你在这里保存之前，没有智能体会拿到它。选择“编辑”，检查它的程序、参数或地址后保存。",
   "mcp.app.agents.program": "供 Claude Code、Codex 和 ACP 智能体使用",
   "mcp.app.agents.address": "供 Claude Code、Codex 和支持地址的 ACP 智能体使用",
   "mcp.app.agents.off": "已关闭：没有智能体会拿到它",

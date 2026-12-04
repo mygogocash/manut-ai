@@ -46,9 +46,11 @@ export interface AppServer {
 /** `reference`: its program or an argument holds `${`, as slice a allowed. `changed`: its program, arguments or address are not the ones its
  *  values were saved for here, so it was changed outside the app. `earlier`: saved by slice a, before each value was sealed to its server.
  *  `agent_folder`: its program, a file an argument names, or the folder programs run in is inside a folder an agent works in (a project a
- *  session started in, a lane), where that agent could rewrite what runs; it is handed on again once it is moved out. */
-export type Withheld = "reference" | "changed" | "earlier" | "agent_folder";
-const WITHHELD: readonly Withheld[] = ["reference", "changed", "earlier", "agent_folder"];
+ *  session started in, a lane), where that agent could rewrite what runs; it is handed on again once it is moved out. `unmarked`: it does not
+ *  carry the mark only a save or a switch in Settings puts on it (`mcp_servers::Entry::mark`), so it was added or changed outside the app, its
+ *  `on` included, or saved before marks; a save from its Edit form mends it, and its values are kept. */
+export type Withheld = "reference" | "changed" | "earlier" | "agent_folder" | "unmarked";
+const WITHHELD: readonly Withheld[] = ["reference", "changed", "earlier", "agent_folder", "unmarked"];
 
 /** The whole list (`mcp_servers::Listing`). */
 export interface AppServersList {
