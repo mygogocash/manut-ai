@@ -86,6 +86,7 @@ import { mode } from "./ja/mode";
 import { move } from "./ja/move";
 import { mp } from "./ja/mp";
 import { nav } from "./ja/nav";
+import { nc } from "./ja/nc";
 import { needs } from "./ja/needs";
 import { nextstep } from "./ja/nextstep";
 import { note } from "./ja/note";
@@ -271,6 +272,7 @@ export const ja: Record<Key, string> = {
   ...move,
   ...mp,
   ...nav,
+  ...nc,
   ...needs,
   ...nextstep,
   ...note,

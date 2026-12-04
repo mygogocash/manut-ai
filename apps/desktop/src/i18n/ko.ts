@@ -86,6 +86,7 @@ import { mode } from "./ko/mode";
 import { move } from "./ko/move";
 import { mp } from "./ko/mp";
 import { nav } from "./ko/nav";
+import { nc } from "./ko/nc";
 import { needs } from "./ko/needs";
 import { nextstep } from "./ko/nextstep";
 import { note } from "./ko/note";
@@ -271,6 +272,7 @@ export const ko: Record<Key, string> = {
   ...move,
   ...mp,
   ...nav,
+  ...nc,
   ...needs,
   ...nextstep,
   ...note,

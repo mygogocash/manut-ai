@@ -87,6 +87,7 @@ import { mode } from "./en/mode";
 import { move } from "./en/move";
 import { mp } from "./en/mp";
 import { nav } from "./en/nav";
+import { nc } from "./en/nc";
 import { needs } from "./en/needs";
 import { nextstep } from "./en/nextstep";
 import { note } from "./en/note";
@@ -272,6 +273,7 @@ export const en = {
   ...move,
   ...mp,
   ...nav,
+  ...nc,
   ...needs,
   ...nextstep,
   ...note,

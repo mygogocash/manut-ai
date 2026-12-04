@@ -58,7 +58,7 @@
   color: var(--aui-muted);
   white-space: nowrap;
 }
-.ui-mode:hover:not(:disabled) {
+.ui-mode:hover:not(:disabled, [aria-disabled="true"]) {
   color: var(--aui-ink);
 }
 .ui-mode[aria-pressed="true"],
@@ -67,7 +67,9 @@
   color: var(--aui-ink);
   box-shadow: 0 0 0 1px var(--aui-border);
 }
-.ui-mode:disabled {
+/* One choice off on its own (item 324) looks as the whole switch does when off: it stays focusable to say why. */
+.ui-mode:disabled,
+.ui-mode[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -566,11 +568,12 @@ textarea.k-in {
 .k-seg .ui-mode {
   cursor: pointer;
 }
-.k-seg .ui-mode:hover:not(:disabled, [aria-checked="true"], [aria-pressed="true"]) {
+.k-seg .ui-mode:hover:not(:disabled, [aria-disabled="true"], [aria-checked="true"], [aria-pressed="true"]) {
   background: var(--hov);
   color: var(--aui-ink);
 }
-.k-seg .ui-mode:disabled {
+.k-seg .ui-mode:disabled,
+.k-seg .ui-mode[aria-disabled="true"] {
   cursor: default;
 }
 
