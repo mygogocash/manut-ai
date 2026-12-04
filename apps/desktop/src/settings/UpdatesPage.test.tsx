@@ -6,6 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
+import { CHANNEL_EVENT } from "../sidebar/updateChannel";
 import { resetUpdates } from "../sidebar/updateState";
 import type { PendingUpdate, UpdateHost } from "../sidebar/updater";
 import { UpdatesPage } from "./UpdatesPage";
@@ -215,6 +216,71 @@ describe("Settings › Updates", () => {
       await click(q("update-retry", host));
       await click(q("update-go"));
       expect(tries.n).toBe(2);
+    });
+  });
+
+  describe("the question to restart belongs to the offer it was asked about, and goes with it (CodeRabbit on #478)", () => {
+    /** The watcher asks again at once when the channel changes: the way to make a check in a test. */
+    const recheck = () =>
+      act(async () => {
+        window.dispatchEvent(new Event(CHANNEL_EVENT));
+      });
+
+    it("closes when a check withdraws the release, and a later offer waits for its own press", async () => {
+      const stand = withHost({ check: async () => pending("1.8.0") });
+      await open();
+      await click(q("update-restart", host));
+      expect(q("update-confirm")).not.toBeNull();
+      stand.check = async () => null;
+      await recheck();
+      expect(q("update-status", host)?.dataset.state).toBe("current");
+      expect(q("update-confirm")).toBeNull();
+      // the same release is offered again: nobody has asked about it this time, so no dialog opens by itself
+      stand.check = async () => pending("1.8.0");
+      await recheck();
+      expect(q("update-status", host)?.dataset.state).toBe("ready");
+      expect(q("update-confirm")).toBeNull();
+      expect(q("update-restart", host)?.getAttribute("aria-expanded")).toBe("false");
+      // its own press asks
+      await click(q("update-restart", host));
+      expect(q("update-confirm")?.textContent).toContain("Update to 1.8.0?");
+    });
+
+    it("closes when a check finds another release, and the keyboard goes to the button for it", async () => {
+      const stand = withHost({ check: async () => pending("1.8.0") });
+      await open();
+      await click(q("update-restart", host));
+      expect(q("update-confirm")?.textContent).toContain("Update to 1.8.0?");
+      stand.check = async () => pending("1.9.0");
+      await recheck();
+      expect(q("update-confirm")).toBeNull();
+      expect(text()).toContain("Version 1.9.0 is ready");
+      expect(q("update-restart", host)?.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(q("update-restart", host));
+    });
+
+    it("stays open when a check finds the release it is about again", async () => {
+      // each check builds a new object for the same version, as the updater does
+      withHost({ check: async () => pending("1.8.0") });
+      await open();
+      await click(q("update-restart", host));
+      await recheck();
+      expect(q("update-confirm")?.textContent).toContain("Update to 1.8.0?");
+      expect(q("update-restart", host)?.getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it("is the same for Retry: it closes with its offer, and a later offer does not open it", async () => {
+      const { tries, stand } = await failedOnce();
+      await click(q("update-retry", host));
+      expect(q("update-confirm")).not.toBeNull();
+      stand.check = async () => null;
+      await recheck();
+      expect(q("update-confirm")).toBeNull();
+      stand.check = async () => pending("1.8.0");
+      await recheck();
+      expect(q("update-status", host)?.dataset.state).toBe("ready");
+      expect(q("update-confirm")).toBeNull();
+      expect(tries.n).toBe(1);
     });
   });
 

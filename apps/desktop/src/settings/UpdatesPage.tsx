@@ -48,7 +48,14 @@ function Bar({ pct, label }: { pct: number; label: string }) {
 /** What the page says of the update, by how it is going: one row, which a screen reader hears when it changes (a download's
  *  percentage is a bar, not a sentence to read out at every step). */
 function Status({ v, online }: { v: UpdateView; online: boolean }) {
-  const [asking, setAsking] = useState(false);
+  const { state } = v;
+  const version = v.version;
+  /** The release a question to restart could be about: the one that is ready, or the one a try failed on. Null while there is none. */
+  const offered = state.kind === "ready" || state.kind === "failed" ? state.update.version : null;
+  /** The release the question was opened for. The question is about that offer and no other (CodeRabbit on #478), so it is open only
+   *  while that release is still the one on offer, and the effect below clears it when it is not. */
+  const [askedFor, setAskedFor] = useState<string | null>(null);
+  const asking = askedFor !== null && askedFor === offered;
   const [later, setLater] = useState(false);
   /** The button that asked (Restart to update, or Retry): the keyboard goes back to it when the question is cancelled. */
   const asker = useRef<HTMLButtonElement>(null);
@@ -59,9 +66,15 @@ function Status({ v, online }: { v: UpdateView; online: boolean }) {
     refocus.current = false;
     asker.current?.focus();
   }, [asking]);
+  // A question does not outlive its offer. When a check withdraws the release, or finds another one, the question closes with it, and a
+  // later offer waits for its own press of Restart or Retry, where it used to open the dialog by itself. The keyboard went with the dialog,
+  // so it goes back to the button when there is one drawn for the release now on offer.
+  useEffect(() => {
+    if (askedFor === null || askedFor === offered) return;
+    setAskedFor(null);
+    if (offered !== null) asker.current?.focus();
+  }, [askedFor, offered]);
 
-  const { state } = v;
-  const version = v.version;
   /** The confirm that stands before an install, for a ready version and for a failed try alike (the side menu's button asks both ways, so
    *  Retry is no way round it: CodeRabbit on #478). It names the sessions that are running and what becomes of them, and installs only on
    *  its "Update and restart". Cancel and Esc give the keyboard back to the button that asked. */
@@ -73,10 +86,10 @@ function Status({ v, online }: { v: UpdateView; online: boolean }) {
         running={runningLine(ss.list, (r) => sessionMode(ss.agents, r))}
         onCancel={() => {
           refocus.current = true;
-          setAsking(false);
+          setAskedFor(null);
         }}
         onConfirm={() => {
-          setAsking(false);
+          setAskedFor(null);
           void installUpdate(update);
         }}
       />
@@ -114,7 +127,7 @@ function Status({ v, online }: { v: UpdateView; online: boolean }) {
       "failed",
       <>
         <Row title={t("upd.downloadFailed")} hint={state.error}>
-          <button ref={asker} type="button" className="st-btn" onClick={() => setAsking(true)} aria-haspopup="dialog" aria-expanded={asking} data-testid="update-retry">
+          <button ref={asker} type="button" className="st-btn" onClick={() => setAskedFor(update.version)} aria-haspopup="dialog" aria-expanded={asking} data-testid="update-retry">
             {t("upd.retry")}
           </button>
         </Row>
@@ -130,7 +143,7 @@ function Status({ v, online }: { v: UpdateView; online: boolean }) {
       <>
         <Row title={t("upd.ready", { version: update.version })} hint={t(later ? "upd.laterHint" : "upd.readyHint")}>
           <span className="st-pair">
-            <button ref={asker} type="button" className="st-btn dark" onClick={() => setAsking(true)} aria-haspopup="dialog" aria-expanded={asking} data-testid="update-restart">
+            <button ref={asker} type="button" className="st-btn dark" onClick={() => setAskedFor(update.version)} aria-haspopup="dialog" aria-expanded={asking} data-testid="update-restart">
               {t("upd.restartNow")}
             </button>
             {!later && (
