@@ -554,7 +554,7 @@ describe("a shop the person owns", () => {
     ],
     schedules: [],
     attention: [],
-    team: { paused: true, since: NOW - 120_000, members: ["pim", "ton"] },
+    team: { paused: true, since: NOW - 120_000, members: ["pim", "ton"], names: { pim: "Mook" }, faceRevs: { pim: 7 } },
     routines: [{ id: "rt-1", name: "Weekly post", action: "send", member: "pim", when: "Every Monday at 10:00", timeZone: "Asia/Bangkok", asksFirst: true, paused: false, next: NOW + 3_600_000, trigger: { kind: "weekly", weekdays: [1], at: "10:00", extra: "RAW-TRIGGER-SECRET" } }],
     questions: [{ id: "q1", text: "What is the one thing customers ask you most?" }],
   });
@@ -584,7 +584,9 @@ describe("a shop the person owns", () => {
     expect(s.shops?.[0].work?.questions).toEqual([]);
     // the viewed shop's work is the pages' own, as the host shows it
     expect(s.tasks.map((x) => x.id)).toEqual(["worker-task-1"]);
-    expect(s.team).toEqual({ paused: true, since: NOW - 120_000, members: ["pim", "ton"] });
+    // The names the owner gave are kept; a face never is, so a kept read shows none until the API answers (item 238h).
+    expect(s.team).toEqual({ paused: true, since: NOW - 120_000, members: ["pim", "ton"], names: { pim: "Mook" }, faceRevs: {} });
+    expect(text).not.toContain('"faceRevs"');
     expect(s.routines?.map((r) => r.id)).toEqual(["rt-1"]);
   });
 

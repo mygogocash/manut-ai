@@ -70,6 +70,9 @@ export const AUDIT_ACTIONS = [
   "routine.ran",
   "team.paused",
   "team.resumed",
+  // A member's display name or face changed (item 238h): the member by its id, never the name or the picture.
+  "team.renamed",
+  "team.face_changed",
   "template.applied",
   "question.answered",
   // The people around the shop (people-store.ts): the owner's changes from their own session or through the console, and
@@ -221,6 +224,8 @@ export const AUDIT_SUBJECT_KEYS = [
   "threadId",
   // A Stripe Checkout Session's id (`cs_…`, stripe-payments.ts): the payment link it stands for is never kept.
   "checkoutId",
+  // A team member (`nam`, `pim` or `ton`), for a change to its display name or face (item 238h).
+  "memberId",
 ] as const;
 export type AuditSubject = Partial<Record<(typeof AUDIT_SUBJECT_KEYS)[number], string>>;
 

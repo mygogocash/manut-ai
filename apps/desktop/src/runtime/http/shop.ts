@@ -72,6 +72,11 @@ export interface ShopTeam {
   since: number | null;
   /** the members on, in the roster's order (`nam`, `pim`, `ton`), then any this build does not know, as written */
   members: string[];
+  /** the display names the owner gave members, by member (`nam`, `pim`, `ton`), and none for a member left on the roster's own */
+  names: Record<string, string>;
+  /** when each member's face last changed, as the API's revision: a face is read again only when its revision moved. A member with
+   *  no entry has none. The pictures themselves are never part of a read. */
+  faceRevs: Record<string, number>;
 }
 
 /** One of the team's routines as `GET /v1/routines` says it, the timing in the API's words (`@manut/routine-rules`). */
@@ -371,12 +376,36 @@ function membersOf(v: unknown): string[] {
   return [...ROSTER_ORDER.filter((m) => named.includes(m)), ...named.filter((m) => !(ROSTER_ORDER as readonly string[]).includes(m))];
 }
 
+/** The names a read lists: only a roster member's, only text, one line of at most 64 characters. A name this build cannot read is
+ *  left out, so the member shows under the roster's own. */
+export function decodeNames(v: unknown): Record<string, string> {
+  if (!isObj(v)) return {};
+  const names: Record<string, string> = {};
+  for (const member of ROSTER_ORDER) {
+    const name = v[member];
+    if (typeof name === "string" && name.trim() !== "" && [...name].length <= 64 && !/[\p{Cc}\u2028\u2029]/u.test(name)) names[member] = name;
+  }
+  return names;
+}
+
+/** The face revisions a read lists: only a roster member's, only a whole number above zero. */
+export function decodeFaceRevs(v: unknown): Record<string, number> {
+  if (!isObj(v)) return {};
+  const revs: Record<string, number> = {};
+  for (const member of ROSTER_ORDER) {
+    const rev = v[member];
+    if (typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0) revs[member] = rev;
+  }
+  return revs;
+}
+
 /** `GET /v1/routines`' team, or null when the answer has none this build can read: a team it cannot read is never shown
  *  as one that is at work. */
 export function decodeTeam(json: unknown): ShopTeam | null {
   const team = isObj(json) && isObj(json.team) ? json.team : null;
   if (!team || typeof team.paused !== "boolean") return null;
-  return { paused: team.paused, since: team.paused ? ms(team.since) : null, members: membersOf(team.members) };
+  return { paused: team.paused, since: team.paused ? ms(team.since) : null, members: membersOf(team.members), names: decodeNames(team.names),
+    faceRevs: decodeFaceRevs(team.faceRevs) };
 }
 
 /** `GET /v1/routines`' routines, in the order the API listed them (the order they were made). One with no id is kept in

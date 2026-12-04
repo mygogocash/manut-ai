@@ -64,7 +64,15 @@ export type RoutineView = {
   lastRun: RoutineRun | null;
 };
 
-export type TeamView = { paused: boolean; since: string | null; members: WorkerMember[] };
+export type TeamView = {
+  paused: boolean;
+  since: string | null;
+  members: WorkerMember[];
+  /// The display names the owner gave (item 238h), and when each face last changed: a face is read again only when its
+  /// revision moved (`GET /v1/team/face`).
+  names: Partial<Record<WorkerMember, string>>;
+  faceRevs: Partial<Record<WorkerMember, number>>;
+};
 export type RoutinesView = { tenant: string; team: TeamView; routines: RoutineView[] };
 
 /// What a request may say about a new routine. Everything is checked; nothing is trusted.
@@ -122,7 +130,8 @@ function rulesOf(routine: StoredRoutine): Routine {
 }
 
 export function teamView(team: Team): TeamView {
-  return { paused: team.paused, since: team.since, members: team.members ? [...team.members] : [...WORKERS] };
+  return { paused: team.paused, since: team.since, members: team.members ? [...team.members] : [...WORKERS],
+    names: { ...team.names }, faceRevs: { ...team.faceRevs } };
 }
 
 export function routineView(routine: StoredRoutine, team: Team, lastRun: RoutineRun | null, nowMs: number): RoutineView {
