@@ -1537,6 +1537,11 @@ so a sign-in removed or broken since it was queued takes its origins with it, an
 
 With no step waiting the answer is `{ steps: [] }`, and the switches, consent and the audit log are not touched.
 
+Each step handed out shows in its attempt's events at once as a running tool call (`toolStarted`, the same event its
+report lands later), through the task object's control path, so a person reading the task sees what the outpost is
+doing while it does it; a write step's shows only once the begin gate began it. It never extends the attempt's lease. A
+row that could not land holds nothing back: the step is handed out all the same, and its report lands the row whole.
+
 A write step (`submit`) is checked further before it leaves. It needs `officeExternalWrites` too: while that switch is
 off it is refused for good (`feature_disabled`), and the outpost's read steps are still handed out. Its `origins` are
 its page's origin alone, while that is still an origin of the write's sign-in, working and naming the step's member
@@ -1585,7 +1590,11 @@ The outcome lands in the attempt's events as two agent events, a tool call in th
 "Sign in to Shopee Seller Centre") and `{ type: "toolUpdated", id: stepId, update: { status, output } }`, where `status`
 is `completed` or `failed` and `output` is the read's text or the failure's code. They are appended by the control
 plane only while the attempt runs (active, its lease and deadline not passed, its task not settled), and they never
-extend its lease. The worker sees the outcome only once it has landed.
+extend its lease. The worker sees the outcome only once it has landed. The `toolStarted` is the one that landed as the
+step was handed out, sent again: a reader keeps one row per call id, so a second start changes nothing, and one that
+never landed is made whole. A step whose report is taken back, or that is never reported, gets no end in the events
+(nothing may land then: consent was withdrawn, or the attempt ended); the step's own state, which the worker reads,
+says how it ended.
 
 A read whose text holds the password of any of the shop's sign-ins is taken as `failed` with `text_withheld`, and the
 text is kept nowhere: the answer is `{ step: { stepId, state: "failed" } }`.

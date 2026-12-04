@@ -661,7 +661,7 @@ describe("browser steps", () => {
     await refusal(await mac.report(read.stepId, { outcome: "done", text: "Shipped" }), 403, "consent_required");
     await consent(s.tenant, true);
     // What it read is kept nowhere, and nothing of it landed in the attempt's events: only the row it started as it
-    // was handed out, which the attempt's end settles.
+    // was handed out, with no end, since nothing may land while consent is withdrawn.
     expect(await outcome(nam, read.stepId)).toEqual({ ...read, state: "refused", code: "consent_required" });
     expect(JSON.stringify(await stepRecords(s.tenant))).not.toContain("Shipped");
     expect(JSON.stringify(await landed(s, nam.job.attemptId))).not.toContain("Shipped");

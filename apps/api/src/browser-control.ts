@@ -142,7 +142,8 @@ function stepsAnswer(steps: OutpostStep[]): Response {
 /// 6. Each step handed out shows in the attempt's events as a running tool call (`toolStarted`, through the task
 ///    object's control path, as the outcome lands), so the person sees what the outpost is doing while it does it, and
 ///    the report later ends that row. A row that could not land holds nothing back: the step is handed out all the same,
-///    and its report lands the row whole.
+///    and its report lands the row whole. A report taken back lands no end, since nothing may land then; the step's own
+///    state says how it ended.
 ///
 /// Each step handed out or refused writes `browser_step.fetched`, by the outpost, with ids only.
 async function fetchSteps(request: Request, env: RedeemEnv, flags: JobFlags): Promise<Response> {
