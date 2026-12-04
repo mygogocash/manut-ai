@@ -1837,6 +1837,30 @@ own view, and a copy kept by applying each event, as today's client does, makes 
 copies kept that way had drifted from the machine's view after their replay, which is why the changes are built from
 the order now.
 
+#### What 278b built (4 Dec 2026)
+
+Point 1 of "What crosses the wire", in `publish` in `apps/desktop/src/remote/serve.ts`. The decisions are in
+`docs/decisions/278b-chat-in-front.md`. Nothing a person sees changed and no words were added: today's client already
+applies every event only for the chat on its screen and only the `state` of its other chats, and its own channel's
+front is that chat, since it names it by `open`, and by `catchup` after a gap or a redial.
+
+- **By the front.** Each change to a chat a device watches is still numbered in its journal. A `state` event goes by
+  `push` to every channel of the device, a channel that has named no chat included, since a chat's state is its row in
+  the list. Every other event goes by `pushSession` only to the channels whose chat in front it is (the `fronts` 278a
+  keeps), and to none when no channel of the device has it in front.
+- **Shown only when sent.** A device is recorded as shown an ask only when an event carrying it was sent to one of its
+  channels. An ask held back, or a revision of it held back, is refused as `changed` until a `catchup` or an `open`
+  carried it. Recording less than was shown can only make the machine refuse an answer, never take one for an ask the
+  device did not see (R1).
+- **The channel's checks are as they were.** `pushSession` is the host's existing per-stream send (terminals and status
+  use it), over the same sealed stream and the same device check, so the relay and the local door carry the chat in
+  front exactly as they carried the rest.
+
+Tests: `serve.test.ts` (a channel with two chats is sent the other's `state` only and a catch-up brings the rest; an ask
+held back, or changed out of front, cannot be allowed, declined or answered until a catch-up carried it; two channels of
+one device keep their own fronts, a channel with no front gets only states, and a channel's end leaves the other's
+front) and `localRoad.test.ts` (one device by the relay and by the local door, each sent its own chat in front).
+
 ### 14. Machines kept for a role
 
 T3 Code's documents name no feature like this. The nearest are a desktop that only reaches other machines ("Desktop app
