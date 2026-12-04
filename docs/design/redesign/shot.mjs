@@ -14,7 +14,8 @@ if (!page) {
   console.error("usage: shot.mjs <page> <section id or -> <out.png> [dark]");
   process.exit(1);
 }
-const browser = await chromium.launch();
+// SHOT_BROWSER names another Chromium to use when the one Playwright installs is not on this machine.
+const browser = await chromium.launch(process.env.SHOT_BROWSER ? { executablePath: process.env.SHOT_BROWSER } : {});
 const tab = await browser.newPage({ viewport: { width: 1280, height: 1000 }, colorScheme: scheme === "dark" ? "dark" : "light" });
 await tab.goto(pathToFileURL(path.join(here, page)).href);
 await tab.waitForTimeout(800);

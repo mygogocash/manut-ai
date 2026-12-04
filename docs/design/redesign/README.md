@@ -38,6 +38,9 @@ node docs/design/redesign/shot.mjs flows/chat.html <section id> /tmp/out.png    
 node docs/design/redesign/shot.mjs flows/chat.html <section id> /tmp/out.png dark   # dark
 ```
 
+It needs the desktop app's dependencies and a browser, once per checkout: `pnpm install`, then
+`pnpm --filter ./apps/desktop exec playwright install chromium`.
+
 A section's id is in the page's own table of contents (`grep -o 'id="[^"]*"' docs/design/redesign/flows/chat.html`).
 
 ## Rules for building from it
