@@ -175,6 +175,12 @@ describe("Release desktop: secrets", () => {
     assert.match(job("windows"), /needs: \[mac, linux\]/);
   });
 
+  // Item 305: a release carries the production API address from a repository variable, unset until the owner sets it.
+  it("gives every build the API address from the repository variable, and nothing else", () => {
+    const uses = [...code.matchAll(/^\s+MANUT_API_ORIGIN:\s*(.*)$/gm)].map((m) => m[1]);
+    assert.deepEqual(uses, Array(4).fill("${{ vars.MANUT_API_ORIGIN }}"));
+  });
+
   it("falls back to an unsigned build and says so in the summary, so a missing secret does not fail the run", () => {
     assert.match(code, /steps\.apple\.outputs\.signed != 'true'/);
     assert.match(code, /UNSIGNED build/);

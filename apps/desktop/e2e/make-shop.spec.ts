@@ -122,6 +122,9 @@ test.describe("connected to an API that has not opened sign-ups", () => {
           switch (url.pathname) {
             case "/v1/shops/new":
               return answer(403, { error: "sign_ups_closed" });
+            // the first workspace signing in asks for (item 305), closed as every environment is until the owner opens it
+            case "/v1/shops/first":
+              return answer(403, { error: "sign_ups_closed" });
             case "/v1/shops":
               return answer(200, { shops: [] });
             case "/v1/approvals":
@@ -158,5 +161,13 @@ test.describe("connected to an API that has not opened sign-ups", () => {
     const sent = await page.evaluate(() =>
       (window as unknown as { __sent: { method: string; path: string; body: unknown }[] }).__sent.filter((s) => s.path === "/v1/shops/new"));
     expect(sent).toEqual([{ method: "POST", path: "/v1/shops/new", body: { name: "Khao Hom", ownerName: "Dao", template: null } }]);
+  });
+
+  test("asks once for the person's first workspace, in their words, and nothing more while sign-ups are closed", async ({ page }) => {
+    await openDeveloper(page);
+    await expect(page.getByTestId("make-shop")).toBeVisible();
+    const firsts = () => page.evaluate(() =>
+      (window as unknown as { __sent: { method: string; path: string; body: unknown }[] }).__sent.filter((s) => s.path === "/v1/shops/first"));
+    await expect.poll(firsts).toEqual([{ method: "POST", path: "/v1/shops/first", body: { name: "My workspace", ownerName: "Owner" } }]);
   });
 });

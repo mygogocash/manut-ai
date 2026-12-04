@@ -153,6 +153,10 @@ export interface HostOptions {
   /** How the live feed opens a socket (feed.ts): the page's own WebSocket in the app. Without it, or for an origin the
    *  app's CSP gives no socket, there is no feed and the minute's read is all there is. */
   feed?: { open: OpenSocket };
+  /** Whether a read that finds the person in no workspace asks the API to make their first one (item 305, `landInFirst`).
+   *  The app's own host does (`sharedHttpHost`); a host made without it does not, so a test of something else sees only the
+   *  requests it is about. */
+  landInFirst?: boolean;
 }
 
 const notFound = () => new OpError("not_found", t("rt.notFound"));
@@ -170,7 +174,7 @@ const notYetShow = (): never => {
 const FAILURE_TEXT: Record<ReadFailure, Parameters<typeof t>[0]> = { signed_out: "rt.signedOut", offline: "rt.offline", unavailable: "rt.unavailable" };
 /** The API's refusals of a shop of one's own that the page has words for; any other is the API not making it. */
 const MAKE_REFUSALS: ReadonlySet<string> = new Set(["sign_ups_closed", "invalid_name", "invalid_owner_name", "unknown_template", "too_many_shops",
-  "sign_ups_full"]);
+  "sign_ups_full", "too_many_from_here"]);
 /** What a shop the person helps at answers about its team: it is its owner's to see and change. */
 const ownerOnly = (shop: ShopRow) => new OpError("owner_only", t("rt.ownerOnly", { owner: shop.owner, shop: shop.name }));
 
@@ -294,6 +298,10 @@ export class HttpHost {
   /** The shops the person's place in ended while this ran, newest first: the account row says so until the app starts
    *  again, and their asks close in these words. */
   private departed: { shop: ShopRow; departure: Departure }[] = [];
+  /** Whether this sign-in already asked the API for the person's first workspace (item 305), so a read that finds them in
+   *  none asks once, not every minute: a refusal (sign-ups closed, a limit) stands until the next sign-in or start. */
+  private firstAsked = false;
+  private readonly asksFirst: boolean;
   /** The read an earlier run kept, looked at once for the outage that is on, and for whom (a new sign-in is a new look). */
   private onDisk: { tenant: string; read: CachedRead } | null = null;
   private clients = 0;
@@ -327,6 +335,7 @@ export class HttpHost {
     this.keeping = opts.keeping ?? (() => true);
     this.shopSessions = opts.shops ?? new ShopSessions(opts.session, this.now);
     this.devices = opts.devices ?? new DeviceWatch();
+    this.asksFirst = opts.landInFirst === true;
     const url = opts.feed ? feedUrl(opts.session.origin) : null;
     this.feeds = opts.feed && url
       ? new ShopFeeds({ url, open: opts.feed.open, now: this.now, link: { look: (shop) => this.lookAtFeed(shop), ping: () => this.onFeedPing() } })
@@ -400,6 +409,7 @@ export class HttpHost {
     this.forgotten += 1;
     this.viewing = null;
     this.departed = [];
+    this.firstAsked = false;
     this.attempt = 0;
     this.show("connecting", NO_CACHE);
   }
@@ -419,6 +429,7 @@ export class HttpHost {
       this.forgotten += 1;
       this.viewing = null;
       this.departed = [];
+      this.firstAsked = false;
       this.show("signed_out", NO_CACHE);
       // The shops listed were the session's: the account row and the switcher stop naming them (a deleted account's shop
       // above all, item 124).
@@ -495,14 +506,35 @@ export class HttpHost {
    *  some, each one's asks with its own session, and the one viewed as the pages' shop. A shop the person's place in
    *  ended on the way is said so at once (`depart`), whatever else the read finds. */
   private async readAll(): Promise<ShopRead> {
-    const listed = await listShops(this.session);
+    let listed = await listShops(this.session);
     if (!listed.ok) return { ok: false, failure: listed.failure };
+    if (await this.landInFirst(listed.shops)) {
+      listed = await listShops(this.session);
+      if (!listed.ok) return { ok: false, failure: listed.failure };
+    }
     const read = await this.shopSessions.readAll(listed.shops);
     this.depart(read.left, listed.shops);
     if (!read.ok) return { ok: false, failure: read.failure };
     if (read.parts.length) return { ok: true, snapshot: this.atShops(read.parts, read.unreadable, this.now()) };
     // In no shop, or every one left in this very read: the signed-in tenant, as before shops.
     return readShop(this.session, this.now);
+  }
+
+  /** Signing in lands a person in a workspace of their own (item 305; docs/pilot-api.md, "Your first workspace"): the first read
+   *  of a sign-in that finds them in none asks the API once to make one, named in their language, and views it. Answers
+   *  whether the list should be read again: a workspace was made, or the API says they already have one (another device made
+   *  it a moment ago). Nothing is asked for a person whose place in a workspace ended while this ran: they left it, and a new
+   *  one appearing in its place would be a surprise. Any refusal (sign-ups closed, a limit, an API from before the route)
+   *  leaves the screens as they were for someone in no workspace. */
+  private async landInFirst(shops: readonly ShopRow[]): Promise<boolean> {
+    if (!this.asksFirst || shops.length || this.firstAsked || this.departed.length) return false;
+    this.firstAsked = true;
+    const made = await this.shopSessions.first({ name: t("signup.name"), ownerName: t("signup.ownerName") });
+    if (made.kind === "made") {
+      this.viewing = made.shop.id;
+      return true;
+    }
+    return made.kind === "refused" && made.code === "has_workspace";
   }
 
   /** A read of several shops, viewing the one the person chose while it is still theirs, else the first listed. The pages

@@ -33,6 +33,7 @@ const run = vi.hoisted(() => ({ origin: null as string | null, session: null as 
 vi.mock("../runtime/link", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../runtime/link")>()),
   startedOrigin: () => run.origin,
+  signInOrigin: () => run.origin,
   useSignIn: () => run.session,
 }));
 vi.mock("../runtime", async (importOriginal) => ({
@@ -97,6 +98,13 @@ describe("with no API to sign in to", () => {
     expect(html).not.toContain("signin-noapi");
     expect(html).toMatch(/data-testid="dev-restart"[^>]*>Restart to apply</);
     expect(words(html)).toContain("Restarting stops the terminals it runs and other agents' chats; Claude Code and Codex chats carry on, except a helper's.");
+  });
+
+  it("offers that restart as opening the person's workspace when signing in at the build's API saved it (item 305)", () => {
+    const html = draw({ signIn: SIGNED_IN, restart: true, opens: true });
+    expect(html).toMatch(/data-testid="dev-restart"[^>]*>Open your workspace</);
+    expect(words(html)).toContain("You're signed in. Your workspace opens when Manut AI starts again, which closes any terminals open in the app.");
+    expect(words(html)).not.toContain("Restart to apply");
   });
 
   it("calls the restart when it is pressed", () => {

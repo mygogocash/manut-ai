@@ -31,6 +31,10 @@ export default defineConfig({
     __MANUT_APP_STORE__: JSON.stringify(process.env.MANUT_APP_STORE === "1"),
     __MANUT_NIGHTLY__: JSON.stringify(/^\d+\.\d+\.\d+-nightly(?:\.|$)/.test(buildVersion)),
     __MANUT_ALPHA_KEY__: JSON.stringify(holdsAlphaKey),
+    // The API address the build carries (item 305; src/runtime/setting.ts, `builtInOrigin`), from MANUT_API_ORIGIN, which
+    // the release and nightly workflows set from a repository variable. An address is public by nature; the page checks it
+    // again as any typed address is checked, and an empty or unreadable one is no address, so the build behaves as before.
+    __MANUT_API_ORIGIN__: JSON.stringify((process.env.MANUT_API_ORIGIN ?? "").trim()),
   },
   test: { environment: "node", setupFiles: ["src/testSetup.ts"], include: ["src/**/*.test.ts", "src/**/*.test.tsx"] },
 } as never);

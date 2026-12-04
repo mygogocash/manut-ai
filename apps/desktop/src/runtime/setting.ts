@@ -36,6 +36,22 @@ export function parseOrigin(text: string): { ok: true; origin: string } | { ok: 
   return { ok: true, origin: `${url.protocol}//${url.host}` };
 }
 
+// The API address a release or nightly build carries (item 305), from MANUT_API_ORIGIN at build time (vite.config.ts). A
+// build with none, a test or a developer's own build, has the empty string, and a page served by something other than
+// Vite has no such name at all.
+declare const __MANUT_API_ORIGIN__: string | undefined;
+const BUILT_IN = typeof __MANUT_API_ORIGIN__ === "string" ? __MANUT_API_ORIGIN__ : "";
+
+/** The API address this build carries, checked as a typed one is (`parseOrigin`), or null when it carries none or one that
+ *  would not pass: such a build behaves as one with none, Practice until someone types an address in Settings › Developer.
+ *  It is where an owner signs in from Welcome and Settings › General, with nothing typed (docs/decisions/305-self-serve-signup.md);
+ *  Developer's field stays the override. `raw` is for tests. */
+export function builtInOrigin(raw: string = BUILT_IN): string | null {
+  if (!raw.trim()) return null;
+  const parsed = parseOrigin(raw);
+  return parsed.ok ? parsed.origin : null;
+}
+
 /** The host and port of an origin, as the mode line names it ("dev.manut.xyz"). */
 export function hostOf(origin: string): string {
   try {

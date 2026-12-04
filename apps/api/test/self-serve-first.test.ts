@@ -35,8 +35,8 @@ async function post(path: string, init: { authorization?: string; body?: unknown
 }
 
 const first = (person: SignedIn, init: { body?: unknown; source?: string } = {}, target?: Env) =>
-  post("/v1/shops/first", { authorization: person.headers.authorization, body: init.body ?? FIRST, source: init.source },
-    target);
+  post("/v1/shops/first", { authorization: person.headers.authorization, body: init.body ?? FIRST,
+    ...(init.source === undefined ? {} : { source: init.source }) }, target);
 
 /// Signs `email` in through the real email code exchange, as the desktop's sign-in does.
 async function emailSignIn(email = `person-${crypto.randomUUID().slice(0, 8)}@example.org`): Promise<SignedIn> {
