@@ -39,6 +39,7 @@ import { pilotRoute } from "./pilot";
 import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
 import { jobsStopRoute } from "./jobs-stop";
+import { jobsRedoRoute } from "./jobs-redo";
 import { relayEnabled, relayPath, relayRoute, relaySourceGroup } from "./relay";
 import { webPushKey } from "./web-push";
 import { apnsConfig } from "./apns";
@@ -1019,6 +1020,10 @@ export default {
     // approval, since it ends work and sends nothing. Its requests close only by approval-core's own rule.
     const stopped = await jobsStopRoute(request, url, env);
     if (stopped) return stopped;
+    // The owner asking for a member's job again with a note (jobs-redo.ts): a new attempt on the same task, which only drafts, so
+    // no approval is asked; what would leave the app still asks through approval-core.
+    const redone = await jobsRedoRoute(request, url, env, { flags: () => featureFlags(env) });
+    if (redone) return redone;
 
     // Capability flags and kill switches. Operator only: sessions never
     // reach this, so a compromised device cannot re-enable cloud work.
