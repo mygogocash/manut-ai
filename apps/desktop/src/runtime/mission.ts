@@ -153,6 +153,11 @@ export type OlderState = "more" | "end";
 export interface MissionOps {
   "jobs.list": { params: Record<string, never>; result: { jobs: JobRow[]; older?: OlderState } };
   "jobs.get": { params: { job: string }; result: Job };
+  /** Replay as a test: the job done again as a new job that only drafts and sends nothing (no recipients, no rule to keep), so
+   *  the owner can see how it would go today without anything leaving the shop. It answers the new job, which History lists. It
+   *  is refused `paused` while Pause everyone holds the job's member, since a pause starts nothing new. Practice answers it;
+   *  the connected runtime says Not yet until the API has a route that runs a task as a draft (item 237a). */
+  "jobs.replay": { params: { job: string }; result: Job };
   /** Reads the next page of the shop's older work, from where the newest read stopped or the last page ended, and answers where
    *  that leaves the list. The lists it changes (`jobs.list`, `activity.list`) are read again by the screen that asked. It is
    *  refused `offline` while only a kept read is shown or the API cannot be reached, and `unavailable` for a page that cannot be

@@ -276,7 +276,9 @@ const WEEK = [1, 2, 3, 4, 5, 6, 0] as const;
 const dayName = (d: number) => weekdayName(new Date(2023, 0, 1 + d));
 const MONTH_DAYS = Array.from({ length: 28 }, (_, i) => i + 1);
 
-function RoutineFormView({ p, f }: { p: RoutinesPaneProps; f: RoutineForm }) {
+/** The New routine form. The job page draws it too, filled in from a job (Do this whenever, src/pages/jobActions.ts), so a
+ *  routine made there is made by the very form and rules Customize uses. */
+export function RoutineFormView({ p, f }: { p: Pick<RoutinesPaneProps, "ui" | "dispatch" | "onAdd">; f: RoutineForm }) {
   const set = (patch: Partial<RoutineForm>) => p.dispatch({ type: "set", patch });
   const busy = p.ui.saving;
   const timeOfDay = f.when === "daily" || f.when === "weekly" || f.when === "monthly";

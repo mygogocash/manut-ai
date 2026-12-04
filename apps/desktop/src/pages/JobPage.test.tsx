@@ -1,13 +1,16 @@
 // The job view, drawn with react-dom/server as smoke.test.tsx draws the first screen. The view is drawn from the job the
 // runtime gives it, and the jobs here are the demo runtime's own, started at 10:00 so the canvas's timeline ("Proposed
 // 09:10 · You approved 09:14 · Sent 09:14 · Checked 09:20") comes out of its real data.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import type { Job } from "../runtime/mission";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { LOADING, type Load } from "./load";
 import { JobView, jobQuestion, REDO_IDLE, settledRedo, type JobViewProps } from "./JobPage";
+import { REPLAY_START, routineFormFor, WRONG_START, type WrongUi } from "./jobActions";
+import { ROUTINES_START } from "./routines";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
@@ -40,8 +43,19 @@ function draw(over: Partial<JobViewProps> & { load: Load<Job> }) {
       onBack={noop}
       hood
       onHood={noop}
-      unwired={null}
-      onUnwired={noop}
+      panel={null}
+      onPanel={noop}
+      wrong={WRONG_START}
+      onWrong={noop}
+      onTell={noop}
+      onRemember={noop}
+      routine={ROUTINES_START}
+      onRoutine={noop}
+      onAddRoutine={noop}
+      routineAdded={false}
+      replay={REPLAY_START}
+      onReplay={noop}
+      onOpenReplay={noop}
       ask=""
       onAsk={noop}
       onSubmitAsk={noop}
@@ -131,18 +145,84 @@ describe("a job that is done: the owner's side", () => {
     expect(jobQuestion("给晚到包裹的回复", "为什么是周二？")).toContain("给晚到包裹的回复");
   });
 
-  it("says an action is not yet possible, honestly, once it is pressed", async () => {
+  it("opens no panel until one is pressed, and says which one is open", async () => {
     const value = await demoJob("late-parcels");
-    for (const [which, label] of [
-      ["wrong", "Something was wrong"],
-      ["again", "Do this whenever parcels are late"],
-      ["replay", "Replay as a test"],
-    ] as const) {
-      const html = draw({ load: { kind: "ready", value }, unwired: which });
-      expect(words(html), which).toContain(`Not yet: “${label}” does not work in this version.`);
-      expect(html).toMatch(/role="status"[^>]*data-testid="job-notyet"|data-testid="job-notyet"[^>]*role="status"/);
-    }
-    expect(draw({ load: { kind: "ready", value } })).not.toContain('data-testid="job-notyet"');
+    const shut = draw({ load: { kind: "ready", value } });
+    expect(shut).not.toContain('data-testid="job-wrong-panel"');
+    expect(shut).not.toContain('data-testid="job-again-panel"');
+    expect(shut).toMatch(/<button[^>]*aria-expanded="false"[^>]*data-testid="job-wrong"/);
+    expect(draw({ load: { kind: "ready", value }, panel: "wrong" })).toMatch(/<button[^>]*aria-expanded="true"[^>]*data-testid="job-wrong"/);
+  });
+});
+
+describe("Something was wrong", () => {
+  const open = (wrong: Partial<WrongUi>) => async () => draw({ load: { kind: "ready", value: await demoJob("late-parcels") }, panel: "wrong", wrong: { ...WRONG_START, ...wrong } });
+
+  it("asks what was wrong, says the words go to the member with the job and teach nothing on their own, and sends only with words", async () => {
+    const html = await open({})();
+    expect(html).toMatch(/<label[^>]*for="job-wrong-text"[^>]*>What was wrong\?<\/label>/);
+    expect(words(html)).toContain("Your words go to Nam with this job. The team learns nothing from them unless you say so.");
+    expect(html).toMatch(/<button type="submit"[^>]*disabled=""[^>]*data-testid="job-wrong-send"[^>]*>Tell Nam<\/button>/);
+    expect(await open({ text: "Tuesday was wrong" })()).toMatch(/<button type="submit"(?![^>]*disabled)[^>]*data-testid="job-wrong-send"/);
+    // nothing is offered for the team before the member has the words
+    expect(html).not.toContain('data-testid="job-remember-offer"');
+  });
+
+  it("once the member has the words, offers them to the team in words the owner can change, with Not now beside Remember", async () => {
+    const html = await open({ text: "Tuesday was wrong", sent: "Tuesday was wrong", keep: "Late parcels arrive on Wednesday" })();
+    expect(html).toMatch(/role="status"[^>]*data-testid="job-wrong-sent"[^>]*>Nam has your words, with this job\./);
+    expect(html).toContain('data-testid="job-remember-offer"');
+    expect(html).toMatch(/<input[^>]*data-testid="job-remember-text"[^>]*value="Late parcels arrive on Wednesday"/);
+    expect(words(html)).toContain("Should the team remember this from now on?");
+    expect(words(html)).toContain("Nothing is kept unless you press Remember");
+    expect(html).toMatch(/data-testid="job-remember"[^>]*>Remember<\/button>/);
+    expect(html).toMatch(/data-testid="job-remember-no"[^>]*>Not now<\/button>/);
+    expect(html).not.toContain('data-testid="job-wrong-text"');
+  });
+
+  it("says it was remembered, and offers nothing more after Not now", async () => {
+    expect(words(await open({ sent: "x", keep: "x", kept: "remembered" })())).toContain("Remembered. You can correct or forget it in Customize.");
+    const declined = await open({ sent: "x", keep: "x", kept: "declined" })();
+    expect(declined).not.toContain('data-testid="job-remember-offer"');
+    expect(declined).not.toContain('data-testid="job-remembered"');
+  });
+
+  it("shows why a step did not go, keeping the owner's words", async () => {
+    const html = await open({ text: "Tuesday was wrong", error: "This is already known." })();
+    expect(html).toMatch(/role="alert"[^>]*data-testid="job-wrong-error"[^>]*>This is already known\./);
+    expect(html).toContain("Tuesday was wrong");
+  });
+});
+
+describe("Do this whenever", () => {
+  it("is Customize's own New routine form, filled in from the job, saying the press starts nothing and a reply asks first", async () => {
+    const value = await demoJob("late-parcels");
+    const html = draw({ load: { kind: "ready", value }, panel: "again", routine: { ...ROUTINES_START, form: routineFormFor(value) } });
+    expect(html).toContain('data-testid="job-again-panel"');
+    expect(html).toContain('data-testid="routine-form"');
+    expect(html).toContain('value="When parcels are late: Reply to customers whose parcels are late."');
+    expect(html).toMatch(/<option value="reply" selected="">/);
+    expect(html).toContain('data-testid="routine-asks"');
+    expect(words(html)).toContain("Pressing here starts nothing: it runs at the time you choose, and anything that replies or sends asks you first.");
+    expect(html).toContain('data-testid="routine-add"');
+  });
+
+  it("says a routine was added, and shows a refusal in the runtime's words", async () => {
+    const value = await demoJob("late-parcels");
+    expect(words(draw({ load: { kind: "ready", value }, routineAdded: true }))).toContain("Added to your routines.");
+    expect(draw({ load: { kind: "ready", value }, routine: { ...ROUTINES_START, error: "Not yet: Connected mode cannot." } })).toMatch(/role="alert"[^>]*data-testid="job-again-error"[^>]*>Not yet: Connected mode cannot\./);
+  });
+});
+
+describe("Replay as a test", () => {
+  it("says it sends nothing, holds still while on its way, then offers the test run, or says why not", async () => {
+    const value = await demoJob("late-parcels");
+    expect(draw({ load: { kind: "ready", value } })).toMatch(/<button[^>]*title="Does the job again as drafts\. Nothing is sent to anyone\."[^>]*data-testid="job-replay"/);
+    expect(draw({ load: { kind: "ready", value }, replay: { busy: true, made: null, error: null } })).toMatch(/<button[^>]*disabled=""[^>]*data-testid="job-replay"/);
+    const made = draw({ load: { kind: "ready", value }, replay: { busy: false, made: { id: "late-parcels-test-1", title: "Test run" }, error: null } });
+    expect(words(made)).toContain("A test run is ready. It wrote drafts and sent nothing.");
+    expect(made).toMatch(/data-testid="job-replay-open"[^>]*>Open the test run<\/button>/);
+    expect(draw({ load: { kind: "ready", value }, replay: { busy: false, made: null, error: "Paused." } })).toMatch(/role="alert"[^>]*data-testid="job-replay-error"[^>]*>Paused\./);
   });
 });
 
@@ -256,5 +336,40 @@ describe("a redo that settles after the page moved to another job", () => {
     expect(settledRedo(REDO_IDLE, "job-a", "job-a", failed)).toBe(failed);
     const current = { open: true, note: "", state: "idle" as const };
     expect(settledRedo(current, "job-a", "job-b", failed)).toBe(current);
+  });
+});
+
+describe("what a press does", () => {
+  /** Every element of the tree the view returns that carries `testid`, reading through the components it names to their
+   *  children, as CustomizePage.test.tsx reads its forms' handlers. */
+  function byTestId(node: ReactNode, testid: string): ReactElement<Record<string, unknown>>[] {
+    if (Array.isArray(node)) return node.flatMap((n) => byTestId(n, testid));
+    if (!isValidElement(node)) return [];
+    const props = node.props as Record<string, unknown>;
+    const own = props["data-testid"] === testid ? [node as ReactElement<Record<string, unknown>>] : [];
+    return [...own, ...byTestId(props.children as ReactNode, testid), ...byTestId(props.acts as ReactNode, testid)];
+  }
+
+  it("opens the panel and nothing more: no correction is told, nothing remembered, no routine added and nothing replayed", async () => {
+    setLang("en");
+    const value = await demoJob("late-parcels");
+    const onPanel = vi.fn();
+    const others = { onTell: vi.fn(), onRemember: vi.fn(), onAddRoutine: vi.fn(), onReplay: vi.fn(), onRoutine: vi.fn() };
+    const props: JobViewProps = {
+      load: { kind: "ready", value }, who: "Nam", nowMs: NOW, onBack: noop, hood: true, onHood: noop, panel: null, onPanel,
+      wrong: WRONG_START, onWrong: noop, routine: ROUTINES_START, routineAdded: false, replay: REPLAY_START, onOpenReplay: noop,
+      ask: "", onAsk: noop, onSubmitAsk: noop, onCopy: noop, copy: "idle", ...others,
+    };
+    const tree = JobView(props);
+    for (const [testid, panel] of [["job-again", "again"], ["job-wrong", "wrong"]] as const) {
+      const [button] = byTestId(tree, testid);
+      (button.props.onClick as () => void)();
+      expect(onPanel).toHaveBeenLastCalledWith(panel);
+    }
+    // pressed again, an open panel closes
+    const [openWrong] = byTestId(JobView({ ...props, panel: "wrong" }), "job-wrong");
+    (openWrong.props.onClick as () => void)();
+    expect(onPanel).toHaveBeenLastCalledWith(null);
+    for (const [name, fn] of Object.entries(others)) expect(fn, name).not.toHaveBeenCalled();
   });
 });
