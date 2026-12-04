@@ -13,14 +13,16 @@
 import {
   clearAway,
   coverAt,
+  helperSees,
   INVITE_LIFETIME_MS,
   invite as makeInvite,
   removeHelper,
   revokeInvite,
+  setAccess,
   setAway,
   type PeopleState,
 } from "@manut/people-rules";
-import { helperNameOf, identityOk, type ShopAway, type ShopInvite, type ShopPeople, type ShopRemoval } from "../people";
+import { helperNameOf, identityOk, type HelperSees, type ShopAway, type ShopInvite, type ShopPeople, type ShopRemoval } from "../people";
 
 export type PeopleResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string };
 
@@ -93,6 +95,7 @@ export class PracticePeople {
         identity: h.identity.kind === "line" ? { kind: "line", id: h.identity.id } : { kind: "email", address: h.identity.address },
         joinedAt: h.joinedAt / 1000,
         devices: h.sessions.length,
+        sees: helperSees(h),
       })),
       invites: this.state.invites
         .map((i) => this.invite(i, nowMs))
@@ -149,5 +152,16 @@ export class PracticePeople {
   clearAway(): PeopleResult<null> {
     this.state = clearAway(this.state);
     return { ok: true, value: null };
+  }
+
+  /** What one helper may see: both switches every time, each exactly true or false, as the API takes them. */
+  setAccess(helperId: unknown, sees: unknown): PeopleResult<{ helper: string; sees: HelperSees }> {
+    const id = typeof helperId === "string" ? helperId : "";
+    const asked = typeof sees === "object" && sees !== null ? (sees as Record<string, unknown>) : {};
+    if (typeof asked.sales !== "boolean" || typeof asked.chats !== "boolean") return refused("invalid_request", "Say true or false for each.");
+    const done = setAccess(this.state, id, { sales: asked.sales, chats: asked.chats });
+    if (!done.ok) return refused(done.refused, "That person is not a helper.");
+    this.state = done.state;
+    return { ok: true, value: { helper: id, sees: { ...done.sees } } };
   }
 }

@@ -19,7 +19,7 @@
 // - While only a kept read of the shop is shown (the API cannot be reached), nothing here is sent: the kept read holds no
 //   people, and a change made blind could act on a list that moved on.
 import { t } from "../../i18n";
-import { helperNameOf, identityOk, MAX_HELPER_NAME, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople } from "../people";
+import { helperNameOf, identityOk, MAX_HELPER_NAME, MAX_HELPERS, type HelperSees, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople } from "../people";
 import { OpError } from "../mock/host";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
@@ -31,6 +31,13 @@ export const CANCEL_INVITE_PATH = "/v1/people/invites/revoke";
 export const REMOVE_HELPER_PATH = "/v1/people/remove";
 export const AWAY_PATH = "/v1/people/away";
 export const CLEAR_AWAY_PATH = "/v1/people/away/clear";
+export const ACCESS_PATH = "/v1/people/access";
+
+/** What a helper may see as the API says it: each switch on only when it says exactly true, so an API that says nothing, or
+ *  anything else, reads as nothing granted rather than a guess that opens more. */
+export function decodeSees(v: unknown): HelperSees {
+  return { sales: isObj(v) && v.sales === true, chats: isObj(v) && v.chats === true };
+}
 
 type Obj = Record<string, unknown>;
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
@@ -60,7 +67,7 @@ export function decodeHelper(v: unknown): ShopHelper | null {
   const identity = decodeIdentity(v.identity);
   const joinedAt = seconds(v.joinedAt);
   if (!identity || joinedAt === undefined || typeof v.devices !== "number" || !Number.isInteger(v.devices) || v.devices < 0) return null;
-  return { id: v.id, name: nameOf(v.name), identity, joinedAt, devices: v.devices };
+  return { id: v.id, name: nameOf(v.name), identity, joinedAt, devices: v.devices, sees: decodeSees(v.sees) };
 }
 
 /** A link the owner can send: an http or https address, which is all the API makes (`${WEB_ORIGIN}/join/<token>`). Anything
@@ -128,6 +135,7 @@ const REFUSED: Record<string, () => string> = {
   invalid_request: () => t("people.err.invite"),
   already_invited: () => t("people.err.alreadyInvited"),
   already_helper: () => t("people.err.alreadyHelper"),
+  helper_limit: () => t("people.err.limit", { max: MAX_HELPERS }),
   unknown_invite: () => t("people.err.inviteGone"),
   not_pending: () => t("people.err.notPending"),
   not_a_helper: () => t("people.err.notHelper"),
@@ -138,7 +146,7 @@ const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (
 
 type Handlers = { [K in keyof PeopleOps]: (p: PeopleOps[K]["params"]) => Promise<PeopleOps[K]["result"]> };
 
-/** The six People ops over `link`. */
+/** The seven People ops over `link`. */
 export function peopleHandlers(link: OwnerLink): Handlers {
   /** The JSON of an answer that did what it said, or the refusal to throw. `changing`: the request made a change, so an API that
    *  does not answer leaves it unknown whether it was made, which the words say (the page reads the list again to see). */
@@ -236,6 +244,18 @@ export function peopleHandlers(link: OwnerLink): Handlers {
       const json = ok(await link.write(shop, CLEAR_AWAY_PATH, {}), shop, true);
       if (!isObj(json) || json.away !== null) throw unreadable();
       return { away: null };
+    },
+
+    "people.setAccess": async (p) => {
+      link.live();
+      const shop = target(p.shop);
+      const helperId = id(p.helper, "not_a_helper");
+      // Both switches every time, each exactly true or false, as the route reads them: nothing is left to a default.
+      const sees: Obj = isObj(p.sees) ? p.sees : {};
+      if (typeof sees.sales !== "boolean" || typeof sees.chats !== "boolean") throw refusal("invalid_request");
+      const json = ok(await link.write(shop, ACCESS_PATH, { helperId, sales: sees.sales, chats: sees.chats }), shop, true);
+      if (!isObj(json) || json.helperId !== helperId || !isObj(json.sees)) throw unreadable();
+      return { helper: helperId, sees: decodeSees(json.sees) };
     },
   };
 }

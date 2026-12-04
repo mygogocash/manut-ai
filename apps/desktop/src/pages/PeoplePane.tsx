@@ -15,7 +15,8 @@ import { useSignIn } from "../runtime/link";
 import { t } from "../i18n";
 import { useStore, viewedShopName } from "../state/store";
 import type { Op, OpParams, OpResult, ShopRow } from "../lib/protocol";
-import { MAX_HELPER_NAME, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
+import { MAX_HELPER_NAME, MAX_HELPERS, type HelperSees, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
+import { Toggle } from "./kit";
 import { formKeys } from "./formKeys";
 import { LOADING, load, type Load } from "./load";
 import { Loading } from "./Loading";
@@ -36,6 +37,7 @@ import {
   nameTooLong,
   ownerLine,
   PEOPLE_START,
+  placesFull,
   peopleDo,
   peopleReduce,
   refusalText,
@@ -68,6 +70,8 @@ export interface PeopleProps {
   onCopy: (invite: string, link: string) => void;
   onCover: () => void;
   onEndCover: () => void;
+  /** One helper's two switches, both named every time (item 237i) */
+  onAccess: (helper: string, sees: HelperSees) => void;
   onRetry: () => void;
   /** What only the page knows about the person, for the section that links a shop to their account (OwnerCodePane.tsx): whether
    *  they signed in by email, and whether this is Practice. Absent where the runtime has no link code (the page is not drawn
@@ -143,6 +147,7 @@ function HelperRow({ h, p }: { h: ShopHelper; p: PeopleProps }) {
   const [since, account] = helperLines(h, p.nowMs);
   const away = p.state.kind === "ready" ? p.state.value.away : null;
   return (
+    <div className="helper">
     <div className="rowl" data-testid="people-helper" data-helper={h.id}>
       <Avatar name={name} tone={toneOf(h.id)} />
       <span className="grow">
@@ -170,6 +175,28 @@ function HelperRow({ h, p }: { h: ShopHelper; p: PeopleProps }) {
       >
         {t("people.remove")}
       </button>
+    </div>
+    <SeesSwitches h={h} p={p} name={name} />
+    </div>
+  );
+}
+
+/** What the owner lets this one helper see, as two switches under their row (item 237i). Each is off until the owner turns it
+ *  on, and each change goes to the API at once, which records it and answers what it now holds; the row shows that answer, never
+ *  what was asked for. The switches open reads only: what a helper may approve stays approval-core's, as the table below says. */
+function SeesSwitches({ h, p, name }: { h: ShopHelper; p: PeopleProps; name: string }) {
+  const locked = p.ui.busy || p.ui.ask !== null;
+  const row = (key: "sales" | "chats", label: "people.role.sales" | "people.role.chats", aria: "people.sees.salesAria" | "people.sees.chatsAria") => (
+    <div className="seesrow" key={key}>
+      <span className="grow">{t(label)}</span>
+      <Toggle on={h.sees[key]} label={t(aria, { name })} disabled={locked} onChange={(on) => p.onAccess(h.id, { ...h.sees, [key]: on })} testId={`people-sees-${key}`} />
+    </div>
+  );
+  return (
+    <div className="sees" data-testid="people-sees" data-helper={h.id}>
+      <span className="mut sub">{t("people.sees.title", { name })}</span>
+      {row("sales", "people.role.sales", "people.sees.salesAria")}
+      {row("chats", "people.role.chats", "people.sees.chatsAria")}
     </div>
   );
 }
@@ -334,6 +361,10 @@ function WhoPane({ people, p }: { people: ShopPeople; p: PeopleProps }) {
         </h2>
         <span data-testid="people-count">{countLine(people)}</span>
       </div>
+      {/* The canvas's "Helpers are free, up to 3", kept by the owner on 4 Dec 2026: no price but free is shown or charged. */}
+      <p className="hint" data-testid="people-limit">
+        {placesFull(people) ? t("people.limitFull", { max: MAX_HELPERS }) : t("people.limit", { max: MAX_HELPERS })}
+      </p>
       <Said ui={ui} at="who" />
       <div className="rowl" data-testid="people-owner">
         <Avatar name={youName || t("people.youOnly")} tone={0} />
@@ -409,6 +440,9 @@ export function RolesPane() {
         </tbody>
       </table>
       <p className="hint">{t("people.roles.hint")}</p>
+      <p className="hint" data-testid="people-roles-allow">
+        {t("people.roles.allowHint")}
+      </p>
     </section>
   );
 }
@@ -525,7 +559,13 @@ export function PeopleView({ p }: { p: PeopleProps }) {
       <div className="phead">
         <h1 className="ph1">{t("set.people")}</h1>
         {ready && !p.only && ui.ask?.kind !== "invite" && (
-          <button type="button" className="btn dark" disabled={ui.busy || ui.ask !== null} onClick={() => p.dispatch({ type: "openInvite" })} data-testid="people-invite">
+          <button
+            type="button"
+            className="btn dark"
+            disabled={ui.busy || ui.ask !== null || placesFull(state.value)}
+            onClick={() => p.dispatch({ type: "openInvite" })}
+            data-testid="people-invite"
+          >
             {t("people.invite")}
           </button>
         )}
@@ -654,6 +694,7 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
     remove: (at, helper) => ask("people.remove", { shop: at, helper }),
     setAway: (at, helper, until) => ask("people.setAway", { shop: at, helper, until }),
     clearAway: (at) => ask("people.clearAway", { shop: at }),
+    setAccess: (at, helper, sees) => ask("people.setAccess", { shop: at, helper, sees }),
   };
 
   /** Reads the list again without blanking it, so the owner sees how things stand after a refusal that says the list moved on. A
@@ -719,6 +760,9 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
     },
     onEndCover: () => {
       if (!ui.busy) void run({ what: "back" }, "cover");
+    },
+    onAccess: (helper, sees) => {
+      if (!ui.busy && ui.ask === null) void run({ what: "access", helper, sees }, "who");
     },
     onRetry: () => {
       setState(LOADING);
