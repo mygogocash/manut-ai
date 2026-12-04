@@ -58,7 +58,11 @@ export function keptOrThrow<T>(write: () => void, read: () => T, want: T, why: s
 export interface Saver {
   view: SaveView;
   /** Make a change: `apply` saves it (a plain call, or a promise for one that goes to the server); `undo` puts the old value back when it
-   *  fails, so the row never keeps a value that was not saved. A later change replaces an earlier one that has not finished. */
+   *  fails, so the row never keeps a value that was not saved. A later change replaces an earlier one that has not finished, in what the
+   *  row shows. The writes themselves are not ordered: each `apply` starts when it is called and an older answer is ignored, so a writer
+   *  that is a promise must be safe to call twice at once (its API keeps the last write) or order its own calls, or an older write that
+   *  lands last stays stored under a row that says the newer one is "Saved". No writer of a row in Settings is asynchronous yet, and each
+   *  synchronous one finishes in call order (CodeRabbit on #478; docs/decisions/326-redesign-settings.md says why it is left so). */
   run(apply: () => unknown, undo?: () => void): void;
 }
 

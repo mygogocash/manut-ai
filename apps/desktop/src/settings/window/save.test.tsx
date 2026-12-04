@@ -153,6 +153,41 @@ describe("useSave", () => {
     expect(phase()).toBe("saved");
   });
 
+  // `Saver.run` says what the row shows and does not order the writes (its comment, and the decisions file, say why): these two pin that, so
+  // a change that queues the writes of a row must change them, and the comment, with it (CodeRabbit on #478)
+  it("starts each change as it is called, so two writes in flight at once are not ordered, and the older answer says nothing", async () => {
+    const started: string[] = [];
+    let finishFirst: () => void = () => undefined;
+    act(() =>
+      saver.run(() => {
+        started.push("first");
+        return new Promise<void>((resolve) => (finishFirst = resolve));
+      }),
+    );
+    act(() =>
+      saver.run(() => {
+        started.push("second");
+        return new Promise<void>(() => undefined);
+      }),
+    );
+    // the second starts while the first is still going out: nothing holds it back
+    expect(started).toEqual(["first", "second"]);
+    await act(async () => finishFirst());
+    // the older one answered last, and the row, whose newest change is still going out, goes on ringing
+    expect(phase()).toBe("saving");
+  });
+
+  it("finishes writes that are synchronous in the order they were made", () => {
+    const order: number[] = [];
+    act(() => {
+      saver.run(() => void order.push(1));
+      saver.run(() => void order.push(2));
+      saver.run(() => void order.push(3));
+    });
+    expect(order).toEqual([1, 2, 3]);
+    expect(phase()).toBe("saved");
+  });
+
   it("says nothing for a handler that only asked a question, and what the row said before stands with its own timer", () => {
     act(() => saver.run(() => undefined));
     act(() => saver.run(() => NO_CHANGE));
