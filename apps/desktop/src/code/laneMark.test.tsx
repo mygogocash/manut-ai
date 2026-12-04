@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import { LaneDot } from "./LaneDot";
 import { laneStatus, laneTag, type LaneFacts, type LaneStatus, type LaneTest } from "./lane";
-import { HEAD_TAGGED, finishedWords, headDot, headWords, laneMarkFor, laneMarkOf } from "./laneMark";
+import { HEAD_TAGGED, finishedWords, headDot, headWords, laneMarkFor, laneMarkOf, markWords } from "./laneMark";
 
 afterEach(() => setLang("en"));
 
@@ -46,6 +46,35 @@ describe("a lane's one mark, by priority", () => {
     // all eight states come up, and each draws in one of the kit's four tones or the plain one
     expect(new Set(combos.map((f) => laneMarkFor(f).status))).toEqual(new Set(STATUSES));
     expect(new Set(combos.map((f) => laneMarkFor(f).tone))).toEqual(new Set(["ok", "err", "run", "warn", ""]));
+  });
+
+  it("says how many tests passed in a Checked mark's words, and in no other state's (item 250)", () => {
+    const some = laneMarkOf("checked", false, null, 14);
+    expect(some).toMatchObject({ status: "checked", tone: "ok", words: "lane.tag.checkedN", vars: { n: 14 } });
+    expect(markWords(some)).toBe("Checked: 14 tests passed");
+    expect(markWords(laneMarkOf("checked", false, null, 1))).toBe("Checked: 1 test passed");
+    // a run that gave no count, and a lane that was not handed one, say only Checked, with no slot to fill
+    for (const m of [laneMarkOf("checked", false, null, null), laneMarkOf("checked")]) {
+      expect(m).toMatchObject({ words: "lane.tag.checked" });
+      expect(m).not.toHaveProperty("vars");
+      expect(markWords(m)).toBe("Checked");
+    }
+    // the count changes nothing else about the mark: its tone, its stillness and whether it was looked at
+    expect({ ...some, words: undefined, vars: undefined }).toEqual({ ...laneMarkOf("checked"), words: undefined, vars: undefined });
+    for (const s of STATUSES.filter((x) => x !== "checked")) expect(laneMarkOf(s, false, null, 14), s).toEqual(laneMarkOf(s));
+    expect(markWords(laneMarkOf("tests_failed", false, null, 14))).toBe("Tests failed");
+  });
+
+  it("says a Checked mark with its count in every language, for every place that draws the words", () => {
+    const mark = laneMarkOf("checked", false, null, 14);
+    for (const [lang, words] of [
+      ["ko", "확인됨: 테스트 14개 통과"],
+      ["ja", "確認済み: テスト 14 件成功"],
+      ["zh", "已检查：14 个测试通过"],
+    ] as const) {
+      setLang(lang);
+      expect(markWords(mark), lang).toBe(words);
+    }
   });
 
   it("draws colour with its four meanings: green for tests that passed, blue for work, amber for the person's turn, red for a failure", () => {
