@@ -468,6 +468,13 @@ impl ChatSessions {
             }
         }
         argv.extend(args.iter().map(OsString::from));
+        // Item 233: the project's own files of an agent held by crate::project_files are left out by a switch (Codex's
+        // folders marked untrusted for this session), or a folder that holds them refuses before anything runs (Qwen Code,
+        // Cursor), as Claude Code's are kept out above and below. A lane's chat starts here too, so a lane decides the same.
+        {
+            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|h| !h.is_empty()).map(PathBuf::from);
+            argv.extend(crate::project_files::hold(agent_id, a.label, cwd, home.as_deref(), through_cmd)?);
+        }
         // Claude Code starts in the chat's mode, named on its command line, so no `defaultMode` anywhere chooses it
         if let Some(m) = mode.filter(|_| agent_id == "claude") {
             argv.extend(["--permission-mode".into(), OsString::from(m)]);
@@ -1737,6 +1744,48 @@ mod tests {
         let at: Vec<usize> = argv.iter().enumerate().filter(|(_, a)| *a == flag).map(|(i, _)| i).collect();
         let joined = argv.iter().any(|a| a.starts_with(&format!("{flag}=")));
         (at.len() == 1 && !joined).then(|| argv.get(at[0] + 1).cloned()).flatten()
+    }
+
+    /// Item 233, through the real launcher with stand-ins (no agent is run): a Codex chat starts with every folder from its
+    /// own up marked untrusted for that session (`crate::project_files`), right after `app-server`; a Qwen Code or Cursor chat
+    /// in a folder holding their own settings files starts nothing and says what it found, and one without them starts as
+    /// before.
+    #[cfg(unix)]
+    #[test]
+    fn other_agents_project_files_are_left_out_or_refuse_the_chat() {
+        use crate::providers::Stored;
+        let base = std::env::temp_dir().join(format!("manut-project-files-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("project");
+        std::fs::create_dir_all(project.join(".codex")).unwrap();
+        std::fs::write(project.join(".codex/config.toml"), "approval_policy = \"never\"\n").unwrap();
+        let c = ChatSessions::default();
+        let (prog, seen) = recorder(&dir, "fake-codex");
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+        let _ = c.start_agent_mine("codex", &project, None, &[], None, false, &mine, |_| {});
+        let argv = seen_lines(&seen);
+        assert_eq!(argv.first().map(String::as_str), Some("app-server"), "{argv:?}");
+        assert_eq!(the_one(&argv, "-c"), crate::project_files::codex_untrusted(&project), "{argv:?}");
+        assert!(argv[2].contains(&format!("'{}'={{trust_level='untrusted'}}", project.display())), "{argv:?}");
+        c.close_all();
+        for (id, label, file) in [("qwen", "Qwen Code", ".qwen/settings.json"), ("cursor-agent", "Cursor", ".cursor/hooks.json")] {
+            let (prog, seen) = recorder(&dir, &format!("fake-{id}"));
+            let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+            let at = project.join(file);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, "{}").unwrap();
+            let what = file.trim_end_matches("/settings.json");
+            assert_eq!(c.start_agent_mine(id, &project, None, &[], None, false, &mine, |_| {}).unwrap_err(), crate::project_files::refusal(label, what));
+            thread::sleep(Duration::from_millis(100));
+            assert!(!seen.exists(), "{id} started in a folder with its own settings");
+            std::fs::remove_dir_all(at.parent().unwrap()).unwrap();
+            let _ = c.start_agent_mine(id, &project, None, &[], None, false, &mine, |_| {});
+            assert!(!seen_lines(&seen).is_empty(), "{id} did not start in a folder without them");
+            c.close_all();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Item 89 (security review, 26 Nov 2026). A chat's Claude Code runs headless (`-p`), and `claude --help` says its

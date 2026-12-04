@@ -51,6 +51,7 @@ mod zst;
 mod import_past;
 mod new_project;
 mod project_icon;
+mod project_files;
 mod project_notes;
 mod platform;
 mod outpost;
