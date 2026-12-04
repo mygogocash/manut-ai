@@ -1270,6 +1270,7 @@ channel's device id, never by anything the client says.
 | `files_list`, `file_read` | A remote lane's paths; one of its files, read only, masked and cut as on the machine (item 278h, part 15) | Work | `file_read` as `start` |
 | `move_list`, `move_out`, `move_in` | A move | Work | Each move, on each side |
 | `term_open`, `term_input`, `term_resize`, `term_close` | A terminal | Work and Terminal | Each opening |
+| `file_save` | Whole text over one of a remote lane's files, naming the hash it was opened with; never a create, rename, move or delete (item 278i, part 15) | Work and Terminal | As `start` |
 | `update`, `report` | Update itself; the masked report | Work and Manage | `update` only |
 | `pair_code`, `pair_allow`, `set_level` | A device from afar; a level | Work and Manage | Each |
 | `revoke` | Remove a device | Any | Yes, unless it removes itself |
@@ -2144,6 +2145,35 @@ Reading only: no `file_save`, `editor_open` or CodeMirror, which are 278i, 278k 
   the client's readers and flow (`packages/machine-client/test/files.test.ts`); both cards (`Files.test.tsx`,
   `apps/web/test/files.test.tsx`); and R3's frame scan through the real relay, where neither a path nor a file's text
   crosses readable (`apps/api/test/remote-mac.test.ts`).
+
+#### What 278i built (4 Dec 2026)
+
+Saving from afar on the desktop. No create, rename, move or delete request exists; the browser page's editor is 278j's.
+
+- `file_save` (Work and Terminal, the session's passkey) is a row of `REQUEST_TABLE` with its cells in `levels.test.ts`.
+  Its fixed fields are `chat`, `path`, `content` and `hash`; the passkey binds all four as the server built them. Text over
+  256 KiB of UTF-8, text with half a surrogate pair, a hash that is not 64 lower-case hex, a chat that is no lane here and
+  a refused path are each refused before any challenge. After the sheet the lane and the level are checked again, the level
+  last with nothing awaited before the shell writes.
+- The machine writes only through the shell's own `save` (`lane_file_write.rs`, unchanged). It answers `{ t: "done", saved:
+  { status: "saved" | "conflict", hash } }`, and of its refusals only `no_lane`, `path_refused`, `too_large`,
+  `not_editable` and `unwritten` cross. A written save renews Work's 15 minutes, as a send does. It takes one of the four
+  places beside the line, as a read does.
+- The shared client (`remote.ts`: `editFile`, `saveFile`, `overwriteFile`, `keepEditing`, `loadFromMachine`,
+  `discardDraft`, `lookAgain`) keeps the person's edits as `RemoteDraft`s on the paired view, apart from what was read. The
+  greyed view's clear, Back, another chat and a lower level leave them. Discard, Forget, Revoke (the machine's `revoked`
+  end, or this device revoking itself) and the window closing take them. A drop while a save that may have gone waits makes
+  the draft `unknown`, and that save's answer then lands nowhere. A drop while the passkey sheet waits leaves it `editing`.
+  Nothing is sent again by itself. Look again reads the file and compares its hash with SHA-256 of the edits and with the
+  hash they were made against, to say "has your edits", "not on" or "changed" (165's banner).
+- The desktop (`apps/desktop/src/machines/Files.tsx`) opens a file with a hash in item 165's CodeMirror when the device
+  has Terminal, with Save, Copy, Discard and "Not saved on Studio Mac". Without Terminal the file opens read only with
+  part 15's line. A masked or cut file opens read only with 165's reason. Edits of files not open are listed under the card
+  (`MachineDrafts`).
+- Tests: the server's rules (`apps/desktop/src/remote/files.test.ts`); the client's drafts, conflict, drop and Look again
+  (`packages/machine-client/test/files.test.ts`); the card (`Files.test.tsx`); and `e2e/machine-files.spec.ts` in a real
+  browser; and R3's frame scan through the real relay, where a save's text crosses only sealed
+  (`apps/api/test/remote-mac.test.ts`).
 
 ### What this section did not check
 

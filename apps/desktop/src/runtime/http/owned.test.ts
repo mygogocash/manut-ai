@@ -18,6 +18,7 @@ import {
   iso,
   memoryCacheStore,
   memoryVault,
+  nightReplyJson,
   openedFile,
   ORIGIN,
   replyDetail,
@@ -188,7 +189,7 @@ describe("the team's routines", () => {
     // the list says the shop it was read for, which every change names
     expect(shop).toBe(SHOP_A.id);
     expect(routines.map((r: { id: string }) => r.id)).toEqual(["rt-0001-brief", "rt-0002-post", "rt-0003-books", "sched-own"]);
-    expect(routines[0]).toEqual({ id: "rt-0001-brief", name: "Morning brief", when: "Every day at 08:00", action: "brief", asksFirst: false, enabled: true, next: (T0 + 7 * 3600_000) / 1000, timeZone: "Asia/Bangkok", removable: true });
+    expect(routines[0]).toEqual({ id: "rt-0001-brief", name: "Morning brief", when: "Every day at 08:00", action: "brief", asksFirst: false, enabled: true, next: (T0 + 7 * 3600_000) / 1000, timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null });
     expect(routines[2]).toMatchObject({ id: "rt-0003-books", enabled: false, next: null, asksFirst: true, action: "send", removable: true });
     // the shop's own schedule says nothing about the work, as before, and is shown and never changed
     expect(routines[3]).toMatchObject({ id: "sched-own", action: null, asksFirst: null, removable: false });
@@ -329,6 +330,53 @@ describe("the owner's everyday writes", () => {
     expect(await refusal(req("routine.pause", { shop: SHOP_A.id, routine: "rt-0001-brief" }))).toEqual({ code: "invalid_request", message: t("rt.change.refused") });
     // nothing was taken as changed
     expect((await req("bots.list", {})).bots.some((b: { paused?: boolean }) => b.paused)).toBe(false);
+  });
+});
+
+describe("the owner's night replies on a reply routine", () => {
+  const night = () => opened({ routines: [routineJson(), nightReplyJson()], schedules: [] });
+
+  it("lists each routine as off by default, and as allowable only for the reply routine whose window crosses midnight", async () => {
+    const { req } = await night();
+    const { routines } = await req("routine.list", {});
+    expect(routines.map((r: { id: string; nightReplies: unknown; nightRepliesAllowable: boolean; nightWindow: unknown }) => [r.id, r.nightReplies, r.nightRepliesAllowable, r.nightWindow])).toEqual([
+      ["rt-0001-brief", null, false, null],
+      ["rt-0002-night", null, true, { from: "21:00", to: "08:00" }],
+    ]);
+  });
+
+  it("turns it on through POST /v1/routines/allowance with exactly { routineId, scope }, and off through .../revoke with exactly { routineId }", async () => {
+    const { api, req } = await night();
+    const before = writes(api).length;
+    const on = await req("routine.allowNightReplies", { shop: SHOP_A.id, routine: "rt-0002-night" });
+    expect(writes(api).slice(before)).toEqual([["POST", "/v1/routines/allowance", OWNER_A, { routineId: "rt-0002-night", scope: "order_status_reply" }]]);
+    expect(on.routine).toMatchObject({ id: "rt-0002-night", nightReplies: { from: "21:00", to: "08:00", timeZone: "Asia/Bangkok", since: NOW / 1000 }, nightRepliesAllowable: true });
+    // what the list shows next is what the API holds
+    expect((await req("routine.list", {})).routines[1]).toMatchObject({ nightReplies: { from: "21:00", to: "08:00" } });
+    const off = await req("routine.stopNightReplies", { shop: SHOP_A.id, routine: "rt-0002-night" });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/routines/allowance/revoke", OWNER_A, { routineId: "rt-0002-night" }]);
+    expect(off.routine).toMatchObject({ id: "rt-0002-night", nightReplies: null, nightRepliesAllowable: true });
+  });
+
+  it("says the API's two refusals in words, shows nothing as on, and refuses a routine the read does not list with nothing sent", async () => {
+    const { api, req } = await night();
+    expect(await refusal(req("routine.allowNightReplies", { shop: SHOP_A.id, routine: "rt-0001-brief" }))).toEqual({ code: "not_a_reply_routine", message: t("routines.night.err.notReply") });
+    api.on("POST", "/v1/routines/allowance", { status: 409, json: { error: "not_a_night_window" } });
+    expect(await refusal(req("routine.allowNightReplies", { shop: SHOP_A.id, routine: "rt-0002-night" }))).toEqual({ code: "not_a_night_window", message: t("routines.night.err.notNight") });
+    expect((await req("routine.list", {})).routines.every((r: { nightReplies: unknown }) => r.nightReplies === null)).toBe(true);
+    const before = writes(api).length;
+    expect(await refusal(req("routine.allowNightReplies", { shop: SHOP_A.id, routine: "rt-9999-none" }))).toMatchObject({ code: "not_found" });
+    expect(await refusal(req("routine.stopNightReplies", { shop: SHOP_A.id, routine: "rt-9999-none" }))).toMatchObject({ code: "not_found" });
+    expect(writes(api).slice(before)).toEqual([]);
+  });
+
+  it("refuses a helper's shop owner_only, sending nothing: a helper may decide a reply but not decide that replies need nobody", async () => {
+    const { api, req } = await night();
+    await req("shops.switch", { shop: SHOP_B.id });
+    const before = writes(api).length;
+    for (const op of ["routine.allowNightReplies", "routine.stopNightReplies"])
+      expect(await refusal(req(op, { shop: SHOP_B.id, routine: "rt-0002-night" })), op).toMatchObject({ code: "owner_only" });
+    expect(writes(api).slice(before)).toEqual([]);
   });
 });
 
