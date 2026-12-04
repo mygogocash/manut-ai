@@ -1,11 +1,11 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError } from "../src/api";
+import { ApiError, type Shop } from "../src/api";
 import { createFakeApi } from "../src/api/fake";
 import { IDLE_MS } from "../src/ops/console/useIdleTimeout";
 import { OpsConsole } from "../src/ops/OpsConsole";
 import { readOperatorKey } from "../src/ops/operatorKey";
-import { renderWithApi } from "./helpers";
+import { deferred, renderWithApi } from "./helpers";
 
 const NOW = Date.parse("2026-11-23T03:00:00Z");
 const KEY = "manut.pilot.operatorKey";
@@ -166,6 +166,33 @@ describe("while the browser is offline", () => {
     await waitFor(() => expect(listShops.mock.calls.length).toBe(calls + 1));
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
     expect(screen.getByRole("button", { name: "Refresh" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("keeps the shop list as it was when its answer comes in after the browser went offline, and reads it again when back", async () => {
+    signedIn();
+    const api = fakeApi();
+    const real = api.listShops.bind(api);
+    const slow = deferred<Shop[]>();
+    let calls = 0;
+    const listShops = vi.spyOn(api, "listShops").mockImplementation(() => (++calls === 2 ? slow.promise : real()));
+    renderWithApi(<OpsConsole />, api);
+    fireEvent.click(await within(await menu()).findByRole("button", { name: "Shops" }));
+    await screen.findByRole("table", { name: "Every shop" });
+
+    // A read of the list is on its way when the browser goes offline, and its answer is an empty list.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(listShops).toHaveBeenCalledTimes(2));
+    setOnline(false);
+    await act(async () => {
+      slow.resolve([]);
+    });
+    // The page says it is frozen, so the answer does not take the shops away.
+    expect(screen.getByRole("table", { name: "Every shop" })).toBeTruthy();
+    expect(screen.queryByText("No shops yet.")).toBeNull();
+
+    setOnline(true);
+    await waitFor(() => expect(listShops).toHaveBeenCalledTimes(3));
+    expect(await screen.findByRole("table", { name: "Every shop" })).toBeTruthy();
   });
 
   it("says so in one line on every other page, whose own actions it cannot switch off, and drops the line when back", async () => {

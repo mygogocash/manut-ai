@@ -8,7 +8,7 @@ import { deferred, renderWithApi, stubApi } from "./helpers";
 
 const NOW = Date.parse("2026-12-04T07:00:00Z");
 const SHOP: Shop = { tenant: "t1", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true };
-const OFFLINE_NOTE = "Offline. Showing shops as of 14:02. Actions are off.";
+const NOTHING_LOADED = "Offline. Shops will load when you are back. Actions are off.";
 const PAUSED: Team = { paused: true, since: "2026-12-04T05:00:00.000Z", members: ["nam", "pim", "ton"] };
 const TEAM_ON: Team = { paused: false, since: null, members: ["nam", "pim", "ton"] };
 
@@ -51,7 +51,7 @@ function show(api: PilotApi, props: Props = {}) {
   const onBack = vi.fn();
   const onOpen = vi.fn();
   const onRefused = vi.fn();
-  const base = { shop: SHOP, online: true, offlineNote: OFFLINE_NOTE, onBack, onOpen, onRefused };
+  const base = { shop: SHOP, online: true, onBack, onOpen, onRefused };
   const utils = renderWithApi(<OneShop {...base} {...props} />, api);
   const rerender = (next: Props) =>
     utils.rerender(
@@ -221,7 +221,8 @@ describe("one shop's states", () => {
   it("is frozen while offline: the note says so, nothing is read, and Refresh is off", async () => {
     const api = reads();
     show(api, { online: false });
-    expect(screen.getByText(OFFLINE_NOTE).closest("[role='status']")).toBeTruthy();
+    // Nothing was read, so the note does not give a time.
+    expect(screen.getByText(NOTHING_LOADED).closest("[role='status']")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Refresh" }).hasAttribute("disabled")).toBe(true);
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -231,6 +232,35 @@ describe("one shop's states", () => {
     expect(api.listActions).not.toHaveBeenCalled();
     // Nothing was asked, so there is no failure to put in a banner.
     expect(screen.queryByText(/Couldn't read all of this shop/)).toBeNull();
+  });
+
+  it("says the time of this page's own newest read in the offline note, whichever of its reads that was", async () => {
+    // Everything is read at 14:00 (the clock is held there). At 14:07 it is read again, and the spend comes in last, at 14:09: the
+    // note says 14:09, the newest of the page's own reads, and not the routines' 14:07, nor the table's time.
+    const slow = deferred<ModelUsage>();
+    const answers: Promise<ModelUsage>[] = [Promise.resolve(usage("t1", 41250, 100000))];
+    const getModelUsage = vi.fn(() => answers.shift() ?? Promise.resolve(usage("t1", 90000, 100000)));
+    const { rerender } = show(reads({ getModelUsage }));
+    await settled();
+    expect(fact("Spend this month").textContent).toContain("฿412.50");
+    vi.setSystemTime(NOW + 7 * 60_000);
+    answers.push(slow.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(getModelUsage).toHaveBeenCalledTimes(2));
+    vi.setSystemTime(NOW + 9 * 60_000);
+    await act(async () => {
+      slow.resolve(usage("t1", 90000, 100000));
+    });
+    await waitFor(() => expect(fact("Spend this month").textContent).toContain("฿900.00"));
+    rerender({ online: false });
+    expect(screen.getByRole("status").textContent).toBe("Offline. Showing shops as of 14:09. Actions are off.");
+  });
+
+  it("says nothing was loaded when the browser goes offline before any of the page's reads has come back", () => {
+    const never = new Promise<never>(() => {});
+    const { rerender } = show(reads({ getRoutines: vi.fn(() => never), getModelUsage: vi.fn(() => never), listActions: vi.fn(() => never) }));
+    rerender({ online: false });
+    expect(screen.getByText(NOTHING_LOADED).closest("[role='status']")).toBeTruthy();
   });
 
   it("turns Try again off when the browser goes offline with a read already failed", async () => {

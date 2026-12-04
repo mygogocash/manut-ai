@@ -6,6 +6,7 @@ import { isAuthError, memberName, routinesErrorText, runText, shopsWords } from 
 import { Pending, SpendCell, StateCell, Unreadable } from "./cells";
 import { ageText, failedRunsOf, healthOf, waitingOf } from "./health";
 import { ArrowLeftIcon } from "./icons";
+import { offlineText } from "./offline";
 import { OPEN_ORDER, type ShopPage } from "./pages";
 import { PauseAsk } from "./PauseAsk";
 import { readingOf, spendOf } from "./rows";
@@ -28,11 +29,9 @@ function memberState(view: RoutinesView, member: WorkerMember): { label: string;
 /// counts, states and reasons: no message, no customer's name and no file is read onto this page, and there is no button to
 /// approve, send or spend for the shop. Each fact is read by itself, so a slow or failed one never hides another, and a fact is
 /// a bar while it is read and "Could not be read" when it could not be, never a zero or an OK that nobody said.
-export function OneShop({ shop, online, offlineNote, onBack, onOpen, onRefused }: {
+export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   shop: Shop;
   online: boolean;
-  /// What the offline banner says, while the browser is offline.
-  offlineNote: string;
   onBack: () => void;
   /// Opens another of the console's pages on this shop.
   onOpen: (page: ShopPage) => void;
@@ -185,7 +184,7 @@ export function OneShop({ shop, online, offlineNote, onBack, onOpen, onRefused }
         </div>
       </div>
       <div className="con-one">
-        {online ? null : <OfflineBanner>{offlineNote}</OfflineBanner>}
+        {online ? null : <OfflineBanner>{offlineText(routines.loadedAt, usage.loadedAt, actions.loadedAt)}</OfflineBanner>}
         {couldntRead ? (
           <ReadBanner tone="warn" tryAgain={W.oneShop.tryAgain} onTryAgain={refresh} disabled={!online}>
             {W.oneShop.couldntLoad}

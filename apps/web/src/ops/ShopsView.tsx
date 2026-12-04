@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useApi, type Shop } from "../api";
-import { formatClock } from "../format";
 import { BrandMark } from "../ui/marks";
 import { SearchIcon } from "./console/icons";
+import { clockOf, offlineText } from "./console/offline";
 import { OneShop } from "./console/OneShop";
 import type { ShopPage } from "./console/pages";
 import {
@@ -129,9 +129,13 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
     const tenant = returnTo.current;
     returnTo.current = null;
     const buttons = root.current?.querySelectorAll<HTMLButtonElement>("button[data-tenant]") ?? [];
+    let target: HTMLElement | null | undefined;
     for (const button of buttons) {
-      if (button.dataset.tenant === tenant) button.focus();
+      if (button.dataset.tenant === tenant && !button.disabled) target = button;
     }
+    // Offline a shop's name is off and cannot take focus, so focus goes to the search, which is on the page whenever a shop was open:
+    // a keyboard user is not left on nothing when the shop's page goes.
+    (target ?? root.current?.querySelector<HTMLInputElement>("input[type=search]"))?.focus();
   }, [chosen]);
 
   const loadingList = shops === null && !list.error;
@@ -156,7 +160,6 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
       <OneShop
         shop={chosen}
         online={online}
-        offlineNote={offlineText(list.loadedAt, readings.lastReadAt)}
         onBack={() => setSelected(null)}
         onOpen={(next) => onOpen(chosen.tenant, next)}
         onRefused={onRefused}
@@ -176,7 +179,9 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
         </div>
       </div>
       <div className="con-body" ref={root}>
-        {online ? null : <OfflineBanner>{offlineText(list.loadedAt, readings.lastReadAt)}</OfflineBanner>}
+        {online ? null : (
+          <OfflineBanner>{offlineText(list.loadedAt, readings.lastReadAt, gateRead.status === "ok" ? gateRead.at : null)}</OfflineBanner>
+        )}
         {list.error && !refused ? (
           <ReadBanner tone="err" tryAgain={W.shops.tryAgain} onTryAgain={list.reload} disabled={!online}>
             {W.shops.couldntLoad}
@@ -283,14 +288,4 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
       </div>
     </>
   );
-}
-
-function clockOf(ms: number): string {
-  return formatClock(new Date(ms).toISOString());
-}
-
-/// What the offline banner says: the time of the last good read of anything on screen, or that nothing was read yet.
-function offlineText(listLoadedAt: number | null, lastReadAt: number | null): string {
-  const asOf = Math.max(listLoadedAt ?? 0, lastReadAt ?? 0);
-  return asOf > 0 ? W.offline.asOf(clockOf(asOf)) : W.offline.nothingLoaded;
 }

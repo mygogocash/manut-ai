@@ -115,7 +115,9 @@ export function OpsConsole() {
   /// The new-shop form, open at the top of the shop page.
   const [creating, setCreating] = useState(false);
 
-  const shops = useLoad(hasKey ? () => api.listShops() : null, `shops:${hasKey}`);
+  // Held while offline, as the Shops page's own reads are: an answer that lands after the browser went offline does not change which shops
+  // appear, or take a shop's page away, under a page that says it is frozen. The list is read again when the browser is back.
+  const shops = useLoad(hasKey ? () => api.listShops() : null, `shops:${hasKey}`, { hold: !online });
   // After a deletion the operator lands on the next shop's messages, never on its delete button.
   const deletion = useShopDeletion(api, { onAnswered: shops.reload, onDeleted: () => setTab("messages") });
   // A shop whose deletion stopped after removing its own record has nothing left to open, so no page lists it; the

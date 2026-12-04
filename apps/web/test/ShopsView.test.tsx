@@ -235,9 +235,15 @@ describe("searching the table", () => {
 
 describe("the states of the table", () => {
   it("says there are no shops yet, reading nothing, with where they come from, and no search box", async () => {
-    // Every route fails loudly if it is reached, so reading for no shops would fail this test.
-    show(stubApi({}), { shops: [] });
+    // Every route fails loudly if it is reached, but the page answers a failed read with a banner and not with a failed test, so the
+    // three reads the table makes are spied on: reading for no shops would be seen here.
+    const api = stubApi({ getGate: vi.fn(), getModelUsage: vi.fn(), getRoutines: vi.fn() });
+    show(api, { shops: [] });
     expect(await screen.findByText("No shops yet.")).toBeTruthy();
+    await settle();
+    expect(api.getGate).not.toHaveBeenCalled();
+    expect(api.getModelUsage).not.toHaveBeenCalled();
+    expect(api.getRoutines).not.toHaveBeenCalled();
     expect(screen.getByText(/Shops appear here when an owner signs up/)).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByRole("searchbox")).toBeNull();
@@ -355,6 +361,23 @@ describe("the states of the table", () => {
     show(reads(), { list: list({ error: new ApiError(503, "http_503"), loadedAt: Date.parse("2026-12-04T07:02:00Z") }) });
     expect((await screen.findByRole("alert")).textContent).toContain("Couldn't load shops. Nothing was changed. Last loaded 14:02.");
     expect(await screen.findByRole("table", { name: "Every shop" })).toBeTruthy();
+  });
+
+  it("says the time of the gate's read too when the plans on screen came from it, so the banner is not older than the table", async () => {
+    // The list loaded at 14:02, the shops' own reads came in at 14:05, and the gate's at 14:08.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(Date.parse("2026-12-04T07:05:00Z"));
+    const gate = deferred<PilotGate>();
+    const api = reads({ getGate: vi.fn(() => gate.promise) });
+    const { rerender } = show(api);
+    await loaded();
+    vi.setSystemTime(Date.parse("2026-12-04T07:08:00Z"));
+    await act(async () => {
+      gate.resolve(GATE);
+    });
+    await waitFor(() => expect(table()[0]![1]).toContain("Free trial"));
+    rerender({ online: false });
+    expect(screen.getByRole("status").textContent).toBe("Offline. Showing shops as of 14:08. Actions are off.");
   });
 
   it("is frozen while offline: nothing is read, the table keeps what it had with its time, and Refresh and Try again are off", async () => {
@@ -608,6 +631,19 @@ describe("opening one shop from the table", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Baan Mali" }));
     // The states are the table's own: both shops are read again on return, which is when a pause made in the shop shows.
     await waitFor(() => expect(vi.mocked(api.getRoutines).mock.calls.length).toBeGreaterThanOrEqual(calls + 2));
+  });
+
+  it("puts focus on the search when the shop that was open cannot be opened any more, because the browser went offline", async () => {
+    const { rerender } = show(reads());
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Baan Mali" }));
+    await screen.findByRole("heading", { name: "Baan Mali" });
+    rerender({ online: false });
+    fireEvent.click(screen.getByRole("button", { name: "All shops" }));
+    await screen.findByRole("table", { name: "Every shop" });
+    // The shop's name is off, and focus is not left on nothing.
+    expect(screen.getByRole("button", { name: "Baan Mali" }).hasAttribute("disabled")).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search shops" }));
   });
 
   it("does not open a shop when a drag across its row ended in a click that left text selected", async () => {
