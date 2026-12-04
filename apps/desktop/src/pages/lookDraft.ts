@@ -25,6 +25,14 @@ export const nameChanged = (from: LookDraft, to: LookDraft) => cleanName(from.na
 
 export const changed = (from: LookDraft, to: LookDraft) => lookChanged(from, to) || nameChanged(from, to);
 
+/** What a Save does: the name to rename the member to (as the runtime keeps it; empty gives back its own), when the name
+ *  changed and the runtime renames members, and whether to keep the look. Where the runtime cannot rename (Connected, for
+ *  now: `can("rename")`) the editor shows the name read-only, so a Save there keeps the look alone and never fails on a
+ *  name the runtime was never going to take. */
+export function savePlan(from: LookDraft, to: LookDraft, renames: boolean): { rename: string | null; look: boolean } {
+  return { rename: renames && nameChanged(from, to) ? cleanName(to.name) : null, look: lookChanged(from, to) };
+}
+
 /** Why the editor cannot save, or null when it can. Manut's own face is the logo and cannot be changed; a helper does not
  *  change the owner's team; and while the app is not connected Save waits, as the flow asks, though the look itself is kept
  *  on this computer: a change of name has to reach the runtime, and the look will travel with the team when it is synced. */

@@ -135,6 +135,13 @@
   outline: none;
   border-color: var(--ink);
 }
+/* a name this runtime cannot change yet (LookEditor.tsx `renames`): shown as it is, never looking like a field to type in,
+   with why below it */
+.le-in[readonly] {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+}
 .le-hint {
   margin-top: 5px;
   font-size: var(--fs-11);

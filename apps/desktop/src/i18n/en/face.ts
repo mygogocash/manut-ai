@@ -34,6 +34,7 @@ export const face = {
   "face.offline": "You're offline. Save comes back when the app is connected.",
   "face.helper": "Helpers can't edit looks.",
   "face.manut": "Manut's own face can't be changed.",
+  "face.nameFixed": "Connected mode can't rename members yet. The look still saves.",
   "face.unsaved": "Save your changes to {name}'s look?",
   "face.discard": "Discard",
   "face.keep": "Keep editing",

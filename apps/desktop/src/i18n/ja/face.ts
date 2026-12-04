@@ -36,6 +36,7 @@ export const face: Record<keyof typeof en, string> = {
   "face.offline": "オフラインです。アプリが接続されると保存できます。",
   "face.helper": "ヘルパーは見た目を編集できません。",
   "face.manut": "Manut の顔は変更できません。",
+  "face.nameFixed": "接続モードではまだメンバーの名前を変更できません。見た目は保存できます。",
   "face.unsaved": "{name}の見た目の変更を保存しますか？",
   "face.discard": "破棄",
   "face.keep": "編集を続ける",

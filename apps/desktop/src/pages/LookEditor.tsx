@@ -1,7 +1,8 @@
 // The look editor (item 322; the redesign's team flow, "Change a member's look and name"): the member's face large on the left,
 // and on the right the colours of the fixed set, the things it may wear and its name. A choice repaints the face at once and
 // nothing is kept until Save, which renames the member through the runtime first (the one step that can fail) and only then
-// keeps the look on this computer, so a save is all or nothing. Closing with changes asks once.
+// keeps the look on this computer, so a save is all or nothing. A runtime that cannot rename members (`can("rename")`:
+// Connected, for now) gets the name read-only with why, so Save there keeps the look alone. Closing with changes asks once.
 //
 // Keyboard and screen reader, as the flow asks: the colours and the things are radio groups named by their legends, each radio
 // by its colour's or thing's name; the face is an image whose words say the look ("Mali, peach, with a headset"); ⌘Enter (Ctrl+
@@ -12,11 +13,12 @@ import { ACCESSORIES, SWATCHES, lookOf, type Accessory, type SwatchId } from "@m
 import { t, tx, type Key } from "../i18n";
 import { composing, holdImeEnter } from "../lib/ime";
 import { helpedShop } from "../lib/shops";
+import { can } from "../runtime";
 import { useStore } from "../state/store";
 import { DrawnFace } from "../ui";
 import { useDialogFocus } from "../ui/ConfirmDialog";
 import { BUDDY, pickIn } from "../ui/face";
-import { changed, choicesOpen, cleanName, draftOf, lookChanged, lookWords, nameChanged, saveBlock, type LookDraft } from "./lookDraft";
+import { changed, choicesOpen, draftOf, lookWords, saveBlock, savePlan, type LookDraft } from "./lookDraft";
 import "./lookEditor.css";
 
 const msg = (e: unknown) => (typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e));
@@ -54,6 +56,8 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
   const [asking, setAsking] = useState(false);
   const block = saveBlock({ manut: member === BUDDY, helper: !!helpedShop(s.shops), online: s.conn === "open" });
   const open = choicesOpen(block);
+  // The runtime this app started with renames members, or the name is shown as it is (the choice is read once per start).
+  const renames = can("rename");
   const dirty = open && changed(start, draft);
   const look = useMemo(() => lookOf({ colour: draft.colour, accessory: draft.accessory }), [draft.colour, draft.accessory]);
   const things = useMemo(() => ACCESSORIES.map((a) => ({ a, look: lookOf({ colour: draft.colour, accessory: a }) })), [draft.colour]);
@@ -75,9 +79,10 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
     busy.current = true;
     setSaving(true);
     setError(null);
+    const plan = savePlan(start, draft, renames);
     try {
-      if (nameChanged(start, draft)) await s.renameBot(member, cleanName(draft.name));
-      if (lookChanged(start, draft)) s.setFaceLook(member, { colour: draft.colour, accessory: draft.accessory });
+      if (plan.rename !== null) await s.renameBot(member, plan.rename);
+      if (plan.look) s.setFaceLook(member, { colour: draft.colour, accessory: draft.accessory });
     } catch (e) {
       // The editor stays open with the person's choices, and says why in the runtime's own words.
       setError(msg(e));
@@ -182,10 +187,17 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
                 maxLength={64}
                 placeholder={member}
                 disabled={!open || saving}
+                readOnly={!renames}
                 onChange={(e) => pick({ name: e.target.value })}
                 data-testid="look-name"
               />
-              <span className="le-hint">{tx("id.nameHint", { id: <code>{member}</code> })}</span>
+              {renames ? (
+                <span className="le-hint">{tx("id.nameHint", { id: <code>{member}</code> })}</span>
+              ) : (
+                <span className="le-hint" data-testid="look-name-fixed">
+                  {t("face.nameFixed")}
+                </span>
+              )}
             </label>
           </div>
         </form>

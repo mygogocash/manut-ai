@@ -36,6 +36,7 @@ export const face: Record<keyof typeof en, string> = {
   "face.offline": "当前离线。应用重新连接后即可保存。",
   "face.helper": "协助者不能编辑形象。",
   "face.manut": "Manut 自己的头像不能更改。",
+  "face.nameFixed": "连接模式暂时还不能给成员改名。形象仍可保存。",
   "face.unsaved": "保存对{name}形象的更改吗？",
   "face.discard": "放弃",
   "face.keep": "继续编辑",

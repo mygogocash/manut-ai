@@ -1,7 +1,7 @@
 // The look editor's rules (item 322, lookDraft.ts): what counts as a change, why Save waits, and the words the face is read by.
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import { changed, choicesOpen, cleanName, draftOf, lookChanged, lookWords, nameChanged, saveBlock } from "./lookDraft";
+import { changed, choicesOpen, cleanName, draftOf, lookChanged, lookWords, nameChanged, saveBlock, savePlan } from "./lookDraft";
 
 afterEach(() => setLang("en"));
 
@@ -25,6 +25,22 @@ describe("a change in the look editor", () => {
     expect(cleanName("  Nam   the  seller ")).toBe("Nam the seller");
     expect(nameChanged(nam, { ...nam, name: " Nam  " })).toBe(false);
     expect(changed(nam, { ...nam, name: "Nam " })).toBe(false);
+  });
+});
+
+describe("what a Save does", () => {
+  it("renames the member, as the runtime keeps names, and keeps the look, each only when it changed", () => {
+    expect(savePlan(nam, { ...nam, name: "  Nam  the seller " }, true)).toEqual({ rename: "Nam the seller", look: false });
+    expect(savePlan(nam, { ...nam, colour: "mint" }, true)).toEqual({ rename: null, look: true });
+    expect(savePlan(nam, { ...nam, colour: "mint", name: "Namm" }, true)).toEqual({ rename: "Namm", look: true });
+    // an empty name gives the member back its own, so it is still a rename, to ""
+    expect(savePlan(nam, { ...nam, name: "  " }, true)).toEqual({ rename: "", look: false });
+    expect(savePlan(nam, nam, true)).toEqual({ rename: null, look: false });
+  });
+
+  it("never renames on a runtime that cannot, so a new look there is kept and never refused for a name", () => {
+    expect(savePlan(nam, { ...nam, colour: "mint", name: "Namm" }, false)).toEqual({ rename: null, look: true });
+    expect(savePlan(nam, { ...nam, name: "Namm" }, false)).toEqual({ rename: null, look: false });
   });
 });
 

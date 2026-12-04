@@ -36,6 +36,7 @@ export const face: Record<keyof typeof en, string> = {
   "face.offline": "오프라인입니다. 앱이 다시 연결되면 저장할 수 있습니다.",
   "face.helper": "도우미는 모습을 편집할 수 없습니다.",
   "face.manut": "Manut의 얼굴은 바꿀 수 없습니다.",
+  "face.nameFixed": "연결 모드에서는 아직 멤버 이름을 바꿀 수 없습니다. 모습은 저장됩니다.",
   "face.unsaved": "{name}의 모습 변경 사항을 저장할까요?",
   "face.discard": "버리기",
   "face.keep": "계속 편집",

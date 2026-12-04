@@ -3,9 +3,11 @@
 // the flow names that the editor opens in: offline (Save waits and says why), a helper's (nothing to choose) and Manut's own face
 // (cannot be changed). What a press does (repainting, saving, the question on closing) is e2e/faces.spec.ts's.
 import { renderToString } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import type { Bot, ShopRow } from "../lib/protocol";
+import { forgetStartedRuntime } from "../runtime";
+import { RUNTIME_KEY } from "../runtime/setting";
 import { getStore } from "../state/store";
 import { LookEditorCard } from "./LookEditor";
 
@@ -23,7 +25,11 @@ beforeEach(() => {
   s.dispatch({ type: "shops", list: [], current: null, left: [] });
   s.dispatch({ type: "conn", status: "open" });
 });
-afterEach(() => setLang("en"));
+afterEach(() => {
+  setLang("en");
+  vi.unstubAllGlobals();
+  forgetStartedRuntime();
+});
 
 describe("the look editor", () => {
   it("opens on the member's face, read by its look, with the colours, the things and the name to choose", () => {
@@ -71,6 +77,24 @@ describe("the look editor", () => {
     expect(words(html)).toContain("Helpers can't edit looks.");
     expect(html).toContain('data-testid="look-close"');
     expect(html).not.toContain('data-testid="look-save"');
+  });
+
+  it("on a runtime that cannot rename members (Connected, for now): the name as it is, read-only, says why, and Save stays open for a look", () => {
+    // the app started on Connected, as runtime.test.ts starts it: the saved choice read once at start
+    const saved = new Map<string, string>([[RUNTIME_KEY, JSON.stringify({ mode: "connected", origin: "https://dev.manut.xyz" })]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k) });
+    forgetStartedRuntime();
+    const html = draw("nam");
+    expect(html).toMatch(/<input class="le-in" maxLength="64" placeholder="nam" readOnly="" data-testid="look-name" value="Nam"\/>/);
+    expect(html).toContain('data-testid="look-name-fixed">Connected mode can&#x27;t rename members yet. The look still saves.<');
+    expect(words(html)).not.toContain("Its ID stays");
+    // the colours and the things are still there to choose, and Save is open: the look is kept on this computer
+    expect(html).toMatch(/<fieldset class="le-set"><legend>Colour/);
+    expect(html).toMatch(/<button type="button" class="upd-dlg-btn primary" aria-keyshortcuts="Meta\+Enter Control\+Enter" data-testid="look-save">Save<\/button>/);
+    // and on the runtime it started with, which renames, the name is a field again
+    forgetStartedRuntime();
+    vi.unstubAllGlobals();
+    expect(draw("nam")).toMatch(/<input class="le-in" maxLength="64" placeholder="nam" data-testid="look-name" value="Nam"\/>/);
   });
 
   it("for Manut: the logo's face, which cannot be changed", () => {
