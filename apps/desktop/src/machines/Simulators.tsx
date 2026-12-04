@@ -74,7 +74,7 @@ export function MachineSimulatorsPanel({ remote }: { remote: MacRemote }) {
   return <section className="rm-card" aria-label={t("machines.sims.title")} data-testid="machine-simulators">
     <p><strong>{t("machines.sims.title")}</strong></p>
     <p className="help">{t("machines.sims.help")}</p>
-    {preview && !preview.preview.closed ? <>
+    {preview ? <>
       <p>{preview.device.name}</p>
       {!simTakesInput(preview.device.id) && <p className="help">{t("machines.sims.screenOnly")}</p>}
       <PreviewScreen preview={preview.preview} close={close} controls={simTakesInput(preview.device.id)} closeLabel={t("machines.sims.closeScreen")} typable={typingNote} />

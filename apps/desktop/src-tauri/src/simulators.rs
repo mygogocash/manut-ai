@@ -1933,11 +1933,17 @@ mod tests {
 
     #[test]
     fn versions_are_read_through_the_files_beside_each_tool_and_never_by_running_it() {
-        let files = |p: &Path| match p.to_str()? {
-            "/X/version.plist" => Some(b"<key>CFBundleShortVersionString</key><string>16.2</string>".to_vec()),
-            "/S/sdk/emulator/source.properties" => Some(b"Pkg.Revision=35.4.9\n".to_vec()),
-            "/S/sdk/platform-tools/source.properties" => Some(b"Pkg.Revision=<script>\n".to_vec()),
-            _ => None,
+        // Compared as paths, not text, so the separators `join` writes on Windows still match.
+        let files = |p: &Path| {
+            if p == Path::new("/X/version.plist") {
+                Some(b"<key>CFBundleShortVersionString</key><string>16.2</string>".to_vec())
+            } else if p == Path::new("/S/sdk/emulator/source.properties") {
+                Some(b"Pkg.Revision=35.4.9\n".to_vec())
+            } else if p == Path::new("/S/sdk/platform-tools/source.properties") {
+                Some(b"Pkg.Revision=<script>\n".to_vec())
+            } else {
+                None
+            }
         };
         assert_eq!(
             versions_of(&tools(true, true), files),

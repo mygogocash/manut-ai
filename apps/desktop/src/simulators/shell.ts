@@ -62,6 +62,11 @@ export const typable = simTypable;
 /** Why not, as a word (`ascii` or `too_long`), so the band can say which. */
 export const typingRefusal = simTextRefusal;
 
+/** How long status waits for the tools' versions before it goes without them (item 277b). */
+const VERSIONS_WAIT_MS = 2000;
+/** The versions read now running, shared because `simulatorShell()` makes a new object at each status. */
+let inFlight: Promise<ToolVersions | undefined> | null = null;
+
 /** The fixed word a shell refusal carries, or `not_taken` for anything else. */
 export function refusal(error: unknown): string {
   const word = typeof error === "string" ? error : error instanceof Error ? error.message : "";
@@ -104,7 +109,14 @@ export function simulatorShell(): SimulatorShell | null {
   };
   return {
     found: async () => readFound(await invoke("simulators_found")),
-    versions: async () => readToolVersions(await invoke("simulators_versions")),
+    versions: () => {
+      // The files are read on the shell's own thread, which a stalled volume can hold for a long time. Status waits at most
+      // a moment for them and goes without, and a read still running is waited on again rather than started a second time.
+      inFlight ??= invoke("simulators_versions").then(readToolVersions).finally(() => { inFlight = null; });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), VERSIONS_WAIT_MS); });
+      return Promise.race([inFlight, late]).finally(() => clearTimeout(timer));
+    },
     list: async () => readListing(await invoke("simulators_list")),
     start: (id) => invoke("simulators_start", { id }),
     stop: (id) => invoke("simulators_stop", { id }),

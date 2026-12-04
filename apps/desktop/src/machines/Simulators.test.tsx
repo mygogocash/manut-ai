@@ -152,3 +152,17 @@ it("says so when a screen cannot open", async () => {
 
 /** Both devices on, so each has a screen to show. */
 function withOn(): SimListing { return { ...LISTING, devices: LISTING.devices.map((d) => ({ ...d, state: "on" as const })) }; }
+
+it("keeps a screen that closed itself after a failure on show until the person closes it", async () => {
+  const s = stand(withOn());
+  const { nodes, cleanup } = await opened(s);
+  cleanup();
+  await byId(nodes, "machine-simulator-show")[0]!.props.onClick();
+  await flush();
+  // The picture screen closes its preview when a picture fails, and says so; a later redraw must not take the message away.
+  await s.preview.close();
+  const screen = draw(s.remote).find((n) => n.type === PreviewScreen)!;
+  expect(screen).toBeTruthy();
+  screen.props.close();
+  expect(draw(s.remote).find((n) => n.type === PreviewScreen)).toBeUndefined();
+});

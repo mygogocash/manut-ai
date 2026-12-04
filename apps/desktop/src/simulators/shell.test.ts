@@ -129,4 +129,23 @@ describe("the tools' versions (item 277b)", () => {
     tauri.invoke.mockImplementation(async () => ({ xcode: null }));
     expect(await simulatorShell()!.versions()).toBeUndefined();
   });
+
+  it("goes without the versions when the read stalls, and never starts a second read while one is running", async () => {
+    vi.useFakeTimers();
+    try {
+      tauri.on = true;
+      // The read's own promise is made up front: the shell reaches `invoke` only after a dynamic import has settled.
+      let finish: (v: unknown) => void = () => undefined;
+      const stalled = new Promise((resolve) => { finish = resolve; });
+      tauri.invoke.mockImplementation(() => stalled);
+      const first = simulatorShell()!.versions(), second = simulatorShell()!.versions();
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(await first).toBeUndefined();
+      expect(await second).toBeUndefined();
+      expect(tauri.invoke).toHaveBeenCalledTimes(1);
+      finish({ xcode: "16.2" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await simulatorShell()!.versions()).toEqual({ xcode: "16.2" });
+    } finally { vi.useRealTimers(); }
+  });
 });
