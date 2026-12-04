@@ -4,9 +4,10 @@
 // It is opened from a job in History, on Home or on a member's page, and returns to where it was opened from.
 //
 // The page shows what the runtime says of the job and nothing else. A runtime that cannot say (the connected one, for
-// now) gets the unavailable state with its own words. An action that is not wired yet says "not yet" when pressed; the
-// question goes to the member who did the job, through the one path Home's ask box uses.
-import { Fragment, useEffect, useState } from "react";
+// now) gets the unavailable state with its own words. The question goes to the member who did the job, through the one path
+// Home's ask box uses. The three ways to answer "not yet" (Something was wrong, Do this whenever, Replay as a test) are
+// jobActions.ts's, each a short exchange on this page that ends in a step the owner takes on purpose.
+import { Fragment, useEffect, useReducer, useState } from "react";
 import "./mission.css";
 import { t } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
@@ -15,13 +16,14 @@ import { getStore, useStore } from "../state/store";
 import { ArrowLeft, IconButton } from "../ui";
 import { MenuPageFrame } from "./MenuPage";
 import { sendAsk } from "./home";
+import { RoutineFormView } from "./CustomizePage";
+import { formKeys } from "./formKeys";
+import { rememberStep, replayStep, REPLAY_START, routineFormFor, tellStep, WRONG_START, wrongReduce, type JobPanel, type ReplayUi, type WrongAction, type WrongUi } from "./jobActions";
+import { ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutinesAction, type RoutinesUi } from "./routines";
 import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, tookText, traceRows, traceText, traceTotal } from "./job";
 import { LOADING, load, type Load } from "./load";
 import { Loading } from "./Loading";
 import { Icon } from "../ui/icons";
-
-/** The actions that do nothing yet. They say so when pressed instead of pretending. */
-export type Unwired = "wrong" | "again" | "replay";
 
 export interface JobViewProps {
   load: Load<Job>;
@@ -32,9 +34,25 @@ export interface JobViewProps {
   /** Under the hood is open */
   hood: boolean;
   onHood: () => void;
-  /** the action pressed that is not wired yet: its "not yet" line shows */
-  unwired: Unwired | null;
-  onUnwired: (which: Unwired) => void;
+  /** the panel open under the job's actions; pressing its button again closes it */
+  panel: JobPanel | null;
+  onPanel: (which: JobPanel | null) => void;
+  /** Something was wrong: what is typed, and where telling the member and the offer to remember stand */
+  wrong: WrongUi;
+  onWrong: (a: WrongAction) => void;
+  /** tells the member the correction, about this job */
+  onTell: () => void;
+  /** keeps the words the owner chose as something the team knows */
+  onRemember: () => void;
+  /** Do this whenever: Customize's New routine form, filled in from the job, and whether a routine was made from it */
+  routine: RoutinesUi;
+  onRoutine: (a: RoutinesAction) => void;
+  onAddRoutine: () => void;
+  routineAdded: boolean;
+  /** Replay as a test, and opening the test job it made */
+  replay: ReplayUi;
+  onReplay: () => void;
+  onOpenReplay: (job: string) => void;
   /** the question typed about the job, and why the last one did not go (the box keeps its words) */
   ask: string;
   onAsk: (text: string) => void;
@@ -57,6 +75,84 @@ function Chevron() {
 function SendGlyph() {
   return (
     <Icon name="arrow-up" />
+  );
+}
+
+/** Something was wrong: first the owner's words for the member, then, once they went, the offer to keep them as something the
+ *  team knows. The offer is the owner's to accept, in words they can change first; Not now keeps nothing. */
+function WrongPanel({ p, who }: { p: JobViewProps; who: string }) {
+  const w = p.wrong;
+  const close = () => p.onPanel(null);
+  return (
+    <div className="jobfix brain" data-testid="job-wrong-panel">
+      {w.sent === null ? (
+        <form
+          className="box rform"
+          aria-label={t("job.wrong")}
+          onKeyDown={formKeys(close)}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!w.busy && w.text.trim()) p.onTell();
+          }}
+        >
+          <div className="field">
+            <label htmlFor="job-wrong-text">{t("job.wrongLabel")}</label>
+            <textarea id="job-wrong-text" className="input" rows={3} value={w.text} autoFocus disabled={w.busy} onChange={(e) => p.onWrong({ type: "text", text: e.target.value })} data-testid="job-wrong-text" />
+            <p className="help">{t("job.wrongHint", { who })}</p>
+          </div>
+          <div className="chips">
+            <button type="submit" className="btn dark" disabled={w.busy || !w.text.trim()} data-testid="job-wrong-send">
+              {t("job.wrongSend", { who })}
+            </button>
+            <button type="button" className="btn" disabled={w.busy} onClick={close} data-testid="job-wrong-cancel">
+              {t("job.cancel")}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p className="hint" role="status" data-testid="job-wrong-sent">
+            {t("job.wrongSent", { who })}
+          </p>
+          {w.kept === "open" && (
+            <form
+              className="box rform"
+              aria-label={t("job.rememberAsk")}
+              onKeyDown={formKeys(() => p.onWrong({ type: "declined" }))}
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!w.busy && w.keep.trim()) p.onRemember();
+              }}
+              data-testid="job-remember-offer"
+            >
+              <div className="field">
+                <label htmlFor="job-remember-text">{t("job.rememberAsk")}</label>
+                <input id="job-remember-text" className="input" type="text" value={w.keep} disabled={w.busy} onChange={(e) => p.onWrong({ type: "keep", text: e.target.value })} data-testid="job-remember-text" />
+                <p className="help">{t("job.rememberHint")}</p>
+              </div>
+              <div className="chips">
+                <button type="submit" className="btn dark" disabled={w.busy || !w.keep.trim()} data-testid="job-remember">
+                  {t("job.remember")}
+                </button>
+                <button type="button" className="btn" disabled={w.busy} onClick={() => p.onWrong({ type: "declined" })} data-testid="job-remember-no">
+                  {t("job.notNow")}
+                </button>
+              </div>
+            </form>
+          )}
+          {w.kept === "remembered" && (
+            <p className="hint" role="status" data-testid="job-remembered">
+              {t("job.remembered")}
+            </p>
+          )}
+        </>
+      )}
+      {w.error && (
+        <p className="msg err" role="alert" data-testid="job-wrong-error">
+          {w.error}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -90,7 +186,7 @@ export function JobView(p: JobViewProps) {
   const rows = traceRows(j.trace);
   const total = traceTotal(j.trace);
   const going = j.recipients.some((r) => r.status === "waiting");
-  const unwiredLabel = p.unwired === "wrong" ? t("job.wrong") : p.unwired === "again" ? t("job.again", { when: j.again ?? "" }) : p.unwired === "replay" ? t("job.replay") : "";
+  const toggle = (which: JobPanel) => p.onPanel(p.panel === which ? null : which);
 
   return frame(
     <div className="jobv" data-arrive="job" data-arrive-rows=".to .rowl, .trace .tr:not(.total)" data-testid="job-body">
@@ -140,18 +236,32 @@ export function JobView(p: JobViewProps) {
                 <span className="mut">{t("job.took")}</span> <span className="v" data-testid="job-took">{tookText(j.tookSeconds)}</span>
               </span>
             )}
-            <button type="button" className="chip first" onClick={() => p.onUnwired("wrong")} data-testid="job-wrong">
+            <button type="button" className="chip first" aria-expanded={p.panel === "wrong"} onClick={() => toggle("wrong")} data-testid="job-wrong">
               {t("job.wrong")}
             </button>
             {j.again && (
-              <button type="button" className="chip" onClick={() => p.onUnwired("again")} data-testid="job-again">
+              <button type="button" className="chip" aria-expanded={p.panel === "again"} onClick={() => toggle("again")} data-testid="job-again">
                 {t("job.again", { when: j.again })}
               </button>
             )}
           </div>
-          {p.unwired && (
-            <p className="hint" role="status" data-testid="job-notyet">
-              {t("job.notYet", { action: unwiredLabel })}
+          {p.panel === "wrong" && <WrongPanel p={p} who={p.who} />}
+          {p.panel === "again" && p.routine.form && (
+            <div className="jobfix brain" data-testid="job-again-panel">
+              <p className="hint" data-testid="job-again-hint">
+                {t("job.againHint")}
+              </p>
+              <RoutineFormView p={{ ui: p.routine, dispatch: p.onRoutine, onAdd: p.onAddRoutine }} f={p.routine.form} />
+            </div>
+          )}
+          {p.routine.error && (
+            <p className="msg err" role="alert" data-testid="job-again-error">
+              {p.routine.error}
+            </p>
+          )}
+          {p.routineAdded && (
+            <p className="hint" role="status" data-testid="job-again-added">
+              {t("job.againAdded")}
             </p>
           )}
         </div>
@@ -215,10 +325,23 @@ export function JobView(p: JobViewProps) {
             <button type="button" className="btn" onClick={p.onCopy} data-testid="job-copy">
               {t("job.copy")}
             </button>
-            <button type="button" className="btn" onClick={() => p.onUnwired("replay")} data-testid="job-replay">
+            <button type="button" className="btn" disabled={p.replay.busy} title={t("job.replayHint")} onClick={p.onReplay} data-testid="job-replay">
               {t("job.replay")}
             </button>
           </div>
+          {p.replay.made && (
+            <p className="hint" role="status" data-testid="job-replay-done">
+              {t("job.replayDone")}{" "}
+              <button type="button" className="lk" onClick={() => p.onOpenReplay(p.replay.made!.id)} data-testid="job-replay-open">
+                {t("job.replayOpen")}
+              </button>
+            </p>
+          )}
+          {p.replay.error && (
+            <p className="err" role="alert" data-testid="job-replay-error">
+              {p.replay.error}
+            </p>
+          )}
           {p.copy === "done" && (
             <p className="hint" role="status">
               {t("copy.done")}
@@ -243,7 +366,11 @@ export function JobPage() {
   const id = s.ui.job;
   const [state, setState] = useState<Load<Job>>(LOADING);
   const [hood, setHood] = useState(true);
-  const [unwired, setUnwired] = useState<Unwired | null>(null);
+  const [panel, setPanel] = useState<JobPanel | null>(null);
+  const [wrong, wrongDispatch] = useReducer(wrongReduce, WRONG_START);
+  const [routine, routineDispatch] = useReducer(routinesReduce, ROUTINES_START);
+  const [routineAdded, setRoutineAdded] = useState(false);
+  const [replay, setReplay] = useState<ReplayUi>(REPLAY_START);
   const [ask, setAsk] = useState("");
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
@@ -253,7 +380,11 @@ export function JobPage() {
 
   useEffect(() => {
     setState(LOADING);
-    setUnwired(null);
+    setPanel(null);
+    wrongDispatch({ type: "reset" });
+    setRoutineAdded(false);
+    routineDispatch({ type: "reset" });
+    setReplay(REPLAY_START);
     setCopy("idle");
   }, [id]);
   useEffect(() => {
@@ -287,6 +418,62 @@ export function JobPage() {
     else setAskError(store.getState().lastError || t("card.notTaken"));
   };
 
+  /** Opens one panel and closes the other. Something was wrong starts afresh once its last correction went; Do this whenever
+   *  opens Customize's form filled in from the job, and nothing else: the routine is made only by the form's Add routine. */
+  const openPanel = (which: JobPanel | null) => {
+    if (which === "wrong" && wrong.sent !== null) wrongDispatch({ type: "reset" });
+    if (which === "again" && job) {
+      setRoutineAdded(false);
+      routineDispatch({ type: "open" });
+      routineDispatch({ type: "set", patch: routineFormFor(job) });
+    }
+    if (which !== "again") routineDispatch({ type: "close" });
+    setPanel(which);
+  };
+
+  /** The correction goes to the member who did the job, in a thread about it, through the path the ask box uses. The page stays
+   *  where it is, so the offer to remember can follow. */
+  const tell = async () => {
+    const words = wrong.text.trim();
+    if (!job || !words || wrong.busy) return;
+    wrongDispatch({ type: "begin" });
+    const store = getStore();
+    store.dispatch({ type: "error", message: null });
+    wrongDispatch(await tellStep(s, job, words, () => store.getState().lastError ?? ""));
+  };
+
+  /** The owner pressed Remember, and only then is anything kept (rememberStep). */
+  const keep = async () => {
+    const words = wrong.keep.trim();
+    if (!words || wrong.busy || wrong.kept !== "open") return;
+    wrongDispatch({ type: "begin" });
+    wrongDispatch(await rememberStep(s, s.shops.current, words));
+  };
+
+  /** Add routine: made by `routine.create` for the shop the switcher shows, exactly as Customize's form makes one. */
+  const addRoutine = async () => {
+    if (!routine.form || routine.saving) return;
+    const form = routine.form;
+    routineDispatch({ type: "begin", what: "save" });
+    const step = await routineDo(routineCallsFor(s, s.shops.current), [], { what: "save", form });
+    routineDispatch(step.action);
+    if (step.action.type === "done") {
+      setRoutineAdded(true);
+      setPanel(null);
+    }
+  };
+
+  const onRoutine = (a: RoutinesAction) => {
+    routineDispatch(a);
+    if (a.type === "close" && !routine.saving) setPanel(null);
+  };
+
+  const replayJob = async () => {
+    if (!job || replay.busy) return;
+    setReplay({ busy: true, made: null, error: null });
+    setReplay(await replayStep(getStore().actions, job.id));
+  };
+
   const copyTrace = async () => {
     if (!job) return;
     const ok = await (navigator.clipboard?.writeText(traceText(job)).then(
@@ -304,8 +491,19 @@ export function JobPage() {
       onBack={() => s.closeSettings()}
       hood={hood}
       onHood={() => setHood((h) => !h)}
-      unwired={unwired}
-      onUnwired={setUnwired}
+      panel={panel}
+      onPanel={openPanel}
+      wrong={wrong}
+      onWrong={wrongDispatch}
+      onTell={() => void tell()}
+      onRemember={() => void keep()}
+      routine={routine}
+      onRoutine={onRoutine}
+      onAddRoutine={() => void addRoutine()}
+      routineAdded={routineAdded}
+      replay={replay}
+      onReplay={() => void replayJob()}
+      onOpenReplay={(to) => s.openJob(to)}
       ask={ask}
       onAsk={(words) => {
         setAsk(words);
