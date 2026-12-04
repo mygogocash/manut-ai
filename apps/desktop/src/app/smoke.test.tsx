@@ -19,7 +19,7 @@ import { runtimeKind } from "../runtime";
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 
 describe("the app on its default runtime", () => {
-  it("starts with no bridge on the setup's Welcome, then, once it is skipped, draws the side menu and Home, Buddy's chat and the team", async () => {
+  it("starts with no bridge on the setup's Welcome, then, once it is skipped, draws the side menu and Home, Manut's chat and the team", async () => {
     expect(runtimeKind()).toBe("mock");
     setLang("en");
     const store = getStore();
@@ -75,7 +75,7 @@ describe("the app on its default runtime", () => {
 
     // The whole team is on the Team page.
     const team = renderToString(<TeamPage />);
-    for (const name of ["Buddy", "Nam", "Pim", "Ton", "Kit"]) expect(words(team), name).toContain(name);
+    for (const name of ["Manut", "Nam", "Pim", "Ton", "Kit"]) expect(words(team), name).toContain(name);
 
     // What the runtime does not have is not offered, in the menu, on Home or on Customize.
     const customize = renderToString(<CustomizePage />);

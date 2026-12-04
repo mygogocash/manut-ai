@@ -109,7 +109,7 @@ test.describe("Kit's chat", () => {
   });
 });
 
-test.describe("Buddy's chat in Practice", () => {
+test.describe("Manut's chat in Practice", () => {
   test.use({
     storageState: {
       cookies: [],
@@ -131,7 +131,7 @@ test.describe("Buddy's chat in Practice", () => {
       (window as any).__manutPickFolder = "/home/you/Shop";
     });
     await page.goto("/");
-    await openChat(page, "buddy", "Buddy");
+    await openChat(page, "buddy", "Manut");
   });
 
   const box = (page: Page) => page.getByTestId("composer-box");
@@ -192,7 +192,7 @@ test.describe("Buddy's chat in Practice", () => {
     await expect(box(page).getByTestId("model-label")).toHaveText("Haiku 5.5");
     // the app starts anew: the page loads again over the same storage, with an agent that has not started, and Buddy's chat opens
     await page.reload();
-    await openChat(page, "buddy", "Buddy");
+    await openChat(page, "buddy", "Manut");
     expect((await calls(page)).filter((c) => c.op === "buddy.input")).toEqual([]);
     await expect(page.getByTestId("box-approval")).toHaveText("Plan");
     // the first message starts the agent, which is set to the choices before it goes

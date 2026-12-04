@@ -9,7 +9,7 @@ export const home: Record<keyof typeof en, string> = {
   "home.word.make": "만들기",
   "home.ph.chat": "태국어나 영어로 무엇이든 묻거나 팀에 일을 맡기세요",
   "home.ph.make": "Manut에게 무엇을 만들게 할까요?",
-  "home.sugg.chat": "Buddy에게 묻거나 팀에 일 맡기기",
+  "home.sugg.chat": "Manut에게 묻거나 팀에 일 맡기기",
   "home.sugg.make": "Manut에게 만들어 달라고 하기",
   "home.chip.chat1": "기다리는 고객에게 답장하기",
   "home.chip.chat2": "어제 매출 설명하기",

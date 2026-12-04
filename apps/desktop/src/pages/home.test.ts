@@ -62,10 +62,11 @@ describe("the ask box's modes", () => {
       placeholder: modePlaceholder(m, member),
       starters: MODE_WORDS[m].starters.map((k) => t(k)),
     });
-    // Chat names Buddy, who takes the ask, and starts from three of the canvas's suggestions
-    expect(words("chat", "Buddy")).toEqual({
+    // Chat names Manut (item 320), who takes the ask, as the flow's "Ask Manut anything", and starts from three of the canvas's
+    // suggestions
+    expect(words("chat", "Manut")).toEqual({
       label: "Chat",
-      placeholder: "Ask Buddy anything",
+      placeholder: "Ask Manut anything",
       starters: ["Reply to waiting customers", "Explain yesterday’s sales", "Draft a 12.12 post"],
     });
     // Make names Kit on the strip and in the box, as the redesign's flow does; its cards are the canvas's Code suggestions
@@ -82,7 +83,7 @@ describe("the ask box's modes", () => {
     for (const lang of ["ja", "ko", "zh"] as const) {
       setLang(lang);
       for (const m of HOME_MODES) {
-        for (const s of [modeLabel(m, "Kit"), modePlaceholder(m, "Buddy"), ...MODE_WORDS[m].starters.map((k) => t(k))]) {
+        for (const s of [modeLabel(m, "Kit"), modePlaceholder(m, "Manut"), ...MODE_WORDS[m].starters.map((k) => t(k))]) {
           expect(s, `${lang} ${m}`).not.toMatch(/^[A-Za-z ,?.’0-9]+$/);
         }
       }
@@ -98,7 +99,7 @@ describe("the ask box's modes", () => {
 });
 
 describe("where an ask goes", () => {
-  it("Chat goes to Buddy's main chat, where Buddy answers a question or hands a job to the team", () => {
+  it("Chat goes to Manut's main chat, where Manut answers a question or hands a job to the team", () => {
     expect(askRoute("chat", "buddy", "kit")).toEqual({ to: "main", bot: "buddy" });
     expect(askRoute("chat", "buddy", null)).toEqual({ to: "main", bot: "buddy" });
   });
@@ -322,7 +323,7 @@ describe("sending from the ask box, on the demo runtime", () => {
     vi.useRealTimers();
   });
 
-  it("Chat sends a question or a job to Buddy's main chat, and starts no thread of its own", async () => {
+  it("Chat sends a question or a job to Manut's main chat, and starts no thread of its own", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("history");
@@ -363,7 +364,7 @@ describe("sending from the ask box, on the demo runtime", () => {
     expect(s.chats[threadKey("kit", thread)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Build a pre-order page"]);
   });
 
-  it("Cmd+Enter (stay): Chat sends to Buddy's main chat once, and Home stays open", async () => {
+  it("Cmd+Enter (stay): Chat sends to Manut's main chat once, and Home stays open", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("home");

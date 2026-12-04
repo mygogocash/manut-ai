@@ -8,7 +8,7 @@ import { openQuickOpen } from "./state";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import type { MenuPage } from "../state/store";
 import { APP_PAGES, LIST_ICON } from "../settings/pages";
-import { MENU_ROWS, rowPage, type MenuRow } from "../sidebar/menu";
+import { MENU_ROWS, moreEntries, rowPage, type MenuRow } from "../sidebar/menu";
 import type { Places } from "./places";
 import type { IconName } from "../ui/icons";
 import type { EditorInfo } from "../code/editor";
@@ -296,6 +296,18 @@ export function memberRows(c: PaletteCtx): Row[] {
   // found by the name shown and the one the runtime knows them by; "Team member" is said beside them, not searched, or typing
   // "team" would list the whole team
   return c.bots.map((b) => ({ id: `member:${b.name}`, label: b.displayName, hint: t("pal.member"), keywords: [b.name], icon: "user", run: () => c.openMember!(b.name) }));
+}
+
+/** More's Activity and Automations as Search offers them: to the people More's menu lists them for, by the same rule
+ *  (`moreEntries`). A helper's More leaves both out, the owner's pages alone, so Search does not offer them either, rather
+ *  than open a page that only says it is the owner's (Automations after asking the runtime for the routines, as opening it
+ *  does). */
+export function moreRoutes(helper: boolean, open: { activity: () => void; automations: () => void }): Pick<PaletteCtx, "openActivity" | "openAutomations"> {
+  const entries = moreEntries(helper);
+  return {
+    ...(entries.includes("activity") ? { openActivity: open.activity } : {}),
+    ...(entries.includes("automations") ? { openAutomations: open.automations } : {}),
+  };
 }
 
 /** Opening uses the band's own press, including its unanswered card in view. */

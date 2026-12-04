@@ -195,11 +195,11 @@ async function stubShell(page: Page, long = 0) {
 
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __calls: Call[] }).__calls);
 
-test("a message to Buddy goes to the shop's chat with its owner session, Buddy answers, and a refused one is marked not sent", async ({ page }) => {
+test("a message to Manut goes to the shop's chat with its owner session, Manut answers, and a refused one is marked not sent", async ({ page }) => {
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  await openChat(page, "buddy", "Buddy");
+  await openChat(page, "buddy", "Manut");
   // Connected answers with the API's model: the chat has no model menu, and never says a model is missing
   await expect(page.getByTestId("composer")).toBeVisible();
   await expect(page.getByTestId("model-pill")).toHaveCount(0);
@@ -213,7 +213,7 @@ test("a message to Buddy goes to the shop's chat with its owner session, Buddy a
   await page.getByTestId("composer").fill("And again?");
   await page.getByTestId("send").click();
   const refused = page.getByTestId("bubble-user").filter({ hasText: "And again?" });
-  await expect(refused.locator(".msg-err")).toContainText("Didn't send · Buddy takes at most 60 messages an hour. Try again at");
+  await expect(refused.locator(".msg-err")).toContainText("Didn't send · Manut takes at most 60 messages an hour. Try again at");
   // no second answer came for it
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
   await shot(page, "main");
@@ -229,11 +229,11 @@ test("a message to Buddy goes to the shop's chat with its owner session, Buddy a
   ]);
 });
 
-test("while the API works on an answer the chat shows Buddy writing, the line then says how long it took, and a refused message is no failed turn", async ({ page }) => {
+test("while the API works on an answer the chat shows Manut writing, the line then says how long it took, and a refused message is no failed turn", async ({ page }) => {
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  await openChat(page, "buddy", "Buddy");
+  await openChat(page, "buddy", "Manut");
   await page.evaluate(() => {
     (window as unknown as { __chatDelay: number }).__chatDelay = 1_500;
   });
@@ -258,7 +258,7 @@ test("while the API works on an answer the chat shows Buddy writing, the line th
   await page.getByTestId("send").click();
   await expect(page.getByTestId("typing")).toBeVisible();
   const refused = page.getByTestId("bubble-user").filter({ hasText: "And again?" });
-  await expect(refused.locator(".msg-err")).toContainText("Didn't send · Buddy takes at most 60 messages an hour.");
+  await expect(refused.locator(".msg-err")).toContainText("Didn't send · Manut takes at most 60 messages an hour.");
   // the bubble goes with the refusal, and nothing says a turn failed: the one line is the first answer's
   await expect(page.getByTestId("typing")).toHaveCount(0);
   await expect(page.getByTestId("activity")).toHaveCount(1);
@@ -270,7 +270,7 @@ test("History lists the conversation, which opens with both messages and says it
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  await openChat(page, "buddy", "Buddy");
+  await openChat(page, "buddy", "Manut");
   await page.getByTestId("composer").fill("How were sales today?");
   await page.getByTestId("send").click();
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
@@ -304,7 +304,7 @@ test("Remove opens an approval: Cancel settles no and keeps it; the confirmation
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  await openChat(page, "buddy", "Buddy");
+  await openChat(page, "buddy", "Manut");
   await page.getByTestId("composer").fill("How were sales today?");
   await page.getByTestId("send").click();
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
@@ -334,6 +334,9 @@ test("Remove opens an approval: Cancel settles no and keeps it; the confirmation
   if (SHOTS) await page.waitForTimeout(700);
   await shot(page, "remove");
 
+  // The question opens at once and the request that names it follows about ten milliseconds later, which a fast machine's checks above
+  // outrun. So wait for that one request to be recorded, then hold it to exactly the words below, as before.
+  await expect.poll(async () => (await calls(page)).filter(c => c.path === "/v1/chat/threads/removal").length).toBe(1);
   expect((await calls(page)).filter(c => c.path === "/v1/chat/threads/removal").map(c => [c.bearer, c.body])).toEqual([[OWNER_MALI, { id: CHAT_ID, title: "How were sales today?" }]]);
   expect((await calls(page)).filter(c => c.path === "/v1/chat/threads/removal/decision")).toEqual([]);
   expect(await removals(page)).toEqual([]);
@@ -378,7 +381,7 @@ test("a refused removal is said in the question and leaves the row; the team's w
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  await openChat(page, "buddy", "Buddy");
+  await openChat(page, "buddy", "Manut");
   await page.getByTestId("composer").fill("How were sales today?");
   await page.getByTestId("send").click();
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);

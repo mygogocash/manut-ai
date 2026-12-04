@@ -1,13 +1,13 @@
 // The chat-first sidebar (item 323; chat.md "Rename, pin, share or delete a chat", "Search everything" and "Shortcuts, find in
 // chat and the sidebar"; more.md "Open More"; account.md "Switch workspace" and "The Settings window" step 1), against the
 // mock bridge: its order, what its three menus do from the pointer and the keyboard, a chat row's menu and its delete key, and
-// Search's ways forward. The unit tests draw each state; this file presses them. `SIDEBAR_SHOTS=<dir>` keeps pictures of the
+// Search's ways forward and the archived chats it leaves out. The unit tests draw each state; this file presses them. `SIDEBAR_SHOTS=<dir>` keeps pictures of the
 // sidebar at rest, a row hovered, the row menu, More, the account menu, the switcher and ⌘K, in light and dark.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen, homeAsk } from "./start";
+import { chatOpen, homeAsk, openHistory } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -30,19 +30,29 @@ const calls = async (op: RegExp) => ((await mock("mock.calls")).calls as { op: s
 
 const DIR = process.env.SIDEBAR_SHOTS || "";
 const TITLES = ["Late parcels", "The 12.12 teaser", "Check the books"];
+/** The moment the page and the bridge agree it is: noon, in the machine's own time zone (the page's too, since the config sets
+ *  none). The chats are a few minutes old, so with the real clock the oldest of them belonged to Yesterday for the first three minutes
+ *  after midnight and the Today assertions failed at that hour; a fixed noon keeps all of them Today's at any hour the suite runs,
+ *  as threads.spec.ts fixes its clock. */
+const NOW_MS = new Date(2026, 11, 4, 12, 0, 0).getTime();
 
-/** Kami's chat open, with three of Kami's chats from the last few minutes in the sidebar, each a conversation the way the
- *  connected runtime marks one (`kind: "chat"`), so its row offers Delete…. */
-async function begin(page: Page, theme: "light" | "dark" = "light") {
+/** Kami's chat open, with three of Kami's chats from the last few minutes before NOW_MS in the sidebar, each a conversation the way
+ *  the connected runtime marks one (`kind: "chat"`), so its row offers Delete…. A chat's `ago` is seconds before NOW_MS. */
+async function begin(page: Page, theme: "light" | "dark" = "light", threads = TITLES.map((title, i) => ({ title, ago: 60 * (i + 1), kind: "chat" }))) {
   await mock("mock.reset");
-  await mock("mock.threads", { bot: "kami", threads: TITLES.map((title, i) => ({ title, ago: 60 * (i + 1), kind: "chat" })) });
+  // the bridge stamps each chat by `at`, never by its own clock, so what the page reads as Today is the same moment
+  await mock("mock.threads", { bot: "kami", threads: threads.map(({ ago, ...chat }) => ({ ...chat, at: NOW_MS / 1000 - ago })) });
+  await page.clock.setFixedTime(NOW_MS);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript((t) => localStorage.setItem("manut.theme", t), theme);
   await usePlatform(page);
   await page.goto("/");
   await chatOpen(page);
-  await expect(row(page, "Late parcels")).toBeVisible();
+  await expect(row(page, threads[0]!.title)).toBeVisible();
 }
+/** More chats than one page draws (CHAT_PAGE, 50), all from the last half hour: "Order 01" the newest. */
+const LONG = Array.from({ length: 53 }, (_, i) => ({ title: `Order ${String(i + 1).padStart(2, "0")}`, ago: 30 * (i + 1), kind: "chat" }));
+const drawnTitles = (page: Page) => page.locator(".sb-recent .rec-li .rec-t").allTextContents();
 const isMac = (page: Page) => page.evaluate(() => /Mac/.test(navigator.platform));
 const row = (page: Page, title: string) => page.locator(".sb-recent .rec-li").filter({ hasText: title });
 
@@ -135,6 +145,76 @@ test("Pin from the keyboard moves the chat out of Today into Pinned, and the foc
   await expect(pinned).toHaveCount(1);
   await expect(page.getByTestId("menu-day-today").locator(".rec-li").filter({ hasText: "Check the books" })).toHaveCount(0);
   await expect(pinned.getByTestId("row-more")).toBeFocused();
+});
+
+test("pinned chats are put in order with Alt+Down and Alt+Up on the focused row, or by dragging one onto another, and an unpinned chat cannot be dropped in (item 258)", async ({ page }) => {
+  const LOOSE = "A chat left unpinned";
+  await begin(page, "light", [...TITLES, LOOSE].map((title, i) => ({ title, ago: 60 * (i + 1), kind: "chat" })));
+  // pin the three from their menus; with the page's clock fixed they are pinned at one moment, so they sit as the chats do
+  for (const title of TITLES) {
+    const r = row(page, title);
+    await r.hover();
+    await r.getByTestId("row-more").click();
+    await page.getByTestId("row-menu").getByTestId("row-pin").click();
+    await expect(page.getByTestId("menu-pinned").locator(".rec-li").filter({ hasText: title })).toHaveCount(1);
+  }
+  const pinned = () => page.getByTestId("menu-pinned").locator(".rec-li .rec-t").allTextContents();
+  await expect.poll(pinned).toEqual(TITLES);
+
+  // Alt+Down twice on the same row, with no press in between to take the focus back: it moves down one place each time and keeps it
+  const first = row(page, TITLES[0]!).getByTestId("menu-recent");
+  await first.focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect.poll(pinned).toEqual([TITLES[1], TITLES[0], TITLES[2]]);
+  await expect(first).toBeFocused();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect.poll(pinned).toEqual([TITLES[1], TITLES[2], TITLES[0]]);
+  await expect(first).toBeFocused();
+  // Alt+Up on the one at the top changes nothing
+  await row(page, TITLES[1]!).getByTestId("menu-recent").focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  expect(await pinned()).toEqual([TITLES[1], TITLES[2], TITLES[0]]);
+
+  // a drag of the last pinned chat onto the first takes its place
+  await row(page, TITLES[0]!).getByTestId("menu-recent").dragTo(row(page, TITLES[1]!).getByTestId("menu-recent"));
+  await expect.poll(pinned).toEqual([TITLES[0], TITLES[1], TITLES[2]]);
+
+  // an unpinned chat dragged onto a pinned row changes nothing: only a pinned row carries the move, so it cannot enter the group
+  await row(page, LOOSE).getByTestId("menu-recent").dragTo(row(page, TITLES[2]!).getByTestId("menu-recent"));
+  // two frames for the page to draw what a drop would have changed, since nothing is to be waited for
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  expect(await pinned()).toEqual([TITLES[0], TITLES[1], TITLES[2]]);
+  await expect(page.getByTestId("menu-day-today").locator(".rec-li").filter({ hasText: LOOSE })).toHaveCount(1);
+});
+
+test("a long list: Done for now and Archive take a chat where it is not drawn, and the focus goes to the chat below it", async ({ page }) => {
+  await begin(page, "light", LONG);
+  // more chats than one page: Done for now's group comes after the last, so it is not drawn yet
+  await expect(page.getByTestId("menu-more-chats")).toHaveCount(1);
+  await expect(page.getByTestId("menu-settled")).toHaveCount(0);
+  for (const [title, choice, below] of [["Order 03", "row-settle", "Order 04"], ["Order 04", "row-archive", "Order 05"]] as const) {
+    const r = row(page, title);
+    await r.getByTestId("menu-recent").focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await page.getByTestId("row-menu").getByTestId(choice).press("Enter");
+    await expect(page.getByTestId("row-menu")).toHaveCount(0);
+    await expect(row(page, title)).toHaveCount(0);
+    // not left on the page: on the chat that took its place, so the arrows and ⌘Z go on from there
+    await expect(row(page, below).getByTestId("menu-recent")).toBeFocused();
+  }
+});
+
+test("a long list: Show more, reached from the keyboard, hands the focus to the first chat it draws", async ({ page }) => {
+  await begin(page, "light", LONG);
+  const before = await drawnTitles(page);
+  // Tab reaching the button scrolls the list's end into view, which draws the next page too; this one is the last, so the
+  // button goes
+  await page.getByTestId("menu-more-chats").focus();
+  await expect(page.getByTestId("menu-more-chats")).toHaveCount(0);
+  const fresh = (await drawnTitles(page)).filter((title) => !before.includes(title));
+  expect(fresh.length).toBeGreaterThan(0);
+  await expect(row(page, fresh[0]!).getByTestId("menu-recent")).toBeFocused();
 });
 
 test("More opens from the keyboard, its arrows move, Escape gives the focus back, and each entry opens its page with More lit", async ({ page }) => {
@@ -258,6 +338,36 @@ test("Search: the newest chats before typing, a member by name with the count sa
   await expect(page.getByTestId("page-home")).toBeVisible();
   await expect(homeAsk(page)).toHaveValue("zzzz");
   expect(await calls(/^chat\.send$|^thread\.create$/)).toEqual([]);
+});
+
+test("Search leaves out a chat the person archived: not among the newest before typing, not found by its title, and still in History's Archive", async ({ page }) => {
+  await begin(page);
+  // put "Late parcels" away from its row's menu: it leaves the sidebar
+  const r = row(page, "Late parcels");
+  await r.hover();
+  await expect(r.getByTestId("row-more")).toBeVisible();
+  await r.getByTestId("row-more").click();
+  await page.getByTestId("row-menu").getByTestId("row-archive").click();
+  await expect(row(page, "Late parcels")).toHaveCount(0);
+
+  // before typing, the newest chats are the ones still in the list
+  await page.getByTestId("menu-search").click();
+  await expect(page.getByTestId("palette")).toBeVisible();
+  await expect(page.getByTestId("palette-group-recent")).toContainText("The 12.12 teaser");
+  await expect(page.getByTestId("palette-group-recent")).not.toContainText("Late parcels");
+
+  // typed, its own title finds no chat: the way on to History's search is there, and it is the only row that carries the words
+  await page.getByTestId("palette-input").fill("Late parcels");
+  await expect(page.locator('[data-testid="palette-row"][data-row="history:search"]')).toBeVisible();
+  await expect(page.locator('[data-testid="palette-row"][data-row^="chat:"]').filter({ hasText: "Late parcels" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("palette")).toHaveCount(0);
+
+  // the Archive under History's days is where it is found, and it is the only one there
+  await openHistory(page);
+  await expect(page.getByTestId("history-archive-toggle")).toHaveText("Archive (1)");
+  await page.getByTestId("history-archive-toggle").click();
+  await expect(page.getByTestId("history-archive-row")).toContainText("Late parcels");
 });
 
 test("pictures: the sidebar at rest, a row hovered, the row menu, More, the account menu, the switcher and ⌘K, light and dark", async ({ page }) => {

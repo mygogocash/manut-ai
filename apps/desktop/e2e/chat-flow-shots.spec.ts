@@ -1,6 +1,6 @@
 // Pictures of item 324's two flows, step by step, for a person to look at against the drawings
 // (docs/design/redesign/flows/chat.md: "Start a new chat" and "Write and send a message"), with the states the column and the
-// box draw on their way. On Practice, the app's own runtime, whose team has Buddy and Kit. Skipped unless CHAT_FLOW_SHOTS names
+// box draw on their way. On Practice, the app's own runtime, whose team has Manut and Kit. Skipped unless CHAT_FLOW_SHOTS names
 // a folder; each picture is <flow>-<step>-<theme>.png there. They check nothing the other specs do not: they are for eyes.
 import { expect, test, type Page } from "@playwright/test";
 import { homeAsk, homeOpen, openChat } from "./start";
@@ -76,7 +76,7 @@ for (const theme of ["light", "dark"] as const) {
 
     test("write and send a message", async ({ page }) => {
       await practice(page, theme);
-      await openChat(page, "buddy", "Buddy");
+      await openChat(page, "buddy", "Manut");
       const box = page.getByTestId("composer");
       // 1. the empty box: the placeholder, Send dimmed, + and the chips ready
       await box.focus();

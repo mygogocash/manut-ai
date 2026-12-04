@@ -92,7 +92,8 @@ test("a choice on Home's strip changes what the box asks: Make with Kit beside C
   await expect(strip).toHaveAttribute("role", "radiogroup");
   await expect(strip.getByRole("radio")).toHaveCount(2);
   await expect(chat).toHaveAttribute("aria-checked", "true");
-  await expect(ask).toHaveAttribute("placeholder", "Ask Buddy anything");
+  // the lead is Manut (item 320), and the box says so in the flow's words
+  await expect(ask).toHaveAttribute("placeholder", "Ask Manut anything");
   await page.screenshot({ path: join(SHOTS, "home-strip.png") });
   await make.click();
   await expect(make).toHaveAttribute("aria-checked", "true");
@@ -101,5 +102,5 @@ test("a choice on Home's strip changes what the box asks: Make with Kit beside C
   await page.keyboard.press("ArrowLeft");
   await expect(chat).toHaveAttribute("aria-checked", "true");
   await expect(chat).toBeFocused();
-  await expect(ask).toHaveAttribute("placeholder", "Ask Buddy anything");
+  await expect(ask).toHaveAttribute("placeholder", "Ask Manut anything");
 });

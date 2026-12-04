@@ -25,6 +25,7 @@ import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, 
 import { LOADING, load, type Load } from "./load";
 import { Loading } from "./Loading";
 import { Icon } from "../ui/icons";
+import { memberName } from "../lib/lead";
 
 export interface JobViewProps {
   load: Load<Job>;
@@ -487,7 +488,7 @@ export function JobPage() {
   return (
     <JobView
       load={state}
-      who={job ? (s.bots.find((b) => b.name === job.bot)?.display_name ?? job.bot) : ""}
+      who={job ? memberName(s.bots, job.bot) : ""}
       nowMs={Date.now()}
       onBack={() => s.closeSettings()}
       hood={hood}

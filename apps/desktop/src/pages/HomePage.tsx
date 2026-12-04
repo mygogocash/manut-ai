@@ -21,6 +21,7 @@ import "./menuPages.css";
 import { t } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
+import { memberName } from "../lib/lead";
 import { askFrom, getStore, isSessionChat, selectAsks, selectSidebarBots, shopName, useStore, viewedShopName, type Actions, type AppState, type Ask } from "../state/store";
 import { ALLOW_LABEL, settleApproval } from "../chat/cards/respond";
 import { askDisplay, type Display } from "../windows/askDisplay";
@@ -403,7 +404,7 @@ export function HomePage() {
   const conn = useConnection();
   const offline = conn.offline;
 
-  const nameOf = (bot: string) => s.bots.find((b) => b.name === bot)?.display_name ?? bot;
+  const nameOf = (bot: string) => memberName(s.bots, bot);
 
   const approve = async (a: Ask) => {
     const key = askKey(a);
@@ -464,7 +465,7 @@ export function HomePage() {
       working={workingRows(s, now)}
       onSeeTeam={() => s.openPage("team")}
       helped={helped && { ...helped, name: viewedShopName(s) || helped.name }}
-      recent={recentRows(jobs, { nameOf: (b) => s.bots.find((x) => x.name === b)?.display_name ?? b, nowMs: now, open: (id) => s.openJob(id) })}
+      recent={recentRows(jobs, { nameOf, nowMs: now, open: (id) => s.openJob(id) })}
       onSeeHistory={() => s.openPage("history")}
     />
   );

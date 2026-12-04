@@ -3,7 +3,7 @@ export const history = {
   "history.findPh": "Search titles and every message",
   "history.reading": "Still reading older chats…",
   "history.emptyTitle": "Nothing here yet",
-  "history.emptyText": "Threads with Buddy and the team show here, newest first.",
+  "history.emptyText": "Threads with Manut and the team show here, newest first.",
   "history.none": "No thread matches “{q}”",
   // where a job's page and the activity log are opened from
   "history.kind.job": "Job",

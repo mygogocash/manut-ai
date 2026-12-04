@@ -56,7 +56,7 @@ test.describe("Home's box", () => {
   test("Enter sends and opens the chat it went to, as it always has", async ({ page }) => {
     await ask(page).fill("Reply to waiting customers");
     await ask(page).press("Enter");
-    await chatOpen(page, "buddy", "Buddy");
+    await chatOpen(page, "buddy", "Manut");
     await expect(page.getByTestId("bubble-user").last()).toContainText("Reply to waiting customers");
   });
 
@@ -67,16 +67,16 @@ test.describe("Home's box", () => {
     await ask(page).fill("Translate a message");
     await ask(page).press(CMD);
     const line = page.getByTestId("home-started");
-    await expect(line).toContainText("Sent to Buddy: Translate a message");
+    await expect(line).toContainText("Sent to Manut: Translate a message");
     await expect(page.getByTestId("page-home")).toBeVisible();
     await expect(ask(page)).toHaveValue("");
     await expect(ask(page)).toBeFocused();
     // a second one, while the first works: the line says the newest, and Open shows Buddy's main chat holding both
     await ask(page).fill("Explain yesterday's sales");
     await ask(page).press(CMD);
-    await expect(line).toContainText("Sent to Buddy: Explain yesterday's sales");
+    await expect(line).toContainText("Sent to Manut: Explain yesterday's sales");
     await page.getByTestId("home-started-open").click();
-    await chatOpen(page, "buddy", "Buddy");
+    await chatOpen(page, "buddy", "Manut");
     const said = page.getByTestId("bubble-user");
     await expect(said.filter({ hasText: "Translate a message" })).toHaveCount(1);
     await expect(said.last()).toContainText("Explain yesterday's sales");
@@ -101,11 +101,11 @@ test.describe("Home's box", () => {
     await page.getByTestId("menu-new").click();
     await ask(page).fill("Reply to waiting customers");
     await ask(page).press("Enter");
-    await expect(page.getByTestId("home-started")).toContainText("Sent to Buddy: Reply to waiting customers");
+    await expect(page.getByTestId("home-started")).toContainText("Sent to Manut: Reply to waiting customers");
     await expect(homeSend(page)).toHaveAttribute("title", /^Send and stay here/);
     await ask(page).fill("Send today's sales summary");
     await ask(page).press(CMD);
-    await chatOpen(page, "buddy", "Buddy");
+    await chatOpen(page, "buddy", "Manut");
     // the choice is kept on this computer
     await page.reload();
     await settingsFromMenu(page);
@@ -183,9 +183,9 @@ test.describe("an open chat while its answer runs", () => {
 });
 
 test.describe("an agent that cannot take a message mid-answer", () => {
-  test("Buddy's coding agent: both keys wait, and the line under the box says so", async ({ page }) => {
+  test("Manut's coding agent: both keys wait, and the line under the box says so", async ({ page }) => {
     await practice(page);
-    await openChat(page, "buddy", "Buddy");
+    await openChat(page, "buddy", "Manut");
     // the stand-in Claude Code streams `/slow` for a while without ending its turn
     await page.evaluate(async () => {
       const store = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { actions: { send(t: string): Promise<void> } } };
@@ -193,7 +193,7 @@ test.describe("an agent that cannot take a message mid-answer", () => {
     });
     await expect(page.getByTestId("stop")).toBeVisible();
     await box(page).fill("and the docs");
-    await expect(page.getByTestId("composer-keys")).toHaveText(/^Buddy takes it when this answer is done, with Enter or (⌘|Ctrl\+)Enter$/);
+    await expect(page.getByTestId("composer-keys")).toHaveText(/^Manut takes it when this answer is done, with Enter or (⌘|Ctrl\+)Enter$/);
     await box(page).press(CMD);
     await expect(page.locator("[data-testid=bubble-user][data-held]", { hasText: "and the docs" })).toBeVisible();
   });
@@ -235,7 +235,7 @@ test.describe("Drafts at the top of Home", () => {
   });
 
   test("Cmd+S in a chat puts the draft aside with its picture; Move to puts it into another chat's box, and nothing is sent", async ({ page }) => {
-    await openChat(page, "buddy", "Buddy");
+    await openChat(page, "buddy", "Manut");
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("attach").click();
     await page.getByTestId("attach-files").click();
@@ -251,7 +251,7 @@ test.describe("Drafts at the top of Home", () => {
     await page.getByTestId("menu-new").click();
     const row = rows(page);
     await expect(row).toHaveCount(1);
-    await expect(row).toContainText("1 file · From Buddy");
+    await expect(row).toContainText("1 file · From Manut");
     await row.getByTestId("home-draft-move").click();
     // a draft with a picture goes to a box that holds pictures: Home's own (item 248) and each chat's, but no coding session
     await expect(page.getByTestId("home-draft-place").first()).toHaveText("Home's box, as a new chat");
