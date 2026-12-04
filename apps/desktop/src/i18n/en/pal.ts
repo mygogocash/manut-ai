@@ -24,7 +24,8 @@ export const pal = {
   "pal.member": "Team member",
   "pal.count": "{n} results",
   "pal.count1": "1 result",
-  "pal.noneIn": "Nothing matches “{q}” in {n} chats",
-  "pal.noneIn1": "Nothing matches “{q}” in 1 chat",
+  // the words in the quotes History's row beside it uses
+  "pal.noneIn": "Nothing matches \"{q}\" in {n} chats",
+  "pal.noneIn1": "Nothing matches \"{q}\" in 1 chat",
   "pal.askManut": "Ask Manut instead",
 };

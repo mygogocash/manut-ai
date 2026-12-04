@@ -63,15 +63,23 @@
 
 /* The top: the workspace's name, which opens the switcher (WorkspaceMenu.tsx; screen P3's .shop), and Hide on its right. */
 .sb .sb-top {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
   flex: none;
   padding-bottom: 6px;
 }
+/* The switcher opens across the whole top row, Hide's place too, from the row rather than from the button: a menu only as
+   wide as the name cut "New workspace…" short. */
 .sb .sb-top > .sb-popwrap {
+  position: static;
   flex: 1;
   min-width: 0;
+}
+.sb .sb-top .sb-pop-down {
+  /* 4px under the button, over the row's own 6px below it */
+  top: calc(100% - 2px);
 }
 .sb .sb-ws {
   display: flex;
@@ -427,7 +435,8 @@
 
 /* The three small menus (SidePop.tsx: the switcher, More, the account menu), as the design system's Menu draws them: on the
    overlay ground with a hairline and the card shadow, 4px inside; they arrive 4px towards where they open and leave with a
-   short fade. Each opens over the sidebar, as wide as its button, so it never leaves the window. */
+   short fade. Each opens over the sidebar, as wide as its button (the switcher as wide as the top row), so it never leaves
+   the window. */
 .sb .sb-popwrap {
   position: relative;
   flex: none;

@@ -26,7 +26,7 @@ export const pal: Record<keyof typeof en, string> = {
   "pal.member": "팀원",
   "pal.count": "결과 {n}개",
   "pal.count1": "결과 1개",
-  "pal.noneIn": "채팅 {n}개에서 “{q}”와 일치하는 것이 없습니다",
-  "pal.noneIn1": "채팅 1개에서 “{q}”와 일치하는 것이 없습니다",
+  "pal.noneIn": "채팅 {n}개에서 \"{q}\"와 일치하는 것이 없습니다",
+  "pal.noneIn1": "채팅 1개에서 \"{q}\"와 일치하는 것이 없습니다",
   "pal.askManut": "대신 Manut에게 묻기",
 };

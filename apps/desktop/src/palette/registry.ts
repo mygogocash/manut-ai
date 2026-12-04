@@ -109,10 +109,11 @@ const MENU_ICON: Record<MenuRow, IconName> = {
   history: "clock",
 };
 
+// New chat and My team as the sidebar names them since item 323, so Go to and the sidebar say one thing
 const MENU_WORDS: Record<MenuRow, Key> = {
-  new: "menu.new",
+  new: "menu.newChat",
   needs: "menu.needs",
-  team: "menu.team",
+  team: "menu.myTeam",
   code: "menu.code",
   artifacts: "menu.artifacts",
   customize: "menu.customize",

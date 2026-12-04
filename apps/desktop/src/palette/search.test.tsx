@@ -70,6 +70,11 @@ describe("before anything is typed", () => {
     expect(ids(buildGroups(ctx(), "", [chat(1)])).filter((id) => id.startsWith("member:") || id === "ask:manut")).toEqual([]);
   });
 
+  it("names New chat and My team as the sidebar does", () => {
+    const go = buildGroups(ctx(), "", []).find((g) => g.key === "go")!.rows;
+    expect(go.filter((r) => r.id === "go:new" || r.id === "go:team").map((r) => r.label)).toEqual(["New chat", "My team"]);
+  });
+
   it("goes to More's Activity and Automations with the menu's pages, under More's names", () => {
     const go = buildGroups(ctx(), "", []).find((g) => g.key === "go")!.rows;
     expect(go.filter((r) => r.id === "go:activity" || r.id === "go:automations").map((r) => r.label)).toEqual(["Activity", "Automations"]);
@@ -149,8 +154,8 @@ describe("when nothing matches", () => {
   });
 
   it("says what was searched and in how many chats, and only that nothing was found with no chat at all", () => {
-    expect(noneWords("zzzz", 128)).toBe("Nothing matches “zzzz” in 128 chats");
-    expect(noneWords("zzzz", 1)).toBe("Nothing matches “zzzz” in 1 chat");
+    expect(noneWords("zzzz", 128)).toBe('Nothing matches "zzzz" in 128 chats');
+    expect(noneWords("zzzz", 1)).toBe('Nothing matches "zzzz" in 1 chat');
     expect(noneWords("zzzz", 0)).toBe("Nothing found");
     setLang("ja");
     expect(noneWords("在庫", 3)).toBe("3 件のチャットに「在庫」に一致するものはありません");

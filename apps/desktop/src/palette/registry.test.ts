@@ -311,21 +311,22 @@ describe("the list for what is typed", () => {
   it("puts lanes and the open lane's existing actions first in code mode, and searches titles and branches on the same score", () => {
     const c = ctx({ lanes: { codeMode: true, current: "s1", rows: [
       { id: "s1", title: "Shop checkout", branch: { name: "kit/qr" }, status: "needs_you", notLooked: false },
-      { id: "s2", title: "Team", branch: null, status: "working", notLooked: false },
+      { id: "s2", title: "My team", branch: null, status: "working", notLooked: false },
     ] as never, open: spy("openLane") }, editor: { id: "zed", label: "Zed" } }, { editorSession: { open: spy("editorSession") } });
     expect(buildGroups(c, "", []).map((g) => g.key).slice(0, 2)).toEqual(["lanes", "lane-actions"]);
     const rows = flat(buildGroups(c, "kit/qr", []));
     expect(rows[0].id).toBe("lane:s1");
     rows[0].run();
     expect(calls).toEqual(["openLane(s1)"]);
-    // Equal title hits keep provider order; an exact command title beats a lane's prefix.
-    expect(flat(buildGroups(c, "team", [])).slice(0, 2).map((r) => r.id)).toEqual(["lane:s2", "go:team"]);
-    c.lanes!.rows = [{ ...c.lanes!.rows[1], title: "Team plans" }];
-    expect(flat(buildGroups(c, "team", [])).slice(0, 2).map((r) => r.id)).toEqual(["go:team", "lane:s2"]);
+    // Equal title hits keep provider order; an exact command title beats a lane's prefix. (My team is the page's name since
+    // item 323, so the lanes are named after it.)
+    expect(flat(buildGroups(c, "my team", [])).slice(0, 2).map((r) => r.id)).toEqual(["lane:s2", "go:team"]);
+    c.lanes!.rows = [{ ...c.lanes!.rows[1], title: "My team plans" }];
+    expect(flat(buildGroups(c, "my team", [])).slice(0, 2).map((r) => r.id)).toEqual(["go:team", "lane:s2"]);
     c.lanes!.codeMode = false;
     c.lanes!.current = null;
     expect(buildGroups(c, "", []).some((g) => g.key === "lanes")).toBe(false);
-    expect(flat(buildGroups(c, "Team plans", []))[0].id).toBe("lane:s2");
+    expect(flat(buildGroups(c, "My team plans", []))[0].id).toBe("lane:s2");
   });
   const chat = (n: number) => ({ id: `chat:${n}`, label: `Refund ${n}`, hint: "Nam", run: spy(`chat${n}`) });
 

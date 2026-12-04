@@ -4,7 +4,6 @@ export const menu: Record<keyof typeof en, string> = {
   // the side menu and its pages (src/sidebar/Sidebar.tsx, src/pages/*Page.tsx): the design canvas's menu rows,
   // Recent, and each page's empty state
   "menu.label": "주 메뉴",
-  "menu.new": "새로 만들기",
   "menu.needs": "확인 필요",
   "menu.team": "팀",
   "menu.code": "코드",

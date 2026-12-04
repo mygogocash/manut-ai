@@ -2,7 +2,6 @@ export const menu = {
   // the side menu and its pages (src/sidebar/Sidebar.tsx, src/pages/*Page.tsx): the design canvas's menu rows,
   // Recent, and each page's empty state
   "menu.label": "Main",
-  "menu.new": "New",
   "menu.needs": "Needs you",
   "menu.team": "Team",
   "menu.code": "Code",
