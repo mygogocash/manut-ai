@@ -42,7 +42,7 @@
   margin: -14px 0 0;
   max-width: 696px;
   color: var(--aui-muted);
-  font-size: 15px;
+  font-size: var(--fs-15);
   text-align: center;
   overflow-wrap: anywhere;
 }
@@ -74,7 +74,7 @@
   border: 0;
   border-radius: var(--rad);
   background: transparent;
-  font-size: 15px;
+  font-size: var(--fs-15);
   /* The desktop's own: the field takes the page's ink and drops its own outline for the box's. */
   color: var(--ink);
   outline: 0;
@@ -113,7 +113,7 @@
   border-radius: var(--rad);
   background: transparent;
   color: var(--ink);
-  font-size: 17px;
+  font-size: var(--fs-17);
   font-weight: 600;
   cursor: pointer;
 }
@@ -152,11 +152,11 @@
   min-width: 0;
 }
 .mpick-name {
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 500;
 }
 .mpick-what {
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--muted);
 }
 .home .send {
@@ -186,7 +186,7 @@
 .home .sugg-h {
   margin: 0;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .home .chips {
   display: flex;
@@ -204,7 +204,7 @@
   border: 1px solid var(--line);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   white-space: nowrap;
 }
 .home .chip:hover {
@@ -224,7 +224,7 @@
   border: 1px solid var(--line);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -241,7 +241,7 @@
 }
 .home .lk {
   position: relative;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--aui-muted);
   text-decoration: underline;
@@ -287,7 +287,7 @@
   margin: 4px 0;
   padding: 6px 9px;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1.5;
   color: var(--ink);
   background: var(--soft);
@@ -307,7 +307,7 @@
    own; under the box it lines up with the field's text. */
 .home .err {
   color: var(--aui-danger);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .home .rowl .err {
   flex-basis: 100%;
@@ -326,7 +326,7 @@
   margin: -8px 0 0;
   padding: 0 18px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .home .started .grow {
   flex: 1;
@@ -346,7 +346,7 @@
 }
 .home .empty h3 {
   margin: 4px 0 0;
-  font-size: 15px;
+  font-size: var(--fs-15);
   font-weight: 600;
 }
 
@@ -359,11 +359,11 @@
   padding: 4px 14px 4px 10px;
   border-radius: var(--rad-pill);
   background: var(--aui-subtle);
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 .home .think .when {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   font-variant-numeric: tabular-nums;
 }
 .home .dotst {
@@ -421,7 +421,7 @@
   padding: 0 10px;
   border-radius: var(--rad);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -439,7 +439,7 @@
   margin: 0;
   padding: 4px 10px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .home .dnote .grow {
   flex: 1;
