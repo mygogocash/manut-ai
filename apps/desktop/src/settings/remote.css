@@ -181,3 +181,16 @@
 .rm .st-pair .ui-modes {
   flex-shrink: 0;
 }
+
+/* "What this machine is for" (MachineRole.tsx): its three choices are long, so the switch takes the line under the row's name and note, whole,
+   and does not wrap inside the narrow column beside them, as onboarding's rows do for a long choice (onboarding.css, .frun .way). On a window too
+   narrow even for that, the switch still wraps, as every one does. */
+.rm .rm-role .st-grp > .st-row:first-child {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.rm .rm-role .st-grp > .st-row:first-child .st-v {
+  max-width: none;
+  justify-content: flex-start;
+}

@@ -1,0 +1,46 @@
+#!/bin/bash
+# Merges one item's pull request into the lead's alpha when its own CI is green on its head and alpha has moved since
+# the item's base only in files the item does not touch, so no re-merge and second CI run is needed (the lead's choice
+# on the night of 2 to 3 Dec 2026, with GitHub's Actions slow from an outage and a dozen pull requests waiting; the
+# owner may overrule it). Checks, in order: the pull request is open into alpha at exactly the given head; CI's push run
+# of that head is green (the fixed ci-wait.sh of row 196a); the files alpha changed since the item's base and the files
+# the item changed do not meet; the merge is clean; the merged tree passes the type check (and cargo check when Rust
+# changed). Then it commits the merge in the lead's worktree; the lead marks the plan and pushes, and alpha's own CI,
+# which runs on every push since #148, checks the combination. It never pushes, never merges into main, never forces.
+# Usage: merge-disjoint.sh <branch> <pull request number> <merge message file>
+set -u
+branch=${1:?branch}; pr=${2:?pull request number}; msg=${3:?merge message file}
+L=${LEAD_WORKTREE:-$HOME/.t3/worktrees/manut-ai/lead}
+waiter=$(cd "$(dirname "$0")" && pwd)/ci-wait.sh
+repo=mygogocash/manut-ai
+cd "$L" || exit 1
+[ "$(git branch --show-current)" = "alpha" ] || { echo "the lead's worktree is not on alpha"; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "the lead's worktree has changes"; exit 1; }
+grep -q '^Co-Authored-By: ' "$msg" || { echo "the merge message has no Co-Authored-By line"; exit 1; }
+git fetch -q origin || exit 1
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/alpha)" ] || { echo "the lead's alpha is not origin's alpha: push or fast-forward first"; exit 1; }
+head=$(git rev-parse "origin/$branch") || exit 1
+info=$(gh api "repos/$repo/pulls/$pr" --jq '"\(.state) \(.base.ref) \(.head.ref) \(.head.sha)"') || exit 1
+read -r state base hb hs <<< "$info"
+[ "$state" = open ] && [ "$base" = alpha ] && [ "$hb" = "$branch" ] && [ "$hs" = "$head" ] || { echo "#$pr is not open into alpha from $branch at ${head:0:8} ($info)"; exit 1; }
+"$waiter" "$branch" "$head" | tail -1 | grep -q '^green:' || { echo "CI is not green on ${head:0:8}: nothing merged"; exit 1; }
+mb=$(git merge-base origin/alpha "$head")
+meet=$(comm -12 <(git diff --name-only "$mb" origin/alpha | sort) <(git diff --name-only "$mb" "$head" | sort))
+if [ -n "$meet" ]; then echo "alpha and the item both changed these since ${mb:0:8}; re-merge alpha into $branch and let CI run:"; echo "$meet" | sed 's/^/  /'; exit 1; fi
+git merge --no-ff --no-commit "$head" > /dev/null 2>&1 || { git merge --abort; echo "the merge does not apply cleanly"; exit 1; }
+# A merge that changes the workspace's packages (a new app, a dependency, the lockfile) needs them installed before the
+# type check can read them: item 240's apps/phone failed here on 3 Dec with "tsc: command not found", its own branch
+# being green. The install only fills node_modules; a lockfile that does not match fails it, as CI's frozen install would.
+if git diff --cached --name-only | grep -qE '(^|/)package\.json$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$'; then
+  pnpm install --frozen-lockfile > /tmp/lead-cc/merge-disjoint-install.log 2>&1 \
+    || { git merge --abort; echo "the merged tree's install fails (/tmp/lead-cc/merge-disjoint-install.log): nothing merged"; exit 1; }
+fi
+if ! pnpm --config.verify-deps-before-run=false typecheck > /tmp/lead-cc/merge-disjoint-typecheck.log 2>&1; then
+  git merge --abort; echo "the merged tree fails the type check (/tmp/lead-cc/merge-disjoint-typecheck.log): nothing merged"; exit 1
+fi
+if git diff --cached --name-only | grep -q '^apps/desktop/src-tauri/'; then
+  ( cd apps/desktop/src-tauri && CARGO_TARGET_DIR=$HOME/Library/Caches/manut-ai-cargo-target cargo check --locked --tests ) > /tmp/lead-cc/merge-disjoint-cargo.log 2>&1 \
+    || { git merge --abort; echo "the merged tree fails cargo check (/tmp/lead-cc/merge-disjoint-cargo.log): nothing merged"; exit 1; }
+fi
+gh pr ready "$pr" --repo "$repo" > /dev/null 2>&1
+git commit -q -F "$msg" && echo "merged $branch (#$pr, ${head:0:8}) into alpha at $(git rev-parse --short=12 HEAD); alpha had moved since ${mb:0:8} only in files it does not touch"
