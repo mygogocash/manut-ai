@@ -11,7 +11,7 @@ import type { TaskHost } from "../tasks/host";
 import { PULLS_MAX_AGE, readReady, readyFor, resetPulls, type LanePull, type ReadyRead } from "../tasks/pulls";
 import { NOTHING_SAID, type PullReady } from "../tasks/types";
 import { nextStep, pressStep, type NextStep } from "./LaneStep";
-import { activeAccount, armOwnerTimer, checkAgain, ownerLine, OwnerStepView, OwnerWho } from "./ownerButton";
+import { activeAccount, armOwnerTimer, checkAgain, ownerLine, OwnerStepView, OwnerWho, useOwnerClock } from "./ownerButton";
 import { ownerStep, type OwnerStep } from "./ownerStep";
 import { ReviewFlow, ReviewView, flowProps, type FlowHost } from "./Review";
 import { resetReviewAsks } from "./reviewAsk";
@@ -73,6 +73,23 @@ describe("in an owner's words", () => {
     expect(words(html)).toBe("1 check failed. Ask Kit to fix it. Check again");
     expect(html).not.toContain("lane-step-button");
     expect(words(draw(merge, judge(null, NOW)))).toBe("Checking whether it is ready");
+  });
+
+  it("a request read as draft or closed still offers Check again, and one being read does not", () => {
+    for (const over of [{ draft: true }, { state: "closed" }] as const) {
+      const step = ownerStep({ next: merge, source: "github", read: { ...readAt(NOW - MIN), said: said(over) }, failed: false, refused: null, now: NOW });
+      expect(words(draw(merge, step))).toContain("Check again");
+    }
+    expect(words(draw(merge, judge(null, NOW)))).not.toContain("Check again");
+  });
+
+  it("the clock returns the wall clock of this draw, never a later state value", () => {
+    const wall = vi.spyOn(Date, "now").mockReturnValueOnce(NOW + MIN).mockReturnValue(NOW - MIN);
+    let seen = 0;
+    const Probe = () => ((seen = useOwnerClock(null)), null);
+    renderToString(<Probe />);
+    wall.mockRestore();
+    expect(seen).toBe(NOW - MIN);
   });
 
   it("a stale read, and a Check again pressed inside the limit, say when the app last looked", () => {

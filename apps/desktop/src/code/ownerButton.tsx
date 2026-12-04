@@ -117,8 +117,10 @@ export function useOwnerClock(until: number | null): number {
   // `now` is a dependency so a timer that fires a little early (the timer clock and the wall clock can disagree) is set again for the
   // time that is left, and a late one finds `until` gone and sets nothing
   useEffect(() => armOwnerTimer(until, Date.now(), () => setNow(Date.now())), [until, now]);
-  // a draw for any other reason uses the time of that draw, so the rule is never read against an older moment than now
-  return Math.max(now, Date.now());
+  // `now` is only the trigger for a redraw. The time the rule is read against is the wall clock of this very draw, the same clock
+  // `LaneTop`'s first judgment used, so the two judgments agree even if the wall clock moved back and the timer is never left unset.
+  void now;
+  return Date.now();
 }
 
 /** The time a read was made, as the line says it ("Last checked 14:05"). */
@@ -131,8 +133,9 @@ export function ownerLine(step: OwnerStep): string {
   return t(`lane.owner.wait.${step.wait}` as Key);
 }
 
-/** The waits "Check again" is offered beside: every one a later read can end. `reading` is already one. */
-const CHECKABLE: readonly OwnerWait[] = ["failed", "stale", "changed", "conflict", "checksFailed", "changes", "checks", "newHead", "review", "behind", "blocked", "unknown"];
+/** The waits "Check again" is offered beside: every one a later read can end. `reading` is already one. `draft` and `closed` can end
+ *  too (the list may say open while the request's own read says draft), and elapsed time does not refresh them. */
+const CHECKABLE: readonly OwnerWait[] = ["closed", "draft", "failed", "stale", "changed", "conflict", "checksFailed", "changes", "checks", "newHead", "review", "behind", "blocked", "unknown"];
 
 export interface OwnerStepViewProps {
   next: NextStep;
