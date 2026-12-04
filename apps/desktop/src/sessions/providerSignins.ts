@@ -63,6 +63,17 @@ export async function readProviderSignins(host: Pick<SessionHost, "providerSigni
   }
 }
 
+/** What a chat of `agent` showed of its sign-in (item 260b): `false` when it ended saying it is not signed in, `true` when a
+ *  turn came back. oh-my-pi, OpenCode, DeepSeek Harness and the ACP agents have no status command the app can ask, so this
+ *  is the only way the app learns it; with no chat yet in this run their mark stays "unknown". Claude Code, Codex and Grok
+ *  are read through their accounts, and Cursor and Antigravity by their own status commands, so a chat never overrides
+ *  those reads. Nothing is persisted: a new run starts at "unknown" again. */
+export function reportSignin(agent: string, signedIn: boolean, now: number = Date.now()): void {
+  if (SESSION_CLI[agent] || signinAgent(agent)) return;
+  if (reads[agent]?.logged_in === signedIn) return;
+  setProviderSignin(agent, { logged_in: signedIn }, now);
+}
+
 /** Test seam: forget every read. */
 export function resetProviderSignins(): void {
   reads = {};

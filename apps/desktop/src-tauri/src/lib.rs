@@ -5,6 +5,7 @@ mod acp_chat;
 mod acp_mcp;
 mod acp_registry;
 mod agent_chat;
+mod agent_signin;
 mod agent_config;
 mod app_menu;
 mod app_store;
@@ -283,7 +284,18 @@ async fn account_login_start(
     })
 }
 
-/// Cancel a sign-in started above. Its exit still arrives on its channel.
+/// A session's one-press sign-in (item 260b): Claude Code's or Codex's own login for the account the session ran as,
+/// with fixed arguments and every stream closed, then its status. Only whether it is now signed in comes back
+/// (`agent_signin.rs` says why that is all).
+#[tauri::command]
+async fn agent_signin_start(agent: String, account: Option<String>) -> Result<bool, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || agent_signin::sign_in(&home, &agent, account.as_deref(), agent_signin::SIGNIN_LIMIT))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Cancel a sign-in started by `account_login_start`. Its exit still arrives on its channel.
 #[tauri::command]
 async fn account_login_cancel(shell: State<'_, Shell>, login: u32) -> Result<(), String> {
     shell.logins.cancel(login);
@@ -2717,6 +2729,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         account_version,
         account_login_start,
         account_login_cancel,
+        agent_signin_start,
         accounts_list,
         accounts_add,
         accounts_set_active,

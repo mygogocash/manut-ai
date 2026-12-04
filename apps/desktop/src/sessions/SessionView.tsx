@@ -28,6 +28,8 @@ import type { SessionQueue } from "../chat/parts/Timeline";
 import { ownSetting } from "./ownSetting";
 import type { Bot } from "../lib/protocol";
 import { AgentMark } from "./AgentMark";
+import { OnePressSignIn } from "./OnePressSignIn";
+import { getHost } from "./host";
 import { fgName, TermRowMark } from "./TermRowMark";
 import { terminalMark, TerminalStateMark } from "./terminalState";
 import { SessionFace } from "./SessionFace";
@@ -689,6 +691,8 @@ function Ended({ rec }: { rec: SessionRec }) {
         {!signin && why ? ` · ${why}` : ""}
         {isShell(rec.agent) && <> {tr("ss.shellReturn", { key: enterName(isMac()) })}</>}
       </span>
+      {/* Claude Code and Codex: their own sign-in in one press, the browser opening as from a terminal (item 260b) */}
+      {signin && <OnePressSignIn host={getHost()} agent={rec.agent} account={rec.account} label={agentDef(rec.agent).label} />}
       {signin && rec.cwd && (
         <button type="button" className="ss-restart" onClick={() => void getSessions().openTerminal(rec.id)} data-testid="session-signin-terminal">
           {tr("ss.menu.terminal")}

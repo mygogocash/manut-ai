@@ -231,6 +231,84 @@ pub fn record_chat_line(home: &Path, account: &str, line: &str) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The meter of one account, for Settings › Accounts (item 260b)
+// ---------------------------------------------------------------------------------------------
+
+/// The largest record file the meter reads: a record is a few hundred bytes, so anything bigger is not one.
+const RECORD_MAX: u64 = 64 << 10;
+
+/// A window's name as the page words it (`limitName` in usageFormat.ts knows "5 hours" and "Weekly"); a window it does
+/// not know keeps Claude Code's own name with spaces, so it is still told apart.
+fn window_label(name: &str) -> String {
+    match name {
+        "five_hour" => "5 hours".into(),
+        "seven_day" => "Weekly".into(),
+        other => other.replace('_', " "),
+    }
+}
+
+/// The order windows are listed in: the five-hour one, the weekly one, then the rest by name.
+fn window_rank(name: &str) -> (u8, String) {
+    (
+        match name {
+            "five_hour" => 0,
+            "seven_day" => 1,
+            _ => 2,
+        },
+        name.to_string(),
+    )
+}
+
+/// `account`'s meter in the page's `UsageProvider` shape (src/lib/protocol.ts), from manut's own record of what Claude
+/// Code reported ([`record_path`]), or `None` when there is no record. Only what the record says is shown: a window whose
+/// reset has passed is `stale` and keeps no number, and the state is `limited` only when Claude Code said `rejected` or a
+/// live window is full, `near` from 90 %, `stale` when every window is past its reset, else `ok`. The sidebar's meter
+/// reads the same record through the bridge; this lets the Accounts rows show it in every mode, read by the shell.
+pub fn meter(home: &Path, account: &str, now: f64) -> Option<Value> {
+    let file = record_path(home, account)?;
+    // a link or an oversized file is not a record manut wrote
+    std::fs::symlink_metadata(&file).ok().filter(|m| m.is_file() && m.len() <= RECORD_MAX)?;
+    let v: Value = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
+    let windows = v.get("windows")?.as_object()?;
+    let mut names: Vec<&String> = windows.keys().collect();
+    names.sort_by_key(|n| window_rank(n));
+    let mut out = Vec::new();
+    let mut top: Option<f64> = None;
+    for name in names {
+        let w = &windows[name];
+        let resets = w.get("resets_at").and_then(Value::as_f64);
+        let pct = w.get("used_percent").and_then(Value::as_f64).filter(|p| p.is_finite());
+        let stale = resets.is_some_and(|r| r <= now);
+        let mut o = Map::new();
+        o.insert("label".into(), json!(window_label(name)));
+        if stale {
+            o.insert("stale".into(), json!(true));
+        } else if let Some(p) = pct {
+            o.insert("used_percent".into(), json!(round2(p)));
+            top = Some(top.map_or(p, |t: f64| t.max(p)));
+        }
+        if let Some(r) = resets {
+            o.insert("resets_at".into(), json!(r));
+        }
+        out.push(Value::Object(o));
+    }
+    if out.is_empty() {
+        return None;
+    }
+    let all_stale = out.iter().all(|w| w.get("stale").is_some());
+    let state = if all_stale {
+        "stale"
+    } else if v.get("status").and_then(Value::as_str) == Some("rejected") || top.is_some_and(|t| t >= 100.0) {
+        "limited"
+    } else if top.is_some_and(|t| t >= 90.0) {
+        "near"
+    } else {
+        "ok"
+    };
+    Some(json!({"id": "claude", "windows": out, "state": state, "source_mtime": v.get("at").and_then(Value::as_f64)}))
+}
+
+// ---------------------------------------------------------------------------------------------
 // TERMINALS: the status line relay (macOS, and Linux outside an AppImage)
 // ---------------------------------------------------------------------------------------------
 
@@ -506,6 +584,50 @@ mod tests {
         let v: Value = serde_json::from_str(REAL_EVENT).unwrap();
         let r = from_stream_event(&v, 1795000000.0).unwrap();
         assert_eq!(r, json!({"at": 1795000000.0, "windows": {"seven_day": {"used_percent": 6.0, "resets_at": 1795420800.0}}, "status": "allowed", "source": "chat"}));
+    }
+
+    #[test]
+    fn an_account_s_meter_is_its_own_record_in_the_page_s_shape() {
+        let home = tmp("meter");
+        assert_eq!(meter(&home, "default", 1000.0), None);
+        let ev = json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
+            "seven_day": {"utilization": 0.2, "resetsAt": 5000, "status": "allowed"},
+            "five_hour": {"utilization": 0.734, "resetsAt": 2000, "status": "allowed"}}}});
+        write_record(&home, "work", &from_stream_event(&ev, 900.0).unwrap(), 900.0).unwrap();
+        let m = meter(&home, "work", 1000.0).unwrap();
+        assert_eq!(m, json!({"id": "claude", "state": "ok", "source_mtime": 900.0, "windows": [
+            {"label": "5 hours", "used_percent": 73.4, "resets_at": 2000.0},
+            {"label": "Weekly", "used_percent": 20.0, "resets_at": 5000.0}]}));
+        // each account reads only its own record
+        assert_eq!(meter(&home, "default", 1000.0), None);
+        // past a reset the window keeps no number; past every reset the meter says stale
+        let later = meter(&home, "work", 3000.0).unwrap();
+        assert_eq!(later["windows"][0], json!({"label": "5 hours", "stale": true, "resets_at": 2000.0}));
+        assert_eq!(later["state"], json!("ok"));
+        assert_eq!(meter(&home, "work", 6000.0).unwrap()["state"], json!("stale"));
+        // a name that is not an account's is never a path
+        assert_eq!(meter(&home, "../work", 1000.0), None);
+    }
+
+    #[test]
+    fn the_meter_says_near_and_limited_only_from_what_the_record_holds() {
+        let home = tmp("meter-state");
+        let rec = |status: &str, u: f64| from_stream_event(&json!({"type": "rate_limit_event", "rate_limit_info": {"status": status,
+            "unifiedWindows": {"five_hour": {"utilization": u, "resetsAt": 2000}}}}), 900.0).unwrap();
+        std::fs::create_dir_all(record_path(&home, "a").unwrap().parent().unwrap()).unwrap();
+        std::fs::write(record_path(&home, "a").unwrap(), rec("allowed", 0.95).to_string()).unwrap();
+        assert_eq!(meter(&home, "a", 1000.0).unwrap()["state"], json!("near"));
+        std::fs::write(record_path(&home, "a").unwrap(), rec("allowed", 1.0).to_string()).unwrap();
+        assert_eq!(meter(&home, "a", 1000.0).unwrap()["state"], json!("limited"));
+        std::fs::write(record_path(&home, "a").unwrap(), rec("rejected", 0.5).to_string()).unwrap();
+        assert_eq!(meter(&home, "a", 1000.0).unwrap()["state"], json!("limited"));
+        // a window Claude Code names that the page has no word for keeps its own name, readable
+        let other = json!({"at": 1.0, "windows": {"seven_day_opus": {"used_percent": 10.0, "resets_at": 5000.0}}});
+        std::fs::write(record_path(&home, "a").unwrap(), other.to_string()).unwrap();
+        assert_eq!(meter(&home, "a", 1000.0).unwrap()["windows"][0]["label"], json!("seven day opus"));
+        // something that is not a record shows nothing
+        std::fs::write(record_path(&home, "a").unwrap(), "not json").unwrap();
+        assert_eq!(meter(&home, "a", 1000.0), None);
     }
 
     #[test]

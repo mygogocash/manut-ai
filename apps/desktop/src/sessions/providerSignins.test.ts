@@ -2,7 +2,7 @@
 // each at most once a minute, never starting Grok's a second time, and saying nothing where a read is missing.
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInfo } from "./agents";
-import { providerSignedOut, providerSignins, readProviderSignins, resetProviderSignins, setProviderSignin, SIGNIN_FRESH_MS } from "./providerSignins";
+import { providerSignedOut, providerSignins, readProviderSignins, reportSignin, resetProviderSignins, setProviderSignin, SIGNIN_FRESH_MS } from "./providerSignins";
 import { agentSignedOut } from "./signedOut";
 
 const info = (id: string, path: string | null = `/bin/${id}`): AgentInfo => ({ id, label: id, path });
@@ -23,6 +23,26 @@ describe("a read of Cursor's or Antigravity's sign-in", () => {
     setProviderSignin("agy", { logged_in: false });
     setProviderSignin("agy", null);
     expect(providerSignedOut(providerSignins(), "agy")).toBe(false);
+  });
+});
+
+describe("what a chat showed of an agent with no status command (item 260b)", () => {
+  it("marks oh-my-pi, OpenCode, DeepSeek Harness and the ACP agents from their chats, and the + menu says so", () => {
+    for (const id of ["omp", "opencode", "dsh", "kimi"]) {
+      expect(providerSignins()[id], id).toBeUndefined();
+      reportSignin(id, false);
+      expect(agentSignedOut(none, id, providerSignins()), id).toBe(true);
+      reportSignin(id, true);
+      expect(agentSignedOut(none, id, providerSignins()), id).toBe(false);
+      expect(providerSignins()[id], id).toEqual({ logged_in: true });
+    }
+  });
+
+  it("never overrides an agent the app reads another way", () => {
+    for (const id of ["claude", "codex", "grok", "cursor-agent", "agy"]) {
+      reportSignin(id, false);
+      expect(providerSignins()[id], id).toBeUndefined();
+    }
   });
 });
 

@@ -555,6 +555,10 @@ export class TauriHost implements SessionHost, BuddyHost {
     const { invoke } = await this.core();
     return invoke<SignIn | null>("provider_signin", { id });
   }
+  async agentSignIn(agent: string, account?: string) {
+    const { invoke } = await this.core();
+    return invoke<boolean>("agent_signin_start", { agent, account: account ?? null });
+  }
   async customList() {
     const { invoke } = await this.core();
     return invoke<CustomList>("custom_agents_list");

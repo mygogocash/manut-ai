@@ -414,6 +414,10 @@ export interface SessionHost extends HistoryHost {
   /** Agent `id`'s sign-in as its own status command says it (Cursor, Antigravity: `signinAgent`), or null when it says
    *  nothing. Never a token: whether it is signed in, and an email at most. */
   providerSignin?(id: string): Promise<SignIn | null>;
+  /** A session's one-press sign-in (item 260b): Claude Code's or Codex's own login for `account` (the one the session ran
+   *  as; absent: the one new sessions use), started by the shell with fixed arguments and its output never read. Resolves
+   *  to whether the agent is now signed in, and nothing else. */
+  agentSignIn?(agent: string, account?: string): Promise<boolean>;
   /** Settings › Agents: the person's own agents, read and checked by the shell from manut's own file, and the broken
    *  entries. */
   customList(): Promise<CustomList>;

@@ -381,6 +381,10 @@ export type MockGlobals = MockTurnGlobals & {
   __manutMockPrograms?: Record<string, string>;
   /** Settings › Providers: what Cursor's and Antigravity's status commands say, by agent id (null: they say nothing) */
   __manutMockSignins?: Record<string, SignIn | null>;
+  /** A session's one-press sign-in (item 260b): what the shell answers, by agent id (default: signed in). The calls made
+   *  are kept in `__manutAgentSignIns` so a test sees exactly what was asked. */
+  __manutMockAgentSignIn?: Record<string, boolean>;
+  __manutAgentSignIns?: { agent: string; account: string | null }[];
   /** e2e: custom agents the mock treats as signed out (the others answer) */
   __manutMockCustomSignedOut?: AgentId[];
   /** e2e: CLIs that are not on this computer: a terminal of one is refused, as the shell refuses it */
@@ -590,6 +594,12 @@ export class MockHost implements SessionHost, BuddyHost {
     const set = this.g.__manutMockSignins;
     if (set && id in set) return set[id] ?? null;
     return { logged_in: true, email: null };
+  }
+  /** A session's one-press sign-in: refused for any agent but Claude Code and Codex, as the shell refuses it. */
+  async agentSignIn(agent: string, account?: string): Promise<boolean> {
+    if (agent !== "claude" && agent !== "codex") throw new Error("not an agent whose sign-in Manut AI starts");
+    (this.g.__manutAgentSignIns ??= []).push({ agent, account: account ?? null });
+    return this.g.__manutMockAgentSignIn?.[agent] ?? true;
   }
   async providerVersion(id: string): Promise<string | null> {
     const a = (await this.agents()).find((x) => x.id === id);

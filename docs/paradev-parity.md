@@ -132,10 +132,10 @@ undo them (`packages/chat-runtime/src/checkpoints/`).
 | Subagents under their parent | has | |
 | Model and effort pickers | has (item 132) | |
 | Several accounts for one agent, and which is the default | has: Claude Code, Codex and Grok (item 101d; pi's went with item 170, since the app starts pi nowhere) | |
-| Quota meters for each account | part: Claude Code and Codex, from what each CLI reports as it runs or keeps in its own session files (`apps/desktop/src/sidebar/usageFormat.ts`, `apps/desktop/src-tauri/src/claude_usage.rs`); Paradev calls each provider's usage address with the stored credentials, which Manut AI never reads | |
+| Quota meters for each account | part: Claude Code and Codex, from what each CLI reports as it runs or keeps in its own session files (`apps/desktop/src/sidebar/usageFormat.ts`, `apps/desktop/src-tauri/src/claude_usage.rs`); since item 260b each Claude Code account row in Settings › Accounts carries its own meter, read by the shell (`claude_usage::meter`); Codex rows have none yet; Paradev calls each provider's usage address with the stored credentials, which Manut AI never reads | |
 | Token costs at API prices from the agents' logs | part: tokens of sessions run outside Manut AI, today and this week (items 106, 106b); no prices | not planned |
 | CPU and memory for each workspace and terminal | no: the Mac's memory is read only for the helper cap (`machine_memory`, item 102h) | 154 |
-| Each agent's minimum version, with the line that upgrades it | part: Settings › Providers shows each agent's version; no minimums | |
+| Each agent's minimum version, with the line that upgrades it | has (item 260b): an older version says so with its install line, from one table (`apps/desktop/src/settings/providers/minVersions.ts`); the figures are the oldest each adapter was checked with until the owner sets real ones | |
 | A provider for Claude Code through environment variables (Bedrock, Vertex, OpenRouter) | has: Settings › Providers' environment variables for each agent, never sent back to the page | |
 | An agent's command or a chat kept as a draft until the person sends | has: nothing runs until the first message | |
 | A prompt template for tasks, for each agent | has (item 161): Settings › Providers keeps one for each agent (`apps/desktop/src/settings/providers/IssueTemplate.tsx`), on this Mac only, masked and up to 16,384 characters, with the slots {title}, {number}, {link} and {body} and a default; Start lanes in Tasks fills it from each issue (`apps/desktop/src/tasks/message.ts`) | 161 |
