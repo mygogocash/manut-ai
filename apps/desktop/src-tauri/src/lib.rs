@@ -1543,13 +1543,15 @@ async fn review_ask_open(asks: State<'_, Arc<review::Ledger>>, worktree: String,
 }
 
 /// The ask to merge pull request `number`, made from the lane at `worktree`, with `method` (`merge`, `squash` or `rebase`;
-/// review.rs `ask_merge`): asked only when it can merge now, naming the method and exactly the message that will be sent, with
-/// the recognised agent credit lines taken out when `credits` (Settings › Source control). Writes nothing.
+/// review.rs `ask_merge_with`): asked only when it can merge now, naming the method and exactly the message that will be sent, with
+/// the recognised agent credit lines taken out when `credits` (Settings › Source control). `mark` is the owner's view's (item
+/// 251h): the head commit it judged ready and, when it judged on an empty list of checks, the request's update time, kept with the
+/// ask so the shell applies the owner's rule at the ask and again at the Yes. Without it the ask is read as before. Writes nothing.
 #[tauri::command]
-async fn review_ask_merge(asks: State<'_, Arc<review::Ledger>>, worktree: String, number: u64, method: String, credits: Option<bool>) -> Result<review::Ask, String> {
+async fn review_ask_merge(asks: State<'_, Arc<review::Ledger>>, worktree: String, number: u64, method: String, credits: Option<bool>, mark: Option<review::Mark>) -> Result<review::Ask, String> {
     let home = user_home()?;
     let l = Arc::clone(&asks);
-    tauri::async_runtime::spawn_blocking(move || l.ask_merge(&home, &worktree, number, &method, credits.unwrap_or(false))).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || l.ask_merge_with(&home, &worktree, number, &method, credits.unwrap_or(false), mark.as_ref())).await.map_err(|e| e.to_string())?
 }
 
 /// The ask to merge request `number` of `repo` from the Pull requests list (item 100; review.rs `ask_merge_pull`): `folder` is

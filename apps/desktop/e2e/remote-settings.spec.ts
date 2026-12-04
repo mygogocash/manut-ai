@@ -1,8 +1,11 @@
 // Settings › Sharing and access (item 78b, src/settings/RemotePage.tsx). In the app on its own runtime: the page is
 // listed, starts off, and turning the switch on shows the consent sheet first; "Not now" leaves it off, and nothing dials
-// the relay. Then each of the page's states drawn on the app's own stylesheets (e2e/remote.html), in light and in dark.
+// the relay. Then "What this machine is for" under Run as a machine (item 278e, src/settings/MachineRole.tsx): it starts as
+// Anything, each choice and each ticked project is kept on this machine as `manut.remote.role`, and a project the machine no
+// longer lists is said so. Then each of the page's states drawn on the app's own stylesheets (e2e/remote.html), in light and in dark.
 // REMOTE_SHOTS=<dir> keeps each as a PNG to look at.
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -110,6 +113,182 @@ test("Run as a machine registers only after consent, Cancel changes nothing, and
   await expect(page.getByTestId("set-awake")).toHaveAttribute("aria-checked", "false");
   await expect(page.getByTestId("set-awake")).toBeEnabled();
   await expect(page.getByTestId("window-close-seg").getByRole("radio", { name: "Quit", exact: true })).toHaveAttribute("aria-checked", "true");
+});
+
+// Two projects the person added to the Code page, so the machine lists them to a paired device and Settings offers them here. The id a
+// device is told for a folder is its SHA-256 in base64url (src/remote/fromMachine.ts), so a role that names one is checked against it.
+const FOLDERS = ["/Users/demo/shop-site", "/Users/demo/till"];
+const idOf = (folder: string) => createHash("sha256").update(folder).digest("base64url");
+const roleOf = (...projects: { id: string; name: string }[]) => JSON.stringify({ kind: "projects", projects });
+
+async function openRemoteSettings(page: Page) {
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-remote").click();
+  await expect(page.getByTestId("machine-role")).toBeVisible();
+}
+
+test("What this machine is for starts as Anything, and keeps each choice and each ticked project on this machine", async ({ page }) => {
+  await page.addInitScript((folders) => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+    localStorage.setItem("manut.term.folders", JSON.stringify({ collapsed: [], order: [], added: folders }));
+  }, FOLDERS);
+  const stored = () => page.evaluate(() => localStorage.getItem("manut.remote.role"));
+  await page.goto("/");
+  await openRemoteSettings(page);
+  const role = page.getByTestId("machine-role");
+  const kinds = page.getByTestId("machine-role-kind");
+  const kind = (name: string) => kinds.getByRole("radio", { name, exact: true });
+  const shop = role.getByRole("checkbox", { name: "shop-site", exact: true });
+  const till = role.getByRole("checkbox", { name: "till", exact: true });
+  // Drawn under Run as a machine, with the three roles to choose from and Anything chosen.
+  await expect(page.locator('[data-testid="machine-section"] ~ [data-testid="machine-role"]')).toHaveCount(1);
+  await expect(role).toContainText("What this machine is for");
+  await expect(kinds.getByRole("radio")).toHaveText(["Anything", "These projects only", "Only when picked by name"]);
+  await expect(kind("Anything")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("machine-role-pick")).toHaveCount(0);
+  // Nothing is written until the person chooses: a machine that was never told its role works as it did before roles.
+  expect(await stored()).toBeNull();
+
+  await kind("Only when picked by name").click();
+  await expect(kind("Only when picked by name")).toHaveAttribute("aria-checked", "true");
+  await expect(role).toContainText("This machine reports this choice to paired devices. The choice does not restrict new work from afar in this build.");
+  await expect(page.getByTestId("machine-role-pick")).toHaveCount(0);
+  expect(await stored()).toBe(JSON.stringify({ kind: "named" }));
+
+  // These projects only starts with none ticked, which takes nothing, and the page says so instead of leaving a person to guess.
+  await kind("These projects only").click();
+  await expect(kind("These projects only")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("machine-role-empty")).toContainText("Until you do, nothing starts here from afar.");
+  await expect(shop).not.toBeChecked();
+  await expect(till).not.toBeChecked();
+  expect(await stored()).toBe(roleOf());
+
+  await shop.check();
+  await expect(shop).toBeChecked();
+  await expect(page.getByTestId("machine-role-empty")).toHaveCount(0);
+  // What is kept is the id the machine lists for the folder and the folder's name, and never the folder.
+  expect(await stored()).toBe(roleOf({ id: idOf(FOLDERS[0]), name: "shop-site" }));
+  expect(await stored()).not.toContain("/Users/demo");
+  if (DIR) {
+    mkdirSync(DIR, { recursive: true });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(DIR, "app-role.png"), fullPage: true });
+  }
+
+  // Kept across a reload, and read back as it was chosen.
+  await page.reload();
+  await openRemoteSettings(page);
+  await expect(kind("These projects only")).toHaveAttribute("aria-checked", "true");
+  await expect(shop).toBeChecked();
+  await expect(till).not.toBeChecked();
+
+  await shop.uncheck();
+  await till.check();
+  expect(await stored()).toBe(roleOf({ id: idOf(FOLDERS[1]), name: "till" }));
+  await kind("Anything").click();
+  await expect(kind("Anything")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("machine-role-pick")).toHaveCount(0);
+  expect(await stored()).toBe(JSON.stringify({ kind: "any" }));
+});
+
+test("a project of the role that this machine no longer lists is named, and a choice that cannot be kept leaves the role as it was", async ({ page }) => {
+  const shopId = idOf(FOLDERS[0]);
+  await page.addInitScript((seed) => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+    localStorage.setItem("manut.term.folders", JSON.stringify({ collapsed: [], order: [], added: seed.folders }));
+    localStorage.setItem("manut.remote.role", seed.role);
+  }, { folders: FOLDERS, role: roleOf({ id: shopId, name: "shop-site" }, { id: "gone-id", name: "Old shop" }) });
+  const stored = () => page.evaluate(() => localStorage.getItem("manut.remote.role"));
+  await page.goto("/");
+  await openRemoteSettings(page);
+  const role = page.getByTestId("machine-role");
+  const shop = role.getByRole("checkbox", { name: "shop-site", exact: true });
+  // The project that is still listed stays ticked, and the one that left is named once, in the design's words.
+  await expect(shop).toBeChecked();
+  await expect(page.getByTestId("machine-role-gone")).toHaveText("Old shop is no longer on this machine.");
+  await expect(page.getByTestId("machine-role-all-gone")).toHaveCount(0);
+  // Reading the role does not change it: only a choice does.
+  expect(await stored()).toBe(roleOf({ id: shopId, name: "shop-site" }, { id: "gone-id", name: "Old shop" }));
+  // The next change drops what is gone, and with none ticked the page says nothing starts.
+  await shop.uncheck();
+  await expect(page.getByTestId("machine-role-gone")).toHaveCount(0);
+  await expect(page.getByTestId("machine-role-empty")).toBeVisible();
+  expect(await stored()).toBe(roleOf());
+
+  // A storage that refuses the write (full or blocked): the role stays as it was and the page says so.
+  await page.evaluate(() => {
+    const keep = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key === "manut.remote.role") throw new DOMException("full", "QuotaExceededError");
+      return keep.call(this, key, value);
+    };
+  });
+  // A click and not `check()`, which fails when the box does not change, and here it must not.
+  await role.getByRole("checkbox", { name: "till", exact: true }).click();
+  await expect(page.getByTestId("machine-role-failed")).toHaveText("Could not keep this choice. It stays as it was.");
+  await expect(role.getByRole("checkbox", { name: "till", exact: true })).not.toBeChecked();
+  await expect(page.getByTestId("machine-role-kind").getByRole("radio", { name: "These projects only" })).toHaveAttribute("aria-checked", "true");
+  expect(await stored()).toBe(roleOf());
+});
+
+test("a failed project read keeps the inventory, and only the newest read can replace it", async ({ page }) => {
+  await page.addInitScript((folder) => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+    localStorage.setItem("manut.term.folders", JSON.stringify({ collapsed: [], order: [], added: [folder] }));
+    localStorage.setItem("manut.remote.role", JSON.stringify({ kind: "projects", projects: [] }));
+  }, FOLDERS[0]);
+  await page.goto("/");
+  await openRemoteSettings(page);
+  const role = page.getByTestId("machine-role");
+  const shop = role.getByRole("checkbox", { name: "shop-site" });
+  const retry = role.getByRole("button", { name: "Retry" });
+  await expect(shop).toBeEnabled();
+
+  // Delay only the project hash, so each focus or retry can settle independently.
+  const queue = await page.evaluateHandle((prefix) => {
+    const pending: ((ok: boolean) => Promise<void>)[] = [];
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    crypto.subtle.digest = (algorithm, data) => {
+      if (!new TextDecoder().decode(data).startsWith(prefix)) return digest(algorithm, data);
+      return new Promise((resolve, reject) => pending.push(async (ok) => {
+        if (ok) resolve(await digest(algorithm, data));
+        else reject(new Error("Project read failed"));
+      }));
+    };
+    return pending;
+  }, "/Users/demo/");
+  const waitForRead = (count: number) => expect.poll(() => queue.evaluate((pending) => pending.length)).toBe(count);
+  const settle = (index: number, ok: boolean) => queue.evaluate(async (pending, args) => {
+    await pending[args.index](args.ok);
+    await new Promise(requestAnimationFrame);
+  }, { index, ok });
+  const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+  await focus();
+  await waitForRead(1);
+  await settle(0, false);
+  await expect(role.getByRole("alert")).toHaveText("Could not read this machine's projects.");
+  await expect(shop).toBeDisabled();
+  await expect(role).not.toContainText("This machine lists no projects yet");
+
+  await retry.click();
+  await waitForRead(2);
+  await focus();
+  await waitForRead(3);
+  await page.evaluate(async (folder) => {
+    const { setFolderPrefs } = await import("/src/sessions/folders.ts" as string) as typeof import("../src/sessions/folders");
+    setFolderPrefs({ collapsed: [], order: [], added: [folder] });
+    window.dispatchEvent(new Event("focus"));
+  }, FOLDERS[1]);
+  await waitForRead(4);
+  await settle(3, true);
+  const till = role.getByRole("checkbox", { name: "till" });
+  await expect(till).toBeEnabled();
+  await settle(1, true);
+  await settle(2, false);
+  await expect(till).toBeEnabled();
+  await expect(shop).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
 });
 
 for (const theme of ["light", "dark"] as const) {

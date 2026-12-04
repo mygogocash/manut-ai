@@ -20,6 +20,7 @@ import { MachinePreviewPanel } from "./Preview";
 import { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./MachineWork";
 import { MachineTerminalPanel } from "./Terminal";
 import { MachineSimulatorsPanel } from "./Simulators";
+import { MachineFilesPanel } from "./Files";
 import "./machines.css";
 import { BrokenLinkIcon, CheckIcon, CloudOffIcon, QrIcon } from "../../ui/marks";
 import { Loading, Notice, OWNER_CARD as CARD, OWNER_TAP as TAP, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../../ui/owner";
@@ -90,6 +91,9 @@ const NOTE_TONE: Readonly<Record<AskNote, "ok" | "info" | "warn" | "err">> = {
   already_open: "warn",
   one_preview: "warn",
   too_long: "warn",
+  no_lane: "info",
+  path_refused: "warn",
+  unread: "warn",
 };
 
 /// One `MacRemote` for as long as the tab is shown: made and started when it mounts, and its session closed and what
@@ -603,6 +607,7 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
         )}
       </section>
       {view.chat.startsWith("agent:") && <MachinePreviewPanel key={`preview:${view.chat}`} m={m} remote={remote} />}
+      {view.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${view.chat}`} m={m} remote={remote} files={open.files} note={(n) => <NoteBanner m={m} note={n} />} />}
       {view.chat.startsWith("agent:") && <SendMessage key={view.chat} m={m} remote={remote} />}
       {view.state !== "done" && live && remote.may("stop") && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

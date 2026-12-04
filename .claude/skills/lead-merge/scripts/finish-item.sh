@@ -127,6 +127,9 @@ git -C "$lead" merge -q --no-ff "$head" -F "$msg"
 [ -z "$(git -C "$lead" diff --stat HEAD "$head")" ] || { echo "the merged tree is not the checked tree"; exit 1; }
 echo "merged $branch (${head:0:7}) into $lead_branch at $(git -C "$lead" rev-parse --short HEAD), through #$pr_number"
 
+# The worktree's port slot (start-item.sh claimed it) goes back first. ports.sh never fails, and a slot left behind is
+# taken again as stale anyway, so this only keeps the slots tidy.
+if [ -x "$wt/.paradev/ports.sh" ]; then "$wt/.paradev/ports.sh" release > /dev/null 2>&1 || true; fi
 git -C "$repo" worktree remove "$wt"
 git -C "$repo" branch -q -D "$branch"
 # The branch stays on GitHub: deleting the branch of an open pull request closes it unmerged, and GitHub marks the pull

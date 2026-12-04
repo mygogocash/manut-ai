@@ -9,6 +9,7 @@ import { type PhoneSocket, TestPhone } from "../../desktop/src/remote/testkit/ph
 import { MachineTerminals } from "../../desktop/src/remote/terminals";
 import { MachineViews } from "../../desktop/src/remote/views";
 import type { MachineSimulators } from "../../desktop/src/remote/simulators";
+import type { MachineFiles } from "../../desktop/src/remote/files";
 import { newGitHubSecret, newHookId, type HookDelivery, type HookDesk } from "../../desktop/src/workflows/hooks";
 
 /// The Mac's side of reaching it from a phone (item 78b, apps/desktop/src/remote/), run against the REAL relay object in
@@ -92,7 +93,7 @@ const toB64Url = (bytes: Uint8Array) => {
 };
 
 /// A Mac on the real relay, switched on and through its hello.
-async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews, simulators?: MachineSimulators, hooks?: HookDesk) {
+async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews, simulators?: MachineSimulators, hooks?: HookDesk, files?: MachineFiles) {
   const keyring = memoryKeyring();
   const chats = new FakeChats();
   const remote = new RemoteMac({
@@ -106,6 +107,7 @@ async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals,
     ...(views ? { views } : {}),
     ...(simulators ? { simulators } : {}),
     ...(hooks ? { hooks } : {}),
+    ...(files ? { files } : {}),
     now: () => Date.now(),
   });
   await remote.turnOn();
@@ -376,6 +378,66 @@ describe("the Mac and a phone through the real relay", () => {
       }
       // and not the picture whole as the machine encoded it, whose marker sits after the PNG's signature
       expect(contains(frame, new TextEncoder().encode(toB64Url(picture))), "the encoded picture").toBe(false);
+    }
+  });
+
+  it("a remote lane's paths and a file read from it cross only sealed (item 278h)", async () => {
+    const carried: Carried[] = [];
+    const LANE = "agent:fix-cart";
+    const PATH = "src/private-path-marker.ts";
+    // The machine's files as the server sees them (files.ts's MachineFiles): this lane's chat and its one listed path, read
+    // only while the session may. The reading itself (filesHost.ts, the shell's lane_files.rs) has its own tests; what this
+    // checks is what of it crosses the relay.
+    const files: MachineFiles = {
+      check: (chat, path) => (chat !== LANE ? "no_lane" : path !== null && path !== PATH ? "path_refused" : null),
+      list: async (_chat, may) => {
+        const denied = may();
+        return denied ? { ok: false, why: denied } : { ok: true, value: { paths: [PATH, "README.md"], cut: false } };
+      },
+      read: async (_chat, path, may) => {
+        const denied = may();
+        return denied ? { ok: false, why: denied } : { ok: true, value: { path, kind: "text", content: "const secretWord = \"private-file-marker\";\n", cut: false, hash: "a".repeat(64) } };
+      },
+    };
+    const { remote } = await macOnRelay(carried, undefined, undefined, undefined, undefined, files);
+    const phone = new TestPhone({ name: "Somchai's iPhone", connect: (hostId) => socketTo(`/relay/v1/hosts/${hostId}/phone`, "phone", carried) });
+    expect(await remote.startPairing()).toBe(true);
+    const code = remote.snapshot().pairing;
+    if (code.phase !== "showing") throw new Error("no code");
+    expect(await phone.pair(code.link, (digits) => remote.typeCode(digits), { rp: RP })).toBe("paired");
+    const id = phone.deviceId!;
+    const session = await phone.connect();
+    await vi.waitFor(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
+
+    // Paired as Answer, a lane's files are refused whole; at Work its paths are listed with no passkey.
+    expect(await session.request({ t: "files_list", chat: LANE })).toMatchObject({ t: "refused", reason: "level" });
+    await remote.setLevel(id, "work");
+    expect(await session.request({ t: "files_list", chat: LANE })).toMatchObject({ t: "files_list", files: { paths: [PATH, "README.md"], cut: false } });
+    // A chat that is no lane, and a path its lane does not list, are refused before any passkey is asked for.
+    expect(await session.request({ t: "file_read", chat: "buddy", path: PATH })).toMatchObject({ t: "refused", reason: "no_lane" });
+    expect(await session.request({ t: "file_read", chat: LANE, path: ".git/config" })).toMatchObject({ t: "refused", reason: "path_refused" });
+
+    // The file opens after the session's passkey for exactly that chat and path.
+    const ask = { t: "file_read", chat: LANE, path: PATH };
+    const challenge = await session.request(ask);
+    expect(challenge.t).toBe("challenge");
+    const bytes = await decisionChallenge(fromBase64Url(String(challenge.nonce)), { deviceId: id, requestId: String(challenge.binding), revision: 1, optionId: String(challenge.option) });
+    const proof = await phone.authenticator.get(RP, bytes);
+    const opened = await session.request({ ...ask, passkey: { challengeId: challenge.nonce, credentialId: toB64Url(proof.credentialId), clientDataJSON: toB64Url(proof.clientDataJSON),
+      authenticatorData: toB64Url(proof.authenticatorData), signature: toB64Url(proof.signature) } });
+    expect(opened).toMatchObject({ t: "done", file: { path: PATH, kind: "text", cut: false } });
+    expect(String((opened.file as { content: string }).content)).toContain("private-file-marker");
+    session.close();
+    remote.turnOff();
+
+    // Neither the path nor the file's text crossed the relay readable, as sent or as base64url or hex of it.
+    expect(carried.length).toBeGreaterThan(10);
+    for (const { data } of carried) {
+      const frame = typeof data === "string" ? new TextEncoder().encode(data) : data;
+      for (const marker of ["private-path-marker", "private-file-marker"]) {
+        const raw = new TextEncoder().encode(marker);
+        for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
+      }
     }
   });
 
