@@ -247,6 +247,26 @@ test.describe("in Practice", () => {
     await expect(page.getByTestId("look-edit")).toHaveCount(0);
   });
 
+  test("an Escape that ends an input method's word in the name leaves the editor as it is; the next Escape asks", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("menu-team").click();
+    await page.getByTestId("team-more-nam").click();
+    await page.getByTestId("team-menu-look-nam").click();
+    const name = page.getByTestId("look-name");
+    await name.fill("Nam ไ");
+    // the keydown an input method sends for the Escape that drops the word it is composing (a Thai, Japanese or Chinese
+    // word): marked composing, it is the input method's, so no question and no closing
+    await name.evaluate((e) => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", isComposing: true, bubbles: true, cancelable: true })));
+    await expect(page.getByTestId("look-editor")).toBeVisible();
+    await expect(page.getByTestId("look-unsaved")).toHaveCount(0);
+    await expect(name).toHaveValue("Nam ไ");
+    // a plain Escape is the person's: with a changed name, it asks once
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("look-unsaved")).toBeVisible();
+    await page.getByTestId("look-discard").click();
+    await expect(page.getByTestId("look-editor")).toHaveCount(0);
+  });
+
   for (const theme of ["light", "dark"] as const)
     test(`pictures: every state at 18, 34 and 56, still and mid-move, and the look editor (${theme})`, async ({ page }) => {
       test.skip(!SHOTS, "FACES_SHOTS not set");

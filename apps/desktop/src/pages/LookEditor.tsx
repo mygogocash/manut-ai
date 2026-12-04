@@ -9,7 +9,7 @@
 // Enter) saves from anywhere in the editor, Enter in the name too; Esc closes, or answers the question Keep editing.
 import { useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ACCESSORIES, SWATCHES, lookOf, type Accessory, type SwatchId } from "@manut/faces";
+import { ACCESSORIES, MANUT_LOOK, SWATCHES, lookOf, type Accessory, type SwatchId } from "@manut/faces";
 import { t, tx, type Key } from "../i18n";
 import { composing, holdImeEnter } from "../lib/ime";
 import { helpedShop } from "../lib/shops";
@@ -54,12 +54,15 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
-  const block = saveBlock({ manut: member === BUDDY, helper: !!helpedShop(s.shops), online: s.conn === "open" });
+  // Manut's own face is the logo, which is no colour of the set and wears nothing: it is drawn as it is, with nothing to
+  // choose, never as the set's first colour the draft falls back to.
+  const manut = member === BUDDY;
+  const block = saveBlock({ manut, helper: !!helpedShop(s.shops), online: s.conn === "open" });
   const open = choicesOpen(block);
   // The runtime this app started with renames members, or the name is shown as it is (the choice is read once per start).
   const renames = can("rename");
   const dirty = open && changed(start, draft);
-  const look = useMemo(() => lookOf({ colour: draft.colour, accessory: draft.accessory }), [draft.colour, draft.accessory]);
+  const look = useMemo(() => (manut ? MANUT_LOOK : lookOf({ colour: draft.colour, accessory: draft.accessory })), [manut, draft.colour, draft.accessory]);
   const things = useMemo(() => ACCESSORIES.map((a) => ({ a, look: lookOf({ colour: draft.colour, accessory: a }) })), [draft.colour]);
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -107,7 +110,8 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
     setDraft((d) => ({ ...d, ...next }));
     setError(null);
   };
-  const words = lookWords(draft, member);
+  // the logo has no colour name of the set to say, so Manut's face is read by its name
+  const words = manut ? shown : lookWords(draft, member);
   const why = block ? t(BLOCK_WORDS[block]) : null;
 
   return (
@@ -139,6 +143,7 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
           }}
         >
           <DrawnFace look={look} size={BIG} label={words} className="le-face" testId="look-preview" />
+          {!manut && (
           <div className="le-side">
             <fieldset className="le-set" disabled={!open || saving}>
               <legend>{t("face.colour")}</legend>
@@ -200,6 +205,7 @@ export function LookEditorCard({ member, onClose, onSaved }: LookEditorProps) {
               )}
             </label>
           </div>
+          )}
         </form>
         {error && (
           <p className="le-err" role="alert" data-testid="look-error">

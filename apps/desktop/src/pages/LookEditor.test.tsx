@@ -97,10 +97,17 @@ describe("the look editor", () => {
     expect(draw("nam")).toMatch(/<input class="le-in" maxLength="64" placeholder="nam" data-testid="look-name" value="Nam"\/>/);
   });
 
-  it("for Manut: the logo's face, which cannot be changed", () => {
+  it("for Manut: the logo as it is, read by its name, with nothing to choose, since it cannot be changed", () => {
     const html = draw("buddy");
     expect(words(html)).toContain("Manut's own face can't be changed.");
-    expect(html).toMatch(/aria-label="Manut, [^"]+"/);
+    // the logo on its own ground, read by Manut's name: never the set's first colour (peach), which a draft falls back to
+    // for a look that is not of the set
+    expect(html).toMatch(/class="ui-av le-face" style="width:144px;height:144px" data-s="idle" role="img" aria-label="Manut" data-testid="look-preview">/);
+    expect(html).toContain('fill="#E3E1DB"');
+    expect(html).not.toContain("#F6D5CB");
+    // no colour, thing or name to choose, so no radio says Manut wears one
+    expect(html).not.toContain('type="radio"');
+    expect(html).not.toContain('data-testid="look-name"');
     expect(html).toContain('data-testid="look-close"');
     expect(html).not.toContain('data-testid="look-save"');
   });
