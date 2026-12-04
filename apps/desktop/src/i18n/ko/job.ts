@@ -48,4 +48,8 @@ export const job: Record<keyof typeof en, string> = {
   "job.copy": "추적 복사",
   "job.replay": "테스트로 다시 실행",
   "job.copyFailed": "복사하지 못했어요",
+  "job.stop": "Stop",
+  "job.stopping": "Stopping…",
+  "job.stopped": "Stopped by you",
+  "job.stopAlready": "It had already stopped",
 };

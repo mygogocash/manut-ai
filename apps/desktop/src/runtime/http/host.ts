@@ -256,7 +256,7 @@ const scheduleSig = (s: ShopSnapshot) =>
 const teamSig = (s: ShopSnapshot | null) => JSON.stringify(team(s).map((b) => [b.name, b.status, b.running, b.paused ?? false]));
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["team.pause", "team.resume", "routine.create", "routine.pause", "routine.resume", "routine.remove", "automations.pause", "automations.resume"]);
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "routine.create", "routine.pause", "routine.resume", "routine.remove", "automations.pause", "automations.resume"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is: a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -1193,6 +1193,30 @@ export class HttpHost {
     return state;
   }
 
+  /** Stops one job: `POST /v1/jobs/stop` with exactly `{ taskId }` and the owner's own session for the shop viewed (item 238f; the API
+   *  is 238e). Only a task the read lists is sent, and the API alone finds its newest run, so no attempt is ever named from here. The
+   *  API's `not_running` (the job had stopped, was done, or waits for the owner) is `already`, not a failure. The shop is read again
+   *  whatever came back, and waited for, so the job the screen reads next is the stopped one. Refused here, with nothing sent, while
+   *  only a kept read is shown, for a shop the person helps at, and for a person in no shop. */
+  private async stopJob(job: unknown): Promise<{ job: string; already: boolean }> {
+    if (this.cache.kind === "showing") throw new OpError("offline", t("rt.offline"));
+    const { shop, snapshot } = this.ownedTeam(this.snapshot?.viewing);
+    if (typeof job !== "string" || !jobOf(snapshot, job)) throw notFound();
+    try {
+      const json = (await this.change(shop, "/v1/jobs/stop", { taskId: job }, (code) => (code === "not_running" ? t("job.stopAlready") : null))) as { taskId?: unknown } | null;
+      // An answer that does not name the task is never taken as a stop: the read that follows says what the API holds.
+      if (!json || json.taskId !== job) throw new OpError("unavailable", t("rt.change.unreadable"));
+    } catch (e) {
+      if (e instanceof OpError && e.code === "not_running") {
+        await this.refresh().catch(() => undefined);
+        return { job, already: true };
+      }
+      throw e;
+    }
+    await this.refresh().catch(() => undefined);
+    return { job, already: false };
+  }
+
   /** Pauses or resumes one of `shop`'s routines (the shop its list was read for): `POST /v1/routines/pause` or `/v1/routines/resume`
    *  with exactly `{ routineId }`. Only a routine the read lists for that shop is sent. Its answer is the routine as it now stands,
    *  shown at once. */
@@ -1505,7 +1529,16 @@ export class HttpHost {
         return this.chat.send(p);
       },
       "chat.steer": notYet,
-      "chat.interrupt": notYet,
+      // Stop on a task's thread is the job's stop (`jobs.stop`). In Buddy's chat nothing runs between messages (a message is one whole
+      // call, shown once answered), and one on its way is never taken back, so it answers `{}` with nothing sent. A task that had
+      // already stopped is still `{}`: the thread asked for a stop, and it is stopped.
+      "chat.interrupt": async (p) => {
+        member(p);
+        const task = typeof p.session === "string" ? p.session : null;
+        if (task === null || !this.snapshot?.tasks.some((x) => x.id === task)) return {};
+        await this.stopJob(task);
+        return {};
+      },
       // An answer to one of Buddy's first-week questions, with the owner session of the question's own shop (questions.ts, item 238a).
       "clarify.respond": (p) => (member(p), this.answerQuestion(p)),
       "chat.set_model": notYet,
@@ -1591,6 +1624,7 @@ export class HttpHost {
         if (viewed && viewed.shop.role !== "owner") throw ownerOnly(viewed.shop);
         return notYetShow();
       },
+      "jobs.stop": (p) => this.stopJob(p.job),
       "team.pause": () => this.pauseTeam(true),
       "team.resume": () => this.pauseTeam(false),
       // What the team knows: the shop's facts, read and changed with the owner's session (memory.ts). Held in the page that asked,

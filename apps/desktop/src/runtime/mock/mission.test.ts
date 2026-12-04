@@ -278,3 +278,36 @@ describe("Pause everyone", () => {
     expect(await rt.request("team.state", {})).toMatchObject({ paused: false, since: null });
   });
 });
+
+describe("Stop on one job", () => {
+  it("ends a running demo job at once: it reads cancelled, with its run's time, and the others are as they were", async () => {
+    const { rt } = await open();
+    const before = await rt.request("jobs.get", { job: "weekend-replies" });
+    expect(before.stage).toBe("working");
+    expect(await rt.request("jobs.stop", { job: "weekend-replies" })).toEqual({ job: "weekend-replies", already: false });
+    const after = await rt.request("jobs.get", { job: "weekend-replies" });
+    expect(after).toMatchObject({ stage: "cancelled", at: T0, tookSeconds: expect.any(Number) });
+    expect(after.steps.at(-1)).toEqual({ stage: "cancelled", at: T0 });
+    expect(after.steps.slice(0, -1)).toEqual(before.steps);
+    expect((await rt.request("jobs.list", {})).jobs.find((j) => j.id === "weekend-replies")).toMatchObject({ stage: "cancelled" });
+    expect(await rt.request("jobs.get", { job: "teaser-draft" })).toMatchObject({ stage: "working" });
+    // a stopped job is no longer running, so Pause everyone does not list it
+    expect((await rt.request("team.state", {})).running.map((j) => j.id)).not.toContain("weekend-replies");
+  });
+
+  it("answers `already` for a job that is not running, a job Pause everyone holds included, and refuses a job it has not got", async () => {
+    const { rt } = await open();
+    expect(await rt.request("jobs.stop", { job: "late-parcels" })).toEqual({ job: "late-parcels", already: true });
+    expect((await rt.request("jobs.get", { job: "late-parcels" })).stage).toBe("checked");
+    await rt.request("team.pause", {});
+    expect(await rt.request("jobs.stop", { job: "weekend-replies" })).toEqual({ job: "weekend-replies", already: true });
+    expect((await rt.request("jobs.get", { job: "weekend-replies" })).stage).toBe("paused");
+    await expect(rt.request("jobs.stop", { job: "no-such-job" })).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("stops it once: a second stop says it had already stopped", async () => {
+    const { rt } = await open();
+    await rt.request("jobs.stop", { job: "teaser-draft" });
+    expect(await rt.request("jobs.stop", { job: "teaser-draft" })).toEqual({ job: "teaser-draft", already: true });
+  });
+});

@@ -141,6 +141,8 @@ export interface Actions {
    *  (the signed-in tenant's) and "only the owner" for a shop the person helps at. */
   missionJobs(): Promise<{ jobs: JobRow[]; older?: OlderState }>;
   missionJob(job: string): Promise<Job>;
+  /** Stops one running job at its next safe point (`jobs.stop`). Rejects with the runtime's own error (`owner_only`, `offline`, `not_yet`). */
+  missionStop(job: string): Promise<{ job: string; already: boolean }>;
   missionActivity(): Promise<{ events: ActivityEvent[]; keptMonths: number | null; older?: OlderState }>;
   /** Show older: the runtime reads the next page of the shop's older work, and the lists above, read again, hold it. Rejects with
    *  the runtime's own error: `offline` while it cannot be reached, `unavailable` for a page it could not read. */
@@ -1224,6 +1226,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     openActivity: () => dispatch({ type: "ui.activity" }),
     missionJobs: () => bridge.request("jobs.list", {}),
     missionJob: (job) => bridge.request("jobs.get", { job }),
+    missionStop: (job) => bridge.request("jobs.stop", { job }),
     missionActivity: () => bridge.request("activity.list", {}),
     missionOlder: () => bridge.request("jobs.older", {}),
     teamState: () => bridge.request("team.state", {}),

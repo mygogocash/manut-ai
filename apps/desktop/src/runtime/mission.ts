@@ -160,4 +160,8 @@ export interface MissionOps {
   /** Stops every member at the next safe point and starts nothing new. Unsends nothing, takes no page offline. */
   "team.pause": { params: Record<string, never>; result: TeamState };
   "team.resume": { params: Record<string, never>; result: TeamState };
+  /** Stops one running job at its next safe point (the connected runtime: `POST /v1/jobs/stop`, the owner's). Nothing already sent is
+   *  taken back, and the job can run again. `already` is true when the job had stopped before the stop reached it (the API's
+   *  `not_running`), which is not a failure: the screen says so and reads the job again. */
+  "jobs.stop": { params: { job: string }; result: { job: string; already: boolean } };
 }

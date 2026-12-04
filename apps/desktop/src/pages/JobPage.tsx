@@ -11,6 +11,8 @@ import "./mission.css";
 import { t } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
 import type { Job } from "../runtime/mission";
+import { isBridgeError } from "../lib/protocol";
+import { helpedShop } from "../lib/shops";
 import { getStore, useStore } from "../state/store";
 import { ArrowLeft, IconButton } from "../ui";
 import { MenuPageFrame } from "./MenuPage";
@@ -44,6 +46,17 @@ export interface JobViewProps {
   onCopy: () => void;
   /** how the last Copy trace went */
   copy: "idle" | "done" | "failed";
+  /** Stop, while the job runs, for the owner of its shop: absent for a helper (the team is its owner's), so no Stop is drawn. */
+  stop?: StopProps;
+}
+
+/** What Stop shows. `note` is how the last stop went and stays after the read shows the job cancelled; `error` is the runtime's
+ *  own words when the stop did not go (the job is then still shown as it was read). */
+export interface StopProps {
+  onStop: () => void;
+  stopping: boolean;
+  note: "stopped" | "already" | null;
+  error: string | null;
 }
 
 /** The question as the member reads it: the owner's words, with the job they are about. */
@@ -140,7 +153,12 @@ export function JobView(p: JobViewProps) {
                 <span className="mut">{t("job.took")}</span> <span className="v" data-testid="job-took">{tookText(j.tookSeconds)}</span>
               </span>
             )}
-            <button type="button" className="chip first" onClick={() => p.onUnwired("wrong")} data-testid="job-wrong">
+            {p.stop && j.stage === "working" && (
+              <button type="button" className="chip first" onClick={p.stop.onStop} disabled={p.stop.stopping} data-testid="job-stop">
+                {p.stop.stopping ? t("job.stopping") : t("job.stop")}
+              </button>
+            )}
+            <button type="button" className={p.stop && j.stage === "working" ? "chip" : "chip first"} onClick={() => p.onUnwired("wrong")} data-testid="job-wrong">
               {t("job.wrong")}
             </button>
             {j.again && (
@@ -149,6 +167,16 @@ export function JobView(p: JobViewProps) {
               </button>
             )}
           </div>
+          {p.stop?.note && (
+            <p className="hint" role="status" data-testid="job-stop-note">
+              {t(p.stop.note === "stopped" ? "job.stopped" : "job.stopAlready")}
+            </p>
+          )}
+          {p.stop?.error && (
+            <p className="err" role="alert" data-testid="job-stop-error">
+              {p.stop.error}
+            </p>
+          )}
           {p.unwired && (
             <p className="hint" role="status" data-testid="job-notyet">
               {t("job.notYet", { action: unwiredLabel })}
@@ -248,6 +276,11 @@ export function JobPage() {
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
+  const [stopping, setStopping] = useState(false);
+  const [stopNote, setStopNote] = useState<"stopped" | "already" | null>(null);
+  const [stopError, setStopError] = useState<string | null>(null);
+  // A stop has the job read again, whatever the runtime answered, so the page shows what it now holds.
+  const [reads, setReads] = useState(0);
   // Pausing or resuming the team moves a running job to paused and back, so the page reads the job again.
   const paused = s.bots.some((b) => b.paused);
 
@@ -255,6 +288,9 @@ export function JobPage() {
     setState(LOADING);
     setUnwired(null);
     setCopy("idle");
+    setStopping(false);
+    setStopNote(null);
+    setStopError(null);
   }, [id]);
   useEffect(() => {
     // A page opened with no job to show says so, in the runtime's own "not here" words, instead of waiting for ever.
@@ -269,7 +305,7 @@ export function JobPage() {
     return () => {
       live = false;
     };
-  }, [id, paused]);
+  }, [id, paused, reads]);
 
   const job = state.kind === "ready" ? state.value : null;
 
@@ -285,6 +321,23 @@ export function JobPage() {
     setAsking(false);
     if (sent) setAsk("");
     else setAskError(store.getState().lastError || t("card.notTaken"));
+  };
+
+  // A shop the person only helps at has its team and its jobs' stops with its owner, so no Stop is drawn there.
+  const helped = helpedShop(s.shops) !== null;
+  const stopJob = async () => {
+    if (!job || stopping) return;
+    setStopping(true);
+    setStopNote(null);
+    setStopError(null);
+    try {
+      const r = await getStore().actions.missionStop(job.id);
+      setStopNote(r.already ? "already" : "stopped");
+    } catch (e) {
+      setStopError(isBridgeError(e) && typeof e.message === "string" && e.message ? e.message : t("rt.change.noReply"));
+    }
+    setStopping(false);
+    setReads((n) => n + 1);
   };
 
   const copyTrace = async () => {
@@ -316,6 +369,7 @@ export function JobPage() {
       asking={asking}
       onCopy={() => void copyTrace()}
       copy={copy}
+      stop={helped ? undefined : { onStop: () => void stopJob(), stopping, note: stopNote, error: stopError }}
     />
   );
 }

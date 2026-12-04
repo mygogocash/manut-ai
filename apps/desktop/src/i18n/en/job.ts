@@ -46,4 +46,8 @@ export const job = {
   "job.copy": "Copy trace",
   "job.replay": "Replay as a test",
   "job.copyFailed": "Could not copy",
+  "job.stop": "Stop",
+  "job.stopping": "Stopping…",
+  "job.stopped": "Stopped by you",
+  "job.stopAlready": "It had already stopped",
 };

@@ -284,6 +284,50 @@ describe("the owner's everyday writes", () => {
     expect(resumed).toMatchObject({ paused: false, since: null });
   });
 
+  it("stops a running job through POST /v1/jobs/stop with exactly { taskId } and the shop's own session, and reads the shop again", async () => {
+    const { api, req } = await opened();
+    api.on("POST", "/v1/jobs/stop", { status: 200, json: { taskId: "worker-task-pim", attemptId: "a-1", superseded: 0 } });
+    const reads = api.to("GET", "/v1/tasks").length;
+    expect(await req("jobs.stop", { job: "worker-task-pim" })).toEqual({ job: "worker-task-pim", already: false });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/jobs/stop", OWNER_A, { taskId: "worker-task-pim" }]);
+    // the read after the stop is waited for, so the job the screen reads next is the one the API now holds
+    expect(api.to("GET", "/v1/tasks").length).toBeGreaterThan(reads);
+  });
+
+  it("says `already` when the API answers not_running, and sends a task the read does not list nowhere", async () => {
+    const { api, req } = await opened();
+    api.on("POST", "/v1/jobs/stop", { status: 409, json: { error: "not_running" } });
+    expect(await req("jobs.stop", { job: "worker-task-nam" })).toEqual({ job: "worker-task-nam", already: true });
+    const before = writes(api).length;
+    expect(await refusal(req("jobs.stop", { job: "task-nobody-has" }))).toMatchObject({ code: "not_found" });
+    expect(await refusal(req("jobs.stop", { job: 7 }))).toMatchObject({ code: "not_found" });
+    expect(writes(api).slice(before)).toEqual([]);
+  });
+
+  it("says the API's other refusals and a missing reply in words, never as a stop, and an answer that names another task is none", async () => {
+    const { api, req } = await opened();
+    api.on("POST", "/v1/jobs/stop", { status: 503, json: { error: "task_unavailable" } });
+    expect(await refusal(req("jobs.stop", { job: "worker-task-pim" }))).toEqual({ code: "unavailable", message: t("rt.change.noReply") });
+    api.on("POST", "/v1/jobs/stop", { status: 404, json: { error: "not_found" } });
+    expect(await refusal(req("jobs.stop", { job: "worker-task-pim" }))).toMatchObject({ code: "not_found" });
+    api.on("POST", "/v1/jobs/stop", { status: 200, json: { taskId: "worker-task-nam" } });
+    expect(await refusal(req("jobs.stop", { job: "worker-task-pim" }))).toEqual({ code: "unavailable", message: t("rt.change.unreadable") });
+  });
+
+  it("answers Stop on a task's thread as the job's stop, and `{}` in Buddy's chat with nothing sent", async () => {
+    const { api, req } = await opened();
+    api.on("POST", "/v1/jobs/stop", { status: 200, json: { taskId: "worker-task-pim", attemptId: "a-1", superseded: 1 } });
+    expect(await req("chat.interrupt", { bot: "buddy", session: "worker-task-pim" })).toEqual({});
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/jobs/stop", OWNER_A, { taskId: "worker-task-pim" }]);
+    // a task that had already stopped is still a thread that was told to stop
+    api.on("POST", "/v1/jobs/stop", { status: 409, json: { error: "not_running" } });
+    expect(await req("chat.interrupt", { bot: "buddy", session: "worker-task-nam" })).toEqual({});
+    const before = writes(api).length;
+    expect(await req("chat.interrupt", { bot: "buddy" })).toEqual({});
+    expect(await req("chat.interrupt", { bot: "buddy", session: "a-conversation-with-buddy" })).toEqual({});
+    expect(writes(api).slice(before)).toEqual([]);
+  });
+
   it("pauses and resumes one routine through the routines routes with exactly { routineId }", async () => {
     const { api, req } = await opened();
     const paused = await req("routine.pause", { shop: SHOP_A.id, routine: "rt-0001-brief" });
@@ -318,6 +362,8 @@ describe("the owner's everyday writes", () => {
     const before = writes(api).length;
     for (const op of ["team.pause", "team.resume"]) expect(await refusal(req(op, {})), op).toEqual({ code: "owner_only", message: t("rt.ownerOnly", { owner: "Noi", shop: "Ran Pa Noi" }) });
     expect(await refusal(req("routine.pause", { shop: SHOP_B.id, routine: "rt-0001-brief" }))).toMatchObject({ code: "owner_only" });
+    // a job's stop is the team's too
+    expect(await refusal(req("jobs.stop", { job: "worker-task-pim" }))).toMatchObject({ code: "owner_only" });
     expect(writes(api).slice(before)).toEqual([]);
   });
 
