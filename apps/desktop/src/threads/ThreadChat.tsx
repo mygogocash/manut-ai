@@ -18,6 +18,7 @@ import { BuddyMayReach } from "../jobs/MayReach";
 import { ShowOlderMessages } from "./ShowOlderMessages";
 import { useConnection } from "../app/connection";
 import { boxLimit } from "../chat/parts/length";
+import { ANSWER_FACE } from "../chat/parts/faceSize";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
@@ -56,7 +57,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
       <div className="pane" data-pane={key} data-testid="thread-chat" data-thread={thread}>
         <Timeline
           bot={as}
-          face={<Avatar bot={bot.name} size={28} />}
+          face={<Avatar bot={bot.name} size={ANSWER_FACE} />}
           connectionNotice={false}
           answersOnSend={answersOnSend()}
           // Regenerate sends the last message again through the same send the box uses, so its approvals are asked as ever (item 302)

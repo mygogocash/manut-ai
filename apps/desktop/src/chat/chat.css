@@ -6,6 +6,10 @@
   --ans-pad-y: 0px;
   --ans-line: calc(var(--fs-read) * var(--lh-read) + 2 * var(--ans-pad-y));
   --you-line: calc(var(--fs-msg) * var(--lh-msg) + 20px);
+  /* the member's face beside an answer, the live ring and the typing row (item 324, the design system's Message: 32px;
+     chat/parts/faceSize.ts says the same to the components), and the column an answer's words start in after it */
+  --ans-face: 32px;
+  --ans-indent: calc(var(--ans-face) + 10px);
 }
 /* Settings > Appearance can still put the answer in a bubble (Soft, Solid) */
 [data-bubbles="soft"],
@@ -282,11 +286,11 @@
 }
 
 /* the activity line and approval/question cards start at the bot bubbles' text column, not at the
-   face column: face 28px + gap 10px */
+   face column: the face and its 10px gap */
 .thread > .row-activity,
 .thread > .row-approval,
 .thread > .row-clarify {
-  padding-left: calc(28px + 10px);
+  padding-left: var(--ans-indent);
 }
 /* while the bot works, the live line has the typing bubble's height (26px line + 2px margins inside), so its text
    takes the dots' place and nothing moves; until the answer starts it carries the ringed face in that column */
@@ -297,7 +301,7 @@
 .thread > .row-activity.live-line > .ui-ring-w {
   position: absolute;
   left: 0;
-  top: max(0px, calc((var(--ans-line) - 28px) / 2));
+  top: max(0px, calc((var(--ans-line) - var(--ans-face)) / 2));
 }
 
 /* the person's message in its bubble on the right; an answer on the page on the left, beside its face */
@@ -319,8 +323,8 @@
 }
 .msg.a.face > .msg-face {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: var(--ans-face);
+  height: var(--ans-face);
   margin-top: 1px;
 }
 .msg.a.face > .msg-face.blank {
@@ -396,10 +400,26 @@
   max-width: min(100%, 696px);
   border-radius: 0;
 }
+/* a message that did not send (item 324): "Didn't send · <why>" in the danger colour under it, with Try again after */
 .msg-err {
-  margin-top: 3px;
-  font-size: var(--fs-11);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-top: 4px;
+  font-size: var(--fs-12);
   color: var(--danger);
+}
+.msg-retry {
+  font: inherit;
+  font-weight: 600;
+  color: var(--danger);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.msg-retry:hover {
+  color: color-mix(in srgb, var(--danger) 80%, var(--ink));
 }
 /* a message sent while a turn runs: muted until the agent takes it */
 .msg.u.queued .b,
@@ -1120,7 +1140,7 @@
   max-width: min(60%, 420px);
 }
 .msg-quotes.face {
-  margin-left: calc(28px + 10px);
+  margin-left: var(--ans-indent);
 }
 .msg-quote-h {
   display: inline-flex;

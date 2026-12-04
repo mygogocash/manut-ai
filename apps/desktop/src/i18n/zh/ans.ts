@@ -7,4 +7,5 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.didntSend": "未发送",
   "ans.tryAgain": "重试",
   "ans.tryTip": "把消息放回输入框，以便再次发送",
+  "ans.answered": "{name} 已回答",
 };

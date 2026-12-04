@@ -5,4 +5,6 @@ export const ans = {
   "ans.didntSend": "Didn't send",
   "ans.tryAgain": "Try again",
   "ans.tryTip": "Put your message back in the box to send it again",
+  // what a screen reader hears once the answer is in (the flow's "Manut answered")
+  "ans.answered": "{name} answered",
 };

@@ -7,4 +7,5 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.didntSend": "보내지 못했어요",
   "ans.tryAgain": "다시 시도",
   "ans.tryTip": "메시지를 입력창에 다시 넣어 다시 보낼 수 있게 해요",
+  "ans.answered": "{name}가 답했어요",
 };

@@ -216,7 +216,7 @@ test("the activity line and the approval card start at the bot bubbles' text col
   const left = (sel: string) => page.locator(sel).last().evaluate((e) => Math.round(e.getBoundingClientRect().left));
   const text = await left('[data-testid="bubble-bot"] .b');
   const face = await left('[data-testid="bubble-bot"] .ui-av.msg-face');
-  expect(text - face).toBe(38); // face 28px + gap 10px
+  expect(text - face).toBe(42); // face 32px (the kit's md, item 324) + gap 10px
   expect(await left('[data-testid="card-approval"]')).toBe(text);
   expect(await left('[data-testid="activity"]')).toBe(text);
 });

@@ -5,6 +5,7 @@ import { Avatar, LiveRing, StatusCapsule, WaitingFace, type CapsuleState } from 
 import { BUDDY } from "../../ui/face";
 import { chatTarget } from "../../state/store";
 import { t } from "../../i18n";
+import { ANSWER_FACE } from "./faceSize";
 
 /** True while the bot works on an answer and nothing of it shows yet: a turn is running, no line of the answer
  *  shows, no answer of this turn landed, and the bot is not waiting on the person (an open card says that instead).
@@ -32,7 +33,7 @@ export function answeringOnSend(chat: Chat | undefined): boolean {
   return !!last && last.kind === "user" && last.id.startsWith("local-") && last.readAt === undefined && !last.error && !last.held;
 }
 
-/** The bot's 28px face in the live ring (`face`: a SESSIONS chat's agent mark instead of the picture). One of
+/** The bot's face in the live ring, at the answers' size (faceSize.ts; `face`: a SESSIONS chat's agent mark instead of the picture). One of
  *  these sits in the live run while the bot works: beside the typing bubble, then the activity line, then the
  *  streaming answer (liveFaceRow).
  *
@@ -40,10 +41,10 @@ export function answeringOnSend(chat: Chat | undefined): boolean {
  *  waiting look instead (ui/Avatar.tsx `WaitingFace`). Buddy's blue face has no frame to wear, as the boards draw it, so it stays plain:
  *  the words Needs you beside it say what it waits for. */
 export function LiveFace({ bot, face, testId = "face-ring", waiting = false }: { bot: string; face?: ReactNode; testId?: string; waiting?: boolean }) {
-  const node = face ?? <Avatar bot={bot} size={28} className="msg-face" />;
-  if (waiting) return !face && chatTarget(bot).bot === BUDDY ? <span data-testid="face-waiting">{node}</span> : <WaitingFace size={28}>{node}</WaitingFace>;
+  const node = face ?? <Avatar bot={bot} size={ANSWER_FACE} className="msg-face" />;
+  if (waiting) return !face && chatTarget(bot).bot === BUDDY ? <span data-testid="face-waiting">{node}</span> : <WaitingFace size={ANSWER_FACE}>{node}</WaitingFace>;
   return (
-    <LiveRing on size={28} gap={3} testId={testId} seed={bot}>
+    <LiveRing on size={ANSWER_FACE} gap={3} testId={testId} seed={bot}>
       {node}
     </LiveRing>
   );
@@ -51,7 +52,7 @@ export function LiveFace({ bot, face, testId = "face-ring", waiting = false }: {
 
 /** The bot's face with the live ring and the status capsule beside it, until the answer starts (item 168: the capsule is what the three
  *  typing dots were, and says what the bot is doing: Thinking until a step says otherwise); the live activity line, when there is one,
- *  sits under it. Face 28px + 10px gap: the same column as the face beside bot bubbles.
+ *  sits under it. The face and a 10px gap: the same column as the face beside bot bubbles.
  *
  *  The capsule is the row's one status region, so a screen reader hears "Kami is writing. Thinking…" once and then each new word
  *  alone (the row used to carry the `aria-label` of the dots, which would have said the same twice). */

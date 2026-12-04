@@ -1,7 +1,9 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
-import { answerSlot, answerSoFar, askOpen, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
+import { answerSlot, answerSoFar, askOpen, getStore, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
+import { getDraft } from "../../app/drafts";
+import { editBack } from "../../state/queue";
 import { slots } from "../../features";
 import { dayLabel, hhmm, sameDay } from "../../app/time";
 import { Bubble } from "./Bubble";
@@ -16,6 +18,7 @@ export interface SessionQueue {
   pick(id: string, c: QueueChoice): void;
 }
 import { quoteFor } from "./answers";
+import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
 import { regenerateTarget } from "./regenerate";
 import { takeJump } from "./jump";
 import { SystemDetail } from "./SystemDetail";
@@ -123,6 +126,20 @@ export function Timeline({
   const lastUser = onEditLast ? [...items].reverse().find((i) => i.kind === "user") : undefined;
   // the answer that carries Regenerate (regenerate.ts)
   const regen = onRegenerate ? regenerateTarget(items) : null;
+  // the chat's last answer: its row of Copy, Regenerate and the cost stays shown (item 324), the cost only under an answer to
+  // something the person sent (answered.ts)
+  const { id: lastAnswer, cost: costShown } = lastAnswerOf(items);
+  // A screen reader hears once that the member answered, when the turn is over (answered.ts). A runtime that answers on send
+  // has no turn while its answer is on its way, so its typing counts as the member working.
+  const working = !!chat?.turn || typing;
+  const watch = useRef(startWatch(bot.name, lastAnswer, working));
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    const next = watchAnswers(watch.current, bot.name, lastAnswer, working);
+    watch.current = next.watch;
+    if (next.say === "answered") setSaid(t("ans.answered", { name: bot.display_name }));
+    else if (next.say === "quiet") setSaid("");
+  }, [bot.name, bot.display_name, lastAnswer, working]);
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
@@ -216,6 +233,8 @@ export function Timeline({
             queueBusy={it.held && chat?.steering === it.id}
             queueOff={off ?? undefined}
             last={it.id === lastSent}
+            // Didn't send · Try again (item 324): the words back in this chat's box, in front of anything typed since
+            onRetry={it.error && it.text.trim() ? () => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: editBack(it.text, getDraft(bot.name)) }) : undefined}
           />
         );
       }
@@ -226,11 +245,11 @@ export function Timeline({
           return (
             <>
               <WatchLine name={it.watch.name} ts={it.watch.ts} text={it.text} />
-              <Bubble item={it} bot={bot.name} face faceEl={face} drawingsBy={bot.display_name} />
+              <Bubble item={it} bot={bot.name} face faceEl={face} drawingsBy={bot.display_name} who={bot.display_name} last={it.id === lastAnswer} cost={it.id === lastAnswer && costShown} />
             </>
           );
         // a finished answer's html and svg blocks offer a drawing by this chat's member or agent (src/chat/drawing/)
-        return <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} onRegenerate={regen?.answer === it.id ? () => onRegenerate?.(regen.text) : undefined} onStop={regen?.answer === it.id && chat?.turn ? onStop : undefined} />;
+        return <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} who={bot.display_name} last={it.id === lastAnswer} cost={it.id === lastAnswer && costShown} onRegenerate={regen?.answer === it.id ? () => onRegenerate?.(regen.text) : undefined} onStop={regen?.answer === it.id && chat?.turn ? onStop : undefined} />;
       case "activity": {
         const C = slots.activity ?? ActivityFallback;
         return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} waiting={waits && chat?.turn?.id === it.turn.id} />;
@@ -287,6 +306,7 @@ export function Timeline({
         item={{ kind: "assistant", text: writing }}
         streaming
         bot={bot.name}
+        who={bot.display_name}
         face={!botSpoke(slotId ? items[items.findIndex((i) => i.id === slotId) - 1] : items[items.length - 1])}
         faceEl={face}
         live={faceRow === "streaming"}
@@ -392,6 +412,10 @@ export function Timeline({
     {/* ⌘F in this chat (src/chat/find): a bar at the column's top right while it is open. Looking at a match is the person's own
         move off the bottom, so the column stops following new messages until they scroll back down. */}
     <ChatFind chat={bot.name} scroller={ref} hold={() => void (pinned.current = false)} />
+    {/* the finished answer, said politely and once (the flow's "Manut answered"); outside the column, so it never scrolls */}
+    <div className="vh" role="status" data-testid="answer-said">
+      {said}
+    </div>
     </>
   );
 }

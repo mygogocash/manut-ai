@@ -137,9 +137,10 @@ test("a face keeps the footprint its place asked for: chat header, a message, Ho
   // Each size is read until it settles: a page that has just opened may still be playing its entrance, and on a CI
   // runner the Settings page's 64px face once measured 63.99999 twice in a row (26 Nov 2026). The sizes must still
   // be exact once it has.
-  // the header's 26 and a message's 28 are not the kit's sizes: drawn in its proportions, a third larger than the box
+  // the header's 26 is not one of the kit's sizes: drawn in its proportions, a third larger than the box. An answer's face is the
+  // kit's md, 32 (item 324, the design system's Message)
   await expect.poll(() => size('[data-testid="who"] .ui-av')).toEqual({ box: [26, 26], spill: 8.5 });
-  await expect.poll(() => size('[data-testid="bubble-bot"] .msg-face')).toEqual({ box: [28, 28], spill: 9.5 });
+  await expect.poll(() => size('[data-testid="bubble-bot"] .msg-face')).toEqual({ box: [32, 32], spill: 11 });
   await page.getByTestId("menu-new").click();
   await expect.poll(() => size('[data-testid="page-home"] .ui-av[data-face="nam"]')).toEqual({ box: [32, 32], spill: 11 });
   await settingsFromMenu(page);

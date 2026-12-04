@@ -162,10 +162,12 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
         mentions={box && route ? teammates(s.bots, route.bot) : undefined}
         // a note or another chat's context made in this shop goes only to this shop's chats (item 97)
         scope={chatScope(HOME_BOX, s.shops.current, null, null)}
+        // a send that did not go says so in the chat's own words (item 324, the flow's "Didn't send"); the words stay in the box,
+        // so its Send is the way to try again
         foot={
           sendError ? (
             <p className="err" role="alert" data-testid="home-send-error">
-              {t("card.notSent", { error: sendError })}
+              {t("ans.didntSend")} · {sendError}
             </p>
           ) : undefined
         }
