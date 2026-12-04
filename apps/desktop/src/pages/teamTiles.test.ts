@@ -82,6 +82,11 @@ describe("a tile's sentence for a screen reader", () => {
     expect(tileSentence({ name: "Kit", role: "", status: "idle", detail: null })).toBe("Kit, Free");
   });
 
+  it("says the word it is given in place of its status's own: a member just added reads Just joined", () => {
+    setLang("en");
+    expect(tileSentence({ name: "Nok", role: "Customer replies", status: "idle", detail: null, word: "Just joined" })).toBe("Nok, Customer replies, Just joined");
+  });
+
   it("reads an ask's command as words, not as the marks the page sets it in as code", () => {
     setLang("en");
     const detail = tileDetail({ kind: "asks", text: "Allow `refund order SP-2291`?", more: 0 }, NOW);

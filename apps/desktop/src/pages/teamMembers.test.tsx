@@ -83,6 +83,12 @@ describe("adding a member on the Team page", () => {
     expect(onOpen).toHaveBeenCalledWith("ton");
   });
 
+  it("gives the caption a class of its own: the kit's .hint is a tooltip's where one is used, and it took the words off the page", () => {
+    setLang("en");
+    const html = renderToString(<TeamView members={[lead]} pause={pause(team({ members: [] }))} add={add()} />);
+    expect(html).toMatch(/<h2 id="team-suggest-title" class="tsug-title">Most shops start with:<\/h2>/);
+  });
+
   it("suggests nothing once the team has another member, and keeps the tile", () => {
     setLang("en");
     const html = renderToString(<TeamView members={rows} pause={pause(team())} add={add()} />);

@@ -43,10 +43,10 @@ describe("the banner while everyone is paused", () => {
     expect(words(html({ state: team({ since: yesterday }) }))).toMatch(/paused since Yesterday 15:10\./);
   });
 
-  it("has one button, Resume everyone, and no way to close it: a pause that can be dismissed can be forgotten", () => {
+  it("has one button, Resume, and no way to close it: a pause that can be dismissed can be forgotten", () => {
     const out = html();
     expect(out).toMatch(/<button[^>]*data-testid="pause-banner-resume"/);
-    expect(words(out)).toContain("Resume everyone");
+    expect(words(out)).toContain("Resume");
     expect(out.match(/<button/g)).toHaveLength(1);
     expect(words(out)).not.toMatch(/dismiss|close|hide/i);
   });

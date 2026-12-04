@@ -14,6 +14,7 @@ import { helpedShop } from "../lib/shops";
 import type { TeamState } from "../runtime/mission";
 import { getStore, useStore } from "../state/store";
 import { Icon } from "../ui/icons";
+import { sayToast } from "../ui/toasts";
 import { load } from "../pages/load";
 import { pauseStep, pauseWords, sinceText } from "../pages/pause";
 import { sharedPause, useSharedPause } from "../pages/pauseShared";
@@ -77,6 +78,9 @@ export function PauseBanner() {
     const step = await pauseStep(() => s.teamResume(), true);
     if (step.state) sharedPause.set(step.state);
     if (step.action.type === "failed") setError(step.action.message);
+    // The banner goes as the team resumes, so something has to say why: a toast, which stays when the page is another one's.
+    // My team's own Resume says it under its title instead (pages/TeamPage.tsx, `pause-back`).
+    else sayToast(t("pause.back"));
     setBusy(false);
   };
   return <PauseBannerView state={helped ? null : state} nowMs={Date.now()} busy={busy} error={error} onResume={() => void resume()} />;

@@ -35,6 +35,7 @@ export const team: Record<keyof typeof en, string> = {
   "team.s.offline": "未连接",
   "team.s.checking": "检查中…",
   "team.s.free": "空闲",
+  "team.s.joined": "刚加入",
   "team.join": "，",
   "team.offline.last": "已离线。显示的是最后一次得知的团队状态。",
   "team.offline.asOf": "已离线。显示的是 {time} 时的团队状态。",

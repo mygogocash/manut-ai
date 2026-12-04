@@ -78,8 +78,10 @@ export function AddMemberCard({ offer, first, onClose, onAdded }: AddMemberProps
 
   const problem = chosen ? (offer.renames ? nameProblem(name, offer.names) : null) : null;
   const shown = offer.renames ? finalName(name) : (chosen?.displayName ?? "");
+  // A name over the limit is said in the kit's own words, which the field's line shows by itself, so the button's reason is the same sentence
+  // and the dialog never says one problem two ways.
   const problemText =
-    problem === "empty" ? t("addm.err.empty") : problem === "long" ? t("addm.err.long", { max: MAX_MEMBER_NAME }) : problem === "taken" ? t("addm.err.taken", { name: shown }) : undefined;
+    problem === "empty" ? t("addm.err.empty") : problem === "long" ? t("ui.limit", { n: MAX_MEMBER_NAME }) : problem === "taken" ? t("addm.err.taken", { name: shown }) : undefined;
   const steps = stepsFor(role);
   const n = steps.indexOf(step) + 1;
   // Why the primary button cannot be pressed: offline, or no name yet, or a name that is not one. It stays reachable by the

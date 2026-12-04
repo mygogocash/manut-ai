@@ -13,7 +13,7 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.waiting1": "1 条在等待。",
   "pause.kept": "{who}的工作会保留。",
   "pause.button": "全员暂停",
-  "pause.resume": "全员恢复",
+  "pause.resume": "恢复",
   "pause.askTitle": "现在让所有人暂停吗？",
   "pause.stops": "{names}会在下一个安全点停下。",
   "pause.stops1": "{names}会在下一个安全点停下。",

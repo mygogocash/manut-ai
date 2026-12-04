@@ -35,6 +35,7 @@ export const team: Record<keyof typeof en, string> = {
   "team.s.offline": "연결 안 됨",
   "team.s.checking": "확인 중…",
   "team.s.free": "대기",
+  "team.s.joined": "방금 합류했어요",
   "team.join": ", ",
   "team.offline.last": "오프라인이에요. 마지막으로 확인된 팀 상태를 보여 드려요.",
   "team.offline.asOf": "오프라인이에요. {time} 기준 팀 상태를 보여 드려요.",

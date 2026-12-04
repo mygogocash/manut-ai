@@ -81,6 +81,64 @@
   margin-top: 6px;
   max-width: 100%;
 }
+/* The flow draws a tile's status as a dot and words on the tile itself, not as a pill (flows/team.html, `.stt`): the kit's Tag, flattened.
+   Working is blue and its dot keeps the kit's Pulse, waiting is amber, just joined is green, a look is red, and the rest are grey. */
+.mpage .tt-status .k-tag {
+  min-height: 0;
+  padding: 0;
+  gap: 6px;
+  background: transparent;
+  color: var(--aui-muted);
+}
+.mpage .tt-status .k-tag > i {
+  width: 6px;
+  height: 6px;
+  background: var(--aui-border-strong);
+}
+.mpage .tt-status .k-tag[data-tone="work"] {
+  color: var(--aui-info);
+}
+.mpage .tt-status .k-tag[data-tone="work"] > i {
+  background: var(--aui-blue);
+}
+.mpage .tt-status .k-tag[data-tone="wait"] {
+  color: var(--aui-warning);
+}
+.mpage .tt-status .k-tag[data-tone="wait"] > i {
+  background: var(--aui-warning);
+}
+.mpage .tt-status .k-tag[data-tone="ok"] {
+  color: var(--aui-success);
+}
+.mpage .tt-status .k-tag[data-tone="ok"] > i {
+  background: var(--aui-success);
+}
+.mpage .tt-status .k-tag[data-tone="bad"] {
+  color: var(--aui-danger);
+}
+.mpage .tt-status .k-tag[data-tone="bad"] > i {
+  background: var(--aui-danger);
+}
+/* The top bar's buttons sit on whole pixels, across and down. A pressed button is drawn on a layer of its own, which lands on whole pixels, so
+   a label on a fraction moved by that fraction the moment it was pressed (e2e/motion-shots.spec.ts reads the press as starting from the
+   hovered button, and it did not). Down: the bar centres what it holds in 35px (its 52px less the padding and the line), which seats a
+   34px button half a pixel low, so the buttons stand at the top of the bar instead, a half pixel above the title's centre. Across: the
+   buttons are right-aligned, so a width with a fraction put the one to the left on a fraction; a minimum width a little over what the
+   English words need keeps both whole. A longer word in another language grows its button past the minimum, and that press may move a
+   fraction of a pixel; nothing here depends on it. */
+.mpage[data-testid="page-team"] > .top > .acts {
+  align-self: flex-start;
+}
+.mpage .tt-act {
+  min-width: 56px;
+}
+.mpage .tt-act-wide {
+  min-width: 128px;
+}
+/* The offline line, a little apart from the tiles under it. */
+.mpage .tt-note {
+  margin-bottom: 8px;
+}
 /* What the member is doing, or what waits for the person, under the status word. */
 .mpage .tt-line {
   display: flex;
@@ -232,8 +290,12 @@
   gap: 8px;
   margin-top: 12px;
 }
-.mpage .tsug .hint {
+/* The caption has its own class: the kit's .hint is positioned absolutely where a tooltip uses it, which took the words off the page. */
+.mpage .tsug-title {
   margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-12-5);
+  font-weight: 500;
 }
 .mpage .tsug-grid {
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -562,13 +624,16 @@
   font-size: var(--fs-13);
   line-height: 1.4;
 }
+/* "Start from scratch" is drawn as a text link under the roles, held for now: it says why right under it. */
 .am-scratch {
   align-self: flex-start;
-  padding: 6px 12px;
-  border: 1px dashed var(--aui-border-strong);
-  border-radius: var(--rad);
+  padding: 2px 0;
+  border: 0;
+  background: none;
   color: var(--aui-muted);
   font-size: var(--fs-13);
+  text-decoration: underline;
+  text-underline-offset: 3px;
   cursor: default;
 }
 .am-none,

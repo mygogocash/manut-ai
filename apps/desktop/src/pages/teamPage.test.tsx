@@ -157,6 +157,17 @@ describe("the grid", () => {
     expect(tag(html, "team-nam")).toContain('aria-label="Nam, Sales chat, Working"');
   });
 
+  it("says Just joined, in green, for the member just added while it is free, and its sentence says so; any other status keeps its own word", () => {
+    setLang("en");
+    const fresh = draw(<TeamView members={[lead, member()]} joined="nam" pause={ready()} />);
+    expect(after(fresh, 'data-testid="team-status-nam"')).toMatch(/^Just joined/);
+    expect(fresh).toMatch(/data-tone="ok"><i aria-hidden="true"><\/i>Just joined</);
+    expect(tag(fresh, "team-nam")).toContain('aria-label="Nam, Sales chat, Just joined"');
+    // once it has work it is Working, and a member that was not the one added is Free
+    expect(draw(<TeamView members={[lead, member({ status: "working" })]} joined="nam" pause={ready()} />)).not.toContain("Just joined");
+    expect(draw(<TeamView members={[lead, member()]} joined="nobody" pause={ready()} />)).not.toContain("Just joined");
+  });
+
   it("keeps the order it is given up to eight members, and draws nothing as many", () => {
     const rows = Array.from({ length: MANY_MEMBERS }, (_, i) => member({ name: `m${i}`, displayName: `M${i}`, status: i === 7 ? "needs" : "idle" }));
     const html = draw(<TeamView members={rows} pause={ready({ members: rows.map((r) => r.name) })} />);
@@ -206,6 +217,17 @@ describe("pause everyone, in the top bar", () => {
     expect(tag(html, "pause-open")).not.toContain("k-primary");
   });
 
+  it("draws Pause everyone as the kit's quiet button and Resume as its primary, each of a width in whole pixels, as the flow draws them", () => {
+    setLang("en");
+    const idle = draw(<TeamView members={[lead, member()]} pause={ready()} add={add} />);
+    expect(tag(idle, "pause-open")).toContain("k-quiet");
+    expect(tag(idle, "pause-open")).toContain("tt-act-wide");
+    expect(tag(idle, "team-add-open")).toContain("tt-act");
+    const held = draw(<TeamView members={[lead, member({ status: "paused" })]} pause={ready({ paused: true, since: 100 })} add={add} />);
+    expect(tag(held, "pause-resume")).toContain("k-primary");
+    expect(tag(held, "pause-resume")).toContain("tt-act-wide");
+  });
+
   it("offers Resume in its place while everyone is paused, with Add after it, and the details of the pause under the tiles", () => {
     setLang("en");
     const html = draw(<TeamView members={[lead, member({ status: "paused" })]} pause={ready({ paused: true, since: 100 })} add={add} />);
@@ -215,9 +237,12 @@ describe("pause everyone, in the top bar", () => {
     expect(html).toMatch(/data-tone="idle"><i aria-hidden="true"><\/i>Paused</);
   });
 
-  it("offers neither while the team is read, and is busy for a screen reader", () => {
+  it("holds Pause everyone while the team is read, dimmed, with no ring turning in the top bar as the tiles arrive", () => {
     const html = draw(<TeamView members={[lead]} pause={pause(LOADING)} add={add} />);
-    expect(tag(html, "pause-open")).toMatch(/disabled=""[^>]*|aria-busy="true"/);
+    expect(tag(html, "pause-open")).toContain('disabled=""');
+    const button = html.match(/<button[^>]*data-testid="pause-open"[^>]*>.*?<\/button>/)?.[0] ?? "";
+    expect(button).toContain("Pause everyone");
+    expect(button).not.toContain("ui-spin");
   });
 
   it("offers no Pause everyone for a team of Manut alone, which has nobody to stop", () => {

@@ -13,7 +13,7 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.waiting1": "1 件が待機中です。",
   "pause.kept": "{who}の作業はそのまま保存されます。",
   "pause.button": "全員を一時停止",
-  "pause.resume": "全員を再開",
+  "pause.resume": "再開",
   "pause.askTitle": "今すぐ全員を一時停止しますか？",
   "pause.stops": "{names}は次の安全なところで止まります。",
   "pause.stops1": "{names}は次の安全なところで止まります。",

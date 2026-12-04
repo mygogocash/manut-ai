@@ -77,6 +77,9 @@ import { Icon } from "../ui/icons";
 import { AddMember, addMemberOffer, type AddMemberOffer } from "./AddMember";
 import { TeamPeople } from "./TeamPeople";
 
+/** How long a member just added reads "Just joined" and its face waves, before the tile is as any other. */
+const JOINED_MS = 30_000;
+
 /** One member as its tile shows it. */
 export interface TeamRow {
   name: string;
@@ -377,7 +380,7 @@ function TeamSkeleton({ count }: { count: number }) {
 /** The top bar's Add: the one primary button of the page, which says why when it cannot be pressed. */
 function AddButton({ add }: { add: TeamAddProps }) {
   return (
-    <Button kind="primary" why={add.why ?? undefined} onClick={() => add.onOpen()} testId="team-add-open">
+    <Button kind="primary" className="tt-act" why={add.why ?? undefined} onClick={() => add.onOpen()} testId="team-add-open">
       {t("team.add.short")}
     </Button>
   );
@@ -443,24 +446,27 @@ export function TeamView({
   const loading = pause?.state.kind === "loading";
   const offline = loadState === "offline";
   // With no one but the lead to stop (or no team at all) there is nothing to pause, so the button is not offered. Pausing can
-  // be undone, so it is the quiet button, not red, which means failed (item 85i, finding 12); its question's own Pause everyone
-  // stays as the PauseAll board draws it. Offline there is no one to reach, so it waits: the offline line says why.
+  // be undone, so it is the kit's quiet button, drawn as the flow draws it (no border, grey words), not red, which means failed
+  // (item 85i, finding 12); its question's own Pause everyone stays as the PauseAll board draws it. Offline there is no one to reach,
+  // so it waits: the offline line says why. While the team's state is read it waits too, dimmed and without the kit's busy ring: the
+  // question quotes that state, so it cannot be asked yet, but a ring would turn in the top bar as the tiles arrive (and flash at every
+  // visit for the moment the read takes), where the arrival's spec holds the header still (e2e/motion-lists.spec.ts).
   const offered = !!pause && members.length > 0 && !(state && state.members.length === 0);
   const acts =
     pause &&
     offered &&
     (paused ? (
       <>
-        <button type="button" className="btn dark" disabled={pause.ui.busy || offline} onClick={pause.onResume} data-testid="pause-resume">
+        <Button kind="primary" className="tt-act tt-act-wide" disabled={pause.ui.busy || offline} onClick={pause.onResume} testId="pause-resume">
           {t("pause.resume")}
-        </button>
+        </Button>
         {add && <AddButton add={add} />}
       </>
     ) : (
       <>
-        <button type="button" className="btn" disabled={loading || pause.ui.busy || offline} aria-busy={loading || undefined} onClick={pause.onAsk} data-testid="pause-open">
+        <Button kind="quiet" className="tt-act tt-act-wide" disabled={loading || pause.ui.busy || offline} onClick={pause.onAsk} testId="pause-open">
           {t("pause.button")}
-        </button>
+        </Button>
         {add && <AddButton add={add} />}
       </>
     ));
@@ -488,12 +494,14 @@ export function TeamView({
     const named = tileName(m, twice);
     const shared = twice.has(m.displayName.trim().toLowerCase());
     // a member whose name is shared already carries its role after the name, which the sentence then does not say twice
-    const sentence = tileSentence({ name: named, role: shared ? "" : m.description, status: m.status, detail });
+    // a member just added has nothing else to show yet: its face waves, and its status line says it joined
+    const fresh = joined === m.name && m.status === "idle";
+    const sentence = tileSentence({ name: named, role: shared ? "" : m.description, status: m.status, detail, ...(fresh ? { word: t("team.s.joined") } : {}) });
     return (
       <li key={m.name} className="tt" data-flip={m.name} data-status={m.status} data-testid={`team-row-${m.name}`}>
         {/* the tile reads as one sentence, and opens the member; its face says its own status, the word beside it (a member just added waves while it is at rest) */}
         <button type="button" className="tt-main" onClick={m.open} aria-label={sentence} data-tile="" data-member={m.name} data-testid={`team-${m.name}`}>
-          <Avatar bot={m.name} size={44} state={(joined === m.name && m.status === "idle" ? "join" : faceState(m.status)) ?? undefined} />
+          <Avatar bot={m.name} size={44} state={(fresh ? "join" : faceState(m.status)) ?? undefined} />
           <span className="tt-name">
             {named}
             {m.pinned && <span className="pinmark" role="img" aria-label={t("row.pinned")} title={t("row.pinned")} data-testid={`team-pinned-${m.name}`} />}
@@ -504,7 +512,7 @@ export function TeamView({
             </span>
           )}
           <span className="tt-status" data-testid={`team-status-${m.name}`}>
-            <Tag tone={TILE_TONE[m.status]}>{tileWord(m.status)}</Tag>
+            <Tag tone={fresh ? "ok" : TILE_TONE[m.status]}>{fresh ? t("team.s.joined") : tileWord(m.status)}</Tag>
           </span>
           {detail && <TileLine name={m.name} detail={detail} />}
         </button>
@@ -623,7 +631,7 @@ export function TeamView({
   const first = members.length === 1 && !!lead && !!add && !add.why && add.suggestions.length > 0;
   const suggest = first && add && (
     <section className="tsug" aria-labelledby="team-suggest-title" data-testid="team-suggest">
-      <h2 id="team-suggest-title" className="hint">
+      <h2 id="team-suggest-title" className="tsug-title">
         {t("team.first.suggest")}
       </h2>
       <ul className="tgrid tsug-grid">
@@ -663,9 +671,11 @@ export function TeamView({
     ) : (
       <>
         {offline && (
-          <Banner tone="warn" icon={<Icon name="clock" />} say={offlineLine(asOf)} testId="team-offline">
-            {offlineLine(asOf)}
-          </Banner>
+          <div className="tt-note">
+            <Banner tone="warn" icon={<Icon name="clock" />} say={offlineLine(asOf)} testId="team-offline">
+              {offlineLine(asOf)}
+            </Banner>
+          </div>
         )}
         {members.length ? (
           <>
@@ -753,6 +763,12 @@ export function TeamPage() {
   const [busy, setBusy] = useState(false);
   // The member just added, whose face waves once (item 322), until the next change of the team.
   const [joined, setJoined] = useState<string | null>(null);
+  // "Just joined" and the wave are for the first moments: they go after a while, as the next change of the team would end them.
+  useEffect(() => {
+    if (!joined) return;
+    const id = setTimeout(() => setJoined(null), JOINED_MS);
+    return () => clearTimeout(id);
+  }, [joined]);
   // The look editor (item 322) on the member it was opened for, and its Saved, until the next thing done here.
   const [editing, setEditing] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);

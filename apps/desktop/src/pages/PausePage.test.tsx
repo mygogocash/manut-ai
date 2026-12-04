@@ -45,6 +45,10 @@ function draw(state: Load<TeamState>, over: Partial<TeamPauseProps> = {}, member
   return renderToString(<TeamView members={members} pause={{ state, ui: PAUSE_START, nowMs: NOW, nameOf, onAsk: noop, onKeep: noop, onPause: noop, onResume: noop, onOpenJob: noop, ...over }} />);
 }
 const ui = (over: Partial<PauseUi>): PauseUi => ({ ...PAUSE_START, ...over });
+/** The opening tag of the button with this test id: the kit's Button writes its attributes in an order of its own. */
+const openTag = (html: string, id: string): string => html.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`))?.[0] ?? "";
+/** The button with what is inside it, to see whether it draws a ring. */
+const wholeButton = (html: string, id: string): string => html.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>.*?</button>`))?.[0] ?? "";
 
 afterEach(() => setLang("en"));
 
@@ -52,8 +56,9 @@ describe("Pause everyone before it is asked", () => {
   it("offers one button in the top bar and no panel beside the team: what pausing does is said by the question it opens", async () => {
     const rt = await demoRuntime();
     const html = draw({ kind: "ready", value: await rt.request("team.state", {}) });
-    // the Team board's quiet button, not red: pausing can be undone (item 85i)
-    expect(html).toMatch(/<button[^>]*class="btn"[^>]*data-testid="pause-open"[^>]*>Pause everyone<\/button>/);
+    // the kit's quiet button, as the flow draws it, and not red: pausing can be undone (item 85i)
+    expect(openTag(html, "pause-open")).toContain("k-quiet");
+    expect(words(after(html, "pause-open"))).toMatch(/^ *Pause everyone/);
     expect(html).not.toContain("disabled");
     // the redesign's My team has the tiles and the people, not an explainer: an idle page draws no side panel at all
     expect(html).not.toContain('data-testid="pause-side"');
@@ -64,8 +69,9 @@ describe("Pause everyone before it is asked", () => {
 
   it("waits with the button held back while the team's state is being read", () => {
     const html = draw(LOADING);
-    expect(html).toMatch(/<button[^>]*class="btn"[^>]*disabled=""[^>]*data-testid="pause-open"/);
-    expect(html).toContain('aria-busy="true"');
+    // held and dimmed, as the page's button was; no ring turns in it, so the header stays still as the tiles arrive
+    expect(openTag(html, "pause-open")).toContain('disabled=""');
+    expect(wholeButton(html, "pause-open")).not.toContain("ui-spin");
     // the question is never drawn without the state it quotes
     expect(draw(LOADING, { ui: ui({ ask: true }) })).not.toContain('data-testid="pause-dialog"');
   });
@@ -143,9 +149,10 @@ describe("while everyone is paused", () => {
     expect(count(html, '<i aria-hidden="true"></i>Paused<')).toBe(4);
   });
 
-  it("offers Resume everyone in place of Pause everyone, and no question", async () => {
+  it("offers Resume in place of Pause everyone, and no question", async () => {
     const { html } = await paused();
-    expect(html).toMatch(/<button[^>]*class="btn dark"[^>]*data-testid="pause-resume"[^>]*>Resume everyone<\/button>/);
+    expect(openTag(html, "pause-resume")).toContain("k-primary");
+    expect(words(after(html, "pause-resume"))).toMatch(/^ *Resume/);
     expect(html).not.toContain('data-testid="pause-open"');
     expect(html).not.toContain('data-testid="pause-dialog"');
   });
@@ -197,7 +204,7 @@ describe("on the connected runtime", () => {
   it("cannot say, so the button stays and the runtime's own \"not yet\" shows when it is pressed, with no question", () => {
     const refusal: Load<TeamState> = { kind: "unavailable", code: "not_yet", message: "Not yet: Connected mode cannot show this for now. It comes in a later version." };
     const idle = draw(refusal);
-    expect(idle).toMatch(/<button[^>]*class="btn"[^>]*data-testid="pause-open"/);
+    expect(openTag(idle, "pause-open")).toContain("k-quiet");
     expect(idle).not.toContain("disabled");
     const pressed = draw(refusal, { ui: ui({ ask: true, error: "Not yet: Connected mode cannot show this for now. It comes in a later version." }) });
     expect(words(after(pressed, "pause-error"))).toContain("Not yet: Connected mode cannot show this for now. It comes in a later version.");

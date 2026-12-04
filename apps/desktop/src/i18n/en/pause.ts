@@ -11,7 +11,7 @@ export const pause = {
   "pause.waiting1": "1 is waiting.",
   "pause.kept": "{who}’s work is kept.",
   "pause.button": "Pause everyone",
-  "pause.resume": "Resume everyone",
+  "pause.resume": "Resume",
   "pause.askTitle": "Pause everyone now?",
   "pause.stops": "{names} stop at the next safe point.",
   "pause.stops1": "{names} stops at the next safe point.",

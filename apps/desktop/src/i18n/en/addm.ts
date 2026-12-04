@@ -11,8 +11,7 @@ export const addm = {
   "addm.nameHelp": "1 to {max} characters. Thai or Latin letters. Emoji are left out.",
   "addm.nameFixed": "This role joins as {name}. Choosing another name is not available yet.",
   "addm.err.empty": "Give the member a name.",
-  "addm.err.long": "Names are up to {max} characters.",
-  "addm.err.taken": "You already have a {name}.",
+  "addm.err.taken": "You already have a {name}. Try another name.",
   "addm.powers": "What {name} may do",
   // the word a screen reader hears before each power's answer, which is what the member does today
   "addm.today": "Today:",

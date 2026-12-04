@@ -81,11 +81,15 @@ function HelperItem({ h, p, online }: { h: ShopHelper; p: PeopleProps; online: b
   useEffect(() => {
     if (p.ui.busy || !saving) return;
     setSaving(null);
-    if (p.ui.error) return;
-    setSaved(saving);
+    if (!p.ui.error) setSaved(saving);
+  }, [p.ui.busy, p.ui.error, saving]);
+  // "Saved" goes by itself, on a timer of its own: one that shared the effect above would be cleared the moment `saving` is put away,
+  // and the word would never leave.
+  useEffect(() => {
+    if (!saved) return;
     const done = setTimeout(() => setSaved(null), SAVED_MS);
     return () => clearTimeout(done);
-  }, [p.ui.busy, p.ui.error, saving]);
+  }, [saved]);
   const flip = (access: HelperAccess, on: boolean) => {
     setSaving(access);
     setSaved(null);

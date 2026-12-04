@@ -55,9 +55,9 @@ export function tileDetail(line: TeamLine | null | undefined, nowMs: number): Ti
 
 /** Each tile reads as one sentence: "Mali, Customer replies, Working, Replying to Khun Fon". The ask's command is read as
  *  words, without the marks the page sets it in as code. */
-export function tileSentence(i: { name: string; role: string; status: MemberStatus; detail: TileDetail | null }): string {
+export function tileSentence(i: { name: string; role: string; status: MemberStatus; detail: TileDetail | null; word?: string }): string {
   const detail = i.detail ? [i.detail.words.replace(/`/g, ""), i.detail.meta ?? ""].filter(Boolean).join(" ") : "";
-  return [i.name, i.role, tileWord(i.status), detail].filter(Boolean).join(t("team.join"));
+  return [i.name, i.role, i.word ?? tileWord(i.status), detail].filter(Boolean).join(t("team.join"));
 }
 
 /** A shop with more members than this scrolls its grid, and the members at work come first (the flow's "Many members"). */
