@@ -213,6 +213,22 @@ it("checks again after the sheet: a lane ended, an editor removed or Terminal ta
   for (const x of [s, t, u]) expect(x.host.openInEditor).not.toHaveBeenCalled();
 });
 
+it("looks the lane up again after the editor list: a lane that ends while the shell is asked opens nothing", async () => {
+  const s = await setup();
+  s.host.editors.mockImplementationOnce(async () => { s.store.records.delete(LANE); return [{ id: "vscode", label: "VS Code" }]; });
+  expect(await s.send({ t: "editor_open", chat: LANE, editor: "vscode" })).toMatchObject({ t: "refused", reason: "no_lane" });
+  expect(s.host.openInEditor).not.toHaveBeenCalled();
+});
+
+it("refuses a request whose channel closed during the preflight, and leaves no Work session behind", async () => {
+  const s = await setup();
+  s.host.editors.mockImplementationOnce(async () => { s.server.endSession(A, "one"); return [{ id: "vscode", label: "VS Code" }]; });
+  expect(await s.send({ t: "editor_open", chat: LANE, editor: "vscode" })).toMatchObject({ t: "refused", reason: "unknown_device" });
+  // an uninterrupted request still asks and opens
+  expect(await s.open({ chat: LANE, editor: "vscode" })).toMatchObject({ t: "done" });
+  expect(s.host.openInEditor).toHaveBeenCalledTimes(1);
+});
+
 it("says only `not_taken` when the launcher fails, never its words", async () => {
   const s = await setup();
   s.host.openInEditor.mockRejectedValue(new Error("could not open /Users/shop/secret-folder with code"));
