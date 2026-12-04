@@ -2,7 +2,7 @@
 // each at most once a minute, never starting Grok's a second time, and saying nothing where a read is missing.
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInfo } from "./agents";
-import { providerSignedOut, providerSignins, readProviderSignins, reportSignin, resetProviderSignins, setProviderSignin, SIGNIN_FRESH_MS } from "./providerSignins";
+import { providerSignedOut, providerSignins, readProviderSignins, reportSignin, reportTurnSignin, resetProviderSignins, setProviderSignin, SIGNIN_FRESH_MS } from "./providerSignins";
 import { agentSignedOut } from "./signedOut";
 
 const info = (id: string, path: string | null = `/bin/${id}`): AgentInfo => ({ id, label: id, path });
@@ -36,6 +36,17 @@ describe("what a chat showed of an agent with no status command (item 260b)", ()
       expect(agentSignedOut(none, id, providerSignins()), id).toBe(false);
       expect(providerSignins()[id], id).toEqual({ logged_in: true });
     }
+  });
+
+  it("a turn that ends signed_out clears an earlier signed-in mark, and an answered turn sets it", () => {
+    reportTurnSignin("opencode", { outcome: "done" }, false);
+    expect(providerSignins().opencode).toEqual({ logged_in: true });
+    // the ACP adapter's refusal of a prompt: turn.end only, no session.error of kind signed_out
+    reportTurnSignin("opencode", { outcome: "error", signed_out: true }, false);
+    expect(providerSignins().opencode).toEqual({ logged_in: false });
+    // a chat that already knows it is signed out is not marked signed in by its last turn
+    reportTurnSignin("opencode", { outcome: "done" }, true);
+    expect(providerSignins().opencode).toEqual({ logged_in: false });
   });
 
   it("never overrides an agent the app reads another way", () => {

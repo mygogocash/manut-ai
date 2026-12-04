@@ -1098,6 +1098,12 @@ pub fn remove(home: &Path, cli: &str, id: &str) -> Result<(), String> {
         return Err("no such account".into());
     }
     std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    // `add` reuses a removed id, so the old account's meter record must not outlive it and show on the next one
+    if cli == "claude" {
+        if let Some(record) = crate::claude_usage::record_path(home, id) {
+            let _ = std::fs::remove_file(record);
+        }
+    }
     if active_account(home, cli) == "default" {
         let path = accounts_root(home).join("active.json");
         let mut all = read_json(&path);
@@ -1879,8 +1885,14 @@ trust_level = "trusted"
         std::fs::write(home.join(".manut/accounts/claude/account-2/.claude.json"), r#"{"oauthAccount":{"emailAddress":"b@example.com"}}"#).unwrap();
         assert!(discard(&home, "claude", "account-2").unwrap_err().contains("signed in"));
         discard(&home, "claude", "account-3").unwrap();
+        // a removed account's meter record goes with it (a new account may take its id); another account's stays
+        let usage = home.join(".manut/usage/claude");
+        std::fs::create_dir_all(&usage).unwrap();
+        std::fs::write(usage.join("work.json"), "{}").unwrap();
+        std::fs::write(usage.join("other.json"), "{}").unwrap();
         remove(&home, "claude", "work").unwrap();
         assert!(!dir.exists());
+        assert!(!usage.join("work.json").exists() && usage.join("other.json").exists());
         assert_eq!(active_account(&home, "claude"), "default");
         assert!(remove(&home, "claude", "default").is_err());
         std::fs::remove_dir_all(&home).unwrap();

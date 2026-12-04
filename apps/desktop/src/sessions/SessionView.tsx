@@ -692,7 +692,8 @@ function Ended({ rec }: { rec: SessionRec }) {
         {isShell(rec.agent) && <> {tr("ss.shellReturn", { key: enterName(isMac()) })}</>}
       </span>
       {/* Claude Code and Codex: their own sign-in in one press, the browser opening as from a terminal (item 260b) */}
-      {signin && <OnePressSignIn host={getHost()} agent={rec.agent} account={rec.account} label={agentDef(rec.agent).label} />}
+      {/* keyed by session and account so another session never inherits this one's "done" */}
+      {signin && <OnePressSignIn key={`${rec.id}:${rec.account ?? ""}`} host={getHost()} agent={rec.agent} account={rec.account} label={agentDef(rec.agent).label} />}
       {signin && rec.cwd && (
         <button type="button" className="ss-restart" onClick={() => void getSessions().openTerminal(rec.id)} data-testid="session-signin-terminal">
           {tr("ss.menu.terminal")}

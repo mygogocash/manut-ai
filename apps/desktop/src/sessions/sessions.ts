@@ -94,7 +94,7 @@ import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
 import { folderGroups, getFolderPrefs, orderFolders, pathKey } from "./folders";
 import { broughtBackNote, REWINDS, rewoundNote, TurnBook, turnTitle } from "./rewind";
 import { NO_RULES, signedOutSaid, errText } from "./sessionErrors";
-import { reportSignin } from "./providerSignins";
+import { reportSignin, reportTurnSignin } from "./providerSignins";
 import { accountFor, TERM_REOPENS, termComesBack } from "./sessionPure";
 export { ACCOUNT_CLI, accountFor } from "./sessionPure";
 import { readRecent, readTitles, titleKey, TITLED, readOpens } from "./sessionBooks";
@@ -989,7 +989,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         }
         if (ev.event === "turn.end") afterTurn(id, ev.outcome === "interrupted");
         // a turn the agent answered says it is signed in, for the agents the app has no other way to ask (item 260b)
-        if (ev.event === "turn.end" && ev.outcome === "done" && !proc.signedOut) reportSignin(rec(id)?.agent ?? "", true);
+        if (ev.event === "turn.end") reportTurnSignin(rec(id)?.agent ?? "", ev, proc.signedOut === true);
         // the files as the turn left them: what changes before the next turn reads as changed by hand (rewind.ts)
         if (ev.event === "turn.end") turns.afterTurn(id);
         // a turn began, the person's or the agent's own: the rewind before it can no longer be brought back

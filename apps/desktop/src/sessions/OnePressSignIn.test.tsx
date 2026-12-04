@@ -1,6 +1,7 @@
 // The one-press sign-in on a session that ended not signed in (item 260b): offered for Claude Code and Codex only, asking the
 // shell once, and reading nothing from it but a yes or no. The shell's own side (fixed arguments, closed streams, the time
 // limit) is agent_signin.rs's tests'.
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -35,6 +36,12 @@ describe("the Sign in button", () => {
     const never = vi.fn(async () => true);
     expect(await pressSignIn({ agentSignIn: never }, "opencode")).toBe("failed");
     expect(never).not.toHaveBeenCalled();
+  });
+
+  it("is keyed by session and account where SessionView draws it, so one session's done never shows on another", () => {
+    // The component keeps its phase in state; React reuses it for the next session unless the key differs.
+    const src = readFileSync(new URL("./SessionView.tsx", import.meta.url), "utf8");
+    expect(src).toMatch(/<OnePressSignIn key=\{`\$\{rec\.id\}:\$\{rec\.account \?\? ""\}`\}/);
   });
 
   it("says what happened in words of its own, never the shell's", () => {

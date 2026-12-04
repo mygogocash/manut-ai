@@ -74,6 +74,15 @@ export function reportSignin(agent: string, signedIn: boolean, now: number = Dat
   setProviderSignin(agent, { logged_in: signedIn }, now);
 }
 
+/** What a finished turn says of its agent's sign-in. An ACP agent that refuses a prompt for want of a sign-in ends the turn
+ *  with `signed_out: true` and sends no `session.error` of kind `signed_out`, so that flag clears an earlier signed-in
+ *  mark here; a turn that was answered sets it, unless the chat already knows it is signed out. */
+export function reportTurnSignin(agent: string, ev: object, chatSignedOut: boolean, now: number = Date.now()): void {
+  const { outcome, signed_out } = ev as { outcome?: unknown; signed_out?: unknown };
+  if (signed_out === true) reportSignin(agent, false, now);
+  else if (outcome === "done" && !chatSignedOut) reportSignin(agent, true, now);
+}
+
 /** Test seam: forget every read. */
 export function resetProviderSignins(): void {
   reads = {};
