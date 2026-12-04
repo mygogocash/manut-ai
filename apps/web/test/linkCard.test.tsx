@@ -119,6 +119,17 @@ describe("the buttons and links of a card", () => {
     for (const button of screen.getAllByRole("button")) expect(button.getAttribute("type")).toBe("button");
   });
 
+  it("is as tall as a thumb needs, written on the element, for a button and for a link", () => {
+    render(
+      <>
+        <ActionButton>Not now</ActionButton>
+        <ActionLink href="/app/">Open Manut AI</ActionLink>
+      </>,
+    );
+    expect((screen.getByRole("button", { name: "Not now" }) as HTMLElement).style.minHeight).toBe("44px");
+    expect((screen.getByRole("link", { name: "Open Manut AI" }) as HTMLElement).style.minHeight).toBe("44px");
+  });
+
   it("says it is working while busy, with the words for it, and says so to a screen reader", () => {
     const press = vi.fn();
     const { rerender } = render(

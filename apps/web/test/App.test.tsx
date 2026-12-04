@@ -50,6 +50,8 @@ describe("routing", () => {
       ["Join a shop: invite cancelled", `/join/${DEMO_JOIN_TOKENS.revoked}`],
       ["Join a shop: invite link that does not work", "/join/not-a-real-invite"],
       ["Join a shop: signing in by email is off", `/join/${DEMO_JOIN_TOKENS.signInOff}`],
+      ["Join a shop: checking the link, which never answers", `/join/${DEMO_JOIN_TOKENS.checking}`],
+      ["Join a shop: no connection, the invite cannot be checked", `/join/${DEMO_JOIN_TOKENS.offline}`],
     ]);
     fireEvent.click(screen.getByRole("link", { name: "Join a shop: the invite works" }));
     expect(window.location.pathname).toBe("/join/demo-join");

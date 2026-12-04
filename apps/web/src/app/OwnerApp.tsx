@@ -6,6 +6,7 @@ import { joinStrings } from "../join/strings";
 import { CodeStep, EmailStep } from "../signin/CodeSteps";
 import { useCodeSignIn } from "../signin/useCodeSignIn";
 import { BrandMark, ChatIcon, CloudOffIcon, useColorScheme } from "../ui/marks";
+import { useOnline } from "../ui/online";
 import { Loading, Notice, OWNER_CARD as CARD, Pulse, whenText } from "../ui/owner";
 import { answeredWords, AskCard, outcomeWords, type Tone } from "./AskCard";
 import { askId, type Outcome } from "./asks";
@@ -47,21 +48,6 @@ export function tabOf(hash: string): Tab {
   const name = hash.replace(/^#/, "");
   if (name.startsWith("pair=")) return "mac";
   return (TABS as readonly string[]).includes(name) ? (name as Tab) : "today";
-}
-
-/// Whether the phone says it is online, kept current.
-function useOnline(): boolean {
-  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine !== false);
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
-  }, []);
-  return online;
 }
 
 function useTab(): Tab {

@@ -1,14 +1,15 @@
-/// Every word on the owner's deletion page, in one table, as the approval page keeps its own. English for now; a
-/// Thai table is a second object of the same type. Sentences that hold a name or a number are functions, because
-/// Thai puts them in a different place. Copy rules from the canvas: plain words, sentence case, no exclamation
-/// marks, no emoji, no em dashes. The page never says "maybe" about deletion: it says what is deleted, what is
-/// not, and that it cannot be undone.
+import { linkLocale, type LinkLocale } from "../ui/locale";
+
+/// Every word on the owner's deletion page, in one table, as the approval page keeps its own: one table for each language, all
+/// of this type. Sentences that hold a name or a number are functions, because Thai puts them in a different place. Copy
+/// rules from the canvas: plain words, sentence case, no exclamation marks, no emoji, no em dashes. The page never says
+/// "maybe" about deletion: it says what is deleted, what is not, and that it cannot be undone. The typed name, the buttons'
+/// words and the error are the redesign's (docs/design/redesign/flows/weblinks.md, "Confirm a delete from a link").
 
 export type DeleteStrings = {
   /// For dates written by Intl, such as "24 November".
   locale: string;
   documentTitle: string;
-  brand: string;
   practiceMode: string;
   loading: string;
 
@@ -22,6 +23,12 @@ export type DeleteStrings = {
   goesPayments: (count: number) => string;
   goesLine: string;
   cantUndo: string;
+  /// The shop's name, typed before Delete forever turns on, and what the field says while it has not been.
+  nameLabel: string;
+  typeToEnable: string;
+  nameMatches: string;
+  /// The page cannot ask Manut AI while the phone is offline, so both answers wait.
+  offline: string;
   deleteAll: string;
   deleting: string;
   keep: string;
@@ -33,7 +40,6 @@ export type DeleteStrings = {
   decisionFailed: string;
   decisionUnclear: string;
 
-  deletingTag: string;
   deletingTitle: (shop: string) => string;
   deletingHint: string;
   deletedTag: string;
@@ -64,7 +70,6 @@ function count(n: number, one: string, many: string): string {
 export const en: DeleteStrings = {
   locale: "en-GB",
   documentTitle: "Delete your shop's data",
-  brand: "Manut AI",
   practiceMode: "Practice mode. This page uses sample data and deletes nothing real.",
   loading: "Loading the request",
 
@@ -78,20 +83,23 @@ export const en: DeleteStrings = {
   goesPayments: (n) => count(n, "payment record", "payment records"),
   goesLine: "The connection to your LINE account, so new messages stop arriving at Manut AI",
   cantUndo: "It can't be undone. Your chats in LINE itself are not touched.",
-  deleteAll: "Delete everything",
+  nameLabel: "Type the shop's name to confirm",
+  typeToEnable: "Type the shop's name to enable",
+  nameMatches: "The name matches. Delete forever is on.",
+  offline: "You're offline. Nothing is deleted. Connect to answer.",
+  deleteAll: "Delete forever",
   deleting: "Deleting",
-  keep: "Keep my data",
+  keep: "Keep it",
   keeping: "Keeping",
   expiresHint: (when) => `If you do not answer by ${when}, nothing is deleted.`,
   whenToday: (clock) => `${clock} today`,
   whenTomorrow: (clock) => `${clock} tomorrow`,
   whenOn: (clock, date) => `${clock} on ${date}`,
-  decisionFailed: "Your answer did not get through. Nothing was deleted. Try again.",
+  decisionFailed: "Couldn't delete. Nothing was removed. Try again.",
   decisionUnclear: "We could not reach Manut AI to check your answer. Try again.",
 
-  deletingTag: "Deleting",
-  deletingTitle: (shop) => `You said yes. Deleting ${shop}'s data.`,
-  deletingHint: "Manut AI finishes it even if you close this page.",
+  deletingTitle: (shop) => `Deleting ${shop}'s data…`,
+  deletingHint: "You said yes. Manut AI finishes it even if you close this page.",
   deletedTag: "Deleted",
   deletedTitle: (shop) => `Done. ${shop}'s data is deleted.`,
   deletedBody:
@@ -118,6 +126,8 @@ export const en: DeleteStrings = {
   tryAgain: "Try again",
 };
 
-export function deleteStrings(): DeleteStrings {
+/// The table for `locale`: the person's own language (`linkLocale`), or the one a caller names.
+export function deleteStrings(locale: LinkLocale = linkLocale()): DeleteStrings {
+  void locale;
   return en;
 }

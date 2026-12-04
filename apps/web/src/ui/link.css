@@ -38,6 +38,9 @@
 .lc-title { overflow-wrap: anywhere; }
 /* A small heading inside a card ("What comes next"), the ui-kit's label size and weight, never a second `h1`. */
 .lc-sub { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+/* A line that carries weight in a card's body without being a heading ("This deletes:", "It can't be undone."). */
+.lc .lc-strong { font-weight: 500; }
+.lc .lc-strong + ul { margin-top: 6px; }
 .lc-wait { display: flex; align-items: center; gap: 10px; }
 .lc-note { margin: 0; text-align: center; }
 
@@ -46,7 +49,6 @@
 .lc-actions { display: flex; flex-direction: column; gap: 8px; }
 .lc-actions .btn {
   width: 100%;
-  min-height: 44px;
   padding-block: 8px;
   white-space: normal;
   text-align: center;

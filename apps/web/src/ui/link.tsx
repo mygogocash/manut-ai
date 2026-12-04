@@ -128,6 +128,11 @@ const ACTION_CLASS: Record<ActionKind, string> = {
   quiet: "btn ghost",
 };
 
+/// A thumb needs 44px (apps/web/e2e/layout.ts measures it in a browser for every state). It is written on the element, as
+/// the owner's pages have always written it, so a test that reads the markup (test/ownerTouch.test.tsx) sees it without a
+/// stylesheet, and a button outside a card's own button row is never shorter.
+const TOUCH = { minHeight: 44 } as const;
+
 /// A button of one kind, with the working state every one of these pages shows: while `busy` it says `busyLabel` after a
 /// pulse and does nothing more. `describedBy` names the words that say why a button is off.
 export function ActionButton({
@@ -142,7 +147,7 @@ export function ActionButton({
   busyLabel?: string;
 }) {
   return (
-    <button type="button" className={ACTION_CLASS[kind]} aria-busy={busy ? true : undefined} {...rest}>
+    <button type="button" className={ACTION_CLASS[kind]} style={TOUCH} aria-busy={busy ? true : undefined} {...rest}>
       {busy ? (
         <>
           <Pulse />
@@ -173,7 +178,7 @@ export function ActionLink({
     if (autoFocus) ref.current?.focus();
   }, [autoFocus]);
   return (
-    <a ref={ref} className={ACTION_CLASS[kind]} {...rest}>
+    <a ref={ref} className={ACTION_CLASS[kind]} style={TOUCH} {...rest}>
       {children}
     </a>
   );

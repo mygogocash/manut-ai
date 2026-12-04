@@ -75,6 +75,11 @@ async function goOffline(page: Page): Promise<void> {
   });
 }
 
+/// The shop's name typed in the deletion page's field, which turns Delete forever on.
+async function typeShopName(page: Page, name: string): Promise<void> {
+  await page.getByLabel("Type the shop's name to confirm").fill(name);
+}
+
 /// Your Mac in practice: a pasted link, Pair, and the pretend Mac's four digits.
 async function macDigits(page: Page): Promise<void> {
   await page.getByLabel("or paste the link").fill("https://dev.manut.xyz/app/#pair=practice");
@@ -248,13 +253,34 @@ export const STATES: PageState[] = [
     name: "the shop's data waits for the owner",
     path: "/delete/demo-delete",
     shows: "Delete everything Manut AI stores for Khao Soi Nimman?",
-    buttons: ["Delete everything", "Keep my data"],
+    buttons: ["Delete forever", "Keep it"],
+  },
+  // The name typed, so Delete forever is on; and the phone offline, so both answers wait.
+  {
+    page: "deletion",
+    name: "the shop's name is typed and Delete forever is on",
+    path: "/delete/demo-delete",
+    reach: (page) => typeShopName(page, "Khao Soi Nimman"),
+    shows: "The name matches. Delete forever is on.",
+    buttons: ["Delete forever", "Keep it"],
+  },
+  {
+    page: "deletion",
+    name: "the phone is offline, so the answers wait",
+    path: "/delete/demo-delete",
+    // After the ask is on screen, so the page is listening for the phone's connection when it goes.
+    reach: async (page) => {
+      await page.getByRole("button", { name: "Keep it", exact: true }).waitFor();
+      await goOffline(page);
+    },
+    shows: "You're offline. Nothing is deleted. Connect to answer.",
+    buttons: ["Delete forever", "Keep it"],
   },
   {
     page: "deletion",
     name: "being deleted",
     path: "/delete/demo-delete-deleting",
-    shows: "You said yes. Deleting Khao Soi Nimman's data.",
+    shows: "Deleting Khao Soi Nimman's data…",
     buttons: [],
   },
   {
@@ -298,7 +324,16 @@ export const STATES: PageState[] = [
     name: "a shop with a long Thai name waits for the owner",
     path: "/delete/demo-delete-long",
     shows: "Delete everything Manut AI stores for ร้านขนมไทยโบราณและเครื่องแกงสดบ้านคุณยายสมศรี",
-    buttons: ["Delete everything", "Keep my data"],
+    buttons: ["Delete forever", "Keep it"],
+  },
+  // The same shop, its whole name typed into the field, which must hold it without widening the page.
+  {
+    page: "deletion",
+    name: "a long Thai name typed into the field",
+    path: "/delete/demo-delete-long",
+    reach: (page) => typeShopName(page, "ร้านขนมไทยโบราณและเครื่องแกงสดบ้านคุณยายสมศรี สาขาเชียงใหม่ ถนนนิมมานเหมินท์ ซอย 9"),
+    shows: "The name matches. Delete forever is on.",
+    buttons: ["Delete forever", "Keep it"],
   },
   {
     page: "deletion",

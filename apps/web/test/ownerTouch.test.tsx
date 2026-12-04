@@ -35,10 +35,11 @@ describe("the buttons on the owner's two pages are 44px tall in every state that
     expect(pressed()).toEqual([["Try again", "44px"]]);
   });
 
-  it("the deletion page asks to delete everything or keep the data", async () => {
+  it("the deletion page asks to delete forever or keep the data", async () => {
     renderWithApi(<DeletePage token="t" />, stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()) }));
-    await screen.findByRole("button", { name: "Delete everything" });
-    expect(pressed()).toEqual([["Delete everything", "44px"], ["Keep my data", "44px"]]);
+    await screen.findByRole("button", { name: "Delete forever" });
+    // Delete forever is off until the name is typed, and is as tall as ever.
+    expect(pressed()).toEqual([["Delete forever", "44px"], ["Keep it", "44px"]]);
   });
 
   it("the deletion page cannot load the request", async () => {
