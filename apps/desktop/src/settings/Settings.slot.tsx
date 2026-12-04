@@ -20,7 +20,7 @@ import { appSounds, setSoundsEnabled, soundsEnabled } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import { Avatar, ModelIcon, SourceIcon } from "../ui";
 import { shownId } from "../ui/face";
-import { Modes } from "../ui/Modes";
+import { Modes, Toggle } from "./window/controls";
 import { SoundsRows } from "./SoundsRows";
 import { reasoningLabel } from "../chat/model/levels";
 import { APP_PAGES, HOOD_PAGES, LIST_ICON, inHood } from "./pages";
@@ -29,7 +29,6 @@ import { tabKeys } from "./window/tabKeys";
 import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
 import { hideDetails, quietHours, setHideDetails, setQuietHours } from "../lib/outside";
-import { Toggle } from "../pages/kit";
 import { awakePreference, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
 import { machineSetting } from "../remote/machine";
 import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
@@ -44,6 +43,8 @@ import { QUIET_DAYS, setInbox, useInbox } from "../sidebar/inbox";
 import { TITLE_EFFORTS, TITLE_MODELS, setTitleModel, useTitleModel } from "../lib/titleModel";
 import { Icon, type IconName } from "../ui/icons";
 import { Row } from "./DevRow";
+import { SavedRow } from "./window/SavedRow";
+import { useRowSave } from "./window/rowSave";
 import { SEARCH_PAGES } from "./search/entries";
 import { searchSettings } from "./search/find";
 import { SearchBanner } from "./search/SearchBanner";
@@ -580,10 +581,12 @@ export function QuietHoursView({ start, end, onStart, onEnd }: { start: string; 
 
 export function QuietHoursInputs() {
   const [hours, setHours] = useState(quietHours());
-  const save = (next: { start: string; end: string }) => {
-    setQuietHours(next);
-    setHours(next);
-  };
+  const run = useRowSave();
+  const save = (next: { start: string; end: string }) =>
+    run(() => {
+      setQuietHours(next);
+      setHours(next);
+    });
   return <QuietHoursView start={hours.start} end={hours.end} onStart={(start) => save({ ...hours, start })} onEnd={(end) => save({ ...hours, end })} />;
 }
 
@@ -591,12 +594,12 @@ export function QuietHoursInputs() {
 export function OutsideRows() {
   return (
     <>
-      <Row title={t("out.hideDetails")} hint={t("out.hideDetailsHint")}>
+      <SavedRow title={t("out.hideDetails")} hint={t("out.hideDetailsHint")}>
         <HideDetailsToggle />
-      </Row>
-      <Row title={t("out.quiet")} hint={t("out.quietHint")}>
+      </SavedRow>
+      <SavedRow title={t("out.quiet")} hint={t("out.quietHint")}>
         <QuietHoursInputs />
-      </Row>
+      </SavedRow>
     </>
   );
 }
@@ -724,6 +727,36 @@ function MergedToggle() {
   return <Toggle on={inbox.merged} label={t("inbox.merged")} onChange={(merged) => setInbox({ merged })} testId="set-settle-merged" />;
 }
 
+/** The model that writes titles: a select that reports its change to its row (window/rowSave.ts). */
+function TitleModelSelect() {
+  const m = useTitleModel();
+  const run = useRowSave();
+  return (
+    <select className="dev-in" value={m.model} aria-label={t("titles.model")} onChange={(e) => run(() => setTitleModel({ model: e.currentTarget.value as (typeof TITLE_MODELS)[number] }))} data-testid="set-titles-model">
+      {TITLE_MODELS.map((v) => (
+        <option key={v} value={v}>
+          {t(`titles.model.${v || "default"}` as Key)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** The effort it writes them with: the same. */
+function TitleEffortSelect() {
+  const m = useTitleModel();
+  const run = useRowSave();
+  return (
+    <select className="dev-in" value={m.effort} aria-label={t("titles.effort")} onChange={(e) => run(() => setTitleModel({ effort: e.currentTarget.value as (typeof TITLE_EFFORTS)[number] }))} data-testid="set-titles-effort">
+      {TITLE_EFFORTS.map((v) => (
+        <option key={v} value={v}>
+          {t(`titles.effort.${v || "default"}` as Key)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** Settings › General › Titles and words (lib/titleModel.ts, item 96): off until the person turns it on, since each title is an extra
  *  request on their own plan; the model and the effort that write them. */
 export function TitlesRows() {
@@ -732,28 +765,16 @@ export function TitlesRows() {
     <>
       <div className="st-gh">{t("titles.group")}</div>
       <div className="st-grp" data-testid="set-titles">
-        <Row title={t("titles.on.title")} hint={t("titles.on.hint")}>
+        <SavedRow title={t("titles.on.title")} hint={t("titles.on.hint")}>
           <Toggle on={m.on} label={t("titles.on.title")} onChange={(on) => setTitleModel({ on })} testId="set-titles-on" />
-        </Row>
+        </SavedRow>
         <Row title={t("titles.reads")} hint={t("titles.reads.hint")} />
-        <Row title={t("titles.model")} hint={t("titles.model.hint")}>
-          <select className="dev-in" value={m.model} aria-label={t("titles.model")} onChange={(e) => setTitleModel({ model: e.currentTarget.value as (typeof TITLE_MODELS)[number] })} data-testid="set-titles-model">
-            {TITLE_MODELS.map((v) => (
-              <option key={v} value={v}>
-                {t(`titles.model.${v || "default"}` as Key)}
-              </option>
-            ))}
-          </select>
-        </Row>
-        <Row title={t("titles.effort")}>
-          <select className="dev-in" value={m.effort} aria-label={t("titles.effort")} onChange={(e) => setTitleModel({ effort: e.currentTarget.value as (typeof TITLE_EFFORTS)[number] })} data-testid="set-titles-effort">
-            {TITLE_EFFORTS.map((v) => (
-              <option key={v} value={v}>
-                {t(`titles.effort.${v || "default"}` as Key)}
-              </option>
-            ))}
-          </select>
-        </Row>
+        <SavedRow title={t("titles.model")} hint={t("titles.model.hint")}>
+          <TitleModelSelect />
+        </SavedRow>
+        <SavedRow title={t("titles.effort")}>
+          <TitleEffortSelect />
+        </SavedRow>
         <Row title={t("suggest.agents")} hint={t("titles.agentsHint")}>
           <Value>{t("suggest.agentsValue")}</Value>
         </Row>
@@ -813,7 +834,7 @@ function GeneralPage() {
       {/* The account, and deleting it (item 124, App Review 5.1.1(v)): where the "You" row leads, so it is easy to find. */}
       <AccountRows />
       <div className="st-grp st-grp-lang">
-        <Row title={t("lang.title")} hint={t("lang.hint")}>
+        <SavedRow title={t("lang.title")} hint={t("lang.hint")}>
           <Modes
             label={t("lang.title")}
             value={s.ui.lang}
@@ -821,45 +842,45 @@ function GeneralPage() {
             options={LANGS.map((l) => ({ value: l, label: LANG_NAMES[l] }))}
             testId="language"
           />
-        </Row>
+        </SavedRow>
       </div>
       <div className="st-gh">{t("set.notifications")}</div>
       <div className="st-grp">
-        <Row title={t("set.notify")} hint={t("set.notifyHint")}>
+        <SavedRow title={t("set.notify")} hint={t("set.notifyHint")}>
           <NotifySeg />
-        </Row>
-        <Row title={t("set.notifyErrors")} hint={t("set.notifyErrorsHint")}>
+        </SavedRow>
+        <SavedRow title={t("set.notifyErrors")} hint={t("set.notifyErrorsHint")}>
           <NotifyErrorsSeg />
-        </Row>
+        </SavedRow>
         <OutsideRows />
-        <Row title={t("disk.setting")} hint={t("disk.settingHint")}>
+        <SavedRow title={t("disk.setting")} hint={t("disk.settingHint")}>
           <DiskWarnSeg />
-        </Row>
+        </SavedRow>
       </div>
       <OutsideNotes />
       {/* The sounds (item 131): the app's quiet sounds, then GoSpark's chimes with their own switches */}
       <div className="st-gh">{t("sounds.group")}</div>
       <div className="st-grp" data-testid="set-sounds">
-        <Row title={t("sounds.title")} hint={t("sounds.hint")}>
+        <SavedRow title={t("sounds.title")} hint={t("sounds.hint")}>
           <SoundsSeg />
-        </Row>
+        </SavedRow>
         <SoundsRows />
       </div>
       {/* The chat box's keys (item 95), beside its other choices: each has the default nobody needs to change. */}
       <div className="st-gh">{t("box.group")}</div>
       <div className="st-grp" data-testid="set-box">
-        <Row title={t("box.after")} hint={t("box.afterHint", { mod: modLabel() })}>
+        <SavedRow title={t("box.after")} hint={t("box.afterHint", { mod: modLabel() })}>
           <AfterSendSeg />
-        </Row>
-        <Row title={t("box.follow")} hint={t("box.followHint", { mod: modLabel() })}>
+        </SavedRow>
+        <SavedRow title={t("box.follow")} hint={t("box.followHint", { mod: modLabel() })}>
           <FollowUpSeg />
-        </Row>
+        </SavedRow>
       </div>
       <div className="st-gh">{t("suggest.group")}</div>
       <div className="st-grp">
-        <Row title={t("suggest.title")} hint={t("suggest.hintCost")}>
+        <SavedRow title={t("suggest.title")} hint={t("suggest.hintCost")}>
           <SuggestToggle />
-        </Row>
+        </SavedRow>
         <Row title={t("suggest.agents")} hint={t("suggest.agentsHint")}>
           <Value>{t("suggest.agentsValue")}</Value>
         </Row>
@@ -867,28 +888,28 @@ function GeneralPage() {
       {/* the side menu's own choices (item 94), with the menu's other one, the tasks bar */}
       <div className="st-gh">{t("inbox.group")}</div>
       <div className="st-grp" data-testid="set-inbox">
-        <Row title={t("inbox.working")} hint={t("inbox.workingHint")}>
+        <SavedRow title={t("inbox.working")} hint={t("inbox.workingHint")}>
           <WorkingToggle />
-        </Row>
-        <Row title={t("inbox.quiet")} hint={t("inbox.quietHint")}>
+        </SavedRow>
+        <SavedRow title={t("inbox.quiet")} hint={t("inbox.quietHint")}>
           <QuietDaysSeg />
-        </Row>
-        <Row title={t("inbox.merged")} hint={t("inbox.mergedHint")}>
+        </SavedRow>
+        <SavedRow title={t("inbox.merged")} hint={t("inbox.mergedHint")}>
           <MergedToggle />
-        </Row>
-        <Row title={t("tasks.barSetting")} hint={t("tasks.barSettingHint")}>
+        </SavedRow>
+        <SavedRow title={t("tasks.barSetting")} hint={t("tasks.barSettingHint")}>
           <TasksBarToggle />
-        </Row>
+        </SavedRow>
       </div>
       <TitlesRows />
       <div className="st-gh">{t("set.system")}</div>
       <div className="st-grp" data-testid="set-system">
-        <Row title={t("win.close")} hint={t(machine ? "machine.general" : isMacPlatform() ? "win.closeHint" : "win.closeHintOther")}>
+        <SavedRow title={t("win.close")} hint={t(machine ? "machine.general" : isMacPlatform() ? "win.closeHint" : "win.closeHintOther")}>
           <CloseSeg machine={machine} />
-        </Row>
-        <Row title={t("awake.title")} hint={t(machine ? "machine.general" : "awake.hint")}>
+        </SavedRow>
+        <SavedRow title={t("awake.title")} hint={t(machine ? "machine.general" : "awake.hint")}>
           <AwakeToggle machine={machine} />
-        </Row>
+        </SavedRow>
       </div>
       <div className="st-gh">{t("set.runtime")}</div>
       <div className="st-grp">

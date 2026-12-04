@@ -6,7 +6,7 @@
 // `SoundsRowsView` draws the given choices so a test can draw each state; `SoundsRows` reads and saves them.
 import { useState } from "react";
 import { t } from "../i18n";
-import { Modes } from "../ui/Modes";
+import { Modes } from "./window/controls";
 import {
   effortSoundEnabled,
   finishChimeEnabled,
@@ -22,7 +22,8 @@ import {
   warmTone,
   type ToneId,
 } from "../sound";
-import { Row } from "./DevRow";
+import { SavedRow } from "./window/SavedRow";
+import { useRowSave } from "./window/rowSave";
 
 export interface SoundsRowsProps {
   finish: boolean;
@@ -52,32 +53,40 @@ function OnOff({ on, label, onChange, testId }: { on: boolean; label: string; on
   );
 }
 
+/** The sound a finish makes: a select that reports its change to its row (window/rowSave.ts), so the row says "Saved". */
+function ToneSelect({ tone, onTone }: { tone: ToneId; onTone: (tone: ToneId) => void }) {
+  const run = useRowSave();
+  return (
+    <select className="dev-in" value={tone} aria-label={t("sounds.tone")} onChange={(e) => run(() => onTone(e.currentTarget.value as ToneId))} data-testid="sound-tone">
+      {TONES.map((id) => (
+        <option key={id} value={id}>
+          {t(TONE_LABEL[id])}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function SoundsRowsView(p: SoundsRowsProps) {
   return (
     <>
-      <Row title={t("sounds.finish")} hint={t("sounds.finishHint")}>
+      <SavedRow title={t("sounds.finish")} hint={t("sounds.finishHint")}>
         <OnOff on={p.finish} label={t("sounds.finish")} onChange={p.onFinish} testId="sound-finish-seg" />
-      </Row>
-      <Row title={t("sounds.tone")} hint={t("sounds.toneHint")}>
+      </SavedRow>
+      <SavedRow title={t("sounds.tone")} hint={t("sounds.toneHint")}>
         <span className="st-pair">
           <button type="button" className="st-btn" onClick={() => p.onPreview(p.tone)} data-testid="sound-preview">
             {t("sounds.preview")}
           </button>
-          <select className="dev-in" value={p.tone} aria-label={t("sounds.tone")} onChange={(e) => p.onTone(e.currentTarget.value as ToneId)} data-testid="sound-tone">
-            {TONES.map((id) => (
-              <option key={id} value={id}>
-                {t(TONE_LABEL[id])}
-              </option>
-            ))}
-          </select>
+          <ToneSelect tone={p.tone} onTone={p.onTone} />
         </span>
-      </Row>
-      <Row title={t("sounds.settle")} hint={t("sounds.settleHint")}>
+      </SavedRow>
+      <SavedRow title={t("sounds.settle")} hint={t("sounds.settleHint")}>
         <OnOff on={p.settle} label={t("sounds.settle")} onChange={p.onSettle} testId="sound-settle-seg" />
-      </Row>
-      <Row title={t("sounds.effort")} hint={t("sounds.effortHint")}>
+      </SavedRow>
+      <SavedRow title={t("sounds.effort")} hint={t("sounds.effortHint")}>
         <OnOff on={p.effort} label={t("sounds.effort")} onChange={p.onEffort} testId="sound-effort-seg" />
-      </Row>
+      </SavedRow>
     </>
   );
 }
