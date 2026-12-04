@@ -156,7 +156,7 @@
   border-radius: 4px;
   background: none;
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--muted);
   cursor: pointer;
@@ -174,5 +174,5 @@
 }
 .hr-stop-all {
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
 }

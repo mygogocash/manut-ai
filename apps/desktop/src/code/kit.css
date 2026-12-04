@@ -321,7 +321,7 @@
 }
 .kitp .lane .lane-pin {
   color: var(--aui-muted);
-  font-size: 9px;
+  font-size: 12px;
 }
 .kitp .lane.settled {
   opacity: 0.7;

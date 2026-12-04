@@ -30,7 +30,7 @@
   width: 12px;
   text-align: center;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   flex: none;
 }
 .routine-t {
@@ -83,7 +83,7 @@
   background: none;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
   padding: 0 4px;
 }
