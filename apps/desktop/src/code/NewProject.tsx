@@ -8,6 +8,7 @@
 // in plain words. A Yes runs that line once. Nothing is pushed: no step here pushes, and a push is its own ask elsewhere.
 //
 // `NewProjectView` draws a given step so a test can draw each one; `NewProject` keeps the step and talks to the host it is given.
+import { Button } from "@manut/ui-kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
 import type { SessionHost } from "../sessions/host";
@@ -118,20 +119,20 @@ export function NewProjectView(p: NewProjectViewProps) {
             <span>{t("proj.folder")}</span>
             <span className="np-pick">
               <input type="text" value={s.path} onChange={(e) => p.onPath(e.currentTarget.value)} spellCheck={false} autoComplete="off" data-testid="np-path" />
-              <button type="button" className="btn" disabled={s.busy} onClick={p.onChoose} data-testid="np-choose">
+              <Button disabled={s.busy} onClick={p.onChoose} testId="np-choose">
                 {t("proj.choose")}
-              </button>
+              </Button>
             </span>
           </label>
           <p className="mut">{t("proj.folderHint")}</p>
           <Why why={s.why} />
           <div className="rv-actions">
-            <button type="button" className="btn dark" disabled={s.busy || expandHome(s.path, p.home).replace(/\/+$/, "") === (p.home ?? "").replace(/\/+$/, "")} aria-busy={s.busy} onClick={p.onMake} data-testid="np-make">
+            <Button kind="primary" disabled={expandHome(s.path, p.home).replace(/\/+$/, "") === (p.home ?? "").replace(/\/+$/, "")} busy={s.busy} onClick={p.onMake} testId="np-make">
               {t("proj.make")}
-            </button>
-            <button type="button" className="btn" onClick={p.onClose} data-testid="np-cancel">
+            </Button>
+            <Button onClick={p.onClose} testId="np-cancel">
               {t("review.cancel")}
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -142,9 +143,9 @@ export function NewProjectView(p: NewProjectViewProps) {
       <div className="review np" data-testid="np-panel">
         <MadeLine made={s.made} />
         <div className="rv-actions">
-          <button type="button" className="btn" onClick={p.onGithub} title={t("proj.githubTip")} data-testid="np-github">
+          <Button onClick={p.onGithub} title={t("proj.githubTip")} testId="np-github">
             {t("proj.github")}
-          </button>
+          </Button>
           <button type="button" className="lk" onClick={p.onClose} data-testid="np-done">
             {t("proj.done")}
           </button>
@@ -174,12 +175,12 @@ export function NewProjectView(p: NewProjectViewProps) {
           </fieldset>
           <Why why={s.why} />
           <div className="rv-actions">
-            <button type="button" className="btn dark" disabled={s.busy || s.name.trim() === ""} aria-busy={s.busy} onClick={p.onAsk} data-testid="np-ask-button">
+            <Button kind="primary" disabled={s.name.trim() === ""} busy={s.busy} onClick={p.onAsk} testId="np-ask-button">
               {t("review.ask")}
-            </button>
-            <button type="button" className="btn" onClick={p.onClose} data-testid="np-cancel">
+            </Button>
+            <Button onClick={p.onClose} testId="np-cancel">
               {t("review.cancel")}
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -208,12 +209,13 @@ export function NewProjectView(p: NewProjectViewProps) {
           <p className="mut">{t("proj.ask.never")}</p>
           <Why why={s.why} />
           <div className="rv-actions">
-            <button type="button" className="btn dark" disabled={s.busy} aria-busy={s.busy} onClick={p.onYes} data-testid="np-yes">
+            {/* the yes settles the ask once: while it runs the kit's busy state takes no second press */}
+            <Button kind="primary" busy={s.busy} onClick={p.onYes} testId="np-yes">
               {t("proj.ask.yes")}
-            </button>
-            <button type="button" className="btn" disabled={s.busy} onClick={p.onNo} data-testid="np-no">
+            </Button>
+            <Button disabled={s.busy} onClick={p.onNo} testId="np-no">
               {t("review.ask.no")}
-            </button>
+            </Button>
             <button type="button" className="lk" disabled={s.busy} onClick={p.onChange} data-testid="np-change">
               {t("review.change")}
             </button>
@@ -239,9 +241,9 @@ export function NewProjectView(p: NewProjectViewProps) {
       </p>
       <div className="rv-actions">
         {d.outcome === "failed" && (
-          <button type="button" className="btn" onClick={p.onGithub} data-testid="np-github">
+          <Button onClick={p.onGithub} testId="np-github">
             {t("proj.github")}
-          </button>
+          </Button>
         )}
         <button type="button" className="lk" onClick={p.onClose} data-testid="np-done">
           {t("proj.done")}

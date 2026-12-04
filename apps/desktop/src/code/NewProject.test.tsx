@@ -64,6 +64,19 @@ describe("the steps", () => {
     expect(pub).toContain("--public");
   });
 
+  it("holds the Yes while the ask runs: the kit's busy button takes no second press, so one ask settles once", () => {
+    const tag = (html: string, id: string) => html.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`))![0];
+    const idle = draw({ at: "ask", made: MADE, ask: ASK, busy: false, why: null });
+    // the Yes is the kit's primary button; idle it can be pressed
+    expect(tag(idle, "np-yes")).toMatch(/class="k-btn k-primary"/);
+    expect(tag(idle, "np-yes")).not.toMatch(/aria-busy|aria-disabled|disabled/);
+    const running = draw({ at: "ask", made: MADE, ask: ASK, busy: true, why: null });
+    expect(tag(running, "np-yes")).toMatch(/aria-busy="true"/);
+    expect(tag(running, "np-yes")).toMatch(/aria-disabled="true"/);
+    // the No and the way back are switched off while it runs. That the kit's busy button refuses the press itself is packages/ui-kit's test.
+    expect(tag(running, "np-no")).toMatch(/disabled=""/);
+  });
+
   it("what a Yes did, and a failure in the CLI's own words, masked", () => {
     const made = draw({ at: "done", made: MADE, done: { outcome: "created", pushed: false, url: "https://github.com/you/shop-site", number: 0, step: "", error: "" } });
     expect(words(made)).toContain(t("proj.created", { repo: "you/shop-site" }));
