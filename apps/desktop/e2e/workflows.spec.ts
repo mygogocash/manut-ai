@@ -8,7 +8,7 @@
 // page's web storage allows nothing, is dropped, and the person is told once.
 import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { openCode } from "./start";
+import { openCode, settingsFromMenu } from "./start";
 import { usePlatform } from "./term-find-helpers";
 
 const ROOT = "/home/you/code/baanmali-preorder";
@@ -37,7 +37,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function openWorkflows(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-workflows").click();
   await expect(page.getByTestId("workflows-page")).toBeVisible();
 }

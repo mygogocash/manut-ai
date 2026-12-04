@@ -195,6 +195,8 @@ export type Action =
   | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[]; older: string | null }
   /** A bot's threads as `thread.list` read them (rows the app already holds keep their live title and time). */
   | { type: "threads"; bot: string; threads: ThreadRow[] }
+  /** The start or a switch of shop begins (`on`) or has ended reading the members' lists (`State.threadsLoading`). */
+  | { type: "threads.loading"; on: boolean }
   /** One thread joined (made here, or the bot opened one) or changed (named, active). */
   | { type: "thread.upsert"; bot: string; row: ThreadRow }
   /** A thread was archived: its row, its chat and the asks in it go. */
@@ -635,6 +637,9 @@ export function reduce(state: AppState, a: Action): AppState {
       });
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
     }
+    case "threads.loading":
+      // the same state back when nothing changes, so the sidebar is not drawn again for the end of a read that was not begun
+      return state.threadsLoading === a.on ? state : { ...state, threadsLoading: a.on };
     case "thread.upsert": {
       const list = state.threads[a.bot] ?? [];
       const i = list.findIndex((r) => r.thread === a.row.thread);

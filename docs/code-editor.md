@@ -1145,6 +1145,32 @@ undo toast, the picked time, the Working group and a quiet chat settling, in lig
   is not tried again within the five minutes, and a missing or signed-out `gh` shows no pull request. Nothing is written to GitHub or
   GitLab. `tasks/pulls.ts`.
 
+### The chat-first sidebar (item 323)
+
+The redesign the owner approved on 4 Dec 2026 (`docs/design/redesign/flows/chat.md`, `more.md` and `account.md`). The calls it made,
+and where the flows and the code disagreed, are in `docs/decisions/323-redesign-sidebar.md`; `e2e/sidebar-redesign.spec.ts` presses it.
+
+- **Its order.** The workspace's name at the top opens the switcher. Then five links: New chat, Manut (the lead's own chat), Search
+  (⌘K), Needs you with its count, and My team. Then the chats, and at the foot More, Code and the person's name.
+- **The chats by day.** What the sections above call Recent is now the chats under Pinned and Working, then Today, Yesterday, This
+  week and Earlier (by calendar midnights), 50 at a time; Show more hands the focus to the first chat it draws. The marks, Undo,
+  the select-several and settling by itself are unchanged.
+- **A chat's menu** begins with Rename and Share…, drawn unavailable until the runtime can do them, and ends, after a divider, with
+  Delete… in red, which opens the one removal question (`threads/RemoveConversation.tsx`); ⌘⌫ (Ctrl+Backspace or Delete elsewhere)
+  on a focused row opens the same question. A choice that moves a row into another group draws it anew there, so the focus goes to
+  the same row in its new place, and ⌘Z still reaches it; one that leaves it drawn nowhere (Archive, Snooze, or Done for now past a
+  long list's first page) puts the focus on the row below it, else the one above (`useRowMenu` in `sidebar/RowMenu.tsx`).
+- **Pinned chats in order** (item 258, carried to these rows). A pinned chat is dragged onto another pinned chat and takes its place,
+  or moved one place with Alt+Up and Alt+Down while it has the focus, which it keeps. Only a pinned chat moves and only a pinned
+  chat takes a move; the order is kept with the marks, and a move cannot be undone (`sidebar/pinnedDrag.ts`, `ChatRow` in
+  `sidebar/ChatList.tsx`).
+- **Search (⌘K).** Before anything is typed it opens on the five newest chats (Recent), then Go to and Actions; typed, it finds chats,
+  members, pages, Settings and actions on one score, and with no match its way forward is Ask Manut instead. A chat the person
+  archived is in neither Recent nor what is found: the sidebar leaves it out too, and History's Archive, one Go to › History away, is
+  where it is found. Pinned, snoozed and settled chats stay. `palette/chats.ts` makes the chats from History's rows and the marks.
+- **What moved.** History left the sidebar: ⌘K reaches it, and its days, Archive and select-several are as they were. More holds
+  Artifacts, Customize, Activity, Automations and Machines; the person's name holds Settings, Language, Help and Sign out….
+
 ### Lanes in the side menu (item 167a)
 
 Paradev keeps its workspaces in a sidebar that is always there (`docs/paradev-ux.md`, "Navigation: where a lane is"). The code

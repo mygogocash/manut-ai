@@ -7,6 +7,7 @@
 // answer. It runs on the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server
 // is built for the mock bridge, which has no Connected.
 import { expect, test, type Page } from "@playwright/test";
+import { openHistory } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 
@@ -123,7 +124,7 @@ async function stubShell(page: Page) {
 
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __calls: Call[] }).__calls);
 
-/** Shows Ran Pa Noi on every page, through the switcher in the account row, as a person does. */
+/** Shows Ran Pa Noi on every page, through the switcher the workspace's name opens (item 323), as a person does. */
 async function helpAtNoi(page: Page): Promise<void> {
   await page.getByTestId("shop-switch").click();
   const items = page.getByTestId("shop-menu").getByRole("menuitemradio");
@@ -133,14 +134,14 @@ async function helpAtNoi(page: Page): Promise<void> {
   await expect(items.nth(1)).toContainText("Ran Pa Noi");
   await expect(items.nth(1)).toContainText("Helper");
   await items.nth(1).click();
-  await expect(page.getByTestId("nav-settings")).toContainText("Ran Pa Noi");
+  await expect(page.getByTestId("shop-switch")).toContainText("Ran Pa Noi");
 }
 
 test("marks Ran Pa Noi as a shop the person helps at, and each of Noi's pages says so instead of an empty list", async ({ page }) => {
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  // at the shop the person owns, the account row says nothing more
+  // at the shop the person owns, the workspace's name says nothing more
   await expect(page.getByTestId("acct-role")).toHaveCount(0);
   await helpAtNoi(page);
   await expect(page.getByTestId("acct-role")).toHaveText("Helper");
@@ -157,7 +158,7 @@ test("marks Ran Pa Noi as a shop the person helps at, and each of Noi's pages sa
   await expect(page.getByTestId("pause-open")).toHaveCount(0);
   await expect(page.getByTestId("pause-side")).toHaveCount(0);
 
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await expect(page.getByTestId("owners-history")).toContainText("You help at Ran Pa Noi. Its past work is Noi's to see.");
   await expect(page.getByTestId("history-find")).toHaveCount(0);
   // the words lead to what is the helper's: Needs you
@@ -170,6 +171,44 @@ test("marks Ran Pa Noi as a shop the person helps at, and each of Noi's pages sa
   expect(helper.length).toBeGreaterThan(0);
   expect([...new Set(helper)].sort()).toEqual(["GET /v1/approvals?state=open", "POST /v1/feed/ticket"]);
   expect(sent.filter((c) => c.path === "/v1/routines").every((c) => c.bearer === OWNER_MALI)).toBe(true);
+});
+
+test("at Noi's, neither More nor Search offers Activity or Automations, Noi's pages alone; at the person's own shop both do", async ({ page }) => {
+  await stubShell(page);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  const offered = page.locator('[data-testid="palette-row"][data-row="go:activity"], [data-testid="palette-row"][data-row="go:automations"]');
+  const search = async (words: string) => {
+    await page.getByTestId("menu-search").click();
+    await page.getByTestId("palette-input").fill(words);
+  };
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("palette")).toHaveCount(0);
+  };
+  // at Baan Mali, which the person owns, Search finds both, as More lists both
+  await search("activity");
+  await expect(offered).toHaveCount(1);
+  await close();
+  await search("automations");
+  await expect(offered).toHaveCount(1);
+  await close();
+
+  await helpAtNoi(page);
+  await page.getByTestId("menu-more").click();
+  await expect(page.getByTestId("menu-artifacts")).toBeVisible();
+  await expect(page.getByTestId("menu-activity")).toHaveCount(0);
+  await expect(page.getByTestId("menu-automations")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  for (const words of ["activity", "automations", "routines"]) {
+    await search(words);
+    await expect(page.getByTestId("palette-row").first()).toBeVisible();
+    await expect(offered).toHaveCount(0);
+    await close();
+  }
+  // nothing was asked of Noi's runtime for its routines
+  const sent = await calls(page);
+  expect(sent.filter((c) => c.bearer === HELPER_NOI && c.path === "/v1/routines")).toEqual([]);
 });
 
 test("approves Ran Pa Noi's reply with the helper's own session, and money waits for Noi with nothing sent", async ({ page }) => {
