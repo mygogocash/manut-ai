@@ -4435,7 +4435,7 @@ what each may do is as before, and no lane does anything new.
   words (Building, Needs you, Ready for you, A check failed, Kit stopped, Taken back, Done), one line, the request's state, and one button,
   Look at it, which is `openLane`. It is the primary button only when the card wants the person. Building carries "2 of 3" and a bar from
   the agent's own todo list (`planProgress` in `Lanes.tsx`), and nothing when the agent keeps none. A card never shows a path, a branch
-  or a log; a screen reader hears its title, state and progress, and a polite line when a card comes to want the person.
+  or a log; a screen reader hears its title, state and progress, and a polite line when a card comes to rest wanting the person, again the second time.
 - **The box** stands under the cards (`NextStep` with `simple`): with no lane it is the empty room, "Nothing is being built", with three
   starters that fill it and send nothing; under cards it does not take the focus, so the room opens on the work. Its folder chip names
   the folder and never its path or branch.

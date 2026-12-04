@@ -85,3 +85,10 @@ export function cardNews(was: ReadonlyMap<string, CardKind>, cards: readonly { i
   }
   return news;
 }
+
+/** What the polite region holds next to say `words`, after it held `was`. A live region speaks when its text changes, so the same words
+ *  again (a lane ready for the person a second time, after they asked Kit for more) get a no-break space added, or taken away when they
+ *  had one: a screen reader does not read it, and the text has changed. */
+export function sayAgain(was: string, words: string): string {
+  return was === words ? `${words} ` : words;
+}

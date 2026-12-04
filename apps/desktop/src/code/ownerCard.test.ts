@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import type { LaneStatus } from "./lane";
 import { laneMarkOf } from "./laneMark";
-import { cardNews, ownerCardOf, type CardKind } from "./ownerCard";
+import { cardNews, ownerCardOf, sayAgain, type CardKind } from "./ownerCard";
 
 const STATES: LaneStatus[] = ["needs_you", "working", "failed", "reverted", "checked", "tests_failed", "unconfirmed", "not_run"];
 
@@ -113,5 +113,18 @@ describe("what a screen reader is told", () => {
       ],
     );
     expect(news).toEqual({ key: "room.news.needs", title: "Shop page" });
+  });
+
+  it("is said again when the same card wants the person a second time: the region's text changes by a space no one hears", () => {
+    const words = "Order form is ready for you";
+    const once = sayAgain("", words);
+    expect(once).toBe(words);
+    const twice = sayAgain(once, words);
+    expect(twice).not.toBe(once);
+    expect(twice.trim()).toBe(words);
+    // and a third time back again, so the text changes every time
+    expect(sayAgain(twice, words)).toBe(once);
+    // other news is put in as it is
+    expect(sayAgain(twice, "Shop page needs you")).toBe("Shop page needs you");
   });
 });

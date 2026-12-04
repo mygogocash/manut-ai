@@ -3,7 +3,8 @@
 // for a person new to Code, and Developer is one press away on the switch at the right of the top bar, a two-option radio group with one
 // Tab stop whose arrows move and choose; the choice is kept on this Mac for the person at it, and a switch opens the other view at its
 // top. A card says how far Kit has got from its
-// agent's own list ("Building · 2 of 3") and is read as its title, its state and its progress. The empty room's starters fill the box
+// agent's own list ("Building · 2 of 3") and is read as its title, its state and its progress, and a card that comes to want the person
+// is said aloud, a second time too. The empty room's starters fill the box
 // and send nothing. While the window is offline a line says so and the cards stay as they are. code-owner-view.spec.ts has the cards'
 // words, order and buttons, and what the Simple view leaves out.
 // MANUT_SHOTS=<dir> keeps pictures (the last test; skipped without it): the same lanes in both views, each state of the owner's card, the
@@ -152,6 +153,32 @@ test("a card says how far Kit has got from its agent's own list, and is read as 
   // nothing on the card is a file path, a branch or a log
   await expect(c).not.toContainText("calc.py");
   await expect(c).not.toContainText("kit/");
+});
+
+test("a screen reader hears a card that came to rest wanting the person, once, and again when it wants them a second time", async ({ page }) => {
+  await inView(page, "owner");
+  const id = await startIn(page, "Shop page with the cake menu");
+  // a turn that ends by itself, after which Kit runs the tests: the card is Ready for some milliseconds, Building again, then Ready
+  await send(page, id, "/kit slow");
+  await openCode(page);
+  const c = card(page, id);
+  const news = page.getByTestId("owner-news");
+  await expect(c.getByTestId("owner-lane-state")).toHaveText("Building");
+  // opening the room reads nothing out
+  expect(await news.textContent()).toBe("");
+  const words = "Shop page with the cake menu is ready for you";
+  await expect(c).toHaveAttribute("data-status", "checked", { timeout: 15_000 });
+  await expect.poll(() => news.textContent()).toBe(words);
+  // said once: the moment the card was Ready before the tests ran said nothing, or these words would carry a second time's space
+  await page.waitForTimeout(1500);
+  expect(await news.textContent()).toBe(words);
+  // the person asks for more: Kit builds again, and the card comes to rest Ready again
+  await send(page, id, "/kit slow");
+  await expect(c).toHaveAttribute("data-status", "working");
+  await expect(c).toHaveAttribute("data-status", "checked", { timeout: 15_000 });
+  // the same words in a text that changed, so the region speaks again: the space added is one a screen reader does not read
+  await expect.poll(() => news.textContent()).toBe(`${words} `);
+  await expect(c.getByTestId("owner-lane-state")).toHaveText("Ready for you");
 });
 
 test("the empty room's starters fill the box and send nothing, and come back when the box is empty again", async ({ page }) => {

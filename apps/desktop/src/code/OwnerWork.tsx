@@ -20,7 +20,7 @@ import { t } from "../i18n";
 import type { RowMarks } from "../sidebar/rows";
 import { requestWords } from "./LaneStep";
 import { laneOrder, type LaneInOrder, type LaneRow } from "./Lanes";
-import { cardNews, ownerCardOf, type CardKind } from "./ownerCard";
+import { cardNews, ownerCardOf, sayAgain, type CardKind } from "./ownerCard";
 
 /** What a lane's request says on its card, in the order it is said, none while the app knows of no request for the lane. An open
  *  request names itself and then what the lane's top bar says beside it (its checks, its review, a conflict with its base: whatever the
@@ -133,20 +133,39 @@ export function OwnerWorkView({ rows, marks, now, onOpen, news = "" }: OwnerWork
   );
 }
 
+/** How long the cards hold still before a change among them is said. A lane passes through a state for a moment: its turn ends, and
+ *  Kit then runs the tests, so its card is Ready for some milliseconds, then Building until the tests end, then Ready. The news is of
+ *  where a card came to rest, said once, and not of the moment between. */
+export const NEWS_SETTLE_MS = 1000;
+
 /** The words a screen reader is told when one of `rows`' cards turns into one that wants the person (`cardNews`): the room learns it as
- *  the lane changes, never when it is opened, and keeps saying nothing new until another card changes. */
+ *  the lane changes, never when it is opened, once the cards have held still for `NEWS_SETTLE_MS`, and keeps saying nothing new until
+ *  another card changes. */
 export function useCardNews(rows: readonly LaneRow[], marks: RowMarks | undefined, now: number): string {
+  // the cards as the news last read them, to tell what changed since: none until the room has drawn its cards once
   const was = useRef<Map<string, CardKind> | null>(null);
   const [said, setSaid] = useState("");
   // the cards as one string, so the effect runs when a card changes and not on every draw, and reads them back from what it depends on
   const key = JSON.stringify(laneOrder(rows, marks ?? {}, now).map(({ row, place }) => ({ id: row.id, title: row.title, kind: ownerCardOf(row, place).kind })));
   useEffect(() => {
     const cards = JSON.parse(key) as { id: string; title: string; kind: CardKind }[];
-    const before = was.current;
-    was.current = new Map(cards.map((c) => [c.id, c.kind]));
-    if (!before) return;
-    const news = cardNews(before, cards);
-    if (news) setSaid(t(news.key, { title: news.title }));
+    const kinds = new Map(cards.map((c) => [c.id, c.kind]));
+    // the cards the room opens with are where the news starts from, and nothing is said of them
+    if (!was.current) {
+      was.current = kinds;
+      return;
+    }
+    // A change before the cards have held still is weighed with this one, against the cards as last read: a card that was Ready
+    // for a moment and is Building again has said nothing, and one that came to rest Ready says so once.
+    const timer = setTimeout(() => {
+      const news = cardNews(was.current ?? kinds, cards);
+      was.current = kinds;
+      if (!news) return;
+      const words = t(news.key, { title: news.title });
+      // the same news twice must change the region's text, or a screen reader would not say it the second time
+      setSaid((before) => sayAgain(before, words));
+    }, NEWS_SETTLE_MS);
+    return () => clearTimeout(timer);
   }, [key]);
   return said;
 }
