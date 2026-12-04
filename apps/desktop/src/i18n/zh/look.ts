@@ -14,7 +14,7 @@ export const look: Record<keyof typeof en, string> = {
   "look.solidHint": "你的消息使用强调色。",
   "look.openHint": "机器人直接写在页面上，只有你的消息在气泡里。",
   "look.size": "文字大小",
-  "look.sizeHint": "应用于消息和输入框。",
+  "look.sizeHint": "应用内所有文字的大小。",
   "look.small": "小",
   "look.medium": "中",
   "look.large": "大",

@@ -1,4 +1,4 @@
-// A new chat with Buddy, asked for from outside Home (⌘N, ⌘⇧O, the palette: item 301). Home is where a new chat starts, so the
+// A new chat with Manut, asked for from outside Home (⌘N, ⌘⇧O, the palette: item 301). Home is where a new chat starts, so the
 // ask is to open Home and put the cursor in its box. Home's box registers here once it is on screen. A press made while Home is
 // not on screen leaves a note, and the box that mounts with the page takes it, as the + menu does for ⌘N on the Code page
 // (sessions/newMenu.ts).

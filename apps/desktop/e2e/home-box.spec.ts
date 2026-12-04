@@ -93,11 +93,11 @@ const release = (page: Page, action: "newThread" | "threadSend") =>
 test.describe("Home's box is the chat's own", () => {
   test.beforeEach(async ({ page }) => practice(page));
 
-  test("the + adds a picture, and it goes with the words to Buddy's main chat, which keeps it in the message", async ({ page }) => {
+  test("the + adds a picture, and it goes with the words to Manut's main chat, which keeps it in the message", async ({ page }) => {
     await addPicture(page);
     await homeAsk(page).fill("Which shelf is the jasmine candle on?");
     await homeAsk(page).press("Enter");
-    await chatOpen(page, "buddy", "Buddy");
+    await chatOpen(page, "buddy", "Manut");
     const mine = page.getByTestId("bubble-user").last();
     await expect(mine).toContainText("Which shelf is the jasmine candle on?");
     // Home's box went before the send ended: the picture is still there to see in the bubble
@@ -151,7 +151,7 @@ test.describe("Home's box is the chat's own", () => {
     await expect(homeAsk(page)).toHaveValue(words);
     await expect(homeAsk(page)).toBeFocused();
     await homeAsk(page).press("Enter");
-    await chatOpen(page, "buddy", "Buddy");
+    await chatOpen(page, "buddy", "Manut");
     await page.getByTestId("menu-new").click();
     await homeOpen(page);
     await expect(homeAsk(page)).toHaveValue("");
@@ -262,7 +262,7 @@ test.describe("Home's box is the chat's own", () => {
     // the reason is gone: the same box sends, and the chat opens with the picture in the message
     await page.evaluate(() => ((window as unknown as { __manutFileSaveError?: string }).__manutFileSaveError = undefined));
     await homeAsk(page).press("Enter");
-    await chatOpen(page, "buddy", "Buddy");
+    await chatOpen(page, "buddy", "Manut");
     await expect(page.getByTestId("bubble-user").last()).toContainText("Which shelf is the jasmine candle on?");
     await expect(page.getByTestId("bubble-user").last().getByTestId("sent-files")).toBeVisible();
   });
@@ -325,13 +325,13 @@ test.describe("A new chat is one keystroke", () => {
   });
 });
 
-test.describe("Home's box carries Buddy's model and approval level", () => {
+test.describe("Home's box carries Manut's model and approval level", () => {
   test.beforeEach(async ({ page }) => {
     await practice(page);
     // the first message starts the person's agent, which lists its models; then Home again
     await homeAsk(page).fill("hi");
     await homeAsk(page).press("Enter");
-    await chatOpen(page, "buddy", "Buddy");
+    await chatOpen(page, "buddy", "Manut");
     await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: hi");
     await page.getByTestId("menu-new").click();
     await homeOpen(page);
@@ -347,11 +347,11 @@ test.describe("Home's box carries Buddy's model and approval level", () => {
     await expect(where.getByTestId("model-label")).toHaveText(label);
   }
 
-  test("in Chat a pick is Buddy's main chat's own, as in the chat", async ({ page }) => {
+  test("in Chat a pick is Manut's main chat's own, as in the chat", async ({ page }) => {
     await expect(box(page).getByTestId("model-label")).toHaveText("Opus 5.5");
     await pickModel(page, box(page), "Haiku 5.5");
     expect(await sentToBuddy(page)).toContainEqual({ kind: "model", model: "haiku" });
-    await openChat(page, "buddy", "Buddy");
+    await openChat(page, "buddy", "Manut");
     await expect(page.getByTestId("composer-box").getByTestId("model-label")).toHaveText("Haiku 5.5");
   });
 
@@ -368,7 +368,7 @@ test.describe("one prompt history on Home", () => {
     await practice(page);
     await homeAsk(page).fill("first, from Home");
     await homeAsk(page).press("Enter");
-    await chatOpen(page, "buddy", "Buddy");
+    await chatOpen(page, "buddy", "Manut");
     await openChat(page, "nam", "Nam");
     await page.getByTestId("composer").fill("second, in Nam's chat");
     await page.getByTestId("composer").press("Enter");
@@ -412,7 +412,7 @@ test.describe("shots", () => {
       await box(page).getByTestId("attach-remove").click();
       await homeAsk(page).fill("hi");
       await homeAsk(page).press("Enter");
-      await chatOpen(page, "buddy", "Buddy");
+      await chatOpen(page, "buddy", "Manut");
       await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: hi");
       await page.getByTestId("menu-new").click();
       await homeOpen(page);

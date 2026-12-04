@@ -6,7 +6,7 @@ export const key = {
   "key.settings": "Settings",
   "key.nextAsk": "Next approval or question",
   "key.newSession": "New coding session or terminal (Code page)",
-  "key.newChat": "New chat with Buddy",
+  "key.newChat": "New chat with Manut",
   "key.cardKeys": "Deny · Allow once · Allow for session (focused card)",
   "key.stop": "Stop the running answer",
   "key.stepPane": "Next · previous terminal pane",

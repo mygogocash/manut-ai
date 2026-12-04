@@ -13,7 +13,7 @@
 //   ⌘L     show or hide the lane pane; ⌘⌥D/P/T show its Diff, Preview or Tests, outside typing and code panes
 //   ⌘⇧S   show or hide the side menu
 //   ⌘⇧G   maximise the side panel in place, or restore it (Esc restores; a closed panel opens on Plans)
-//   ⌘N ⌘⇧O a new chat with Buddy: Home opens with the cursor in its box (item 301, as in ChatGPT)
+//   ⌘N ⌘⇧O a new chat with Manut: Home opens with the cursor in its box (item 301, as in ChatGPT)
 //   ⌘⇧N    the Code page's TERMINALS + menu (a CLI as a chat with Kit, or the Shell or a CLI in a terminal, which has
 //          the focus), on the Code page only; elsewhere the key is left alone
 //   ⌘⇧]    the next terminal session (the Code page's order, wrapping)  ⌘⇧[  the previous one

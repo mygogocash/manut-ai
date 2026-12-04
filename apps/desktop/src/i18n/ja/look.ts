@@ -14,7 +14,7 @@ export const look: Record<keyof typeof en, string> = {
   "look.solidHint": "自分のメッセージをアクセントカラーで",
   "look.openHint": "ボットはページに直接書き、自分だけが吹き出しに入ります",
   "look.size": "文字サイズ",
-  "look.sizeHint": "メッセージと入力欄",
+  "look.sizeHint": "アプリ内のすべての文字",
   "look.small": "小",
   "look.medium": "中",
   "look.large": "大",
