@@ -12,6 +12,7 @@ import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/pra
 import { answerOnly } from "../src/answerOnly";
 import { PhoneFrame } from "../src/frame/PhoneFrame";
 import { fill, phoneStrings, phoneWords } from "../src/strings";
+import { openDrawer } from "../src/tour";
 
 const s = phoneStrings();
 const m = s.mac;
@@ -448,5 +449,34 @@ describe("when the Mac cannot be reached", () => {
     fireEvent.click(screen.getByTestId("phone-row-needs"));
     expect(screen.getByTestId("phone-note-unavailable")).toBeTruthy();
     expect(screen.queryByTestId("phone-needs-empty")).toBeNull();
+  });
+});
+
+// The Simulator tour (src/tour.ts) drives this markup by test ids, so it is held to it here: the frame it taps is the real
+// one, at both widths, and a drawer it cannot find fails the tour on a device nobody is watching.
+describe("the tour's way to the drawer", () => {
+  it("presses the menu button on a phone and waits for the drawer to slide over the page", async () => {
+    show();
+    await dismissSheet();
+    expect(drawerOpen()).toBe(false);
+    await act(async () => {
+      await openDrawer(document.body);
+    });
+    expect(drawerOpen()).toBe(true);
+    expect(screen.getByTestId("phone-menu").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("presses nothing on a tablet, where the drawer is beside the page already and there is no menu button to wait for", async () => {
+    tabletScreen();
+    show();
+    await sheetOf();
+    expect(screen.queryByTestId("phone-menu")).toBeNull();
+    await act(async () => {
+      await openDrawer(document.body);
+    });
+    // the sidebar's rows are the ones the tour taps next
+    expect(within(drawer()).getByTestId("phone-row-needs")).toBeTruthy();
+    expect(within(drawer()).getByTestId("phone-row-more")).toBeTruthy();
+    expect(drawer().hasAttribute("data-open")).toBe(false);
   });
 });

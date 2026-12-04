@@ -6,6 +6,7 @@
 // shell's `spike` feature has: the app people install has neither.
 import { invoke } from "@tauri-apps/api/core";
 import type { AppStrings } from "../../web/src/app/strings";
+import { TABLET } from "./frame/hooks";
 import type { PhoneWords } from "./strings";
 
 const say = (line: string) => invoke("spike_report", { line: `MANUT_TOUR ${line}` }).catch(() => undefined);
@@ -44,6 +45,18 @@ function type(input: HTMLInputElement, text: string): void {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+/** Brings the drawer's rows within reach. A phone slides the drawer over the page, by the menu button; a tablet keeps it open
+ *  beside the page (frame/hooks.ts `TABLET`, the same query the frame asks), so there is no button to press and no `data-open`
+ *  to wait for, and waiting for them is how the iPad's tour failed at its first stop in the drawer. */
+export async function openDrawer(root: ParentNode): Promise<void> {
+  if (typeof matchMedia === "function" && matchMedia(TABLET).matches) {
+    await until(() => byId(root, "phone-drawer"), "the sidebar");
+    return;
+  }
+  (await until(() => byId(root, "phone-menu"), "the menu button")).click();
+  await until(() => byId(root, "phone-drawer")?.getAttribute("data-open") === "true", "the drawer open");
+}
+
 export async function runTour(root: HTMLElement, s: AppStrings, words: PhoneWords): Promise<void> {
   const m = s.mac;
   const leave = () => root.querySelector<HTMLButtonElement>('[data-testid="phone-leave-practice"]');
@@ -80,14 +93,14 @@ export async function runTour(root: HTMLElement, s: AppStrings, words: PhoneWord
     (await until(() => byId(root, "phone-sheet-later"), "Answer later")).click();
     await until(() => !byId(root, "phone-sheet") && byId(root, "phone-thread"), "the chat, with its ask waiting");
     await stop("chat");
-    // The drawer holds everything else: Manut, Needs you, the chats by day, and More with the Macs.
-    (await until(() => byId(root, "phone-menu"), "the menu button")).click();
-    await until(() => byId(root, "phone-drawer")?.getAttribute("data-open") === "true", "the drawer open");
+    // The drawer holds everything else: Manut, Needs you, the chats by day, and More with the Macs. On a tablet it is open
+    // beside the page already, and the tour only looks at it.
+    await openDrawer(root);
     await stop("drawer");
     (await until(() => byId(root, "phone-row-needs"), "Needs you")).click();
     await until(() => byId(root, "phone-needs-list"), "the chats that need you");
     await stop("needs");
-    (await until(() => byId(root, "phone-menu"), "the menu button")).click();
+    await openDrawer(root);
     (await until(() => byId(root, "phone-row-more"), "More")).click();
     await until(() => byId(root, "phone-title")?.textContent === words.frame["phone.more"], "the More page");
     await stop("more");
