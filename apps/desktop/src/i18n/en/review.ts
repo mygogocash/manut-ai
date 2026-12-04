@@ -83,4 +83,14 @@ export const review = {
   "review.merge.droppedMany": "{n} agent credit lines were taken out (Settings, Source control). Every human co-author stays.",
   "review.why.not_this_project": "That pull request is not in this project's repository, so it is not merged from here.",
   "review.why.method_not_allowed": "The repository does not allow merging this way. Choose another way.",
+  // A merge asked from the owner's view (item 251h): what the shell's own read refuses by the owner's rule, at the ask and at the Yes
+  "review.why.cannot.unstable": "Some of this change's checks have not passed. Ask Kit to look at them.",
+  "review.why.cannot.checks_failed": "A check on this change failed. Ask Kit to fix it.",
+  "review.why.cannot.checks_pending": "This change's checks are still running. Try again when they finish.",
+  "review.why.cannot.changes_requested": "Someone asked for changes to this. Ask Kit to make them.",
+  "review.why.cannot.review_required": "This change needs a review first.",
+  "review.why.cannot.unknown": "The host did not say everything that shows this change is ready. Try again in a moment.",
+  "review.why.owner_rebase": "A GitLab change is never rebased from this view, since a rebase cannot be tied to the commit that was checked. Choose another way, or show the code to rebase it.",
+  "review.why.bad_mark": "The app could not tell which commit it checked, so it asked nothing. Check again.",
+  "review.done.mergeRefused": "Nothing was merged. {why}",
 };

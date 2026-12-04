@@ -19,7 +19,7 @@ import { type GitView } from "../code/moved";
 import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type ProjectBranch } from "../code/laneBranch";
 import { type AgentConfig } from "../settings/mcp/agentConfig";
 import { type InstallAsk, type InstallDone, type LinkRead, type ReadSkill } from "../runtime/skillBundle";
-import { type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
+import { type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { type ImportFound } from "../importPast/offer";
 import { inTauri } from "../lib/tauri";
@@ -241,9 +241,10 @@ export interface SessionHost extends HistoryHost {
   reviewAsk?(worktree: string, title: string, body: string): Promise<ReviewAsk>;
   /** The ask to merge pull request `number`, made from the lane at `worktree`, with `method`: asked only when it can merge now,
    *  with the method and exactly the message that will be sent, the recognised agent credit lines taken out when `credits`.
-   *  Writes nothing; rejects with a code (`cannot_merge:<why>`,
-   *  `not_this_lane`, `not_signed_in`, ...). */
-  reviewMerge?(worktree: string, number: number, method: MergeMethod, credits?: boolean): Promise<ReviewAsk>;
+   *  `mark` is the owner's view's (item 251h): the shell keeps it with the ask and applies the owner's rule at the ask and again at
+   *  the Yes; the developer's view sends none. Writes nothing; rejects with a code (`cannot_merge:<why>`, `changed` for a head or
+   *  an update time other than the mark's, `owner_rebase`, `not_this_lane`, `not_signed_in`, ...). */
+  reviewMerge?(worktree: string, number: number, method: MergeMethod, credits?: boolean, mark?: MergeMark): Promise<ReviewAsk>;
   /** The same ask for request `number` of `repo` from the Pull requests list (item 100): `folder` is the project it was listed
    *  for, whose remote must name `repo` (`not_this_project` otherwise). A lane's request is asked as the lane's own Merge. Writes
    *  nothing. */

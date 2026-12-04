@@ -7,6 +7,8 @@
 //   hold back and need none. Always allow, the dial and the rest stay on the machine that does the work.
 // - A message to a coding chat and a picture are offered only where the machine's `status` says Work (or Watch for a
 //   picture); a connection narrowed there stops being offered them within seconds.
+// - A coding chat's files are offered at Work too, listed on the person's press and shown read only (item 278h, Files.tsx):
+//   a file opens with the session's passkey, and what was read goes with the chat.
 // - A link in a reply is plain text. Nothing of a chat is kept: it is in the client's memory, greyed while the machine is away
 //   and cleared 15 minutes after it last confirmed it.
 //
@@ -16,6 +18,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ApprovalAsk, AskNote, AskState, AskView, MacRemote, MessageView, Operation, QuestionAsk } from "@manut/machine-client";
 import "./machines.css";
 import { MachinePreviewPanel } from "./Preview";
+import { MachineFilesPanel } from "./Files";
 import { dayTime } from "../app/time";
 import { answerOf, EMPTY, type Pick } from "../chat/cards/answers";
 import { type Key, t } from "../i18n";
@@ -48,6 +51,9 @@ const NOTE_WORDS: Record<AskNote, Key> = {
   forgotten: "machines.note.forgotten",
   level: "machines.note.level",
   no_answer: "machines.note.no_answer",
+  no_lane: "machines.note.no_lane",
+  path_refused: "machines.note.path_refused",
+  unread: "machines.note.unread",
 };
 
 /** A note's tone: what settled well, what only holds back, and what the person must do or know. */
@@ -76,6 +82,9 @@ const NOTE_TONE: Record<AskNote, "ok" | "info" | "warn"> = {
   forgotten: "warn",
   level: "warn",
   no_answer: "warn",
+  no_lane: "info",
+  path_refused: "warn",
+  unread: "warn",
 };
 
 function Note({ note }: { note: AskNote }) {
@@ -361,6 +370,7 @@ export function MachineChatView({ remote, machine, onClose, now = Date.now() }: 
           </section>
         )}
         {chat && chat.chat.startsWith("agent:") && <MachinePreviewPanel key={`preview:${chat.chat}`} remote={remote} />}
+        {chat && chat.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${chat.chat}`} remote={remote} files={open?.files} note={(n) => <Note note={n} />} />}
         {chat && chat.chat.startsWith("agent:") && <SendBox key={chat.chat} remote={remote} />}
         <OperationNote remote={remote} />
         {chat && open && chat.state !== "done" && live && remote.may("stop") && (

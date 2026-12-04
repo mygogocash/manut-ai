@@ -239,9 +239,31 @@ export const simWords = {
   "openFailed": "The simulator's screen could not open. Check that it is on, then try again."
 };
 
+/// A remote lane's files, read only (item 278h, docs/multi-machine.md, part 15): listed with Work, and a file opened with the
+/// session's passkey. Saving one is item 278i's, so nothing here writes.
+export const fileWords = {
+  "title": "Files",
+  "help": "This lane's files on the machine, read only. Opening a file may ask for your passkey first.",
+  "open": "Show files",
+  "close": "Hide files",
+  "refresh": "List again",
+  "loading": "Asking the machine for this lane's files...",
+  "empty": "This lane has no files.",
+  "cut": "The file list was cut short, so some files are not in it.",
+  "find": "Find a file by name",
+  "noMatch": "No listed file matches.",
+  "more": (left: number) => `Show more files (${left} left)`,
+  "reading": "Reading the file...",
+  "back": "Back to the files",
+  "readOnly": "Read only",
+  "fileCut": "This file was cut short. The rest is only on the machine.",
+  "binary": "This file is not text or a picture, so it is not shown here."
+};
+
 export type MacStrings = {
   preview: typeof previewWords;
   sims: typeof simWords;
+  files: typeof fileWords;
   terminalTitle: (machine: string) => string;
   terminalHelp: (machine: string) => string;
   terminalOpen: string;
@@ -419,7 +441,10 @@ export type MacStrings = {
     | "in_use"
     | "already_open"
     | "one_preview"
-    | "too_long",
+    | "too_long"
+    | "no_lane"
+    | "path_refused"
+    | "unread",
     string
   >;
   outcomes: { allowed: string; declined: string; expired: string; answered: string };
@@ -621,6 +646,7 @@ export const en: AppStrings = {
   mac: {
     preview: previewWords,
     sims: simWords,
+    files: fileWords,
     terminalTitle: (machine) => `Terminal on ${machine}`,
     terminalHelp: (machine) => `What you type here runs on ${machine}, as if you sat at it. It closes after 15 minutes without typing, and when the connection drops.`,
     terminalOpen: "Open a terminal",
@@ -809,6 +835,9 @@ export const en: AppStrings = {
       forgotten: "Your Mac doesn't know this phone any more.",
       level: "Your Mac doesn't let this phone do that. Answer it on your Mac, or change what this phone can do in Settings, Sharing and access on your Mac.",
       no_answer: "Your Mac did not answer, so nothing was done. Try again once it is back.",
+      no_lane: "That lane is no longer on your Mac.",
+      path_refused: "Your Mac doesn't show that file from here. List the files again and try once more.",
+      unread: "Your Mac could not read that. Try again.",
     },
     outcomes: { allowed: "Allowed", declined: "Declined", expired: "Nobody answered in time", answered: "Answered" },
     stop: "Stop",

@@ -298,6 +298,61 @@ describe("a slow answer keeps the session", () => {
     expect(ends).toEqual(["lost"]);
   });
 
+  it.each([["stop", { t: "stop", chat: "buddy" }], ["revoke", { t: "revoke", device: "D1" }]])("ends a %s at 20 seconds however many frames the Mac sends meanwhile, since remote.ts gives it REQUEST_MS", async (_name, message) => {
+    const { session, socket, channel, clock, ends } = await slowSession();
+    const waiting = session.request(message, REQUEST_MS);
+    const state = watch(waiting);
+    await readJson(socket, channel);
+    // Frames at 5, 10 and 15 seconds would each move a request that follows them; this one is not moved.
+    for (let at = 5; at <= 15; at += 5) {
+      clock.advance(5_000);
+      await heard(socket, channel);
+      expect(state.done, `still waiting at ${at} seconds`).toBe(false);
+    }
+    clock.advance(REQUEST_MS - 15_000 - 1);
+    await settle();
+    expect(state.done).toBe(false);
+    clock.advance(1);
+    await settle();
+    expect(state.done).toBe(true);
+    expect(await waiting).toBeNull();
+    expect(ends).toEqual(["lost"]);
+  });
+
+  it("lets a Stop give up at 20 seconds even while frames are keeping an ordinary request alive beside it", async () => {
+    const { session, socket, channel, clock, ends } = await slowSession();
+    const ordinary = session.request({ t: "open", chat: "buddy" });
+    const stop = session.request({ t: "stop", chat: "buddy" }, REQUEST_MS);
+    const ordinaryState = watch(ordinary);
+    const stopState = watch(stop);
+    await readJson(socket, channel);
+    await readJson(socket, channel);
+    // The frames keep the ordinary request alive past 20 seconds, which is the point of part 13 and is checked in full above:
+    // here only that the Stop is the one to give up first, and that it is not stretched by the frames that kept the other.
+    clock.advance(10_000);
+    await heard(socket, channel);
+    clock.advance(REQUEST_MS - 10_000);
+    await settle();
+    expect(stopState.done).toBe(true);
+    expect(await stop).toBeNull();
+    // A Stop that gets no answer ends the session as it did before 278d, and that takes the ordinary request with it.
+    expect(ordinaryState.done).toBe(true);
+    expect(ends).toEqual(["lost"]);
+  });
+
+  it("gives an ordinary request more than 20 seconds while the Mac keeps sending", async () => {
+    const { session, socket, channel, clock, ends } = await slowSession();
+    const ordinary = session.request({ t: "open", chat: "buddy" });
+    const state = watch(ordinary);
+    await readJson(socket, channel);
+    for (let at = 10; at <= 40; at += 10) {
+      clock.advance(10_000);
+      await heard(socket, channel);
+    }
+    expect(state.done).toBe(false);
+    expect(ends).toEqual([]);
+  });
+
   it("leaves no timer behind once the Mac has answered or the session has ended, however long it goes on", async () => {
     const { session, socket, channel, clock, ends } = await slowSession();
     // The socket's own keepalive is the one timer a session holds with nothing asked.
