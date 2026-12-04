@@ -18,14 +18,27 @@ const files = (...names) => names.map((filename) => ({ filename }));
  *  no green run of its own asks for the newest green runs of every branch (`elsewhere`, newest first), and compares
  *  them with its head in turn (`statuses`, by commit; `status` for any other), each comparison listing `changed`, or a
  *  commit's own list in `changedBy`. A push to main or a pilot branch also reads that list for a nearer commit. */
-const github = ({ green = BASE, status = "ahead", changed = files("docs/plan.md"), elsewhere = [], statuses = {}, changedBy = {} } = {}) => {
+/** The branch's own green runs are `own` when given (each [event, sha], newest first), else one push run of `green`.
+ *  `sameTrees` names the commits whose tree GitHub's comparison shows is the head's own (item 299b); any other compared
+ *  commit has a tree of its own. `elsewhere` entries may name their run's event third (a push's by default). */
+const github = ({ green = BASE, own, status = "ahead", changed = files("docs/plan.md"), elsewhere = [], statuses = {}, changedBy = {}, sameTrees = [] } = {}) => {
   const asked = [];
   const api = async (path) => {
     asked.push(path);
-    if (path.includes("/actions/workflows/ci.yml/runs?branch=")) return { workflow_runs: green ? [{ head_sha: green }] : [] };
-    if (path.includes("/actions/workflows/ci.yml/runs?")) return { workflow_runs: elsewhere.map(([head_branch, head_sha]) => ({ head_branch, head_sha })) };
-    const compare = /\/compare\/([0-9a-f]+)\.\.\./.exec(path);
-    if (compare) return { status: statuses[compare[1]] ?? status, files: changedBy[compare[1]] ?? changed };
+    if (path.includes("/actions/workflows/ci.yml/runs?branch=")) {
+      const runs = own ?? (green ? [["push", green]] : []);
+      return { workflow_runs: runs.map(([event, head_sha]) => ({ event, head_sha })) };
+    }
+    if (path.includes("/actions/workflows/ci.yml/runs?")) return { workflow_runs: elsewhere.map(([head_branch, head_sha, event = "push"]) => ({ head_branch, head_sha, event })) };
+    const compare = /\/compare\/([0-9a-f]+)\.\.\.([0-9a-f]+)$/.exec(path);
+    if (compare) {
+      const [, from, to] = compare;
+      return {
+        status: statuses[from] ?? status, files: changedBy[from] ?? changed,
+        base_commit: { sha: from, commit: { tree: { sha: "e".repeat(40) } } },
+        commits: [{ sha: to, commit: { tree: { sha: sameTrees.includes(from) ? "e".repeat(40) : "f".repeat(40) } } }],
+      };
+    }
     throw new Error(`unexpected ${path}`);
   };
   return { api, asked };
@@ -115,7 +128,7 @@ describe("a push", () => {
     const { api, asked } = github({ changed: files("docs/plan.md", "apps/api/src/feed.ts") });
     const { areas, why } = await decide(push, {}, api);
     assert.deepEqual(on(areas), ["api", "desktop", "typecheck"]);
-    assert.match(asked[0], /\/actions\/workflows\/ci\.yml\/runs\?branch=pilot%2Fweek-1&event=push&status=success&per_page=1$/);
+    assert.match(asked[0], /\/actions\/workflows\/ci\.yml\/runs\?branch=pilot%2Fweek-1&status=success&per_page=30$/);
     assert.equal(asked[1], `/repos/${REPO}/compare/${BASE}...${HEAD}`);
     assert.match(why, /since aaaaaaa, the last commit CI passed on/);
   });
@@ -130,7 +143,7 @@ describe("a push", () => {
     const { areas, why } = await decide(push, {}, api);
     assert.deepEqual(on(areas), every);
     assert.equal(asked.length, 2);
-    assert.match(asked[1], /\/actions\/workflows\/ci\.yml\/runs\?event=push&status=success&per_page=100$/);
+    assert.match(asked[1], /\/actions\/workflows\/ci\.yml\/runs\?status=success&per_page=100$/);
     assert.match(why, /^Every job runs: CI has not passed on pilot\/week-1 yet, nor on main, alpha or a pilot branch lately/);
   });
 
@@ -169,7 +182,7 @@ describe("a push to main or a pilot branch after the lead merged an item", () =>
     // its own green run and comparison, the list of green runs, and the one other commit; its own is not compared twice
     assert.deepEqual(asked.slice(1), [
       `/repos/${REPO}/compare/${BASE}...${HEAD}`,
-      `/repos/${REPO}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=100`,
+      `/repos/${REPO}/actions/workflows/ci.yml/runs?status=success&per_page=100`,
       `/repos/${REPO}/compare/${ITEM}...${HEAD}`,
     ]);
   });
@@ -215,6 +228,55 @@ describe("a push to main or a pilot branch after the lead merged an item", () =>
     assert.equal(asked.filter((path) => path.includes("/compare/")).length, 1 + MOST_TRIES);
   });
 
+  // Item 299b: the queue merges an item whose head already holds alpha, so alpha's merge commit has the item's green tree
+  // exactly (0 files for 616fdcc5, 1edddc41 and 4e9db3d5), and its run re-tested ~15 jobs of it.
+  it("runs nothing when its tree is the very tree of an item's green commit it holds (only the result and What changed)", async () => {
+    const alpha = { ...push, branch: "alpha" };
+    const { api } = github({
+      changed: files("apps/desktop/src/sessions/termOwner.ts", "docs/plan.md"),
+      changedBy: { [ITEM]: [] },
+      sameTrees: [ITEM],
+      elsewhere: [["alpha", BASE], ["feat/owner-lane", ITEM, "workflow_dispatch"]],
+    });
+    const { areas, why } = await decide(alpha, {}, api);
+    assert.deepEqual(on(areas), []);
+    assert.equal(why, "No job runs: bbbbbbb has the very tree of ccccccc, the commit CI passed on feat/owner-lane that alpha holds, nearer than its own last green one, so nothing in it is new.");
+  });
+
+  it("still runs Rust on its every leg when the tree is the item's but Rust changed since its own last green commit", async () => {
+    const { api } = github({
+      changed: files("apps/desktop/src-tauri/src/lane.rs"),
+      changedBy: { [ITEM]: [] },
+      sameTrees: [ITEM],
+      elsewhere: [["feat/lane", ITEM, "workflow_dispatch"]],
+    });
+    const { areas, why } = await decide({ ...push, branch: "alpha" }, {}, api);
+    assert.deepEqual(on(areas), ["rust"]);
+    assert.match(why, /Rust runs too/);
+  });
+
+  it("runs nothing when its own last green commit has its very tree, and everything when it is the same commit", async () => {
+    const same = github({ changed: [], sameTrees: [BASE] });
+    assert.deepEqual(on((await decide({ ...push, branch: "alpha" }, {}, same.api)).areas), []);
+    assert.deepEqual(on((await decide({ ...push, branch: "alpha" }, {}, github({ green: HEAD }).api)).areas), every);
+  });
+
+  it("refuses an empty list that GitHub does not show is the same tree, or from a run that was not a push's or a hand-started one", async () => {
+    // an empty list with two different trees: not certain, so the item's commit is not taken and its own stays
+    const notSame = github({ changed: files("docs/plan.md", "apps/api/src/feed.ts"), changedBy: { [ITEM]: [] }, elsewhere: [["feat/x", ITEM]] });
+    assert.deepEqual(on((await decide(push, {}, notSame.api)).areas), ["api", "desktop", "typecheck"]);
+    // its own comparison empty, trees not shown to be one: everything
+    assert.deepEqual(on((await decide(push, {}, github({ changed: [] }).api)).areas), every);
+    // the head is not the comparison's last commit (the list was cut short): everything
+    const cut = async (path) => path.includes("/compare/")
+      ? { status: "ahead", files: [], base_commit: { commit: { tree: { sha: "e".repeat(40) } } }, commits: [{ sha: "9".repeat(40), commit: { tree: { sha: "e".repeat(40) } } }] }
+      : { workflow_runs: [{ event: "push", head_sha: BASE }] };
+    assert.deepEqual(on((await decide(push, {}, cut)).areas), every);
+    // a green pull request's run is never a starting point: a draft's is green with every job skipped
+    const prOnly = github({ changed: files("docs/plan.md", "apps/api/src/feed.ts"), changedBy: { [ITEM]: [] }, sameTrees: [ITEM], elsewhere: [["feat/x", ITEM, "pull_request"]] });
+    assert.deepEqual(on((await decide(push, {}, prOnly.api)).areas), ["api", "desktop", "typecheck"]);
+  });
+
   it("looks no further when its own last green commit is not in its history, and runs everything", async () => {
     const { api, asked } = github({ status: "diverged", elsewhere: [["refactor/terminal-owner", ITEM]] });
     assert.deepEqual(on((await decide(push, {}, api)).areas), every);
@@ -223,7 +285,8 @@ describe("a push to main or a pilot branch after the lead merged an item", () =>
 });
 
 describe("a helper's branch that CI has not passed on yet", () => {
-  const helper = { event: "push", repository: REPO, sha: HEAD, branch: "feat/lane-diff" };
+  // A helper's branch is checked by a run started by hand since item 299b, measured as a push is.
+  const helper = { event: "workflow_dispatch", repository: REPO, sha: HEAD, branch: "feat/lane-diff" };
   const P1 = "1".repeat(40);
   const P2 = "2".repeat(40);
   const M1 = "3".repeat(40);
@@ -278,6 +341,18 @@ describe("a helper's branch that CI has not passed on yet", () => {
     assert.deepEqual(on((await decide(helper, {}, github({ green: null, elsewhere: [["pilot/week-1", P1]], changed: [] }).api)).areas), every);
   });
 
+  it("passes over its draft pull request's green runs, which skip every job, to its last hand-started or pushed one", async () => {
+    const DRAFT = "d".repeat(40);
+    const { api, asked } = github({ own: [["pull_request", DRAFT], ["workflow_dispatch", BASE], ["push", P1]] });
+    await decide(helper, {}, api);
+    assert.match(asked[0], /runs\?branch=feat%2Flane-diff&status=success&per_page=30$/);
+    assert.equal(asked[1], `/repos/${REPO}/compare/${BASE}...${HEAD}`);
+    // only pull requests' runs: measured as a new branch is
+    const prsOnly = github({ own: [["pull_request", DRAFT]], elsewhere: [["alpha", P1]] });
+    const { why } = await decide(helper, {}, prsOnly.api);
+    assert.match(why, /since 1111111, the newest commit CI passed on alpha that feat\/lane-diff holds/);
+  });
+
   it("is measured from its own last green run once it has one, as every branch is", async () => {
     const { api, asked } = github({ green: BASE, elsewhere: [["pilot/week-1", P1]] });
     await decide(helper, {}, api);
@@ -290,8 +365,8 @@ describe("a pull request", () => {
   const pr = (head, base = { sha: BASE, repo: { full_name: REPO } }) => ({ pull_request: { head, base } });
   const run = { event: "pull_request", repository: REPO, sha: "c".repeat(40), branch: "1/merge" };
 
-  it("skips every job when its branch is one CI runs on a push of: that run checks the same commit", async () => {
-    for (const ref of ["pilot/week-1", "cloud/format", "main", "feat/lane-diff", "ci/many-agents", "chore/deps"]) {
+  it("skips every job when its branch is one CI runs on a push of, main or alpha: that run checks the same commit", async () => {
+    for (const ref of ["main", "alpha"]) {
       const { api, asked } = github();
       const { areas, why } = await decide(run, pr({ sha: HEAD, ref, repo: { full_name: REPO } }), api);
       assert.deepEqual(on(areas), [], ref);
@@ -300,13 +375,35 @@ describe("a pull request", () => {
     }
   });
 
-  it("is checked by its own run when no push run covers it: another branch here, or a fork with the same branch name", async () => {
+  // Item 299b: a helper's push starts no run, so a pull request that is not a draft is checked by its own run, measured as
+  // before from the base's commit; this is what a pull request into alpha from a helper's branch now does.
+  it("is checked by its own run when no push run covers it: a helper's branch, another branch, or a fork", async () => {
     const changed = files("apps/web/src/App.tsx");
-    const own = github({ changed });
-    assert.deepEqual(on((await decide(run, pr({ sha: HEAD, ref: "spike/x", repo: { full_name: REPO } }), own.api)).areas), ["api", "phones", "typecheck", "web"]);
-    assert.deepEqual(own.asked, [`/repos/${REPO}/compare/${BASE}...${HEAD}`]);
+    for (const ref of ["feat/lane-diff", "chore/deps", "ci/many-agents", "pilot/week-1", "cloud/format", "spike/x", "dependabot/npm_and_yarn/x"]) {
+      const own = github({ changed });
+      const into = { sha: BASE, ref: "alpha", repo: { full_name: REPO } };
+      assert.deepEqual(on((await decide(run, pr({ sha: HEAD, ref, repo: { full_name: REPO } }, into), own.api)).areas), ["api", "phones", "typecheck", "web"], ref);
+      assert.deepEqual(own.asked, [`/repos/${REPO}/compare/${BASE}...${HEAD}`], ref);
+    }
     const fork = github({ changed });
-    assert.deepEqual(on((await decide(run, pr({ sha: HEAD, ref: "pilot/week-1", repo: { full_name: "someone/manut-ai" } }), fork.api)).areas), ["api", "phones", "typecheck", "web"]);
+    assert.deepEqual(on((await decide(run, pr({ sha: HEAD, ref: "alpha", repo: { full_name: "someone/manut-ai" } }), fork.api)).areas), ["api", "phones", "typecheck", "web"]);
+  });
+
+  it("runs everything when GitHub lists no file between the base and its head, even with one tree: the base never had to pass", async () => {
+    const { api } = github({ changed: [], sameTrees: [BASE] });
+    assert.deepEqual(on((await decide(run, pr({ sha: HEAD, ref: "feat/x", repo: { full_name: REPO } }), api)).areas), every);
+  });
+
+  it("skips every job for a draft, whose branch is checked by the run started by hand on it, and asks GitHub nothing", async () => {
+    const { api, asked } = github();
+    const draft = { pull_request: { draft: true, head: { sha: HEAD, ref: "feat/lane-diff", repo: { full_name: REPO } }, base: { sha: BASE, ref: "alpha", repo: { full_name: REPO } } } };
+    const { areas, why } = await decide(run, draft, api);
+    assert.deepEqual(on(areas), []);
+    assert.deepEqual(asked, []);
+    assert.match(why, /a draft is checked by the run started by hand on its branch/);
+    // a draft into main still runs every job: main's ruleset reads this run
+    draft.pull_request.base.ref = "main";
+    assert.deepEqual(on((await decide(run, draft, api)).areas), every);
   });
 
   it("runs everything when its commits cannot be read", async () => {
@@ -341,16 +438,24 @@ describe("a pull request", () => {
       assert.deepEqual(asked, [], `${owner}:${ref}`);
       assert.match(why, /a pull request into main runs every job/, `${owner}:${ref}`);
     }
-    // into any other branch the push run still checks it, so this run does not repeat the work
+    // into any other branch alpha's push run still checks it, so this run does not repeat the work
     const { api } = github({ changed });
-    assert.deepEqual(on((await decide(run, pr({ sha: HEAD, ref: "feat/lane-diff", repo: { full_name: REPO } }, { sha: BASE, ref: "alpha", repo: { full_name: REPO } }), api)).areas), []);
+    assert.deepEqual(on((await decide(run, pr({ sha: HEAD, ref: "alpha", repo: { full_name: REPO } }, { sha: BASE, ref: "pilot/week-1", repo: { full_name: REPO } }), api)).areas), []);
   });
 });
 
 describe("any other start", () => {
-  it("runs everything when a person starts CI by hand", async () => {
+  it("measures a run started by hand as a push is (item 299b): the helper's and the merge queue's runs", async () => {
+    const { api, asked } = github({ changed: files("docs/plan.md") });
+    const { areas, why } = await decide({ ...push, event: "workflow_dispatch", branch: "feat/x" }, {}, api);
+    assert.deepEqual(on(areas), ["api", "desktop"]);
+    assert.equal(asked[1], `/repos/${REPO}/compare/${BASE}...${HEAD}`);
+    assert.match(why, /since aaaaaaa, the last commit CI passed on/);
+  });
+
+  it("runs everything when started by anything else", async () => {
     const { api, asked } = github();
-    assert.deepEqual(on((await decide({ ...push, event: "workflow_dispatch" }, {}, api)).areas), every);
+    assert.deepEqual(on((await decide({ ...push, event: "schedule" }, {}, api)).areas), every);
     assert.equal(asked.length, 0);
   });
 });
@@ -361,13 +466,13 @@ describe("ci.yml and this script agree", () => {
 
   it("names the branches a push runs on as pushRuns does", () => {
     const branches = /\n {2}push:\n {4}branches: \[([^\]\n]+)\]\n/.exec(ci)?.[1].split(", ").map((name) => name.replace(/"/g, ""));
-    assert.deepEqual(branches, ["main", "alpha", "pilot/**", "cloud/**", "feat/**", "fix/**", "refactor/**", "test/**", "docs/**", "ci/**", "chore/**"]);
-    for (const pattern of branches) {
-      const example = pattern.replace("**", "some/branch");
-      assert.equal(pushRuns(example), true, example);
-    }
-    assert.deepEqual(["main", "alpha", "pilot/week-1", "feat/x", "ci/many-agents", "mainline", "alphabet", "alpha/x", "spike/x", "feature/x", "docs"].map(pushRuns),
-      [true, true, true, true, true, false, false, false, false, false, false]);
+    // only what merges (item 299b): a helper's branch is checked by a run started by hand
+    assert.deepEqual(branches, ["main", "alpha"]);
+    for (const branch of branches) assert.equal(pushRuns(branch), true, branch);
+    assert.deepEqual(["main", "alpha", "pilot/week-1", "feat/x", "ci/many-agents", "chore/x", "mainline", "alphabet", "alpha/x", "spike/x"].map(pushRuns),
+      [true, true, false, false, false, false, false, false, false, false]);
+    // a run can still be started by hand on any branch, and a pull request still starts one
+    assert.match(ci, /\non:\n {2}pull_request:\n {2}push:\n {4}branches: \[main, alpha\]\n {2}workflow_dispatch:\n/);
     // items go into alpha since 2 Dec 2026 (item 195); the frozen pilot branches stay, as alpha holds their green commits
     assert.deepEqual(["main", "alpha", "pilot/week-1", "cloud/format", "feat/x", "mainline", "alphabet", "alpha/x"].map(integrates),
       [true, true, true, false, false, false, false, false]);
@@ -431,15 +536,19 @@ describe("the Rust legs a run checks (item 201)", () => {
   const linux = ["ubuntu-latest"];
   const into = (ref) => ({ pull_request: { base: { ref } } });
 
-  it("are every leg on a push to main, alpha or a pilot branch, on a pull request into main and on a run started by hand", () => {
-    for (const branch of ["main", "alpha", "pilot/week-1"]) assert.deepEqual(legs({ event: "push", branch }), every, branch);
+  it("are every leg on a push to main, alpha or a pilot branch or a run started by hand there, and on a pull request into main", () => {
+    for (const branch of ["main", "alpha", "pilot/week-1"]) {
+      assert.deepEqual(legs({ event: "push", branch }), every, branch);
+      assert.deepEqual(legs({ event: "workflow_dispatch", branch }), every, branch);
+    }
     assert.deepEqual(legs({ event: "pull_request", branch: "1/merge" }, into("main")), every);
-    assert.deepEqual(legs({ event: "workflow_dispatch", branch: "feat/x" }), every);
   });
 
-  it("are Linux alone on an item branch's push and on a pull request into anything but main", () => {
+  it("are Linux alone on an item branch's run, pushed or started by hand, and on a pull request into anything but main", () => {
     for (const branch of ["feat/lane-diff", "fix/x", "ci/alpha", "chore/deps", "cloud/format", "alphabet"]) {
       assert.deepEqual(legs({ event: "push", branch }), linux, branch);
+      // item 299b: a helper's branch is checked by a run started by hand, which is still an item's run
+      assert.deepEqual(legs({ event: "workflow_dispatch", branch }), linux, branch);
     }
     assert.deepEqual(legs({ event: "pull_request", branch: "1/merge" }, into("alpha")), linux);
     assert.deepEqual(legs({ event: "pull_request", branch: "1/merge" }, {}), linux);
@@ -447,12 +556,14 @@ describe("the Rust legs a run checks (item 201)", () => {
 
   it("reach $GITHUB_OUTPUT as one line of JSON, beside the areas", () => {
     const script = join(dirname(fileURLToPath(import.meta.url)), "changed-areas.mjs");
-    const env = { ...process.env, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF_NAME: "feat/x", GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "c".repeat(40) };
+    // A schedule run asks GitHub nothing (a run started by hand is measured since item 299b, and would ask), and is
+    // checked on Linux alone.
+    const env = { ...process.env, GITHUB_EVENT_NAME: "schedule", GITHUB_REF_NAME: "alpha", GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "c".repeat(40) };
     delete env.GITHUB_EVENT_PATH;
     const out = spawnSync(process.execPath, [script], { env, encoding: "utf8" });
     assert.equal(out.status, 0, out.stderr);
     const line = out.stdout.split("\n").find((l) => l.startsWith("rust_matrix="));
     assert.ok(line, out.stdout);
-    assert.deepEqual(JSON.parse(line.slice("rust_matrix=".length)), RUST_LEGS);
+    assert.deepEqual(JSON.parse(line.slice("rust_matrix=".length)), RUST_LEGS.filter((leg) => leg.os === "ubuntu-latest"));
   });
 });
