@@ -2657,9 +2657,16 @@ run reads both.
 
 Pause everyone stops every start of work in the shop, not only the routines' clocks: while the team is paused nothing new starts,
 whether from a routine's clock, an operator's `POST /v1/admin/workers/run` (409 `team_paused`) or the owner's ask for a month of
-the books (`POST /v1/google/books`, 409 `team_paused`, "Google Sheets for Ton's books", below). A job already started is not
-stopped, and a routine keeps its own setting, so Resume puts everything back as it was. The Routines page's question says all of
-this before it is answered.
+the books (`POST /v1/google/books`, 409 `team_paused`, "Google Sheets for Ton's books", below), and no attempt starts
+(`startAttempt` answers 409 `team_paused`), so a job passed on to another member stops there. A job already running stops at
+its next safe point (item 239): the worker's next call to its port ends its attempt as `cancelled` with the reason
+`team_paused`, by the system, and answers it `team_paused` with `ended`. A model call already on its way finishes and is
+billed; what the worker does with it next is refused. The one exception is an attempt with a request still waiting for the
+owner: the task object refuses to end it in the same transaction (`unlessWaiting`, 409 `waiting_for_owner`), since ending it
+would supersede the request, so the job keeps waiting on it, the owner decides it as always, and its next step after that is
+its safe point. A request keeps its own expiry. A routine keeps its own setting, and Resume starts nothing: a stopped job
+stays stopped. The team's read says `jobs: "safe_point"` for this. The Routines page's question says all of this before it
+is answered.
 
 ```ts
 type Trigger =
@@ -2700,6 +2707,7 @@ type Team = {
   paused: boolean;               // Pause everyone
   since: string | null;
   members: ("nam" | "pim" | "ton")[];  // the members on: all three, unless a shop template turned on fewer
+  jobs: "safe_point";            // Pause everyone stops a running job at its next safe point (item 239)
 };
 
 type RoutinesView = { tenant: string; team: Team; routines: Routine[] };

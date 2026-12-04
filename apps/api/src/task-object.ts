@@ -1570,15 +1570,21 @@ export class TaskObject extends DurableObject {
   ///
   /// `awaiting_owner` is the worker's own end only, with its fence, and only while a request it asked still waits:
   /// otherwise there is nobody to wait for, and the attempt would hold the task for nothing.
+  ///
+  /// `unlessWaiting: true` (Pause everyone's stop, item 239, job-flow.ts `pausedStop`) ends the attempt only while no
+  /// request it asked still waits, and answers 409 `waiting_for_owner` otherwise, in the same transaction as the end, so
+  /// a request asked a moment before is never superseded by a pause: a pause never cancels or answers an ask.
   private async endAttempt(request: Request, attemptId: string): Promise<Response> {
     if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
-    const parsed = await readJsonBody<{ fence?: unknown; outcome?: unknown; reason?: unknown }>(request, MAX_BODY_BYTES);
+    const parsed = await readJsonBody<{ fence?: unknown; outcome?: unknown; reason?: unknown; unlessWaiting?: unknown }>(
+      request, MAX_BODY_BYTES);
     if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
-    const { fence, outcome, reason } = parsed.value;
+    const { fence, outcome, reason, unlessWaiting } = parsed.value;
     const waits = outcome === "awaiting_owner";
     if ((outcome !== "done" && outcome !== "failed" && outcome !== "cancelled" && !waits) ||
         (reason !== undefined && (outcome === "done" || waits || typeof reason !== "string" ||
           !REASON_CODE.test(reason))) ||
+        (unlessWaiting !== undefined && (unlessWaiting !== true || outcome !== "cancelled")) ||
         (fence !== undefined && typeof fence !== "string") || (waits && fence === undefined)) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
@@ -1599,6 +1605,9 @@ export class TaskObject extends DurableObject {
       }
       if (waits && this.pendingRequestsSync(kv, attemptId).length === 0) {
         return { status: 409, body: { error: "nothing_waiting" } };
+      }
+      if (unlessWaiting === true && this.pendingRequestsSync(kv, attemptId).length > 0) {
+        return { status: 409, body: { error: "waiting_for_owner" } };
       }
       return { status: 200, body: this.closeAttemptSync(kv, doc, attempt, outcome, reason, nowS,
         `attempt:end:${attemptId}`) };

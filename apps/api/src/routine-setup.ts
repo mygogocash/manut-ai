@@ -64,7 +64,10 @@ export type RoutineView = {
   lastRun: RoutineRun | null;
 };
 
-export type TeamView = { paused: boolean; since: string | null; members: WorkerMember[] };
+/// `jobs` says what Pause everyone does to a job already running (item 239): it stops at its next safe point, unless a
+/// request it asked still waits for the owner (job-flow.ts `pausedStop`). The desktop reads it to choose the words its page
+/// says, so an API without it is read as one whose pause holds only the routines, and the page promises nothing more.
+export type TeamView = { paused: boolean; since: string | null; members: WorkerMember[]; jobs: "safe_point" };
 export type RoutinesView = { tenant: string; team: TeamView; routines: RoutineView[] };
 
 /// What a request may say about a new routine. Everything is checked; nothing is trusted.
@@ -122,7 +125,8 @@ function rulesOf(routine: StoredRoutine): Routine {
 }
 
 export function teamView(team: Team): TeamView {
-  return { paused: team.paused, since: team.since, members: team.members ? [...team.members] : [...WORKERS] };
+  return { paused: team.paused, since: team.since, members: team.members ? [...team.members] : [...WORKERS],
+    jobs: "safe_point" };
 }
 
 export function routineView(routine: StoredRoutine, team: Team, lastRun: RoutineRun | null, nowMs: number): RoutineView {

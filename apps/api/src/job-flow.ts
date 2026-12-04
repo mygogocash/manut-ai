@@ -36,6 +36,7 @@ import {
 } from "./browser-writes";
 import type { GoogleEnv } from "./google";
 import { callModel, type ModelGatewayEnv } from "./model-gateway";
+import { readRoutines } from "./routine-setup";
 import type { UsageState } from "./model-meter";
 import { bangkokMonth, effectiveCap, floorSatang, gatewaySettings, MILLISATANG_PER_SATANG } from "./model-price";
 import type { ChatRequest, ChatUsage, ModelProvider } from "./model-provider";
@@ -233,6 +234,36 @@ export async function workGate(env: Pick<TenantDataEnv, "TENANT">, tenant: strin
   return null;
 }
 
+/// Whether the shop's team is paused (Pause everyone, routine-store.ts): undefined when its routines cannot be read, which
+/// starts and continues nothing, as a team the operator's start cannot read starts nothing (workers.ts).
+async function teamPaused(env: Pick<TenantDataEnv, "TENANT">, tenant: string): Promise<boolean | undefined> {
+  const routines = await readRoutines(env, tenant);
+  return routines ? routines.team.paused : undefined;
+}
+
+/// What a missing team read or a paused team means for one step of a running attempt (item 239): the step goes on (null),
+/// or the worker is told to stop.
+///
+/// While the team is paused, the step is the attempt's next safe point: the control plane ends the attempt as cancelled
+/// with the reason `team_paused`, and the worker learns it has ended, so it drafts, asks and calls nothing more. A model
+/// call already on its way when the owner paused finishes and is billed; what the worker does with it next is refused.
+/// The one exception is an attempt with a request still waiting for the owner. Ending it would supersede that request
+/// (`attempt_ended`), and a pause must never cancel or answer an ask, so the task object refuses the end in the same
+/// transaction (`unlessWaiting`, `waiting_for_owner`) and the step goes on: the worker keeps waiting on its request, the
+/// owner's decision settles it through the decide route as always, and the attempt's next step after that is its safe
+/// point. Resuming starts nothing: a stopped attempt stays ended, and nothing was queued.
+async function pausedStop(env: JobFlowEnv, job: Job): Promise<{ ok: false; error: string; ended?: true } | null> {
+  const paused = await teamPaused(env, job.tenant);
+  if (paused === undefined) return { ok: false, error: "team_unavailable" };
+  if (!paused) return null;
+  const ended = await endAndRecord(env, job.tenant, job.taskId, job.attemptId,
+    { outcome: "cancelled", reason: "team_paused", unlessWaiting: true }, { kind: "system" });
+  if (ended.ok) return { ok: false, error: "team_paused", ended: true };
+  const error = await errorOf(ended.response, "unavailable");
+  if (error === "waiting_for_owner") return null;
+  return ENDED.has(error) ? { ok: false, error, ended: true } : { ok: false, error };
+}
+
 /// What is left of the shop's model cap this Bangkok month, rounded down and never below nothing, the way the
 /// operator's usage page rounds it (model-gateway.ts). Null when the meter or its settings cannot be read.
 async function remainingSatang(env: JobFlowEnv, tenant: string, nowMs: number): Promise<number | null> {
@@ -259,6 +290,12 @@ export async function startAttempt(
   const { tenant, taskId } = input;
   const refused = await workGate(env, tenant, options.flags, false);
   if (refused) return refused;
+  // Pause everyone starts nothing (item 239): not a routine's run, not the operator's, and not the next member a job is
+  // passed on to, so a pass-on is a safe point where the job stops. Nothing is queued to start on resume either: a job a
+  // pause stopped stays stopped, and one waiting for the owner waits on its own request, as it would without a pause.
+  const team = await teamPaused(env, tenant);
+  if (team === undefined) return { ok: false, status: 503, error: "team_unavailable" };
+  if (team) return { ok: false, status: 409, error: "team_paused" };
   const read = await taskCall(env, tenant, taskId, "/");
   if (read.status === 404) return { ok: false, status: 404, error: "not_found" };
   if (!read.ok) return { ok: false, status: 503, error: "task_unavailable" };
@@ -312,7 +349,8 @@ async function endAndRecord(
   tenant: string,
   taskId: string,
   attemptId: string,
-  end: { fence?: string; outcome: "done" | "failed" | "cancelled" | "awaiting_owner"; reason?: string },
+  end: { fence?: string; outcome: "done" | "failed" | "cancelled" | "awaiting_owner"; reason?: string;
+    unlessWaiting?: true },
   actor: AuditActor,
 ): Promise<Ended> {
   const response = await taskCall(env, tenant, taskId, `/attempts/${enc(attemptId)}/end`, { method: "POST", body: end,
@@ -360,9 +398,12 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
   const attemptPath = `/attempts/${enc(job.attemptId)}`;
   const worker: AuditActor = { kind: "worker", attemptId: job.attemptId };
 
-  const gate = async (writes = false): Promise<{ ok: false; error: string } | null> => {
+  /// The switches and consent, then Pause everyone (`pausedStop`). Every step but `finish` and `waitForOwner` passes it:
+  /// those two end the attempt themselves, which a pause would only do the same way.
+  const gate = async (writes = false): Promise<{ ok: false; error: string; ended?: true } | null> => {
     const refused = await workGate(env, job.tenant, options.flags, writes);
-    return refused ? { ok: false, error: refused.error } : null;
+    if (refused) return { ok: false, error: refused.error };
+    return pausedStop(env, job);
   };
 
   /// The attempt's heartbeat: the task object checks the fence, the lease, the deadline and the task, and extends
