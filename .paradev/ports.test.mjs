@@ -208,3 +208,21 @@ describe("config.toml's ports", () => {
     assert.match(readFileSync(join(here, "..", ".gitignore"), "utf8"), /^\.paradev\/ports\.env$/m);
   });
 });
+
+describe("portsEnv.mjs, which the Playwright configs load", async () => {
+  const { loadWorkspacePorts } = await import("./portsEnv.mjs");
+  const file = join(scratch, "loader.env");
+  writeFileSync(file, "MANUT_SLOT=1\nMANUT_DESKTOP_PORT=20100\nMANUT_WEB_PORT=20104\nMANUT_PORT=20110\nMANUT_MOCK_PORT=20111\nMANUT_MOCK_PORT=$(x)\nPATH=/nowhere\n");
+
+  it("fills only the three test ports, and only those not set already", () => {
+    const env = { MANUT_PORT: "6000", PATH: "/bin" };
+    loadWorkspacePorts(env, file);
+    assert.deepEqual(env, { MANUT_PORT: "6000", PATH: "/bin", MANUT_WEB_PORT: "20104", MANUT_MOCK_PORT: "20111" });
+  });
+
+  it("changes nothing where there is no ports.env, as in CI and the main checkout", () => {
+    const env = {};
+    loadWorkspacePorts(env, join(scratch, "none.env"));
+    assert.deepEqual(env, {});
+  });
+});
