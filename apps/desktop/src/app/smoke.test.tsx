@@ -48,10 +48,10 @@ describe("the app on its default runtime", () => {
     );
     const text = words(html);
     expect(html).toContain('data-testid="sidebar"');
-    expect(html).toContain('aria-label="Manut AI home"');
-    // The design canvas's menu, top to bottom. Home is open, and New marks it.
-    expect(text).toContain("New Needs you Team Code Artifacts Customize History");
-    expect(html).toMatch(/class="nav new" aria-current="page"[^>]*data-testid="menu-new"/);
+    // The chat-first redesign's menu, top to bottom (item 323). Home is open, and New chat marks it.
+    expect(text).toContain("New chat Manut Search Needs you My team");
+    expect(text).toContain("More Code");
+    expect(html).toMatch(/class="nav" aria-current="page"[^>]*data-testid="menu-new"/);
     expect(html.split('aria-current="page"').length - 1).toBe(1);
     // Nothing waits on the person yet, so Needs you has no count, and nobody is working.
     expect(html).not.toContain('class="cnt"');
