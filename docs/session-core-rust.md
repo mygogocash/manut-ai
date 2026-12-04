@@ -258,7 +258,10 @@ plays back, so the mock and the core cannot drift apart unnoticed.
    suite (`test/store-contract.ts`, 747 lines) and its model check (`test/model-check.test.ts`) as one case file in the
    package (`test/cases.json`: each step and the result it must give). Vitest runs the TypeScript store against it, `cargo
    test` runs the core's, and a mutant of each side must fail its own run. Item 205 does the same for secret masking with
-   `packages/mask-secrets/test/secrets.cases.json`. No JavaScript engine runs in the core.
+   `packages/mask-secrets/test/secrets.cases.json`. No JavaScript engine runs in the core. Built in item 215: the file is
+   written by the package's `test/cases.test.ts` (`UPDATE_APPROVAL_CASES=1`), which fails in CI when it is not current;
+   it keeps every contract test's calls and the first step of each class of the model check's search (`test/cases.ts`
+   says which), and `src-tauri/src/session_core/asks.rs` passes it (`docs/decisions/215-approval-rust.md`).
 5. What approval-core leaves out stays where it is. It has no "approve always" effect, on purpose (`types.ts`), so Always
    allow and Allow for the session approve this one request, and the rule they leave behind is the agent's own (its
    session permission) or Kit's kept rule, as today.
