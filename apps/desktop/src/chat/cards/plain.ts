@@ -30,6 +30,7 @@ const RUN = /^Run (?:this |a |shell )?command\b/i;
 const CHANGE = /^Allow (.+?) to change (.+)\?$/s;
 const TOOL = /^Allow ([A-Za-z][\w.-]*)\?$/;
 const READS = /^(?:Read|NotebookRead|View|Grep|Glob|LS)$/;
+const FILE_KINDS = new Set(["edit", "write", "delete", "read"]);
 /** The shell's list of files is more than one name, or one it cut short, or its "files" for none it could name. */
 const notOne = (list: string) => /,|…|\.\.\.$/.test(list) || list === "files";
 
@@ -52,11 +53,15 @@ export function plainAsk(item: ApprovalItem): PlainAsk {
   const title = item.title.trim();
   const change = CHANGE.exec(title);
   // the names the shell put in its words when it named them nowhere else: shown above the buttons as it wrote them
-  const listed = change && notOne(change[2]!) && change[2] !== "files" ? [change[2]!] : [];
+  // (one whole name too: with no path in the step, the sentence below cannot hold it, so it must not go missing)
+  let listed = change && change[2] !== "files" ? [change[2]!] : [];
   const said = (words: string, files: string[] = []): PlainAsk => ({ title: words, reworded: true, files });
   const tool = item.tool;
   if (tool && typeof tool === "object") {
     const paths = stepPaths(item);
+    // A file step with no path whose title is the agent's own words ("Delete `old.ts`") would lose both the action and
+    // the file to a generic sentence, so those words stay above the buttons as written.
+    if (paths.length === 0 && listed.length === 0 && FILE_KINDS.has(tool.kind) && title && !RUN.test(title) && !TOOL.test(title)) listed = [title];
     const above = paths.length > 1 ? paths : paths.length === 0 ? listed : [];
     switch (tool.kind) {
       case "command":

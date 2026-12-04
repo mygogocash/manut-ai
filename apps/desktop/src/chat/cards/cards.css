@@ -91,6 +91,8 @@
   font-size: var(--fs-12);
   line-height: 1.6;
   color: var(--ink);
+  /* two spaces in a name are two spaces: a collapsed name would be a different file */
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 172px;
   overflow-y: auto;

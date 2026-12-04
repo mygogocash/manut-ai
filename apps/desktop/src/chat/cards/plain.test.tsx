@@ -68,6 +68,10 @@ describe("an approval card's one sentence", () => {
     expect(files({ title: "Allow Edit to change a.ts, b.ts?" })).toEqual(["a.ts, b.ts"]);
     expect(files({ title: "Allow Edit to change a.ts, b.ts?", tool: tool({ kind: "edit" }) })).toEqual(["a.ts, b.ts"]);
     expect(files({ title: "Allow edit to change files?" })).toEqual([]);
+    // a step with no path never hides its one file or its own words behind Details (CodeRabbit on #466)
+    expect(files({ title: "Allow Write to change notes.txt?", tool: tool({ kind: "write", name: "Write" }) })).toEqual(["notes.txt"]);
+    expect(files({ title: "Delete `old.ts`", tool: tool({ kind: "edit" }) })).toEqual(["Delete `old.ts`"]);
+    expect(files({ title: "Run this command?", tool: tool({ kind: "edit" }) })).toEqual([]);
   });
 
   it("reads the shell's own words for an ask that named no step, and says nothing it cannot read whole", () => {
