@@ -368,3 +368,12 @@
 .kitp .lane-column .tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .kitp .lane-column .lline { overflow-wrap: anywhere; }
 .kitp .lane-board-empty { font-size: 12px; padding: 0 10px; }
+
+/* The owner's view of Kit's work (item 251e, OwnerWork.tsx): the same rows as the Lanes band, drawn as a list. A list's own margins,
+   padding and bullets would show beside the band's rows, so they are taken off; the rows themselves are the band's (.lane, .rowl, .tag,
+   .lline above), so the two views of one lane look alike. The box above the rows keeps its own spacing (nextstep.css). */
+.kitp ul.owner-lanes {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+}
