@@ -92,5 +92,6 @@ export const review = {
   "review.why.cannot.unknown": "The host did not say everything that shows this change is ready. Try again in a moment.",
   "review.why.owner_rebase": "A GitLab change is never rebased from this view, since a rebase cannot be tied to the commit that was checked. Choose another way, or show the code to rebase it.",
   "review.why.bad_mark": "The app could not tell which commit it checked, so it asked nothing. Check again.",
+  "review.why.owner_wait": "It is not ready to use now, so nothing was asked. Close this and check again.",
   "review.done.mergeRefused": "Nothing was merged. {why}",
 };

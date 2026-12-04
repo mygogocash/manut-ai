@@ -94,5 +94,6 @@ export const review: Record<keyof typeof en, string> = {
   "review.why.cannot.unknown": "托管平台没有给出足以说明这项改动已就绪的全部信息。请稍后再试。",
   "review.why.owner_rebase": "在这个视图中不会变基 GitLab 的改动，因为变基无法绑定到已检查的那个提交。请选择另一种方式，或显示代码后再变基。",
   "review.why.bad_mark": "应用无法确定它检查的是哪个提交，所以没有发出任何请求。请再次检查。",
+  "review.why.owner_wait": "现在还不能采用，所以没有发出任何请求。请关闭后再检查一次。",
   "review.done.mergeRefused": "没有合并任何内容。{why}",
 };

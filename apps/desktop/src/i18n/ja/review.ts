@@ -94,5 +94,6 @@ export const review: Record<keyof typeof en, string> = {
   "review.why.cannot.unknown": "この変更の準備ができていることを示す情報を、ホストがすべては返しませんでした。少ししてからもう一度お試しください。",
   "review.why.owner_rebase": "この表示では GitLab の変更をリベースしません。リベースは確認したコミットに結び付けられないためです。別の方法を選ぶか、コードを表示してリベースしてください。",
   "review.why.bad_mark": "アプリが確認したコミットを特定できなかったため、何も依頼しませんでした。もう一度確認してください。",
+  "review.why.owner_wait": "今は使える状態ではないため、何も依頼しませんでした。閉じてもう一度確認してください。",
   "review.done.mergeRefused": "何もマージしませんでした。{why}",
 };
