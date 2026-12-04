@@ -115,7 +115,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
 
 - **Where the owner meets it.** The Automations page is the one page Connected's capability shows (`automations`,
   `docs/runtime-adapter.md:168`), and a template's routines are on it from the first day, paused. Pause and Resume work there
-  (`switchAutomation`, `host.ts:1215`); New and Delete answer "not yet", while Customize › Memory and routines makes and
+  (`switchAutomation`, `host.ts:1215`); before item 238c, New and Delete answered "not yet" (they are built now: see below), while Customize › Memory and routines makes and
   removes the same routines (`makeRoutine` and `removeRoutine`, `host.ts:1186` and `:1202`). The owner meets two pages that
   disagree.
 - **Making one: no new route.** `POST /v1/routines` is the one way (`docs/pilot-api.md`, "Routines"), through `makeRoutine`.
@@ -128,7 +128,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
 - **Removing one.** `automations.remove` finds the row's routine as `switchAutomation` does (the row's `job` is the
   routine's id and its `bot` the routine's member, at the shop viewed) and calls `removeRoutine`: one path for both pages.
 - **Approval: `command`, for removing.** Removing deletes the routine, its runs and its clock (`docs/pilot-api.md:2621`).
-  Today it is `POST /v1/routines/remove` with exactly `{ routineId }`, behind the page's question and no approval (item 172's
+  Before 238b it was `POST /v1/routines/remove` with exactly `{ routineId }` (now refused, see below), behind the page's question and no approval (item 172's
   audit, `docs/decisions/172-thread-removal-approval.md:30`; item 175 kept it so for its own scope, "keep revocations,
   outpost/vault/Google/phone removal and routine-off immediate", `docs/decisions/175-removals-approval.md`). Before a second
   page reaches it, it takes the three server steps a conversation, a link and a fact take (row 238b), through

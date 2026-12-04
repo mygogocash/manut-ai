@@ -540,6 +540,14 @@ describe("removing a routine from the Automations page (item 238c)", () => {
     expect(sent(api).length).toBe(after);
   });
 
+  it("opens no ask for a schedule of the shop's own and says why, and an id that is neither is not found", async () => {
+    const { api, req } = await opened();
+    const before = api.calls.length;
+    expect(await refusal(req("routine.removal", { shop: SHOP_A.id, routine: "sched-own", name: "Stock check" }))).toEqual({ code: "not_yet", message: t("rt.notRoutine") });
+    expect(await refusal(req("routine.removal", { shop: SHOP_A.id, routine: "rt-9999-none", name: "x" }))).toMatchObject({ code: "not_found" });
+    expect(api.calls).toHaveLength(before);
+  });
+
   it("sends nothing for an unsettled ask, a no, or an ask for another routine", async () => {
     const { api, req } = await opened();
     const rows = (await req("automations.list", {})).automations as { id: string; bot: string; name: string }[];

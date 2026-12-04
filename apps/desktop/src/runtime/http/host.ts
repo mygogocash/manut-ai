@@ -1246,6 +1246,11 @@ export class HttpHost {
     this.noTeam(p.shop);
     const { shop, work } = this.ownedTeam(p.shop);
     const routineId = p.routine;
+    // A schedule of the shop's own is on the Automations page but is no routine: the owner is told why, as pause, resume and
+    // remove tell them through `routineOfRow`, and nothing is sent. Only an id that is neither is "not found".
+    if (typeof routineId === "string" && !work.routines.some((r) => r.id === routineId) && work.schedules.some((x) => x.id === routineId)) {
+      throw new OpError("not_yet", t("rt.notRoutine"));
+    }
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
     if (typeof p.name !== "string" || p.name.length === 0) throw new OpError("bad_request", t("rt.change.refused"));
     const json = await this.removalStep(shop, ROUTINE_REMOVAL_PATH, { routineId, name: p.name });

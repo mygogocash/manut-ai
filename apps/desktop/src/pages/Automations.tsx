@@ -127,12 +127,21 @@ export function AutomationsPage() {
         if (held?.key !== keyOf(a)) throw new Error(t("rt.change.refused"));
         // The destructive press settles yes, then consumes it. A refusal keeps the question open with the same yes, so a retry
         // never asks the owner again.
-        const approval = await held.intent.approve();
-        await s.automationDo(a.bot, a.id, action, approval.id);
+        // Keep or Escape while the yes is on its way drops the question, so nothing is sent for it: `perform` checks that the
+        // question still owns the press after the yes settles and before the delete is consumed.
+        let sent = false;
+        await held.intent.perform(() => removal.current === held, async (approval) => {
+          await s.automationDo(a.bot, a.id, action, approval.id);
+          sent = true;
+        });
+        if (!sent) return;
         if (removal.current === held) removal.current = null;
       } else await s.automationDo(a.bot, a.id, action);
       if (action === "remove" && s.ui.automation === keyOf(a)) s.openAutomations(null);
     } catch (e) {
+      // An opening that failed is cached by its intent, so a later press would only repeat it: the next press opens a new one.
+      const held = removal.current;
+      if (action === "remove" && held?.key === keyOf(a) && held.intent.failedToOpen) removal.current = { key: held.key, intent: removalAsk(s, a.id, a.name) };
       setErr(errorLine(e, nameOf(a.bot)));
     } finally {
       setBusy(null);
@@ -247,7 +256,7 @@ export function AutomationsPage() {
               {err}
             </p>
           )}
-          {adding && (connected ? <NewRoutineForm onDone={() => setAdding(false)} /> : <NewForm bots={bots} initial={bot?.name} onDone={() => setAdding(false)} />)}
+          {adding && (connected ? <NewRoutineForm key={s.shops.current ?? ""} onDone={() => setAdding(false)} /> : <NewForm bots={bots} initial={bot?.name} onDone={() => setAdding(false)} />)}
           {addingWatch && <NewWatchForm bots={bots} initial={bot?.name} onDone={() => setAddingWatch(false)} />}
           {shown.length === 0 ? (
             <div className="pg-empty" data-testid="auto-empty">
