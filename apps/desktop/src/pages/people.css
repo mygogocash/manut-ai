@@ -454,3 +454,8 @@
   gap: 8px;
   margin-top: 4px;
 }
+/* The helper's own hours reuse the cover's form; its sentences (the note, what was saved, the hours now) each take a whole row. */
+.people .coverform > p {
+  flex: 1 1 100%;
+  margin: 0;
+}
