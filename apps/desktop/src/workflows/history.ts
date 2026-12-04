@@ -55,7 +55,10 @@ export type BlockWhy =
   /** item 109: a webhook's delivery came for a workflow whose file is not in the folder, or is not a workflow now */
   | "unreadable"
   /** item 109: the person stopped the webhook's address while its delivery waited to start, so nothing started */
-  | "withdrawn";
+  | "withdrawn"
+  /** item 235: the project's folder was not, as the lane was made, the folder the run checked (a link put in its place), so the
+   *  shell made no lane and nothing ran */
+  | "swapped";
 
 export type RunState = "running" | "done" | "failed" | "stopped" | "skipped";
 
@@ -87,7 +90,7 @@ export interface RunRec {
 }
 
 const STATES: readonly RunState[] = ["running", "done", "failed", "stopped", "skipped"];
-const WHYS: readonly string[] = ["agent", "start", "send", "turn", "ended", "interrupted", "person", "off", "closed_lane", "app_closed", "closed", "asleep", "busy", "not_allowed", "changed", "missing", "link", "too_broad", "app_folder", "not_repo", "no_git", "unchecked", "moved", "no_lane", "config", "event", "unreadable", "withdrawn"];
+const WHYS: readonly string[] = ["agent", "start", "send", "turn", "ended", "interrupted", "person", "off", "closed_lane", "app_closed", "closed", "asleep", "busy", "not_allowed", "changed", "missing", "link", "too_broad", "app_folder", "not_repo", "no_git", "unchecked", "moved", "no_lane", "config", "event", "unreadable", "withdrawn", "swapped"];
 const BY: readonly string[] = ["person", "schedule", "webhook"];
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const short = (v: unknown, max: number): string | undefined => (typeof v === "string" && v && v.length <= max ? v : undefined);
