@@ -152,6 +152,12 @@ export interface Actions {
    *  `bots.update`. */
   teamPause(): Promise<TeamState>;
   teamResume(): Promise<TeamState>;
+  /** Adds a member to the viewed shop's team from its template (item 237e), and answers the team as it now stands. */
+  teamAdd(member: string): Promise<TeamState>;
+  /** Removing a member: the shared removal approval opened for exactly it, settled once, then consumed by the removal. */
+  teamRemoval(member: string): Promise<OpMap["team.removal"]["result"]>;
+  teamRemovalDecision(approval: OpMap["team.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
+  teamRemove(member: string, approval: string): Promise<TeamState>;
   /** Customize: what the team knows and its routines, straight from the runtime and never cached in the store (the page keeps
    *  its own copy). A list says the shop it was read for, and each change names that shop, so it never lands on another one
    *  because the switcher moved meanwhile. They reject with the runtime's own error: a refusal from the rules (`already_known`,
@@ -1232,6 +1238,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     teamState: () => bridge.request("team.state", {}),
     teamPause: () => bridge.request("team.pause", {}),
     teamResume: () => bridge.request("team.resume", {}),
+    teamAdd: (member) => bridge.request("team.add", { member }),
+    teamRemoval: (member) => bridge.request("team.removal", { member }),
+    teamRemovalDecision: (approval, approve) => bridge.request("team.removalDecision", { approval, approve }),
+    teamRemove: (member, approval) => bridge.request("team.remove", { member, approval }),
     memoryList: () => bridge.request("memory.list", {}),
     memoryRemember: (shop, text) => bridge.request("memory.remember", { shop, text }),
     memoryConfirm: (shop, fact) => bridge.request("memory.confirm", { shop, fact }),

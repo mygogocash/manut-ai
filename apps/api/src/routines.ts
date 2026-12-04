@@ -34,7 +34,9 @@ import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { workGate, type JobFlowEnv } from "./job-flow";
 import type { ModelProvider } from "./model-provider";
-import { callerOf, hasExactly, ownerActor, type PeopleEnv } from "./people";
+import { maskSecrets } from "@manut/mask-secrets";
+import { sha256Hex } from "./auth";
+import { bearer, callerOf, hasExactly, ownerActor, OWNER_SESSION, type PeopleEnv } from "./people";
 import { operatorIdentity } from "./pilot";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import type { ClaimAnswer, Question, RoutineRun, RoutineState, StoredRoutine, Team } from "./routine-store";
@@ -83,10 +85,21 @@ function isRoutinesPath(path: string): boolean {
     path === "/v1/questions/answer";
 }
 
+/// The owner's routes for who is on the AI team (item 237e): each one's store path and exactly the fields it takes. Adding
+/// a member from its template asks nothing, since it sends, posts, pays and deletes nothing and a member's work still asks
+/// first; removing one goes through the shared removal approval (removal-approval.ts): opened for the exact member,
+/// settled once by the owner, then consumed in the write that takes the member off.
+const MEMBER_ROUTES: Readonly<Record<string, { path: string; keys: string[] }>> = {
+  "POST /v1/team/add": { path: "/routines/team/add", keys: ["member"] },
+  "POST /v1/team/removal": { path: "/routines/team/removal", keys: ["member"] },
+  "POST /v1/team/removal/decision": { path: "/routines/team/removal/decision", keys: ["approval", "seenRevision", "approve"] },
+  "POST /v1/team/remove": { path: "/routines/team/remove", keys: ["member", "approval"] },
+};
+
 /// A session's routes: its own routines, its own team, and the answer to one of its own first-week questions.
 const SESSION_ROUTES = new Set(["GET /v1/routines", "POST /v1/routines", "POST /v1/routines/pause",
   "POST /v1/routines/resume", "POST /v1/routines/remove", "POST /v1/team/pause", "POST /v1/team/resume",
-  "POST /v1/questions/answer"]);
+  "POST /v1/questions/answer", ...Object.keys(MEMBER_ROUTES)]);
 
 /// Entry point from the Worker, after the ingress gates and the admin gate. Answers null for any other path.
 export async function routinesRoute(request: Request, url: URL, env: RoutineEnv, ctx: ExecutionContext):
@@ -115,6 +128,23 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   if (shop === undefined) return json({ error: "shop_unavailable" }, 503);
   if (shop === null) return json({ error: "not_found" }, 404);
   if (!body) return listRoutines(env, tenant, true);
+  const memberRoute = MEMBER_ROUTES[route];
+  if (memberRoute) {
+    if (!hasExactly(body, memberRoute.keys)) return json({ error: "invalid_request" }, 400);
+    // The store checks the owner again in the transaction that settles or removes, as memory's and the links' removals do.
+    const owner = memberRoute.path === "/routines/team/add" ? {} : { owner: caller.accountId ?? OWNER_SESSION,
+      ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}),
+      ...(memberRoute.path === "/routines/team/removal" ? { shopName: maskSecrets(shop.name) } : {}) };
+    const response = await routineWrite(env, tenant, memberRoute.path, { ...body, ...owner, actor: ownerActor(caller) });
+    if (!response || ![200, 400, 403, 404, 409, 410].includes(response.status)) {
+      await response?.body?.cancel();
+      return json({ error: "routines_unavailable" }, 503);
+    }
+    const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!answer) return json({ error: "routines_unavailable" }, 503);
+    // A change of members answers the team as every team read shows it.
+    return json(response.ok && answer.team ? { team: teamView(answer.team as Team) } : answer, response.status);
+  }
   // The log names the owner's linked account when an owner session made the change, as the owner's decisions do
   // (docs/several-shops.md), and the shop's own session otherwise.
   return change(route, env, tenant, body, ownerActor(caller));

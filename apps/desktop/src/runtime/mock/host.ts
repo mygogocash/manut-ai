@@ -1329,6 +1329,12 @@ export class MockHost {
       }
       return this.teamState();
     },
+    // Practice's sample team is fixed, so it offers no member to add and none to remove (its team state has no `templates`).
+    // Choosing the team is the connected runtime's, where the owner adds each member from its template (item 237e).
+    "team.add": () => { throw new OpError("not_yet", t("rt.notYet")); },
+    "team.removal": () => { throw new OpError("not_yet", t("rt.notYet")); },
+    "team.removalDecision": () => { throw new OpError("not_yet", t("rt.notYet")); },
+    "team.remove": () => { throw new OpError("not_yet", t("rt.notYet")); },
 
     // ---- what the team knows: every answer is the package's, with the clock and the units changed at the edge. The list is
     // the shop being viewed; a change acts on the shop its list was read for, as on the connected runtime.

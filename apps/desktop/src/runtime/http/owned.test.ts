@@ -264,7 +264,59 @@ describe("Mission Control", () => {
       routines: 2,
       running: [{ id: "worker-task-pim", title: "A post", bot: "pim", out: null }],
       holds: "routines",
+      templates: [],
     });
+  });
+});
+
+describe("choosing the team (item 237e)", () => {
+  it("offers the members not on the team, and adds one through POST /v1/team/add with exactly { member }", async () => {
+    const { api, req } = await opened({ team: { paused: false, since: null, members: [] } });
+    expect(await req("team.state", {})).toMatchObject({ members: [], templates: ["nam", "pim", "ton"] });
+    // only Buddy, who leads, until the owner adds someone
+    expect((await req("bots.list", {})).bots.map((b: { name: string }) => b.name)).toEqual(["buddy"]);
+    const added = await req("team.add", { member: "pim" });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/add", OWNER_A, { member: "pim" }]);
+    expect(added).toMatchObject({ members: ["pim"], templates: ["nam", "ton"] });
+    expect((await req("bots.list", {})).bots.map((b: { name: string }) => b.name)).toEqual(["buddy", "pim"]);
+  });
+
+  it("refuses here, sending nothing, a member who is no template or is already on, and a helper's change", async () => {
+    const { api, req } = await opened({ team: { paused: false, since: null, members: ["nam"] } });
+    const before = writes(api).length;
+    for (const member of ["kit", "buddy", "nam", 7]) expect(await refusal(req("team.add", { member })), String(member)).toMatchObject({ code: "not_found" });
+    expect(await refusal(req("team.removal", { member: "ton" }))).toMatchObject({ code: "not_found" });
+    expect(await refusal(req("team.remove", { member: "nam", approval: "made-up" }))).toMatchObject({ code: "approval_required" });
+    await req("shops.switch", { shop: SHOP_B.id });
+    expect(await refusal(req("team.add", { member: "ton" }))).toMatchObject({ code: "owner_only" });
+    expect(writes(api).slice(before)).toEqual([]);
+  });
+
+  it("removes a member only through the shared removal approval: opened for that member, settled once, consumed by the removal", async () => {
+    const { api, req } = await opened();
+    const approval = await req("team.removal", { member: "ton" });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/removal", OWNER_A, { member: "ton" }]);
+    // without the owner's yes nothing is sent
+    expect(await refusal(req("team.remove", { member: "ton", approval: approval.id }))).toMatchObject({ code: "approval_required" });
+    await req("team.removalDecision", { approval, approve: true });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/removal/decision", OWNER_A, { approval: approval.id, seenRevision: approval.revision, approve: true }]);
+    // the yes is for Ton alone
+    expect(await refusal(req("team.remove", { member: "nam", approval: approval.id }))).toMatchObject({ code: "approval_required" });
+    const after = await req("team.remove", { member: "ton", approval: approval.id });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/remove", OWNER_A, { member: "ton", approval: approval.id }]);
+    expect(after).toMatchObject({ members: ["nam", "pim"], templates: ["ton"] });
+    // consumed: the same approval removes nothing again
+    expect(await refusal(req("team.remove", { member: "ton", approval: approval.id }))).toMatchObject({ code: "not_found" });
+  });
+
+  it("keeps the member on a no", async () => {
+    const { api, req } = await opened();
+    const approval = await req("team.removal", { member: "pim" });
+    await req("team.removalDecision", { approval, approve: false });
+    const before = writes(api).length;
+    expect(await refusal(req("team.remove", { member: "pim", approval: approval.id }))).toMatchObject({ code: "approval_required" });
+    expect(writes(api).slice(before)).toEqual([]);
+    expect(await req("team.state", {})).toMatchObject({ members: ["nam", "pim", "ton"] });
   });
 });
 

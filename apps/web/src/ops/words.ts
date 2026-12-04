@@ -526,6 +526,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
       : "ran a routine",
   "team.paused": () => "paused everyone",
   "team.resumed": () => "resumed everyone",
+  "team.member_added": (entry) => `added ${entry.subject.memberId ?? "a member"} to the team`,
+  "team.member_removed": (entry) => `removed ${entry.subject.memberId ?? "a member"} from the team`,
   "template.applied": () => "set the shop up from a template",
   "question.answered": () => "recorded the owner's answer to a first-week question",
   // The owner's people (docs/people.md). The log holds ids only, so a name comes from the people list when it has one.
@@ -935,6 +937,8 @@ const SUBJECT_LABELS: readonly (readonly [string, string])[] = [
   ["threadId", "chat thread"],
   // A Stripe payment link, by Stripe's id for it (`cs_…`), which is not the link itself.
   ["checkoutId", "Stripe checkout"],
+  // A member of the AI team, by its roster id (`nam`, `pim`, `ton`).
+  ["memberId", "team member"],
 ];
 
 export function auditSubjectText(subject: Record<string, string>): string {

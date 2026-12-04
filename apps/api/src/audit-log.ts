@@ -70,6 +70,10 @@ export const AUDIT_ACTIONS = [
   "routine.ran",
   "team.paused",
   "team.resumed",
+  // The owner adding a member to the team from its template, or removing one through the shared removal approval (item
+  // 237e). Each names the member by its roster id (`nam`, `pim`, `ton`), which no person wrote.
+  "team.member_added",
+  "team.member_removed",
   "template.applied",
   "question.answered",
   // The people around the shop (people-store.ts): the owner's changes from their own session or through the console, and
@@ -221,6 +225,8 @@ export const AUDIT_SUBJECT_KEYS = [
   "threadId",
   // A Stripe Checkout Session's id (`cs_…`, stripe-payments.ts): the payment link it stands for is never kept.
   "checkoutId",
+  // A member of the AI team, by its roster id (`nam`, `pim`, `ton`, routine-store.ts), added or removed by the owner.
+  "memberId",
 ] as const;
 export type AuditSubject = Partial<Record<(typeof AUDIT_SUBJECT_KEYS)[number], string>>;
 

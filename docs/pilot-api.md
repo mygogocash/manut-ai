@@ -2649,6 +2649,21 @@ written: a routine made for it would set a clock that fires for nothing, every t
 never be a session, so its routines are the operator's until the operator links the owner's account: that account's
 owner session then has these routes for its shop ("Several shops", below), and the log names the account's id.
 
+**Choosing the team (item 237e, 4 Dec 2026).** The members are templates the owner adds, not made for them (the owner: "ok
+for agent just make it as template to let user spawn so not prebuilt for them"). A shop its owner makes (`POST /v1/shops/new`)
+starts with `members: []`, template or none; the template's routines and questions are kept, and a routine whose member is
+not on skips its runs (`member_off`) until the owner adds that member. A shop made before, or by an operator, keeps its
+members (`null` in the record still means every worker is on), and a template applied later no longer changes them. Only
+the owner's session has these routes, each a body of exactly the fields named; a helper is 403 `owner_only`, and there is
+no operator route:
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/team/add` | `{ member }` (`nam`, `pim` or `ton`) | `{ team: Team }`; 409 `already_on`; logged `team.member_added` with `{ memberId }` |
+| `POST /v1/team/removal` | `{ member }` | `{ request }`: the shared removal approval (`removal-approval.ts`, kind `member`, action `team.member.remove`, `{ tenant, shopName, memberId, name }`, ten minutes); 404 `not_on_team` |
+| `POST /v1/team/removal/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, settled once by the owner |
+| `POST /v1/team/remove` | `{ member, approval }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted |
+
 The console reads a shop's routines, makes one and pauses, resumes and removes them from its Routines page (the paragraph beside
 the Connections page's, above), each change asked first.
 
@@ -2699,7 +2714,8 @@ type RoutineRun = {
 type Team = {
   paused: boolean;               // Pause everyone
   since: string | null;
-  members: ("nam" | "pim" | "ton")[];  // the members on: all three, unless a shop template turned on fewer
+  members: ("nam" | "pim" | "ton")[];  // the members on: none at first for a shop its owner makes (they add each); all three
+                                       // for a shop kept from before, unless an operator's template turned on fewer
 };
 
 type RoutinesView = { tenant: string; team: Team; routines: Routine[] };
@@ -2798,7 +2814,8 @@ three, with no problem `checkTemplate` finds; anything else answers 400 `unknown
 Applying one:
 
 - records the template on the shop (`Shop.template` in the shop list);
-- turns on its members (`Team.members`): a routine whose member is not on is skipped (`member_off`);
+- turns on its members (`Team.members`) for a shop an operator makes; a shop its owner makes starts with none on, and the
+  owner adds each (item 237e, "Choosing the team" above). A routine whose member is not on is skipped (`member_off`);
 - makes its routines, each **paused** until the owner turns it on, so nothing runs by surprise. Each trigger is read
   from the template's words; "When a size drops under 3" is kept as stock below 3, and the routine's name keeps what it
   is for. A reminder is a `brief`, and a post is a `send`, which asks first. Pim drafts the new-arrivals post; Ton runs

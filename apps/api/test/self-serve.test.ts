@@ -158,7 +158,8 @@ describe("making a shop of one's own", () => {
     const template = templates().find((one) => one.id === id);
     expect(routines.body.routines).toHaveLength(template?.routines.length ?? 0);
     expect(routines.body.routines.every((routine) => routine.paused && routine.template === id)).toBe(true);
-    if (template) expect(routines.body.team.members).toEqual(template.team.filter((member) => member !== "kit"));
+    // No member is made for the owner, template or none: the owner adds each from its template (item 237e).
+    expect(routines.body.team.members).toEqual([]);
     expect((await asSession(owner, "GET", "/v1/approvals?state=open")).status).toBe(200);
     // The first-week questions are kept, as an operator's template keeps them.
     const questions = await admin<{ template: string | null; questions: { text: string }[] }>("GET",
