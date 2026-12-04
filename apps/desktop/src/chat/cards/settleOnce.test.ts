@@ -329,8 +329,15 @@ describe("no second way round", () => {
   it("gives the second window no ledger, no approval store and no chat input of its own", () => {
     for (const f of files.filter((f) => f.startsWith(root + "windows/"))) {
       const text = readFileSync(f, "utf8").replace(/\/\/.*$/gm, "");
-      expect(text, f).not.toMatch(/InMemoryApprovalStore|approval-core|chat_input|core_answer|coreAnswer|approval\.respond|respondApproval|respondClarify/);
+      expect(text, f).not.toMatch(/InMemoryApprovalStore|approval-core|chat_input|core_answer|coreAnswer|core_outbox|outboxTake|outboxDone|approval\.respond|respondApproval|respondClarify/);
     }
+  });
+
+  // Item 219: a turn's end work is taken from the core's outbox by main's page alone (the core refuses any other window), reached
+  // from the shell's host and taken in one place, so no surface runs an end's work a second time.
+  it("takes a turn's end work from the core's outbox in one place", () => {
+    expect(holding(/"core_outbox_(take|done|post|settle)"/)).toEqual(["sessions/host.tauri.ts"]);
+    expect(holding(/\.outboxTake\(/)).toEqual(["sessions/sessions.ts"]);
   });
 
   // Item 216: an agent's ask is decided in the core (`core_answer`), reached from the shell's host alone and called from the one

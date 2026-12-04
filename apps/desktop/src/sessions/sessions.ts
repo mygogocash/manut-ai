@@ -36,7 +36,7 @@ import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
 import { foldJournal, olderThan } from "./journalFold";
-import { getHost, type ChatEvent, type ChatInput, type HeldChat, type PastChat, type SessionHost } from "./host";
+import { getHost, type ChatEvent, type ChatInput, type HeldChat, type OutboxEffect, type PastChat, type SessionHost } from "./host";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
 import { answerInCore, LOCAL_OWNER } from "./coreAnswer";
 import { localBot } from "../peers/peerKey";
@@ -739,6 +739,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       replayVerdicts.clear();
       // what the helper replayed may have ended the turn: nothing is left to end it, so its place is back (item 259)
       if (!working(id)) giveBack(id);
+      // a chat of the app's own process taken up: the work of each turn that ended while no page listened, or whose page went
+      // before it was done, waits in the core's outbox, and is taken once here, now that the replay has drawn the chat (item 219)
+      if (proc.local) void workOutbox(id, true);
       return;
     }
     if (proc.kept || ev.replay === true || typeof ev.daemon_event === "string") daemonAsks.observe(id, ev);
@@ -774,8 +777,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           replayVerdicts.set(got.ask.request_id, dialVerdict(got.ask, got.ctx));
         }
         dispatchChat(id, ev, true);
-        // a turn that ended while no page had handled its end (item 213): what is safe late runs once, here
-        if (ev.event === "turn.end" && ev.unhandled === true && proc.local) lateTurnEnd(id, proc, ev);
       }
       return;
     }
@@ -977,8 +978,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           if (tasks && w) void noteChatPull(tasks, keys.get(id) ?? "", ev, { cwd: w.root, root: w.root, ...(w.home ? { home: w.home } : {}), ...(own ? { branch: own } : {}) }).catch(() => undefined);
         }
         if (ev.event === "turn.end") afterTurn(id, ev.outcome === "interrupted");
+        // the end's work is in the core's outbox (item 219): the core kept the Rewind point itself, and the page takes the rest
+        const worked = ev.event === "turn.end" && Array.isArray(ev.outbox) && !!host.outboxTake;
         // the files as the turn left them: what changes before the next turn reads as changed by hand (rewind.ts)
-        if (ev.event === "turn.end") turns.afterTurn(id);
+        if (ev.event === "turn.end" && !worked) turns.afterTurn(id);
         // a turn began, the person's or the agent's own: the rewind before it can no longer be brought back
         if (ev.event === "turn.start") turns.turnStarted(id);
         if (ev.event === "turn.end" && proc.signedOut) {
@@ -988,48 +991,48 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // the agent may have titled the conversation during the turn
         // a new turn: the finished one its row still showed is behind it
         if (ev.event === "turn.start" && state.unseen[id] === "end") seen(id);
-        if (ev.event === "turn.end") {
+        if (worked) void workOutbox(id, false);
+        else if (ev.event === "turn.end") {
           // an answer the person did not watch arrive: the row says it finished until they open it
           if (ev.outcome === "done") flag(id, "end");
           void readAgentTitle(id);
           void readBranch(id);
           if (ev.outcome === "done") void writeTitle(id);
-          // handled: a page that loads after this one does not take it for a turn end no page handled (item 213)
-          ackTurn(proc, ev);
         }
     }
   };
 
-  /** Tell the shell this page has handled a turn's end (`chat_seq`, item 213), at once or as soon as the shell has given the
-   *  process's id: an adoption's replay comes before the id does. */
-  const ackTurn = (proc: ChatProc, ev: ChatEvent) => {
-    const seq = ev.chat_seq;
-    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= 0 || !host.chatAck) return;
-    if (proc.hostId === undefined) (proc.acks ??= []).push(seq);
-    else void host.chatAck(proc.hostId, seq).catch(() => undefined);
-  };
-  const flushAcks = (proc: ChatProc) => {
-    const acks = proc.acks;
-    proc.acks = undefined;
-    if (acks?.length && proc.hostId !== undefined && host.chatAck) void host.chatAck(proc.hostId, Math.max(...acks)).catch(() => undefined);
-  };
-
-  /** A turn of a chat taken up after a reload whose end no page handled (item 213, the study's section 4): it ended while Manut AI
-   *  reloaded, or its page went before saying it had handled it. The replay has marked it finished; what runs now is only what is
-   *  safe late and needs nothing the old page kept of the turn: the row's finished mark, the notification (until row 216 sends every
-   *  one from the core), the agent's title and the branch, and a title run, which `wantsTitle` skips once the chat has a title. The
-   *  turn says that its other follow-ups may not have run. No held message is sent and no helper, reach or workflow hears it. */
-  const lateTurnEnd = (id: string, proc: ChatProc, ev: ChatEvent) => {
+  /** Take session `id`'s turn-end work from the core's outbox and run it (item 219, `session_core/outbox.rs`): each effect is marked
+   *  taken by this page before it is handed over, and done once it has run, so a page that goes in between leaves the core to say
+   *  what happens to it. `late`: the chat was just taken up after a reload, so what it is handed belongs to turns that ended while no
+   *  page listened, which also notify here (a live end notifies as it is dispatched) and say in one line that the follow-ups not yet
+   *  in the outbox (Start helpers, a reach, a workflow's next step, test lines, a pull request's link) may not have run. Every effect
+   *  run here only reads or records what is already so, so one handed over again after a reload changes nothing. */
+  const workOutbox = async (id: string, late: boolean): Promise<void> => {
+    if (!host.outboxTake) return;
+    const effects = await host.outboxTake(id).catch(() => [] as OutboxEffect[]);
     const key = keys.get(id);
-    if (!key) return;
-    store().dispatch({ type: "system.note", bot: key, text: tr("ss.turnEndedReloading"), now: Date.now() });
-    const end = { ...ev, replay: undefined, unhandled: undefined, daemon_event: undefined };
-    notify?.({ ...end, bot: key } as unknown as BridgeEvent);
-    if (ev.outcome === "done") flag(id, "end");
-    void readAgentTitle(id);
-    void readBranch(id);
-    if (ev.outcome === "done") void writeTitle(id);
-    ackTurn(proc, ev);
+    const done: string[] = [];
+    const runs: Promise<unknown>[] = [];
+    const ended = new Map<number, string>();
+    for (const e of effects) {
+      // what acts or asks the person is not raised by the core yet; the next slice offers it (`docs/decisions/219-core-turn-end.md`)
+      if (e.state !== "taken" || e.class !== "reads") continue;
+      ended.set(e.turn, e.outcome);
+      if (e.kind === "finished" && e.outcome === "done") flag(id, "end");
+      else if (e.kind === "agent_title") runs.push(readAgentTitle(id));
+      else if (e.kind === "branch") runs.push(readBranch(id));
+      else if (e.kind === "title_run") runs.push(writeTitle(id));
+      done.push(e.id);
+    }
+    if (late && key)
+      for (const outcome of ended.values()) {
+        store().dispatch({ type: "system.note", bot: key, text: tr("ss.turnEndedReloading"), now: Date.now() });
+        notify?.({ event: "turn.end", outcome, bot: key } as unknown as BridgeEvent);
+      }
+    // done once each has run: a page that goes first leaves them to the next page, which reads the same things again
+    await Promise.allSettled(runs);
+    if (done.length) await host.outboxDone?.(done).catch(() => undefined);
   };
 
   /** Mark the session's chat loaded in the store (empty, or with the messages saved before a restart), so the
@@ -1074,7 +1077,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
             ? [true]
             : [];
       proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), r.forkFrom ?? resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode, ...tail);
-      flushAcks(proc);
       // it said it is not signed in before manut knew its id: it is ended already, so only the process goes
       if (proc.signedOut) {
         void host.chatClose(proc.hostId).catch(() => undefined);
@@ -1152,7 +1154,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (procs.get(id) === proc) procs.delete(id);
       return false;
     }
-    flushAcks(proc);
     if (procs.get(id) !== proc) {
       // closed while it was being taken up: it stops, as a chat closed while starting does
       void host.chatClose(proc.hostId).catch(() => undefined);

@@ -39,7 +39,6 @@ async function rig(options: { replay?: ChatEvent[]; undelivered?: boolean } = {}
     on({ event: "session.live" });
     return id;
   };
-  host.chatAck = async () => {};
   const written: ChatInput[] = [];
   host.chatInput = async (_id: number, input: ChatInput) => { written.push(input); };
   // the core: the first valid answer settles an ask, every other hears who decided; a delivery that fails stays decided
