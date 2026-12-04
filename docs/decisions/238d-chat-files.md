@@ -1,0 +1,11 @@
+# Item 238d: text files in Buddy's chat
+
+The design is `docs/connected-writes.md`, section 3. Each call below is one this slice made inside that design.
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 4 Dec 2026 | The newest file's own fenced bytes are added to Buddy's 48,000-token budget when no limit is set (`buildBuddyChat`), and files kept in earlier turns count inside the budget and go with their turns, oldest first | 20,000 Thai characters are 60,000 bytes, more than the whole budget, so the newest message (which never goes) could not have fitted beside the owner's 8,000 characters. Adding the file's room keeps everything else as it was without a file; a call with a long file costs more, still held against the shop's cap before the call | Claude | Set `limitTokens` in `chat.ts`, or drop `fileRoom` in `buildBuddyChat` and cap the file lower |
+| 4 Dec 2026 | Inside a file, every run of three or more angle brackets is spread apart (`> > >`), and the name has the title's shape (one line, no double quote) | So nothing in a file can write `file>>>` or `<<<file` and end or open a fence; the same rule the facts' fence uses (`oneMaskedLine`). The kept file and the export hold the words as the owner gave them, masked; only the model's copy is spread | Claude | `spreadFences` in `packages/agent-prompts/src/index.ts` |
+| 4 Dec 2026 | The order of a message to the model is words, the sent-on mark, the file, then the note | The design says after the words and any mark; the note is Manut AI's last word for that one message and stays last, as it was | Claude | `newestContent` in `packages/agent-prompts/src/index.ts` |
+| 4 Dec 2026 | A file's name refuses a double quote, as a sent-on title does, rather than having it replaced | The design says the name is one line "as `sentOnFrom` is", and the fence names it between double quotes; the desktop can replace a quote in a file's name before it sends | Claude | `isFileName` in `apps/api/src/chat-store.ts` |
+| 4 Dec 2026 | `files_full` is checked in `admit`, before the message is counted in the hour, and again at the commit; the thread keeps a count (`files`) rather than counting its messages | A refused file costs the owner nothing, and a thread of 1,000 messages is never read whole to count | Claude | `admit` and `commit` in `apps/api/src/chat-store.ts` |
