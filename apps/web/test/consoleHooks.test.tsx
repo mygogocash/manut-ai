@@ -5,7 +5,7 @@ import { useDebounced } from "../src/ops/console/useDebounced";
 import { IDLE_MS, useIdleTimeout } from "../src/ops/console/useIdleTimeout";
 import { useNarrow } from "../src/ops/console/useNarrow";
 import { useOnline } from "../src/ops/console/useOnline";
-import { READ_CONCURRENCY, RECHECK_MS, REREAD_MS, useShopReadings } from "../src/ops/console/useShopReadings";
+import { READ_CONCURRENCY, READ_TIMEOUT_MS, RECHECK_MS, REREAD_MS, useShopReadings } from "../src/ops/console/useShopReadings";
 import { deferred, stubApi } from "./helpers";
 
 describe("whether the browser is online", () => {
@@ -320,6 +320,76 @@ describe("each shop's spend and routines, read a few at a time", () => {
     expect(open).toBe(0);
     expect([...result.current.byTenant.values()].every((reading) => reading.usage.status === "ok" && reading.routines.status === "ok")).toBe(true);
     expect(result.current.byTenant.size).toBe(20);
+  });
+
+  it("counts the reads of another drawing of the page, so the menu's Shops button does not give it a fresh six", async () => {
+    vi.useFakeTimers();
+    let open = 0;
+    const wait = <T,>(value: T) =>
+      new Promise<T>((resolve) => {
+        open += 1;
+        // Never answered: what matters here is how many are asked for.
+        void resolve;
+        void value;
+      });
+    const tenants = Array.from({ length: 20 }, (_, i) => `t${i}`);
+    const api = stubApi({ getModelUsage: (tenant: string) => wait(usageOf(tenant)), getRoutines: (tenant: string) => wait(routinesOf(tenant)) });
+    const first = renderHook(() => useShopReadings(api, tenants, false));
+    await settle(0);
+    expect(open).toBe(READ_CONCURRENCY);
+    // The page is left and drawn again, its reads still on their way.
+    first.unmount();
+    renderHook(() => useShopReadings(api, tenants, false));
+    await settle(0);
+    expect(open).toBe(READ_CONCURRENCY);
+    // Another client has its own places.
+    const other = stubApi({ getModelUsage: (tenant: string) => wait(usageOf(tenant)), getRoutines: (tenant: string) => wait(routinesOf(tenant)) });
+    renderHook(() => useShopReadings(other, tenants, false));
+    await settle(0);
+    expect(open).toBe(READ_CONCURRENCY * 2);
+  });
+
+  it("gives up on a read that has not come back by the deadline, says it could not be read, and gives its place to the next", async () => {
+    vi.useFakeTimers();
+    const asked: string[] = [];
+    const late: (() => void)[] = [];
+    // Three shops whose two reads never come back, in time, and five that answer at once.
+    const stalled = new Set(["t0", "t1", "t2"]);
+    const answer = <T,>(tenant: string, value: T) => {
+      asked.push(tenant);
+      return stalled.has(tenant)
+        ? new Promise<T>((resolve) => late.push(() => resolve(value)))
+        : Promise.resolve(value);
+    };
+    const tenants = Array.from({ length: 8 }, (_, i) => `t${i}`);
+    const api = stubApi({
+      getModelUsage: (tenant: string) => answer(tenant, usageOf(tenant)),
+      getRoutines: (tenant: string) => answer(tenant, routinesOf(tenant)),
+    });
+    const { result } = renderHook(() => useShopReadings(api, tenants, false));
+    await settle(0);
+    // The six stalled reads hold every place, and nothing else is asked for.
+    expect(asked).toHaveLength(READ_CONCURRENCY);
+    const lateAnswers = late.splice(0);
+    await settle(READ_TIMEOUT_MS - 1);
+    expect(asked).toHaveLength(READ_CONCURRENCY);
+    expect(result.current.byTenant.get("t3")?.usage.status ?? "pending").toBe("pending");
+    // At the deadline they are given up on, and the five shops that answer are read at last (the shops that failed are asked
+    // again by the recheck that falls at the same moment, which is not what this is about).
+    await settle(1);
+    expect(asked.slice(READ_CONCURRENCY, READ_CONCURRENCY + 10)).toEqual(["t3", "t3", "t4", "t4", "t5", "t5", "t6", "t6", "t7", "t7"]);
+    for (const tenant of stalled) {
+      expect(result.current.byTenant.get(tenant)?.usage.status).toBe("failed");
+      expect(result.current.byTenant.get(tenant)?.routines.status).toBe("failed");
+    }
+    for (const tenant of ["t3", "t4", "t5", "t6", "t7"]) {
+      expect(result.current.byTenant.get(tenant)?.usage.status).toBe("ok");
+      expect(result.current.byTenant.get(tenant)?.routines.status).toBe("ok");
+    }
+    // A request that lands after it was given up on changes nothing: the shop says it could not be read until it is read again.
+    for (const answerLate of lateAnswers) answerLate();
+    await settle(0);
+    expect(result.current.byTenant.get("t0")?.usage.status).toBe("failed");
   });
 
   it("says a read that failed is failed, and a state whose routines failed is not told as anything else", async () => {

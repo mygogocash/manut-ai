@@ -14,6 +14,52 @@ export const REREAD_MS = 60_000;
 export const RECHECK_MS = 15_000;
 /// Answers that arrive within this long of each other are drawn together, so a long table is not drawn once for every read.
 const FLUSH_MS = 80;
+/// A read that has not answered after this long is given up on: it is shown as one that could not be read, and its place goes to
+/// the next read. The client has no way to take a request back, so it may still land later, and its answer is dropped. Without a
+/// deadline, six requests that never came back would hold every place, and no Refresh, page or reconnect could read again until
+/// the page was loaded afresh.
+export const READ_TIMEOUT_MS = 30_000;
+
+/// What a read that ran out of time failed with. It is not an `ApiError`, so it is never taken for the key being refused.
+class ReadTimedOut extends Error {
+  constructor() {
+    super("read_timed_out");
+  }
+}
+
+/// The read's own answer, or a failure when it has not come by `READ_TIMEOUT_MS`.
+function withDeadline<T>(read: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new ReadTimedOut()), READ_TIMEOUT_MS);
+    read.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+type Pool = { inFlight: number; waiting: (() => void)[] };
+
+/// The reads on their way, one pool for each API client. A round that is dropped for a new one (a Refresh, a page of a long table,
+/// the browser back online) cannot take back the reads it already sent, so a limit kept by each round alone would let the new
+/// round's six workers start on top of the old round's six, and one kept by each drawing of the page would let the menu's Shops
+/// button do the same. Kept by client, the limit holds for everything that reads through it.
+const pools = new WeakMap<PilotApi, Pool>();
+
+function poolOf(api: PilotApi): Pool {
+  let pool = pools.get(api);
+  if (!pool) {
+    pool = { inFlight: 0, waiting: [] };
+    pools.set(api, pool);
+  }
+  return pool;
+}
 
 const PENDING: ShopReading = { usage: { status: "pending" }, routines: { status: "pending" } };
 
@@ -44,10 +90,6 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
   latest.current = byTenant;
   const nextMode = useRef<Mode>("unread");
   const wasPaused = useRef(false);
-  /// The reads on their way, counted across rounds. A round that is dropped for a new one (a Refresh, a page of a long table, the
-  /// browser back online) cannot take back the reads it already sent, so a limit kept by each round alone would let the new
-  /// round's six workers start on top of the old round's six, and a person who presses Refresh again and again would stack them.
-  const pool = useRef<{ inFlight: number; waiting: (() => void)[] }>({ inFlight: 0, waiting: [] });
   const key = tenants.join("\n");
 
   const reload = useCallback(() => {
@@ -93,7 +135,7 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
     const readUsage = async (tenant: string) => {
       let reading: Reading<ModelUsage>;
       try {
-        reading = { status: "ok", value: await api.getModelUsage(tenant), at: Date.now() };
+        reading = { status: "ok", value: await withDeadline(api.getModelUsage(tenant)), at: Date.now() };
       } catch (error) {
         if (!cancelled && isAuthError(error)) setRefused(true);
         reading = { status: "failed", error };
@@ -103,7 +145,7 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
     const readRoutines = async (tenant: string) => {
       let reading: Reading<RoutinesView>;
       try {
-        reading = { status: "ok", value: await api.getRoutines(tenant), at: Date.now() };
+        reading = { status: "ok", value: await withDeadline(api.getRoutines(tenant)), at: Date.now() };
       } catch (error) {
         if (!cancelled && isAuthError(error)) setRefused(true);
         reading = { status: "failed", error };
@@ -120,13 +162,14 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
 
     // A place among the reads on their way, waited for in the order asked. A waiter that is woken checks again, since a read may
     // have taken the place in between, and a worker that gets one when its round is over gives it straight back.
+    const pool = poolOf(api);
     const acquire = async () => {
-      while (pool.current.inFlight >= READ_CONCURRENCY) await new Promise<void>((resolve) => pool.current.waiting.push(resolve));
-      pool.current.inFlight += 1;
+      while (pool.inFlight >= READ_CONCURRENCY) await new Promise<void>((resolve) => pool.waiting.push(resolve));
+      pool.inFlight += 1;
     };
     const release = () => {
-      pool.current.inFlight -= 1;
-      pool.current.waiting.shift()?.();
+      pool.inFlight -= 1;
+      pool.waiting.shift()?.();
     };
 
     const round = async (mode: Mode) => {
