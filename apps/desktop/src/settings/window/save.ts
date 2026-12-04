@@ -40,6 +40,10 @@ export function reasonOf(error: unknown): string | null {
 
 const isThenable = (v: unknown): v is PromiseLike<unknown> => typeof v === "object" && v !== null && typeof (v as { then?: unknown }).then === "function";
 
+/** What a handler returns when it made no change and saved nothing, because all it did was ask a question first (the Alpha channel's
+ *  confirm): the row then says nothing, and what it said before stands. Any other return, a promise included, is a change. */
+export const NO_CHANGE: unique symbol = Symbol("no change");
+
 export interface Saver {
   view: SaveView;
   /** Make a change: `apply` saves it (a plain call, or a promise for one that goes to the server); `undo` puts the old value back when it
@@ -62,6 +66,15 @@ export function useSave(): Saver {
   }, []);
 
   const run = useCallback((apply: () => unknown, undo?: () => void) => {
+    let result: unknown;
+    let thrown: { error: unknown } | null = null;
+    try {
+      result = apply();
+    } catch (error) {
+      thrown = { error };
+    }
+    // a handler that only asked a question made no change, so there is nothing to say and what was said before stands
+    if (!thrown && result === NO_CHANGE) return;
     const mine = ++latest.current;
     if (timer.current) clearTimeout(timer.current);
     const fail = (error: unknown) => {
@@ -74,13 +87,7 @@ export function useSave(): Saver {
       step({ type: "done" });
       timer.current = setTimeout(() => live.current && step({ type: "clear" }), SAVED_MS);
     };
-    let result: unknown;
-    try {
-      result = apply();
-    } catch (error) {
-      fail(error);
-      return;
-    }
+    if (thrown) return fail(thrown.error);
     if (isThenable(result)) {
       step({ type: "start" });
       result.then(done, fail);

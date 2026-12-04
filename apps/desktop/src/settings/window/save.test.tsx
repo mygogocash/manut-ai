@@ -3,7 +3,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextSave, reasonOf, SAVED_MS, useSave, type Saver, type SaveView } from "./save";
+import { NO_CHANGE, nextSave, reasonOf, SAVED_MS, useSave, type Saver, type SaveView } from "./save";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -110,6 +110,31 @@ describe("useSave", () => {
     await act(async () => failFirst(new Error("late")));
     // the first one's refusal comes after the second was saved: it undoes nothing and shows nothing
     expect(undoFirst).not.toHaveBeenCalled();
+    expect(phase()).toBe("saved");
+  });
+
+  it("says nothing for a handler that only asked a question, and what the row said before stands with its own timer", () => {
+    act(() => saver.run(() => undefined));
+    act(() => saver.run(() => NO_CHANGE));
+    expect(phase()).toBe("saved");
+    // the question did not restart the 2 seconds, and did not end them
+    act(() => void vi.advanceTimersByTime(SAVED_MS));
+    expect(phase()).toBe("idle");
+    act(() => saver.run(() => NO_CHANGE));
+    expect(phase()).toBe("idle");
+  });
+
+  it("leaves a failure standing, and a change still going out going, when the next handler only asked a question", async () => {
+    await act(async () => saver.run(() => Promise.reject(new Error("No network."))));
+    act(() => saver.run(() => NO_CHANGE));
+    expect(saver.view).toEqual({ phase: "failed", why: "No network." });
+
+    let finish: () => void = () => undefined;
+    act(() => saver.run(() => new Promise<void>((resolve) => (finish = resolve))));
+    act(() => saver.run(() => NO_CHANGE));
+    expect(phase()).toBe("saving");
+    // the earlier change is still the current one, so its answer is still heard
+    await act(async () => finish());
     expect(phase()).toBe("saved");
   });
 
