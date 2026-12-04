@@ -184,6 +184,12 @@ const REMOVE_ROUTINE_PATH = "/v1/routines/remove";
 /** What the API's refusals of a new routine say in words of their own: its limit, and the package's and the API's own reasons for
  *  what is wrong with one. Any other is "did not make this change" (`not_found` is the generic 404's). */
 const routineWords = (code: string): string | null => (code === "full" ? t("routines.err.full", { max: MAX_ROUTINES }) : problemWords(code));
+/** The owner's night-replies allowance on a routine (item 237j): turned on, and taken back. */
+const ALLOW_ROUTINE_PATH = "/v1/routines/allowance";
+const REVOKE_ROUTINE_PATH = "/v1/routines/allowance/revoke";
+/** What the API's two refusals of a grant say in words of the owner's: the routine does not reply, or does not run at night. */
+const allowanceWords = (code: string): string | null =>
+  code === "not_a_reply_routine" ? t("routines.night.err.notReply") : code === "not_a_night_window" ? t("routines.night.err.notNight") : null;
 
 /** The shop a read names by id, among its shops. */
 const partOf = (s: ShopSnapshot | null, shop: string): ShopPart | undefined => s?.shops?.find((p) => p.shop.id === shop);
@@ -251,19 +257,19 @@ type Recent = { records: ShopApproval[] } | { left: Departure };
 const scheduleSig = (s: ShopSnapshot) =>
   JSON.stringify([
     s.schedules.map((x) => [x.id, x.name, x.revision, x.enabled, x.nextFire, x.hour, x.minute, x.weekdays]),
-    (s.routines ?? []).map((r) => [r.id, r.name, r.member, r.when, r.paused, r.next, r.asksFirst]),
+    (s.routines ?? []).map((r) => [r.id, r.name, r.member, r.when, r.paused, r.next, r.asksFirst, r.allowance?.grantedAt ?? null, r.allowable]),
   ]);
 
 /** The signature of what the team shows: who is on it, and each one's status, work and pause. */
 const teamSig = (s: ShopSnapshot | null) => JSON.stringify(team(s).map((b) => [b.name, b.status, b.running, b.paused ?? false]));
 
-/** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
 /** The API's refusals of a change to who is on the team (item 237e), in words; null for one the general words cover. */
 const memberWords = (code: string): string | null =>
   code === "already_on" ? t("team.members.alreadyOn") : code === "not_on_team" ? t("team.members.notOn")
     : code === "approval_expired" ? t("team.members.expired") : null;
 
-const TEAM_CHANGES = new Set(["team.pause", "team.resume", "team.add", "team.removal", "team.removalDecision", "team.remove","routine.create", "routine.pause", "routine.resume", "routine.remove", "automations.pause", "automations.resume"]);
+/** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
+const TEAM_CHANGES = new Set(["team.pause", "team.resume", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.remove", "automations.pause", "automations.resume"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is: a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -1271,6 +1277,22 @@ export class HttpHost {
     return teamRoutineRow(routine);
   }
 
+  /** Turns the owner's night-replies allowance on or off for one of `shop`'s routines (item 237j): `POST /v1/routines/allowance` with
+   *  exactly `{ routineId, scope: "order_status_reply" }`, or `POST /v1/routines/allowance/revoke` with exactly `{ routineId }`. Only a
+   *  routine the read lists for that shop is sent, and a helper's shop is refused `owner_only` with nothing sent, as every change is.
+   *  The API's refusals for a routine that is not a reply routine or not a night window are said in words; its answer is the routine
+   *  as it now stands, shown at once. */
+  private async allowNightReplies(named: unknown, routineId: unknown, on: boolean): Promise<RoutineRow> {
+    const { shop, work } = this.ownedTeam(named);
+    if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
+    const body = on ? { routineId, scope: "order_status_reply" } : { routineId };
+    const json = (await this.change(shop, on ? ALLOW_ROUTINE_PATH : REVOKE_ROUTINE_PATH, body, allowanceWords)) as { routine?: unknown } | null;
+    const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
+    if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
+    this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routine.id ? routine : r)) }));
+    return teamRoutineRow(routine);
+  }
+
   /** A person in no shops has no team to give routines to: only their own sign-in's schedules, which no session changes. The API
    *  answers a person's own sign-in 404, so nothing is sent for it. */
   private noTeam(named: unknown): void {
@@ -1680,6 +1702,8 @@ export class HttpHost {
       "routine.create": (p) => this.makeRoutine(p),
       "routine.pause": async (p) => ({ routine: await this.switchRoutine(p.shop, p.routine, false) }),
       "routine.resume": async (p) => ({ routine: await this.switchRoutine(p.shop, p.routine, true) }),
+      "routine.allowNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, true) }),
+      "routine.stopNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, false) }),
       "routine.remove": (p) => this.removeRoutine(p),
       // Customize › Connections: the shop's vault and outposts, with the owner's session (connections.ts).
       ...connectionHandlers(this.ownerLink()),

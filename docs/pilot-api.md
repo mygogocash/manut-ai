@@ -2682,6 +2682,35 @@ the Connections page's, above), each change asked first.
 Making, pausing, resuming or removing a routine needs neither a switch nor the owner's consent: nothing runs then. Every
 run reads both.
 
+**Night replies without asking** (item 237j, 4 Dec 2026; the owner's "yes" is `docs/decisions/237f-night-replies.md`, the
+calls `docs/decisions/237j-night-replies-on.md`). The owner's session alone turns on approval-core's standing allowance
+(`packages/approval-core/src/allowance.ts`) for one reply routine, and turns it off; no operator route has it, and a helper's
+session answers 403 `owner_only`. Every routine starts without one, a template's included.
+
+| Method and path | Body, exactly | Answer |
+| --- | --- | --- |
+| `POST /v1/routines/allowance` | `{ routineId, scope: "order_status_reply" }` | `{ routine }` with its `allowance`. 409 `not_a_reply_routine` or `not_a_night_window` (the window must cross midnight); one already on answers unchanged and logs nothing |
+| `POST /v1/routines/allowance/revoke` | `{ routineId }` | `{ routine }` with `allowance: null`, from that instant; none on answers unchanged |
+
+Each routine in `RoutinesView` carries `allowance: { id, scope, from, to, timeZone, grantedAt } | null` (the window copied when
+it was granted, so changing the routine's hours never widens it) and `allowable` (a reply routine on a night window). Each change
+is `allowance.granted` or `allowance.revoked` in the audit log, naming the routine and the allowance.
+
+A run of such a routine, once Nam has drafted the reply and only past the connection's practice mode with both switches on: the
+runner claims an order status only when the customer's message names exactly one order the shop has recorded a payment for, asks
+where it is, and says nothing about money (`apps/api/src/night-replies.ts`; the model's words are never read for it). With no
+claim nothing is opened and the draft waits, as before. With one, the reply is proposed through the pilot's reply flow, the
+ordinary `reply` request opening with it (the claim beside the text in its `detail`), and only then the task object's
+`POST /requests/:id/allowance` (the runner's own mark, `x-routines`, with exactly the `{ allowanceId }` the runner saw) reads the
+routine's current allowance from the routine's own record (the shop object's `GET /routines/allowance`, for the routine the
+reply's claim names) as the last step before the settle, and hands approval-core's `settleByAllowance` only that one, and only if
+its id is still the one the runner saw: a Turn off, or a Turn off and on again, that lands after the runner's read answers
+`{ settled: false, reason: "revoked" | "changed" }` and settles nothing. A covered reply settles once through the same `settleSync` a press uses, decided by
+`allowance:<id>` as the owner, and is sent through the broker's begin and finish; the log adds `reply.allowed`, naming the routine,
+the allowance and the reply's action, whose record keeps the exact text. Anything not covered (outside the window, longer than
+400 characters, money words, an allowance turned off) stays proposed for the owner, whose LINE card goes out as for any proposed
+reply.
+
 Pause everyone stops every start of work in the shop, not only the routines' clocks: while the team is paused nothing new starts,
 whether from a routine's clock, an operator's `POST /v1/admin/workers/run` (409 `team_paused`) or the owner's ask for a month of
 the books (`POST /v1/google/books`, 409 `team_paused`, "Google Sheets for Ton's books", below). A job already started is not

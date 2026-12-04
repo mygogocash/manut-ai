@@ -7,7 +7,7 @@
 // until this runtime answers it. Features the runtime does not have (see `RuntimeCapabilities`) still answer: a read
 // comes back empty and a write is refused with `unsupported`, so a stray call can never hang a screen.
 import { buddyPrompt } from "@manut/agent-prompts";
-import { InMemoryApprovalStore, openTransition, decideTransition, type ApprovalRecord } from "@manut/approval-core";
+import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, revokeAllowance, type ApprovalRecord, type StandingAllowance } from "@manut/approval-core";
 import { createRoutine, describeTrigger, nextRun, type Routine } from "@manut/routine-rules";
 import {
   MAX_FACTS,
@@ -172,6 +172,9 @@ const ROUTINE_REFUSAL: Record<NewRoutineRefusal, string> = {
 interface StoredRoutine {
   routine: Routine;
   enabled: boolean;
+  /** the owner's night-replies allowance, off until granted. Practice only remembers it: nothing is ever sent in Practice, so
+   *  this never settles a reply, it only lets the page show how the real switch behaves. */
+  allowance?: StandingAllowance;
 }
 
 /** A folder chat's or thread's turn runs under its own key; its events go out as the bot's, tagged `session`. */
@@ -614,8 +617,10 @@ export class MockHost {
 
   /** A routine as the runtime reports it now. A routine that is off has no next run, and the package gives none to an event
    *  (stock); it counts milliseconds and the protocol seconds. */
-  private routineView({ routine, enabled }: StoredRoutine): RoutineRow {
+  private routineView({ routine, enabled, allowance }: StoredRoutine): RoutineRow {
     const next = enabled ? nextRun(routine, this.nowMs()) : null;
+    const on = allowance && allowance.revokedAt === undefined ? allowance : null;
+    const grant = this.grantNight(routine);
     return {
       id: routine.id,
       name: routine.name,
@@ -626,7 +631,39 @@ export class MockHost {
       next: next === null ? null : next / 1000,
       timeZone: routine.timeZone,
       removable: true,
+      nightReplies: on && { from: on.window.from, to: on.window.to, timeZone: on.window.timeZone, since: on.grantedAt / 1000 },
+      nightRepliesAllowable: grant !== null,
+      nightWindow: grant && { from: grant.window.from, to: grant.window.to },
     };
+  }
+
+  /** What approval-core would grant on this routine now, or null when it would refuse (a routine that does not reply, or whose
+   *  time is not a window crossing midnight). The rule is the package's own, asked here and never copied, so Practice refuses what
+   *  the API refuses. Practice has one person, the owner. */
+  private grantNight(routine: Routine): StandingAllowance | null {
+    const made = grantAllowance({ id: `allowance-${routine.id}`, routine, role: "owner", grantedBy: "owner", now: this.nowMs() });
+    return made.ok ? made.allowance : null;
+  }
+
+  /** Turns the night-replies allowance on or off for a routine, answering it as it now stands. On is refused for what the package
+   *  refuses; on when it is on, and off when it is off, change nothing. */
+  private setNightReplies(id: unknown, on: boolean): RoutineRow {
+    const key = this.needText(id, "routine");
+    const stored = this.routines.find((r) => r.routine.id === key);
+    if (!stored) throw new OpError("not_found", "No such routine.");
+    if (!on) {
+      if (stored.allowance) stored.allowance = revokeAllowance(stored.allowance, this.nowMs());
+      return this.routineView(stored);
+    }
+    if (stored.allowance && stored.allowance.revokedAt === undefined) return this.routineView(stored);
+    const made = grantAllowance({ id: `allowance-${key}`, routine: stored.routine, role: "owner", grantedBy: "owner", now: this.nowMs() });
+    if (!made.ok) {
+      if (made.refused === "not_a_reply_routine") throw new OpError(made.refused, "Only a routine that replies to customers can have night replies.");
+      if (made.refused === "not_a_night_window") throw new OpError(made.refused, "Night replies need a routine that runs in a window crossing midnight.");
+      throw new OpError("invalid_request", "Night replies cannot be turned on for this routine.");
+    }
+    stored.allowance = made.allowance;
+    return this.routineView(stored);
   }
 
   private switchRoutine(id: unknown, enabled: boolean): RoutineRow {
@@ -1409,6 +1446,8 @@ export class MockHost {
       }),
     "routine.pause": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, false) })),
     "routine.resume": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, true) })),
+    "routine.allowNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, true) })),
+    "routine.stopNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, false) })),
     "routine.remove": (p) =>
       this.atTeam(p.shop, ROUTINES_WORDS, () => {
         const key = this.needText(p.routine, "routine");
