@@ -6,7 +6,13 @@
 import { maskSecrets } from "@manut/mask-secrets";
 import { compareItemsByFuzzyScore, prepareQuery, scoreItemFuzzy, type FuzzyScorerCache, type IItemAccessor } from "./fuzzy-scorer";
 
-export interface LaneFiles { paths: string[]; cut: boolean }
+/** What git says of a file in the lane's folder, against HEAD (`git status`): new in the index, changed, not tracked yet, or left unmerged. */
+export type FileMark = "added" | "modified" | "untracked" | "conflict";
+/** Strongest first: a folder takes the first of these that any file below it has, and a path git names twice keeps the first. */
+export const MARK_ORDER: readonly FileMark[] = ["conflict", "modified", "added", "untracked"];
+export interface FileMarked { path: string; mark: FileMark }
+/** `marks` is git's answer for some of `paths` (item 255; a path with none is unchanged): absent when the shell does not read marks, null when git could not say. */
+export interface LaneFiles { paths: string[]; cut: boolean; marks?: FileMarked[] | null }
 interface FileHit { path: string; row: number; text: string }
 export interface FileSearch { hits: FileHit[]; cut: boolean }
 export interface FileView { path: string; kind: "text" | "markdown" | "image" | "binary"; content: string; cut: boolean; hash?: string; tracked?: boolean }
@@ -23,10 +29,26 @@ export interface FilesHost {
 }
 export const relativeFile = (path: string): boolean => !!path && path.length <= 4096 && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && !path.startsWith("~") && path.split("/").every((s) => !!s && s !== "." && s !== ".." && s.toLowerCase() !== ".git") && maskSecrets(path) === path;
 const object = (v: unknown): Record<string, unknown> => v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
+/** The marks of a list: only a path the list holds is marked (a mark never names a file the list withholds), one mark a path, the strongest. */
+function readMarks(raw: unknown[], listed: ReadonlySet<string>): FileMarked[] {
+  const found = new Map<string, FileMark>();
+  for (const v of raw.slice(0, 20_000)) {
+    const m = object(v);
+    const mark = MARK_ORDER.find((k) => k === m.mark);
+    if (typeof m.path !== "string" || !mark || !listed.has(m.path)) continue;
+    const had = found.get(m.path);
+    if (!had || MARK_ORDER.indexOf(mark) < MARK_ORDER.indexOf(had)) found.set(m.path, mark);
+  }
+  return [...found].map(([path, mark]) => ({ path, mark }));
+}
 export function readFiles(raw: unknown): LaneFiles | null {
   const o = object(raw);
   if (!Array.isArray(o.paths) || typeof o.cut !== "boolean") return null;
-  return { paths: [...new Set(o.paths.slice(0, 20_000).filter((p): p is string => typeof p === "string" && relativeFile(p)))], cut: o.cut || o.paths.length > 20_000 };
+  const paths = [...new Set(o.paths.slice(0, 20_000).filter((p): p is string => typeof p === "string" && relativeFile(p)))];
+  const files: LaneFiles = { paths, cut: o.cut || o.paths.length > 20_000 };
+  if (o.marks === null) files.marks = null;
+  else if (Array.isArray(o.marks)) files.marks = readMarks(o.marks, new Set(paths));
+  return files;
 }
 export function readFile(raw: unknown): FileView {
   const o = object(raw);
