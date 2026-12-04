@@ -99,8 +99,19 @@ describe("cutDraft: a draft is cut where the box stops taking words", () => {
     expect(cutDraft(`${words}   `)).toBe(words);
   });
 
+  it("keeps every word of a message the box takes, however many spaces come before it, and bounds only the spaces", () => {
+    const words = "a".repeat(20_000);
+    const spaced = " ".repeat(20_001) + words;
+    expect(cutDraft(spaced)).toBe(" ".repeat(20_000) + words);
+    setDraft("kami", spaced);
+    expect(getDraft("kami")).toBe(" ".repeat(20_000) + words);
+    clearDrafts();
+    loadDrafts({ kami: spaced });
+    expect(getDraft("kami")).toBe(" ".repeat(20_000) + words);
+  });
+
   it("is bounded for a draft of nothing but spaces", () => {
-    expect(cutDraft(" ".repeat(100_000)).length).toBeLessThanOrEqual(2 * MAX_DRAFT);
+    expect(cutDraft(" ".repeat(100_000))).toBe(" ".repeat(MAX_DRAFT));
   });
 });
 

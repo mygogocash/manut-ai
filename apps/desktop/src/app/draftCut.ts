@@ -9,8 +9,10 @@ export const DRAFT_CAP = 20_000;
  *  the words, as the box does not. Text of DRAFT_CAP units or fewer is never longer than that in code points and is returned as it is. */
 export function cutDraft(text: string): string {
   if (text.length <= DRAFT_CAP) return text;
-  // the leading spaces are bounded too, so a draft of nothing but spaces is not kept whole
-  let i = Math.min(text.length - text.trimStart().length, DRAFT_CAP);
+  // the words are counted after the whole of the leading spaces, which count against nothing, and only DRAFT_CAP of those spaces are
+  // kept, so a draft of nothing but spaces is bounded and a message the box takes never loses a word to the spaces before it
+  const lead = text.length - text.trimStart().length;
+  let i = lead;
   for (let n = 0; n < DRAFT_CAP && i < text.length; n++) i += (text.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
-  return text.slice(0, i);
+  return text.slice(0, Math.min(lead, DRAFT_CAP)) + text.slice(lead, i);
 }

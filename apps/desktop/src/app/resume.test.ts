@@ -261,6 +261,10 @@ describe("drafts", () => {
     // one past the box's limit is cut at the limit
     const over = buildResume(input({ drafts: { kami: "\u{1F600}".repeat(20_001) } }), T);
     expect(over.drafts.kami).toBe("\u{1F600}".repeat(20_000));
+    // spaces before the words are bounded, and cost the words nothing
+    const spaced = buildResume(input({ drafts: { kami: " ".repeat(20_001) + "a".repeat(20_000) } }), T);
+    expect(spaced.drafts.kami).toBe(" ".repeat(20_000) + "a".repeat(20_000));
+    expect(parseResume(JSON.stringify(spaced))?.drafts.kami).toBe(" ".repeat(20_000) + "a".repeat(20_000));
   });
 });
 
