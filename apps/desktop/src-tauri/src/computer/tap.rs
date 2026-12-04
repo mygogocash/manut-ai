@@ -126,6 +126,20 @@ impl Adapter for Tap {
         self.inner.in_turn()
     }
 
+    // Claude Code's own adapter holds every request it waits on, the cards of computer use among them (a request this answers
+    // itself is never one Claude Code waits on), so an adopting page is put exactly those (item 213)
+    fn pending_requests(&self) -> Vec<String> {
+        self.inner.pending_requests()
+    }
+
+    fn safe_idle(&self) -> bool {
+        self.inner.safe_idle()
+    }
+
+    fn adoptable(&self) -> bool {
+        self.inner.adoptable()
+    }
+
     fn explain(&self, err: &str) -> String {
         self.inner.explain(err)
     }

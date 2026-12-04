@@ -290,6 +290,11 @@ impl Adapter for Claude {
         self.pending.keys().cloned().collect()
     }
 
+    // every request Claude Code waits on is in `pending` until it is answered or taken back (item 213)
+    fn adoptable(&self) -> bool {
+        true
+    }
+
     fn safe_idle(&self) -> bool {
         // a message queued across a Stop (`waiting.keep_queued`) is work Claude Code runs next, as Codex's `queued` is there:
         // a lane that holds one is never stopped and resumed as idle (rule S9)
