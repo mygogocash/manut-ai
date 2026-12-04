@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { useApi, type RoutinesView, type Shop, type WorkerMember } from "../../api";
+import { useApi, type RoutinesView, type Shop, type Team, type WorkerMember } from "../../api";
 import { formatStamp } from "../../format";
 import { useLoad } from "../useLoad";
 import { isAuthError, memberName, routinesErrorText, runText, shopsWords } from "../words";
 import { Pending, SpendCell, StateCell, Unreadable } from "./cells";
-import { ageText, failedRunsOf, waitingOf } from "./health";
+import { ageText, failedRunsOf, healthOf, waitingOf } from "./health";
 import { ArrowLeftIcon } from "./icons";
 import { OPEN_ORDER, type ShopPage } from "./pages";
 import { PauseAsk } from "./PauseAsk";
-import { readingOf, spendOf, stateOf } from "./rows";
+import { readingOf, spendOf } from "./rows";
 import { OfflineBanner, ReadBanner } from "./screens";
 import { consoleStrings } from "./strings";
 import "./console.css";
@@ -48,12 +48,18 @@ export function OneShop({ shop, online, offlineNote, onBack, onOpen, onRefused }
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pauseError, setPauseError] = useState<string | null>(null);
-  /// The reason that was typed, once the team is paused, and the routines read that was on screen at that moment: it says nothing
-  /// about the pause, so only another read, made after it, may outdate the confirmation (see below). A read is told from another
-  /// by being a different object, not by its time, which two reads may share and a clock may take back.
-  const [done, setDone] = useState<{ reason: string; readBefore: RoutinesView | null } | null>(null);
+  /// The reason that was typed, once the team is paused, the team as the pause left it, and the routines read that was on screen at
+  /// that moment: it says nothing about the pause, so only another read, made after it, may outdate the confirmation (see below).
+  /// A read is told from another by being a different object, not by its time, which two reads may share and a clock may take back.
+  const [done, setDone] = useState<{ reason: string; team: Team | null; readBefore: RoutinesView | null } | null>(null);
   const routinesOnScreen = useRef(routines.data);
   routinesOnScreen.current = routines.data;
+  /// A pause that failed is being checked: the team is read again, and Pause is not offered until that read has answered, so a
+  /// pause that was made but whose answer was lost is not asked for a second time on the strength of a page that still says On.
+  /// It holds how many routines reads had come back when the pause failed, or null when nothing is being checked.
+  const [checking, setChecking] = useState<number | null>(null);
+  const routinesReads = useRef(routines.reads);
+  routinesReads.current = routines.reads;
   /// False once the page is gone, whether it was left or the key was forgotten. A pause that was on its way then is not applied to
   /// the console, which may by now hold another key: a refusal of the old one must not turn the new session into Not staff.
   const live = useRef(true);
@@ -89,8 +95,12 @@ export function OneShop({ shop, online, offlineNote, onBack, onOpen, onRefused }
   const routinesRead = readingOf(routines);
   const usageRead = readingOf(usage);
   const actionsRead = readingOf(actions);
-  const view = routinesRead.status === "ok" ? routinesRead.value : null;
-  const health = stateOf(routinesRead);
+  const read = routinesRead.status === "ok" ? routinesRead.value : null;
+  // The read that follows a pause is still on its way while the read on screen is the one from before it. Until it lands the page
+  // shows the team as the pause left it, so the confirmation and the team do not disagree for as long as the read is slow.
+  const view: RoutinesView | null =
+    read !== null && done !== null && done.team !== null && read === done.readBefore ? { ...read, team: done.team } : read;
+  const health = healthOf(view);
   const failedRuns = view ? failedRunsOf(view) : [];
   const waiting = actionsRead.status === "ok" ? waitingOf(actionsRead.value, Date.now()) : null;
   const refused = [routines.error, usage.error, actions.error].some(isAuthError);
@@ -99,11 +109,26 @@ export function OneShop({ shop, online, offlineNote, onBack, onOpen, onRefused }
   // The confirmation is about one pause. A read made after it that shows the team on again (the owner resumed it, and Refresh was
   // pressed) has outdated it, so it goes and the pause button comes back, rather than staying hidden behind a note that is no
   // longer true. The read that was on screen when the pause was acknowledged, and a read that failed, change nothing here.
-  const teamPaused = view ? view.team.paused : null;
+  const readPaused = read ? read.team.paused : null;
   useEffect(() => {
-    if (done === null || view === done.readBefore || teamPaused !== false) return;
+    if (done === null || read === done.readBefore || readPaused !== false) return;
     setDone(null);
-  }, [done, view, teamPaused]);
+  }, [done, read, readPaused]);
+
+  // The read after a failed pause has answered or failed, and Pause may be asked for again. It is told by another read having come
+  // back, not by what it says, which may be what the read before it said.
+  useEffect(() => {
+    if (checking !== null && routines.reads > checking) setChecking(null);
+  }, [checking, routines.reads]);
+
+  // A team found paused, by the read after a failed pause or because another operator paused it, has nothing to ask: the ask and its
+  // error are put away, so they do not come back with the team when it is on again.
+  const teamIsPaused = health.kind === "paused";
+  useEffect(() => {
+    if (!teamIsPaused) return;
+    setAsking(false);
+    setPauseError(null);
+  }, [teamIsPaused]);
 
   function refresh() {
     routines.reload();
@@ -115,9 +140,9 @@ export function OneShop({ shop, online, offlineNote, onBack, onOpen, onRefused }
     setBusy(true);
     setPauseError(null);
     try {
-      await api.pauseTeam({ tenant: shop.tenant });
+      const team = await api.pauseTeam({ tenant: shop.tenant });
       if (!live.current) return;
-      setDone({ reason, readBefore: routinesOnScreen.current });
+      setDone({ reason, team: team ?? null, readBefore: routinesOnScreen.current });
       setAsking(false);
       routines.reload();
     } catch (error) {
@@ -126,8 +151,9 @@ export function OneShop({ shop, online, offlineNote, onBack, onOpen, onRefused }
         onRefused();
       } else {
         setPauseError(routinesErrorText(error, "change"));
-        // The answer may have been lost on its way back, with the pause made: the team is read again, so the page shows what is
-        // true (paused, and nothing to ask) before anyone tries again.
+        // The answer may have been lost on its way back, with the pause made: the team is read again, and Pause waits for that read,
+        // so the page shows what is true (paused, and nothing to ask) before anyone tries again.
+        setChecking(routinesReads.current);
         routines.reload();
       }
     } finally {
@@ -264,7 +290,15 @@ export function OneShop({ shop, online, offlineNote, onBack, onOpen, onRefused }
             <p className="mut">{W.pause.resumeWhere}</p>
           </div>
         ) : asking ? (
-          <PauseAsk shop={shop.name} busy={busy} error={pauseError} offline={!online} onPause={(reason) => void pause(reason)} onCancel={closeAsk} />
+          <PauseAsk
+            shop={shop.name}
+            busy={busy}
+            checking={checking !== null}
+            error={pauseError}
+            offline={!online}
+            onPause={(reason) => void pause(reason)}
+            onCancel={closeAsk}
+          />
         ) : (
           <div className="con-acts">
             <button

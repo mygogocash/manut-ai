@@ -3,9 +3,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 /// `loadedAt` is when `data` was last read well, in epoch milliseconds, or null before the first good read. A read that fails
 /// after a good one leaves `data` and `loadedAt` as they were, so a screen can say "last loaded 14:02" beside what it could not
 /// refresh, and never present old figures as new.
-export type Loaded<T> = { data: T | null; error: unknown; loading: boolean; loadedAt: number | null; reload: () => void };
+///
+/// `reads` is how many reads have come back, well or not. It is for a screen that has to know that a read it asked for has answered
+/// whatever the answer was, which `data` cannot say when two reads answer alike. A read that was dropped, because a newer one began
+/// or because the hook was held, is not counted.
+export type Loaded<T> = {
+  data: T | null;
+  error: unknown;
+  loading: boolean;
+  loadedAt: number | null;
+  reads: number;
+  reload: () => void;
+};
 
-type State<T> = { data: T | null; error: unknown; loading: boolean; loadedAt: number | null; key: string };
+type State<T> = { data: T | null; error: unknown; loading: boolean; loadedAt: number | null; reads: number; key: string };
 
 /// Runs `load` whenever `key` changes or `reload` is called. A new key clears the old data at once, so one
 /// shop's messages never show under another shop's name. `null` loads nothing.
@@ -21,6 +32,7 @@ export function useLoad<T>(load: (() => Promise<T>) | null, key: string, options
     error: null,
     loading: load !== null,
     loadedAt: null,
+    reads: 0,
     key,
   });
   const [tick, setTick] = useState(0);
@@ -33,21 +45,23 @@ export function useLoad<T>(load: (() => Promise<T>) | null, key: string, options
   useEffect(() => {
     const run = loadRef.current;
     if (!run) {
-      setState({ data: null, error: null, loading: false, loadedAt: null, key });
+      setState({ data: null, error: null, loading: false, loadedAt: null, reads: 0, key });
       return;
     }
     let cancelled = false;
     setState((current) =>
-      current.key === key ? { ...current, loading: true } : { data: null, error: null, loading: true, loadedAt: null, key },
+      current.key === key ? { ...current, loading: true } : { data: null, error: null, loading: true, loadedAt: null, reads: 0, key },
     );
     // Held: nothing is asked now, and letting go of the hold asks (below).
     if (holdRef.current) return;
     run().then(
       (data) => {
-        if (!cancelled && !holdRef.current) setState({ data, error: null, loading: false, loadedAt: Date.now(), key });
+        if (!cancelled && !holdRef.current) {
+          setState((current) => ({ data, error: null, loading: false, loadedAt: Date.now(), reads: current.reads + 1, key }));
+        }
       },
       (error: unknown) => {
-        if (!cancelled && !holdRef.current) setState((current) => ({ ...current, error, loading: false }));
+        if (!cancelled && !holdRef.current) setState((current) => ({ ...current, error, loading: false, reads: current.reads + 1 }));
       },
     );
     return () => {
@@ -67,6 +81,6 @@ export function useLoad<T>(load: (() => Promise<T>) | null, key: string, options
   }, [hold]);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
-  const current = state.key === key ? state : { data: null, error: null, loading: load !== null, loadedAt: null };
-  return { data: current.data, error: current.error, loading: current.loading, loadedAt: current.loadedAt, reload };
+  const current = state.key === key ? state : { data: null, error: null, loading: load !== null, loadedAt: null, reads: 0 };
+  return { data: current.data, error: current.error, loading: current.loading, loadedAt: current.loadedAt, reads: current.reads, reload };
 }

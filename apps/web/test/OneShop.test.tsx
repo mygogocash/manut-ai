@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, ApiProvider, type ModelUsage, type PilotApi, type ReplyAction, type Shop, type Team } from "../src/api";
+import { ApiError, ApiProvider, type ModelUsage, type PilotApi, type ReplyAction, type RoutinesView, type Shop, type Team } from "../src/api";
 import { OneShop } from "../src/ops/console/OneShop";
 import { routinesWords } from "../src/ops/words";
 import { reply, routine, routinesView, usage } from "./consoleFixtures";
@@ -435,8 +435,10 @@ describe("pausing a shop's team", () => {
     fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
     expect((await within(ask).findByRole("alert")).textContent).toBe(routinesWords.changeUnavailable);
     expect((within(ask).getByRole("textbox", { name: "Reason" }) as HTMLInputElement).value).toBe("Owner asked us to stop");
-    expect(within(ask).getByRole("button", { name: "Pause" }).hasAttribute("disabled")).toBe(false);
-    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    // Pause is offered again once the read that checks the team has answered.
+    const again = await within(ask).findByRole("button", { name: "Pause" });
+    expect(again.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(again);
     expect(await screen.findByRole("status")).toBeTruthy();
     expect(pauseTeam).toHaveBeenCalledTimes(2);
   });
@@ -489,6 +491,88 @@ describe("pausing a shop's team", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(getRoutines).toHaveBeenCalledTimes(2);
     expect(pauseTeam).toHaveBeenCalledTimes(1);
+
+    // The owner resumes the team and Refresh is pressed: the ask that was open for the failed pause is gone for good, and its error
+    // with it, so the pause button is what is offered.
+    paused = false;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("button", { name: "Pause this shop's team…" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(routinesWords.changeUnavailable)).toBeNull();
+  });
+
+  it("keeps Pause off while the team is read again after a failed pause, keeps the reason, and offers Pause when the read says the team is on", async () => {
+    const reread = deferred<RoutinesView>();
+    let calls = 0;
+    const getRoutines = vi.fn(() => (++calls === 1 ? Promise.resolve(routinesView("t1", { team: TEAM_ON })) : reread.promise));
+    const pauseTeam = vi.fn(async (_input: { tenant: string }): Promise<Team> => {
+      throw new ApiError(503, "routines_unavailable");
+    });
+    show(reads({ pauseTeam, getRoutines }));
+    await settled();
+    const ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    expect((await within(ask).findByRole("alert")).textContent).toBe(routinesWords.changeUnavailable);
+    // The read is slow: Pause says it is checking and is off, Enter in the field asks for nothing, and Cancel still closes the ask.
+    const checking = within(ask).getByRole("button", { name: "Checking…" });
+    expect(checking.hasAttribute("disabled")).toBe(true);
+    expect(checking.getAttribute("aria-busy")).toBe("true");
+    fireEvent.submit(ask.querySelector("form")!);
+    expect(pauseTeam).toHaveBeenCalledTimes(1);
+    expect(within(ask).getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(false);
+    // The team is on after all: Pause is back, with the reason kept.
+    await act(async () => {
+      reread.resolve(routinesView("t1", { team: TEAM_ON }));
+    });
+    expect(within(ask).getByRole("button", { name: "Pause" }).hasAttribute("disabled")).toBe(false);
+    expect((within(ask).getByRole("textbox", { name: "Reason" }) as HTMLInputElement).value).toBe("Owner asked us to stop");
+  });
+
+  it("offers Pause again when the read that checks a failed pause fails too, and the page offers to read again", async () => {
+    let calls = 0;
+    const getRoutines = vi.fn(async () => {
+      if (++calls > 1) throw new ApiError(503, "routines_unavailable");
+      return routinesView("t1", { team: TEAM_ON });
+    });
+    const pauseTeam = vi.fn(async (_input: { tenant: string }): Promise<Team> => {
+      throw new ApiError(503, "routines_unavailable");
+    });
+    show(reads({ pauseTeam, getRoutines }));
+    await settled();
+    const ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    const again = await within(ask).findByRole("button", { name: "Pause" });
+    expect(again.hasAttribute("disabled")).toBe(false);
+    // What is not known is said, with the way to read again, not hidden behind a button that stays off.
+    const banner = screen.getByText("Couldn't read all of this shop. Nothing was changed.").closest("[role=status]") as HTMLElement;
+    expect(within(banner).getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("shows the team as the pause left it while the read that follows is still on its way, and what that read says after", async () => {
+    const reread = deferred<RoutinesView>();
+    let calls = 0;
+    const getRoutines = vi.fn(() => (++calls === 1 ? Promise.resolve(routinesView("t1", { team: TEAM_ON })) : reread.promise));
+    const pauseTeam = vi.fn(async (_input: { tenant: string }) => PAUSED);
+    show(reads({ pauseTeam, getRoutines }));
+    await settled();
+    const ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    // The read after the pause has not come back, and the page does not say On beside a confirmation that says Paused.
+    expect(getRoutines).toHaveBeenCalledTimes(2);
+    expect(fact("Team").querySelector(".tag")?.textContent).toBe("Paused");
+    expect(within(fact("Team")).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Nam Paused", "Pim Paused", "Ton Paused"]);
+    expect(screen.getByText("Paused", { selector: ".top .tag" })).toBeTruthy();
+    // When it does, the page shows what it read: here the owner had resumed the team already, so the confirmation goes.
+    await act(async () => {
+      reread.resolve(routinesView("t1", { team: TEAM_ON }));
+    });
+    expect(fact("Team").querySelector(".tag")?.textContent).toBe("On");
+    expect(screen.queryByText(/Paused Baan Mali's team/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Pause this shop's team…" })).toBeTruthy();
   });
 
   it("brings the pause button back when a read after the pause shows the team on again, and not before", async () => {

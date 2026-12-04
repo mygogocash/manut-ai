@@ -10,9 +10,13 @@ const W = consoleStrings.pause;
 ///
 /// The reason is asked for and shown back, but it is not sent: the API's pause route takes no reason, and nothing it writes
 /// (the audit log is ids and codes only) could hold one, so the ask says so rather than promise the owner will read it.
-export function PauseAsk({ shop, busy, error, offline, onPause, onCancel }: {
+export function PauseAsk({ shop, busy, checking, error, offline, onPause, onCancel }: {
   shop: string;
+  /// The pause is on its way: nothing can be pressed, and Escape and Cancel wait, since a write cannot be taken back.
   busy: boolean;
+  /// A pause failed, and the team is being read again to see whether it was made anyway: Pause waits for that, so it is not asked
+  /// for a second time on a page that may be out of date. The reason typed stays, and Cancel still closes the ask.
+  checking: boolean;
   /// Why the last try did not pause the team, in words, when it did not.
   error: string | null;
   offline: boolean;
@@ -34,7 +38,7 @@ export function PauseAsk({ shop, busy, error, offline, onPause, onCancel }: {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (blocked !== null || busy) return;
+    if (blocked !== null || busy || checking) return;
     onPause(typed);
   }
 
@@ -56,7 +60,7 @@ export function PauseAsk({ shop, busy, error, offline, onPause, onCancel }: {
             autoComplete="off"
             maxLength={500}
             required
-            disabled={busy}
+            disabled={busy || checking}
             value={reason}
             aria-describedby={helpId}
             onChange={(event) => setReason(event.target.value)}
@@ -74,11 +78,11 @@ export function PauseAsk({ shop, busy, error, offline, onPause, onCancel }: {
           <button
             type="submit"
             className="btn danger solid"
-            disabled={blocked !== null || busy}
-            aria-busy={busy ? true : undefined}
+            disabled={blocked !== null || busy || checking}
+            aria-busy={busy || checking ? true : undefined}
             aria-describedby={blocked !== null ? whyId : undefined}
           >
-            {busy ? W.busy : W.yes}
+            {busy ? W.busy : checking ? W.checking : W.yes}
           </button>
           <button ref={cancel} type="button" className="btn" disabled={busy} onClick={onCancel}>
             {W.no}

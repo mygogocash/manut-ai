@@ -114,6 +114,8 @@ export type ConsoleStrings = {
     yes: string;
     no: string;
     busy: string;
+    /// On the Pause button while the team is read again after a pause that failed.
+    checking: string;
     done: (shop: string) => string;
     yourReason: (reason: string) => string;
     ownerNotTold: string;
@@ -223,6 +225,7 @@ export const consoleStrings: ConsoleStrings = {
     yes: "Pause",
     no: "Cancel",
     busy: "Pausing…",
+    checking: "Checking…",
     done: (shop) => `Paused ${shop}'s team. Nothing new starts until it is resumed.`,
     yourReason: (reason) => `Your reason: “${reason}”`,
     ownerNotTold: "The owner has not been told. Tell them yourself.",

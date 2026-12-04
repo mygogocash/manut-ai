@@ -169,3 +169,55 @@ describe("useLoad's hold, for a page that says it is frozen", () => {
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   });
 });
+
+describe("useLoad's reads, how many have come back", () => {
+  it("counts a read that came back well and one that failed, even when the second says what the first did", async () => {
+    // The same answer twice, and the same failure twice: `data` and `error` cannot tell a screen that a second read has answered.
+    const sameFailure = new Error("down");
+    let calls = 0;
+    const { result } = renderHook(() =>
+      useLoad(async () => {
+        calls += 1;
+        if (calls > 2) throw sameFailure;
+        return "a";
+      }, "k"),
+    );
+    expect(result.current.reads).toBe(0);
+    await waitFor(() => expect(result.current.reads).toBe(1));
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.reads).toBe(2));
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.reads).toBe(3));
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.reads).toBe(4));
+    expect(result.current.error).toBe(sameFailure);
+  });
+
+  it("does not count a read that was dropped for a newer one, or one that came back while held", async () => {
+    const slow = deferred<string>();
+    const reads = [slow.promise, Promise.resolve("b")];
+    const { result, rerender } = renderHook(({ hold }) => useLoad(() => reads.shift() ?? Promise.resolve("c"), "k", { hold }), {
+      initialProps: { hold: false },
+    });
+    // A newer read begins before the first has answered, and the first's answer is dropped: one read has come back, not two.
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.reads).toBe(1));
+    await act(async () => {
+      slow.resolve("a");
+    });
+    expect(result.current.reads).toBe(1);
+    expect(result.current.data).toBe("b");
+    // Held, the hook asks for nothing, and what is not asked for is not counted.
+    rerender({ hold: true });
+    act(() => result.current.reload());
+    expect(result.current.reads).toBe(1);
+  });
+
+  it("starts again from zero for a new key", async () => {
+    const { result, rerender } = renderHook(({ key }) => useLoad(async () => key, key), { initialProps: { key: "k1" } });
+    await waitFor(() => expect(result.current.reads).toBe(1));
+    rerender({ key: "k2" });
+    expect(result.current.reads).toBe(0);
+    await waitFor(() => expect(result.current.reads).toBe(1));
+  });
+});
