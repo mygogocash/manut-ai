@@ -125,3 +125,57 @@ test("failed reads offer retry and capped content says why it cannot be shown", 
   await page.getByTestId("prs-comments-retry").click();
   await expect(page.getByTestId("prs-thread")).toHaveCount(2);
 });
+
+/** Select the lines of the request's diff from its first to its last, as a drag does (item 254). */
+async function selectDiffLines(page: Page) {
+  await page.evaluate(() => {
+    const cells = [...document.querySelectorAll('[data-testid="prs-diff"] .dv-l[data-row] .dv-t')];
+    const range = document.createRange();
+    range.setStart(cells[0], 0);
+    range.setEnd(cells[cells.length - 1], cells[cells.length - 1].childNodes.length);
+    const sel = document.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+  });
+}
+
+test("lines selected on a request with no lane wait as a note, Start lane's menu opens, and the chip lands in the made lane's box unsent", async ({ page }) => {
+  await selectDiffLines(page);
+  await page.getByTestId("note-add").click();
+  await expect(page.getByTestId("note-hint")).toContainText("no lane yet");
+  await expect(page.getByTestId("note-at-place")).toContainText("src/cart.ts");
+  await page.getByTestId("note-field").fill("check the cart total");
+  await page.getByTestId("note-save").click();
+  // the same menu as Start lane: one way to make the request's lane
+  await expect(page.getByTestId("session-menu")).toBeVisible();
+  await page.getByTestId("session-menu").getByTestId("session-chat-claude").click();
+  await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
+  const chip = page.getByTestId("carry-chip");
+  await expect(chip).toHaveCount(1);
+  await expect(chip).toContainText("src/cart.ts");
+  await expect(chip).toContainText("check the cart total");
+  await expect(chip).not.toContainText(FAKE);
+  expect(sends(await sessionCalls(page))).toEqual([]);
+});
+
+test("lines selected on a request that has a lane become a chip in that lane's box, unsent, and a ninth note is refused", async ({ page }) => {
+  await page.getByTestId("prs-start-lane").click();
+  await page.getByTestId("session-menu").getByTestId("session-chat-claude").click();
+  await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
+  await openPull(page);
+  await expect(page.getByTestId("prs-start-lane")).toHaveCount(0);
+  for (let i = 0; i < 8; i++) {
+    await selectDiffLines(page);
+    await page.getByTestId("note-add").click();
+    await expect(page.getByTestId("note-hint")).toContainText("waits above the lane");
+    await page.getByTestId("note-field").fill(`note ${i}`);
+    await page.getByTestId("note-save").click();
+    await expect(page.getByTestId("carry-chip")).toHaveCount(i + 1);
+    await openPull(page);
+  }
+  await selectDiffLines(page);
+  await page.getByTestId("note-add").click();
+  await page.getByTestId("note-save").click();
+  await expect(page.getByTestId("note-full")).toBeVisible();
+  expect(sends(await sessionCalls(page))).toEqual([]);
+});
