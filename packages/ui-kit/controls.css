@@ -248,7 +248,7 @@
 }
 /* Red is only for deleting. The board draws it in --aui-red with white words, which read 3.9 to 1; a shade deeper (88%
    of the red, 12% black) reads 4.9 to 1 and still reads as the same red, and hover goes one step deeper (5.7 to 1).
-   test/contrast.test.ts reads both mixes from this file. */
+   test/controls.test.ts reads both mixes from this file. */
 .k-btn.k-danger {
   --k-danger: color-mix(in srgb, var(--aui-red) 88%, #000);
   background: var(--k-danger);
