@@ -1396,12 +1396,25 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // team state lists templates) and only those it still offers. Practice's sample team is fixed, so there nothing
       // is added. Adding sends, posts, pays and deletes nothing (item 237e), so it asks nothing; a refusal leaves the
       // member on the Team page to add there.
-      const chosen = cleanShop(cur.draft).members;
+      // Only the final button on Your team authorizes the additions: "Skip for now" from an earlier screen may hold
+      // choices saved from an earlier run that the person did not see in this one (CodeRabbit, 4 Dec 2026).
+      const chosen = cur.screen === "team" ? cleanShop(cur.draft).members : [];
       if (chosen.length) {
+        // The host adds to whichever workspace is then viewed, so the additions stop if the person switches workspace
+        // while they are still going on.
+        const where = state.shops.current;
         void actions
           .teamState()
           .then(async (team) => {
-            for (const m of chosen) if (team.templates?.includes(m)) await actions.teamAdd(m);
+            for (const m of chosen) {
+              if (!team.templates?.includes(m)) continue;
+              if (state.shops.current !== where) return;
+              try {
+                await actions.teamAdd(m);
+              } catch {
+                // One refusal leaves that member on the Team page to add there; the next one is still tried.
+              }
+            }
           })
           .catch(() => {});
       }

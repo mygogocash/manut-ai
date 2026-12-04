@@ -22,6 +22,13 @@ describe("Settings' About you group", () => {
     expect(text).not.toMatch(/\bshops?\b/i);
   });
 
+  it("counts a profile with both names empty but a chosen kind as set up", () => {
+    setLang("en");
+    const text = words(renderToString(<ShopSettings shop={{ ...EMPTY_SHOP, kinds: ["coding"] }} onSetUp={noop} />));
+    expect(text).not.toContain("Not set up yet");
+    expect(text).toMatch(/Set up again/);
+  });
+
   it("says nothing is set up yet when the setup was skipped before anything was typed", () => {
     setLang("en");
     const text = words(renderToString(<ShopSettings shop={EMPTY_SHOP} onSetUp={noop} />));
