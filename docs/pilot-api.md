@@ -764,6 +764,7 @@ What is written, and by whom:
 | `helper.removed` | operator, or the owner from a session | `helperId` | `ok` |
 | `away.set`, `away.cleared` | operator, or the owner from a session | `helperId` (who covers, or covered) | `ok` |
 | `request.passed_on` | helper | `requestId`, `taskId` | `ok` |
+| `helper.access_granted`, `helper.access_revoked` | the owner from a session (item 237i), one entry for each switch that changed | `helperId`, `access` (`sales` or `chats`) | `ok` |
 | `signin.created`, `signin.password_replaced` | operator, or the owner from a session (the linked account's id; `owner-session` for the shop's own session) | `signInId` | `ok` |
 | `signin.removed` | operator, or the owner from a session (as above) | `signInId` | `ok` |
 | `signin.members_changed` | the owner from a session (as above), or an operator on the owner's word, choosing who may use the sign-in | `signInId` | `ok` |
@@ -2469,7 +2470,8 @@ operator's Access identity.
 - **Invites.** `identity` is `{ kind: "line", id }` (a LINE account id, compared exactly) or `{ kind: "email", address }`
   (compared without case); `name` is 1 to 80 characters once trimmed. 400 `invalid_request` for another shape or name,
   400 `bad_identity` for an empty id or an address with no `@`, 409 `already_invited` while an open invite names the
-  same identity, 409 `already_helper` for a current helper. The answer's `inviteUrl` is `${WEB_ORIGIN}/join/{token}`
+  same identity, 409 `already_helper` for a current helper, then 409 `helper_limit` once the shop's helpers and its
+  invites that still wait take all three places (item 237i; `MAX_HELPERS` in `@manut/people-rules`). The answer's `inviteUrl` is `${WEB_ORIGIN}/join/{token}`
   for the operator to copy: **the API never sends it** (LINE and email sending are parked). 503 `not_configured` with
   `setting` when `WEB_ORIGIN` or `APPROVAL_LINK_SECRET` is missing.
 - **The invite token** is an HMAC-SHA256 under `APPROVAL_LINK_SECRET` in its own domain, `manut-ai/pilot-invite/v1.`,
@@ -2487,7 +2489,8 @@ type Identity = { kind: "line"; id: string } | { kind: "email"; address: string 
 type People = {
   tenant: string;
   owner: { name: string; account: OwnerAccountView | null };   // the account linked as the owner's ("Several shops")
-  helpers: { id: string; name: string; identity: Identity; joinedAt: string; devices: number }[]; // devices: sessions open now
+  helpers: { id: string; name: string; identity: Identity; joinedAt: string; devices: number;   // devices: sessions open now
+    sees: { sales: boolean; chats: boolean } }[];   // what the owner lets them see (item 237i), both false until set
   invites: InviteView[];
   away: AwayView | null;
   passedOn: { requestId: string; kind: string; by: string; name: string; note: string; at: string }[];
@@ -2521,9 +2524,17 @@ no `tenant`. Each makes its change through the same operation of the shop's reco
 | `POST /v1/people/remove` | `{ helperId }` | `{ removed, sessionsEnded, invitesRevoked, coverEnded }`; 404 `not_a_helper` |
 | `POST /v1/people/away` | `{ helperId, until }` | `{ away: AwayView }`; 400 `bad_date`; 404 `not_a_helper` |
 | `POST /v1/people/away/clear` | `{}` | `{ away: null }` |
+| `POST /v1/people/access` | `{ helperId, sales, chats }`, both booleans | `{ helperId, sees: { sales, chats } }`; 404 `not_a_helper` |
 
 - **Who.** An owner session of the account linked to the shop, and the shop's own session (the lifted auth's, whose
-  tenant is the shop). A helper's session answers 403 `owner_only` on all six, its own removal included. A person's own
+  tenant is the shop). A helper's session answers 403 `owner_only` on all seven, its own removal included.
+- **What a helper may see** (`POST /v1/people/access`, item 237i) is the owner's alone: the operator has no route for it,
+  even on the owner's word. Both switches are named every time. `sales` opens `GET /v1/budget` to that helper's session,
+  and `chats` opens `GET /v1/tasks` and `GET /v1/inbound/attention` to it, reads only; every other route still answers
+  the helper 403 `owner_only`, and what a helper may approve is still approval-core's `mayDecide`. Each switch that
+  changes is its own audit entry, `helper.access_granted` or `helper.access_revoked` with `{ helperId, access }`;
+  setting what is already set changes and records nothing. The session check reads the switches with the session, so a
+  revoke holds from the helper's next request. A person's own
   sign-in acts for their own tenant, which is no pilot shop: 404 `not_found`.
 - **Exact.** A body is exactly the fields above, and an `identity` exactly `{ kind: "line", id }` or
   `{ kind: "email", address }`: anything more, a `tenant`, a `shop` or a `role` above all, answers 400 `invalid_request`,
@@ -2573,6 +2584,7 @@ exists.
 | 200 | `{ answer: "joined", shop: { id, name, ownerName }, helper: { id, name }, session: HelperSession }` | The account the invite names, inside its 7 days, the first time |
 | 403 | `{ answer: "wrong_account", shop: { name, ownerName }, invitedOn: "line" \| "email" }` | Another account; the invite stays unused for the right one. The invited value is never shown |
 | 409 | `{ answer: "already_used" }` | The invite was used |
+| 409 | `{ answer: "helper_limit" }` | The shop already has its three helpers (an invite made before the limit); the invite stays waiting, and only the invited account hears this |
 | 410 | `{ answer: "expired" }`, `{ answer: "revoked" }` | Past its 7 days, or revoked |
 | 404 | `{ answer: "unknown" }` | No such invite, or not an invite token this backend signed |
 | 400 | `{ error: "invalid_request" }` | The body is not exactly `{ token }` |
@@ -3100,8 +3112,9 @@ keeps three reads there ("What a person's own sign-in reaches", below), and the 
   deletion", above), or the owner deletes their own account from the app, signed in, which deletes the shops it owns
   through the same record and wipe ("Deleting your own account", below).
 - **Who and in what order.** Who is asking comes first (401 `unauthorized`, `unlinked` or `removed`; 503
-  `people_unavailable` when the session cannot be checked), then the role (a helper's session: 403 `owner_only`), then
-  the method (405 `method_not_allowed`: each of these paths takes `GET` alone but consent, which takes `PUT` too, so a
+  `people_unavailable` when the session cannot be checked), then the role (a helper's session: 403 `owner_only`, except
+  a `GET` of `/v1/tasks` or `/v1/inbound/attention` by a helper the owner let see customer chats and orders, item 237i),
+  then the method (405 `method_not_allowed`: each of these paths takes `GET` alone but consent, which takes `PUT` too, so a
   shop session never makes a task or a schedule here), then the query (a `shop`, `tenant` or `role` in it: 400
   `invalid_request`) and the body (not exactly `{ enabled }` with a boolean: 400 `invalid_request`; not JSON: 400
   `invalid_json`). 503 `consent_unavailable` when the shop's consent cannot be read or written, `schedules_unavailable`
@@ -3172,6 +3185,25 @@ type ListedTask = {
   each run's claim, handoff and spend, which the list carries, and nothing else of the log. The lifted
   `GET /v1/tasks/{id}/events` (cursor, floor and tip) and its long poll keep the whole log for a lifted session; neither
   takes a shop session yet (`docs/decisions.md`).
+
+### The shop's AI budget
+
+**`GET /v1/budget`** (item 237i, `apps/api/src/shop-budget.ts`): the shop's AI spend and budget this Bangkok month, for
+its owner and for a helper the owner let see sales, the AI budget and the plan.
+
+```ts
+type Budget = { month: string; capSatang: number; spentSatang: number; heldSatang: number; remainingSatang: number };
+```
+
+- **What it says.** The same month the operator's `GET /v1/admin/model/usage` reads, rounded the same way (spend and
+  holds up, what is left down, never below 0), in whole satang. Only these sums: never a call, a model, a hold or a
+  crossing, which stay the operator's. The app keeps no sales or plan a person chose, so that is all "sales, the AI
+  budget and the plan" has today. `cache-control: no-store`.
+- **Who and in what order.** Who is asking (401 `unauthorized`, `unlinked` or `removed`; 503 `people_unavailable`), then
+  the role (a helper the owner has not let see it: 403 `owner_only`), then the method (`GET` alone, 405 for anyone else,
+  a granted helper included: nothing writes it here), then the query (any query: 400 `invalid_request`), then the shop (a
+  person's own sign-in, which is no pilot shop: 404 `not_found`). 503 `not_configured` with `setting` when the gateway's
+  settings cannot be read, `budget_unavailable` when the meter cannot. Reading it writes nothing.
 
 ### Ending a shop session
 

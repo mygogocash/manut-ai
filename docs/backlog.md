@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 8, ready to build 43, waiting on another item 12, waiting on the owner 37, later 16, parked 4.
+In flight 8, ready to build 44, waiting on another item 12, waiting on the owner 36, later 16, parked 4.
 
 ## In flight (8)
 
@@ -23,7 +23,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 278d | `` | A slow answer keeps the session (`session.ts`, part 13): a request's wait starts again at each frame from the machine, up to 2 minutes in all; 20 seconds with no frame ... | Sonnet |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
 
-## Ready to build (43)
+## Ready to build (44)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -38,6 +38,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 237c | The canvas brought to what the app does on purpose (standing permission 3; the lead, or a helper given the canvas, each board backed up first as row 168 did): Main ... | Sonnet |
 | 237d | The rest of row 237: the boards no document quotes, read with the canvas open. Row 237 could not open the canvas (the Artifact tool is refused in a helper's session, and ... | Opus |
 | 237e | The AI team's members as templates the owner adds, not made for them (the owner, 4 Dec 2026: "ok for agent just make it as template to let user spawn so not prebuilt for ... | Opus |
+| 237i | The People board's promises for human helpers the app leaves out (`docs/people.md`; split from 237e, whose 4 Dec answer settled only the AI team). The owner kept them on ... | Opus |
 | 238b | Removing a routine takes the shared removal approval (2): `POST /v1/routines/removal` with `{ routineId, name }`, `/removal/decision` with `{ approval, seenRevision ... | Opus |
 | 238d | Text files in Buddy's chat (3): `POST /v1/chat/messages` takes an optional `file`, exactly `{ name, text }` (20,000 characters, one a message, ten a conversation) ... | Opus |
 | 238e | Stop a job, the API (4): `POST /v1/jobs/stop` with exactly `{ taskId }`, an owner session, ending the task's newest live attempt through `cancelAttempt` with the owner ... | Opus |
@@ -90,7 +91,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 298c | Program servers after a session in the home folder (#321's folder rule, `docs/decisions/2026-12-03-mcp-servers.md`): a chat with no recent folder starts in a scratch ... | 298b | Sonnet |
 
-## Waiting on the owner (37)
+## Waiting on the owner (36)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -109,7 +110,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 199 | A person's review of every change to `.github/` before it reaches `main` (CodeRabbit's last point on #145, 2 Dec): a pull request that edits CI can shape the very check ... | the owner |
 | 233 | Project files the other coding agents read, held to asks as Claude Code's are (`docs/code-editor.md:2676-2689`): a project's servers, hooks, rules or allow lists in ... | 184 to try each with a real sign-in |
 | 237f | Night replies (the canvas's Brain.dc.html routine "Every night after 21:00: Answer order-status questions", `docs/handoff.md`, "Night replies"): it reads as Nam replying ... | the owner |
-| 237i | The People board's promises for human helpers the app leaves out, for the owner to keep or drop (`docs/people.md:261-268`; split from 237e, whose 4 Dec answer settled ... | the owner |
 | 238i | Buddy's model for each shop (7): `GET /v1/chat/model` and `POST /v1/chat/model` with exactly `{ model }`, a model the gateway prices; the chat calls the shop's model ... | the owner's yes to dearer models |
 | 238j | Pictures and PDFs to Buddy (3): first a short design of the gateway carrying the provider's image and document blocks and holding their worst cost against the cap before ... | 238d; the owner's yes |
 | 243 | Apple accounts and keys for the iPhone app (the owner joined the Apple Developer Program, 3 Dec): the App ID `xyz.manut.ios` with Push Notifications and Associated ... | the owner |
