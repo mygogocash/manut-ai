@@ -967,3 +967,86 @@ describe("Buddy's note and a message sent on (items 102l-3 and 102l-5)", () => {
     expect(chatRows(threads).map((r) => r.title).sort()).toEqual(["Price [draft] for March", "Which prices changed? [Manut AI: a note to Bud…"]);
   });
 });
+
+// Item 238d (docs/connected-writes.md, 3): a text file held for Buddy's next message and posted as its `file`, never inside its words.
+describe("a text file to Buddy (item 238d)", () => {
+  const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+  const attach = (req: Req, name: string, text: string, kind = "file") => req("chat.attach", { bot: "buddy", kind, name, data_base64: b64(text) });
+
+  it("is held, answered with its id, and posted once as the next message's file, with the words alone in text", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = await attach(req, "prices.csv", "rice,48\neggs,5");
+    expect(held).toEqual({ kind: "file", name: "prices.csv", text: "prices.csv", ref_text: "", id: expect.stringMatching(/^file-/) });
+    // attaching sends nothing
+    expect(posts(api)).toEqual([]);
+    await req("chat.send", { bot: "buddy", text: "What changed?", files: [held.id] });
+    expect(posts(api)).toEqual([[OWNER_A, { text: "What changed?", file: { name: "prices.csv", text: "rice,48\neggs,5" } }]]);
+    // posted once: the same id is not held any more
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Again", files: [held.id] }))).toEqual({ code: "file_gone", message: t("rt.chat.fileGone") });
+    expect(posts(api)).toHaveLength(1);
+  });
+
+  it("refuses a picture, a PDF, bytes that are not text, an empty file and one over 20,000 characters, holding nothing", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    expect(await refusal(attach(req, "shop.png", "x", "image"))).toEqual({ code: "not_text", message: t("rt.chat.fileNotText", { name: "shop.png" }) });
+    expect(await refusal(attach(req, "menu.pdf", "x", "file"))).toEqual({ code: "not_text", message: t("rt.chat.fileNotText", { name: "menu.pdf" }) });
+    expect(await refusal(req("chat.attach", { bot: "buddy", kind: "file", name: "a.bin", data_base64: btoa("\xff\xfe\xfd") }))).toMatchObject({ code: "not_text" });
+    expect(await refusal(attach(req, "nul.txt", "a\u0000b"))).toMatchObject({ code: "not_text" });
+    expect(await refusal(attach(req, "blank.txt", " \n "))).toEqual({ code: "invalid_file", message: t("rt.chat.fileEmpty", { name: "blank.txt" }) });
+    expect(await refusal(attach(req, "long.txt", "ก".repeat(20_001)))).toEqual({ code: "file_too_long", message: t("rt.chat.fileTooLong", { max: 20_000 }) });
+    // 20,000 Thai characters are taken, and a name is made one line with no double quote
+    const longest = await attach(req, ' my "list"\n.txt ', "ก".repeat(20_000));
+    expect(longest.name).toBe("my 'list' .txt");
+    await req("chat.send", { bot: "buddy", text: "Read this", files: [longest.id] });
+    expect(posts(api)[0]![1]).toEqual({ text: "Read this", file: { name: "my 'list' .txt", text: "ก".repeat(20_000) } });
+  });
+
+  it("goes one a message, drops what was held at the next send and at a shop switch, and never posts a file to another shop", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const a = await attach(req, "a.txt", "one");
+    const b = await attach(req, "b.txt", "two");
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Both", files: [a.id, b.id] }))).toEqual({ code: "one_file", message: t("rt.chat.oneFile") });
+    // that send dropped both, so neither goes later
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Just a", files: [a.id] }))).toMatchObject({ code: "file_gone" });
+    const c = await attach(req, "c.txt", "three");
+    await req("shops.switch", { shop: SHOP_C.id });
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "C", files: [c.id] }))).toMatchObject({ code: "file_gone" });
+    expect(posts(api)).toEqual([]);
+    // a send without files drops a held one too, and posts no file
+    const d = await attach(req, "d.txt", "four");
+    await req("chat.send", { bot: "buddy", text: "No file" });
+    expect(posts(api).map(([, body]) => body)).toEqual([{ text: "No file" }]);
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Late", files: [d.id] }))).toMatchObject({ code: "file_gone" });
+  });
+
+  it("says the API's refusals of a file in the person's words", async () => {
+    for (const [answer, code, words] of [
+      [{ status: 409, json: { error: "files_full", maxFiles: 10 } }, "files_full", () => t("rt.chat.filesFull", { max: 10 })],
+      [{ status: 400, json: { error: "file_too_long", maxChars: 20_000 } }, "file_too_long", () => t("rt.chat.fileTooLong", { max: 20_000 })],
+      [{ status: 400, json: { error: "invalid_file" } }, "invalid_file", () => t("rt.chat.fileRefused")],
+    ] as [FakeAnswer, string, () => string][]) {
+      const { shops, req } = await opened();
+      await req("chat.open", { bot: "buddy" });
+      const held = await attach(req, "a.txt", "x");
+      shops.chatRefusal = answer;
+      expect(await refusal(req("chat.send", { bot: "buddy", text: "Hi", files: [held.id] })), code).toEqual({ code, message: words() });
+    }
+    expect(t("rt.chat.filesFull", { max: 10 })).toBe("This conversation already has 10 files: start a new one.");
+  });
+
+  it("goes through the app's own store: the person's words in text, the file as the message's file, and its name under the message", async () => {
+    const { api, rt } = await opened();
+    const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
+    await store.actions.init();
+    for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    const file = { name: "stock.txt", size: 9, kind: "file" as const, url: null, attach: "file" as const, read: async () => b64("rice: 12") };
+    await store.actions.sendWithFiles("How much rice is left?", [file]);
+    expect(posts(api)).toEqual([[OWNER_A, { text: "How much rice is left?", file: { name: "stock.txt", text: "rice: 12" } }]]);
+    const mine = store.getState().chats.buddy.items.find((i) => i.kind === "user") as { text: string; files?: { name: string }[] };
+    expect(mine.text).toBe("How much rice is left?");
+    expect(mine.files?.map((f) => f.name)).toEqual(["stock.txt"]);
+  });
+});

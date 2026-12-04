@@ -260,7 +260,7 @@ const TEAM_CHANGES = new Set(["team.pause", "team.resume", "routine.create", "ro
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is: a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
-const CHAT_WRITES = new Set(["chat.send", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
+const CHAT_WRITES = new Set(["chat.send", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
 
 export class HttpHost {
   readonly session: ApiSession;
@@ -949,6 +949,8 @@ export class HttpHost {
     const part = partOf(snapshot, shop);
     if (!snapshot?.shops || !part) throw notFound();
     if (snapshot.viewing === shop) return {};
+    // a file held for Buddy's next message was attached at the shop shown until now, and never goes to another's chat
+    this.chat.dropFiles();
     this.viewing = shop;
     this.snapshot = this.atShops(snapshot.shops, snapshot.unreadable, snapshot.readAt);
     this.emit({ event: "shops.update", bot: TEAM });
@@ -1509,7 +1511,8 @@ export class HttpHost {
       // An answer to one of Buddy's first-week questions, with the owner session of the question's own shop (questions.ts, item 238a).
       "clarify.respond": (p) => (member(p), this.answerQuestion(p)),
       "chat.set_model": notYet,
-      "chat.attach": notYet,
+      // A text file held for Buddy's next message, which `chat.send` names in `files` (chat.ts, item 238d). A member has no chat on the API.
+      "chat.attach": (p) => (member(p), p.bot === TEAM ? this.chat.attach(p) : notYet()),
       "folder.open": notYet,
       "folder.close": notYet,
       "folder.resume": notYet,
