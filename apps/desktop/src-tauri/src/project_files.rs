@@ -135,11 +135,13 @@ pub fn codex_untrusted(cwd: &Path) -> Option<String> {
     for dir in cwd.ancestors() {
         let real = std::fs::canonicalize(dir).ok();
         for p in [Some(dir.to_path_buf()), real].into_iter().flatten().map(|p: PathBuf| p.to_string_lossy().into_owned()) {
-            if p.contains('\'') || p.chars().any(|c| c.is_control()) {
-                return None;
-            }
-            if !keys.contains(&p) {
-                keys.push(p);
+            for p in trust_spellings(&p, cfg!(windows)) {
+                if p.contains('\'') || p.chars().any(|c| c.is_control()) {
+                    return None;
+                }
+                if !keys.contains(&p) {
+                    keys.push(p);
+                }
             }
         }
     }
@@ -147,9 +149,42 @@ pub fn codex_untrusted(cwd: &Path) -> Option<String> {
     Some(format!("projects={{{}}}", entries.join(",")))
 }
 
+/// The keys one folder is written under in the `-c` value. On Windows Codex looks a folder up by a lowercased key built
+/// from a path without the `\\?\` prefix that `std::fs::canonicalize` adds, so a project the person trusted earlier is
+/// stored in that spelling and would win over a key spelled any other way: give the path as it is, without the prefix,
+/// and each of those lowercased. Elsewhere Codex matches case-sensitively, so the path alone is the key.
+fn trust_spellings(path: &str, windows: bool) -> Vec<String> {
+    if !windows {
+        return vec![path.to_string()];
+    }
+    let plain = match path.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_string(),
+    };
+    let mut out = vec![path.to_string()];
+    for p in [plain.clone(), path.to_lowercase(), plain.to_lowercase()] {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A saved lowercase trust key on Windows must be overwritten by the session's untrusted entry, so the lowercase,
+    /// prefix-free spelling is among the keys; elsewhere the path is left alone.
+    #[test]
+    fn windows_trust_keys_include_the_lowercase_prefix_free_spelling() {
+        let keys = trust_spellings(r"\\?\C:\Work\Repo", true);
+        assert!(keys.contains(&r"\\?\C:\Work\Repo".to_string()));
+        assert!(keys.contains(&r"C:\Work\Repo".to_string()));
+        assert!(keys.contains(&r"c:\work\repo".to_string()));
+        assert!(trust_spellings(r"C:\Work\Repo", true).contains(&r"c:\work\repo".to_string()));
+        assert_eq!(trust_spellings("/Work/Repo", false), vec!["/Work/Repo".to_string()]);
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("manut-project-files-{name}-{}", std::process::id()));
