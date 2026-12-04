@@ -271,4 +271,8 @@ export const lane: Record<keyof typeof en, string> = {
   // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
   "lane.pane.viewHint": "オーナーに表示されるのはKitのメモだけです。開発者にはDiff、プレビュー、テストも表示されます。",
   "lane.pane.viewLink": "表示する内容を設定で変更",
+  // English for now: the owner's one line for a running preview, and its Stop (item 251b)
+  "lane.owner.previewStarting": "Preview starting",
+  "lane.owner.previewRunning": "Preview running",
+  "lane.owner.previewStop": "Stop",
 };

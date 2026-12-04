@@ -186,3 +186,27 @@ describe("a switch of view changes no ask", () => {
     expect(h.reviewSettle).not.toHaveBeenCalled();
   });
 });
+
+// The owner has no pane, so a running preview's state and its Stop are one line in the header (item 251b, CodeRabbit's finding).
+describe("the owner's preview line", () => {
+  it("says nothing when there is no preview, and nothing for a preview that is not live", async () => {
+    const { OwnerPreviewView, ownerPreviewState } = await import("./ownerLane");
+    expect(renderToStaticMarkup(<OwnerPreviewView state={ownerPreviewState("idle")} onStop={() => {}} />)).toBe("");
+    for (const p of ["stopping", "stopped", "ended", "failed"] as const) expect(ownerPreviewState(p)).toBeNull();
+  });
+
+  it("says Preview starting, with Stop, while it starts (a quiet start is still starting)", async () => {
+    const { OwnerPreviewView, ownerPreviewState } = await import("./ownerLane");
+    expect(ownerPreviewState("quiet")).toBe("starting");
+    const html = renderToStaticMarkup(<OwnerPreviewView state={ownerPreviewState("starting")} onStop={() => {}} />);
+    expect(html).toContain("Preview starting");
+    expect(html).toContain('data-testid="owner-preview-stop"');
+  });
+
+  it("says Preview running, with Stop, while it runs", async () => {
+    const { OwnerPreviewView, ownerPreviewState } = await import("./ownerLane");
+    const html = renderToStaticMarkup(<OwnerPreviewView state={ownerPreviewState("running")} onStop={() => {}} />);
+    expect(html).toContain("Preview running");
+    expect(html).toContain('data-state="running"');
+  });
+});

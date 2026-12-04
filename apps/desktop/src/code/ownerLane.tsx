@@ -3,6 +3,9 @@
 // with the code beside it. This file holds the two parts of it that are functions of their props, so that a test can draw each view:
 // which header is the owner's, and the lane's body (`LaneSplitView`), which `SessionView.tsx`'s `LaneSplit` fills with the live parts.
 import type { ReactNode } from "react";
+import { t } from "../i18n";
+import { previewDisplayRun, stopPreview, usePreviewRecord } from "./previewStore";
+import type { PreviewPhase } from "./previewRun";
 import { showsCode, type CodeView } from "./viewChoice";
 
 /** Whether a header is the owner's lane header. Only a lane has one, and only in the owner's view: every other session, and a lane in
@@ -43,4 +46,30 @@ export function LaneSplitView({ view, paneOff, top, chat, edge, pane }: LaneSpli
       </div>
     </div>
   );
+}
+
+/** What the owner's header says of the lane's preview: one line while it is starting or running, and nothing otherwise. A preview that
+ *  has started but printed no address yet (`quiet`) is still starting to an owner, and one that is stopping, stopped, ended or failed is
+ *  not a running thing to be stopped, so none of those shows a line. The pane's own view says the rest in the developer's view. */
+export type OwnerPreviewState = "starting" | "running" | null;
+export const ownerPreviewState = (phase: PreviewPhase): OwnerPreviewState =>
+  phase === "running" ? "running" : phase === "starting" || phase === "quiet" ? "starting" : null;
+
+/** The line and its Stop, drawn from props so a test can draw each state. `onStop` is the pane's own Stop (`stopPreview`), never another. */
+export function OwnerPreviewView({ state, onStop }: { state: OwnerPreviewState; onStop: () => void }) {
+  if (!state) return null;
+  return (
+    <span className="ss-owner-preview" data-testid="owner-preview" data-state={state}>
+      <span className="mut">{t(state === "running" ? "lane.owner.previewRunning" : "lane.owner.previewStarting")}</span>
+      <button type="button" className="ss-head-stop" onClick={onStop} data-testid="owner-preview-stop">
+        {t("lane.owner.previewStop")}
+      </button>
+    </span>
+  );
+}
+
+/** The live line for one lane: it reads the same record the pane reads and stops through the same `stopPreview`. */
+export function OwnerPreview({ chatKey }: { chatKey: string }) {
+  const record = usePreviewRecord(chatKey);
+  return <OwnerPreviewView state={ownerPreviewState(previewDisplayRun(record).phase)} onStop={() => void stopPreview(chatKey)} />;
 }

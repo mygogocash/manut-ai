@@ -2120,3 +2120,10 @@ body.split-dragging .xterm {
   font-size: 11.5px;
   color: var(--muted);
 }
+
+/* the owner's header line of a lane's running preview (item 251b): the words and the pane's own Stop, side by side */
+.ss-owner-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

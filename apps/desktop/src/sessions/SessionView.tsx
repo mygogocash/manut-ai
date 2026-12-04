@@ -61,7 +61,7 @@ import { PaneEdge, PaneToggle } from "../code/PaneEdge";
 import { usePane } from "../code/paneState";
 import { LaneHeadTags, LaneTop } from "../code/LaneStep";
 import { useCodeView, type CodeView } from "../code/codeView";
-import { LaneSplitView, ownerLane } from "../code/ownerLane";
+import { LaneSplitView, OwnerPreview, ownerLane } from "../code/ownerLane";
 import { showsCode } from "../code/viewChoice";
 import { isLaneChat, laneOf, useLanesVersion } from "../code/laneStore";
 import { laneFactsOf, laneStatus } from "../code/lane";
@@ -1027,6 +1027,8 @@ export function SessionView() {
         {/* the branch is the code's and goes in the owner's view; the lane's state, which is Kit's, stays */}
         {lane && <LaneHeadTags rec={rec} agent={label} chatKey={chatKey!} live={ss.live[rec.id]} turn={c?.turn ? { status: c.turn.status, startedAt: c.turn.startedAt } : null} needs={needs} showBranch={!ownerHead} />}
         {lane && <span className="ss-step-slot" ref={setStepSlot} />}
+        {/* the owner has no pane, so a running preview's state and its Stop are said here, in one line */}
+        {ownerHead && <OwnerPreview chatKey={chatKey!} />}
         {(showRight || lane) && (
           <div className="head-right ss-head-right" data-testid="head-right">
             {lane && showChat && !ownerHead && <ForkLaneAction id={rec.id} />}
