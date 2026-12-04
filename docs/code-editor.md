@@ -140,7 +140,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | --- | --- | --- |
 | Working on your plan: "Costs nothing from the AI budget." | Part: sessions run on the developer's own sign-in; nothing says so | |
 | Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
-| Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`) |
+| Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`); Cursor and Antigravity too since item 260, from `sessions/providerSignins.ts` |
 | Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm). The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) but handed to no agent until slice b, so its section is off behind a Developer switch | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
 
 ### Watching it run
