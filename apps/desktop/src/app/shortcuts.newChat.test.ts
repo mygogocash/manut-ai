@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getStore } from "../state/store";
 import { closePalette } from "../palette/state";
 import { closeKeySheet } from "../keysheet/state";
-import { forgetKeys } from "./keys";
+import { defaultKeys, forgetKeys } from "./keys";
 import { onNewChat, resetNewChat } from "./newChat";
 import { onOpenNewSessionMenu } from "../sessions/newMenu";
 
@@ -108,5 +108,23 @@ describe("⌘⇧N", () => {
     }
     expect(opened).not.toHaveBeenCalled();
     off();
+  });
+});
+
+describe("a saved key wins over a new default on the same chord (CodeRabbit, #438)", () => {
+  const chordOf = (code: string, shift: boolean) => ({ meta: true, ctrl: false, alt: false, shift, code });
+  const ev = (k: { key: string; code: string }, shift: boolean) => ({ ...k, metaKey: true, ctrlKey: false, altKey: false, shiftKey: shift });
+
+  it("a Find saved on ⌘⇧N runs Find, not New session", () => {
+    const keys = { ...defaultKeys(true), find: [chordOf("KeyN", true)] };
+    expect(shortcutFor(ev(N, true), true, keys)).toEqual({ kind: "find" });
+    // the default alone still opens the session menu
+    expect(shortcutFor(ev(N, true), true, defaultKeys(true))).toEqual({ kind: "new-session" });
+  });
+
+  it("a Stop saved on ⌘⇧O stops, instead of starting a new chat", () => {
+    const keys = { ...defaultKeys(true), stop: [chordOf("KeyO", true)] };
+    expect(shortcutFor(ev(O, true), true, keys)).toEqual({ kind: "stop" });
+    expect(shortcutFor(ev(O, true), true, defaultKeys(true))).toEqual({ kind: "new-chat" });
   });
 });

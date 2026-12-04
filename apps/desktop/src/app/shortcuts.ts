@@ -46,7 +46,7 @@ import { isFirstRunOpen } from "../onboarding/flow";
 import { listenMenuClose } from "./menuClose";
 import { paletteOpen, togglePalette, openQuickOpen } from "../palette/state";
 import { keySheetOpen, toggleKeySheet } from "../keysheet/state";
-import { currentKeys, familyDigit, isBareEsc, keysRecording, matches, type KeyAction, type Keys } from "./keys";
+import { currentKeys, familyDigit, isBareEsc, KEY_ACTIONS, keysRecording, matches, sameChord, type KeyAction, type Keys } from "./keys";
 import { toggleSide } from "../sidebar/sideState";
 import { keepsFind, openChatFind } from "../chat/find/host";
 import { focusSettingsSearch } from "../settings/search/state";
@@ -71,6 +71,10 @@ export function shortcutFor(
 ): { kind: "bot"; index: number } | { kind: "session" | "lane" | "navigation"; step: 1 | -1 } | { kind: "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "restore" | "next-ask" | "graph" | "new-session" | "new-chat" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "lane-switcher" | "open-window" } | null {
   if (composing(e)) return null;
   const hit = (a: KeyAction) => keys[a].some((c) => matches(c, e));
+  // Settings never lets two actions share a chord, so a chord two actions hold is a new default (item 301) that landed on a key the
+  // person had already saved for another action. The saved one wins, and the default sits out, so a saved Find on ⌘⇧N or a saved
+  // Stop on ⌘⇧O keeps working; both defaults stay in `currentKeys` so Settings still lists them.
+  const hitOwn = (a: KeyAction) => keys[a].some((c) => matches(c, e) && !KEY_ACTIONS.some((o) => o !== a && keys[o].some((d) => sameChord(c, d))));
   // the bottom terminal panel first: its key is taken before a terminal sees it (onTerminalKey)
   if (hit("terminal")) return { kind: "terminal" };
   const member = familyDigit("member", keys.member, e);
@@ -85,7 +89,7 @@ export function shortcutFor(
   if (hit("details")) return { kind: "details" };
   if (hit("settings")) return { kind: "settings" };
   if (hit("next-ask")) return { kind: "next-ask" };
-  if (hit("new-session")) return { kind: "new-session" };
+  if (hitOwn("new-session")) return { kind: "new-session" };
   // last of the settable keys: find and the key sheet are newer defaults than any key the person has set, so a ⌘F or ⌘/ they gave
   // another action stays theirs
   if (hit("find")) return { kind: "find" };
@@ -100,7 +104,7 @@ export function shortcutFor(
   // the newest action, with no key by default (item 163n), so any key the person already gave another action stays theirs
   if (hit("open-window")) return { kind: "open-window" };
   // New chat (item 301) comes after New session, so a ⌘N the person had already kept for New session stays that action's
-  if (hit("new-chat")) return { kind: "new-chat" };
+  if (hitOwn("new-chat")) return { kind: "new-chat" };
   // last of all: Esc, and any other key the person gave Stop, never takes a key another action has
   if (hit("stop")) return { kind: "stop" };
   // A bare Esc that Stop no longer has still takes a maximised panel back to its own width (item 99c): Esc is the key a person
