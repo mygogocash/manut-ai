@@ -900,7 +900,9 @@
   flex-wrap: wrap;
   gap: 2px 12px;
 }
+/* in the app's own font, as the capsule beside them is, not the thread's serif */
 .ty-slow {
+  font-family: var(--aui-font);
   font-size: var(--fs-12-5);
   color: var(--muted);
 }
@@ -913,6 +915,7 @@
   height: 26px;
   padding: 0 10px;
   border-radius: var(--rad-pill);
+  font-family: var(--aui-font);
   font-size: var(--fs-12-5);
   font-weight: 600;
   color: var(--body);
