@@ -281,22 +281,38 @@ function ColoursSelect({ value, themes, onPick }: { value: string; themes: reado
   );
 }
 
-/** The name of the person's own theme. Like every text field of Settings it saves on Enter or when it is left, and its row says "Saved";
- *  a name the library refuses (item 326: before, the field kept showing it) is "Couldn't save" with the reason, and the old name is
- *  back in the field. The editor is drawn again for each theme (its key) and only this field renames it, so the field holds the name. */
+/** The name of the person's own theme. Like every text field of Settings it saves on Enter or when it is left, and its row says "Saved".
+ *  Two things can go wrong, and the row says which (item 326):
+ *   - the library refuses the name (before, the field kept showing it): "Couldn't save" with the reason, and the old name is back in the field;
+ *   - the library takes the name but could not write its copy on this computer (`putTheme`'s `kept`): the name is in force for this run,
+ *     so the field keeps it, and the row says "Couldn't save. This computer would not keep it. Try again.", as for every setting this
+ *     computer would not keep, and not "Saved" for a name that the next start will not have (CodeRabbit on #478). Leaving the field
+ *     again is that try: the library holds the name already, so without it the same name would look like no change at all.
+ *  The editor is drawn again for each theme (its key) and only this field renames it, so the field holds the name. */
 function ThemeNameField({ theme }: { theme: UserTheme }) {
   const run = useRowSave();
   const [name, setName] = useState(theme.name);
+  // the library holds a name that its copy on this computer does not have, so the next time the field is left is a try to write it again
+  const behind = useRef(false);
   const rename = () => {
     const next = cleanName(name);
-    if (!next || next === theme.name) return setName(theme.name);
+    if (!next || (next === theme.name && !behind.current)) return setName(theme.name);
     setName(next);
+    // a refusal changed nothing, so the old name goes back; a name that was taken and not kept stays, since it is the one the app now uses
+    let refused = false;
     run(
       () => {
         const r = putTheme({ ...theme, name: next });
-        if (!r.ok) throw new Error(refusalWords({ kind: r.why === "many" ? "many" : "parse" }));
+        if (!r.ok) {
+          refused = true;
+          throw new Error(refusalWords({ kind: r.why === "many" ? "many" : "parse" }));
+        }
+        behind.current = !r.kept;
+        if (!r.kept) throw new Error(t("set.saveNotKept"));
       },
-      () => setName(theme.name),
+      () => {
+        if (refused) setName(theme.name);
+      },
     );
   };
   return (

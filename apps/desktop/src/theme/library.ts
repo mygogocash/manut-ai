@@ -39,17 +39,23 @@ function load(): UserTheme[] {
 let themes: readonly UserTheme[] = load();
 const listeners = changes();
 
-function save(next: readonly UserTheme[]): void {
+/** Make `next` the themes, and write the copy on this computer. The themes in memory are the library's one authority, so they change
+ *  whether or not the copy could be written; this says whether it was (false: no storage, a full one, or one that refuses), for the
+ *  caller that tells the person something was kept. */
+function save(next: readonly UserTheme[]): boolean {
   themes = next;
+  let written = false;
   try {
     if (typeof localStorage !== "undefined") {
       if (next.length) localStorage.setItem(THEMES_KEY, JSON.stringify({ v: 1, themes: next }));
       else localStorage.removeItem(THEMES_KEY);
+      written = true;
     }
   } catch {
     /* no storage, or full: the themes hold for this run */
   }
   listeners.emit();
+  return written;
 }
 
 export const allThemes = (): readonly UserTheme[] => themes;
@@ -57,14 +63,19 @@ export const themeById = (id: string): UserTheme | null => themes.find((t) => t.
 export const useThemes = (): readonly UserTheme[] => useSyncExternalStore(listeners.subscribe, allThemes, allThemes);
 
 /** Add a theme, or change the one with its id. Refused when the list is full and the theme is new, or when the theme does
- *  not pass the checks it would be read back with. */
-export function putTheme(t: UserTheme): { ok: true } | { ok: false; why: "many" | "invalid" } {
+ *  not pass the checks it would be read back with.
+ *
+ *  `ok` says the theme is in the library, and so in use for this run. `kept` says its copy on this computer was written, which is
+ *  not the same: a storage that is full or refuses leaves the theme working until the app closes and gone (or as it was) at the
+ *  next start. The library keeps the theme in memory then, as it always did (a refusal would make every caller turn away what the
+ *  app has taken), so a caller that tells the person it was saved must read `kept`, and one that does not claim that may ignore it. */
+export function putTheme(t: UserTheme): { ok: true; kept: boolean } | { ok: false; why: "many" | "invalid" } {
   const clean = cleanTheme(t);
   if (!clean) return { ok: false, why: "invalid" };
   const at = themes.findIndex((o) => o.id === t.id);
   if (at < 0 && themes.length >= MAX_THEMES) return { ok: false, why: "many" };
-  save(at < 0 ? [...themes, clean] : themes.map((o, i) => (i === at ? clean : o)));
-  return { ok: true };
+  const kept = save(at < 0 ? [...themes, clean] : themes.map((o, i) => (i === at ? clean : o)));
+  return { ok: true, kept };
 }
 
 export function removeTheme(id: string): void {

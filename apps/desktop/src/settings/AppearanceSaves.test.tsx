@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // Settings > Appearance as a page of the window (item 326), drawn and used in a browser document: every choice saves at once and says
-// "Saved" by its own row; the theme chosen is said to a screen reader ("Dark theme", the flow's Appearance); and a name the library
-// will not keep is "Couldn't save" with the reason, the old name back in the field (before, the field went on showing a name that was
-// not kept). The page's words in the four languages and its look are Appearance.test.tsx's.
+// "Saved" by its own row; the theme chosen is said to a screen reader ("Dark theme", the flow's Appearance); a name the library
+// refuses is "Couldn't save" with the reason, the old name back in the field (before, the field went on showing a name that was not
+// kept); and a name the library took but whose copy this computer would not write is "Couldn't save" in the words of every setting it
+// would not keep, and never "Saved" (CodeRabbit on #478). The page's words in the four languages and its look are Appearance.test.tsx's.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,9 +24,19 @@ vi.mock("../theme/library", async (importOriginal) => {
 
 const harbor: UserTheme = { id: "mine-harbor01", name: "Harbor Night", from: "vscode", dark: { "--main": "#1b2330", "--aui-ink": "#d8dee9", "--side": "#161d28" } };
 
+/** Whether this computer's storage takes a write: a full one, or one the browser refuses, throws on `setItem` and reads as it did. */
+const storage = { shut: false };
+
 function disk(seed: Record<string, string> = {}) {
   const m = new Map(Object.entries(seed));
-  vi.stubGlobal("localStorage", { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) });
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (storage.shut) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      m.set(k, v);
+    },
+    removeItem: (k: string) => void m.delete(k),
+  });
 }
 
 let store: Store;
@@ -71,6 +82,7 @@ describe("Settings > Appearance, used", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     setLang("en");
+    storage.shut = false;
     disk({ "manut.themes": JSON.stringify({ v: 1, themes: [harbor] }) });
     reloadThemes();
     library.refuse = false;
@@ -264,6 +276,86 @@ describe("Settings > Appearance, used", () => {
       leave(field());
       expect(whyOf("theme-name")).toBeNull();
       expect(themeById(harbor.id)?.name).toBe("Harbor Day");
+    });
+
+    // The library keeps a theme in memory as its one authority and writes the storage as a copy it can lose (theme/library.ts): a name it
+    // took and could not write is in force for this run, and "Saved" would be false for it, since the next start has the old name.
+    describe("when this computer would not keep the name", () => {
+      const NOT_KEPT = "Couldn’t save. This computer would not keep it. Try again.";
+      /** The name the storage holds for the theme, which is what the next start reads. */
+      const stored = () => (JSON.parse(localStorage.getItem("manut.themes")!) as { themes: UserTheme[] }).themes.find((th) => th.id === harbor.id)?.name;
+      const focus = () => act(() => field().focus());
+
+      it("says Couldn't save in the words of the settings it would not keep, and not Saved, and keeps the name in force in the field", () => {
+        storage.shut = true;
+        type(field(), "Harbor Day");
+        leave(field());
+        expect(markOf("theme-name").textContent).toBe("");
+        expect(whyOf("theme-name")?.textContent).toBe(NOT_KEPT);
+        // the library has the name for this run, as it always did, so the field shows what the app now uses and not the old name
+        expect(themeById(harbor.id)?.name).toBe("Harbor Day");
+        expect(field().value).toBe("Harbor Day");
+        // and the copy that a restart reads still has the old name, which is what the row says
+        expect(stored()).toBe("Harbor Night");
+      });
+
+      it("says it on Enter as well as on leaving the field", () => {
+        storage.shut = true;
+        type(field(), "Quiet Harbor");
+        key(field(), "Enter");
+        expect(markOf("theme-name").textContent).toBe("");
+        expect(whyOf("theme-name")?.textContent).toBe(NOT_KEPT);
+      });
+
+      it("takes the try the words ask for: the field left again with the same name writes it, and Saved is said once it is kept", () => {
+        storage.shut = true;
+        type(field(), "Harbor Day");
+        leave(field());
+        expect(whyOf("theme-name")?.textContent).toBe(NOT_KEPT);
+        // the computer still refuses: the same words, not Saved, not silence
+        focus();
+        leave(field());
+        expect(whyOf("theme-name")?.textContent).toBe(NOT_KEPT);
+        expect(markOf("theme-name").textContent).toBe("");
+        // it takes the write now
+        storage.shut = false;
+        focus();
+        leave(field());
+        expect(whyOf("theme-name")).toBeNull();
+        expect(markOf("theme-name").textContent).toBe("Saved");
+        expect(stored()).toBe("Harbor Day");
+        // and once kept, leaving the field unchanged is a name left as it was again: nothing written, nothing said
+        act(() => void vi.advanceTimersByTime(2000));
+        focus();
+        leave(field());
+        expect(markOf("theme-name").textContent).toBe("");
+        expect(whyOf("theme-name")).toBeNull();
+      });
+
+      it("puts the name in force back on Esc, not the one that was not kept at the start, and a different name is a try of its own", () => {
+        storage.shut = true;
+        type(field(), "Harbor Day");
+        leave(field());
+        type(field(), "Something else");
+        expect(key(field(), "Escape").defaultPrevented).toBe(true);
+        expect(field().value).toBe("Harbor Day");
+        // a different name is written like any change, and the storage taking it keeps every name the run holds
+        storage.shut = false;
+        type(field(), "Harbor Evening");
+        leave(field());
+        expect(markOf("theme-name").textContent).toBe("Saved");
+        expect(stored()).toBe("Harbor Evening");
+      });
+
+      it("still refuses, and puts the old name back, when the library refuses a name on a computer that would not keep it either", () => {
+        storage.shut = true;
+        library.refuse = true;
+        type(field(), "Harbor Day");
+        leave(field());
+        expect(field().value).toBe("Harbor Night");
+        expect(themeById(harbor.id)?.name).toBe("Harbor Night");
+        expect(whyOf("theme-name")?.textContent).toBe("Couldn’t save. it is not a theme file Manut AI can read (JSON, comments allowed).");
+      });
     });
   });
 });
