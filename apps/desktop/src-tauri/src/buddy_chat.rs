@@ -65,20 +65,20 @@ pub fn buddy_dir(home: &Path) -> PathBuf {
 /// The folder Buddy's chats run in: `~/.manut/buddy/chat`, made when missing. Nothing is ever written there by manut.
 pub fn chat_dir(home: &Path) -> Result<PathBuf, String> {
     let dir = buddy_dir(home).join("chat");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("could not make Buddy's folder: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not make Manut's folder: {e}"))?;
     Ok(dir)
 }
 
 /// Buddy's instructions as the page sent them, refused when empty, too long or holding a NUL.
 pub fn check_prompt(prompt: &str) -> Result<(), String> {
     if prompt.trim().is_empty() {
-        return Err("Buddy's instructions are empty".into());
+        return Err("Manut's instructions are empty".into());
     }
     if prompt.chars().count() > PROMPT_CHARS {
-        return Err(format!("Buddy's instructions are longer than {PROMPT_CHARS} characters"));
+        return Err(format!("Manut's instructions are longer than {PROMPT_CHARS} characters"));
     }
     if prompt.contains('\0') {
-        return Err("Buddy's instructions hold a character that cannot be written".into());
+        return Err("Manut's instructions hold a character that cannot be written".into());
     }
     Ok(())
 }
@@ -107,7 +107,7 @@ pub fn allowed(input: &Input) -> bool {
 /// `ChatSessions::models`). The page never names a model of its own, so before Claude Code has listed any, none is taken.
 pub fn check(input: &Input, offered: &[String]) -> Result<(), String> {
     if !allowed(input) {
-        return Err("Buddy's chat takes a message, Stop, an answer, or a model, effort or approval level it offers".into());
+        return Err("Manut's chat takes a message, Stop, an answer, or a model, effort or approval level it offers".into());
     }
     if let Input::Model { model } = input {
         if !offered.iter().any(|m| m == model) {
@@ -137,7 +137,7 @@ pub fn save_file(home: &Path, name: &str, data: &[u8]) -> Result<PathBuf, String
             return Err(format!("{} is a link", d.display()));
         }
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("could not make Buddy's folder: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not make Manut's folder: {e}"))?;
     if let Ok(list) = std::fs::read_dir(&dir) {
         for f in list.flatten() {
             let old = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok()).is_some_and(|age| age > STALE_PROMPT);
@@ -159,7 +159,7 @@ pub fn save_file(home: &Path, name: &str, data: &[u8]) -> Result<PathBuf, String
             Err(e) => return Err(e.to_string()),
         }
     }
-    Err("too many files in Buddy's folder".into())
+    Err("too many files in Manut's folder".into())
 }
 
 static PROMPT_SEQ: AtomicU32 = AtomicU32::new(0);
@@ -169,7 +169,7 @@ static PROMPT_SEQ: AtomicU32 = AtomicU32::new(0);
 pub fn write_prompt(home: &Path, prompt: &str) -> Result<PathBuf, String> {
     check_prompt(prompt)?;
     let dir = buddy_dir(home).join("prompts");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("could not make Buddy's folder: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not make Manut's folder: {e}"))?;
     if let Ok(list) = std::fs::read_dir(&dir) {
         for f in list.flatten() {
             let old = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok()).is_some_and(|age| age > STALE_PROMPT);
@@ -180,7 +180,7 @@ pub fn write_prompt(home: &Path, prompt: &str) -> Result<PathBuf, String> {
     }
     let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let path = dir.join(format!("{nanos}-{}-{}.md", std::process::id(), PROMPT_SEQ.fetch_add(1, Ordering::SeqCst)));
-    std::fs::write(&path, prompt).map_err(|e| format!("could not write Buddy's instructions: {e}"))?;
+    std::fs::write(&path, prompt).map_err(|e| format!("could not write Manut's instructions: {e}"))?;
     Ok(path)
 }
 
@@ -208,7 +208,7 @@ where
     F: FnMut(ChatOut) + Send + 'static,
 {
     if !may_answer(agent) {
-        return Err(format!("{agent} cannot answer as Buddy"));
+        return Err(format!("{agent} cannot answer as Manut"));
     }
     let cwd = chat_dir(home)?;
     let file = write_prompt(home, prompt)?;
@@ -245,7 +245,7 @@ mod tests {
         }
         let c = ChatSessions::default();
         let h = home("refused");
-        assert!(start(&c, &h, "codex", "You are Buddy.", &[], |_| {}).unwrap_err().contains("cannot answer as Buddy"));
+        assert!(start(&c, &h, "codex", "You are Manut.", &[], |_| {}).unwrap_err().contains("cannot answer as Manut"));
         // refused before anything is written
         assert!(!buddy_dir(&h).exists());
         let _ = std::fs::remove_dir_all(h);
@@ -280,15 +280,15 @@ mod tests {
         assert!(check_prompt("a\0b").is_err());
         assert!(check_prompt(&"ก".repeat(PROMPT_CHARS)).is_ok(), "counted in characters, not bytes");
         let h = home("write");
-        let a = write_prompt(&h, "You are Buddy.").unwrap();
-        let b = write_prompt(&h, "You are Buddy, again.").unwrap();
+        let a = write_prompt(&h, "You are Manut.").unwrap();
+        let b = write_prompt(&h, "You are Manut, again.").unwrap();
         assert_ne!(a, b, "each chat has its own file");
         assert!(a.starts_with(buddy_dir(&h).join("prompts")));
-        assert_eq!(std::fs::read_to_string(&a).unwrap(), "You are Buddy.");
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "You are Manut.");
         assert!(write_prompt(&h, "").is_err());
         let dir = chat_dir(&h).unwrap();
         assert_eq!(dir, h.join(".manut").join("buddy").join("chat"));
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "Buddy's folder is empty");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "Manut's folder is empty");
         let _ = std::fs::remove_dir_all(h);
     }
 

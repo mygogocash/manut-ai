@@ -9,13 +9,14 @@
 // nothing (`startShown`). The machine starts an ordinary lane in its agent's Ask mode, and its asks are its own, settled once
 // there. Nothing here starts anything on this Mac.
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { type Machines, projectChoices, startShown, threadOffer } from "@manut/machine-client";
+import { type Machines, machineOptions, projectChoices, roleLeftOut, startShown, threadOffer } from "@manut/machine-client";
 import "./machines.css";
 import { t } from "../i18n";
 import { inTauri } from "../lib/tauri";
 import { closeNewMachineThread, openMachineChat, useNewMachineThread } from "./chat";
 import { useMachines } from "./client";
 import { OperationNote } from "./MachineChat";
+import { roleWords } from "./roleWords";
 
 /** A label and its control tied by an id, so a screen reader and a test both find "Agent" as the label of the menu. */
 function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
@@ -41,11 +42,17 @@ async function folderIdentity(folder: string | null): Promise<{ remote: string; 
 }
 
 /** What the chip says: the machine named, "Freest: " before the name of the freest, and a word when it has no room. */
-function chipWords(machines: Machines, offer: ReturnType<typeof threadOffer>, target: string, agent: string): string {
-  if (!offer) return t(agent === "" ? "machines.new.chipAgent" : "machines.new.noMachine");
+function chipWords(offer: ReturnType<typeof threadOffer>, target: string, agent: string, leftOut: readonly string[]): string {
+  if (!offer) {
+    if (agent === "") return t("machines.new.chipAgent");
+    // None fits: the machines that would have, but for what they are kept for, are named so the person knows why (part 14).
+    return leftOut.length > 0 ? t("machines.new.noMachineRole", { names: leftOut.map((n) => n.trim() || t("machines.unnamed")).join(", ") }) : t("machines.new.noMachine");
+  }
   const name = offer.name.trim() || t("machines.unnamed");
   const named = target === "freest" ? t("machines.chip.freestNamed", { name }) : name;
-  return offer.room <= 0 ? `${named} ${t("machines.new.noRoom")}` : named;
+  // A machine kept for this project is why it came first, so the chip says it.
+  const why = offer.kept ? t("machines.chip.kept", { named }) : named;
+  return offer.room <= 0 ? `${why} ${t("machines.new.noRoom")}` : why;
 }
 
 export function NewMachineThreadForm({ machines, initial, close }: { machines: Machines; initial: { agent: string; target: string; folder: string | null }; close(): void }) {
@@ -79,7 +86,9 @@ export function NewMachineThreadForm({ machines, initial, close }: { machines: M
   const choice = key === null ? (own ?? choices[0]) : choices.find((c) => c.key === key);
   const agents = new Map(machines.entries.flatMap((e) => (e.remote.view.phase === "paired" ? (e.remote.view.machine?.status.agents.filter((a) => a.ready).map((a) => [a.id, a.name] as const) ?? []) : [])));
   const offer = threadOffer(machines, choice, agent, target);
-  const chip = chipWords(machines, offer, target, agent);
+  const leftOut = offer ? [] : roleLeftOut(machines, choice, agent, target);
+  const options = machineOptions(machines, choice);
+  const chip = chipWords(offer, target, agent, leftOut);
   const ready = !!offer && !!title.trim() && !!message.trim() && !busy;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -95,7 +104,8 @@ export function NewMachineThreadForm({ machines, initial, close }: { machines: M
       const remote = machines.entries.find((en) => en.id === offer.host)?.remote;
       const open = remote?.view.phase === "paired" ? remote.view.open : null;
       if (open) openMachineChat({ host: offer.host, chat: open.view.chat });
-    } else setNote(t(result === "changed" ? "machines.new.pickChanged" : "machines.new.startFailed"));
+    } else if (result === "role") setNote(t("machines.new.roleChanged", { name: offer.name.trim() || t("machines.unnamed") }));
+    else setNote(t(result === "changed" ? "machines.new.pickChanged" : "machines.new.startFailed"));
   };
   return (
     <form className="mcn" role="dialog" aria-modal="true" aria-label={t("machines.new.title")} onSubmit={(e) => void submit(e)} data-testid="machine-new-thread">
@@ -129,11 +139,16 @@ export function NewMachineThreadForm({ machines, initial, close }: { machines: M
           {(id) => (
             <select id={id} className="input" value={target} onChange={(e) => setTarget(e.target.value)} data-testid="machine-new-machine">
               <option value="freest">{t("machines.chip.freest")}</option>
-              {machines.entries.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {(e.remote.view.phase === "paired" && e.remote.view.machine?.status.name) || t("machines.unnamed")}
-                </option>
-              ))}
+              {options.map((o) => {
+                const name = o.name || t("machines.unnamed");
+                const why = roleWords(o.role);
+                // A machine kept for other projects is greyed with its role, so Start is never offered for a start it would refuse.
+                return (
+                  <option key={o.id} value={o.id} disabled={o.refuses} data-role={o.role.kind}>
+                    {why ? t("machines.role.option", { name, role: why }) : name}
+                  </option>
+                );
+              })}
             </select>
           )}
         </Field>

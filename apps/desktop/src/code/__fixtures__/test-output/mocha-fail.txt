@@ -1,0 +1,29 @@
+
+
+  promptpay
+    ✔ builds the payload
+    1) locks the amount into the QR
+    - handles a refund
+
+
+  1 passing (2ms)
+  1 pending
+  1 failing
+
+  1) promptpay
+       locks the amount into the QR:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'59.00' !== '590.00'
+
+      + expected - actual
+
+      -59.00
+      +590.00
+      
+      at Context.<anonymous> (test/promptpay.test.js:9:12)
+      at process.processImmediate (node:internal/timers:574:21)
+
+
+

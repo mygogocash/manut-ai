@@ -1,7 +1,7 @@
 export const team = {
   "team.stuck": "Could not finish",
   "team.emptyTitle": "No team yet",
-  "team.emptyText": "Buddy and the team show here when the app reaches them.",
+  "team.emptyText": "Manut and the team show here when the app reaches them.",
   // Pause everyone, on the Team page (src/pages/TeamPage.tsx)
   "team.paused": "Paused",
   // a member's line on the Team page: what they are doing, what waits for them, or why they are not at work
@@ -11,4 +11,17 @@ export const team = {
   "team.line.stuck": "The last job stopped part way.",
   "team.line.idleLast": "Nothing to do right now. Last job: {when}.",
   "team.line.idle": "Nothing to do right now.",
+  "team.members.addTitle": "Add to your team",
+  "team.members.addLead": "Nobody is added for you. Add the members your shop needs, and remove one whenever you like. Each asks you first before anything public, costly or irreversible.",
+  "team.members.add": "Add {name}",
+  "team.members.added": "{name} joined the team.",
+  "team.members.remove": "Remove from team",
+  "team.members.removeQ": "Remove {name} from the team?",
+  "team.members.removeBody": "{name} stops working for the shop. Their routines stay and skip their runs until you add {name} again. Nothing they did is deleted.",
+  "team.members.removeYes": "Remove {name}",
+  "team.members.keep": "Keep {name}",
+  "team.members.removed": "{name} was removed from the team.",
+  "team.members.alreadyOn": "This member is already on the team.",
+  "team.members.notOn": "This member is not on the team any more.",
+  "team.members.expired": "The question waited too long. Ask again to remove this member.",
 };

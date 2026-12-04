@@ -206,6 +206,8 @@ describe("the join page's answers", () => {
     [{ answer: "already_used" }, "This invite has already been used",
       "Each invite works once. If you joined with it, open Manut AI on a Mac and sign in with that email. If not, ask the shop's owner for a new one."],
     [{ answer: "unknown" }, "This invite link does not work", "It may be cut short or changed. Ask the shop's owner to send it again."],
+    [{ answer: "helper_limit" }, "This shop already has 3 helpers",
+      "A shop can have up to 3 helpers. Ask the shop's owner to remove one, then open this link again."],
   ];
 
   for (const [answer, title, body] of notices) {

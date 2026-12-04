@@ -151,6 +151,31 @@ describe("the Tests' words", () => {
     expect(text.endsWith(t("lane.pane.tests.stale"))).toBe(true);
     expect(testsText({ running: [], last: ok(), stale: false }, time)).not.toContain(t("lane.pane.tests.stale"));
   });
+
+  it("puts the lines the runner said were wrong under their test, and the end of what the run printed last, after the stale line", () => {
+    const last = ok({
+      tone: "err",
+      names: ["adds up", "rounds"],
+      wrong: [{ name: "adds up", lines: ["expected 4 to equal 5", "  at total (cart.ts:12:3)"] }],
+      output: "FAIL adds up\nexpected 4 to equal 5\n",
+    });
+    const text = testsText({ running: [], last, stale: true }, time);
+    // a test the runner said nothing under keeps its bare name, and the lines are the runner's own, indented under their test
+    expect(text).toContain("  adds up\n    expected 4 to equal 5\n      at total (cart.ts:12:3)\n  rounds\n");
+    expect(text.endsWith(`${t("lane.pane.tests.output")}\nFAIL adds up\nexpected 4 to equal 5\n`)).toBe(true);
+    expect(text.indexOf(t("lane.pane.tests.output"))).toBeGreaterThan(text.indexOf(t("lane.pane.tests.stale")));
+    // a run that kept no output has no such block, and a pass has no wrong lines to show
+    const bare = testsText({ running: [], last: ok({ names: ["adds up"] }), stale: false }, time);
+    expect(bare).not.toContain(t("lane.pane.tests.output"));
+    expect(bare).toContain("  adds up\n");
+  });
+
+  it("hides a key in the kept output once more, as it does every pane's text", () => {
+    // the lane masks what it keeps (`keptOutput`), so this is a record some other code made: the resource still hides the key
+    const text = testsText({ running: [], last: ok({ output: `token ${KEY}\n`, wrong: [] }), stale: false }, time);
+    expect(resourceOf("tests", text).text).not.toContain(KEY);
+    expect(resourceOf("tests", text).text).toContain(t("lane.pane.tests.output"));
+  });
 });
 
 const run = (over: Partial<PreviewRun>): PreviewRun => ({ ...NOT_STARTED, ...over });

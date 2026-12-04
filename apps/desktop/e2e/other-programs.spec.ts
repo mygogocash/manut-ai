@@ -4,7 +4,7 @@
 // once by the person's press; list_chats answers with the list alone; a card whose call is gone answers nothing; and a read is
 // refused until its slice is built.
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, startDone } from "./start";
+import { chatOpen, startDone, settingsFromMenu } from "./start";
 
 interface Reply {
   id: string;
@@ -64,7 +64,7 @@ test.beforeEach(async ({ page }) => {
 
 test("Settings lists the chats other programs may reach, off until it is turned on, with the address to copy", async ({ page }) => {
   await lane(page, "codex", "Print the receipt in Thai");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-mcp").click();
   const section = page.getByTestId("tm-settings");
   await expect(section).toBeVisible();
@@ -85,7 +85,7 @@ test("Settings lists the chats other programs may reach, off until it is turned 
   // the list is kept on this Mac: a reload reads it back (the stand-in shell's switch is not kept, as the shell's file is)
   await page.reload();
   await chatOpen(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-mcp").click();
   await page.getByTestId("tm-switch").getByRole("radio", { name: "On" }).click();
   await expect(page.getByTestId("tm-chip")).toHaveCount(1);

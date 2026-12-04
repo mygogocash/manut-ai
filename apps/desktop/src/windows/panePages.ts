@@ -114,7 +114,9 @@ function fileDiff(file: DiffFile): string {
   return [head, ...body].join("\n");
 }
 
-/** The Tests: what the lane keeps of its test runs (lane.ts), in the words the Tests view uses. */
+/** The Tests: what the lane keeps of its test runs (lane.ts), in the words the Tests view uses. The lines the runner said were wrong sit
+ *  under each failing test's name, and the end of what the run printed is the last block, so a page that is cut cuts it. The lane already
+ *  hid any key in them (`keptOutput`) and `resourceOf` hides them once more, as it does every pane's text. */
 export function testsText(tests: LaneTests, time: (ms: number) => string = (ms) => hhmm(new Date(ms))): string {
   const { running, last, stale } = tests;
   if (!last && running.length === 0) return t("lane.pane.tests.none");
@@ -123,12 +125,17 @@ export function testsText(tests: LaneTests, time: (ms: number) => string = (ms) 
   if (last) {
     const block = [`$ ${last.command}`, t(last.say.key, last.say.vars)];
     if (last.why) block.push(t(last.why));
-    for (const name of last.names) block.push(`  ${name}`);
+    for (const name of last.names) {
+      block.push(`  ${name}`);
+      const said = last.wrong?.find((w) => w.name === name);
+      if (said) for (const line of said.lines) block.push(`    ${line}`);
+    }
     if (last.more > 0) block.push(`  ${t("lane.moreNames", { n: last.more })}`);
     block.push(t("lane.pane.tests.at", { time: time(last.at) }));
     out.push(block.join("\n"));
   }
   if (last && stale) out.push(t("lane.pane.tests.stale"));
+  if (last?.output) out.push([t("lane.pane.tests.output"), last.output].join("\n"));
   return out.join("\n\n");
 }
 

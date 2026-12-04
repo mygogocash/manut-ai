@@ -874,8 +874,9 @@ The outpost ready for real sites' pages (24 and 25 Nov 2026), each in `docs/deci
 3. **The rest of Customize › Connections on the desktop** (built 24 Nov 2026: the shop's sign-ins with Change, the
    shop's outposts with Rename and Remove, and the owner's routes for them, above; adding a sign-in from the app and
    choosing who may use one, above; removing a sign-in and changing its account or addresses, above). Left of it: the
-   canvas's left pane (the shop's channels and the AI models), and renaming a sign-in's site, which only removing it and
-   adding it again does. (Built 24 Nov 2026: this Mac's own record folded into its row, and this Mac's outpost for the
+   canvas's left pane (the shop's channels, which wait on LINE, and the AI models, which wait on item 238i's route for
+   Buddy's model). (Built 4 Dec 2026, item 276: renaming a sign-in's site, `POST /v1/vault/sign-ins/rename`, with Rename in
+   the sign-in's row; only the name changes, so it needs no password.) (Built 24 Nov 2026: this Mac's own record folded into its row, and this Mac's outpost for the
    shop the switcher shows, above.)
 4. **Smaller gaps**: (built 24 Nov 2026: re-sealing a shop's sign-ins and connection secrets after a vault key
    rotation, `POST /v1/admin/vault/reseal`, `docs/pilot-api.md`);
