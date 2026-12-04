@@ -1,0 +1,11 @@
+
+
+  promptpay
+    ✔ builds the payload
+    ✔ locks the amount into the QR
+    - handles a refund
+
+
+  2 passing (2ms)
+  1 pending
+
