@@ -114,7 +114,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.hook.starts.github": "GitHub でプルリクエストが作成されたときに開始します。",
   "wf.hook.starts.stripe": "Stripe で支払いが成功したときに開始します。",
   "wf.hook.allowFirst": "先にこのワークフローを許可してください。実行が許可されると、Webhook のアドレスを作成できます。",
-  "wf.hook.needsLink": "Webhook は、スマートフォンと同じ方法でこの Mac に届きます。先に「共有とアクセス」で「スマートフォンからこの Mac に接続」をオンにしてください。",
+  "wf.hook.needsLink": "Webhook は、このアプリのサーバーとの接続を通じてこの Mac に届きます。その接続を Webhook 専用でオンにするか、「共有とアクセス」で「スマートフォンからこの Mac に接続」をオンにしてください。",
   "wf.hook.serverOff": "このアプリのサーバーは、まだ Webhook を受け付けていません。",
   "wf.hook.consent": "アドレスはこのアプリのサーバーにあります。サーバーは各配信を秘密の値で確認し、配信の種類、ID、届いた時刻だけを、この Mac がつながっていない間、最長 1 日保存します。配信の中身そのものは一切保存しません。配信によって開始されるのは、これらの手順だけです。誰もいない状態で、いちばん慎重な設定で動きます。",
   "wf.hook.make": "Webhook のアドレスを作成",
@@ -146,4 +146,12 @@ export const wf: Record<keyof typeof en, string> = {
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "サーバーがこのアドレスの秘密の値を読めなくなったため、届いた配信をすべて断っています。「新しい秘密の値」を押し、新しい値を GitHub の Webhook に貼り付けてください。",
   "wf.hook.unreadable.stripe": "サーバーがこのアドレスの秘密の値を読めなくなったため、届いた配信をすべて断っています。このエンドポイントについて Stripe が表示する署名用の秘密の値を、もう一度貼り付けてください。",
+  // item 274: the webhook-only link
+  "wf.hook.only.ask": "Webhook のみ",
+  "wf.hook.only.consent": "この Mac はこのアプリのサーバーとの接続を開いたままにし、Webhook の配信はその接続で届きます。この接続からスマートフォンがこの Mac に接続することはできません。どのスマートフォンも入れず、ペアリングもせず、何も伝えません。アプリを再び起動してもオンのままで、ここでオフにするまで続きます。",
+  "wf.hook.only.accept": "Webhook のみでオンにする",
+  "wf.hook.only.cancel": "今はしない",
+  "wf.hook.only.on": "この Mac のサーバーとの接続は、Webhook 専用でオンになっています。この接続からスマートフォンがこの Mac に接続することはできません。",
+  "wf.hook.only.off": "オフにする",
+  "wf.hook.only.waiting": "Webhook 用の接続は、いまつながっていません。自動でもう一度試します。",
 };

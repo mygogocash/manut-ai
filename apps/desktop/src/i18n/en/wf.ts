@@ -112,7 +112,7 @@ export const wf = {
   "wf.hook.starts.github": "Starts when a pull request opens on GitHub.",
   "wf.hook.starts.stripe": "Starts when a payment succeeds on Stripe.",
   "wf.hook.allowFirst": "Allow this workflow first. Its webhook address can be made once it may run.",
-  "wf.hook.needsLink": "A webhook reaches this Mac the way a phone does: turn on Reach this Mac from your phone in Sharing and access first.",
+  "wf.hook.needsLink": "A webhook reaches this Mac over its link to this app's server. Turn that link on for webhooks only, or turn on Reach this Mac from your phone in Sharing and access.",
   "wf.hook.serverOff": "This app's server does not take webhooks yet.",
   "wf.hook.consent": "The address is at this app's server. It checks each delivery with the secret and keeps only its kind, its id and when it came, for up to a day while this Mac is away, never the delivery's own words. A delivery starts only these steps, with nobody there, at the most careful setting.",
   "wf.hook.make": "Make a webhook address",
@@ -144,4 +144,12 @@ export const wf = {
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "The server can no longer read this address's secret, so it turns every delivery away. Press New secret and paste the new one into the webhook on GitHub.",
   "wf.hook.unreadable.stripe": "The server can no longer read this address's secret, so it turns every delivery away. Paste the signing secret Stripe shows for this endpoint again.",
+  // item 274: the webhook-only link
+  "wf.hook.only.ask": "Webhooks only",
+  "wf.hook.only.consent": "This Mac keeps a link open to this app's server, and webhook deliveries come to it that way. No phone can reach this Mac over it: none is let in, paired or told anything. It stays on when the app starts again, until you turn it off here.",
+  "wf.hook.only.accept": "Turn on for webhooks only",
+  "wf.hook.only.cancel": "Not now",
+  "wf.hook.only.on": "This Mac's link to the server is on for webhooks only. No phone can reach this Mac over it.",
+  "wf.hook.only.off": "Turn off",
+  "wf.hook.only.waiting": "The link for webhooks is not up just now. It tries again by itself.",
 };
