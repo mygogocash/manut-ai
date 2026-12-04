@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 8, ready to build 38, waiting on another item 12, waiting on the owner 35, later 14, parked 4.
+In flight 8, ready to build 42, waiting on another item 12, waiting on the owner 37, later 16, parked 4.
 
 ## In flight (8)
 
@@ -23,7 +23,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 278d | `` | A slow answer keeps the session (`session.ts`, part 13): a request's wait starts again at each frame from the machine, up to 2 minutes in all; 20 seconds with no frame ... | Sonnet |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
 
-## Ready to build (38)
+## Ready to build (42)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -33,6 +33,10 @@ Everything each depends on is done, and nothing waits on the owner.
 | 213 | Adopt, do not reset: chats (item 207): a page that loads takes up the chats the app's process still runs instead of stopping them (`chat_close_all` in `reset()`). The ... | Opus |
 | 215 | approval-core's rules in Rust, with one case file (item 207): a script exports `packages/approval-core`'s contract suite (`test/store-contract.ts`) and model check ... | Opus |
 | 237 | The design canvas against this list: the lead, or a helper given the canvas, reads each board and adds as rows what it draws that no document promises, with this ... | Opus |
+| 237a | The job page's three buttons that answer "not yet" (the canvas's Job.dc.html, "A job, two depths"; `src/pages/JobPage.tsx:24`, `:143-155`, `:218`, `job.notYet`) ... | Opus |
+| 237b | The activity log's Download CSV saves the file (the canvas's Activity.dc.html; `src/pages/saveFile.ts:1-12`: `saveCsv` answers `not_yet` because ... | Sonnet |
+| 237c | The canvas brought to what the app does on purpose (standing permission 3; the lead, or a helper given the canvas, each board backed up first as row 168 did): Main ... | Sonnet |
+| 237d | The rest of row 237: the boards no document quotes, read with the canvas open. Row 237 could not open the canvas (the Artifact tool is refused in a helper's session, and ... | Opus |
 | 238b | Removing a routine takes the shared removal approval (2): `POST /v1/routines/removal` with `{ routineId, name }`, `/removal/decision` with `{ approval, seenRevision ... | Opus |
 | 238d | Text files in Buddy's chat (3): `POST /v1/chat/messages` takes an optional `file`, exactly `{ name, text }` (20,000 characters, one a message, ten a conversation) ... | Opus |
 | 238e | Stop a job, the API (4): `POST /v1/jobs/stop` with exactly `{ taskId }`, an owner session, ending the task's newest live attempt through `cancelAttempt` with the owner ... | Opus |
@@ -85,7 +89,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 298c | Program servers after a session in the home folder (#321's folder rule, `docs/decisions/2026-12-03-mcp-servers.md`): a chat with no recent folder starts in a scratch ... | 298b | Sonnet |
 
-## Waiting on the owner (35)
+## Waiting on the owner (37)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -103,6 +107,8 @@ Everything each depends on is done, and nothing waits on the owner.
 | 198 | (the protected `release` environment, the owner as its reviewer, and `nightly` were made on 3 Dec at the owner's yes; the owner moves the keys into `release`, then the ... | the owner |
 | 199 | A person's review of every change to `.github/` before it reaches `main` (CodeRabbit's last point on #145, 2 Dec): a pull request that edits CI can shape the very check ... | the owner |
 | 233 | Project files the other coding agents read, held to asks as Claude Code's are (`docs/code-editor.md:2676-2689`): a project's servers, hooks, rules or allow lists in ... | 184 to try each with a real sign-in |
+| 237e | The People board's promises the app leaves out, for the owner to keep or drop (`docs/people.md:261-268`): "Helpers are free, up to 3 (example)" (a price and a limit) ... | the owner |
+| 237f | Night replies (the canvas's Brain.dc.html routine "Every night after 21:00: Answer order-status questions", `docs/handoff.md`, "Night replies"): it reads as Nam replying ... | the owner |
 | 238i | Buddy's model for each shop (7): `GET /v1/chat/model` and `POST /v1/chat/model` with exactly `{ model }`, a model the gateway prices; the chat calls the shop's model ... | the owner's yes to dearer models |
 | 238j | Pictures and PDFs to Buddy (3): first a short design of the gateway carrying the provider's image and document blocks and holding their worst cost against the cap before ... | 238d; the owner's yes |
 | 243 | Apple accounts and keys for the iPhone app (the owner joined the Apple Developer Program, 3 Dec): the App ID `xyz.manut.ios` with Push Notifications and Associated ... | the owner |
@@ -125,7 +131,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 293 | Product calls the documents leave to the owner with no row (`docs/code-editor.md:72`, `:124`, `:142`, `:166`, `:510`, `:3325`, `:3385`): where a developer's secrets live ... | the owner |
 | 294 | A Windows machine, or a Windows runner in CI, for the Windows work waiting on one (row 190's reason; the builds of 111b and 111c never run in a release nor tried): added ... | the owner |
 
-## Later (14)
+## Later (16)
 
 | Item | What |
 | --- | --- |
@@ -142,6 +148,8 @@ Everything each depends on is done, and nothing waits on the owner.
 | 222 | The phone's host reads the core (items 206 and 207): list, open and catch-up from the core's summaries and journal (the cursor is the journal's), Allow and answers ... |
 | 223 | Kit's dial, its cases shared (item 207): the dial's decisions from `code/kitAsks.ts` and the command reader's tests (`code/command/`) exported as one case file, so a ... |
 | 224 | A Seatbelt profile around a lane's agent (item 207; a study and a spike behind a switch that stays off): codex-rs's `sandboxing/src/seatbelt.rs` and its `.sbpl` profiles ... |
+| 237g | Customize's third tab, Budget and plan (the canvas's Brain.dc.html and Connections.dc.html top bar; `src/pages/CustomizePage.tsx:530-531`): the shop's plan and its AI ... |
+| 237h | The People board's LINE and sending pieces (`docs/people.md:283-289`): an invite sent for the owner by LINE or email (today the owner sends the link), an invite made for ... |
 | 244 | Android from the same Tauri code (the owner, 3 Dec: iPhone first): Tauri 2's Android target with the same pages and channel, and an ongoing notification in place of the ... |
 
 ## Parked by the owner (4)

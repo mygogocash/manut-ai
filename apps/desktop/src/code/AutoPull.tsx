@@ -69,7 +69,9 @@ export function resetAutoPull(): void {
   version++;
 }
 
-export function AutoPull({ root }: { root: string }) {
+/** `quiet` (the owner's view, item 251e) draws no line and still asks: the pull is a thing Settings › Source control does for the person
+ *  whichever way the page is drawn, so a switch the person turned on keeps working when the view changes. */
+export function AutoPull({ root, quiet = false }: { root: string; quiet?: boolean }) {
   const on = useSourceSettings(root).autoPull;
   useSyncExternalStore(subscribe, () => version, () => version);
   useEffect(() => {
@@ -79,5 +81,6 @@ export function AutoPull({ root }: { root: string }) {
     window.addEventListener("focus", run);
     return () => window.removeEventListener("focus", run);
   }, [root, on]);
+  if (quiet) return null;
   return <AutoPullView pulled={on ? (lastByRoot.get(root) ?? null) : null} />;
 }
