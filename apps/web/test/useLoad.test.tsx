@@ -96,3 +96,76 @@ describe("useLoad's loadedAt, the time of the last good read", () => {
     expect(result.current.loadedAt).toBeNull();
   });
 });
+
+describe("useLoad's hold, for a page that says it is frozen", () => {
+  it("starts no read while held, and reads once when the hold ends", async () => {
+    const load = vi.fn(async () => "a");
+    const { result, rerender } = renderHook(({ hold }) => useLoad(load, "k", { hold }), { initialProps: { hold: true } });
+    await act(async () => {});
+    expect(load).not.toHaveBeenCalled();
+    expect(result.current.data).toBeNull();
+    rerender({ hold: false });
+    await waitFor(() => expect(result.current.data).toBe("a"));
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the answer of a read that was on its way when the hold began, keeps what it had, and reads again on release", async () => {
+    const slow = deferred<string>();
+    const reads: Promise<string>[] = [Promise.resolve("old")];
+    const load = vi.fn(() => reads.shift() ?? Promise.resolve("unexpected"));
+    const { result, rerender } = renderHook(({ hold }) => useLoad(load, "k", { hold }), { initialProps: { hold: false } });
+    await waitFor(() => expect(result.current.data).toBe("old"));
+    const readAt = result.current.loadedAt;
+
+    reads.push(slow.promise);
+    act(() => result.current.reload());
+    rerender({ hold: true });
+    await act(async () => {
+      slow.resolve("too late");
+    });
+    expect(result.current.data).toBe("old");
+    expect(result.current.loadedAt).toBe(readAt);
+
+    reads.push(Promise.resolve("caught up"));
+    rerender({ hold: false });
+    await waitFor(() => expect(result.current.data).toBe("caught up"));
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("drops a failure that arrives while held, so a frozen page does not grow an error", async () => {
+    const slow = deferred<string>();
+    const reads: Promise<string>[] = [Promise.resolve("old")];
+    const load = vi.fn(() => reads.shift() ?? Promise.resolve("caught up"));
+    const { result, rerender } = renderHook(({ hold }) => useLoad(load, "k", { hold }), { initialProps: { hold: false } });
+    await waitFor(() => expect(result.current.data).toBe("old"));
+
+    reads.push(slow.promise);
+    act(() => result.current.reload());
+    rerender({ hold: true });
+    await act(async () => {
+      slow.reject(new Error("offline"));
+    });
+    expect(result.current.error).toBeNull();
+    expect(result.current.data).toBe("old");
+
+    rerender({ hold: false });
+    await waitFor(() => expect(result.current.data).toBe("caught up"));
+    expect(result.current.error).toBeNull();
+  });
+
+  it("does not read again on release when it was never held, and a reload pressed while held is read on release", async () => {
+    const load = vi.fn(async () => "a");
+    const { result, rerender } = renderHook(({ hold }) => useLoad(load, "k", { hold }), { initialProps: { hold: false } });
+    await waitFor(() => expect(result.current.data).toBe("a"));
+    rerender({ hold: false });
+    await act(async () => {});
+    expect(load).toHaveBeenCalledTimes(1);
+
+    rerender({ hold: true });
+    act(() => result.current.reload());
+    await act(async () => {});
+    expect(load).toHaveBeenCalledTimes(1);
+    rerender({ hold: false });
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  });
+});

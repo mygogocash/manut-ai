@@ -9,7 +9,13 @@ type State<T> = { data: T | null; error: unknown; loading: boolean; loadedAt: nu
 
 /// Runs `load` whenever `key` changes or `reload` is called. A new key clears the old data at once, so one
 /// shop's messages never show under another shop's name. `null` loads nothing.
-export function useLoad<T>(load: (() => Promise<T>) | null, key: string): Loaded<T> {
+///
+/// `hold` is for a page that says it is frozen, as the console does while the browser is offline: it keeps what it has on screen
+/// and nothing moves under the reader. A held hook starts no read, and drops the answer or the failure of a read that was already
+/// on its way when the hold began, since that read is the offline page's own noise. When the hold ends it reads once more, so the
+/// page catches up with whatever it missed.
+export function useLoad<T>(load: (() => Promise<T>) | null, key: string, options: { hold?: boolean } = {}): Loaded<T> {
+  const hold = options.hold === true;
   const [state, setState] = useState<State<T>>({
     data: null,
     error: null,
@@ -20,6 +26,9 @@ export function useLoad<T>(load: (() => Promise<T>) | null, key: string): Loaded
   const [tick, setTick] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const holdRef = useRef(hold);
+  holdRef.current = hold;
+  const wasHeld = useRef(false);
 
   useEffect(() => {
     const run = loadRef.current;
@@ -31,18 +40,31 @@ export function useLoad<T>(load: (() => Promise<T>) | null, key: string): Loaded
     setState((current) =>
       current.key === key ? { ...current, loading: true } : { data: null, error: null, loading: true, loadedAt: null, key },
     );
+    // Held: nothing is asked now, and letting go of the hold asks (below).
+    if (holdRef.current) return;
     run().then(
       (data) => {
-        if (!cancelled) setState({ data, error: null, loading: false, loadedAt: Date.now(), key });
+        if (!cancelled && !holdRef.current) setState({ data, error: null, loading: false, loadedAt: Date.now(), key });
       },
       (error: unknown) => {
-        if (!cancelled) setState((current) => ({ ...current, error, loading: false }));
+        if (!cancelled && !holdRef.current) setState((current) => ({ ...current, error, loading: false }));
       },
     );
     return () => {
       cancelled = true;
     };
   }, [key, tick]);
+
+  useEffect(() => {
+    if (hold) {
+      wasHeld.current = true;
+      return;
+    }
+    if (wasHeld.current) {
+      wasHeld.current = false;
+      setTick((n) => n + 1);
+    }
+  }, [hold]);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
   const current = state.key === key ? state : { data: null, error: null, loading: load !== null, loadedAt: null };
