@@ -2016,7 +2016,22 @@ another's files or the developer's folder.
   ignores (`node_modules`, build output, `.env`) is copied or linked: a link would let the lane's install write into the
   developer's folder, and a copy could be of other versions than the lane's lock file says. One named exception (item 72,
   `src-tauri/src/lane_config.rs`): the project's own agent settings that git does not hold, so the agent in the lane has the
-  same MCP servers, skills, commands and local settings as in the project. See [MCP servers and skills](#mcp-servers-and-skills). No hook runs while a folder is made or
+  same MCP servers, skills, commands and local settings as in the project. See [MCP servers and skills](#mcp-servers-and-skills).
+  Since item 257 that is every agent's that keeps them in the project, not only Claude Code's and Codex's: Gemini CLI's
+  (`GEMINI.md`, `.gemini/settings.json`, `.gemini/commands`, `.gemini/skills`) and OpenCode's (`opencode.json(c)`,
+  `.opencode/opencode.json(c)`, `.opencode/skills`, `.opencode/commands`, `.opencode/agents`), each where its own
+  documentation names it. OpenCode's plugins and tools stay (programs whose packages a lane does not have), and so does
+  `.gemini/.env`, as every `.env` does. A copy gives the agent in the lane nothing it would not have in the developer's
+  folder: it is held at the agent's start as the developer's own file is (OpenCode's `OPENCODE_DISABLE_PROJECT_CONFIG` in a
+  chat, item 233's `project_files.rs` for the agents it covers), and Gemini's project settings are as open in a lane as
+  in the developer's folder (the table under "The other agents, by agent": whether its folder trust holds under `--acp`
+  is not documented). A skill that is a link (to a folder of skills shared
+  between projects) or a nested repository (a skill cloned into the skills folder) comes resolved: its plain files are
+  copied under the skill's name, never the link and never the nested repository's `.git`, read with no git (a nested
+  repository's own config could name a program git would run) and no link followed inside it. It comes only when the
+  folder it resolves to has a `SKILL.md` of its own and is not the project or a folder above it, and whole or not at all
+  (1 MiB a file, the lane's limits of 200 files and 8 MiB in all); a name starting with `.` (`.git`, `.env`),
+  `node_modules`, a link inside it and anything six folders down are left out. Any other link still stays. No hook runs while a folder is made or
   removed (git's `core.hooksPath` points at a folder that is never made), so nothing a project sets up on checkout (an
   install, a generated file) happens by itself. The chat says it as the lane starts: where Kit works, how many of the
   developer's changed files did not come along, and that nothing is installed there yet. The app installs nothing; Kit may,
@@ -3670,9 +3685,8 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   oh-my-pi's accounts (it has none, and pi's went with item 170), and every added account on Windows; the lists of OpenCode,
   Cursor and oh-my-pi on Settings › MCP and Skills (Gemini CLI's and Grok's are there since item 261; each of these reads its own
   files in its own format, which a Mac that has the program must confirm first: see the Settings bullet above for what was
-  looked at); whether Codex, Gemini or Grok connected a server; project files of the other agents
-  (Gemini's `.gemini/`, OpenCode's) in a lane; a skill that is a link, or a nested repository, in the developer's folder,
-  which a lane leaves behind.
+  looked at); whether Codex, Gemini or Grok connected a server. (Gemini's and OpenCode's project files in a lane, and a
+  skill that is a link or a nested repository, come since item 257.)
 - The dial for a session in its own terminal: the shell starting the agent with the permission mode and allowed
   commands the dial gives (Claude Code's `--permission-mode` and `--allowedTools`). That is Rust, and it widens the
   shell's fixed list of arguments, so it wants its own review.
@@ -3686,7 +3700,8 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 - Rewind for a session in its own terminal, or with an agent other than Claude Code and Codex: the first sends no message
   through the app, and the others have no rewind of their own.
 - Bringing the developer's uncommitted changes into a new lane's folder, or asking first: today none come along, and the
-  chat says how many did not.
+  chat says how many did not (left by item 257's first slice; "Try another way from here", item 157, already makes a lane
+  from a folder's current files, and is the path to reuse).
 - Codex in a lane's folder: a worktree keeps its git data in the developer's repository, outside the folder, so a `git
   commit` that Codex runs inside its workspace sandbox may be refused there and ask to run outside it. Not tried with a real
   Codex.
