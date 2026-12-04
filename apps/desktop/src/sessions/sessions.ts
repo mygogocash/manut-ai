@@ -515,7 +515,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** The sessions whose chats this page takes up from the app's process instead of stopping them (item 213), set by `restore` before
    *  the first `ready()`. */
   let adoptKeep: string[] = [];
-  const ready = () => (resetDone ??= (adoptKeep.length ? host.reset(adoptKeep) : host.reset()).catch(() => undefined));
+  /** The names of the app's own terminals this page takes up from the app's process (item 214), set beside `adoptKeep`. */
+  let adoptTerms: string[] = [];
+  const ready = () => (resetDone ??= (adoptTerms.length ? host.reset(adoptKeep, adoptTerms) : adoptKeep.length ? host.reset(adoptKeep) : host.reset()).catch(() => undefined));
 
   const loadAgents = async () => {
     try {
@@ -2705,6 +2707,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     // named before the first `ready()` below, so the reset that runs then stops every chat but these
     adoptKeep = [...takeUps];
+    // the app's own terminals the rows below will take up (their saved name starts as the shell's names for them do, `local-`); the
+    // helper's names are not named here, since the helper keeps those whatever a page load does
+    adoptTerms = [...adopts.values()].map((a) => a.daemon).filter((name) => name.startsWith("local-"));
     // each keeps its link (a session saved before links existed, or a clash, gets a fresh one)
     const taken = new Set(state.list.map((r) => r.linkId).filter((x): x is string => !!x));
     for (const [i, r] of list.entries()) {
