@@ -16,11 +16,19 @@ export function dayPart(hour: number): DayPart {
  *  one word that is longer still is held to two lines by the page (home.css). */
 export const NAME_MAX = 24;
 
+/** How many characters `s` is as a person sees it written: grapheme clusters, so a Thai letter with its vowel and tone marks
+ *  above it, or an emoji made of several code points, counts as one. */
+export function seenLength(s: string): number {
+  let n = 0;
+  for (const _ of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)) n += 1;
+  return n;
+}
+
 /** The name the greeting uses: the person's own as the first-run setup took it, its spaces made single, cut to the first word
- *  past NAME_MAX characters (counted as code points, so a Thai tone mark or an emoji is one). "" when there is none. */
+ *  past NAME_MAX characters as they are seen (`seenLength`). "" when there is none. */
 export function greetName(person: string): string {
   const name = person.trim().replace(/\s+/g, " ");
-  if ([...name].length <= NAME_MAX) return name;
+  if (seenLength(name) <= NAME_MAX) return name;
   return name.split(" ")[0];
 }
 

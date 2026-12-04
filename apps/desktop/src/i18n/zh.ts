@@ -6,6 +6,7 @@ import { acct } from "./zh/acct";
 import { acpreg } from "./zh/acpreg";
 import { act } from "./zh/act";
 import { ag } from "./zh/ag";
+import { ans } from "./zh/ans";
 import { art } from "./zh/art";
 import { ashare } from "./zh/ashare";
 import { ask } from "./zh/ask";
@@ -192,6 +193,7 @@ export const zh: Record<Key, string> = {
   ...acpreg,
   ...act,
   ...ag,
+  ...ans,
   ...art,
   ...ashare,
   ...ask,

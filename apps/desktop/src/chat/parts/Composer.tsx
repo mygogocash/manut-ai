@@ -94,6 +94,7 @@ export function Composer({
   sendTitle,
   autoFocus = true,
   canSend = true,
+  away = false,
 }: {
   bot: Bot;
   running: boolean;
@@ -175,6 +176,10 @@ export function Composer({
   autoFocus?: boolean;
   /** There is nobody to take the message (Home with no member to ask): the box keeps what is typed and Send, with Enter, does nothing. */
   canSend?: boolean;
+  /** No connection (item 324, the flow's Offline): unlike `offline`, the box still takes words, kept as this chat's draft
+   *  (app/drafts.ts) as any unsent text is, and Send, with Enter, waits for the connection; a chip in the box says so. Nothing
+   *  sends by itself when the connection is back: the person presses Send. */
+  away?: boolean;
 }) {
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
@@ -580,7 +585,7 @@ export function Composer({
 
   /** Send with Enter or Cmd+Enter (`key`): while an answer runs they choose between waiting for it and adding it now. */
   const send = async (key: "enter" | "cmd" = "enter") => {
-    if (!has || offline || sending || waitNote || !canSend) return;
+    if (!has || offline || away || sending || waitNote || !canSend) return;
     const how = running ? whileRunning(key, steers, follow) : undefined;
     vc.sending();
     if (threadCmd && onNewThread) {
@@ -852,12 +857,18 @@ export function Composer({
       className="send"
       aria-label={t("cmp.send")}
       title={sendTitle ?? t("cmp.send")}
-      disabled={!has || offline || sending || !!waitNote || !canSend}
+      disabled={!has || offline || away || sending || !!waitNote || !canSend}
       onClick={() => void send()}
       data-testid="send"
     >
       <ArrowUp />
     </button>
+  );
+  // the flow's Offline chip: what is typed is kept, and Send waits for the connection
+  const awayEl = away && !offline && (
+    <span className="bx-away" role="status" data-testid="composer-away">
+      {t("cmp.away")}
+    </span>
   );
 
   // the controls in the box's row read and write the draft through this (chat/box/boxDraft.ts): the effort card's
@@ -951,8 +962,9 @@ export function Composer({
             {fieldEl}
             <div className="composer-row bx-row">
               {attachEl}
-              <span className="bx-gap" />
               {toolsEl}
+              {awayEl}
+              <span className="bx-gap" />
               {vc.buttons}
               {buttonEl}
             </div>
@@ -962,6 +974,7 @@ export function Composer({
             {attachEl}
             {fieldEl}
             {toolsEl}
+            {awayEl}
             {vc.buttons}
             {buttonEl}
           </div>

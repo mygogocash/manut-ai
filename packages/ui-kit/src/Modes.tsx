@@ -82,7 +82,6 @@ export function Modes({ value, options, onChange, label, disabled, testId, class
             aria-disabled={alone || undefined}
             aria-describedby={whyId}
             title={alone ? o.why : undefined}
-            data-value={o.value}
             onClick={() => !on && !off(o) && onChange(o.value)}
           >
             {o.label}

@@ -146,7 +146,7 @@ describe("Home's Recent work", () => {
   const home = (over: Partial<HomeViewProps> = {}) => {
     setLang("en");
     return renderToString(
-      <HomeView mode="chat" modes={["chat"]} box={null} onMode={noop} onChip={noop} asks={[]} waiting={0} onSeeAll={noop} working={[]} onSeeTeam={noop} {...over} />,
+      <HomeView greeting="Morning." mode="chat" modes={["chat"]} box={null} onMode={noop} starters={null} onStarter={noop} asks={[]} waiting={0} onSeeAll={noop} working={[]} onSeeTeam={noop} {...over} />,
     );
   };
   const rows: RecentRow[] = [
@@ -155,7 +155,8 @@ describe("Home's Recent work", () => {
   ];
 
   it("lists the jobs under Working now, each opening its page, with a way on to History", () => {
-    const html = home({ recent: rows, onSeeHistory: noop });
+    // Working now shows only while someone works (item 324), so one member is at work here
+    const html = home({ recent: rows, onSeeHistory: noop, working: [{ name: "pim", displayName: "Pim", description: "", status: "", elapsed: null, open: noop }] });
     expect(html).toContain('data-testid="home-recent"');
     const text = words(html.slice(html.indexOf('data-testid="home-recent"')));
     expect(text).toContain("Recent work See history");

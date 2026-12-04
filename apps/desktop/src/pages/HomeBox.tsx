@@ -23,7 +23,7 @@ import { onNewChat } from "../app/newChat";
 import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
 import { getStore, useStore, type BoxChange, type OutFile } from "../state/store";
-import { HOME_BOX, liveChoice, MODE_WORDS, newChatBox, sendAsk, type AskRoute, type HomeMode, type Sent } from "./home";
+import { HOME_BOX, liveChoice, modePlaceholder, newChatBox, sendAsk, type AskRoute, type HomeMode, type Sent } from "./home";
 
 export interface HomeBoxProps {
   mode: HomeMode;
@@ -31,16 +31,21 @@ export interface HomeBoxProps {
   route: AskRoute | null;
   /** what Enter does here (Settings › General › Chat box); Cmd+Enter does the other */
   after: AfterSend;
+  /** No connection (item 324, the flow's Offline): the box still takes words, kept as this box's draft, and Send waits for the
+   *  connection, with a chip that says so. */
+  offline?: boolean;
   /** a send begins: the line that said where the last one went is no longer news */
   onBegin?: () => void;
   /** an ask went: where, its words, and whether the person stayed on Home (Cmd+Enter, or Enter when Settings says so) */
   onSent: (sent: Sent, words: string, stay: boolean) => void;
 }
 
-export function HomeBox({ mode, route, after, onBegin, onSent }: HomeBoxProps) {
+export function HomeBox({ mode, route, after, offline = false, onBegin, onSent }: HomeBoxProps) {
   const s = useStore();
-  const words = MODE_WORDS[mode];
   const member = route ? s.bots.find((b) => b.name === route.bot) : undefined;
+  // who takes the ask, by the name the team uses: the box says "Ask Buddy anything" and is read as "Message Buddy". With nobody
+  // to take it yet the box names the app, as the flow's "Ask Manut anything" does.
+  const who = member?.display_name ?? t("home.brand");
   // Buddy's box (the model, its effort and the approval level), read from its main chat; none for a member whose chat answers
   // through no coding agent of the person's (Kit), which shows no controls here as its own chat shows none
   const box = useAgentBox(route ? route.bot : null);
@@ -110,7 +115,7 @@ export function HomeBox({ mode, route, after, onBegin, onSent }: HomeBoxProps) {
   const wrap = useRef<HTMLDivElement>(null);
   useEffect(() => onNewChat(() => wrap.current?.querySelector("textarea")?.focus()), []);
 
-  const bot: Bot = { name: HOME_BOX, display_name: member?.display_name ?? t("home.title"), is_default: false, model: "", provider: "", description: "", status: "online", running: false };
+  const bot: Bot = { name: HOME_BOX, display_name: who, is_default: false, model: "", provider: "", description: "", status: "online", running: false };
   const shown = box && fresh ? newChatBox(box, picks) : box;
   return (
     <div className="hbox" data-testid="home-box" ref={wrap}>
@@ -118,14 +123,15 @@ export function HomeBox({ mode, route, after, onBegin, onSent }: HomeBoxProps) {
         bot={bot}
         running={false}
         offline={false}
+        away={offline}
         steers={false}
         rows
+        // ⌘N and the app's start put the cursor here (app/newChat.ts); a page opened another way leaves it where it was
         autoFocus={false}
         // nobody to take the ask: the box keeps what is typed and Send waits, as the old box did
         canSend={!!route}
-        // the box is named for where the ask goes, so each mode's name reaches a screen reader too
-        placeholder={t(words.placeholder)}
-        label={t(words.title)}
+        // the placeholder names who takes the ask; the field is read as "Message Buddy" (the Composer's own name for it)
+        placeholder={modePlaceholder(mode, who)}
         sendTitle={t(after === "stay" ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })}
         onSend={(text, _how, key) => go(text, [], key)}
         onSendFiles={(text, files, _how, key) => go(text, files, key)}

@@ -1,0 +1,10 @@
+import type { ans as en } from "../en/ans";
+
+export const ans: Record<keyof typeof en, string> = {
+  // The row under an answer, and a message that did not send (item 324)
+  "ans.acts": "답변 작업",
+  "ans.noCost": "비용이 보고되지 않음",
+  "ans.didntSend": "보내지 못했어요",
+  "ans.tryAgain": "다시 시도",
+  "ans.tryTip": "메시지를 입력창에 다시 넣어 다시 보낼 수 있게 해요",
+};

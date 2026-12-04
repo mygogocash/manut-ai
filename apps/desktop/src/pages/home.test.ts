@@ -17,6 +17,8 @@ import {
   homeAsks,
   kitOf,
   liveChoice,
+  modeLabel,
+  modePlaceholder,
   MODE_WORDS,
   newChatBox,
   offeredModes,
@@ -53,37 +55,36 @@ describe("the ask box's modes", () => {
     expect(FIRST_MODE).toBe("chat");
   });
 
-  it("each say their words: the mode word, the placeholder, the suggestions' title and four suggestions", () => {
+  it("each say their words on the new-chat screen: the strip's name, the box's placeholder and three starter cards (item 324)", () => {
     setLang("en");
-    const words = (m: (typeof HOME_MODES)[number]) => {
-      const w = MODE_WORDS[m];
-      return { label: t(w.label), word: t(w.word), placeholder: t(w.placeholder), title: t(w.title), chips: w.chips.map((k) => t(k)) };
-    };
-    // Chat asks for a question or a job, and suggests three of the canvas's Team jobs and one of its Chat questions.
-    expect(words("chat")).toEqual({
+    const words = (m: (typeof HOME_MODES)[number], member: string) => ({
+      label: modeLabel(m, "Kit"),
+      placeholder: modePlaceholder(m, member),
+      starters: MODE_WORDS[m].starters.map((k) => t(k)),
+    });
+    // Chat names Buddy, who takes the ask, and starts from three of the canvas's suggestions
+    expect(words("chat", "Buddy")).toEqual({
       label: "Chat",
-      word: "chat",
-      placeholder: "Ask anything or give the team a job, in Thai or English",
-      title: "Ask Buddy, or give the team a job",
-      chips: ["Reply to waiting customers", "Explain yesterday’s sales", "Draft a 12.12 post", "Set a routine"],
+      placeholder: "Ask Buddy anything",
+      starters: ["Reply to waiting customers", "Explain yesterday’s sales", "Draft a 12.12 post"],
     });
-    // Make is the canvas's Code, saying "make" where it said "build", and naming Manut where it named Kit (the owner,
-    // 3 Dec 2026), though Kit still takes the ask; its suggestions are Code's.
-    expect(words("make")).toEqual({
-      label: "Make",
-      word: "make",
-      placeholder: "What should Manut make?",
-      title: "Ask Manut to make something",
-      chips: ["Build a pre-order page", "Fix the stock sync", "Make a booking form", "Add PromptPay to checkout"],
+    // Make names Kit on the strip and in the box, as the redesign's flow does; its cards are the canvas's Code suggestions
+    expect(words("make", "Kit")).toEqual({
+      label: "Make with Kit",
+      placeholder: "What should Kit make?",
+      starters: ["Build a pre-order page", "Fix the stock sync", "Make a booking form"],
     });
+    // the name is the one the team uses
+    expect(modeLabel("make", "Kiet")).toBe("Make with Kiet");
   });
 
   it("have their own words in every language, never English left in", () => {
     for (const lang of ["ja", "ko", "zh"] as const) {
       setLang(lang);
       for (const m of HOME_MODES) {
-        const w = MODE_WORDS[m];
-        for (const k of [w.label, w.word, w.placeholder, w.title]) expect(t(k), `${lang} ${k}`).not.toMatch(/^[A-Za-z ,?.]+$/);
+        for (const s of [modeLabel(m, "Kit"), modePlaceholder(m, "Buddy"), ...MODE_WORDS[m].starters.map((k) => t(k))]) {
+          expect(s, `${lang} ${m}`).not.toMatch(/^[A-Za-z ,?.’0-9]+$/);
+        }
       }
     }
   });

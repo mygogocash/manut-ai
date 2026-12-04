@@ -1,7 +1,7 @@
 // The new-chat screen's greeting (item 324): the part of the day, the name it uses, and the line itself.
 import { describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import { dayPart, greetName, greeting, NAME_MAX } from "./greeting";
+import { dayPart, greetName, greeting, NAME_MAX, seenLength } from "./greeting";
 
 describe("the part of the day", () => {
   it("changes at 05:00, 12:00 and 18:00 local time, so after midnight it is still evening until five", () => {
@@ -21,15 +21,24 @@ describe("the name in the greeting", () => {
 
   it("is cut to the first name past 24 characters, so the greeting never needs a third line", () => {
     const long = "Kunanon Jaratwattanakul Somsak";
-    expect([...long].length).toBeGreaterThan(NAME_MAX);
+    expect(seenLength(long)).toBeGreaterThan(NAME_MAX);
     expect(greetName(long)).toBe("Kunanon");
     // 24 characters exactly stays whole
     expect(greetName("a".repeat(NAME_MAX))).toBe("a".repeat(NAME_MAX));
   });
 
-  it("counts a Thai tone mark or an emoji as one character, as the person sees it written", () => {
-    // 20 Thai code points with marks stays whole; it is under the limit in code points though longer in UTF-16 for an emoji
-    expect(greetName("สมชาย ใจดี 🎂")).toBe("สมชาย ใจดี 🎂");
+  it("counts a Thai letter with its marks, or an emoji, as one character, as the person sees it written", () => {
+    // น้ำ is three code points and one character as written; a family emoji is five code points and one character
+    expect(seenLength("น้ำ")).toBe(1);
+    expect(seenLength("👨‍👩‍👧")).toBe(1);
+    // 15 characters as seen (22 code points): whole
+    const thai = "สมศักดิ์ ใจดีมากที่สุด";
+    expect(seenLength(thai)).toBe(15);
+    expect(greetName(thai)).toBe(thai);
+    // 20 as seen though 28 code points: still whole, where counting code points would have cut it
+    const longer = "สมศักดิ์ศรี ใจดีมากที่สุดเลย";
+    expect(seenLength(longer)).toBe(20);
+    expect(greetName(longer)).toBe(longer);
   });
 });
 

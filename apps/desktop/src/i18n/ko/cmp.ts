@@ -13,4 +13,14 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.send": "보내기",
   "cmp.regen": "다시 생성",
   "cmp.regenTip": "마지막 메시지를 다시 보내 새 답변을 받습니다",
+  // The box's offline chip, length counter and + menu (item 324)
+  "cmp.away": "오프라인 · 임시 저장됨",
+  "cmp.count": "{n} / {max}",
+  "cmp.countSay": "{max}자 중 {n}자",
+  "cmp.tooLong": "메시지로 보낼 수 있는 길이({max}자)를 넘었어요. 파일로 첨부하세요.",
+  "cmp.asFile": "파일로 첨부",
+  "cmp.plus.files": "파일",
+  "cmp.plus.teammate": "팀원",
+  "cmp.plus.skills": "스킬",
+  "cmp.plus.actions": "작업",
 };

@@ -11,4 +11,14 @@ export const cmp = {
   "cmp.send": "Send",
   "cmp.regen": "Regenerate",
   "cmp.regenTip": "Send your last message again and write a new answer",
+  // The box's offline chip, length counter and + menu (item 324)
+  "cmp.away": "Offline · kept as a draft",
+  "cmp.count": "{n} / {max}",
+  "cmp.countSay": "{n} of {max} characters",
+  "cmp.tooLong": "Longer than a message can be ({max} characters). Attach it as a file instead.",
+  "cmp.asFile": "Attach as file",
+  "cmp.plus.files": "Files",
+  "cmp.plus.teammate": "Teammate",
+  "cmp.plus.skills": "Skills",
+  "cmp.plus.actions": "Actions",
 };
