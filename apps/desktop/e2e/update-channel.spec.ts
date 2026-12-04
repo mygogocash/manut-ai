@@ -61,6 +61,14 @@ test("a stable build holding the alpha key asks once before Alpha, keeps the cho
   await expect(page.getByTestId("alpha-ask")).toHaveCount(0);
   await expect(seg.getByRole("radio", { name: "Stable" })).toBeChecked();
   expect(await kept(page)).toBeNull();
+  // the focus comes back to the Alpha option the keyboard user chose, not to the top of the page
+  await expect(seg.getByRole("radio", { name: "Alpha (early builds)" })).toBeFocused();
+
+  // Esc is a way out too, and returns the focus the same way
+  await seg.getByRole("radio", { name: "Alpha (early builds)" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("alpha-ask")).toHaveCount(0);
+  await expect(seg.getByRole("radio", { name: "Alpha (early builds)" })).toBeFocused();
 
   // Use Alpha turns it on, and choosing Alpha again asks nothing
   await seg.getByRole("radio", { name: "Alpha (early builds)" }).click();
