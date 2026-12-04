@@ -287,4 +287,8 @@ export const lane = {
   "lane.owner.previewStarting": "Preview starting",
   "lane.owner.previewRunning": "Preview running",
   "lane.owner.previewStop": "Stop",
+  "lane.fix": "Ask Kit to fix it",
+  "lane.fixTip": "Send Kit a message to look at the failing check. Anything it then pushes asks you first.",
+  "lane.fixAsk": "The checks on pull request #{n} failed. Please read what failed, fix it, and tell me what you changed.",
+  "lane.free": "Costs nothing from the AI budget."
 };

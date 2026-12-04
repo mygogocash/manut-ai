@@ -63,6 +63,8 @@ export const WRITE_OPS = [
   "routine.create",
   "routine.pause",
   "routine.resume",
+  "routine.allowNightReplies",
+  "routine.stopNightReplies",
   "routine.remove",
 ] as const;
 
@@ -727,8 +729,27 @@ export function routineJson(over: Record<string, unknown> = {}): Record<string, 
     next: iso(T0 + 7 * 3600_000),
     createdAt: iso(T0 - 86_400_000),
     lastRun: null,
+    allowance: null,
+    allowable: false,
     ...over,
   };
+}
+
+/** One of Nam's night reply routines as `GET /v1/routines` lists it: a reply routine in a window that crosses midnight, so the API
+ *  would take an owner's night-replies allowance on it (`allowable`), which is off. */
+export function nightReplyJson(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return routineJson({
+    id: "rt-0002-night",
+    name: "Answer customers at night",
+    action: "reply",
+    trigger: { kind: "window", from: "21:00", to: "08:00" },
+    asksFirst: true,
+    member: "nam",
+    when: "Between 21:00 and 08:00",
+    next: null,
+    allowable: true,
+    ...over,
+  });
 }
 
 /** A member's job as the task's export carries it (apps/api workers.ts): the task the runner made, the log with its claim
@@ -1164,9 +1185,39 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
         ...(routine.trigger.kind === "stockBelow" ? { waitsFor: "stock_feed" } : {}),
         createdAt: iso(now()),
         lastRun: null,
+        allowance: null,
+        allowable: routine.action === "reply" && routine.trigger.kind === "window" && routine.trigger.from > routine.trigger.to,
       };
       w.routines.push(view);
       return { status: 200, json: { routine: view } };
+    }),
+  );
+  // The owner's night-replies allowance (apps/api, item 237j): a body of exactly the fields the route reads, a refusal for a routine
+  // that does not reply or does not run across midnight, and the routine as it now stands. Granting twice, or taking back what is not
+  // there, answers it unchanged.
+  const exactly = (body: unknown, keys: readonly string[]): body is Record<string, unknown> =>
+    !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in (body as object));
+  api.on("POST", "/v1/routines/allowance", (req) =>
+    owned(req, (_shop, w) => {
+      const body = req.body;
+      if (!exactly(body, ["routineId", "scope"]) || body.scope !== "order_status_reply" || typeof body.routineId !== "string") return { status: 400, json: { error: "invalid_request" } };
+      const routine = w.routines.find((r) => r.id === body.routineId);
+      if (!routine) return { status: 404, json: { error: "not_found" } };
+      const trigger = routine.trigger as { kind?: string; from?: string; to?: string };
+      if (routine.action !== "reply") return { status: 409, json: { error: "not_a_reply_routine" } };
+      if (trigger.kind !== "window" || !trigger.from || !trigger.to || trigger.from <= trigger.to) return { status: 409, json: { error: "not_a_night_window" } };
+      routine.allowance ??= { id: "al-0001", scope: "order_status_reply", from: trigger.from, to: trigger.to, timeZone: routine.timeZone, grantedAt: iso(now()) };
+      return { status: 200, json: { routine } };
+    }),
+  );
+  api.on("POST", "/v1/routines/allowance/revoke", (req) =>
+    owned(req, (_shop, w) => {
+      const body = req.body;
+      if (!exactly(body, ["routineId"]) || typeof body.routineId !== "string") return { status: 400, json: { error: "invalid_request" } };
+      const routine = w.routines.find((r) => r.id === body.routineId);
+      if (!routine) return { status: 404, json: { error: "not_found" } };
+      routine.allowance = null;
+      return { status: 200, json: { routine } };
     }),
   );
   api.on("POST", "/v1/routines/remove", (req) =>
