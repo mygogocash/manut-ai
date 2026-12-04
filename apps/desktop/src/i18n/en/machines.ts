@@ -305,5 +305,15 @@ export const machines = {
   "machines.note.no_lane": "That lane is no longer on the machine.",
   "machines.note.path_refused": "The machine does not show that file from here. Refresh the list and try again.",
   "machines.note.unread": "The machine could not read that. Try again.",
+  // picking by role (item 278f, docs/multi-machine.md part 14): English in all four until translated, as the `role` area is
+  "machines.note.role": "That machine is kept for other projects now. Pick another machine and press Start again.",
+  "machines.chip.kept": "{named}, kept for this project",
+  "machines.new.noMachineRole": "No machine can take this. Kept for other work: {names}",
+  "machines.new.roleChanged": "{name} is now kept for other projects, so nothing was sent. Pick another machine.",
+  "machines.role.any": "Takes any project",
+  "machines.role.named": "Only when picked by name",
+  "machines.role.projects": "Kept for {names}",
+  "machines.role.projectsNone": "Kept for projects it does not list now",
+  "machines.role.option": "{name} ({role})",
   "machines.touch.file_read": "read files on {machine}",
 };

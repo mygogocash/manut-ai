@@ -54,6 +54,7 @@ const NOTE_WORDS: Record<AskNote, Key> = {
   no_lane: "machines.note.no_lane",
   path_refused: "machines.note.path_refused",
   unread: "machines.note.unread",
+  role: "machines.note.role",
 };
 
 /** A note's tone: what settled well, what only holds back, and what the person must do or know. */
@@ -85,6 +86,7 @@ const NOTE_TONE: Record<AskNote, "ok" | "info" | "warn"> = {
   no_lane: "info",
   path_refused: "warn",
   unread: "warn",
+  role: "warn",
 };
 
 function Note({ note }: { note: AskNote }) {

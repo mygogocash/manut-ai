@@ -286,6 +286,13 @@ export type MacStrings = {
   chooseAgent: string;
   freest: string;
   noMachine: string;
+  noMachineRole: (names: string) => string;
+  roleChanged: (name: string) => string;
+  chipKept: (named: string) => string;
+  roleOption: (name: string, role: string) => string;
+  roleNamed: string;
+  roleProjects: (names: string) => string;
+  roleProjectsNone: string;
   noRoom: string;
   pickChanged: string;
   start: string;
@@ -442,7 +449,8 @@ export type MacStrings = {
     | "too_long"
     | "no_lane"
     | "path_refused"
-    | "unread",
+    | "unread"
+    | "role",
     string
   >;
   outcomes: { allowed: string; declined: string; expired: string; answered: string };
@@ -667,6 +675,13 @@ export const en: AppStrings = {
     chooseAgent: "Choose an agent",
     freest: "Freest",
     noMachine: "No machine can take this thread.",
+    noMachineRole: (names) => `No machine can take this thread. Kept for other work: ${names}`,
+    roleChanged: (name) => `${name} is now kept for other projects, so nothing was sent. Pick another machine.`,
+    chipKept: (named) => `${named}, kept for this project`,
+    roleOption: (name, role) => `${name} (${role})`,
+    roleNamed: "Only when picked by name",
+    roleProjects: (names) => `Kept for ${names}`,
+    roleProjectsNone: "Kept for projects it does not list now",
     noRoom: "No room now. This thread will wait.",
     pickChanged: "The machine pick changed. Read the chip and press Start again.",
     start: "Start",
@@ -835,6 +850,7 @@ export const en: AppStrings = {
       no_lane: "That lane is no longer on your Mac.",
       path_refused: "Your Mac doesn't show that file from here. List the files again and try once more.",
       unread: "Your Mac could not read that. Try again.",
+      role: "That machine is kept for other projects now. Pick another machine and press Start again.",
     },
     outcomes: { allowed: "Allowed", declined: "Declined", expired: "Nobody answered in time", answered: "Answered" },
     stop: "Stop",

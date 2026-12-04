@@ -307,5 +307,15 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.note.no_lane": "这条泳道已不在该机器上。",
   "machines.note.path_refused": "该机器不在这里显示那个文件。请刷新列表后重试。",
   "machines.note.unread": "该机器无法读取它。请重试。",
+  // picking by role (item 278f, docs/multi-machine.md part 14): English in all four until translated, as the `role` area is
+  "machines.note.role": "That machine is kept for other projects now. Pick another machine and press Start again.",
+  "machines.chip.kept": "{named}, kept for this project",
+  "machines.new.noMachineRole": "No machine can take this. Kept for other work: {names}",
+  "machines.new.roleChanged": "{name} is now kept for other projects, so nothing was sent. Pick another machine.",
+  "machines.role.any": "Takes any project",
+  "machines.role.named": "Only when picked by name",
+  "machines.role.projects": "Kept for {names}",
+  "machines.role.projectsNone": "Kept for projects it does not list now",
+  "machines.role.option": "{name} ({role})",
   "machines.touch.file_read": "读取 {machine} 上的文件",
 };
