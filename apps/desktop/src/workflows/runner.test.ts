@@ -75,6 +75,8 @@ async function setup(
     swapped?: boolean;
     /** item 235: the project's branch cannot be read as its lane starts (a link leading nowhere has none) */
     branchless?: boolean;
+    /** item 235: how long a run waits for the shell's record and project check */
+    shellWait?: number;
   } = {},
 ) {
   /** What each lane's start asked of the shell (`lane_worktree`'s `start`). */
@@ -184,7 +186,7 @@ async function setup(
       shell.allowed = next;
     },
   };
-  const wf = createWorkflows({ sessions: () => ss, store: () => store, host: folder, now: () => clock });
+  const wf = createWorkflows({ sessions: () => ss, store: () => store, host: folder, now: () => clock, ...(o.shellWait ? { shellWait: o.shellWait } : {}) });
   wf.start();
   const settle = async () => {
     for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
@@ -336,6 +338,90 @@ describe("a run", () => {
     expect(t.runs().filter((r) => r.state === "skipped")).toEqual([expect.objectContaining({ why: "busy", due: DUE, by: "schedule" })]);
     expect(t.runs().filter((r) => r.state === "running")).toHaveLength(1);
     expect(t.ss.getState().list.filter((r) => r.workflow)).toHaveLength(1);
+  });
+
+  it("holds its place while the shell's record is read: a time and a press that come meanwhile start no second run (item 235)", async () => {
+    const t = await setup();
+    // each read of the shell's record waits until the test answers it, newest first
+    const waiting: (() => Promise<void>)[] = [];
+    const record = t.host.allowed;
+    t.host.allowed = () => new Promise((resolve) => waiting.push(async () => resolve(await record())));
+    const answerNewest = async () => {
+      await waiting.pop()!();
+      await t.settle();
+    };
+    const press = t.wf.runNow("nightly.json");
+    await t.settle();
+    // the press's read of the folder, then its run's own read of the record, which is left pending
+    await answerNewest();
+    expect(waiting).toHaveLength(1);
+    expect(t.live()).toMatchObject({ starting: true, session: null });
+    t.at(DUE + 10_000);
+    const tick = t.wf.tick();
+    await t.settle();
+    await answerNewest();
+    await tick;
+    const again = t.wf.runNow("nightly.json");
+    await t.settle();
+    await answerNewest();
+    expect(await again).toBe("running");
+    // the first run's record comes only now
+    expect(waiting).toHaveLength(1);
+    await answerNewest();
+    expect(await press).toBeNull();
+    await t.settle();
+    expect(t.runs().filter((r) => r.state === "skipped")).toEqual([expect.objectContaining({ why: "busy", due: DUE, by: "schedule" })]);
+    expect(t.runs().filter((r) => r.state === "running")).toHaveLength(1);
+    expect(t.started).toEqual([LANE]);
+    expect(t.ss.getState().list.filter((r) => r.workflow)).toHaveLength(1);
+  });
+
+  it("lets its place go when anything throws after it holds it, before or after the run is kept, so the next one starts (item 235)", async () => {
+    for (const at of ["hold", "kept"] as const) {
+      const t = await setup();
+      let threw = false;
+      // a listener of the page that throws once: as the place is held, or as the running run is kept
+      const off = t.wf.subscribe(() => {
+        if (threw) return;
+        const s = t.wf.getState();
+        const hit = at === "hold" ? s.live["nightly.json"]?.starting : s.runs.some((r) => r.state === "running");
+        if (hit) {
+          threw = true;
+          throw new Error("a listener broke");
+        }
+      });
+      await expect(t.wf.runNow("nightly.json")).rejects.toThrow("a listener broke");
+      off();
+      expect(threw).toBe(true);
+      expect(t.wf.getState().live).toEqual({});
+      expect(t.started).toEqual([]);
+      if (at === "kept") expect(t.runs()[0]).toMatchObject({ state: "failed", why: "start", detail: "a listener broke" });
+      else expect(t.runs()).toEqual([]);
+      // the place is free: the next press runs
+      expect(await t.wf.runNow("nightly.json")).toBeNull();
+      await t.settle();
+      expect(t.started).toEqual([LANE]);
+    }
+  });
+
+  it("is refused, not left running, when the shell does not answer for its record or its project in time (item 235)", async () => {
+    const quiet = await setup({ shellWait: 20 });
+    quiet.host.allowed = () => new Promise(() => {});
+    expect(await quiet.wf.runNow("nightly.json")).toBe("not_allowed");
+    expect(quiet.runs()[0]).toMatchObject({ state: "skipped", why: "not_allowed" });
+    nothingRan(quiet);
+    const stuck = await setup({ shellWait: 20 });
+    stuck.host.project = () => new Promise(() => {});
+    expect(await stuck.wf.runNow("nightly.json")).toBe("unchecked");
+    expect(stuck.runs()[0]).toMatchObject({ state: "skipped", why: "unchecked" });
+    nothingRan(stuck);
+    // a shell that answers within the wait still runs
+    const slow = await setup({ shellWait: 200 });
+    const record = slow.host.allowed;
+    slow.host.allowed = () => new Promise((resolve) => setTimeout(() => resolve(record()), 20));
+    expect(await slow.wf.runNow("nightly.json")).toBeNull();
+    await slow.settle();
+    expect(slow.started).toEqual([LANE]);
   });
 
   it("fails with why when its agent cannot start a lane here: not installed, or turned off", async () => {

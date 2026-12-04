@@ -1549,8 +1549,9 @@ pub fn make_with(home: &Path, cwd: &Path, names: &[String], start: &Start) -> Re
 /// the config is read again from inside it, where the lane's branch and git folder are what an `includeIf` condition tests and
 /// whatever was written to the shared config since the first read shows, and only then are its files written, by the command
 /// `git worktree add` runs for its own checkout (`reset --hard --no-recurse-submodules --quiet` in the new folder, which holds
-/// nothing yet; seen with `GIT_TRACE` on git 2.54). A lane with no sparse folders of its own holds the whole committed tree,
-/// whatever sparse folders git copied into it ([`clear_copied_sparse_folders`]). Err is `config:<setting>`, or git's own line.
+/// nothing yet; seen with `GIT_TRACE` on git 2.54). A workflow's lane with no sparse folders of its own holds the whole
+/// committed tree, whatever sparse folders git copied into it ([`clear_copied_sparse_folders`]); any other lane keeps what git
+/// copied. Err is `config:<setting>`, or git's own line.
 fn check_out_lane(git: &Git, wt: &Path, start: &Start) -> Result<String, String> {
     if start.unattended {
         if let Some(setting) = git.config_risk(wt) {
@@ -1559,7 +1560,12 @@ fn check_out_lane(git: &Git, wt: &Path, start: &Start) -> Result<String, String>
     }
     let mut sparse_error = String::new();
     if start.sparse.is_empty() {
-        clear_copied_sparse_folders(git, wt)?;
+        // Only a workflow's lane (`checked`): the sparse folders git copied are those of whatever worktree the project's path
+        // led to while git ran, which may not be the project's own. Any other lane keeps what git copied from the worktree it
+        // was made from, as a lane git checks out itself does (the lead's review of #280).
+        if !start.checked.is_empty() {
+            clear_copied_sparse_folders(git, wt)?;
+        }
     } else {
         let mut args = vec!["sparse-checkout", "set", "--cone", "--"];
         args.extend(start.sparse.iter().map(String::as_str));
@@ -3834,6 +3840,29 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(wt.join("apps/web/b.txt")).unwrap(), "two\n", "the lane holds part of the tree");
         assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "one\n");
         assert_eq!(sh(&wt, &["status", "--porcelain", "--untracked-files=all"]), "");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// Item 235 (the lead's review of #280): only a workflow's lane drops the sparse folders git copied. A lane made from a
+    /// sparse main checkout keeps them, whether git checks it out itself (a person's own lane) or the app does once it is
+    /// made (one made with nobody there that is not a workflow's): its sparse file stays, and a file outside the cone is not
+    /// written. A workflow's lane from that same checkout holds the whole tree.
+    #[test]
+    fn only_a_workflows_lane_drops_the_sparse_folders_git_copied_from_a_sparse_checkout() {
+        let Some((home, d)) = repo("sparse-main") else { return };
+        sh(&d, &["sparse-checkout", "set", "--cone", "docs"]);
+        assert!(!d.join("apps/web/b.txt").exists(), "the main checkout is not sparse");
+        let unattended = Start { unattended: true, ..Start::default() };
+        let workflow = Start { checked: d.to_string_lossy().into_owned(), ..Start::default() };
+        for (what, start, name, keeps) in
+            [("a person's lane", Start::default(), "kit/own", true), ("a lane with nobody there", unattended, "kit/quiet", true), ("a workflow's lane", workflow, "kit/nightly", false)]
+        {
+            let wt = PathBuf::from(make_with(&home, &d, &names(&[name]), &start).unwrap_or_else(|e| panic!("{what}: {e}")).worktree);
+            let sparse_file = PathBuf::from(sh(&wt, &["rev-parse", "--path-format=absolute", "--git-path", "info/sparse-checkout"]));
+            assert_eq!(sparse_file.exists(), keeps, "{what}: its sparse folders");
+            assert_eq!(wt.join("apps/web/b.txt").exists(), !keeps, "{what}: a file outside the cone");
+            assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "one\n", "{what}");
+        }
         let _ = fs::remove_dir_all(home);
     }
 

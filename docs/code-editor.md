@@ -2011,9 +2011,9 @@ another's files or the developer's folder.
     no session still works in it. The branch
     stays. Each folder it leaves is listed with why (not merged, not in the default branch yet, changes of its own, ...).
   - *For one project: Folders for new lanes* (item 164). Add or remove folders relative to the repository, kept on this Mac
-    with that project's other Worktrees choices. An empty list means the whole checkout: a lane that starts empty with no
-    folders of its own (a workflow's, or one made with nobody there) drops the sparse folders `git worktree add` copies from
-    the worktree it runs in, so it is the whole checkout even in a project that is sparse itself (item 235). New lanes use
+    with that project's other Worktrees choices. An empty list means git's own choice: a lane keeps the sparse folders
+    `git worktree add` copies from the worktree it runs in, except a workflow's, which drops them and so is the whole
+    checkout even in a project that is sparse itself (item 235). New lanes use
     git's cone mode: selected folders and their descendants, plus files at the repository's top and along the selected
     folders' parents.
     Existing lanes stay as they are. Settings and the shell refuse absolute paths (including drive and network paths), a
@@ -3405,7 +3405,8 @@ the other has just stopped (CodeRabbit on #280); a change that cannot have it wi
 Allow sends the file's name, the digest of the text the card drew and the project as the file names it, and the shell reads the
 file again, hashes it, checks the project and keeps its real path, so a script in the page can ask for an allowance but cannot
 write one of its own making. A run asks the shell for the record each time, after it holds its place; a record the shell cannot
-read allows nothing, as does one that is not a map of allowances (or is too big), which the next Allow writes anew. An entry
+read, or does not answer for within 15 seconds (as for its project check, `SHELL_WAIT_MS`), allows nothing, and anything that
+throws after the hold lets the place go, so a workflow never says `running` with no run behind it, as does one that is not a map of allowances (or is too big), which the next Allow writes anew. An entry
 that is not exactly an allowance is left out, and the next change drops it, while the other entries still allow (CodeRabbit
 on #280). Before this item the page kept the
 record in its web storage (`localStorage` `manut.workflows.allowed`), which any script in the page writes as easily as the page
@@ -3471,8 +3472,8 @@ anything written in it: a lane that starts empty (a workflow's, a sparse one, or
 once git said it made the folder, since the checkout is a `reset --hard` that writes the branch's files over whatever the folder
 holds, and a worktree another process put there on the lane's branch would lose its changes (CodeRabbit on #280). The lane is
 then not made, and git's own line says why. With `--no-checkout`, git takes back by itself a folder it could not finish making,
-so only a git the app stopped leaves one of its own there (git's `builtin/worktree.c`). And a lane that starts empty with no
-sparse folders of its own holds the whole committed tree: `git worktree add` copies the sparse folders of the worktree it runs
+so only a git the app stopped leaves one of its own there (git's `builtin/worktree.c`). And a workflow's lane with no
+sparse folders of its own holds the whole committed tree (any other lane keeps what git copied, as before this item): `git worktree add` copies the sparse folders of the worktree it runs
 in into the new lane's own git folder, `--no-checkout` or not, and for a workflow's lane that can be another worktree of the
 project's repository, at the project's path only while git ran, which every look after git passes. So the lane's own copy
 goes before its checkout (`clear_copied_sparse_folders`, CodeRabbit on #280); `git sparse-checkout disable` there would
