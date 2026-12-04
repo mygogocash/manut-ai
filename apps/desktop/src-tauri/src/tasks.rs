@@ -411,7 +411,9 @@ fn gh_check_state(c: &Value) -> &'static str {
     }
 }
 
-fn gh_checks(v: &Value) -> Option<(Checks, Vec<Check>)> {
+/// A GitHub answer's `statusCheckRollup` counted, and each check; none when the answer has no list there. review.rs's owner's
+/// rule counts a merge's checks with it (item 251h), so a check counts the same in Tasks and at a merge.
+pub(crate) fn gh_checks(v: &Value) -> Option<(Checks, Vec<Check>)> {
     let rows = v.get("statusCheckRollup")?.as_array()?;
     let mut sum = Checks::default();
     let mut list = Vec::new();

@@ -44,11 +44,11 @@ gap, or the owner row that collects the check or decision.
 
 ## Counts
 
-479 of the 745 features are done, 48 partly, 77 missing, 63 wait on the owner and 78 are left for later.
+479 of the 745 features are done, 49 partly, 76 missing, 63 wait on the owner and 78 are left for later.
 
 | Area | done | partly | missing | owner | later | All |
 | --- | --- | --- | --- | --- | --- | --- |
-| Chat and Buddy | 41 | 4 | 3 | 4 | 7 | 59 |
+| Chat and Buddy | 41 | 5 | 2 | 4 | 7 | 59 |
 | Agents and lanes | 67 | 17 | 16 | 19 | 15 | 134 |
 | The code editor and source control | 80 | 7 | 7 | 4 | 10 | 108 |
 | Terminals | 24 | 1 | 2 | 2 | 10 | 39 |
@@ -61,7 +61,7 @@ gap, or the owner row that collects the check or decision.
 | Updates and release | 7 | 1 | 0 | 5 | 0 | 13 |
 | Accounts and shops | 9 | 1 | 6 | 4 | 3 | 23 |
 | Accessibility and languages | 6 | 0 | 0 | 1 | 1 | 8 |
-| **All** | **479** | **48** | **77** | **63** | **78** | **745** |
+| **All** | **479** | **49** | **76** | **63** | **78** | **745** |
 
 ## Where documents disagree
 
@@ -138,7 +138,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | Feature | State | Promised at | Code | Row | Left |
 | --- | --- | --- | --- | --- | --- |
 | An agent asking to share a file | missing | row 83 ("Open"), `src/runtime/artifactAsks.ts:9-10` | `askToShare` has one caller, `src/pages/ArtifactsPage.tsx:418` | proposed 246 |  |
-| Connected chat: steer, stop, answer a question, change the model, attach a file | missing | `docs/runtime-adapter.md:166`, `:537` | `src/runtime/http/host.ts:1417-1421` answer `not_yet` | proposed 238 | each needs an API route first; designed in `docs/connected-writes.md` (item 238), rows 238a, 238d to 238g, 238i and 238j |
+| Connected chat: steer, stop, answer a question, change the model, attach a file | partly | `docs/runtime-adapter.md:166`, `:537` | `src/runtime/http/questions.ts` and `host.ts` `answerQuestion` (answering a question); the rest answer `not_yet` in `src/runtime/http/host.ts` | 238a; proposed 238 | answering Buddy's first-week questions is built (238a); steer, stop, the model and attaching a file each need an API route first, designed in `docs/connected-writes.md` (item 238), rows 238d to 238g, 238i and 238j |
 | The chat header's Answer, Used and Steps tabs and its cost line | missing | row 85f ("Not built") | no such words in `src/i18n/en/` (`act.st.used` is the activity log's) | 85f; proposed 247 | each runtime has to report the field first |
 | "Your Claude Code plan" named in the composer | partly | `docs/code-editor.md:27` | `src/sessions/SessionView.tsx` (SessionModel:789); `src/chat/box/ModelMenu.tsx` | proposed 252 | Name the developer's own plan in the box beside the model and effort. |
 | Pause everyone with one button | partly | `README.md:53`, `docs/runtime-adapter.md:539-543` | `src/pages/pause.ts`, `src/runtime/http/shop.ts` | 20; proposed 239 | on Connected it holds routines only: a running job finishes, and the canvas's "stop at the next safe point" needs a way in the API (`docs/runtime-adapter.md:1316-1317`), which is row 238e (`docs/connected-writes.md`, "Row 239") |
@@ -769,7 +769,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | A helper a shell's startup file leaves running is not listed as a command | missing | `docs/code-editor.md:3368` | unchecked | proposed 270 | Not seen in practice yet |
 | A long-lived sh -c an agent keeps for its own use is not listed as a command | missing | `docs/code-editor.md:3367` | unchecked | proposed 270 | A rule to tell it apart |
 | Commands an agent runs some other way than sh -c listed as running commands | missing | `docs/code-editor.md:2848` | `src-tauri/src/running.rs` walks sh -c under agents; other agents unchecked | proposed 270 | Readers for OpenCode, ACP agents and others |
-| Machines kept for a role | missing | `docs/t3code-parity.md:73` | designed in `docs/multi-machine.md` (part 14, item 278), nothing in `src/machines/` | proposed 278 | 278e to 278g |
+| Machines kept for a role | partly | `docs/t3code-parity.md:73` | the machine's side and Settings are built (`src/remote/role.ts`, `src/settings/MachineRole.tsx`, `docs/multi-machine.md` part 14, 278e); nothing in `src/machines/` | 278e; proposed 278f, 278g | 278f (the clients' pick, the chip, the machines page) and 278g (`set_role`) |
 | Open in an editor on another machine | missing | `docs/t3code-parity.md:79` | designed in `docs/multi-machine.md` (part 15, item 278), no editor opening in `src/machines/` | proposed 278 | 278h to 278k |
 | Thread switching on a bad connection | missing | `docs/t3code-parity.md:40` | designed in `docs/multi-machine.md` (part 13, item 278), not built | proposed 278 | 278a to 278d |
 | What keeps running shown inside an open session | missing | `docs/code-editor.md:3365` | `src/code/KitPanel.tsx:386` mounts the panel on the Code page only | proposed 270 | A panel in the session view |

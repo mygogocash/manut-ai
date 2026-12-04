@@ -58,6 +58,7 @@ import { home } from "./zh/home";
 import { id } from "./zh/id";
 import { imp } from "./zh/imp";
 import { inbox } from "./zh/inbox";
+import { island } from "./zh/island";
 import { job } from "./zh/job";
 import { jobview } from "./zh/jobview";
 import { key } from "./zh/key";
@@ -120,6 +121,7 @@ import { review } from "./zh/review";
 import { risk } from "./zh/risk";
 import { rm } from "./zh/rm";
 import { rn } from "./zh/rn";
+import { role } from "./zh/role";
 import { routines } from "./zh/routines";
 import { row } from "./zh/row";
 import { rp } from "./zh/rp";
@@ -239,6 +241,7 @@ export const zh: Record<Key, string> = {
   ...id,
   ...imp,
   ...inbox,
+  ...island,
   ...job,
   ...jobview,
   ...key,
@@ -301,6 +304,7 @@ export const zh: Record<Key, string> = {
   ...risk,
   ...rm,
   ...rn,
+  ...role,
   ...routines,
   ...row,
   ...rp,

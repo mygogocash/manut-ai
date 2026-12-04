@@ -59,6 +59,7 @@ import { home } from "./en/home";
 import { id } from "./en/id";
 import { imp } from "./en/imp";
 import { inbox } from "./en/inbox";
+import { island } from "./en/island";
 import { job } from "./en/job";
 import { jobview } from "./en/jobview";
 import { key } from "./en/key";
@@ -121,6 +122,7 @@ import { review } from "./en/review";
 import { risk } from "./en/risk";
 import { rm } from "./en/rm";
 import { rn } from "./en/rn";
+import { role } from "./en/role";
 import { routines } from "./en/routines";
 import { row } from "./en/row";
 import { rp } from "./en/rp";
@@ -240,6 +242,7 @@ export const en = {
   ...id,
   ...imp,
   ...inbox,
+  ...island,
   ...job,
   ...jobview,
   ...key,
@@ -302,6 +305,7 @@ export const en = {
   ...risk,
   ...rm,
   ...rn,
+  ...role,
   ...routines,
   ...row,
   ...rp,

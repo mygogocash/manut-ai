@@ -58,6 +58,7 @@ import { home } from "./ko/home";
 import { id } from "./ko/id";
 import { imp } from "./ko/imp";
 import { inbox } from "./ko/inbox";
+import { island } from "./ko/island";
 import { job } from "./ko/job";
 import { jobview } from "./ko/jobview";
 import { key } from "./ko/key";
@@ -120,6 +121,7 @@ import { review } from "./ko/review";
 import { risk } from "./ko/risk";
 import { rm } from "./ko/rm";
 import { rn } from "./ko/rn";
+import { role } from "./ko/role";
 import { routines } from "./ko/routines";
 import { row } from "./ko/row";
 import { rp } from "./ko/rp";
@@ -239,6 +241,7 @@ export const ko: Record<Key, string> = {
   ...id,
   ...imp,
   ...inbox,
+  ...island,
   ...job,
   ...jobview,
   ...key,
@@ -301,6 +304,7 @@ export const ko: Record<Key, string> = {
   ...risk,
   ...rm,
   ...rn,
+  ...role,
   ...routines,
   ...row,
   ...rp,

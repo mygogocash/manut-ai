@@ -83,6 +83,29 @@ export function pairRows(rows: readonly DiffRow[]): SplitRow[] {
   return out;
 }
 
+/** The line of the file as it is now that each row opens in an editor (item 249), by the row's place in `rows`: an added line's and a line
+ *  of context's own number, and for a removed line, which is no longer in the file, the line that follows it in its hunk (where its
+ *  text stood), else the one before it when it ends its hunk. None for a hunk's rule, and for any row no hunk header placed: a number is
+ *  never guessed. */
+export function openLines(rows: readonly DiffRow[]): (number | undefined)[] {
+  const out = rows.map((r) => (r.kind === "hunk" ? undefined : r.new));
+  let next: number | undefined;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (r.kind === "hunk") next = undefined;
+    else if (r.new !== undefined) next = r.new;
+    else if (r.kind === "del") out[i] = next;
+  }
+  let before: number | undefined;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (r.kind === "hunk") before = undefined;
+    else if (r.new !== undefined) before = r.new;
+    else if (r.kind === "del" && out[i] === undefined) out[i] = before;
+  }
+  return out;
+}
+
 /** Which file's numbers a range is in: `new` (the file after the change, where lines of context and added lines are), `old` (the
  *  file before it, when every line picked was removed) or `mixed` (removed lines among lines of the new file; the numbers are
  *  the new file's, and the removed lines are in the quote). */

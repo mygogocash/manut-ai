@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MockHost, TauriHost, type MockCall } from "../sessions/host";
 import { answerReviewAsk, openReviewAsk, resetReviewAsks, reviewAskRecord, withdrawReviewAsk } from "./reviewAsk";
-import type { ReviewAsk, ReviewDone } from "./source";
+import type { MergeMark, ReviewAsk, ReviewDone } from "./source";
 
 const ASK: ReviewAsk = { id: "0123456789abcdef0123456789abcdef", kind: "open", source: "github", repo: "o/r", remote: "origin", from: "", branch: "kit/qr", base: "main", head: "a".repeat(40), commits: 2, uncommitted: 0, title: "Add the PromptPay QR", body: "- one\n- two", number: 0, url: "", method: "", subject: "", message: "", dropped: 0 };
 const OPENED: ReviewDone = { outcome: "opened", pushed: true, url: "https://github.com/o/r/pull/7", number: 7, step: "", error: "" };
@@ -130,6 +130,25 @@ describe("the host's way to the shell", () => {
     expect(await l.reviewMergePull("/code/r", "github", "o/r", 7, "squash", true)).toEqual(MERGE);
     expect(l.sent).toEqual([{ cmd: "review_ask_merge_pull", args: { folder: "/code/r", source: "github", repo: "o/r", number: 7, method: "squash", credits: true } }]);
     await expect(new Host(() => ASK).reviewMergePull("/code/r", "github", "o/r", 7, "squash")).rejects.toThrow("unread");
+  });
+
+  it("sends the owner's view's mark only when there is one, with only its head and its update time (item 251h)", async () => {
+    const MERGE = { ...ASK, kind: "merge", from: "o/r", number: 7, url: "https://github.com/o/r/pull/7", method: "squash", subject: "QR (#7)", message: "* one", dropped: 0 };
+    const head = "b".repeat(40);
+    const updated = "2026-12-03T10:00:00Z";
+    const h = new Host(() => MERGE);
+    await h.reviewMerge("/w/qr", 7, "squash", false, { head });
+    await h.reviewMerge("/w/qr", 7, "squash", false, { head, updated });
+    // a field the shell does not read never goes with it
+    await h.reviewMerge("/w/qr", 7, "merge", true, { head, updated, base: "main" } as MergeMark);
+    await h.reviewMerge("/w/qr", 7, "merge", true);
+    expect(h.sent).toStrictEqual([
+      { cmd: "review_ask_merge", args: { worktree: "/w/qr", number: 7, method: "squash", credits: false, mark: { head } } },
+      { cmd: "review_ask_merge", args: { worktree: "/w/qr", number: 7, method: "squash", credits: false, mark: { head, updated } } },
+      { cmd: "review_ask_merge", args: { worktree: "/w/qr", number: 7, method: "merge", credits: true, mark: { head, updated } } },
+      // the developer's view's merge is sent exactly as before: no mark, not even an empty one
+      { cmd: "review_ask_merge", args: { worktree: "/w/qr", number: 7, method: "merge", credits: true } },
+    ]);
   });
 
   it("MockHost keeps the shell's rules: one answer per ask, and the text the ask showed is the text it sends", async () => {

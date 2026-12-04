@@ -25,7 +25,7 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 | The request, "Edited 3 files and ran 14 tests", Kit's note, the changed files with their counts | Part: the session's timeline shows each step and a file edit's diff, and (this branch) the pane beside a lane lists the changed files with their counts. No line that counts the files and the tests together | `chat/activity/Work.tsx` (`DiffView`), `code/LanePane.tsx` |
 | Tell Kit what to change, add a file, the Code chip | Has: the session's composer (item 80, the same box as Buddy's), in two rows as the canvas draws it: the text, then a + for Add context (Files; Folder, named in the message by its path and never copied; Actions and skills, the agent's `/` menu, also over text already typed), the agent, the model with its effort, the approval level, the microphone and voice mode (item 81, the Mac app: speak the message, or talk with Kit and hear the answer, the asks still on their cards; `docs/voice.md`) and Send. No Mention: a coding agent knows no team | `sessions/SessionView.tsx`, `chat/box/`, `chat/parts/Attach.tsx`, `chat/parts/Composer.tsx`, `voice/` |
 | "Your Claude Code plan" in the composer | Part: a session runs on the developer's own sign-in; the box names the model (moved there from the header) and its effort, not the plan. Since item 132 (GoSpark's flow) the model chip opens the effort card: the level large by GoSpark's words (High, Extra High, Max), the model under it, which opens the agent's model list as the card's second view (Back, or a pick, returns), Reset to the default level, and a slider with one stop for each level the agent reported, moved by a drag (which sends only the level it lets go on), a click or the arrow, Home and End keys, each stop crossed ticking with item 131's effort sound. At the top level the title and the track take the provider's colour from its mark (Claude Code's terracotta; Codex in the ink). A Claude Code chat's card adds "Ultrathink this message", which puts a visible `Ultrathink:` line at the top of the draft and takes it out again; a word typed by hand or a slash command locks it. Nothing new reaches the agent: a level goes by the same effort input as before. No fast mode (no agent reports one) and no Ultracode | `sessions/SessionView.tsx` (`SessionModel`), `chat/box/ModelMenu.tsx`, `chat/box/EffortCard.tsx`, `chat/box/effort.ts`, `chat/box/ultrathink.ts`, `docs/decisions/132-effort-card.md` |
-| Diff, Preview and Tests beside the lane | Part (this branch): the chat of a lane has a pane beside it, "What to look at", with the chips Diff, Preview and Tests, Diff first; it goes under the chat when the column is too narrow for both. Diff: each file that really differs in the lane's own folder from where the lane started, read from git (so it holds after a restart and shows a subagent's edits), with the added and removed counts, drawn as the timeline draws a change, and (item 146) a review: unified or side by side, the list or one file at a time, and the lane's commits and uncommitted work as sections; from the chat's own events where the shell cannot read. Tests: the last finished run's result as the lane read it, when it finished, the command that ran it, whether a file changed since, and any run in progress; none of the run's output, which the lane never kept. Preview (this branch): the lane's project run with its own dev server in the lane's own folder: the command named first (`$ pnpm run dev`) with Start, then Running at its address with Open in browser and Stop, Stopped, Ended with its exit code and its last lines, or Could not start with why; the Sample rows under it. While it runs at an address of this computer, its page is drawn in a frame that fills the view, as the board draws the page in a box, with Reload and Open in browser above it (this branch). See [The pane beside a lane](#the-pane-beside-a-lane), [The preview of a lane](#the-preview-of-a-lane) and [The page in the pane](#the-page-in-the-pane) | `code/LanePane.tsx`, `code/PaneDiff.tsx`, `code/paneReview.ts`, `code/LanePreview.tsx`, `code/previewFrame.ts`, `code/previewStore.ts`, `src-tauri/src/preview.rs`, `code/changes.ts`, `code/laneFolder.ts`, `src-tauri/src/lane_diff.rs`, `code/lanepane.css`, `sessions/SessionView.tsx` (`LaneSplit`) |
+| Diff, Preview and Tests beside the lane | Part (this branch): the chat of a lane has a pane beside it, "What to look at", with the chips Diff, Preview and Tests, Diff first; it goes under the chat when the column is too narrow for both. Diff: each file that really differs in the lane's own folder from where the lane started, read from git (so it holds after a restart and shows a subagent's edits), with the added and removed counts, drawn as the timeline draws a change, and (item 146) a review: unified or side by side, the list or one file at a time, and the lane's commits and uncommitted work as sections; from the chat's own events where the shell cannot read, each file once as the total of its changes; read from git too for a session in the developer's own folder, from when the session began (item 249); a line's number opens the file in the editor at that line (item 249); and the chips can be opened from the lane's row and the command palette (item 249). Tests: the last finished run's result as the lane read it, when it finished, the command that ran it, whether a file changed since, and any run in progress; none of the run's output, which the lane never kept. Preview (this branch): the lane's project run with its own dev server in the lane's own folder: the command named first (`$ pnpm run dev`) with Start, then Running at its address with Open in browser and Stop, Stopped, Ended with its exit code and its last lines, or Could not start with why; the Sample rows under it. While it runs at an address of this computer, its page is drawn in a frame that fills the view, as the board draws the page in a box, with Reload and Open in browser above it (this branch). See [The pane beside a lane](#the-pane-beside-a-lane), [The preview of a lane](#the-preview-of-a-lane) and [The page in the pane](#the-page-in-the-pane) | `code/LanePane.tsx`, `code/PaneDiff.tsx`, `code/paneReview.ts`, `code/LanePreview.tsx`, `code/previewFrame.ts`, `code/previewStore.ts`, `src-tauri/src/preview.rs`, `code/changes.ts`, `code/laneFolder.ts`, `src-tauri/src/lane_diff.rs`, `code/lanepane.css`, `sessions/SessionView.tsx` (`LaneSplit`) |
 | The owner sees only the note; a developer gets the diff, the preview and the tests | Lacks: the Code page is the developer's view only. Designed in item 251, to be built by rows 251a to 251h: see [The owner's view of Kit's work](#the-owners-view-of-kits-work-item-251) | |
 
 ## The Lanes Board (item 162)
@@ -75,19 +75,19 @@ run by this helper.
 
 ### The first visit to Code (item 167j)
 
-The first visit asks three things on the Code page, one card at a time: a project (Add a folder or item 100b's New
-project), the preferred agent, and how much Kit does alone. Next and Skip move to the next card; Skip all ends the
-visit. Finishing or skipping the last card ends it too. The visit then gives way to item 167g's existing "What should
+The first visit asks four things on the Code page, one card at a time: a project (Add a folder or item 100b's New
+project), the preferred agent, how much Kit does alone and what to see of Kit's work. Next and Skip move to the next card;
+Skip all ends the visit. Finishing or skipping the last card ends it too. The visit then gives way to item 167g's existing "What should
 Kit build?" box wherever the page is empty. Each new card's heading receives keyboard focus. There is no setup modal.
 
 The record (`manut.code.visit`) and preferred project and agent (`manut.code.preferences`) stay in this Mac's local
 storage beside the shop's first-run state. A quit partway through resumes at that card; a completed or skipped visit
-never returns. Settings › Under the hood › Code keeps all three choices available without restarting the visit. Its
+never returns. Settings › Under the hood › Code keeps the first three choices available without restarting the visit. Its
 entry follows Terminal, uses the set's laptop icon, and is also reached by the command palette's Settings › Code row.
 Each card says "You can change this later in Settings". The Code page and side menu share the preferred project's fallback
 after a restart. A folder is added to the Code page's existing list, and New project
 opens its existing panel. Bring over Claude Code and Codex work opens item 101e's existing offer, with its own picks
-and confirmation; opening it does not bring anything over.
+and confirmation; opening it does not bring anything over. Settings holds the fourth as the row "Show the code" (item 251a).
 
 The agent list and each status line reuse Settings › Providers' discovery and wording, including an agent that is
 off, missing or signed out. Reading sign-in checks the active account, including Grok's, before any provider fallback;
@@ -1479,6 +1479,13 @@ thing it starts is the lane's preview, when the person presses Start.
   split keys are settable in Settings > Shortcuts and shown in each action's tooltip. They start no preview or
   agent. Pane keys leave fields, terminals and the code pane their own meaning. The chip is kept separately for every lane;
   width and visibility are shared on this Mac (`code/paneState.ts`). See [Keyboard shortcuts](keys.md).
+- **From the lane's row and the palette (item 249).** The Code page's lane row (its more menu) and the command palette's actions
+  for the open lane offer Show the Diff, Show the Preview and Show the Tests (`openLaneView` in `code/Lanes.tsx`, the `lane-pane`
+  action in `palette/registry.ts`; `docs/paradev-ux.md` adopts them). A press opens the lane and sets its chip as the chip's own
+  press and its key do (`setPaneView`), so a hidden pane is shown again; a palette row shows the key the person set for its chip.
+  They are offered only where a chip would show something: not for a lane in its own window, whose pane is drawn there (and whose
+  row offers Return), and not for a session showing its terminal, which the keys leave alone too, since changing that view would
+  restart the agent. They start nothing: no preview, no agent, nothing sent, approved, removed or paid.
 - **Diff.** What really changed in the lane's own folder, read from git (item 71; `code/laneFolder.ts`, `code/useLaneFolder.ts`,
   `src-tauri/src/lane_diff.rs`): every file that differs from the commit the lane started from, uncommitted work, files git has
   not seen yet and the lane's own commits included, the file that changed last first. Each is drawn by the timeline's own diff
@@ -1489,10 +1496,10 @@ thing it starts is the lane's preview, when the person presses Start.
   chat's events are only the hint to read again (`changeMark`: a step began, ended or got its change, a subagent took a step
   or ended, the turn ended) and the fallback. It is read when the lane opens, on such a hint, and never on a timer, at most
   once a second and never two at once (`folderReader`); a read that fails keeps what was shown. Where the shell cannot read (a
-  plain browser, the tests' stand-in host, a session in the developer's own folder) the pane keeps the old behaviour: the
-  files the chat's own steps changed (`changedFiles`, from `Step.diff`, which `tool.diff` events carried; a Rewind to before a
-  turn takes its files out). The pane's diff has ids of its own (`lane-diff-*`) and does not scroll itself into view.
-  "Kit has not changed any file yet." is said only while none is listed.
+  plain browser, the tests' stand-in host, a folder that is no repository) the pane keeps the old behaviour: the files the
+  chat's own steps changed (`changedFiles`, from `Step.diff`, which `tool.diff` events carried; a Rewind to before a turn takes
+  its files out), each once, as the total of what the session did to it (item 249, below). The pane's diff has ids of its own
+  (`lane-diff-*`) and does not scroll itself into view. "Kit has not changed any file yet." is said only while none is listed.
   - **What the shell reads** (`lane_diff`): only a folder the app made (the check the removal paths use, `own_lane`, plus git
     listing it as a worktree of the recorded repository; a lane started in a subfolder is read at its subfolder too). It only
     reads, through the lane's own `Git` runner (no hook, no file monitor, no prompt, no optional lock) with `--no-ext-diff
@@ -1508,6 +1515,40 @@ thing it starts is the lane's preview, when the person presses Start.
     commit where the lane and the base branch parted stands in, so only the lane's own work shows.
   - **Renames.** Git pairs a deleted and an added file among the tracked ones (its default 50% similarity); a new file git has
     not tracked yet shows as new next to the deleted old one until it is added.
+  - **A session in the developer's own folder (item 249).** A session that works in the developer's own folder, not in a lane,
+    has the same Diff, read by `folder_diff` and `folder_review` (`useFolderRead` in `code/useLaneFolder.ts`) through the code that
+    reads a lane's (`read_at` and `review_at` in `lane_diff.rs`: the same caps, masking and `Git` runner), so there is one
+    reader. What differs is the folder and the start. *The folder:* the commands refuse a folder the app made (`a_lane`, which has
+    commands and a record of its own; the lane's commands refuse the developer's folder in turn, each tested), and say nothing
+    (`None`, not an error) for a folder that is no repository, a bare one, a computer with no git, or a repository with no commit,
+    so the pane keeps the chat's events there and does not show an error for ever (and goes back to them when a folder it had read
+    stops being one; a read that fails keeps what was shown, as a lane's does; and a review of it that cannot be made says it could not be read and offers Try again, rather than saying it is reading for ever). A repository whose own config names a program
+    git would run (item 86) is not read, with the setting named, as for a lane. The read is at the repository's top (`root` in
+    the answer), so every path is relative to one folder even when the session works in a subfolder. *The start:* the newest
+    commit older than the session (`git rev-list -1 --before=<seconds> HEAD`), so the commits the session made show as a lane's
+    own do; when no commit is older (a repository made after the session began) HEAD stands in and only work not committed yet
+    shows. That is a guess from commit dates, and a clock set wrong or commits pulled in with older dates move it. The folder is
+    the developer's too, so their own uncommitted edits show with the session's: git cannot tell them apart and the app takes no
+    snapshot of the folder when a session begins.
+  - **A file changed several times (item 249).** Where the pane shows the chat's events, a file changed in several steps, or
+    twice in one, is listed once as the total of its changes (`totalOf` in `code/changes.ts`): each change's lines in turn, a bare
+    hunk rule between changes that carry no header of their own (so their lines take no number from the change before), and the
+    counts as sums, so the counts say what the lines draw. It is the sum of the edits and not git's net difference (a line written
+    and written again counts twice): the app does not read the file's text, and where the shell can read the folder it is git
+    that says the net. A file the session made and took out again is no change and is left out; one made, taken out and made again
+    is the last making; one that was there and is taken out is its removal alone. The lines are bounded at 400, the rest counted
+    in "N more lines".
+  - **A line opens its file (item 249).** The number of a line is a button, "Open `path` at line N in `editor`", where the shell
+    read the folder and an editor was found (`useOpenLine` in `code/PaneDiff.tsx`). It opens the file through `openFileInEditor`,
+    so by the Files chip's own path and checks, in the folder the paths are relative to (the lane's worktree, or the repository's
+    top for the developer's own folder), at the line the file has now (`openLines` in `chat/activity/diffLayout.ts`): the new
+    file's number for a line of context and an added line, never the old one, which moves as lines are added above it; for a
+    removed line, which is no longer in the file, the line that follows its run in the same hunk, else the line before it. Side
+    by side, the number on the left of a removed line and the number on the right of any other line are the buttons. No button
+    for a deleted file, for a line no hunk header placed (a number is never guessed), for the chat's events (their paths name no
+    folder), in a commit's section (its numbers are the file's as it was when the commit was made, which later commits and
+    uncommitted work may have moved) or with no editor installed. A refusal is said under the list in the app's own words
+    (`lane-diff-open-failed`), never the shell's.
 - **Files (item 149).** The fourth chip lists the lane's tracked and new files from its own shell runner's
   `git ls-files --cached --others --exclude-standard -z`. Ignored files, metadata under `.git`, missing files and links
   outside are absent. A link inside the lane is shown only when its resolved target is listed too, so an ignored file
@@ -1556,8 +1597,9 @@ thing it starts is the lane's preview, when the person presses Start.
     for each of the lane's own commits, newest first (at most 30, then "and N more commits"): its short id, its subject (masked, one
     line) and how many files it changed, its heading a button that opens its files, the newest open and the rest shut. A commit
     whose files git could not list, or that the answer's time did not reach, says so; a merge is not one of the lane's commits, so a
-    lane that took its base in by merging does not show the base's work as its own. Where the shell cannot read (a plain browser, the
-    developer's own folder) there are no scopes and the list is the chat's events, as before.
+    lane that took its base in by merging does not show the base's work as its own. A session in the developer's own folder has the
+    same three (item 249), its commits being those made since the session began (`review_own`). Where the shell cannot read (a plain
+    browser, a folder that is no repository) there are no scopes and the list is the chat's events, as before.
   - **Unified or side by side.** Each line is numbered from its hunk's header (old and new beside a line of context, the old alone
     beside a removed line, the new alone beside an added one; a line no header placed has none, never a guess). Side by side puts the
     file before the change on the left and after it on the right, a change's removed and added lines paired one against one, the
@@ -2313,7 +2355,11 @@ and the tip this Mac last pushed (`refs/remotes/<remote>/<branch>`): a lane with
 (`not_pushed`) each say why on the card and ask nothing. The ask shows where the request comes from (`<branch> of <owner/repo>
 into <base>`) and its head commit's short id beside its title. Then: GitHub's `mergeable` is `MERGEABLE` and `mergeStateStatus` is
 `CLEAN`, `HAS_HOOKS` or `UNSTABLE` (`BLOCKED` is refused, since gh would turn on auto-merge for it), GitLab's
-`detailed_merge_status` is `mergeable`. The ask names the pull request, the method and the message exactly as sent: GitHub's own
+`detailed_merge_status` is `mergeable`. A merge asked from the owner's view carries a mark (item 251h, "The shell asks the same
+question again" below), and with it the shell also refuses, at the ask and again just before the merge, a head or an update time
+other than the mark's (`changed`), on GitHub `UNSTABLE`, a failed or pending check, `CHANGES_REQUESTED`, `REVIEW_REQUIRED` and an
+answer that lacks one of those fields (`unknown`), and a GitLab rebase (`owner_rebase`); a merge with no mark is read as this
+paragraph says. The ask names the pull request, the method and the message exactly as sent: GitHub's own
 defaults (`Merge pull request #<n> from <owner>/<branch>` with the title and description; `<title> (#<n>)` with each commit's
 message for a squash), GitLab's (`Merge branch '<branch>' into '<base>'` with the title, description and request; the title and
 description for a squash, sent as both `--squash-message` and `--message`), and for a rebase none, since it makes no message
@@ -2399,6 +2445,16 @@ helper that is off, cannot be reached or fails partway proves nothing (item 153h
 refused helper cannot justify starting duplicate work), so the place stays held and the row stays paused with its flag, and
 with its line saying the helper could not be reached when that was the case. Closing the row gives the place back, and a
 Resume asks the helper again. A kept lane whose first turn had already ended holds none, as before the restart.
+
+A Resume that fails partway (item 259b) keeps the place too. Resume clears the pause before it asks the helper, so a helper
+that fails partway leaves the row failed, not paused, and still with its flag: the agent may still be working. The snapshot
+keeps `placeHeld` for such a row (`parseSession` in `app/resume.ts` reads it on a row that ran or one that is `failed` with
+the flag), and the next restart holds its place again, so no waiting lane starts beside it, however many restarts come
+between. That row is not taken up at boot, since a failed row never starts by itself; its place goes back on the same
+proofs as any held place: the person closes it, or presses Restart and the helper then hands the lane back (idle, a
+finished turn replayed, or its turn ending later). A Restart that finds the helper keeps no lane of it starts the
+conversation again with no first turn to end, so that gives the place back as well (`handleAgentEvent`: the agent's first
+event is not the helper's `session.kept`, the same word as an adoption's `KEPT_GONE`).
 
 **Written ahead of the delay.** The snapshot is written a short moment after anything changes. It is also written at once
 (`flushResume` in `app/resume.ts`) when a queued lane's turn comes, before its agent exists and with that lane no longer
@@ -3596,9 +3652,10 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 - A sign-in the app cannot read (oh-my-pi, OpenCode, DeepSeek Harness, the ACP agents): no mark before the first
   message, only the chat's own words after it. A status command for each would need the shell's fixed list in
   `src-tauri/src/accounts.rs` to grow.
-- The pane beside a lane: a way to hide it (it is always there for a lane); the totals of a file's several changes, not only the
-  newest one; Diff, Preview and Tests of a lane from the Code page's row, where only the session view has them; a Diff of a
-  session in the developer's own folder (it reads from the chat's events, as before).
+- The pane beside a lane: a way to hide it (it is always there for a lane). In the developer's own folder (item 249), the
+  session's own edits told from the developer's, which needs the folder's state kept when a session begins (the Diff there shows
+  both, from a start guessed from commit dates), and a Diff of a folder that is no repository (it reads from the chat's events,
+  as a lane's does where the shell cannot read). The chat's events give a file's total as the sum of its edits, not git's net.
 - A lane after a restart keeps its branch and its folder, but what its events showed (its test runs, Reverted) is of the run
   before and starts again.
 - The main-moved note for a lane whose folder has left its branch (Kit switched it): the shell reads only the branch the folder
@@ -3918,7 +3975,7 @@ The Playwright spec is left for CI after the lead commits; no local browser or a
 ## The owner's view of Kit's work (item 251)
 
 The design for row 251 of `docs/plan.md` (issue #225), from item 220's coverage audit (`docs/desktop-coverage.md:348`), written 3 Dec
-2026. It is a design only: nothing here is built yet, and the rows at the end are the order to build it in, one slice each. The top
+2026. It is a design, built one slice at a time: the rows at the end are the order, and the last section says which are built. The top
 of this file sums up the canvas's boards in one line, "A shop owner sees a note and a button; a developer sees the lanes, the diff,
 the tests and the terminal", and the Code board ends on its own, "A shop owner sees only the note on the left. A developer gets the
 diff, the preview and the tests.", which the desktop does not draw until there is an owner's view (`docs/decisions/archive.md:541`).
@@ -4098,13 +4155,12 @@ A developer who wants to see what an owner sees turns "Show the code" off.
 - A view for each project or each lane: one choice per Mac until someone needs more.
 - Kit's secrets, a preview with the shop's own data, and going live from a lane: row 293's, each the owner's.
 
-### Open questions for the owner
+### Open questions for the owner (all three answered on 3 Dec, as recommended)
 
 1. **The default.** Recommended: the owner's view for a person who never chose, and the developer's for anyone who used Code before
    this change, decided once. The other way, the developer's view until someone chooses, changes nothing for anyone, but leaves the
-   owner's view to those who find it under the hood, which an owner who is not technical never opens. Row 251a waits on this answer,
-   and so do the rows after it that read the choice (251b to 251f): a default written to a Mac before the answer stays there, since
-   it cannot be told from the person's own choice.
+   owner's view to those who find it under the hood, which an owner who is not technical never opens. Answered on 3 Dec, as
+   recommended (`docs/decisions/251-kit-owner-view.md`), and built in 251a (#346).
 2. **Merge from the owner's view.** Should an owner who does not read code be offered Merge at all? Recommended: yes, for a request
    the host has said is ready only (above, and the shell asks again at the ask and at the Yes): its checks and any review are what an
    owner can trust in place of the diff, and the merge still asks with its method and message. The checks are the ones the host has registered, so a workflow that has not
@@ -4127,3 +4183,34 @@ A developer who wants to see what an owner sees turns "Show the code" off.
 | next | 251f. Asking Kit from Home on Connected (open question 3): Home's Make mode offered on Connected while this Mac has the project and a signed-in agent chosen on Code's first visit, its words starting a lane through `startNextLane` (`src/code/NextStep.tsx:85`) in that project with that agent, and the lane opened in the person's view; Practice's Kit unchanged. Tests: `offeredModes` and `askRoute` with and without the project and the agent, one lane started with exactly the box's words, nothing sent to the API | 251a; the owner's yes (open question 3) | Sonnet |
 | next | 251g. What the host has said of one request, kept as said (`docs/code-editor.md`, "The owner's view of Kit's work", "The one button"): a read-only read of one request by number, `pulls_ready` beside `pulls_board` and `pulls_view` (`src-tauri/src/lib.rs:1162`, `:1170`; `src-tauri/src/pulls.rs`), asked for the fields under "How a request is known to be ready" and answering each as the host says it, a field the answer lacks as unknown and never as none; its call on the page's task host (`src/tasks/host.ts`) and the stand-in; and `src/tasks/pulls.ts` keeping for each request its last such read with the time it was made (`readAt`) and the time the app first saw that head commit with that update time (`headSince`, started again by a new head or a new update time), set only by this read and never by a list or by the note `src/code/Review.tsx` makes of a request it has just opened, and read through the same limit as `readPulls` (once for a request in `PULLS_MAX_AGE`, a failed read not tried again within it). Nothing else changes: `LanePull`'s `checks`, `review` and `conflict` stay as the lists say them, and no screen is drawn from it yet. Tests: a field missing from the answer reads as unknown, and an empty `reviewDecision` is carried as none; `UNKNOWN` mergeability and `UNSTABLE` are carried as the host said them; a skipped check counts as passed as `tasks.rs` counts it; `headSince` holds across reads of one head with one update time, and starts again on a new head and on a new update time with the head unchanged (a head that goes from A to B and back to A between two reads); a note sets no read; a second read inside the limit does not call the host and one outside it does; a request no list shows is read; GitLab's statuses; the Rust tests run in `src-tauri` | 251; the owner's word on Merge (open question 2) | Sonnet |
 | next | 251h. The shell applies the owner's rule to a merge asked from the owner's view (`docs/code-editor.md`, "The one button", "The shell asks the same question again"): `review_ask_merge` takes a mark, the head commit the app judged ready and, when it judged on an empty list of checks, the request's update time as that read said it (`src-tauri/src/lib.rs:1545`; `reviewMerge`, `src/sessions/host.tauri.ts:271`), kept in the merge's plan (`Plan::Merge`, `src-tauri/src/review.rs`), and `ask_merge` refuses a read that shows another head than the mark's, or another update time where the mark has one (`changed`), and a rebase on GitLab, whose merge command has no commit to match (`merge_argv`), with its own word; `run` finds the head and the update time again just before the merge; with the mark `view_argv` also asks GitHub for `reviewDecision` and `statusCheckRollup`, and `read_pull` counts as unable to merge `UNSTABLE`, a failed or pending check, `CHANGES_REQUESTED` and `REVIEW_REQUIRED` (an empty decision counts as none, and `BLOCKED` is refused there as it is today), in both of its reads (`ask_merge`, and `run` just before the merge), each refusal with its own word on the card in the owner's words, in the four dictionaries; a merge without the mark is read exactly as today, and the owner's view passes the mark and the developer's does not. Tests (Rust in `src-tauri`, with the stand-in `gh` that `review.rs`'s tests use, and the page's): each refusal under the mark at the ask and at the Yes (a request that fails after its ask was opened is refused and nothing merges), the same request passing without the mark, a missing field refused under the mark, an empty `reviewDecision` passing with `CLEAN` and refused with `BLOCKED`, an empty list of checks passing under the mark with the head and the update time unchanged, a changed head still refused, a head that went from A to B and back to A (the head the mark's, the update time later) refused at the ask and at the Yes, a push between the button appearing and the ask opening (the shell's read shows another head than the mark's) refused at the ask with nothing asked, a marked GitLab rebase refused with its own word, and the merge command of every other marked case carrying the head (`--match-head-commit` on GitHub for each method, `--sha` on GitLab for merge and squash); the mark passed from the owner's view only, and a switch of view after the ask leaving it as it was; each guard removed once to see its test fail | 251; the owner's word on Merge (open question 2) | Opus |
+
+### Row 251a, built
+
+Built on 3 Dec 2026, with its calls in `docs/decisions/251a-code-view.md`. `src/code/codeView.ts` keeps the choice and
+`src/code/FirstVisit.tsx` offers it. Nothing draws from it yet; the rows after 251a read it through `useCodeView()`.
+
+- **The key.** `manut.code.view` is `owner` or `developer`, in this Mac's local storage beside Code's other choices. It is a view and
+  never a role: it changes what is drawn and nothing that may be done, it is never sent to the API, and approval-core keeps its two
+  roles. `setCodeView` is the one way to set it, and only a person's press calls it.
+- **The default** is open question 1, answered by the owner on 3 Dec 2026 as recommended. The first read that finds no valid choice
+  decides from what this Mac already keeps and writes it at once: the developer's view if there is a session in
+  `manut.sessions.recent` (a terminal counts as one), a project entry in `manut.kit.projects`, or a project or an agent chosen on the
+  first visit in `manut.code.preferences`, and the owner's view otherwise. It reads only this Mac's own storage and never waits on the
+  sessions the shell lists, so a session started after the first read changes nothing. A stored value that is neither view is no
+  choice and is decided over. Where a key could not be read (storage that throws) and no fact was found, nothing is written, since a
+  written default cannot be told from the person's own choice, and the next run decides again; a fact that was found settles it.
+- **The first read** is the first draw of any screen that reads the view. Code's choices read it before they draw a card, so a person
+  new to Code is decided as an owner before the project, agent or level they choose could show them to be a developer. Nothing reads
+  it at the app's start, since nothing else draws from it yet; row 251b, the first to draw it outside these two places, can read it
+  there if its screen must not wait on Code's.
+- **The fourth card and the row.** `VISIT_STEPS` ends in `"view"`, "What do you want to see of Kit's work?", with Kit's note and its
+  one button, or the code too, as two buttons; its hint says that Kit asks first whichever is chosen. A visit kept at the dial goes on
+  to it, and a finished or skipped visit never returns for it. The same choice is the row "Show the code" in Settings › Under the hood
+  › Code, a switch that is off for the owner's view. The visit draws the card; Settings draws the first three cards and the row, never
+  the fourth card, and Settings' search finds the row by its name and its hint. Settings' Code page is an `.st-page` like each Settings
+  page with rows, which is what lets the search hide the cards while it shows only the row.
+- **Tests.** `code/codeView.test.tsx` (the default for each fact and for none, decided once, storage that throws or is missing, a
+  stored value that is no view, the setter and its listeners, the hook), `code/FirstVisit.test.tsx` (the card's order and words, resume,
+  Skip and Skip all, the row's switch, the first read before the first choice, Settings' search finding the row),
+  `settings/search/coverage.test.tsx` (the index holds the row) and `e2e/code-first-visit.spec.ts`. Each guard was removed once and a
+  test failed, and the code was put back after each.

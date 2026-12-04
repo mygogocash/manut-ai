@@ -13,7 +13,9 @@
 // - The iPhone app (item 241): instead of a push address it sends its APNs device token with the environment the token
 //   belongs to, which the Mac keeps in the same book, by device id, and hands the relay as `pushToken`, by the same rule
 //   the relay checks (`apnsTargetOk`). It is no secret either: a push to it needs the relay's own signed provider token.
-import { type ApnsTarget, apnsTargetOk, pushAddressOk } from "@manut/remote-channel";
+// - The Live Activity (item 242): the app's target may carry its push-to-start token and its running activity's token,
+//   kept with the device token and handed the relay with it. When to send the relay the counts is live.ts's.
+import { type ApnsTarget, apnsTargetOf, apnsTargetOk, pushAddressOk, sameApnsTarget } from "@manut/remote-channel";
 import type { Told } from "../lib/askTold";
 
 /** The least time between two pushes from this Mac. The relay allows one Mac 30 an hour (`RelayObject.pushesPerHour`), so
@@ -25,10 +27,10 @@ export const PUSH_KEY = "manut.remote.push";
 /** Where one phone is woken: its Web Push address (item 78d), or its APNs device token and environment (item 241). */
 export type PushTarget = string | ApnsTarget;
 
-/** Whether two targets are the same one, or both none. */
+/** Whether two targets are the same one, Live Activity tokens included, or both none. */
 export function sameTarget(a: PushTarget | null, b: PushTarget | null): boolean {
   if (a === null || b === null || typeof a === "string" || typeof b === "string") return a === b;
-  return a.token === b.token && a.env === b.env;
+  return sameApnsTarget(a, b);
 }
 
 /** Where the push targets are kept: device id to target. */
@@ -40,14 +42,14 @@ export interface PushStore {
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
 /** Reads only what is a device id with a push address or an APNs target the relay would take; anything else is dropped,
- *  and a target keeps its token and environment alone. */
+ *  and a target keeps its tokens and environment alone. */
 function clean(value: unknown): Record<string, PushTarget> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
   const out: Record<string, PushTarget> = {};
   for (const [id, target] of Object.entries(value as Record<string, unknown>)) {
     if (!/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/.test(id)) continue;
     if (pushAddressOk(target)) out[id] = target;
-    else if (apnsTargetOk(target)) out[id] = { token: target.token, env: target.env };
+    else if (apnsTargetOk(target)) out[id] = apnsTargetOf(target);
   }
   return out;
 }

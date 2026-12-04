@@ -19,4 +19,11 @@ export const codevisit: Record<keyof typeof en, string> = {
   "codevisit.retry": "다시 시도",
   "codevisit.noAgents": "에이전트를 찾지 못했습니다. 설정 › 제공자에서 추가할 수 있습니다.",
   "codevisit.folderFailed": "폴더를 추가하지 못했습니다. 아무것도 변경되지 않았습니다. 다시 시도하세요.",
+  // the fourth card of the first visit, and the same choice as a row in Settings (item 251a)
+  "codevisit.view": "Kit의 작업에서 무엇을 보고 싶으세요?",
+  "codevisit.viewHint": "Kit의 메모는 Kit이 한 일을 알려 주고, 버튼 하나로 다음 단계로 넘어갑니다. 코드도 보면 Diff, 미리보기, 테스트가 추가됩니다. 어느 쪽을 선택해도 Kit은 공개적이거나 비용이 들거나 되돌릴 수 없는 일 전에 먼저 물어봅니다.",
+  "codevisit.viewOwner": "Kit의 메모와 버튼 하나",
+  "codevisit.viewDeveloper": "코드도 보기",
+  "codevisit.showCode": "코드 보기",
+  "codevisit.showCodeHint": "끄면 Kit의 메모와 버튼 하나를 보여 줍니다. 켜면 코드도 보여 주며 Diff, 미리보기, 테스트가 추가됩니다. 보이는 내용만 바뀌고 Kit이 할 수 있는 일은 바뀌지 않습니다.",
 };

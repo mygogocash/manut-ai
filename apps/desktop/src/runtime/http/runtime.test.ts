@@ -266,7 +266,7 @@ describe("reading", () => {
 });
 
 describe("writing", () => {
-  it("answers every write but an answer to an ask with a clear not yet, and sends nothing to the API", async () => {
+  it("answers every write but an answer to an ask or to one of Buddy's questions with a clear not yet, and sends nothing to the API", async () => {
     const { api, rt } = setup();
     serveShop(api);
     await rt.connect();
@@ -275,7 +275,7 @@ describe("writing", () => {
     // Every other write of theirs says it is not yet.
     const noShop = (op: string) => (op.startsWith("memory.") ? t("memory.err.noShop") : op === "chat.send" || op === "thread.create" ? t("rt.chat.noShop") : t("routines.err.noShop"));
     const shopOnly = (op: string) => op.startsWith("memory.") || op === "routine.create" || op === "routine.remove" || op === "chat.send" || op === "thread.create";
-    for (const op of WRITE_OPS.filter((op) => op !== "approval.respond"))
+    for (const op of WRITE_OPS.filter((op) => op !== "approval.respond" && op !== "clarify.respond"))
       expect(await refusal(req(op, { bot: "buddy", request_id: "action-1@1", choice: "once", text: "hi", job: "sched-1", shop: null, fact: "f1", routine: "sched-1", name: "Remind me", action: "draft", trigger: { kind: "daily", at: "15:00" } })), op).toEqual(
         shopOnly(op) ? { code: "no_shop", message: noShop(op) } : { code: "not_yet", message: t("rt.notYet") },
       );

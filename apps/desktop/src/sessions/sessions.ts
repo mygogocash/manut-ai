@@ -46,8 +46,11 @@ import { isDaemonId, KEPT_GONE, KEPT_UNREACHABLE, type DaemonHeld } from "./term
 import type { TermOwner } from "./termOwner";
 import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFile, EventOf, Msg } from "../lib/protocol";
 import { settleApproval } from "../chat/cards/respond";
-import { afterBranchRead, beforeBranchRead, gitDecides, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
+import { afterBranchRead, beforeBranchRead, dialVerdict, gitDecides, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
 import type { GitSettings } from "../code/command";
+import { askReachedWithoutDial, replayEnded } from "../measures/dial";
+import type { DialVerdict } from "../measures/shell";
+import { chatContinues, chatNotContinuing, chatSpoke } from "../measures/start";
 import { readSaved, SAVED_READ_MS } from "../code/secrets";
 import { laneBranchNames, planLaneBranch, workDir, type LaneBranch, type LaneSource } from "../code/laneBranch";
 import { openFolderInEditor } from "../code/editor";
@@ -571,9 +574,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!quiet) notify?.(full);
   };
 
-  /** What Kit's dial does with an ask from a coding session as it arrives (src/code/kitAsks.ts): when the project's
-   *  level, a kept rule or the project's edge settles it, the answer to send through the ask's own card. */
-  const kitAsk = (id: string, ev: ChatEvent): (() => Promise<unknown>) | null => {
+  /** Where an ask of chat `id` is asked, as Kit's dial reads it: null for what the dial does not read (not an ask, not a coding
+   *  chat, a chat with no folder). Shared by the dial and by item 212's count of asks that reached a person without it. */
+  const askContext = (id: string, ev: ChatEvent) => {
     const key = keys.get(id);
     const r = rec(id);
     if (ev.event !== "approval.request" || !key?.startsWith("agent:") || !r?.cwd) return null;
@@ -583,6 +586,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // would make its helper lanes careful too (item 102h; a workflow's lane offers no helpers today)
     const careful = !!r.workflow || (!!r.helperOf && !!rec(r.helperOf.lead)?.workflow);
     const ctx = { chat: key, root: workDir(r), project: r.cwd, home: state.home, branch: state.live[id]?.branch, ...(careful ? { careful: true } : {}) };
+    return { key, ask, ctx };
+  };
+
+  /** What Kit's dial does with an ask from a coding session as it arrives (src/code/kitAsks.ts): when the project's
+   *  level, a kept rule or the project's edge settles it, the answer to send through the ask's own card. */
+  const kitAsk = (id: string, ev: ChatEvent): (() => Promise<unknown>) | null => {
+    const got = askContext(id, ev);
+    if (!got) return null;
+    const { key, ask, ctx } = got;
     const card = { id: `approval-${ask.request_id}`, request_id: ask.request_id };
     // the ask was added quietly, as Kit means to answer it: one Kit leaves, or whose answer the runtime did not take, is the
     // person's again, and they are told of it as of any ask, so the agent never waits on a card nobody heard of
@@ -656,7 +668,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  next step when a turn ends. Only the session's own process is heard, never an old one's. */
   const chatWatchers = new Set<(id: string, ev: ChatEvent) => void>();
   const onAgentEvent = (id: string, proc: ChatProc) => {
-    const handle = handleAgentEvent(id, proc);
+    const handle = handleAgentEvent(id, proc, new Map());
     return (ev: ChatEvent) => {
       const current = procs.get(id) === proc;
       if (current && typeof ev.daemon_event === "string") {
@@ -687,15 +699,24 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     };
   };
 
-  const handleAgentEvent = (id: string, proc: ChatProc) => (ev: ChatEvent) => {
+  const handleAgentEvent = (id: string, proc: ChatProc, replayVerdicts: Map<string, DialVerdict>) => (ev: ChatEvent) => {
     if (procs.get(id) !== proc && ev.event !== "exit") return; // an old process of this session (Terminal toggle)
     // A lane the terminal helper keeps says so before anything else (`session.kept`, item 153h), so a process whose first event is
     // another runs in the app and the session is kept no longer. This is where its flag goes after a start: until then it stays,
     // through any failure, so a Resume never runs a second agent beside a lane the helper may keep (train 18 review).
     if (!proc.spoke && procs.get(id) === proc) {
       proc.spoke = true;
-      if (ev.event !== "session.kept" && rec(id)?.daemonKept) patchRec(id, { daemonKept: undefined });
+      // item 212: a chat that continued by itself at this start has spoken (src/measures/start.ts)
+      chatSpoke(id);
+      if (ev.event !== "session.kept" && rec(id)?.daemonKept) {
+        patchRec(id, { daemonKept: undefined });
+        // The shell asks the helper first, and starts the agent itself only when the helper keeps no running lane of the session
+        // (`try_attach_lane`): the agent a place was held for is gone, as the `KEPT_GONE` of an adoption says at boot. This one has no first
+        // turn to end, so nothing else would give that place back, whether the row was paused or a failed Resume had left it failed (item 259b)
+        giveBack(id);
+      }
     }
+    if (ev.event === "exit") replayVerdicts.clear();
     if (ev.event === "session.kept") {
       proc.kept = true;
       proc.adopted = ev.adopted !== false;
@@ -708,6 +729,16 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     if (ev.event === "session.live") {
       proc.replaying = false;
+      // Only asks that survived the replay belong in the bounded table. Historical asks must never evict a waiting ask.
+      const key = keys.get(id);
+      if (key) {
+        const pending = new Set(asksIn(store().getState(), key).flatMap(({ item }) => item.kind === "approval" ? [item.request_id] : []));
+        replayEnded(key, (requestId) => !pending.has(requestId));
+        for (const [requestId, verdict] of replayVerdicts) {
+          if (pending.has(requestId)) askReachedWithoutDial(key, requestId, verdict);
+        }
+      }
+      replayVerdicts.clear();
       // what the helper replayed may have ended the turn: nothing is left to end it, so its place is back (item 259)
       if (!working(id)) giveBack(id);
       return;
@@ -737,7 +768,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         patchLive(id, { commands: parseCommands(ev.commands) });
       } else if (ev.event === "session.usage" && typeof ev.used === "number" && typeof ev.max === "number" && ev.max > 0) {
         patchLive(id, { usage: { used: ev.used, max: ev.max } });
-      } else if (!ev.event.startsWith("session.") && ev.event !== "exit") dispatchChat(id, ev, true);
+      } else if (!ev.event.startsWith("session.") && ev.event !== "exit") {
+        const got = askContext(id, ev);
+        if (got) {
+          // Keep the reading from arrival, even though only the finished replay can say what still waits.
+          replayVerdicts.delete(got.ask.request_id);
+          replayVerdicts.set(got.ask.request_id, dialVerdict(got.ask, got.ctx));
+        }
+        dispatchChat(id, ev, true);
+      }
       return;
     }
     switch (ev.event) {
@@ -2607,11 +2646,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     set({ list: [...list, ...state.list] });
     for (const r of list) if (keys.has(r.id)) registerRoute(r.id);
     // chat lanes the terminal helper kept running through the restart are taken up again below, once the helper is asked
-    const kept = saved.filter((s) => !manual && s.running && s.daemonKept && !s.forkFrom && asksFirst(s.agent) && sessionMode(state.agents, s) === "chat");
+    const keptLane = (s: SavedSession) => !manual && s.daemonKept && !s.forkFrom && asksFirst(s.agent) && sessionMode(state.agents, s) === "chat";
+    const kept = saved.filter((s) => s.running && keptLane(s));
     // an issue lane among them that was still in its first turn holds the place it held, until the helper says otherwise or its turn ends,
-    // so the waiting lanes below do not start over the cap beside it (item 259)
-    for (const s of kept) {
-      if (!s.placeHeld) continue;
+    // so the waiting lanes below do not start over the cap beside it (item 259). So does one whose Resume failed partway before the app
+    // closed: its row is failed and keeps the helper's flag, so its agent may still be working. It is not taken up here, since a failed
+    // row never starts by itself, but its place is held until the person's Restart or close, or the helper's word, gives it back (item 259b)
+    for (const s of saved) {
+      if (!s.placeHeld || !keptLane(s)) continue;
       holding.add(s.id);
       runs.holdPlace(s.id);
     }
@@ -2634,7 +2676,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     void loadAgents().then(() => {
       for (const id of later) {
         const r = rec(id);
-        if (r?.paused && continues(r.agent) && sessionMode(state.agents, r) === "chat") void resume(id);
+        if (r?.paused && continues(r.agent) && sessionMode(state.agents, r) === "chat") {
+          void resume(id);
+        }
       }
       // an oh-my-hermes terminal whose `omh` is no longer here (only Hermes is) comes back paused, as it did before
       const gone = omhLater.filter((id) => {
@@ -2657,7 +2701,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // taken up or closed meanwhile: its own events, or its close, give a held place back
         if (procs.has(s.id) || !rec(s.id)?.paused) return;
         patchRec(s.id, { status: "starting" });
+        // item 212: a chat the terminal helper kept goes on by itself at this start, and its first event is timed (src/measures/start.ts).
+        // It is the one kind that does: a saved chat-mode session is never started again otherwise (`terminalOnly` above).
+        chatContinues(s.id);
         await startAgentChat(s.id, s.agentSession, true);
+        // a start that failed leaves no process and the chat paused with its reason: what it says after a Resume the person presses
+        // is not this start's
+        if (!procs.has(s.id)) chatNotContinuing(s.id);
       }));
     });
     // their terminals are made and started now, off the page (a view that opens one later takes it as it is)
