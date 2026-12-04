@@ -11,6 +11,7 @@ import { setLang } from "../i18n";
 import { reloadThemes, themeById } from "../theme/library";
 import type { UserTheme } from "../theme/themes";
 import type { Store } from "../state/store";
+import { SettingsWindow } from "./window/SettingsWindow";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -197,12 +198,92 @@ describe("Settings > Appearance, used", () => {
       expect(markOf("theme-name").textContent).toBe("Saved");
     });
 
-    it("is kept on Enter, which leaves the field", () => {
+    it("is kept on Enter, and the field keeps the keyboard, so leaving it after that is nothing more", () => {
       type(field(), "Quiet Harbor");
       const enter = key(field(), "Enter");
       expect(enter.defaultPrevented).toBe(false);
       expect(themeById(harbor.id)?.name).toBe("Quiet Harbor");
       expect(markOf("theme-name").textContent).toBe("Saved");
+      // a field that left itself on Enter would give the keyboard to the page's body, which is outside the Settings window (next test)
+      expect(document.activeElement).toBe(field());
+      leave(field());
+      expect(markOf("theme-name").textContent).toBe("Saved");
+      expect(whyOf("theme-name")).toBeNull();
+      expect(themeById(harbor.id)?.name).toBe("Quiet Harbor");
+    });
+
+    // The Settings window hears Tab and Esc only for keys that come from inside it (window/SettingsWindow.tsx), and a keyboard that is
+    // nowhere is on the page's body, outside it. So where the keyboard is after an Enter decides whether Esc still closes the window and
+    // Tab still stays in it (CodeRabbit on #478). Here the page is drawn in the real window, and a key goes where a browser sends it.
+    describe("inside the Settings window", () => {
+      const onClose = vi.fn();
+      beforeEach(() => {
+        onClose.mockClear();
+        act(() =>
+          root.render(
+            <SettingsWindow onClose={onClose}>
+              <Appearance />
+            </SettingsWindow>,
+          ),
+        );
+      });
+      /** A key goes to the element that holds the keyboard, and to the page's body when nothing does. */
+      const press = (name: string) => {
+        const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true });
+        act(() => {
+          (document.activeElement ?? document.body).dispatchEvent(event);
+        });
+        return event;
+      };
+      const inWindow = () => q("settings-window").contains(document.activeElement);
+
+      it("keeps the keyboard in the window after an Enter that saved the name, so the window still closes on Esc", () => {
+        type(field(), "Quiet Harbor");
+        press("Enter");
+        expect(themeById(harbor.id)?.name).toBe("Quiet Harbor");
+        expect(inWindow()).toBe(true);
+        // the name is as saved, so this Esc has nothing to undo and is the window's
+        expect(press("Escape").defaultPrevented).toBe(true);
+        expect(onClose).toHaveBeenCalledTimes(1);
+      });
+
+      it("keeps the keyboard in the window after an Enter that changed nothing, or that cleared the name", () => {
+        // the window took the keyboard as it opened; a press on the field is what gives it to the field
+        act(() => field().focus());
+        press("Enter");
+        expect(document.activeElement).toBe(field());
+        type(field(), "   ");
+        press("Enter");
+        expect(field().value).toBe("Harbor Night");
+        expect(inWindow()).toBe(true);
+        expect(press("Escape").defaultPrevented).toBe(true);
+        expect(onClose).toHaveBeenCalledTimes(1);
+      });
+
+      it("keeps the keyboard in the window after an Enter that the library refused or that the computer would not keep", () => {
+        library.refuse = true;
+        type(field(), "Harbor Day");
+        press("Enter");
+        expect(whyOf("theme-name")).not.toBeNull();
+        expect(inWindow()).toBe(true);
+        library.refuse = false;
+        storage.shut = true;
+        type(field(), "Harbor Day");
+        press("Enter");
+        expect(whyOf("theme-name")?.textContent).toBe("Couldn’t save. This computer would not keep it. Try again.");
+        expect(inWindow()).toBe(true);
+        expect(press("Escape").defaultPrevented).toBe(true);
+        expect(onClose).toHaveBeenCalledTimes(1);
+      });
+
+      it("still lets the field have the first Esc when its draft was changed, and the window the one after it", () => {
+        type(field(), "Something else");
+        expect(press("Escape").defaultPrevented).toBe(true);
+        expect(field().value).toBe("Harbor Night");
+        expect(onClose).not.toHaveBeenCalled();
+        press("Escape");
+        expect(onClose).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("is put back on Esc when it was changed, and the Esc goes no further, so the window stays", () => {

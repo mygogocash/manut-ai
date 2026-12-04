@@ -281,13 +281,14 @@ function ColoursSelect({ value, themes, onPick }: { value: string; themes: reado
   );
 }
 
-/** The name of the person's own theme. Like every text field of Settings it saves on Enter or when it is left, and its row says "Saved".
+/** The name of the person's own theme. Like every text field of Settings it saves on Enter (which keeps the keyboard in the field, see
+ *  its `onKeyDown`) or when it is left, and its row says "Saved".
  *  Two things can go wrong, and the row says which (item 326):
  *   - the library refuses the name (before, the field kept showing it): "Couldn't save" with the reason, and the old name is back in the field;
  *   - the library takes the name but could not write its copy on this computer (`putTheme`'s `kept`): the name is in force for this run,
  *     so the field keeps it, and the row says "Couldn't save. This computer would not keep it. Try again.", as for every setting this
- *     computer would not keep, and not "Saved" for a name that the next start will not have (CodeRabbit on #478). Leaving the field
- *     again is that try: the library holds the name already, so without it the same name would look like no change at all.
+ *     computer would not keep, and not "Saved" for a name that the next start will not have (CodeRabbit on #478). Enter again, or
+ *     leaving the field again, is that try: the library holds the name already, so without it the same name would look like no change.
  *  The editor is drawn again for each theme (its key) and only this field renames it, so the field holds the name. */
 function ThemeNameField({ theme }: { theme: UserTheme }) {
   const run = useRowSave();
@@ -327,7 +328,11 @@ function ThemeNameField({ theme }: { theme: UserTheme }) {
         // A key that only steers an input method (the Enter that commits a word, the Esc that cancels it) is the method's: neither saves
         // the name nor puts the old one back, so a draft is not lost to the Esc of a Japanese, Korean or Chinese keyboard (CodeRabbit on #478)
         if (composing(e)) return;
-        if (e.key === "Enter") e.currentTarget.blur();
+        // Enter saves where the keyboard is and does not leave the field. A field that blurs itself gives the keyboard to the page's body,
+        // which is outside the Settings window, and the window's Tab and Esc only hear keys that come from inside it: after the Enter, Esc
+        // would not close it and Tab would walk off into the app behind it (CodeRabbit on #478). Leaving the field later finds the name
+        // saved already and does nothing, except when the copy was not written, where it is the try that the row asks for.
+        if (e.key === "Enter") rename();
         // A name that was changed takes the Esc to put the old one back; one that was not has nothing to undo, so the Esc goes
         // on to the Settings window, which closes (item 326).
         if (e.key === "Escape" && name !== theme.name) {

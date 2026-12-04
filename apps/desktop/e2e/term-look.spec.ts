@@ -283,6 +283,21 @@ test("font size 16 changes how many columns fit, and the program is told the new
   await expect(size).toHaveValue("16.5");
 });
 
+test("Enter in a number field settles it and keeps the keyboard in Settings, so Esc still closes the window", async ({ page }) => {
+  await open(page);
+  await settings(page);
+  const size = page.getByTestId("term-font-size").locator("input");
+  await size.fill("99");
+  await size.press("Enter");
+  // out of range is not applied, and the value in force is back, as when the field is left (13 is the size a clean start has)
+  await expect(size).toHaveValue("13");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("manut.term") || "{}").fontSize)).not.toBe(99);
+  // the field still holds the keyboard: one that was nowhere would be outside the window, which hears Tab and Esc only from inside it
+  await expect(size).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
+});
+
 test("cursor, contrast and the other options reach the open terminal and are kept", async ({ page }) => {
   await open(page);
   await terminalClaude(page);
