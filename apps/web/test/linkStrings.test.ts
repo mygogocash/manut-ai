@@ -337,6 +337,30 @@ describe("the words that follow a lost answer, a lost connection or a link that 
     }
   });
 
+  const COULD_NOT_CONFIRM_JOIN: Record<LinkLocale, RegExp> = {
+    en: /could not confirm whether you joined/,
+    th: /ยืนยันไม่ได้ว่าคุณเข้าร่วมแล้วหรือยัง/,
+    ja: /参加できたかどうかを確認できませんでした/,
+    ko: /참여했는지 확인하지 못했습니다/,
+    zh: /无法确认你是否已加入/,
+  };
+
+  it.each(ALL_LANGUAGES)("say of a join that got no answer only that it could not be confirmed, in %s", (locale) => {
+    // The API commits a join before it answers, so an answer that was lost, or a 503 that follows the write, can follow a join
+    // that landed: "You have not joined yet" would then be false (CodeRabbit on the pull request, 4 Dec 2026). The words for
+    // "nothing happened" above cannot catch it, because this line is about the person and not about anything sent or removed.
+    const SAYS_NOT_JOINED: Record<LinkLocale, RegExp> = {
+      en: /\bnot joined\b|\byet\b/i,
+      th: /ยังไม่/,
+      ja: /まだ|していません|できていません/,
+      ko: /아직|하지 않/,
+      zh: /尚未|还没|未加入|没有加入/,
+    };
+    const line = joinStrings(locale).joinFailed;
+    expect(line, locale).toMatch(COULD_NOT_CONFIRM_JOIN[locale]);
+    expect(line, locale).not.toMatch(SAYS_NOT_JOINED[locale]);
+  });
+
   it.each(ALL_LANGUAGES)("send a person with the wrong account to the address that received the invitation, in %s", (locale) => {
     // Chinese once said "the address ${owner} sent the invitation from", which is the sender's, not the invited person's.
     const RECEIVED: Record<LinkLocale, RegExp> = {
