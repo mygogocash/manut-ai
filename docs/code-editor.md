@@ -4576,7 +4576,10 @@ what each may do is as before, and no lane does anything new.
 
 - **The switch.** "Simple" and "Developer" (`src/code/CodeViewSwitch.tsx`), a radio group named View at the right of the top bar once
   the first visit is over. It sets the same `manut.code.view` that Settings' Show the code and the first visit's fourth card set. It is
-  one Tab stop whose arrows move and choose; a change keeps the focus on it and opens the other view at its top.
+  one Tab stop whose arrows move and choose; a change keeps the focus on it and opens the other view at its top. While New project cannot
+  safely stop (GitHub's ask is opening, or an answer to it is settling: `cannotStop` in `NewProject.tsx`) the page holds the switch, since the
+  Simple view draws no New project: the options are marked unavailable and stay in the tab order, nothing chooses, and the reason is their
+  tooltip and description (`room.view.hold`). A GitHub ask that waits for the person, and the folder made on this Mac, do not hold it.
 - **The cards.** Kit's work as cards (`src/code/OwnerWork.tsx`, `ownerCard.ts`), first in the room: the title, the mark in an owner's
   words (Building, Needs you, Ready for you, A check failed, Kit stopped, Taken back, Done), one line, the request's state, and one button,
   Look at it, which is `openLane`. It is the primary button only when the card wants the person. Building carries "2 of 3" and a bar from
@@ -4590,12 +4593,14 @@ what each may do is as before, and no lane does anything new.
   a connection to keep building." while the window is offline (`src/lib/online.ts`).
 - **Tests.** `code/CodeViewSwitch.test.tsx`, `code/ownerCard.test.ts`, `code/OwnerWork.test.tsx`, `code/roomStates.test.tsx`,
   `lib/online.test.ts`, `code/NextStep.test.tsx`, `code/KitPanel.test.tsx`, `code/Lanes.test.tsx` (`planProgress`), `code/FirstVisit.test.tsx`,
-  `pages/CodePage.test.tsx`, `e2e/code-owner-view.spec.ts` and `e2e/code-room.spec.ts` (pictures of both views of the same lanes and of
-  each card under `MANUT_SHOTS`).
+  `pages/CodePage.test.tsx`, `code/NewProject.test.tsx` (`cannotStop`), `code/KeptLanes.test.tsx`, `e2e/new-project.spec.ts` (the switch held
+  while GitHub's ask is opening and while an answer to it settles, against a mock shell that is held at each point), `e2e/code-owner-view.spec.ts`
+  and `e2e/code-room.spec.ts` (pictures of both views of the same lanes and of each card under `MANUT_SHOTS`).
 - **The Developer view's controls** are item 321's kit (`@manut/ui-kit`): every action button in the room (the first visit, New project,
   the ask and its Yes and No, Bring it back, Pull and merge, the kept lanes, what runs, the kept terminals, the phone simulators) is its
   `Button`, and the starters under the box and the lanes band's List and Board pair are its `Chip`. `code/kitControls.test.ts` fails if a component of the room brings the old
-  `btn` class back or a stylesheet of the room copies its look. The links in a sentence (`.lk`), the dial, the selects and the fields stay
+  `btn` class back or a stylesheet of the room copies its look. A button that is working is its busy one (`busy`: it keeps the focus and
+  refuses a second press), the Remove confirms of the kept lanes among them. The links in a sentence (`.lk`), the dial, the selects and the fields stay
   as they were, and so does the Design panel (`designFrame.tsx`), which the lane's own window draws too and which may not import the kit.
 - **Not built here.** A commit box with a suggested message, Looks good, Put it online and Live (row 293), Thai (item 334) and the
   phone's room (item 330).
