@@ -102,7 +102,8 @@ describe("lanes in the side menu", () => {
   it("draw each lane as a menu row with its title and one state mark in its tag's colour, its words for a screen reader", () => {
     const html = menu("code");
     const tones = { s1: "ok", s2: "run", s3: "warn", s4: "err", d1: "plain" } as const;
-    const words = { s1: "Checked", s2: "Working", s3: "Needs you", s4: "Failed", d1: "Not run yet" } as const;
+    // the Checked lane's run said 14 tests passed, and its words say so (item 250), the same as the band's row does
+    const words = { s1: "Checked: 14 tests passed", s2: "Working", s3: "Needs you", s4: "Failed", d1: "Not run yet" } as const;
     for (const id of Object.keys(tones) as (keyof typeof tones)[]) {
       const row = li(html, id);
       expect(count(row, 'data-testid="menu-lane-mark"'), id).toBe(1);
@@ -230,13 +231,13 @@ describe("a lane that was not looked at, in the side menu", () => {
     expect(count(a, 'data-testid="menu-lane-mark"')).toBe(1);
     expect(a).toContain('class="lane-dot ok"');
     // a screen reader hears the state, then that it was not opened, and the tooltip says when it finished
-    expect(a).toContain('<span class="vh">, Checked, Not opened yet</span>');
-    expect(a).toContain('title="PromptPay QR · Checked · Finished at 14:30."');
+    expect(a).toContain('<span class="vh">, Checked: 14 tests passed, Not opened yet</span>');
+    expect(a).toContain('title="PromptPay QR · Checked: 14 tests passed · Finished at 14:30."');
     const b = li(html, "b");
     expect(b).not.toMatch(/unread/);
     expect(b).not.toContain("data-not-looked");
     expect(b).not.toContain("menu-lane-finished");
-    expect(b).toContain('<span class="vh">, Checked</span>');
+    expect(b).toContain('<span class="vh">, Checked: 14 tests passed</span>');
   });
 
   it("gives its quiet line to a settled lane's reason, which is already there, and keeps the weight", () => {
