@@ -163,7 +163,7 @@ describe("sending a Make from Home as a lane on this Mac (item 251f)", () => {
 
   it("starts one lane with exactly the box's words, in this Mac's project with its agent and account, and sends nothing to the team", async () => {
     const a = spies();
-    const startLane = vi.fn<Parameters<StartLane>, ReturnType<StartLane>>(() => "s7");
+    const startLane = vi.fn<StartLane>(() => "s7");
     const words = "Build a pre-order page\nwith a deposit";
     const route = { to: "lane", mac: { ...MAC, account: "as work" } } as const;
     expect(await sendAsk(asActions(a), route, words, false, startLane)).toEqual({ to: "lane", lane: "s7" });
@@ -174,7 +174,7 @@ describe("sending a Make from Home as a lane on this Mac (item 251f)", () => {
 
   it("opens the lane whichever key sent it: Cmd+Enter starts the same one, since a stay belongs to the team's chats", async () => {
     const a = spies();
-    const startLane = vi.fn<Parameters<StartLane>, ReturnType<StartLane>>(() => "s7");
+    const startLane = vi.fn<StartLane>(() => "s7");
     expect(await sendAsk(asActions(a), LANE, "Fix the stock sync", true, startLane)).toEqual({ to: "lane", lane: "s7" });
     expect(startLane).toHaveBeenCalledTimes(1);
     expect(startLane).toHaveBeenCalledWith({ agent: "claude", folder: MAC.folder, text: "Fix the stock sync", account: "" });
@@ -191,7 +191,7 @@ describe("sending a Make from Home as a lane on this Mac (item 251f)", () => {
 
   it("starts no lane for the team's own routes, which are sent as they were", async () => {
     const a = spies();
-    const startLane = vi.fn<Parameters<StartLane>, ReturnType<StartLane>>(() => "s7");
+    const startLane = vi.fn<StartLane>(() => "s7");
     expect(await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", false, startLane)).toEqual({ to: "main", bot: "buddy" });
     expect(await sendAsk(asActions(a), { to: "thread", bot: "kit" }, "Build a pre-order page", false, startLane)).toEqual({ to: "thread", bot: "kit", thread: "t1" });
     expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales");
