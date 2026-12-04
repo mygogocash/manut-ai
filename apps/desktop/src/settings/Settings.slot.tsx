@@ -35,6 +35,7 @@ import { PeoplePage, peopleOffered } from "../pages/PeoplePane";
 import { ConsentPage, consentOffered } from "../pages/ConsentPane";
 import { AccountRows, DeleteAccountPage, DELETE_PAGE } from "./DeleteAccount";
 import { SignInGroup } from "./SignInPanel";
+import { ChatgptRows } from "../chatgpt/Chatgpt";
 import { setSuggestOn, useSuggestOn } from "../lib/suggest";
 import { modLabel, setAfterSend, setFollowUp, useAfterSend, usePickedFollowUp, type AfterSend, type FollowUp } from "../chat/box/keys";
 import { QUIET_DAYS, setInbox, useInbox } from "../sidebar/inbox";
@@ -857,6 +858,8 @@ function GeneralPage() {
       <SignInGroup />
       {/* The account, and deleting it (item 124, App Review 5.1.1(v)): where the "You" row leads, so it is easy to find. */}
       <AccountRows />
+      {/* Bringing over from ChatGPT (item 311): its chats into History, and what it remembers into what the team knows. */}
+      <ChatgptRows />
       <div className="st-gh">{t("set.appearance")}</div>
       <Appearance />
       <div className="st-grp st-grp-lang">

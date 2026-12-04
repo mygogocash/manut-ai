@@ -65,6 +65,8 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
       // Practice and Connected in an owner's words (item 231); the sign-in below them comes with a state, so it has no line
       ...under("signin.group", ["dev.practice", "signin.practice"], ["dev.connected", "signin.connected"]),
       ...under("acct.group", ["acct.delete"]),
+      // bringing over from ChatGPT (item 311)
+      ...under("gpt.group", ["gpt.importRow", "gpt.importHint"], ["gpt.memRow", "gpt.memHint"]),
       ...under(
         "set.appearance",
         ["look.theme", "look.themeHint"],
