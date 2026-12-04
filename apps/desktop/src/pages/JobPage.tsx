@@ -7,7 +7,7 @@
 // now) gets the unavailable state with its own words. The question goes to the member who did the job, through the one path
 // Home's ask box uses. The three ways to answer "not yet" (Something was wrong, Do this whenever, Replay as a test) are
 // jobActions.ts's, each a short exchange on this page that ends in a step the owner takes on purpose.
-import { Fragment, useEffect, useReducer, useState } from "react";
+import { Fragment, useEffect, useReducer, useRef, useState } from "react";
 import "./mission.css";
 import { t } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
@@ -18,7 +18,7 @@ import { MenuPageFrame } from "./MenuPage";
 import { sendAsk } from "./home";
 import { RoutineFormView } from "./CustomizePage";
 import { formKeys } from "./formKeys";
-import { rememberStep, replayStep, REPLAY_START, routineFormFor, tellStep, WRONG_START, wrongReduce, type JobPanel, type ReplayUi, type WrongAction, type WrongUi } from "./jobActions";
+import { answerGuard, rememberStep, replayStep, REPLAY_START, routineFormFor, tellStep, WRONG_START, wrongReduce, type JobPanel, type ReplayUi, type WrongAction, type WrongUi } from "./jobActions";
 import { ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutinesAction, type RoutinesUi } from "./routines";
 import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, tookText, traceRows, traceText, traceTotal } from "./job";
 import { LOADING, load, type Load } from "./load";
@@ -375,18 +375,21 @@ export function JobPage() {
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
+  // Moves on when another job is shown or a new correction starts, so a request still on its way answers nobody (answerGuard).
+  const guard = useRef(answerGuard()).current;
   // Pausing or resuming the team moves a running job to paused and back, so the page reads the job again.
   const paused = s.bots.some((b) => b.paused);
 
   useEffect(() => {
     setState(LOADING);
+    guard.next();
     setPanel(null);
     wrongDispatch({ type: "reset" });
     setRoutineAdded(false);
     routineDispatch({ type: "reset" });
     setReplay(REPLAY_START);
     setCopy("idle");
-  }, [id]);
+  }, [id, guard]);
   useEffect(() => {
     // A page opened with no job to show says so, in the runtime's own "not here" words, instead of waiting for ever.
     if (!id) {
@@ -421,7 +424,10 @@ export function JobPage() {
   /** Opens one panel and closes the other. Something was wrong starts afresh once its last correction went; Do this whenever
    *  opens Customize's form filled in from the job, and nothing else: the routine is made only by the form's Add routine. */
   const openPanel = (which: JobPanel | null) => {
-    if (which === "wrong" && wrong.sent !== null) wrongDispatch({ type: "reset" });
+    if (which === "wrong" && wrong.sent !== null) {
+      guard.next();
+      wrongDispatch({ type: "reset" });
+    }
     if (which === "again" && job) {
       setRoutineAdded(false);
       routineDispatch({ type: "open" });
@@ -437,9 +443,11 @@ export function JobPage() {
     const words = wrong.text.trim();
     if (!job || !words || wrong.busy) return;
     wrongDispatch({ type: "begin" });
+    const current = guard.ticket();
     const store = getStore();
     store.dispatch({ type: "error", message: null });
-    wrongDispatch(await tellStep(s, job, words, () => store.getState().lastError ?? ""));
+    const step = await tellStep(s, job, words, () => store.getState().lastError ?? "");
+    if (current()) wrongDispatch(step);
   };
 
   /** The owner pressed Remember, and only then is anything kept (rememberStep). */
@@ -447,7 +455,9 @@ export function JobPage() {
     const words = wrong.keep.trim();
     if (!words || wrong.busy || wrong.kept !== "open") return;
     wrongDispatch({ type: "begin" });
-    wrongDispatch(await rememberStep(s, s.shops.current, words));
+    const current = guard.ticket();
+    const step = await rememberStep(s, s.shops.current, words);
+    if (current()) wrongDispatch(step);
   };
 
   /** Add routine: made by `routine.create` for the shop the switcher shows, exactly as Customize's form makes one. */
@@ -455,7 +465,9 @@ export function JobPage() {
     if (!routine.form || routine.saving) return;
     const form = routine.form;
     routineDispatch({ type: "begin", what: "save" });
+    const current = guard.ticket();
     const step = await routineDo(routineCallsFor(s, s.shops.current), [], { what: "save", form });
+    if (!current()) return;
     routineDispatch(step.action);
     if (step.action.type === "done") {
       setRoutineAdded(true);
@@ -471,7 +483,9 @@ export function JobPage() {
   const replayJob = async () => {
     if (!job || replay.busy) return;
     setReplay({ busy: true, made: null, error: null });
-    setReplay(await replayStep(getStore().actions, job.id));
+    const current = guard.ticket();
+    const step = await replayStep(getStore().actions, job.id);
+    if (current()) setReplay(step);
   };
 
   const copyTrace = async () => {

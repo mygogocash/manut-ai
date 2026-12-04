@@ -6,7 +6,7 @@ import { setLang, t } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { OpError } from "../runtime/mock/host";
 import { createStore } from "../state/store";
-import { rememberStep, replayStep, tellStep } from "./jobActions";
+import { answerGuard, rememberStep, replayStep, tellStep } from "./jobActions";
 import { routineCallsFor, routineDo } from "./routines";
 import { correctionText, routineFormFor, WRONG_START, wrongReduce, type WrongAction, type WrongUi } from "./jobActions";
 import { formParams, formProblem, FORM_START } from "./routines";
@@ -113,6 +113,22 @@ describe("the steps, against Practice and a runtime that refuses", () => {
     const refused = { ...actions, newThreadWith: async () => null };
     expect(await tellStep(refused, { bot: "nam", title: "x" }, "y", () => "Nam is paused")).toEqual({ type: "failed", message: "Nam is paused" });
     expect(await tellStep(refused, { bot: "nam", title: "x" }, "y", () => "")).toEqual({ type: "failed", message: t("card.notTaken") });
+  });
+
+  it("does not call a correction sent when the thread was made but the message was refused", async () => {
+    const madeButRefused = { sendTo: vi.fn(), sendAway: vi.fn(), newThreadWith: async () => "thread-1" };
+    expect(await tellStep(madeButRefused, { bot: "nam", title: "x" }, "y", () => "Nam is paused")).toEqual({ type: "failed", message: "Nam is paused" });
+  });
+
+  it("lets a step apply its answer only while the page still wants it", () => {
+    const guard = answerGuard();
+    const first = guard.ticket();
+    expect(first()).toBe(true);
+    guard.next();
+    expect(first()).toBe(false);
+    const second = guard.ticket();
+    expect(second()).toBe(true);
+    expect(first()).toBe(false);
   });
 
   it("remembers only the words the owner chose, confirmed as theirs, and says a repeat in the memory page's words", async () => {

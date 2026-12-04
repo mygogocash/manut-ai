@@ -111,7 +111,11 @@ export const REPLAY_START: ReplayUi = { busy: false, made: null, error: null };
  *  request that failed only through lastError, so the caller passes it in. */
 export async function tellStep(actions: Pick<Actions, "sendTo" | "sendAway" | "newThreadWith">, job: Pick<Job, "bot" | "title">, words: string, lastError: () => string): Promise<WrongAction> {
   const sent = await sendAsk(actions, { to: "thread", bot: job.bot }, correctionText(job.title, words), true);
-  return sent ? { type: "sent" } : { type: "failed", message: lastError() || t("card.notTaken") };
+  // Making the thread is not delivery: the store swallows a refused send and reports it only through lastError, so a thread with
+  // that error set means the member got nothing, and the owner keeps their words to try again.
+  const refused = lastError();
+  if (sent && !refused) return { type: "sent" };
+  return { type: "failed", message: refused || t("card.notTaken") };
 }
 
 /** The owner pressed Remember: the words they chose become something the team knows, through `memory.remember` (which applies
@@ -126,4 +130,23 @@ export async function replayStep(actions: Pick<Actions, "missionReplay">, job: s
   const r = await load(() => actions.missionReplay(job));
   if (r.kind === "ready") return { busy: false, made: { id: r.value.id, title: r.value.title }, error: null };
   return { busy: false, made: null, error: r.kind === "unavailable" ? r.message : t("rt.change.refused") };
+}
+
+// ---- answers that arrive late ----------------------------------------------------------------------------------------------
+
+/** Tells a step whether the page still wants its answer. The job page keeps one instance when the owner opens another job, and a
+ *  correction, a Remember, a routine or a replay on its way would otherwise land on the job now shown. Each step takes a `ticket`
+ *  when it starts and applies its result only if the ticket is still current; the page moves on (`next`) when another job is
+ *  shown and when a new correction replaces one whose Remember is still pending. The request itself still completes. */
+export function answerGuard(): { ticket: () => () => boolean; next: () => void } {
+  let generation = 0;
+  return {
+    ticket: () => {
+      const mine = generation;
+      return () => mine === generation;
+    },
+    next: () => {
+      generation += 1;
+    },
+  };
 }
