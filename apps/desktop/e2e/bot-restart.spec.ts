@@ -19,7 +19,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen } from "./start";
+import { chatOpen, openMore } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -278,7 +278,7 @@ for (const theme of ["dark", "light"] as const) {
 
   test(`Plugins: only the restart that loads it is offered, never a per-bot one (${theme})`, async ({ page }) => {
     await setup(page, theme);
-    await page.getByTestId("menu-customize").click();
+    await openMore(page, "customize");
     await page.getByTestId("nav-plugins").click();
     await page.getByTestId("plug-tab-browse").click();
     await mock("mock.pluginLoad", { load: "restart" });
@@ -331,7 +331,7 @@ for (const theme of ["dark", "light"] as const) {
 
 test("Plugins: a gateway that did not reload gets Load now (Hermes' reload-plugins), never a restart", async ({ page }) => {
   await setup(page);
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   await page.getByTestId("nav-plugins").click();
   await page.getByTestId("plug-tab-browse").click();
   await mock("mock.pluginLoad", { load: "reload" });
@@ -351,7 +351,7 @@ test("Plugins: a gateway that did not reload gets Load now (Hermes' reload-plugi
 for (const theme of ["dark", "light"] as const) {
   test(`Plugins: the reload was enough: ready in the next conversation, no restart offered (${theme})`, async ({ page }) => {
     await setup(page, theme);
-    await page.getByTestId("menu-customize").click();
+    await openMore(page, "customize");
     await page.getByTestId("nav-plugins").click();
     await page.getByTestId("plug-tab-browse").click();
     await mock("mock.pluginLoad", { load: "live" });
