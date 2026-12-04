@@ -187,23 +187,29 @@ interface KeptReady {
   failed: boolean;
 }
 const readies = new Map<string, KeptReady>();
-const readyKey = (source: CliSource, repo: string, number: number) => `${source}:${repo}#${number}`;
+// A read is of one request as one account sees it: the shell runs `gh` as its active account, and a person who switches accounts can
+// see a different answer (a private repository, another review's say). So the account (`<login>@<host>`, as `accountId` makes it) is
+// part of the key of every entry, of the answer, of the limit on asking again and of the failed flag, and so of `headSince`'s count,
+// which a different account's read must never carry on. The caller passes the account gh is acting as; none is a key of its own,
+// never another account's.
+const readyKey = (source: CliSource, repo: string, number: number, account?: string) => `${account ?? ""}|${source}:${repo}#${number}`;
 
-/** The last read of request `number` of `repo` that the host answered, or null: never read, or read and refused. A list never gives
- *  one and neither does the note of a request the app has just opened. It may be old; its age is the caller's to judge from `readAt`. */
-export function readyFor(source: CliSource, repo: string, number: number): ReadyRead | null {
-  return readies.get(readyKey(source, repo, number))?.read ?? null;
+/** The last read of request `number` of `repo`, made as `account`, that the host answered, or null: never read, or read and refused.
+ *  A list never gives one and neither does the note of a request the app has just opened. It may be old; its age is the caller's to
+ *  judge from `readAt`. An answer read as another account is not returned. */
+export function readyFor(source: CliSource, repo: string, number: number, account?: string): ReadyRead | null {
+  return readies.get(readyKey(source, repo, number, account))?.read ?? null;
 }
 
-/** Whether the app's last ask of the host about this request failed. */
-export function readyFailed(source: CliSource, repo: string, number: number): boolean {
-  return readies.get(readyKey(source, repo, number))?.failed ?? false;
+/** Whether the app's last ask of the host about this request, as `account`, failed. */
+export function readyFailed(source: CliSource, repo: string, number: number, account?: string): boolean {
+  return readies.get(readyKey(source, repo, number, account))?.failed ?? false;
 }
 
-/** Whether a read of this request is due, by the limit `shouldRead` puts on a repository's list: the last answer is `PULLS_MAX_AGE`
- *  old or more, and so is the last ask, answered or not. */
-export function shouldReadReady(source: CliSource, repo: string, number: number, now: number): boolean {
-  const kept = readies.get(readyKey(source, repo, number));
+/** Whether a read of this request as `account` is due, by the limit `shouldRead` puts on a repository's list: the last answer is
+ *  `PULLS_MAX_AGE` old or more, and so is the last ask, answered or not. Another account's read or ask counts for nothing here. */
+export function shouldReadReady(source: CliSource, repo: string, number: number, now: number, account?: string): boolean {
+  const kept = readies.get(readyKey(source, repo, number, account));
   const at = kept?.read?.readAt ?? -Infinity;
   const tried = kept?.tried ?? -Infinity;
   return now - at >= PULLS_MAX_AGE && now - tried >= PULLS_MAX_AGE;
@@ -221,10 +227,10 @@ function firstSeen(before: ReadyRead | null, said: PullReady, now: number): numb
  *  Of that one request by number and never of the list, so a request no list shows is read the same way. Once for a request in
  *  `PULLS_MAX_AGE`, whoever asks, and a failed read is not tried again within it; the last answer, if any, stays as it was and
  *  `readyFailed` says that the later ask failed. A name or a number the shell would refuse is never sent. Nothing is shown from here. */
-export async function readReady(host: TaskHost, source: CliSource, repo: string, number: number, now: number): Promise<void> {
+export async function readReady(host: TaskHost, source: CliSource, repo: string, number: number, now: number, account?: string): Promise<void> {
   if (!pullLaneSource(source, repo, number)) return;
-  if (!shouldReadReady(source, repo, number, now)) return;
-  const key = readyKey(source, repo, number);
+  if (!shouldReadReady(source, repo, number, now, account)) return;
+  const key = readyKey(source, repo, number, account);
   // the ask is counted before the answer comes, so a second lane asking for the same request meanwhile makes no second call
   const prior = readies.get(key);
   readies.set(key, { read: prior?.read ?? null, tried: now, failed: prior?.failed ?? false });

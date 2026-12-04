@@ -411,8 +411,9 @@ fn gh_check_state(c: &Value) -> &'static str {
     }
 }
 
-/// A pull request's checks from `statusCheckRollup`: the counts (a skipped check counts as passed) and the list. None when the answer
-/// has no such list, which is an unknown and never "no checks" (item 251g reads it so; `gh_item` reads it as none).
+/// A GitHub answer's `statusCheckRollup` counted (a skipped check counts as passed), and each check; none when the answer has
+/// no list there, which is an unknown and never "no checks" (item 251g reads it so; `gh_item` reads it as none). review.rs's
+/// owner's rule counts a merge's checks with it (item 251h), so a check counts the same in Tasks and at a merge.
 pub(crate) fn gh_checks(v: &Value) -> Option<(Checks, Vec<Check>)> {
     let rows = v.get("statusCheckRollup")?.as_array()?;
     let mut sum = Checks::default();

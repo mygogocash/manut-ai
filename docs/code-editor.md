@@ -2286,7 +2286,11 @@ and the tip this Mac last pushed (`refs/remotes/<remote>/<branch>`): a lane with
 (`not_pushed`) each say why on the card and ask nothing. The ask shows where the request comes from (`<branch> of <owner/repo>
 into <base>`) and its head commit's short id beside its title. Then: GitHub's `mergeable` is `MERGEABLE` and `mergeStateStatus` is
 `CLEAN`, `HAS_HOOKS` or `UNSTABLE` (`BLOCKED` is refused, since gh would turn on auto-merge for it), GitLab's
-`detailed_merge_status` is `mergeable`. The ask names the pull request, the method and the message exactly as sent: GitHub's own
+`detailed_merge_status` is `mergeable`. A merge asked from the owner's view carries a mark (item 251h, "The shell asks the same
+question again" below), and with it the shell also refuses, at the ask and again just before the merge, a head or an update time
+other than the mark's (`changed`), on GitHub `UNSTABLE`, a failed or pending check, `CHANGES_REQUESTED`, `REVIEW_REQUIRED` and an
+answer that lacks one of those fields (`unknown`), and a GitLab rebase (`owner_rebase`); a merge with no mark is read as this
+paragraph says. The ask names the pull request, the method and the message exactly as sent: GitHub's own
 defaults (`Merge pull request #<n> from <owner>/<branch>` with the title and description; `<title> (#<n>)` with each commit's
 message for a squash), GitLab's (`Merge branch '<branch>' into '<base>'` with the title, description and request; the title and
 description for a squash, sent as both `--squash-message` and `--message`), and for a rebase none, since it makes no message
@@ -4076,13 +4080,12 @@ A developer who wants to see what an owner sees turns "Show the code" off.
 - A view for each project or each lane: one choice per Mac until someone needs more.
 - Kit's secrets, a preview with the shop's own data, and going live from a lane: row 293's, each the owner's.
 
-### Open questions for the owner
+### Open questions for the owner (all three answered on 3 Dec, as recommended)
 
 1. **The default.** Recommended: the owner's view for a person who never chose, and the developer's for anyone who used Code before
    this change, decided once. The other way, the developer's view until someone chooses, changes nothing for anyone, but leaves the
-   owner's view to those who find it under the hood, which an owner who is not technical never opens. Row 251a waits on this answer,
-   and so do the rows after it that read the choice (251b to 251f): a default written to a Mac before the answer stays there, since
-   it cannot be told from the person's own choice.
+   owner's view to those who find it under the hood, which an owner who is not technical never opens. Answered on 3 Dec, as
+   recommended (`docs/decisions/251-kit-owner-view.md`), and built in 251a (#346).
 2. **Merge from the owner's view.** Should an owner who does not read code be offered Merge at all? Recommended: yes, for a request
    the host has said is ready only (above, and the shell asks again at the ask and at the Yes): its checks and any review are what an
    owner can trust in place of the diff, and the merge still asks with its method and message. The checks are the ones the host has registered, so a workflow that has not

@@ -67,6 +67,49 @@ describe("keeping what the host said of one request", () => {
     expect(readyFailed("gitlab", "o/r", 12)).toBe(false);
   });
 
+  // gh acts as its active account, so a switch can change what it answers (item 251g, CodeRabbit's review of #349)
+  describe("as the account gh acts as", () => {
+    const ME = "me@github.com";
+    const YOU = "you@github.com";
+
+    it("does not return an entry cached under one account under another", async () => {
+      await readReady(readyHost(said()).host, "github", "o/r", 12, NOW, ME);
+      expect(readyFor("github", "o/r", 12, ME)).toEqual({ said: said(), readAt: NOW, headSince: NOW });
+      expect(readyFor("github", "o/r", 12, YOU)).toBeNull();
+      expect(readyFor("github", "o/r", 12)).toBeNull();
+      expect(readyFailed("github", "o/r", 12, YOU)).toBe(false);
+    });
+
+    it("reads again for the other account at once, as another account's read is not this one's", async () => {
+      const { host, ready } = readyHost(said());
+      await readReady(host, "github", "o/r", 12, NOW, ME);
+      expect(shouldReadReady("github", "o/r", 12, NOW + 1, ME)).toBe(false);
+      expect(shouldReadReady("github", "o/r", 12, NOW + 1, YOU)).toBe(true);
+      await readReady(host, "github", "o/r", 12, NOW + 1, YOU);
+      expect(ready).toHaveBeenCalledTimes(2);
+      expect(readyFor("github", "o/r", 12, YOU)?.readAt).toBe(NOW + 1);
+      expect(readyFor("github", "o/r", 12, ME)?.readAt).toBe(NOW);
+    });
+
+    it("does not carry one account's headSince over to another that sees the same head and update time", async () => {
+      const { host } = readyHost(said());
+      await readReady(host, "github", "o/r", 12, NOW, ME);
+      await readReady(host, "github", "o/r", 12, NOW + PULLS_MAX_AGE, YOU);
+      expect(readyFor("github", "o/r", 12, YOU)?.headSince).toBe(NOW + PULLS_MAX_AGE);
+      // and the first account's own count carries on as before
+      await readReady(host, "github", "o/r", 12, NOW + PULLS_MAX_AGE, ME);
+      expect(readyFor("github", "o/r", 12, ME)?.headSince).toBe(NOW);
+    });
+
+    it("keeps a failed ask to its own account", async () => {
+      const { host } = readyHost(new Error("boom"));
+      await readReady(host, "github", "o/r", 12, NOW, ME);
+      expect(readyFailed("github", "o/r", 12, ME)).toBe(true);
+      expect(readyFailed("github", "o/r", 12, YOU)).toBe(false);
+      expect(shouldReadReady("github", "o/r", 12, NOW + 1, YOU)).toBe(true);
+    });
+  });
+
   it("keeps a field the answer lacks as unknown, never as a default", async () => {
     // nothing said at all
     await readReady(readyHost({}).host, "github", "o/r", 12, NOW);
