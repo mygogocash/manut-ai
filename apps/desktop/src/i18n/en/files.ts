@@ -15,6 +15,7 @@ export const files = {
   "files.searchFailed": "The search could not be read. Try again.",
   "files.readFailed": "This file could not be read. Refresh the list and try again.",
   "files.binary": "Binary file. Its contents are not shown.",
+  "files.more": "Show more files ({n} left)",
   "files.noLane": "Open a lane to find its files.",
   "files.edit": "Edit",
   "files.editSource": "File source",
