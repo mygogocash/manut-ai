@@ -1,8 +1,8 @@
 # Manut AI
 
-Manut AI is one app for people who are not technical: a chat with Manut, an AI team that does the work and asks before anything public, costly or permanent. This system is the look of the redesign Fronk approved on 4 Dec 2026: ChatGPT's layout (a left list, one centred column, a box at the bottom, menus behind "···"), in Manut's own warm colours, type and faces.
+Manut AI is one app for people who are not technical: a chat with Manut, an AI team that does the work and asks before anything public, costly or permanent. This system is the look of the redesign the owner approved on 4 Dec 2026: ChatGPT's layout (a left list, one centred column, a box at the bottom, menus behind "···"), in Manut's own warm colours, type and faces.
 
-Status: **design for approval**. Nothing here is built yet. Values come from `packages/ui-kit/tokens.json` v0.2 on `alpha`; anything new is marked *Proposed*.
+Status: **approved on 4 Dec 2026**; plan items 320 to 332 build it, and nothing here is built yet. Values come from `packages/ui-kit/tokens.json` v0.2 on `alpha`; anything new is marked *Proposed*.
 
 Screens that use this system: [chat-first redesign](https://claude.ai/artifact/7vt5b57FwrvwPsgfNEEZnv), [platform screens](https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr) and [every feature, every state](https://claude.ai/artifact/PJTTnvjCs8UyQq9AApE2qr). Every flow, step by step, with each control state: [flow specs](https://claude.ai/artifact/XD6bGFx4QCvzYT7Up1mHJP).
 
@@ -107,4 +107,4 @@ Token names here are the ui-kit's own CSS variable names, so `tokens.css` drops 
 | Type styles | type | classes `.lockup`, `.num`, `.big`… | same sizes and weights |
 | Components `m-*` | `app.css` classes | `.btn`, `.nav`, `.rec`, `.cnt`… | restyle of the same pieces; *Proposed* new pieces: Canvas, SettingsWindow, BottomSheet, CommandMenu, Face |
 
-Build notes (on hold until approval): faces go in a new `@manut/faces` workspace package with `fam()` and the state CSS; no new UI library. The drift test (`tokens.test`) gains the `face-*` tokens.
+Build notes: faces go in a new `@manut/faces` workspace package with `fam()` and the state CSS; no new UI library. The drift test (`tokens.test`) gains the `face-*` tokens.

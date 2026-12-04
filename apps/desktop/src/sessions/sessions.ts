@@ -56,7 +56,7 @@ import { readSaved, SAVED_READ_MS } from "../code/secrets";
 import { laneBranchNames, planLaneBranch, workDir, type LaneBranch, type LaneSource } from "../code/laneBranch";
 import { openFolderInEditor } from "../code/editor";
 import { startOf, worktreeSettings } from "../lib/worktrees";
-import { forgetLane, keptLanesChanged, noteLaneEvent } from "../code/laneStore";
+import { forgetLane, keptLanesChanged, noteKeptAtClose, noteLaneEvent } from "../code/laneStore";
 import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
 import { forgetPreview } from "../code/previewStore";
@@ -493,7 +493,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!worktreeSettings(project).cleanDeleted) return;
     try {
       // the shell's clean-up also leaves a folder whose branch has commits on no remote; an older shell only knows Remove
-      if (host.laneRelease) await host.laneRelease(lane.worktree);
+      if (host.laneRelease) {
+        const got = await host.laneRelease(lane.worktree);
+        // the folder stays: say so now, since the kept list on the Code page is where it shows later (item 256)
+        if (!got.removed) noteKeptAtClose({ branch: lane.name, kept: got.kept, changed: got.changed, unpushed: got.unpushed });
+      }
       else await host.laneRemove(lane.worktree, { changed: 0, branch: false, ahead: null });
     } catch {
       /* kept: the Code page lists it */

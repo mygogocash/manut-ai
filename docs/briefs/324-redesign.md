@@ -2,7 +2,7 @@ You are a Claude helper (Opus) building plan item 324 of Manut AI: The chat colu
 
 Branch `feat/redesign-chat`, made from `alpha`, in a worktree of your own. If you were not handed one, make it: `git -C ~/Developer/manut-ai fetch -q origin && git -C ~/Developer/manut-ai worktree add ~/.t3/worktrees/manut-ai/cc-item324-redesign-chat -b feat/redesign-chat origin/alpha`, then `pnpm install --frozen-lockfile --prefer-offline` there. Run every command from your worktree; never run git in another folder, and never touch another worktree.
 
-Depends on: 323. Row 324 in `docs/plan.md` and issue #452 are yours.
+Depends on: 323 and 321 (use 321's controls; you also move the sidebar that 323 built onto them if 323 merged before 321). Row 324 in `docs/plan.md` and issue #452 are yours.
 
 ## The spec
 
