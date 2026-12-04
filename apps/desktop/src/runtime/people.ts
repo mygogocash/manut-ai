@@ -40,6 +40,9 @@ export interface HelperSees {
   chats: boolean;
 }
 
+/** One of the two switches: the owner sets one at a time, so the other keeps what the API holds, not what a window read. */
+export type HelperAccess = keyof HelperSees;
+
 /** The most helpers a shop has at once, invites that wait included (`MAX_HELPERS` in @manut/people-rules). */
 export { MAX_HELPERS } from "@manut/people-rules";
 
@@ -144,5 +147,5 @@ export interface PeopleOps {
   /** Ends the cover, whoever it was for. */
   "people.clearAway": { params: { shop: string }; result: { away: null } };
   /** Sets what one helper of `shop` may see: both switches every time. Answers what the API now holds. Refused `not_a_helper`. */
-  "people.setAccess": { params: { shop: string; helper: string; sees: HelperSees }; result: { helper: string; sees: HelperSees } };
+  "people.setAccess": { params: { shop: string; helper: string; access: HelperAccess; on: boolean }; result: { helper: string; sees: HelperSees } };
 }

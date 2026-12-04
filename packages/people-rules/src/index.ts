@@ -311,13 +311,15 @@ export type AccessResult =
   }
   | { readonly ok: false; readonly refused: "not_a_helper" };
 
-/// The owner sets what one helper may see. Setting it to what it already is changes nothing and lists nothing changed.
-/// It adds no power to decide: approval-core's `mayDecide` answers the same for this helper whatever is set here.
-export function setAccess(state: PeopleState, helperId: string, sees: HelperSees): AccessResult {
+/// The owner sets ONE switch of one helper. The other keeps the value stored now, never one a window read earlier, so an
+/// owner window that has not seen the other switch revoked cannot grant it again by changing this one (CodeRabbit, 4 Dec
+/// 2026). Setting it to what it already is changes nothing and lists nothing changed. It adds no power to decide:
+/// approval-core's `mayDecide` answers the same for this helper whatever is set here.
+export function setAccess(state: PeopleState, helperId: string, access: HelperAccess, on: boolean): AccessResult {
   const helper = state.helpers.find((h) => h.id === helperId);
   if (!helper) return { ok: false, refused: "not_a_helper" };
   const before = helperSees(helper);
-  const after: HelperSees = { sales: sees.sales === true, chats: sees.chats === true };
+  const after: HelperSees = { ...before, [access]: on === true };
   const changed = HELPER_ACCESS.filter((access) => before[access] !== after[access]).map((access) => ({ access, on: after[access] }));
   if (changed.length === 0) return { ok: true, state, sees: before, changed };
   return {

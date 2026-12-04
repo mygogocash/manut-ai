@@ -16,7 +16,7 @@ import { sameIdentity } from "@manut/people-rules";
 import { hhmm, sameDay } from "../app/time";
 import { lang, locale, t, type Key } from "../i18n";
 import { isBridgeError, type ShopRow } from "../lib/protocol";
-import { MAX_HELPER_NAME, MAX_HELPERS, helperNameOf, identityOk, type HelperSees, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopRemoval } from "../runtime/people";
+import { MAX_HELPER_NAME, MAX_HELPERS, helperNameOf, identityOk, type HelperAccess, type HelperSees, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopRemoval } from "../runtime/people";
 import { dayText } from "./memory";
 
 // ---- what the page says -----------------------------------------------------------------------------------------------------
@@ -145,9 +145,10 @@ export const canText = (can: Can): string =>
 // ---- the limit, and what one helper may see -------------------------------------------------------------------------------------
 
 /** Whether every place is taken: the shop's helpers and the invites that wait reach `MAX_HELPERS` (the owner, 4 Dec 2026). The API
- *  says it again by its own clock and record; this only lets the page say so before the owner fills in a form. */
-export const placesFull = (people: Pick<ShopPeople, "helpers" | "invites">): boolean =>
-  people.helpers.length + people.invites.filter((i) => i.state === "pending").length >= MAX_HELPERS;
+ *  says it again by its own clock and record; this only lets the page say so before the owner fills in a form. An invite whose
+ *  time has passed holds no place even while the page still has it stored as pending, because the page is not told when one ends. */
+export const placesFull = (people: Pick<ShopPeople, "helpers" | "invites">, nowMs: number = Date.now()): boolean =>
+  people.helpers.length + people.invites.filter((i) => i.state === "pending" && i.expiresAt * 1000 > nowMs).length >= MAX_HELPERS;
 
 /** What the page says after the owner set one helper's switches: one sentence for each that changed, or that nothing did. */
 export function accessNotice(name: string, before: HelperSees, after: HelperSees): string {
@@ -324,7 +325,7 @@ export interface PeopleCalls {
   remove(shop: string, helper: string): Promise<ShopRemoval>;
   setAway(shop: string, helper: string, until: number): Promise<{ away: ShopAway }>;
   clearAway(shop: string): Promise<{ away: null }>;
-  setAccess(shop: string, helper: string, sees: HelperSees): Promise<{ helper: string; sees: HelperSees }>;
+  setAccess(shop: string, helper: string, access: HelperAccess, on: boolean): Promise<{ helper: string; sees: HelperSees }>;
 }
 
 export type PeopleDo =
@@ -333,7 +334,7 @@ export type PeopleDo =
   | { what: "remove"; helper: string }
   | { what: "away"; helper: string; until: number }
   | { what: "back" }
-  | { what: "access"; helper: string; sees: HelperSees };
+  | { what: "access"; helper: string; access: HelperAccess; on: boolean };
 
 export interface PeopleStep {
   data: ShopPeople;
@@ -381,7 +382,7 @@ export async function peopleDo(calls: PeopleCalls, data: ShopPeople, todo: Peopl
         const helper = data.helpers.find((h) => h.id === todo.helper);
         const before = helper?.sees ?? { sales: false, chats: false };
         // What the API answers it now holds is what the row shows, never what was asked for.
-        const { sees } = await calls.setAccess(data.shop, todo.helper, todo.sees);
+        const { sees } = await calls.setAccess(data.shop, todo.helper, todo.access, todo.on);
         const next: ShopPeople = { ...data, helpers: data.helpers.map((h) => (h.id === todo.helper ? { ...h, sees } : h)) };
         return { data: next, action: { type: "done", notice: accessNotice(nameOrHelper(helper?.name ?? ""), before, sees) }, reread: false };
       }

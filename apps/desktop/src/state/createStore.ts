@@ -1240,7 +1240,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     teamState: () => bridge.request("team.state", {}),
     teamPause: () => bridge.request("team.pause", {}),
     teamResume: () => bridge.request("team.resume", {}),
-    teamAdd: (member) => bridge.request("team.add", { member }),
+    teamAdd: async (member) => {
+      const team = await bridge.request("team.add", { member });
+      // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
+      // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026).
+      listBot(member, true);
+      return team;
+    },
     teamRemoval: (member) => bridge.request("team.removal", { member }),
     teamRemovalDecision: (approval, approve) => bridge.request("team.removalDecision", { approval, approve }),
     teamRemove: (member, approval) => bridge.request("team.remove", { member, approval }),

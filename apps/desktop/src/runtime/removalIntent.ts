@@ -19,9 +19,11 @@ export class RemovalIntent {
   }
 
   async cancel(): Promise<void> {
+    // Marked before the busy check: a Keep pressed while the approval is still being decided cannot undo that decision, but
+    // it must stop `perform` from consuming it (CodeRabbit, 4 Dec 2026), or the member leaves after the owner said keep.
+    this.cancelled = true;
     if (this.busy) return;
     this.busy = true;
-    this.cancelled = true;
     try {
       const opened = await this.opening;
       if (opened.ok && !this.approved) await this.actions.decide(opened.approval, false);
@@ -34,7 +36,7 @@ export class RemovalIntent {
 
   async perform(current: () => boolean, consume: (approval: RemovalApproval) => Promise<unknown>): Promise<boolean> {
     const approval = await this.approve();
-    if (!current()) return false;
+    if (this.cancelled || !current()) return false;
     await consume(approval);
     return current();
   }

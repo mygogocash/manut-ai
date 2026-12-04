@@ -72,6 +72,19 @@ describe("a removal confirmation", () => {
     expect(consume).not.toHaveBeenCalled();
   });
 
+  it("Keep pressed while the yes is being decided stops the consume, with no outside check to lean on", async () => {
+    let finish!: () => void;
+    const consume = vi.fn(async () => undefined);
+    const intent = new RemovalIntent({ open: async () => approval, decide: () => new Promise(resolve => { finish = resolve; }) });
+    const pressed = intent.perform(() => true, consume);
+    await Promise.resolve();
+    await Promise.resolve();
+    await intent.cancel();
+    finish();
+    expect(await pressed).toBe(false);
+    expect(consume).not.toHaveBeenCalled();
+  });
+
   it("an uncertain yes followed by terminal Cancel closes without a consume", async () => {
     const decide = vi.fn().mockRejectedValueOnce({ code: "offline", message: "lost yes" }).mockRejectedValueOnce({ code: "already_decided", message: "settled" });
     const intent = new RemovalIntent({ open: async () => approval, decide });

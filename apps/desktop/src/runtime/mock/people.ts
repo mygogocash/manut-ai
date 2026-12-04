@@ -154,12 +154,11 @@ export class PracticePeople {
     return { ok: true, value: null };
   }
 
-  /** What one helper may see: both switches every time, each exactly true or false, as the API takes them. */
-  setAccess(helperId: unknown, sees: unknown): PeopleResult<{ helper: string; sees: HelperSees }> {
+  /** What one helper may see: one switch at a time, exactly true or false, as the API takes it; the other keeps its stored value. */
+  setAccess(helperId: unknown, access: unknown, on: unknown): PeopleResult<{ helper: string; sees: HelperSees }> {
     const id = typeof helperId === "string" ? helperId : "";
-    const asked = typeof sees === "object" && sees !== null ? (sees as Record<string, unknown>) : {};
-    if (typeof asked.sales !== "boolean" || typeof asked.chats !== "boolean") return refused("invalid_request", "Say true or false for each.");
-    const done = setAccess(this.state, id, { sales: asked.sales, chats: asked.chats });
+    if ((access !== "sales" && access !== "chats") || typeof on !== "boolean") return refused("invalid_request", "Say which switch, and true or false.");
+    const done = setAccess(this.state, id, access, on);
     if (!done.ok) return refused(done.refused, "That person is not a helper.");
     this.state = done.state;
     return { ok: true, value: { helper: id, sees: { ...done.sees } } };

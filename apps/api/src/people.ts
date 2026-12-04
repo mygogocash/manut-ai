@@ -412,14 +412,16 @@ const CHANGES: Readonly<Record<string, Change>> = {
   } },
   "away/clear": { keys: [], write: async (env, shop, _body, actor) =>
     answered(await peopleCall(env, shop.tenant, "/people/away-clear", { actor })) },
-  // `{ helperId, sales, chats }`, both switches every time: what one helper may see beyond the requests that wait. Each
-  // grant and each revoke is its own entry in the shop's audit log (people-store.ts). It changes nothing a helper may
+  // `{ helperId, access, on }`, one switch at a time (`access` is `sales` or `chats`): what one helper may see beyond the
+  // requests that wait. The other switch is never sent, so the API keeps what it holds. Each grant and each revoke is its
+  // own entry in the shop's audit log (people-store.ts). It changes nothing a helper may
   // approve, which is approval-core's `mayDecide` alone.
-  access: { keys: ["helperId", ...HELPER_ACCESS], ownerOnly: true,
-    exact: (body) => typeof body.helperId === "string" && HELPER_ACCESS.every((access) => typeof body[access] === "boolean"),
+  access: { keys: ["helperId", "access", "on"], ownerOnly: true,
+    exact: (body) => typeof body.helperId === "string" && HELPER_ACCESS.some((access) => access === body.access) &&
+      typeof body.on === "boolean",
     write: async (env, shop, body, actor) =>
-      answered(await peopleCall(env, shop.tenant, "/people/access", { helperId: body.helperId,
-        sees: { sales: body.sales === true, chats: body.chats === true }, actor })) },
+      answered(await peopleCall(env, shop.tenant, "/people/access", { helperId: body.helperId, access: body.access,
+        on: body.on, actor })) },
 };
 
 /// The change at `path`, or null. Only a path the table names as its own: never a name every object inherits.

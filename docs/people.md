@@ -112,8 +112,8 @@ same signed-in identity, gives a new one.
   session as ended. The lifted AuthObject has no record of it, so every other session route (deletion, connections)
   answers 401 to it, and no helper can act as the shop.
 - **What the owner lets a helper see** (item 237i, the owner's "ok" of 4 Dec 2026). Two switches per helper, both off
-  until the owner turns them on from their own session (`POST /v1/people/access` with exactly `{ helperId, sales,
-  chats }`; the operator has no route for it). `sales`, "See sales, the AI budget and the plan", opens `GET /v1/budget`:
+  until the owner turns them on from their own session (`POST /v1/people/access` with exactly `{ helperId, access,
+  on }`, one switch at a time so the other keeps what is stored; the operator has no route for it). `sales`, "See sales, the AI budget and the plan", opens `GET /v1/budget`:
   the shop's AI spend and budget this Bangkok month, in whole satang (the app keeps no sales or plan a person chose, so
   that is what there is). `chats`, "See customer chats and orders", opens `GET /v1/tasks` and `GET /v1/inbound/attention`:
   the customers' words and the team's drafts the shop keeps (it keeps no orders of its own yet). Each opens reads only,

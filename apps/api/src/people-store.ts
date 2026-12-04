@@ -501,18 +501,15 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     };
   },
 
-  /// `{ helperId, sees: { sales, chats }, actor }`: the owner sets what one helper may see beyond the requests that wait
-  /// (`rules.setAccess`; item 237i). Both switches are named every time, each exactly true or false, so nothing is set by
-  /// leaving it out. One audit entry for each switch that changed, in this same write; setting what is already set writes
-  /// nothing. It decides nothing about approvals: approval-core's `mayDecide` answers the same for the helper either way.
+  /// `{ helperId, access, on, actor }`: the owner sets ONE of a helper's switches beyond the requests that wait
+  /// (`rules.setAccess`; item 237i), `access` being `sales` or `chats` and `on` exactly true or false. The other switch keeps
+  /// the value stored in this same write, so a stale owner window cannot bring back one the owner revoked elsewhere. One
+  /// audit entry when it changed, in this same write; setting what is already set writes nothing. It decides nothing about approvals: approval-core's `mayDecide` answers the same for the helper either way.
   "POST /people/access": (record, body) => {
-    const sees = body.sees;
-    if (!text(body.helperId) || !isRecord(sees) || Object.keys(sees).length !== rules.HELPER_ACCESS.length ||
-      !rules.HELPER_ACCESS.every((access) => typeof sees[access] === "boolean")) {
-      return refused(400, "invalid_request");
-    }
+    const access = rules.HELPER_ACCESS.find((a) => a === body.access);
+    if (!text(body.helperId) || !access || typeof body.on !== "boolean") return refused(400, "invalid_request");
     const helperId = body.helperId;
-    const set = rules.setAccess(record.state, helperId, { sales: sees.sales === true, chats: sees.chats === true });
+    const set = rules.setAccess(record.state, helperId, access, body.on);
     if (!set.ok) return refused(404, set.refused);
     const answer: Answer = { status: 200, body: { helperId, sees: set.sees } };
     if (set.changed.length === 0) return { answer };

@@ -15,7 +15,7 @@ import { useSignIn } from "../runtime/link";
 import { t } from "../i18n";
 import { useStore, viewedShopName } from "../state/store";
 import type { Op, OpParams, OpResult, ShopRow } from "../lib/protocol";
-import { MAX_HELPER_NAME, MAX_HELPERS, type HelperSees, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
+import { MAX_HELPER_NAME, MAX_HELPERS, type HelperAccess, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
 import { Toggle } from "./kit";
 import { formKeys } from "./formKeys";
 import { LOADING, load, type Load } from "./load";
@@ -71,7 +71,7 @@ export interface PeopleProps {
   onCover: () => void;
   onEndCover: () => void;
   /** One helper's two switches, both named every time (item 237i) */
-  onAccess: (helper: string, sees: HelperSees) => void;
+  onAccess: (helper: string, access: HelperAccess, on: boolean) => void;
   onRetry: () => void;
   /** What only the page knows about the person, for the section that links a shop to their account (OwnerCodePane.tsx): whether
    *  they signed in by email, and whether this is Practice. Absent where the runtime has no link code (the page is not drawn
@@ -189,7 +189,7 @@ function SeesSwitches({ h, p, name }: { h: ShopHelper; p: PeopleProps; name: str
   const row = (key: "sales" | "chats", label: "people.role.sales" | "people.role.chats", aria: "people.sees.salesAria" | "people.sees.chatsAria") => (
     <div className="seesrow" key={key}>
       <span className="grow">{t(label)}</span>
-      <Toggle on={h.sees[key]} label={t(aria, { name })} disabled={locked} onChange={(on) => p.onAccess(h.id, { ...h.sees, [key]: on })} testId={`people-sees-${key}`} />
+      <Toggle on={h.sees[key]} label={t(aria, { name })} disabled={locked} onChange={(on) => p.onAccess(h.id, key, on)} testId={`people-sees-${key}`} />
     </div>
   );
   return (
@@ -363,7 +363,7 @@ function WhoPane({ people, p }: { people: ShopPeople; p: PeopleProps }) {
       </div>
       {/* The canvas's "Helpers are free, up to 3", kept by the owner on 4 Dec 2026: no price but free is shown or charged. */}
       <p className="hint" data-testid="people-limit">
-        {placesFull(people) ? t("people.limitFull", { max: MAX_HELPERS }) : t("people.limit", { max: MAX_HELPERS })}
+        {placesFull(people, p.nowMs) ? t("people.limitFull", { max: MAX_HELPERS }) : t("people.limit", { max: MAX_HELPERS })}
       </p>
       <Said ui={ui} at="who" />
       <div className="rowl" data-testid="people-owner">
@@ -562,7 +562,7 @@ export function PeopleView({ p }: { p: PeopleProps }) {
           <button
             type="button"
             className="btn dark"
-            disabled={ui.busy || ui.ask !== null || placesFull(state.value)}
+            disabled={ui.busy || ui.ask !== null || placesFull(state.value, p.nowMs)}
             onClick={() => p.dispatch({ type: "openInvite" })}
             data-testid="people-invite"
           >
@@ -652,6 +652,17 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
     },
     [],
   );
+  // The page draws again when the next invite that waits runs out, so its place is free again without the owner leaving and coming
+  // back (CodeRabbit, 4 Dec 2026). The delay is held under the largest a timer takes.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (state.kind !== "ready") return;
+    const now = Date.now();
+    const ends = state.value.invites.filter((i) => i.state === "pending" && i.expiresAt * 1000 > now).map((i) => i.expiresAt * 1000);
+    if (ends.length === 0) return;
+    const id = setTimeout(() => setTick((n) => n + 1), Math.min(Math.min(...ends) - now + 50, 2 ** 31 - 1));
+    return () => clearTimeout(id);
+  }, [state, setTick]);
   // The list is read again when the window comes back to the front: a helper may have joined through the link while the owner was
   // away (Mint opens the invite on their phone), and the page must not go on saying Invited. It is read quietly, as after a
   // refusal that says the list moved on, and never over a change that began meanwhile.
@@ -694,7 +705,7 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
     remove: (at, helper) => ask("people.remove", { shop: at, helper }),
     setAway: (at, helper, until) => ask("people.setAway", { shop: at, helper, until }),
     clearAway: (at) => ask("people.clearAway", { shop: at }),
-    setAccess: (at, helper, sees) => ask("people.setAccess", { shop: at, helper, sees }),
+    setAccess: (at, helper, access, on) => ask("people.setAccess", { shop: at, helper, access, on }),
   };
 
   /** Reads the list again without blanking it, so the owner sees how things stand after a refusal that says the list moved on. A
@@ -761,8 +772,8 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
     onEndCover: () => {
       if (!ui.busy) void run({ what: "back" }, "cover");
     },
-    onAccess: (helper, sees) => {
-      if (!ui.busy && ui.ask === null) void run({ what: "access", helper, sees }, "who");
+    onAccess: (helper, access, on) => {
+      if (!ui.busy && ui.ask === null) void run({ what: "access", helper, access, on }, "who");
     },
     onRetry: () => {
       setState(LOADING);

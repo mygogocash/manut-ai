@@ -50,9 +50,16 @@ async function seesOf(shop: Shop, helperId: string): Promise<Sees | undefined> {
   return read.body.helpers.find((one) => one.id === helperId)?.sees;
 }
 
-/// What the owner's session sets for one helper.
-function setAccess(owner: { headers: { authorization: string } }, helperId: string, sees: Sees) {
-  return asSession<{ helperId: string; sees: Sees }>(owner.headers, "POST", "/v1/people/access", { helperId, ...sees });
+/// One switch of one helper, as the owner's session sends it: only that switch, never the other.
+function setOne(owner: { headers: { authorization: string } }, helperId: string, access: "sales" | "chats", on: boolean) {
+  return asSession<{ helperId: string; sees: Sees }>(owner.headers, "POST", "/v1/people/access", { helperId, access, on });
+}
+
+/// What the owner's session sets for one helper: each switch in turn, answering the last call's answer (or the first refusal).
+async function setAccess(owner: { headers: { authorization: string } }, helperId: string, sees: Sees) {
+  let answer = await setOne(owner, helperId, "sales", sees.sales);
+  if (answer.status === 200) answer = await setOne(owner, helperId, "chats", sees.chats);
+  return answer;
 }
 
 /// The status each of the helper's reads answers: the two chats reads and the budget.
@@ -102,7 +109,7 @@ describe("what the owner lets one helper see", () => {
       ["PUT", "/v1/inbound/attention", {}], ["GET", "/v1/tenant/export", undefined], ["GET", "/v1/schedules", undefined],
       ["GET", "/v1/consent/cloud", undefined], ["PUT", "/v1/consent/cloud", { enabled: true }],
       ["GET", "/v1/memory", undefined], ["GET", "/v1/people", undefined], ["GET", "/v1/people/devices", undefined],
-      ["GET", "/v1/routines", undefined], ["POST", "/v1/people/access", { helperId: mint.id, sales: true, chats: true }],
+      ["GET", "/v1/routines", undefined], ["POST", "/v1/people/access", { helperId: mint.id, access: "sales", on: true }],
       ["POST", "/v1/people/invites", { name: "Beam", identity: { kind: "line", id: "Ubeam" } }],
     ] as const) {
       expect([method, path, await asSession(mint.headers, method, path, body)]).toEqual([method, path,
@@ -152,13 +159,26 @@ describe("what the owner lets one helper see", () => {
         ]);
     });
 
-  it("takes exactly both switches from the owner's session, and the operator has no route for it", async () => {
+  it("changes only the switch it is sent: a stale window that sets Sales cannot bring back a revoked Chats", async () => {
     const shop = await setupShop();
     const owner = await linkedOwner(shop);
     const mint = await joinHelper(shop, "Mint");
-    for (const body of [{ helperId: mint.id }, { helperId: mint.id, sales: true }, { helperId: mint.id, sales: "yes",
-      chats: false }, { helperId: mint.id, sales: true, chats: true, role: "owner" }, { sales: true, chats: true },
-    { helperId: 7, sales: true, chats: true }, []]) {
+    expect((await setAccess(owner, mint.id, { sales: false, chats: true })).status).toBe(200);
+    // Another owner window revokes Chats; this one still shows it on and now turns Sales on.
+    expect((await setOne(owner, mint.id, "chats", false)).status).toBe(200);
+    expect(await setOne(owner, mint.id, "sales", true)).toEqual({ status: 200,
+      body: { helperId: mint.id, sees: { sales: true, chats: false } } });
+    expect(await seesOf(shop, mint.id)).toEqual({ sales: true, chats: false });
+  });
+
+  it("takes exactly one named switch from the owner's session, and the operator has no route for it", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const mint = await joinHelper(shop, "Mint");
+    for (const body of [{ helperId: mint.id }, { helperId: mint.id, access: "sales" }, { helperId: mint.id,
+      access: "sales", on: "yes" }, { helperId: mint.id, access: "all", on: true }, { helperId: mint.id, sales: true,
+      chats: true }, { helperId: mint.id, access: "sales", on: true, role: "owner" }, { access: "sales", on: true },
+    { helperId: 7, access: "sales", on: true }, []]) {
       expect(await asSession(owner.headers, "POST", "/v1/people/access", body)).toEqual({ status: 400,
         body: { error: "invalid_request" } });
     }
@@ -166,8 +186,8 @@ describe("what the owner lets one helper see", () => {
     expect(await setAccess(owner, "helper-nobody", { sales: true, chats: true })).toEqual({ status: 404,
       body: { error: "not_a_helper" } });
     // Not even on the owner's word: what a helper may see is the owner's to grant.
-    expect((await admin("POST", "/v1/admin/people/access", { tenant: shop.tenant, helperId: mint.id, sales: true,
-      chats: true })).status).not.toBe(200);
+    expect((await admin("POST", "/v1/admin/people/access", { tenant: shop.tenant, helperId: mint.id, access: "sales",
+      on: true })).status).not.toBe(200);
     expect(await seesOf(shop, mint.id)).toEqual(BOTH_OFF);
     expect(await accessEntries(shop)).toEqual([]);
   });

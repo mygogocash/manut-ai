@@ -2524,12 +2524,12 @@ no `tenant`. Each makes its change through the same operation of the shop's reco
 | `POST /v1/people/remove` | `{ helperId }` | `{ removed, sessionsEnded, invitesRevoked, coverEnded }`; 404 `not_a_helper` |
 | `POST /v1/people/away` | `{ helperId, until }` | `{ away: AwayView }`; 400 `bad_date`; 404 `not_a_helper` |
 | `POST /v1/people/away/clear` | `{}` | `{ away: null }` |
-| `POST /v1/people/access` | `{ helperId, sales, chats }`, both booleans | `{ helperId, sees: { sales, chats } }`; 404 `not_a_helper` |
+| `POST /v1/people/access` | `{ helperId, access, on }`: `access` is `sales` or `chats`, `on` a boolean | `{ helperId, sees: { sales, chats } }`; 404 `not_a_helper` |
 
 - **Who.** An owner session of the account linked to the shop, and the shop's own session (the lifted auth's, whose
   tenant is the shop). A helper's session answers 403 `owner_only` on all seven, its own removal included.
 - **What a helper may see** (`POST /v1/people/access`, item 237i) is the owner's alone: the operator has no route for it,
-  even on the owner's word. Both switches are named every time. `sales` opens `GET /v1/budget` to that helper's session,
+  even on the owner's word. One switch is named in each call and the other keeps the value the API holds, so a stale owner window cannot bring back a revoked one. `sales` opens `GET /v1/budget` to that helper's session,
   and `chats` opens `GET /v1/tasks` and `GET /v1/inbound/attention` to it, reads only; every other route still answers
   the helper 403 `owner_only`, and what a helper may approve is still approval-core's `mayDecide`. Each switch that
   changes is its own audit entry, `helper.access_granted` or `helper.access_revoked` with `{ helperId, access }`;

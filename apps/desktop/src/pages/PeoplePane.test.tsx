@@ -325,7 +325,7 @@ function calls(over: Partial<PeopleCalls> = {}) {
     remove: async (shop, helper) => (note("remove", shop), { helper, sessionsEnded: 2, invitesRevoked: 0, coverEnded: false }),
     setAway: async (shop, helper, until) => (note("away", shop), { away: { helperId: helper, name: "Mint", until, inForce: true } }),
     clearAway: async (shop) => (note("back", shop), { away: null }),
-    setAccess: async (shop, helper, sees) => (note("access", shop), { helper, sees }),
+    setAccess: async (shop, helper, access, on) => (note("access", shop), { helper, sees: { sales: false, chats: false, [access]: on } }),
     ...over,
   };
   return { fake, sent };
@@ -463,7 +463,7 @@ describe("making a change", () => {
 
   it("sets one helper's switches on the shop its list was read for, and shows what the runtime answered it now holds", async () => {
     const { fake, sent } = calls({ setAccess: async (shop, helper) => (sent.push({ op: "access", shop }), { helper, sees: { sales: true, chats: false } }) });
-    const step = await peopleDo(fake, people(), { what: "access", helper: "helper-mint", sees: { sales: true, chats: true } });
+    const step = await peopleDo(fake, people(), { what: "access", helper: "helper-mint", access: "chats", on: true });
     expect(sent).toEqual([{ op: "access", shop: SHOP }]);
     expect(step.data.helpers[0]!.sees).toEqual({ sales: true, chats: false });
     expect(step.action).toEqual({ type: "done", notice: "Mint can now see sales and the AI budget." });
@@ -472,7 +472,7 @@ describe("making a change", () => {
     );
     expect(accessNotice("Mint", { sales: true, chats: false }, { sales: true, chats: false })).toBe("Nothing changed for Mint.");
     // A helper the owner removed elsewhere: said in words, the list read again.
-    const gone = await peopleDo(calls({ setAccess: async () => Promise.reject(refused("not_a_helper", "x")) }).fake, people(), { what: "access", helper: "helper-mint", sees: { sales: true, chats: false } });
+    const gone = await peopleDo(calls({ setAccess: async () => Promise.reject(refused("not_a_helper", "x")) }).fake, people(), { what: "access", helper: "helper-mint", access: "sales", on: true });
     expect(gone).toMatchObject({ action: { type: "failed", message: t("people.err.notHelper") }, reread: true });
   });
 
@@ -498,20 +498,20 @@ describe("the page, drawn", () => {
   it("gives each helper two switches of their own, off until the owner turns them on, named for that helper", () => {
     const ice: ShopHelper = { ...mint, id: "helper-ice", name: "Ice", sees: { sales: true, chats: false } };
     const seen: [string, unknown][] = [];
-    const p = props({ state: { kind: "ready", value: people({ helpers: [mint, ice] }) }, onAccess: (helper, sees) => seen.push([helper, sees]) });
+    const p = props({ state: { kind: "ready", value: people({ helpers: [mint, ice] }) }, onAccess: (helper, access, on) => seen.push([helper, { access, on }]) });
     const sales = byTestId(p, "people-sees-sales");
     const chats = byTestId(p, "people-sees-chats");
     expect(sales.map((s) => [s.props.role, s.props["aria-checked"]])).toEqual([["switch", false], ["switch", true]]);
     expect(chats.map((s) => s.props["aria-checked"])).toEqual([false, false]);
     expect(sales.map((s) => s.props["aria-label"])).toEqual(["Let Mint see sales, the AI budget and the plan", "Let Ice see sales, the AI budget and the plan"]);
     expect(chats[0]!.props["aria-label"]).toBe("Let Mint see customer chats and orders");
-    // Each change names both switches, the one changed and the other as it is.
+    // Each change names only the switch pressed, so the other is never sent from what this window read (CodeRabbit, 4 Dec 2026).
     const press = (el: (typeof sales)[number]) => (el.props.onClick as (e: { stopPropagation: () => void }) => void)({ stopPropagation: () => {} });
     press(chats[1]!);
     press(sales[0]!);
     expect(seen).toEqual([
-      ["helper-ice", { sales: true, chats: true }],
-      ["helper-mint", { sales: true, chats: false }],
+      ["helper-ice", { access: "chats", on: true }],
+      ["helper-mint", { access: "sales", on: true }],
     ]);
     // Nothing can be switched while a change is on its way or a question is open.
     for (const locked of [props({ ui: ui({ type: "begin", at: "who" }) }), props({ ui: ui({ type: "askRemove", helper: "helper-x" }) })]) {
@@ -529,6 +529,10 @@ describe("the page, drawn", () => {
     expect(words(view(open))).toContain("Helpers are free, up to 3. An invite that waits counts as one.");
     expect(byTestId(open, "people-invite")[0]!.props.disabled).toBe(false);
     expect([placesFull(people({ helpers: [mint, helper("a"), helper("b")], invites: [] })), placesFull(people({ helpers: [], invites: [old, old, old] }))]).toEqual([true, false]);
+    // A pending invite whose time has passed holds no place either, though the page still has it stored as pending.
+    const lapsed = { ...beam, expiresAt: 1 };
+    const three = people({ helpers: [mint, helper("a")], invites: [lapsed] });
+    expect([placesFull(three, 999), placesFull(three, 1_000)]).toEqual([true, false]);
   });
 
   it("names the shop in the heading, or says your shop when none names it", () => {

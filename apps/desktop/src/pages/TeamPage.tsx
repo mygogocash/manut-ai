@@ -538,12 +538,15 @@ export function TeamPage() {
   const [removing, setRemoving] = useState<{ name: string; displayName: string; intent: RemovalIntent } | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
-  const changeTeam = async (change: () => Promise<TeamState>, said: string) => {
+  const changeTeam = async (change: () => Promise<TeamState | null>, said: string) => {
     setBusy(true);
     setError(null);
     setDone(null);
     try {
-      setState({ kind: "ready", value: await change() });
+      const next = await change();
+      // Nothing changed: the owner pressed Keep while the removal was being approved, so it was never carried out.
+      if (!next) return false;
+      setState({ kind: "ready", value: next });
       setDone(said);
       return true;
     } catch (e) {
@@ -577,7 +580,8 @@ export function TeamPage() {
       const { name, displayName, intent } = removing;
       let after: TeamState | null = null;
       void changeTeam(async () => {
-        await intent.perform(() => true, async (approval) => { after = await s.teamRemove(name, approval.id); });
+        const went = await intent.perform(() => true, async (approval) => { after = await s.teamRemove(name, approval.id); });
+        if (!after && !went) return null;
         if (!after) throw new Error(t("rt.change.noReply"));
         return after;
       }, t("team.members.removed", { name: displayName })).then((ok) => ok && setRemoving(null));
@@ -593,6 +597,9 @@ export function TeamPage() {
   // The team's state is read when the page opens and again whenever a member is paused or resumed, from anywhere, and when
   // the switcher shows another shop.
   const held = s.bots.map((b) => (b.paused ? b.name : "")).join();
+  // Who is on the team too: the templates offered are the ones nobody on it already is, so a change of members between two
+  // unpaused teams must read them again (CodeRabbit, 4 Dec 2026).
+  const memberNames = s.bots.map((b) => b.name).join();
   useEffect(() => {
     if (helped) return;
     let live = true;
@@ -604,7 +611,7 @@ export function TeamPage() {
     };
     // `helped` is read by its id: a new object for the same shop reads nothing again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [held, helped?.id]);
+  }, [held, memberNames, helped?.id]);
 
   // The command palette offers Pause everyone while this page offers it: the button's own question, nothing more.
   const offersPause = !helped && members.length > 0 && !(state.kind === "ready" && (state.value.paused || state.value.members.length === 0)) && state.kind !== "loading" && !ui.busy;

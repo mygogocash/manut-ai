@@ -250,10 +250,9 @@ export function peopleHandlers(link: OwnerLink): Handlers {
       link.live();
       const shop = target(p.shop);
       const helperId = id(p.helper, "not_a_helper");
-      // Both switches every time, each exactly true or false, as the route reads them: nothing is left to a default.
-      const sees: Obj = isObj(p.sees) ? p.sees : {};
-      if (typeof sees.sales !== "boolean" || typeof sees.chats !== "boolean") throw refusal("invalid_request");
-      const json = ok(await link.write(shop, ACCESS_PATH, { helperId, sales: sees.sales, chats: sees.chats }), shop, true);
+      // One switch, named, with exactly true or false, as the route reads it: the other is the API's to keep.
+      if ((p.access !== "sales" && p.access !== "chats") || typeof p.on !== "boolean") throw refusal("invalid_request");
+      const json = ok(await link.write(shop, ACCESS_PATH, { helperId, access: p.access, on: p.on }), shop, true);
       if (!isObj(json) || json.helperId !== helperId || !isObj(json.sees)) throw unreadable();
       return { helper: helperId, sees: decodeSees(json.sees) };
     },

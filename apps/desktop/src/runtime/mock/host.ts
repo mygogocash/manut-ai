@@ -1527,7 +1527,7 @@ export class MockHost {
       const done = this.people.clearAway();
       return done.ok ? { ok: true, value: { away: done.value } } : done;
     }),
-    "people.setAccess": (p) => this.atPeople(p.shop, () => this.people.setAccess(p.helper, p.sees)),
+    "people.setAccess": (p) => this.atPeople(p.shop, () => this.people.setAccess(p.helper, p.access, p.on)),
 
     // ---- Settings › Permission: the shop's consent to cloud work, of the person's own shop and of each shop they made here. The
     // read is of the shop being viewed; a change acts on the shop its consent was read for, as on the connected runtime.
