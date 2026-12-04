@@ -1,5 +1,6 @@
 /// The rules for the people around one shop: the owner and their helpers, invites, passing a request on
-/// with a note, cover while the owner is away, and removal. Pure functions over a plain state value, so the
+/// with a note, cover while the owner is away, removal, the limit of three helpers and what the owner lets each helper
+/// see. Pure functions over a plain state value, so the
 /// server, the desktop and the phone give the same answers. No function throws: a refusal is a result value.
 ///
 /// Who may decide what is not decided here. `mayDecide` in `@manut/approval-core` is the only rule for that;
@@ -36,12 +37,44 @@ export interface Invite {
   readonly status: InviteStatus;
 }
 
+/// The most human helpers a shop has at once (the owner, 4 Dec 2026, keeping the People board's "Helpers are free, up to
+/// 3"). An invite that waits holds a place too, so an owner is never told a fourth person may join and then refused at the
+/// door. A shop that had more before the limit keeps them: the limit refuses new people, it removes nobody.
+export const MAX_HELPERS = 3;
+
+/// What the owner lets one helper see beyond the requests that wait (the owner, 4 Dec 2026). Each is off until the owner
+/// turns it on for that helper, and each opens only reads:
+/// - `sales`: "See sales, the AI budget and the plan", which is today the shop's AI spend and its budget this month;
+/// - `chats`: "See customer chats and orders", which is today the shop's tasks (customers' words and the team's drafts)
+///   and its attention items.
+/// What a helper may approve is not here and never widens with these: approval-core's `mayDecide` alone decides it.
+export const HELPER_ACCESS = ["sales", "chats"] as const;
+export type HelperAccess = (typeof HELPER_ACCESS)[number];
+export type HelperSees = { readonly [K in HelperAccess]: boolean };
+
+/// Nothing beyond the requests: what every helper starts with, and what a record written before access existed reads as.
+export const SEES_NOTHING: HelperSees = { sales: false, chats: false };
+
 export interface Helper {
   readonly id: string;
   readonly identity: Identity;
   readonly joinedAt: number;
   /// Every session this helper has open. Removal returns them so the caller can end each one.
   readonly sessions: readonly string[];
+  /// What the owner lets them see. Absent until the owner first sets it, which reads as nothing (`helperSees`).
+  readonly sees?: HelperSees;
+}
+
+/// What a helper may see: exactly what the owner set, each switch true only when it was set true, so a record from before
+/// access existed, or one holding anything else, grants nothing.
+export function helperSees(helper: Pick<Helper, "sees">): HelperSees {
+  const sees = helper.sees;
+  return { sales: sees?.sales === true, chats: sees?.chats === true };
+}
+
+/// How many places are taken at `now`: every helper, and every invite that still waits and has not run out.
+export function placesTaken(state: PeopleState, now: number): number {
+  return state.helpers.length + state.invites.filter((i) => i.status === "pending" && now < i.expiresAt).length;
 }
 
 /// The owner is away until `until` (ms), and `helperId` covers.
@@ -75,19 +108,22 @@ export function emptyPeople(shop: string, ownerId: string): PeopleState {
 
 // ---------------------------------------------------------------- invites
 
-export type InviteRefusal = "bad_identity" | "bad_id" | "already_helper" | "already_invited";
+export type InviteRefusal = "bad_identity" | "bad_id" | "already_helper" | "already_invited" | "helper_limit";
 
 export type InviteResult =
   | { readonly ok: true; readonly state: PeopleState; readonly invite: Invite }
   | { readonly ok: false; readonly refused: InviteRefusal };
 
-/// The owner invites one person. An invite is for one identity, works once, and lasts 7 days.
+/// The owner invites one person. An invite is for one identity, works once, and lasts 7 days. Past `MAX_HELPERS` places
+/// (helpers and invites that wait) it is refused `helper_limit`, after the refusals that say something about this person,
+/// so an owner inviting someone who is already a helper hears that first.
 export function invite(state: PeopleState, id: string, identity: Identity, now: number): InviteResult {
   if (typeof id !== "string" || id.length === 0 || state.invites.some((i) => i.id === id)) return { ok: false, refused: "bad_id" };
   if (!validIdentity(identity)) return { ok: false, refused: "bad_identity" };
   if (state.helpers.some((h) => sameIdentity(h.identity, identity))) return { ok: false, refused: "already_helper" };
   const open = state.invites.some((i) => i.status === "pending" && now < i.expiresAt && sameIdentity(i.identity, identity));
   if (open) return { ok: false, refused: "already_invited" };
+  if (placesTaken(state, now) >= MAX_HELPERS) return { ok: false, refused: "helper_limit" };
   const made: Invite = { id, identity, createdAt: now, expiresAt: now + INVITE_LIFETIME_MS, status: "pending" };
   return { ok: true, state: { ...state, invites: [...state.invites, made] }, invite: made };
 }
@@ -106,11 +142,15 @@ export function revokeInvite(state: PeopleState, inviteId: string): RevokeInvite
 export type AcceptResult =
   | { readonly answer: "joined"; readonly shop: string; readonly state: PeopleState; readonly helper: Helper }
   | { readonly answer: "wrong_account"; readonly shop: string }
-  | { readonly answer: "expired" | "already_used" | "revoked" | "unknown" };
+  | { readonly answer: "expired" | "already_used" | "revoked" | "unknown" | "helper_limit" };
 
 /// Someone opens an invite link. Only `joined` and `wrong_account` name the shop: an expired, used, revoked or
 /// unknown invite shows nothing about it. Expiry is checked before the account, so a stranger holding an old
 /// link learns nothing. A `wrong_account` leaves the invite unused for the person it was meant for.
+///
+/// A shop that already has `MAX_HELPERS` helpers answers the invited person `helper_limit` and leaves the invite as it
+/// was. `invite` never lets that happen to an invite made under the limit; it is here for an invite made before the limit
+/// existed, so no path gives a shop a fourth helper. It is checked after the account, so only the invited person learns it.
 export function acceptInvite(
   state: PeopleState, inviteId: string, account: Identity, helperId: string, sessionId: string, now: number,
 ): AcceptResult {
@@ -120,6 +160,7 @@ export function acceptInvite(
   if (found.status === "used") return { answer: "already_used" };
   if (now >= found.expiresAt) return { answer: "expired" };
   if (!validIdentity(account) || !sameIdentity(found.identity, account)) return { answer: "wrong_account", shop: state.shop };
+  if (state.helpers.length >= MAX_HELPERS) return { answer: "helper_limit" };
   const helper: Helper = { id: helperId, identity: found.identity, joinedAt: now, sessions: [sessionId] };
   const next: PeopleState = {
     ...state,
@@ -256,6 +297,35 @@ export function canDecide(state: PeopleState, personId: string, kind: ApprovalKi
   if (found) return { ok: true, role: found.role };
   if (personId === state.ownerId || state.helpers.some((h) => h.id === personId)) return { ok: false, refused: "not_permitted" };
   return { ok: false, refused: "unknown_person" };
+}
+
+// ---------------------------------------------------------------- what a helper may see
+
+export type AccessResult =
+  | {
+    readonly ok: true;
+    readonly state: PeopleState;
+    readonly sees: HelperSees;
+    /// Each switch that changed, with what it is now, so the caller records each grant and each revoke on its own.
+    readonly changed: readonly { readonly access: HelperAccess; readonly on: boolean }[];
+  }
+  | { readonly ok: false; readonly refused: "not_a_helper" };
+
+/// The owner sets what one helper may see. Setting it to what it already is changes nothing and lists nothing changed.
+/// It adds no power to decide: approval-core's `mayDecide` answers the same for this helper whatever is set here.
+export function setAccess(state: PeopleState, helperId: string, sees: HelperSees): AccessResult {
+  const helper = state.helpers.find((h) => h.id === helperId);
+  if (!helper) return { ok: false, refused: "not_a_helper" };
+  const before = helperSees(helper);
+  const after: HelperSees = { sales: sees.sales === true, chats: sees.chats === true };
+  const changed = HELPER_ACCESS.filter((access) => before[access] !== after[access]).map((access) => ({ access, on: after[access] }));
+  if (changed.length === 0) return { ok: true, state, sees: before, changed };
+  return {
+    ok: true,
+    state: { ...state, helpers: state.helpers.map((h) => (h.id === helperId ? { ...h, sees: after } : h)) },
+    sees: after,
+    changed,
+  };
 }
 
 // ---------------------------------------------------------------- removal

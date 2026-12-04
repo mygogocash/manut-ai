@@ -89,6 +89,10 @@ export const AUDIT_ACTIONS = [
   "away.set",
   "away.cleared",
   "request.passed_on",
+  // The owner letting one helper see more than the requests that wait, or taking it back (item 237i, people-store.ts):
+  // one entry for each switch that changed, naming the helper by their id and the switch (`access`: `sales` or `chats`).
+  "helper.access_granted",
+  "helper.access_revoked",
   // Several shops (shops.ts, people-store.ts): the operator links or unlinks the account the shop's owner signs in with,
   // and that account opens the shop. Each names the link by its id, never the account itself or the code. A device's
   // sign-out ends its own shop session, an owner's or a helper's, and names the account or the helper by its id too.
@@ -227,6 +231,8 @@ export const AUDIT_SUBJECT_KEYS = [
   "checkoutId",
   // A member of the AI team, by its roster id (`nam`, `pim`, `ton`, routine-store.ts), added or removed by the owner.
   "memberId",
+  // Which of a helper's two switches the owner turned on or off (`sales`, `chats`; `HELPER_ACCESS` in @manut/people-rules).
+  "access",
 ] as const;
 export type AuditSubject = Partial<Record<(typeof AUDIT_SUBJECT_KEYS)[number], string>>;
 

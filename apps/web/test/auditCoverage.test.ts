@@ -58,6 +58,8 @@ const API_AUDIT_ACTIONS = [
   "away.set",
   "away.cleared",
   "request.passed_on",
+  "helper.access_granted",
+  "helper.access_revoked",
   "owner.linked",
   "owner.unlinked",
   "owner.session_opened",

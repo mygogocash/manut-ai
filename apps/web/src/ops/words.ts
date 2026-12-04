@@ -549,6 +549,11 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
     return name ? `ended ${name}'s cover` : "ended the cover";
   },
   "request.passed_on": (_entry, { ownerName }) => `passed a request on to ${ownerName}`,
+  // The owner letting one helper see more than the requests, or taking it back (item 237i): one entry per switch.
+  "helper.access_granted": (entry, { names }) =>
+    `let ${nameOf(names, entry.subject.helperId) ?? "a helper"} see ${accessWords(entry.subject.access)}`,
+  "helper.access_revoked": (entry, { names }) =>
+    `stopped ${nameOf(names, entry.subject.helperId) ?? "a helper"} seeing ${accessWords(entry.subject.access)}`,
   // The owner's linked account and the shop sessions (docs/several-shops.md). The log holds the link's id only, never the
   // account itself, so the words say whose account by the shop's owner. A device signing in or out is the account's or the
   // helper's own doing, so it is said of them.
@@ -664,6 +669,11 @@ function monthOfEntry(entry: AuditEntry): string {
   return entry.subject.month ? ` in ${monthName(entry.subject.month)}` : "";
 }
 
+/// What one of a helper's two switches lets them see, as the People board says it (`HELPER_ACCESS` in @manut/people-rules).
+function accessWords(access: string | undefined): string {
+  return access === "sales" ? "sales and the AI budget" : access === "chats" ? "customer chats and orders" : "more of the shop";
+}
+
 /// The words for the kind of step an entry is about, read off the ids it names: a write's carry the request, a sign-in's the
 /// grant, and a step the vault did not find (a report for an unknown step) names the outpost alone, so it is said in general.
 function stepWords(entry: AuditEntry, words: { write: string; signIn: string; other: string }): string {
@@ -680,6 +690,8 @@ const PEOPLE_CHANGE_ACTIONS: ReadonlySet<string> = new Set([
   "helper.left",
   "away.set",
   "away.cleared",
+  "helper.access_granted",
+  "helper.access_revoked",
   "owner.linked",
   "owner.unlinked",
 ]);
@@ -939,6 +951,8 @@ const SUBJECT_LABELS: readonly (readonly [string, string])[] = [
   ["checkoutId", "Stripe checkout"],
   // A member of the AI team, by its roster id (`nam`, `pim`, `ton`).
   ["memberId", "team member"],
+  // Which of a helper's two switches the owner turned on or off (`sales`, `chats`).
+  ["access", "helper may see"],
 ];
 
 export function auditSubjectText(subject: Record<string, string>): string {
@@ -1600,6 +1614,8 @@ export function peopleErrorText(error: unknown): string {
         return "That account already has an invite waiting. Send its link, or cancel it first.";
       case "already_helper":
         return "That person is already a helper.";
+      case "helper_limit":
+        return "A shop can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first.";
       case "bad_identity":
         return "Write a LINE ID, or an email address like name@example.com.";
       case "invalid_request":
