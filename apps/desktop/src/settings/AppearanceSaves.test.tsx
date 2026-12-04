@@ -135,6 +135,43 @@ describe("Settings > Appearance, used", () => {
     expect(markOf("theme-pick").textContent).toBe("Saved");
   });
 
+  describe("Faces move (item 322), a row that saves like the others", () => {
+    const faces = () => q<HTMLButtonElement>("faces-move");
+
+    it("saves at once from the switch and says Saved by its row and no other", async () => {
+      act(() => store.actions.setLook({ faces: "move" }));
+      expect(faces().getAttribute("aria-checked")).toBe("true");
+      await act(async () => faces().click());
+      expect(store.getState().ui.look.faces).toBe("still");
+      expect(faces().getAttribute("aria-checked")).toBe("false");
+      expect(markOf("faces-move").textContent).toBe("Saved");
+      expect(markOf("width-seg").textContent).toBe("");
+      await act(async () => faces().click());
+      expect(store.getState().ui.look.faces).toBe("move");
+    });
+
+    it("is off and out of reach while the system asks for less motion, says why, and says nothing when pressed; the saved choice stays", async () => {
+      act(() => store.actions.setLook({ faces: "move" }));
+      const original = window.matchMedia;
+      const asked = (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)", media: query, addEventListener() {}, removeEventListener() {} });
+      Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: asked });
+      try {
+        // the system's setting is read as the page opens, so the page is opened again under it
+        act(() => root.unmount());
+        root = createRoot(host);
+        act(() => root.render(<Appearance />));
+        expect(faces().getAttribute("aria-checked")).toBe("false");
+        expect(faces().disabled).toBe(true);
+        expect(q("faces-hint").textContent).toBe("Off while your computer is set to reduce motion");
+        await act(async () => faces().click());
+        expect(store.getState().ui.look.faces).toBe("move");
+        expect(markOf("faces-move").textContent).toBe("");
+      } finally {
+        Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: original });
+      }
+    });
+  });
+
   describe("the name of a theme of the person's own", () => {
     beforeEach(() => {
       act(() => store.actions.setLook({ palette: harbor.id }));
