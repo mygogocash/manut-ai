@@ -25,13 +25,13 @@
   border: 1px solid var(--line-strong);
   box-shadow: var(--pop-shadow);
   color: var(--body);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   line-height: 1.5;
   animation: var(--anim-arrive);
 }
 .imp-t {
   margin: 0 0 8px;
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 600;
   color: var(--ink);
 }
@@ -67,7 +67,7 @@
   color: var(--muted);
 }
 .imp-lk {
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 500;
   color: var(--muted);
   text-decoration: underline;
@@ -125,7 +125,7 @@ label.imp-row:hover {
 }
 .imp-n2 {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -164,7 +164,7 @@ label.imp-row:hover {
   border-radius: 999px;
   border: 1px solid var(--line);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-11);
 }
 .imp-f {
   display: flex;
@@ -176,7 +176,7 @@ label.imp-row:hover {
   height: 28px;
   padding: 0 12px;
   border-radius: var(--r);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 560;
   color: var(--body);
   background: var(--seg-on);

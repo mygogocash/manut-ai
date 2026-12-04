@@ -23,7 +23,8 @@
 // first) is reverted, so the server goes back to the secret GitHub has.
 //
 // `WorkflowsView` draws a given state so a test can draw each one; `WorkflowsPage` reads the workflows store and acts.
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { WorkflowForm } from "./WorkflowForm";
 import "./workflows.css";
 import { t } from "../i18n";
 import { Toggle } from "../pages/kit";
@@ -145,6 +146,10 @@ export interface WorkflowsViewProps {
   onKeptText: (text: string) => void;
   onKeptSave: () => void;
   onShowFolder: () => void;
+  /** item 271: the form that writes a workflow, when open (`form`), the button that opens it, and the file it last saved */
+  form?: ReactNode;
+  onNewWorkflow?: () => void;
+  savedFile?: string | null;
   onRunNow: (file: string) => void;
   onOpenLane: (session: string) => void;
   onStopAfter: (file: string) => void;
@@ -446,6 +451,19 @@ export function WorkflowsView(p: WorkflowsViewProps) {
           </button>
         </div>
       )}
+      {p.form}
+      {!p.form && p.onNewWorkflow && (
+        <div className="wf-new">
+          <button type="button" className="st-btn" onClick={p.onNewWorkflow} disabled={p.folder.state === "link"} data-testid="workflows-new">
+            {t("wfform.new")}
+          </button>
+        </div>
+      )}
+      {p.savedFile && (
+        <p className="st-note" role="status" data-testid="workflows-saved">
+          {t("wfform.saved", { file: p.savedFile })}
+        </p>
+      )}
       {readable.length === 0 && bad.length === 0 && (
         <p className="st-note" data-testid="workflows-none">
           {t("wf.none")}
@@ -585,6 +603,9 @@ export function WorkflowsPage() {
   const app = useStore();
   const [keptText, setKeptText] = useState(String(settings.skippedKept));
   const [now, setNow] = useState(() => Date.now());
+  // item 271: the form that writes a workflow, and the file it saved last
+  const [formOpen, setFormOpen] = useState(false);
+  const [savedFile, setSavedFile] = useState<string | null>(null);
   // the folder is read again as the page opens, so a file saved a moment ago is listed
   useEffect(() => {
     void getWorkflows().refresh();
@@ -646,6 +667,26 @@ export function WorkflowsPage() {
         const n = keptOf(keptText);
         if (n !== null) getWorkflows().setSkippedKept(n);
       }}
+      onNewWorkflow={() => {
+        setSavedFile(null);
+        setFormOpen(true);
+      }}
+      savedFile={savedFile}
+      form={
+        formOpen ? (
+          <WorkflowForm
+            agents={ss.agents}
+            files={wf.files}
+            onCancel={() => setFormOpen(false)}
+            onSaved={(file) => {
+              setFormOpen(false);
+              setSavedFile(file);
+              // read the folder again so the new card shows, not yet allowed
+              void getWorkflows().refresh();
+            }}
+          />
+        ) : null
+      }
       onShowFolder={() => {
         void (async () => {
           try {

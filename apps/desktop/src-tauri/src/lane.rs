@@ -1906,32 +1906,46 @@ pub fn list(home: &Path, cwd: &Path) -> Result<Vec<Kept>, String> {
     let risky = git.config_risk(cwd).is_some();
     let mut mine: Vec<Record> = records(home).into_iter().map(|(_, r)| r).filter(|r| real(Path::new(&r.repo)) == repo).collect();
     mine.sort_by(|a, b| b.made.cmp(&a.made).then_with(|| a.worktree.cmp(&b.worktree)));
-    Ok(mine
-        .into_iter()
-        .enumerate()
-        .map(|(i, r)| {
-            let wt = PathBuf::from(&r.worktree);
-            let exists = fs::symlink_metadata(&wt).map(|m| m.is_dir()).unwrap_or(false);
-            // and each lane's folder is read only when its own config does not either: a lane has a worktree config and a
-            // modules folder of its own (a submodule checked out in it), which the repository's read does not see
-            let read = exists && i < STATUS_MAX && !risky && git.config_risk(&wt).is_none();
-            let dir = if r.prefix.is_empty() { wt.clone() } else { wt.join(&r.prefix) };
-            Kept {
-                dir: dir.to_string_lossy().into_owned(),
-                changed: if read { git.changed(&wt) } else { None },
-                ahead: if read { git.ahead(&wt, &r) } else { None },
-                unpushed: if read { git.unpushed(&wt, &r.branch) } else { None },
-                ignored: if read { git.ignored_own(&wt, &r.prefix).map(|mut v| { v.truncate(IGNORED_SHOWN); v }).unwrap_or_default() } else { Vec::new() },
-                // read even where the config names a program: only the index and the modules folder are looked at
-                submodules: exists && i < STATUS_MAX && git.submodules(&wt) == Some(true),
-                exists,
-                worktree: r.worktree,
-                branch: r.branch,
-                base: r.base,
-                made: r.made,
-            }
-        })
-        .collect())
+    Ok(mine.into_iter().enumerate().map(|(i, r)| kept_of(&git, r, i < STATUS_MAX, risky)).collect())
+}
+
+/// One lane's row as the list shows it. `read`: whether its folder is looked at at all (the list reads the newest
+/// [`STATUS_MAX`] only). `risky`: the repository's own config names a program, so no count is read. A lane's folder is read
+/// only when its own config does not name one either: a lane has a worktree config and a modules folder of its own (a
+/// submodule checked out in it), which the repository's read does not see. Submodules are read even where `risky`: only the
+/// index and the modules folder are looked at.
+fn kept_of(git: &Git, r: Record, read: bool, risky: bool) -> Kept {
+    let wt = PathBuf::from(&r.worktree);
+    let exists = fs::symlink_metadata(&wt).map(|m| m.is_dir()).unwrap_or(false);
+    let reads = read && !risky && exists && git.config_risk(&wt).is_none();
+    let dir = if r.prefix.is_empty() { wt.clone() } else { wt.join(&r.prefix) };
+    Kept {
+        dir: dir.to_string_lossy().into_owned(),
+        changed: if reads { git.changed(&wt) } else { None },
+        ahead: if reads { git.ahead(&wt, &r) } else { None },
+        unpushed: if reads { git.unpushed(&wt, &r.branch) } else { None },
+        ignored: if reads { git.ignored_own(&wt, &r.prefix).map(|mut v| { v.truncate(IGNORED_SHOWN); v }).unwrap_or_default() } else { Vec::new() },
+        // read even where the config names a program: only the index and the modules folder are looked at
+        submodules: read && exists && git.submodules(&wt) == Some(true),
+        exists,
+        worktree: r.worktree,
+        branch: r.branch,
+        base: r.base,
+        made: r.made,
+    }
+}
+
+/// What is in one lane's folder, read by itself (item 256): the list reads only the newest [`STATUS_MAX`] folders of a
+/// repository, so a page asks for the rest one at a time, as the person looks at them. Only reads. `not_a_lane` for a folder
+/// the app did not make ([`own_lane`]); a repository whose own config names a program is not read further, as in [`list`], and
+/// its counts stay null.
+pub fn status(home: &Path, worktree: &str) -> Result<Kept, String> {
+    let (_, _, rec) = own_lane(home, worktree)?;
+    let git = Git::automatic(home)?;
+    let project = PathBuf::from(&rec.project);
+    // the repository's config is read from the developer's folder the lane was made from; with that folder gone nothing is read
+    let risky = !project.is_dir() || git.config_risk(&project).is_some();
+    Ok(kept_of(&git, rec, true, risky))
 }
 
 /// The developer's folders the app's lanes were made from, one each, while they are there: the Code page lists a project whose
@@ -2593,6 +2607,32 @@ pub(crate) mod tests {
         assert_eq!(list(&home, Path::new(&a.dir)).unwrap().len(), 2);
         assert_eq!(list(&home, &other).unwrap().len(), 1);
         assert_eq!(list(&home, &home).unwrap(), vec![]);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn reads_the_folder_past_the_newest_twenty_by_itself_and_refuses_one_the_app_did_not_make() {
+        let Some((home, d)) = repo("status") else { return };
+        let mut made = Vec::new();
+        for n in 0..=STATUS_MAX {
+            made.push(make(&home, &d, &names(&[&format!("kit/n{n}")])).unwrap());
+        }
+        // every folder has one changed file, so a count that is not read shows as null and one that is read as 1
+        for m in &made {
+            fs::write(Path::new(&m.dir).join("a.txt"), "changed\n").unwrap();
+        }
+        let got = list(&home, &d).unwrap();
+        assert_eq!(got.len(), STATUS_MAX + 1);
+        let unread: Vec<&Kept> = got.iter().filter(|k| k.exists && k.changed.is_none()).collect();
+        assert_eq!(unread.len(), 1, "only the one past the newest twenty is left unread");
+        let k = status(&home, &unread[0].worktree).unwrap();
+        assert_eq!((k.worktree.as_str(), k.exists, k.changed, k.ahead), (unread[0].worktree.as_str(), true, Some(1), Some(0)));
+        // what the list says of a folder it did read, status says the same
+        let read = got.iter().find(|k| k.changed.is_some()).unwrap();
+        assert_eq!(&status(&home, &read.worktree).unwrap(), read);
+        // nothing the app did not make is read
+        assert_eq!(status(&home, d.to_str().unwrap()), Err("not_a_lane".into()));
+        assert_eq!(status(&home, "relative/path"), Err("not_a_lane".into()));
         let _ = fs::remove_dir_all(home);
     }
 

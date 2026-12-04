@@ -195,7 +195,7 @@
   padding: 0 10px 0 16px;
   font-weight: 600;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   flex: none;
 }
 .details-id {
@@ -207,7 +207,7 @@
 .details-id b {
   display: block;
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
 }
 .details-id > div {
   min-width: 0;
@@ -219,7 +219,7 @@
   height: 24px;
   padding: 0 9px;
   border-radius: var(--r-sm);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   color: var(--muted);
   background: var(--raise);
 }
@@ -229,7 +229,7 @@
 }
 .details-id span {
   display: block;
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -237,7 +237,7 @@
 }
 .details-id span.mono {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--fs-10-5);
 }
 
 /* header (shared by chat and settings) */
@@ -253,7 +253,7 @@
 .head-title {
   font-weight: 600;
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
   letter-spacing: -0.005em;
 }
 /* a page's back arrow sits on the header's left padding, so the title keeps its place beside it */
@@ -275,6 +275,6 @@
 }
 .plain-note {
   padding: 18px 28px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
 }

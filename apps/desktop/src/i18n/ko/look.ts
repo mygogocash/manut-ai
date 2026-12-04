@@ -14,7 +14,7 @@ export const look: Record<keyof typeof en, string> = {
   "look.solidHint": "내 메시지는 강조색으로",
   "look.openHint": "봇은 페이지에 바로 쓰고, 내 말만 말풍선에",
   "look.size": "글자 크기",
-  "look.sizeHint": "메시지와 입력창",
+  "look.sizeHint": "앱에서 읽는 모든 글자",
   "look.small": "작게",
   "look.medium": "보통",
   "look.large": "크게",

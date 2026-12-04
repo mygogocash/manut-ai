@@ -2,8 +2,9 @@
 //! person keeps there (its name, the project, the coding agent, the steps and an optional time); the page reads and checks
 //! each one (`src/workflows/file.ts`) and runs it as a lane of its own, through the same chat start a person's own lane uses.
 //!
-//! The shell only reads here, and makes the folder when the page's Show folder asks for it. It never writes, renames or
-//! deletes a file in the folder, so a file it cannot read stays exactly as the person left it, listed with the reason:
+//! The shell reads here, makes the folder when the page's Show folder asks for it, and writes one NEW file when the form's
+//! Save asks ([`write_new`], item 271). It never replaces, renames or deletes a file in the folder, so a file it cannot read
+//! stays exactly as the person left it, listed with the reason:
 //!
 //! - only the folder's own files are read: dot-files and subfolders are left alone, and so is a file whose name does not
 //!   end in `.json` (a note or a README beside the workflows is not a workflow);
@@ -170,6 +171,39 @@ pub fn make(home: &Path) -> Result<PathBuf, String> {
     }
     std::fs::create_dir_all(&dir).map_err(|_| "unwritable".to_string())?;
     Ok(dir)
+}
+
+/// The form's Save (item 271): writes a NEW workflow file `name` holding `text`, and answers its path. It never replaces,
+/// renames or deletes a file: the text goes to a temporary file first and is then hard-linked to its name, which fails when
+/// the name is taken, so a person's own file is never overwritten, not even by a race, and the folder never holds a
+/// half-written workflow. Nothing here allows the workflow to run: the file is read and checked like any other, and the person
+/// still reads its steps and allows it (item 91). Codes: `name`, `too_big`, `link`, `exists`, `unwritable`.
+pub fn write_new(home: &Path, name: &str, text: &str) -> Result<PathBuf, &'static str> {
+    if !plain_name(name) {
+        return Err("name");
+    }
+    if text.len() as u64 > FILE_MAX {
+        return Err("too_big");
+    }
+    let dir = make(home).map_err(|e| if e == "link" { "link" } else { "unwritable" })?;
+    let dst = dir.join(name);
+    if std::fs::symlink_metadata(&dst).is_ok() {
+        return Err("exists");
+    }
+    // a dot-file name is never listed, so a leftover of a crash is never read as a workflow
+    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let wrote = o.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
+    let linked = wrote.and_then(|_| std::fs::hard_link(&tmp, &dst));
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(dst),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err("exists"),
+        Err(_) => Err("unwritable"),
+    }
 }
 
 /// The longest project path read.
@@ -541,6 +575,47 @@ mod tests {
         // again: the same folder, nothing else
         assert_eq!(make(&h.0).unwrap(), made);
         assert_eq!(read(&h.0).state, State::Ok);
+    }
+
+    #[test]
+    fn save_writes_a_new_file_and_never_replaces_one() {
+        let h = Home::new("write");
+        let text = "{\"name\":\"A\"}\n";
+        let path = write_new(&h.0, "a.json", text).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+        // the folder was made, and holds the file only: no temporary leftover
+        assert_eq!(names(&read(&h.0)), vec![("a.json", None)]);
+        assert_eq!(std::fs::read_dir(folder(&h.0)).unwrap().count(), 1);
+        // a second save under the same name is refused and the first text stays
+        assert_eq!(write_new(&h.0, "a.json", "other"), Err("exists"));
+        assert_eq!(std::fs::read_to_string(folder(&h.0).join("a.json")).unwrap(), text);
+    }
+
+    #[test]
+    fn save_refuses_a_bad_name_and_a_file_over_the_cap() {
+        let h = Home::new("write-bad");
+        for bad in ["a.txt", ".a.json", "../a.json", "a/b.json", "a b.json", ".json", ""] {
+            assert_eq!(write_new(&h.0, bad, "{}"), Err("name"), "{bad}");
+        }
+        assert_eq!(write_new(&h.0, "big.json", &"x".repeat(FILE_MAX as usize + 1)), Err("too_big"));
+        assert!(!folder(&h.0).exists(), "a refused save makes nothing");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_never_writes_through_a_link() {
+        let h = Home::new("write-link");
+        let real = h.0.join("elsewhere");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir_all(h.0.join(".manut")).unwrap();
+        std::os::unix::fs::symlink(&real, folder(&h.0)).unwrap();
+        assert_eq!(write_new(&h.0, "a.json", "{}"), Err("link"));
+        assert_eq!(std::fs::read_dir(&real).unwrap().count(), 0);
+        // a link where the file would go is a name that is taken
+        std::fs::remove_file(folder(&h.0)).unwrap();
+        let dir = h.dir();
+        std::os::unix::fs::symlink(h.0.join("nowhere"), dir.join("b.json")).unwrap();
+        assert_eq!(write_new(&h.0, "b.json", "{}"), Err("exists"));
     }
 
     /// Item 91: every folder a workflow's `project` may name, as the disk has it, and what the check says of each. Only a

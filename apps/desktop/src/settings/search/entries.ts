@@ -14,7 +14,7 @@ import type { Key } from "../../i18n";
 import { ACTION_WORDS, actionHint, FIXED_WHY, fixedKeys, GROUP_OF, GROUP_WORDS, listedKeyActions } from "../../app/keyList";
 import { isMacHere } from "../../app/keys";
 import { isAppStore } from "../../appStore";
-import { isNightlyBuild } from "../../sidebar/updateChannel";
+import { holdsAlphaKey } from "../../sidebar/updateChannel";
 
 /** One row of a page, by the dictionary keys of its words. */
 export interface Entry {
@@ -108,7 +108,7 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
         ["suggest.agents", "titles.agentsHint"],
       ),
       ...under("set.system", ["win.close", mac() ? "win.closeHint" : "win.closeHintOther"], ["awake.title", "awake.hint"]),
-      isAppStore() ? { group: "set.system", title: "set.updates", hint: "set.updatesHint" } : { group: "set.system", title: "set.updates", hint: isNightlyBuild() ? "set.updatesChannelNote" : "set.updatesStableNote" },
+      isAppStore() ? { group: "set.system", title: "set.updates", hint: "set.updatesHint" } : { group: "set.system", title: "set.updates", hint: holdsAlphaKey() ? "set.updatesAlphaNote" : "set.updatesStableNote" },
       ...under("set.runtime", ["set.connection"]),
     ],
   },

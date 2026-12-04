@@ -354,6 +354,27 @@ describe("what comes by the local road (R9, R10)", () => {
     expect(h.chats.done).toEqual([{ action: "stop", chat: "buddy" }]);
   });
 
+  it("sends each of one device's channels every event of its own chat in front and only the other's state (item 278b)", async () => {
+    const door = new FakeLocalDoor();
+    const h = macHarness({ localDoor: door.shell });
+    await turnOn(h);
+    const { by } = await paired(h, door);
+    await h.remote.turnLocalOn();
+    const viaRelay = await by("relay");
+    const viaDoor = await by("local");
+    await waitFor(() => door.openDevices === 1);
+    await viaRelay.request({ t: "open", chat: "buddy" });
+    await viaDoor.request({ t: "open", chat: "kit" });
+    h.chats.update("buddy", (items) => [...items, { kind: "message", id: "m3", role: "assistant", text: "Sent", ts: 1_800_000_400 }], { working: false, step: null });
+    h.chats.update("kit", (items) => [...items, { kind: "message", id: "k2", role: "assistant", text: "Counting the stock", ts: 1_800_000_400 }], { working: true, step: "Counting" });
+    h.remote.publish();
+    const kinds = (messages: Record<string, unknown>[]) => messages.map((m) => [m.chat, (m.event as { k: string }).k]);
+    expect(kinds(await viaRelay.pushed(3)), "by the relay").toEqual([["buddy", "state"], ["buddy", "message"], ["kit", "state"]]);
+    expect(kinds(await viaDoor.pushed(3)), "by the door").toEqual([["buddy", "state"], ["kit", "state"], ["kit", "message"]]);
+    // Nothing else reached either: the other chat's message was held back from each.
+    for (const session of [viaRelay, viaDoor]) expect(await session.pushed(1, 200).catch(() => [])).toEqual([]);
+  });
+
   it("reports the road in its status, which is read inside the channel", async () => {
     const work: MachineWork = { start: async () => ({ ok: false, why: "no" }), status: async () => ({ name: "Mini", memory: null, atOnce: 2, working: 0, waiting: 0, disk: { level: "ok", free: 100 }, agents: [] }),
       projects: async () => [], send: async () => null, picture: async () => null };

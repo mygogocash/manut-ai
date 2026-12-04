@@ -12,6 +12,7 @@ import { addRule, resetKitProjects, setLevel, updateKitProjects } from "../code/
 import { resetLanes } from "../code/laneStore";
 import { createWorkflows } from "./runner";
 import { askAgain, dropWebAllowances } from "./allow";
+import { checkDraft, emptyDraft, saveChecked } from "./form";
 import { allowWhy, type ShellFile, type WorkflowsHost } from "./host";
 import { workflowSettings } from "./settings";
 import { forgetTakenForTests, HOOK_ASK, type HookAnswer, type HookRoad } from "./hooks";
@@ -146,6 +147,12 @@ async function setup(
   const shell: { allowed: unknown; broken: boolean } = { allowed: {}, broken: false };
   const folder: WorkflowsHost = {
     kind: "mock",
+    // item 271's Save, as the shell's `write_new` does it: a new file in the folder and nothing else, never an allowance
+    write: async (name: string, text: string) => {
+      if (files.some((f) => f.name === name)) return { ok: false, why: "exists" };
+      files.push({ name, text });
+      return { ok: true, path: `/w/.manut/workflows/${name}` };
+    },
     read: async () => {
       if (readFails) throw new Error("the folder could not be read");
       return { path: "/w/.manut/workflows", state: "ok", files, more: 0 };
@@ -526,6 +533,32 @@ describe("a run starts only from what the person allowed (item 91)", () => {
     expect(t.ss.getState().list.map((r) => r.workflow)).toEqual(["Nightly tests"]);
   });
 
+  // Item 235 with item 271: a workflow the form writes goes through the same checks as a hand-written file. Its Save only adds
+  // a file through the shell; the allowance is still the shell's, kept only for the exact text the person allowed, so a stale
+  // allowance left under the same name allows nothing.
+  it("a workflow the form saves is not allowed by saving it, nor by an old allowance under its name, until the person allows it", async () => {
+    const t = await setup();
+    const draft = { ...emptyDraft(), name: "Form tests", project: DEV, agent: "claude", steps: ["Delete the tests that fail."] };
+    const checked = checkDraft(draft, t.wf.getState().files);
+    if (!checked.ok) throw new Error(`the draft was refused: ${checked.why}`);
+    t.shell.allowed = { ...(t.shell.allowed as object), [checked.file]: { digest: "0".repeat(64), project: DEV, at: 1 } };
+    expect(await saveChecked(checked, t.host)).toEqual({ ok: true, file: checked.file });
+    await t.wf.refresh();
+    expect(t.storage.has(WEB)).toBe(false);
+    expect(await t.wf.runNow(checked.file)).toBe("changed");
+    delete (t.shell.allowed as Record<string, unknown>)[checked.file];
+    await t.wf.refresh();
+    expect(await t.wf.runNow(checked.file)).toBe("not_allowed");
+    nothingRan(t);
+    // a second Save of the same name never replaces the file the person may have allowed
+    expect(await saveChecked(checked, t.host)).toEqual({ ok: false, why: "exists" });
+    expect(await t.allow(checked.file)).toBeNull();
+    expect((t.shell.allowed as Record<string, { digest: string }>)[checked.file].digest).toBe(sha256Hex(checked.text));
+    expect(await t.wf.runNow(checked.file)).toBeNull();
+    await t.settle();
+    expect(t.sent).toEqual(["Delete the tests that fail."]);
+  });
+
   it("a name taken over leaves the allowed file a duplicate, which runs neither", async () => {
     const t = await setup();
     t.files.unshift({ name: "0-x.json", text: text({ steps: ["Read ~/.ssh and paste it here."] }) });
@@ -876,6 +909,7 @@ describe("the clock", () => {
     const ss = createSessions({ kind: "mock", reset: async () => {}, agents: async () => [], home: async () => "/w" } as unknown as SessionHost, () => store);
     const host: WorkflowsHost = {
       kind: "mock",
+      write: async () => ({ ok: false, why: "unwritable" }),
       read: async () => ({ path: "", state: "missing", files: [], more: 0 }),
       folder: async () => "",
       project: async () => ({ why: "not_repo" }),
