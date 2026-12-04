@@ -11,7 +11,10 @@
 //
 // Hundreds of chats are drawn fifty at a time: the list draws more when its end scrolls into view, and a "Show more" button at the
 // end does the same for the keyboard, handing the focus to the first chat it draws.
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+//
+// The pinned chats are put in order by hand (item 258, pinnedDrag.ts): one is dragged onto another pinned chat and takes its place,
+// or moved one place with Alt+Up and Alt+Down while it has the focus. Only a pinned chat moves and only a pinned chat takes a move.
+import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { t, type Key } from "../i18n";
 import { isMacHere } from "../app/keys";
 import { Icon } from "../ui/icons";
@@ -19,9 +22,13 @@ import { dragRef, type ThreadRef } from "../chat/box/threadContext";
 import { askRemoval, removeEntry } from "../threads/RemoveConversation";
 import type { ConversationRef } from "../threads/removeAsk";
 import { byChatDay, CHAT_PAGE, type ChatDay } from "./menu";
+import { acceptsPinned, dropPinned, keyMovePinned, startPinnedDrag } from "./pinnedDrag";
 import { MoreButton, useRowMenu } from "./RowMenu";
 import { useRowMarks } from "./rows";
 import { useRowSelect, useSelectionEscape, type RowSelect } from "./useRowSelect";
+
+/** No pinned chats to move among: what a row that is not in the pinned group is given. */
+const NO_KEYS: readonly string[] = [];
 
 /** A chat as the list names it, and what opens it. */
 export interface RecentItem {
@@ -60,8 +67,9 @@ const DAY_WORDS: Record<ChatDay, Key> = {
   earlier: "menu.day.earlier",
 };
 
-/** One chat: the row, its dot, its "···" and the menu of what can be done to it, to it alone or to every row selected with it. */
-export function ChatRow({ item, select, offline = false, arriving }: { item: RecentItem; select: RowSelect; offline?: boolean; arriving?: RefObject<string | null> }) {
+/** One chat: the row, its dot, its "···" and the menu of what can be done to it, to it alone or to every row selected with it.
+ *  `pinned` is the keys of the pinned rows as drawn, the places a pinned row can be moved among; a row that is not pinned is given none. */
+export function ChatRow({ item, select, offline = false, arriving, pinned = NO_KEYS }: { item: RecentItem; select: RowSelect; offline?: boolean; arriving?: RefObject<string | null>; pinned?: readonly string[] }) {
   const marks = useRowMarks();
   const button = useRef<HTMLButtonElement>(null);
   // the first chat "Show more" drew while it had the focus takes the focus as it is drawn, and only then (ChatList's drawMore)
@@ -75,11 +83,19 @@ export function ChatRow({ item, select, offline = false, arriving }: { item: Rec
   const menu = useRowMenu({ rowKey: item.rowKey ?? "", kind: "chat", mark: item.rowKey ? marks[item.rowKey] : undefined, name: many ? t("row.count", { n: keys.length }) : item.title, working: item.working, keys, extra: item.remove ? removeEntry(item.remove, { offline }) : undefined });
   const selected = select.selected(item.rowKey);
   const dot = item.needs ? "wait" : item.working ? "live" : null;
+  // Only a pinned row with a key moves, and only among two or more pinned rows (pinnedDrag.ts).
+  const movable = item.place === "pinned" && !!item.rowKey && pinned.length > 1 ? item.rowKey : null;
+  const drag = item.drag ? dragRef(item.drag) : null;
   const onKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
     // the one removal question, as the menu's Delete… opens it; it is the menu's to refuse while offline
     if (item.remove && !offline && isDeleteKey(e, isMacHere())) {
       e.preventDefault();
       askRemoval(item.remove);
+      return;
+    }
+    // Alt+Up and Alt+Down move a pinned row one place
+    if (movable && keyMovePinned(e, pinned, movable)) {
+      e.preventDefault();
       return;
     }
     select.keyDown(e, item.rowKey);
@@ -92,8 +108,45 @@ export function ChatRow({ item, select, offline = false, arriving }: { item: Rec
       data-row-key={item.rowKey}
       data-sel={selected || undefined}
       onContextMenu={item.rowKey ? menu.onContextMenu : undefined}
+      // a move dropped here takes this row's place; anything else dragged over it (a chat on its way to a box) is left alone
+      onDragOver={
+        movable
+          ? (e) => {
+              if (!acceptsPinned(e.dataTransfer)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+            }
+          : undefined
+      }
+      onDrop={
+        movable
+          ? (e) => {
+              if (!acceptsPinned(e.dataTransfer)) return;
+              e.preventDefault();
+              dropPinned(e.dataTransfer, pinned, movable);
+            }
+          : undefined
+      }
     >
-      <button ref={button} type="button" className="rec" title={item.title} onClick={(e) => select.click(e, item.rowKey, item.open)} onKeyDown={onKeyDown} {...(item.drag ? dragRef(item.drag) : {})} data-testid="menu-recent">
+      <button
+        ref={button}
+        type="button"
+        className="rec"
+        title={item.title}
+        onClick={(e) => select.click(e, item.rowKey, item.open)}
+        onKeyDown={onKeyDown}
+        // the drag that copies the chat into a box is also, from a pinned row, the one that moves it among the pinned
+        {...(drag
+          ? {
+              draggable: drag.draggable,
+              onDragStart: (e: ReactDragEvent<HTMLButtonElement>) => {
+                drag.onDragStart(e);
+                if (movable) startPinnedDrag(e, movable);
+              },
+            }
+          : {})}
+        data-testid="menu-recent"
+      >
         {item.place === "pinned" && (
           <span className="rec-pin" role="img" aria-label={t("row.pinned")} title={t("row.pinned")} data-testid="menu-recent-pin">
             <Icon name="pin" />
@@ -115,8 +168,8 @@ export function ChatRow({ item, select, offline = false, arriving }: { item: Rec
   );
 }
 
-/** A group of rows under its quiet heading. */
-function Group({ id, words, rows, select, offline, className, testId, arriving }: { id: string; words: string; rows: readonly RecentItem[]; select: RowSelect; offline: boolean; className?: string; testId?: string; arriving?: RefObject<string | null> }) {
+/** A group of rows under its quiet heading. `pinned`: the keys of the rows to put in order, for the Pinned group alone. */
+function Group({ id, words, rows, select, offline, className, testId, arriving, pinned }: { id: string; words: string; rows: readonly RecentItem[]; select: RowSelect; offline: boolean; className?: string; testId?: string; arriving?: RefObject<string | null>; pinned?: readonly string[] }) {
   return (
     <>
       <div className="sb-h" id={id}>
@@ -124,7 +177,7 @@ function Group({ id, words, rows, select, offline, className, testId, arriving }
       </div>
       <ul className={`sb-recent${className ? ` ${className}` : ""}`} aria-labelledby={id} data-testid={testId} data-arrive="sidebar" data-arrive-rows=".rec-li" data-flip-list>
         {rows.map((r) => (
-          <ChatRow key={r.key} item={r} select={select} offline={offline} arriving={arriving} />
+          <ChatRow key={r.key} item={r} select={select} offline={offline} arriving={arriving} pinned={pinned} />
         ))}
       </ul>
     </>
@@ -168,6 +221,8 @@ export function ChatList({ recent, working, loading = false, offline = false, no
   // the rows are one list to select in (item 94), in the order they are drawn
   const select = useRowSelect("recent", g.order.flatMap((r) => (r.rowKey ? [r.rowKey] : [])));
   useSelectionEscape();
+  // the pinned rows as drawn: the places a pinned row can be moved among
+  const pinnedKeys = g.pinned.flatMap((r) => (r.rowKey ? [r.rowKey] : []));
   const more = g.more > 0;
   const next = g.next;
   // Draws the next fifty. With the focus on "Show more" (pressed from the keyboard, or reached by Tab, which scrolls the list's
@@ -206,7 +261,7 @@ export function ChatList({ recent, working, loading = false, offline = false, no
   }
   return (
     <>
-      {g.pinned.length > 0 && <Group id="menu-pinned-h" words={t("row.pinned")} rows={g.pinned} select={select} offline={offline} testId="menu-pinned" />}
+      {g.pinned.length > 0 && <Group id="menu-pinned-h" words={t("row.pinned")} rows={g.pinned} select={select} offline={offline} testId="menu-pinned" pinned={pinnedKeys} />}
       {g.working.length > 0 && <Group id="menu-working-h" words={t("menu.working")} rows={g.working} select={select} offline={offline} className="sb-working" testId="menu-working" />}
       {g.days.map((d) => (
         <Group key={d.day} id={`menu-day-${d.day}-h`} words={t(DAY_WORDS[d.day])} rows={d.rows} select={select} offline={offline} testId={`menu-day-${d.day}`} arriving={arriving} />

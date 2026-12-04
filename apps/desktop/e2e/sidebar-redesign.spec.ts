@@ -147,6 +147,46 @@ test("Pin from the keyboard moves the chat out of Today into Pinned, and the foc
   await expect(pinned.getByTestId("row-more")).toBeFocused();
 });
 
+test("pinned chats are put in order with Alt+Down and Alt+Up on the focused row, or by dragging one onto another, and an unpinned chat cannot be dropped in (item 258)", async ({ page }) => {
+  const LOOSE = "A chat left unpinned";
+  await begin(page, "light", [...TITLES, LOOSE].map((title, i) => ({ title, ago: 60 * (i + 1), kind: "chat" })));
+  // pin the three from their menus; with the page's clock fixed they are pinned at one moment, so they sit as the chats do
+  for (const title of TITLES) {
+    const r = row(page, title);
+    await r.hover();
+    await r.getByTestId("row-more").click();
+    await page.getByTestId("row-menu").getByTestId("row-pin").click();
+    await expect(page.getByTestId("menu-pinned").locator(".rec-li").filter({ hasText: title })).toHaveCount(1);
+  }
+  const pinned = () => page.getByTestId("menu-pinned").locator(".rec-li .rec-t").allTextContents();
+  await expect.poll(pinned).toEqual(TITLES);
+
+  // Alt+Down twice on the same row, with no press in between to take the focus back: it moves down one place each time and keeps it
+  const first = row(page, TITLES[0]!).getByTestId("menu-recent");
+  await first.focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect.poll(pinned).toEqual([TITLES[1], TITLES[0], TITLES[2]]);
+  await expect(first).toBeFocused();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect.poll(pinned).toEqual([TITLES[1], TITLES[2], TITLES[0]]);
+  await expect(first).toBeFocused();
+  // Alt+Up on the one at the top changes nothing
+  await row(page, TITLES[1]!).getByTestId("menu-recent").focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  expect(await pinned()).toEqual([TITLES[1], TITLES[2], TITLES[0]]);
+
+  // a drag of the last pinned chat onto the first takes its place
+  await row(page, TITLES[0]!).getByTestId("menu-recent").dragTo(row(page, TITLES[1]!).getByTestId("menu-recent"));
+  await expect.poll(pinned).toEqual([TITLES[0], TITLES[1], TITLES[2]]);
+
+  // an unpinned chat dragged onto a pinned row changes nothing: only a pinned row carries the move, so it cannot enter the group
+  await row(page, LOOSE).getByTestId("menu-recent").dragTo(row(page, TITLES[2]!).getByTestId("menu-recent"));
+  // two frames for the page to draw what a drop would have changed, since nothing is to be waited for
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  expect(await pinned()).toEqual([TITLES[0], TITLES[1], TITLES[2]]);
+  await expect(page.getByTestId("menu-day-today").locator(".rec-li").filter({ hasText: LOOSE })).toHaveCount(1);
+});
+
 test("a long list: Done for now and Archive take a chat where it is not drawn, and the focus goes to the chat below it", async ({ page }) => {
   await begin(page, "light", LONG);
   // more chats than one page: Done for now's group comes after the last, so it is not drawn yet
