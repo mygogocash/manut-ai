@@ -53,6 +53,20 @@ export const NEXT_SUGGESTIONS: readonly NextSuggestion[] = [
   { id: "tests", label: "nextstep.s.tests", ask: "nextstep.s.testsAsk" },
 ];
 
+/** The Simple view's three starters (item 328; docs/design/redesign/flows/code.md, "Choose your view", Empty): what a shop asks Kit for
+ *  first. Each fills the box and sends nothing, as the developer's suggestions do. */
+export const OWNER_STARTERS: readonly NextSuggestion[] = [
+  { id: "order", label: "room.s.order", ask: "room.s.orderAsk" },
+  { id: "shop", label: "room.s.shop", ask: "room.s.shopAsk" },
+  { id: "prices", label: "room.s.prices", ask: "room.s.pricesAsk" },
+];
+
+/** What the box says over itself in the Simple view: the flow's empty room while there is nothing to show, else the box's own question
+ *  with a line in an owner's words. The developer's view keeps the box's own head. */
+export function simpleHead(nothing: boolean): { title: Key; text: Key } {
+  return nothing ? { title: "room.empty.title", text: "room.empty.text" } : { title: "nextstep.title", text: "room.next.text" };
+}
+
 /** The agents the box offers: the + menu's Chat with Kit rows, so never one that cannot ask before a tool runs (item 139), one turned
  *  off on Settings › Providers, or one that is not installed. */
 export const nextAgents = (agents: AgentInfo[] | null, recent: Recent[]): AgentInfo[] => (agents ? chatAgents(offeredAgents(agents), recent) : []);
@@ -97,22 +111,37 @@ export function fillNext(text: string, remount: () => void): void {
 
 // ---- views ----------------------------------------------------------------------------------------------------------
 
-/** The box's heading, the box itself (`box`), and the suggestions while the box is empty. No store: a test draws it as it is. */
-export function NextStepView({ box, empty, onFill }: { box: ReactNode; empty: boolean; onFill: (text: string) => void }) {
+/** The box's heading, the box itself (`box`), and the suggestions while the box is empty. No store: a test draws it as it is. The
+ *  Simple view passes its own head (`simpleHead`) and starters (`OWNER_STARTERS`); without them it is the developer's box. */
+export function NextStepView({
+  box,
+  empty,
+  onFill,
+  head = { title: "nextstep.title", text: "nextstep.text" },
+  suggestions = NEXT_SUGGESTIONS,
+  suggestLabel = "nextstep.suggest",
+}: {
+  box: ReactNode;
+  empty: boolean;
+  onFill: (text: string) => void;
+  head?: { title: Key; text: Key };
+  suggestions?: readonly NextSuggestion[];
+  suggestLabel?: Key;
+}) {
   return (
     <section className="next" aria-labelledby="next-h" data-testid="next-step">
       <div className="empty next-head">
         <span className="ico" aria-hidden="true">
           <MenuIcon row="code" />
         </span>
-        <h2 id="next-h">{t("nextstep.title")}</h2>
-        <p>{t("nextstep.text")}</p>
+        <h2 id="next-h">{t(head.title)}</h2>
+        <p>{t(head.text)}</p>
       </div>
       {box}
       {/* as Paradev's, they go once the box holds words, and come back when it is empty again */}
       {empty && (
-        <ul className="next-sugg" aria-label={t("nextstep.suggest")} data-testid="next-suggestions">
-          {NEXT_SUGGESTIONS.map((s) => (
+        <ul className="next-sugg" aria-label={t(suggestLabel)} data-testid="next-suggestions">
+          {suggestions.map((s) => (
             <li key={s.id}>
               <button type="button" className="next-s" title={t(s.ask)} onClick={() => onFill(t(s.ask))} data-testid={`next-s-${s.id}`}>
                 <Icon name="sparkle" />
@@ -202,8 +231,9 @@ export function NextToolsView({ c, agents, onAgent, onKitLevel }: { c: NextChips
 }
 
 /** The line under the box: the folder a lane is made from (a menu of the recent folders, Choose folder… and home, as the + menu's
- *  chip), then the branch it starts from, read only. */
-export function NextFootView({ c, recent, onFolder, onChoose }: { c: NextChips; recent: Recent[]; onFolder: (cwd: string) => void; onChoose: () => void }) {
+ *  chip), then the branch it starts from, read only. In the Simple view (`simple`) the folder is its name alone, in the chip and in its
+ *  menu, and the branch is not drawn: that view never shows a file path or a branch (docs/design/redesign/flows/code.md, Edge cases). */
+export function NextFootView({ c, recent, onFolder, onChoose, simple = false }: { c: NextChips; recent: Recent[]; onFolder: (cwd: string) => void; onChoose: () => void; simple?: boolean }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const name = c.folder ? folderName(c.folder) : t("sessions.findingHome");
@@ -215,7 +245,7 @@ export function NextFootView({ c, recent, onFolder, onChoose }: { c: NextChips; 
         key={`${testid}:${cwd}`}
         type="button"
         className={`ss-item${on ? " on" : ""}`}
-        title={cwd}
+        title={simple ? undefined : cwd}
         aria-pressed={on}
         onClick={() => {
           setOpen(false);
@@ -227,7 +257,7 @@ export function NextFootView({ c, recent, onFolder, onChoose }: { c: NextChips; 
           <Icon name={path ? "folder" : "home"} />
         </span>
         <span className="ss-n">{label}</span>
-        {path && <span className="ss-path">{parentPath(tildePath(cwd, c.home)) || tildePath(cwd, c.home)}</span>}
+        {path && !simple && <span className="ss-path">{parentPath(tildePath(cwd, c.home)) || tildePath(cwd, c.home)}</span>}
         <span className="ss-ck">{on && <CheckIcon />}</span>
       </button>
     );
@@ -239,7 +269,7 @@ export function NextFootView({ c, recent, onFolder, onChoose }: { c: NextChips; 
         <button
           type="button"
           className="ss-chip"
-          title={c.folder || undefined}
+          title={simple ? undefined : c.folder || undefined}
           aria-label={`${t("sessions.folder")}: ${name}`}
           aria-haspopup="dialog"
           aria-expanded={open}
@@ -274,7 +304,7 @@ export function NextFootView({ c, recent, onFolder, onChoose }: { c: NextChips; 
           </div>
         </Popover>
       </span>
-      {c.folder && c.branch !== null && (
+      {!simple && c.folder && c.branch !== null && (
         <span className="ss-chip ro next-branch" title={branchTip} data-testid="next-branch" data-branch={c.branch}>
           <Icon name="git-branch" />
           <span className="ss-chip-n">{c.branch ? t("nextstep.branch", { branch: c.branch }) : t("nextstep.noBranch")}</span>
@@ -314,8 +344,10 @@ function useBranch(folder: string): string | null {
 const emptyNow = () => !getDraft(NEXT_BOX).trim();
 
 /** The box on the Code page. `root` is the project the page shows ("" with none yet): the folder chip starts on it, else where a New
- *  session would (the last folder used, else home). */
-export function NextStep({ root }: { root: string }) {
+ *  session would (the last folder used, else home). `simple` draws it for the Simple view (item 328): the owner's starters, no path and
+ *  no branch, and over it the flow's empty room while `nothing` is being built, else the box's own question. What Send does is the same
+ *  in both views. */
+export function NextStep({ root, simple = false, nothing = false }: { root: string; simple?: boolean; nothing?: boolean }) {
   const ss = useSessions();
   const accounts = useAccounts();
   useEffect(() => {
@@ -374,10 +406,16 @@ export function NextStep({ root }: { root: string }) {
             recent={ss.recent}
             onFolder={setChosen}
             onChoose={() => void getSessions().pickFolder(folder || ss.home || "").then((got) => got && setChosen(got))}
+            simple={simple}
           />
         ) : undefined
       }
     />
   );
-  return <NextStepView box={box} empty={empty && ready} onFill={(text) => fillNext(text, () => setSeed((n) => n + 1))} />;
+  const fill = (text: string) => fillNext(text, () => setSeed((n) => n + 1));
+  return simple ? (
+    <NextStepView box={box} empty={empty && ready} onFill={fill} head={simpleHead(nothing)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />
+  ) : (
+    <NextStepView box={box} empty={empty && ready} onFill={fill} />
+  );
 }

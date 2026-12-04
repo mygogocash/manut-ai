@@ -18,7 +18,7 @@ import { resetKitAsks } from "./kitAsks";
 import { KitPanelView, offersNextStep } from "./KitPanel";
 import { laneRowOf } from "./Lanes";
 import { emptyLane } from "./lane";
-import { fillNext, NEXT_BOX, NEXT_SUGGESTIONS, NextFootView, nextAgent, nextAgents, nextLevel, NextStepView, NextToolsView, startNextLane, type NextChips } from "./NextStep";
+import { fillNext, NEXT_BOX, NEXT_SUGGESTIONS, NextFootView, nextAgent, nextAgents, nextLevel, NextStepView, NextToolsView, OWNER_STARTERS, simpleHead, startNextLane, type NextChips } from "./NextStep";
 import { LANE_OPENS, LaneOpensView, laneOpenRows } from "./LaneOpens";
 import { defaultKeys } from "../app/keys";
 
@@ -129,6 +129,46 @@ describe("the box on the Code page", () => {
     expect(s.start).not.toHaveBeenCalled();
     // once the box holds words the suggestions go, as Paradev's do
     expect(renderToString(<NextStepView box={null} empty={false} onFill={onFill} />)).not.toContain("next-suggestions");
+  });
+});
+
+describe("the box in the Simple view (item 328)", () => {
+  it("is the flow's empty room while nothing is being built, and the box's own question with an owner's line once something is", () => {
+    const empty = renderToString(<NextStepView box={null} empty onFill={vi.fn()} head={simpleHead(true)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />);
+    expect(empty).toMatch(/<h2 id="next-h">Nothing is being built<\/h2><p>Ask Kit for an order form, a shop page or a price list.<\/p>/);
+    const some = renderToString(<NextStepView box={null} empty onFill={vi.fn()} head={simpleHead(false)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />);
+    expect(some).toMatch(/<h2 id="next-h">What should Kit build\?<\/h2><p>Say what to make or change. Kit works on it on this Mac, and nothing goes live until you approve.<\/p>/);
+    // an owner's line says nothing of branches and folders, which the developer's does
+    expect(some).not.toMatch(/branch|folder/i);
+    expect(t("nextstep.text")).toMatch(/branch/);
+  });
+
+  it("offers the three starters a shop asks for first, which fill the box and send nothing", () => {
+    const onFill = vi.fn();
+    const html = renderToString(<NextStepView box={null} empty onFill={onFill} head={simpleHead(true)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />);
+    expect(html).toContain('aria-label="Starters" data-testid="next-suggestions"');
+    expect([...html.matchAll(/data-testid="next-s-(\w+)"[^>]*>.*?<span>([^<]*)<\/span>/g)].map((m) => [m[1], m[2]])).toEqual([
+      ["order", "An order form"],
+      ["shop", "A shop page"],
+      ["prices", "A price list"],
+    ]);
+    const rows = drawn(NextStepView({ box: null, empty: true, onFill, head: simpleHead(true), suggestions: OWNER_STARTERS, suggestLabel: "room.starters" })).filter((e) => String(e.props["data-testid"] ?? "").startsWith("next-s-"));
+    (rows[2].props.onClick as () => void)();
+    expect(onFill).toHaveBeenCalledWith(t("room.s.pricesAsk"));
+    // as the developer's suggestions do, they go once the box holds words
+    expect(renderToString(<NextStepView box={null} empty={false} onFill={onFill} head={simpleHead(true)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />)).not.toContain("next-suggestions");
+  });
+
+  it("names the folder by its name alone and draws no branch, so no file path and no branch is ever shown", () => {
+    const simple = renderToString(createElement(NextFootView, { c: chips(), recent: [], onFolder: vi.fn(), onChoose: vi.fn(), simple: true }));
+    expect(simple).toMatch(/data-testid="next-folder"[^>]*>.*baanmali-preorder/);
+    expect(simple).not.toContain(DEV);
+    expect(simple).not.toContain("next-branch");
+    expect(simple).not.toContain("From main");
+    // the developer's keeps both: the path on the chip and the branch beside it
+    const dev = renderToString(createElement(NextFootView, { c: chips(), recent: [], onFolder: vi.fn(), onChoose: vi.fn() }));
+    expect(dev).toContain(`title="${DEV}"`);
+    expect(dev).toContain('data-testid="next-branch"');
   });
 });
 
