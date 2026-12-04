@@ -15,6 +15,7 @@
 // board draws it, and the pane starts with its chips, as the board's does.
 // `LanePaneView` takes everything it shows as props and uses no hooks, so a test can draw it; `LanePane` reads the stores.
 import { useLanePorts } from "../running/ports";
+import { SessionRunning } from "../running/SessionRunning";
 import "./lanepane.css";
 import { LaneFiles } from "./LaneFiles";
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
@@ -87,6 +88,9 @@ export interface LanePaneProps {
    *  events, whose paths name no folder. */
   open?: PaneDiffProps["open"];
   openFailed?: PaneDiffProps["openFailed"];
+  /** What this session started that still runs (running/SessionRunning.tsx, item 270), above whichever view is open: it draws
+   *  nothing while the session has no command. */
+  running?: ReactNode;
 }
 
 function PreviewPane({ needs, asked, onAdd, preview }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview">) {
@@ -158,7 +162,7 @@ function TestsPane({ tests, time }: { tests: LaneTests; time: (ms: number) => st
 const NONE: Current = { key: null, was: 0 };
 const nothing = () => undefined;
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, running }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
@@ -170,6 +174,7 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
           </button>
         ))}
       </div>
+      {running}
       <div className="lp-view" data-testid={`lane-view-${view}`}>
         {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} open={open} openFailed={openFailed} />}
         {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} />}
@@ -307,6 +312,7 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       read={folderRead}
       open={openLine.open}
       openFailed={openLine.failed}
+      running={<SessionRunning chatKey={chatKey} />}
     />
   );
 }

@@ -3078,6 +3078,18 @@ an agent that runs commands another way is not read yet. An agent run from a She
 helpers are not commands: a list that showed them, with a Stop, would be a list nobody trusts. A command is listed once
 it has run 5 seconds, so a `git status` never flickers in; a dev server is listed 5 seconds after it starts.
 
+**A command that left its parent** (item 270). `nohup vite &` or a double fork is adopted by the system's first process, so a
+walk down from the shell cannot reach it, but it keeps the session or the process group the terminal's shell gave it. For a
+terminal whose shell leads its own session (a pty's does), `running.rs` (`detached`) also lists the top of each tree of
+processes that carry that session or group and are no longer under the shell; a leftover shell that waits for its person is
+walked as a login shell instead. A chat or an agent is never read this way (a chat's program shares the app's own session,
+and an agent's helpers are not commands), and a process that started a new session and group (`setsid`, a true daemon) is
+still not found. Stop goes through the same checks as any command's.
+
+**Inside an open session** (item 270). A lane's pane shows `SessionRunning` above its open view: the commands that chat
+started, with how long, the port and Stop, drawn only while it has one and read from the same feed as the Code page's list.
+A terminal's own session view does not show it yet.
+
 **What a row shows.** The command as a person recognises it: a program by its own name and arguments, a node script by
 its package (`pnpm dev`, not `node …/pnpm.cjs dev`), a shell's `-c` as the script it was given, and Claude Code's wrapper
 (`source snapshot … && eval '<the command>' < /dev/null && pwd -P >| …`) as the command inside it. Any key in it is
@@ -3590,10 +3602,12 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   Rust (`session_main_moved` would take a `branch` beside `base`).
 - The main branch moving: the merge's result shown by the app as a diff after Kit merges (today Kit is asked to show it, and
   asked not to push), and a file both sides changed in the very same way is still counted as needing both changes.
-- What keeps running, inside an open session: the list is on the Code page, for the project Kit's panel shows, and an
-  open session does not show its own commands. Also: Windows has no reader, so the page draws nothing there; a command
-  that left its parent for good (a daemon) is no longer found; a long-lived `sh -c` that an agent keeps for its own use
-  would be listed as a command; and so might a helper a shell's startup file leaves running (not seen yet).
+- What keeps running (item 270 built a first slice: a lane's pane shows its own commands, and a terminal's command that left
+  its shell is found by the session or group it kept). Left: a terminal's own session view does not show its commands;
+  commands an agent runs other than by `sh -c` (OpenCode, the ACP agents) are not listed; a command that left its group
+  and session (`setsid`) and one an agent detached are not found; Windows has no reader, so the page draws nothing there; a
+  long-lived `sh -c` that an agent keeps for its own use would be listed as a command; and so might a helper a shell's
+  startup file leaves running (not seen yet).
 - The preview of a lane, past its second slice: Windows (an environment list of its own and the package manager's `.cmd` shim,
   and for the page in the pane, a frame that does not hold Tauri's scripts, which WebView2 puts in every frame); the page in the
   pane at `[::1]` (no CSP source names it); the shell's hook telling the frame from the window, so the window could load only the
