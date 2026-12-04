@@ -1467,6 +1467,16 @@ async fn workflows_folder() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || workflows::make(&home).map(|p| p.to_string_lossy().into_owned())).await.map_err(|e| e.to_string())?
 }
 
+/// Settings › Workflows' form (item 271): writes a NEW workflow file in the folder (workflows.rs `write_new`) and answers its path,
+/// or a short code (`name`, `too_big`, `link`, `exists`, `unwritable`). Never replaces a file.
+#[tauri::command]
+async fn workflows_write(name: String, text: String) -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::write_new(&home, &name, &text).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Settings › Workflows (item 91): whether a workflow's project is a folder a run may start in (workflows.rs `project`): its real
 /// path, or a short code (`missing`, `link`, `too_broad`, `app_folder`, `not_repo`, `no_git`). Asked when the person allows a
 /// workflow and again before every run. Only reads, and asks git nothing but where its top folder is.
@@ -1610,6 +1620,14 @@ async fn review_withdraw(asks: State<'_, Arc<review::Ledger>>, id: String) -> Re
 async fn lane_list(cwd: String) -> Result<Vec<lane::Kept>, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || lane::list(&home, std::path::Path::new(&cwd))).await.map_err(|e| e.to_string())?
+}
+
+/// What is in one lane's folder, read by itself: the list reads only the newest 20 of a repository, and the page asks for the
+/// rest one at a time (item 256, lane.rs `status`). Only reads.
+#[tauri::command]
+async fn lane_status(worktree: String) -> Result<lane::Kept, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane::status(&home, &worktree)).await.map_err(|e| e.to_string())?
 }
 
 /// The developer's folders the app's lanes were made from (lane.rs), so the Code page lists a project whose last session closed
@@ -2774,6 +2792,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         move_finish,
         move_forget,
         lane_list,
+        lane_status,
         lane_projects,
         lane_remove,
         lane_scripts_read,
@@ -2784,6 +2803,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         lane_root_check,
         workflows_read,
         workflows_folder,
+        workflows_write,
         workflows_project,
         agent_config_list,
         skill_bundle_read,

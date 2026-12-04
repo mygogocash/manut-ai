@@ -1,5 +1,5 @@
 # Builds the three pages that are not per-feature flows: the states and controls matrix, the Thai word list, and the index.
-import sys; sys.path.insert(0,'/tmp/claude-0/flows')
+import os,sys; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 from gen import *
 from mk import *
 def tbl(head,rows,cls=''):

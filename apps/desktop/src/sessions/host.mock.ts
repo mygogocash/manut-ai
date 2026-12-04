@@ -72,6 +72,7 @@ export interface MockCall {
     | "lane.file.remove"
     | "lane.root"
     | "lane.release"
+    | "lane.status"
     | "lane.clean"
     | "source.tools"
     | "source.pull"
@@ -1422,6 +1423,12 @@ export class MockHost implements SessionHost, BuddyHost {
     return (this.g.__manutLanes ?? [])
       .filter((l) => l.project === repo)
       .map((l) => ({ worktree: l.worktree, dir: l.dir, branch: l.branch, base: l.base, made: l.made, exists: true, changed: this.g.__manutLaneChanged?.[l.worktree] ?? 0, ahead: this.g.__manutLaneAhead?.[l.worktree] ?? 0, unpushed: this.g.__manutLaneUnpushed?.[l.worktree] ?? 0 }));
+  }
+  async laneStatus(worktree: string): Promise<KeptLane> {
+    const lane = (this.g.__manutLanes ?? []).find((l) => l.worktree === worktree);
+    if (!lane) throw new Error("not_a_lane");
+    this.log({ op: "lane.status", path: worktree });
+    return { worktree: lane.worktree, dir: lane.dir, branch: lane.branch, base: lane.base, made: lane.made, exists: true, changed: this.g.__manutLaneChanged?.[worktree] ?? 0, ahead: this.g.__manutLaneAhead?.[worktree] ?? 0, unpushed: this.g.__manutLaneUnpushed?.[worktree] ?? 0 };
   }
   async laneProjects(): Promise<string[]> {
     return [...new Set((this.g.__manutLanes ?? []).map((l) => l.project))].sort();

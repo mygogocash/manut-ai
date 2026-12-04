@@ -2,7 +2,7 @@ You are a Claude helper (Opus) building plan item 323 of Manut AI: The sidebar: 
 
 Branch `feat/redesign-sidebar`, made from `alpha`, in a worktree of your own. If you were not handed one, make it: `git -C ~/Developer/manut-ai fetch -q origin && git -C ~/Developer/manut-ai worktree add ~/.t3/worktrees/manut-ai/cc-item323-redesign-sidebar -b feat/redesign-sidebar origin/alpha`, then `pnpm install --frozen-lockfile --prefer-offline` there. Run every command from your worktree; never run git in another folder, and never touch another worktree.
 
-Depends on: none (takes 321's controls when they land; until then use what the app has). Row 323 in `docs/plan.md` and issue #451 are yours.
+Depends on: none (takes 321's controls when they land; until then use what the app has; if you merge first, item 324 moves the sidebar onto them). Row 323 in `docs/plan.md` and issue #451 are yours.
 
 ## The spec
 
