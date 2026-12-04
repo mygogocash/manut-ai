@@ -38,7 +38,16 @@ const utf8 = new TextEncoder();
  *  within the bound. Checked before the passkey is asked for, so a save that cannot be taken never costs a touch. */
 export function saveFits(text: string): "too_large" | "malformed" | null {
   if (text.length > SAVE_MAX_BYTES) return "too_large";
-  if (/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(text)) return "malformed";
+  // Walked unit by unit rather than with a lookbehind, which the macOS 11 webview cannot parse (bundleCompatibility.test.ts).
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit >= 0xdc00 && unit <= 0xdfff) return "malformed";
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const low = text.charCodeAt(i + 1);
+      if (!(low >= 0xdc00 && low <= 0xdfff)) return "malformed";
+      i++;
+    }
+  }
   return utf8.encode(text).length > SAVE_MAX_BYTES ? "too_large" : null;
 }
 
