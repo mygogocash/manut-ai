@@ -172,7 +172,7 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `people.invite`, `people.cancelInvite`, `people.remove`, `people.setAway`, `people.clearAway` | the owner's change, to `POST /v1/people/invites`, `/invites/revoke`, `/remove`, `/away` or `/away/clear` (below) |
 | `consent.read` | whether the team may work for the shop the switcher shows in the cloud, `GET /v1/consent/cloud`, for Settings › Shop › Permission (below). A shop the person only helps at is refused `owner_only` with nothing sent |
 | `consent.set` | the owner's switch, to `PUT /v1/consent/cloud` with exactly `{ enabled }` and the session of the shop the consent was read for (below) |
-| every other write (`chat.steer`, `automations.add`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. Each one an owner needs is designed, in the order an owner meets it, in `docs/connected-writes.md` (item 238) |
+| every other write (`chat.steer`, `automations.add`, `jobs.replay`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. Each one an owner needs is designed, in the order an owner meets it, in `docs/connected-writes.md` (item 238) |
 
 The runtime's capabilities are `automations` only, so the Automations page shows and the screens that need a runtime on
 this computer (other places, plugins, restarts, coding-CLI logins) stay hidden. So does the chat box's model menu, and the

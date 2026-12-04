@@ -19,13 +19,13 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 | --- | --- | --- |
 | Lanes: a band with New lane, a row per lane with its title, "Kit, Careful" and a status tag | Part (this branch): the Kit panel opens with a Lanes band with a quiet New lane link (drawn even while the project has no lane), a row for each coding session that runs as a chat, with its title, "Kit · Claude Code", its branch and a state tag. Terminals stay in their folder groups below. Under the lanes, Kit's folders kept: a lane's folder that outlived its session, with Show folder and Remove. A lane is started from the + menu's Chat with Kit (item 66), or from New lane in the band, which opens that menu (item 68; see [Starting a lane](#starting-a-lane)). No effort word. The board keeps the band over an open lane; since item 167a the side menu lists every project's lanes instead while the code mode is open, each with one state mark and the open one marked, and ⌥⌘↑ and ⌥⌘↓ open the previous and next (see [Lanes in the side menu](#lanes-in-the-side-menu-item-167a)) | `code/Lanes.tsx`, `code/KeptLanes.tsx`, `code/KitPanel.tsx`, `sessions/SessionsSection.tsx` (`ChatWay`), `sidebar/MenuLanes.tsx` |
 | The lane's own branch (`kit/promptpay-qr`): "Kit works on a separate branch. Nothing is live." | Has (this branch): a chat session gets a branch of its own as it starts, named from its first message and made from the branch the developer's folder is on, checked out in a folder of its own (a git worktree under `~/.manut/lanes`), where its agent works. Several lanes work at once, none touching another's files or the developer's folder, whose branch, index, stash and HEAD never change because of a lane. The row and the composer's foot show the branch. Nothing is pushed or merged but through the asks of [Source control](#source-control). See [Where a lane works](#where-a-lane-works) | `code/laneBranch.ts`, `src-tauri/src/lane.rs`, `sessions/sessions.ts` (`startLane`) |
-| "Checked: 14 tests passed" | Part (this branch): the lane's tag says Checked and the line under the row says "14 tests passed.", where the board has one tag; both are read from the test run's output (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test and Python's `unittest`). A run that cannot be read is Not confirmed, never Checked | `code/testRun.ts`, `code/lane.ts` |
+| "Checked: 14 tests passed" | Has (item 250): the lane's one tag says it, "Checked: 14 tests passed" ("Checked: 1 test passed" for one), in the band, the side menu, the palette and the open lane's top bar, all made by `markWords` (`code/laneMark.ts`); a runner that prints no count (`go test` without `-v`) says plain "Checked". It is read from the test run's output (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test, Python's `unittest`, Cypress, ava, `deno test` and `cargo nextest`). A run that cannot be read is Not confirmed, never Checked | `code/testRun.ts`, `code/lane.ts`, `code/laneMark.ts` |
 | Revert this turn | Has: Rewind, on the line under the box beside the branch, puts back the files and the chat of a kept turn; the newest is picked first. Claude Code and Codex only. The agent's own Edit on the last message still takes back the chat only, and then the lane says the files stay as they are | `sessions/RewindPanel.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs`, `code/lane.ts` |
 | Open pull request | Has (item 75): Put up for review under a lane's row and (item 167e) as the one dark button in the lane's top bar pushes the lane's branch and opens its pull request through `gh` or `glab`, after one ask that names the repository, branch, base, title and body exactly as sent, settled once; an open one then offers Merge, asked with its method and exact message. A lane whose branch has an open pull request shows "Pull request #12 (Open)" quietly under its title, and pressing it opens Tasks on that repository with the request selected (item 76, [Pinned, snoozed, settled and archived](#pinned-snoozed-settled-and-archived)). The top bar holds the lane's branch and its state as the board's tags, and says the request's checks, as a count ("2 failing", "1 running", "Checks passed", "No checks"), and its review beside Merge (see [The lane's top bar](#the-lanes-top-bar)). See [Source control](#source-control) | `code/LaneStep.tsx`, `code/Review.tsx`, `code/reviewAsk.ts`, `src-tauri/src/review.rs`, `tasks/pulls.ts`, `code/Lanes.tsx` |
-| The request, "Edited 3 files and ran 14 tests", Kit's note, the changed files with their counts | Part: the session's timeline shows each step and a file edit's diff, and (this branch) the pane beside a lane lists the changed files with their counts. No line that counts the files and the tests together | `chat/activity/Work.tsx` (`DiffView`), `code/LanePane.tsx` |
+| The request, "Edited 3 files and ran 14 tests", Kit's note, the changed files with their counts | Has: the session's timeline shows each step and a file edit's diff, and (this branch) the pane beside a lane lists the changed files with their counts. A Checked lane's line says "Edited 3 files and ran 14 tests." (item 250: the files are those the lane's chat changed, `changedFiles`; "Ran 14 tests." when it changed none; "Edited 3 files and ran the tests." when the runner gave no count) | `chat/activity/Work.tsx` (`DiffView`), `code/LanePane.tsx`, `code/lane.ts` (`editedLine`) |
 | Tell Kit what to change, add a file, the Code chip | Has: the session's composer (item 80, the same box as Buddy's), in two rows as the canvas draws it: the text, then a + for Add context (Files; Folder, named in the message by its path and never copied; Actions and skills, the agent's `/` menu, also over text already typed), the agent, the model with its effort, the approval level, the microphone and voice mode (item 81, the Mac app: speak the message, or talk with Kit and hear the answer, the asks still on their cards; `docs/voice.md`) and Send. No Mention: a coding agent knows no team | `sessions/SessionView.tsx`, `chat/box/`, `chat/parts/Attach.tsx`, `chat/parts/Composer.tsx`, `voice/` |
 | "Your Claude Code plan" in the composer | Part: a session runs on the developer's own sign-in; the box names the model (moved there from the header) and its effort, not the plan. Since item 132 (GoSpark's flow) the model chip opens the effort card: the level large by GoSpark's words (High, Extra High, Max), the model under it, which opens the agent's model list as the card's second view (Back, or a pick, returns), Reset to the default level, and a slider with one stop for each level the agent reported, moved by a drag (which sends only the level it lets go on), a click or the arrow, Home and End keys, each stop crossed ticking with item 131's effort sound. At the top level the title and the track take the provider's colour from its mark (Claude Code's terracotta; Codex in the ink). A Claude Code chat's card adds "Ultrathink this message", which puts a visible `Ultrathink:` line at the top of the draft and takes it out again; a word typed by hand or a slash command locks it. Nothing new reaches the agent: a level goes by the same effort input as before. No fast mode (no agent reports one) and no Ultracode | `sessions/SessionView.tsx` (`SessionModel`), `chat/box/ModelMenu.tsx`, `chat/box/EffortCard.tsx`, `chat/box/effort.ts`, `chat/box/ultrathink.ts`, `docs/decisions/132-effort-card.md` |
-| Diff, Preview and Tests beside the lane | Part (this branch): the chat of a lane has a pane beside it, "What to look at", with the chips Diff, Preview and Tests, Diff first; it goes under the chat when the column is too narrow for both. Diff: each file that really differs in the lane's own folder from where the lane started, read from git (so it holds after a restart and shows a subagent's edits), with the added and removed counts, drawn as the timeline draws a change, and (item 146) a review: unified or side by side, the list or one file at a time, and the lane's commits and uncommitted work as sections; from the chat's own events where the shell cannot read, each file once as the total of its changes; read from git too for a session in the developer's own folder, from when the session began (item 249); a line's number opens the file in the editor at that line (item 249); and the chips can be opened from the lane's row and the command palette (item 249). Tests: the last finished run's result as the lane read it, when it finished, the command that ran it, whether a file changed since, and any run in progress; none of the run's output, which the lane never kept. Preview (this branch): the lane's project run with its own dev server in the lane's own folder: the command named first (`$ pnpm run dev`) with Start, then Running at its address with Open in browser and Stop, Stopped, Ended with its exit code and its last lines, or Could not start with why; the Sample rows under it. While it runs at an address of this computer, its page is drawn in a frame that fills the view, as the board draws the page in a box, with Reload and Open in browser above it (this branch). See [The pane beside a lane](#the-pane-beside-a-lane), [The preview of a lane](#the-preview-of-a-lane) and [The page in the pane](#the-page-in-the-pane) | `code/LanePane.tsx`, `code/PaneDiff.tsx`, `code/paneReview.ts`, `code/LanePreview.tsx`, `code/previewFrame.ts`, `code/previewStore.ts`, `src-tauri/src/preview.rs`, `code/changes.ts`, `code/laneFolder.ts`, `src-tauri/src/lane_diff.rs`, `code/lanepane.css`, `sessions/SessionView.tsx` (`LaneSplit`) |
+| Diff, Preview and Tests beside the lane | Part (this branch): the chat of a lane has a pane beside it, "What to look at", with the chips Diff, Preview and Tests, Diff first; it goes under the chat when the column is too narrow for both. Diff: each file that really differs in the lane's own folder from where the lane started, read from git (so it holds after a restart and shows a subagent's edits), with the added and removed counts, drawn as the timeline draws a change, and (item 146) a review: unified or side by side, the list or one file at a time, and the lane's commits and uncommitted work as sections; from the chat's own events where the shell cannot read, each file once as the total of its changes; read from git too for a session in the developer's own folder, from when the session began (item 249); a line's number opens the file in the editor at that line (item 249); and the chips can be opened from the lane's row and the command palette (item 249). Tests: the last finished run's result as the lane read it, when it finished, the command that ran it, whether a file changed since, and any run in progress; under each failing test's name the lines in which the runner said what was wrong, and under a fold the end of what the run printed, as the lane kept it (item 250: masked and bounded, in memory only). Preview (this branch): the lane's project run with its own dev server in the lane's own folder: the command named first (`$ pnpm run dev`) with Start, then Running at its address with Open in browser and Stop, Stopped, Ended with its exit code and its last lines, or Could not start with why; the Sample rows under it. While it runs at an address of this computer, its page is drawn in a frame that fills the view, as the board draws the page in a box, with Reload and Open in browser above it (this branch). See [The pane beside a lane](#the-pane-beside-a-lane), [The preview of a lane](#the-preview-of-a-lane) and [The page in the pane](#the-page-in-the-pane) | `code/LanePane.tsx`, `code/PaneDiff.tsx`, `code/paneReview.ts`, `code/LanePreview.tsx`, `code/previewFrame.ts`, `code/previewStore.ts`, `src-tauri/src/preview.rs`, `code/changes.ts`, `code/laneFolder.ts`, `src-tauri/src/lane_diff.rs`, `code/lanepane.css`, `sessions/SessionView.tsx` (`LaneSplit`) |
 | The owner sees only the note; a developer gets the diff, the preview and the tests | Lacks: the Code page is the developer's view only. Designed in item 251, to be built by rows 251a to 251h: see [The owner's view of Kit's work](#the-owners-view-of-kits-work-item-251) | |
 
 ## The Lanes Board (item 162)
@@ -66,9 +66,9 @@ run by this helper.
 | --- | --- | --- |
 | Working: the pill names the real step, with the time | Has (this branch): the lane's tag names the agent's own step ("Running tests" while a test run runs) with the time, and its line says Kit works on a separate branch and nothing is live | `code/Lanes.tsx`, `chat/activity/Activity.slot.tsx` |
 | Needs you: Kit asks a question, "Answer Kit" | Has: the agent's questions are cards, and Needs you lists them. The lane says "Kit asks: …" with Answer Kit (this branch) | `chat/cards/Cards.slot.tsx`, `pages/NeedsPage.tsx`, `code/Lanes.tsx` |
-| Checked, and Tests failed ("1 of 14 tests failed", the test and the wrong value) | Has (this branch): "14 tests passed" and "1 of 14 tests failed. Nothing is live.", with the failing tests named. The wrong value is in the terminal; the lane does not keep a test's output | `code/lane.ts`, `code/Lanes.tsx` |
+| Checked, and Tests failed ("1 of 14 tests failed", the test and the wrong value) | Has (item 250): the tag "Checked: 14 tests passed" with the line "Edited 3 files and ran 14 tests.", and "1 of 14 tests failed. Nothing is live." with the failing tests named and, in the Tests view, the lines in which the runner said what was wrong under each name, as it printed them (`AssertionError: expected '59.00' to be '590.00'`, then its Expected and Received lines); nothing is worked out from them | `code/lane.ts`, `code/Lanes.tsx`, `code/LanePane.tsx` |
 | Reverted, and Bring it back | Has (this branch): after Rewind the chat says "Rewound to before “Thai date format”. 3 files are back as they were.", and the lane says Reverted with the time, that the files are back, and Bring it back, while the shell still keeps the files from before the rewind (until the next turn starts). Bring it back opens a panel under the row: how many files go back, the files changed by hand since the rewind (kept unless unticked), and that the chat stays where the rewind left it. After it the lane reads by its tests again with "You brought the files back at 10:02. The chat stays where the rewind left it." After the agent's own Edit, which takes back only the chat, the lane says the files stay as they are and offers nothing. See [Bring it back](#bring-it-back-after-a-rewind) | `code/BringBack.tsx`, `code/lane.ts`, `code/Lanes.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs` |
-| Test output, passing and failing | Part (this branch): the terminal and the step show the output. The lane reads its result (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test, `unittest`) and keeps none of the output; the Tests view beside the lane shows what it read: the count, the failing tests' names, when the run finished and its command. The wrong value is in the terminal | `code/testRun.ts`, `code/lane.ts`, `code/LanePane.tsx` |
+| Test output, passing and failing | Has (item 250): the terminal and the step show the output. The lane reads its result (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test, `unittest`, Cypress, ava, `deno test`, `cargo nextest`) and keeps the end of the last run's output, masked and bounded (`keptOutput`: any key hidden first, each line cut at 400 characters, the last 12,000 characters, in memory only); the Tests view beside the lane shows what it read (the count, the failing tests' names with the lines the runner said were wrong, when the run finished and its command) and, under a fold, that output. The chat's own step keeps none: only the lane's last test run does | `code/testRun.ts`, `code/lane.ts`, `code/LanePane.tsx` |
 | Artifacts: Building, Private preview, Needs you, Live, Rolled back, Failed | Part: the Artifacts page (item 83, switched off, `docs/turning-on.md`) shares an HTML or Markdown file, and since item 84 a bundle of the person's skills, as a link anyone with it can open, each publish and each removal asked first, and lists the links with Open, Copy link and Remove; its states are about the sharing (off, Practice, signed out, reading, failed, ready), and none of the board's six is drawn. Going live reaches customers (Owner) | `pages/ArtifactsPage.tsx`, `pages/artifacts.ts` |
 
 ## StatesCodeDev: for developers
@@ -153,10 +153,12 @@ reload and skipping through the cards. Browser execution and visual verification
 ## KitCode: the parts
 
 Has: the diff (`DiffView`, which the pane beside a lane draws again), the terminal output and the code block (the timeline's
-markdown), and (this branch) the lane row and its mono branch tag, and the pane's Tests box, which draws the command and the
-result that was read as the board's Tests box draws a run. Part: the test results are the lane's own tags ("Checked", "Tests
-failed", "Not run yet", and "Running tests" in the working tag) with their counts in the line under the row, not the canvas's
-one tag ("Checked: 14 tests passed"). Part (item 247): each turn's activity line ends with the tokens its agent reported (Claude Code), and its cost in baht when one was reported; one row per turn, not per model call, and Codex and Pi report none yet.
+markdown), and (this branch) the lane row and its mono branch tag, and the pane's Tests box, which draws the command, the
+result that was read, the lines in which the runner said what was wrong and the end of the run's output, as the board's Tests box
+draws a run. The test results are the canvas's: one tag ("Checked: 14 tests passed", beside "Tests failed", "Not run yet" and
+"Running tests" in the working tag) and one line ("Edited 3 files and ran 14 tests", item 250). Part (item 247): each turn's
+activity line ends with the tokens its agent reported (Claude Code), and its cost in baht when one was reported; one row per turn,
+not per model call, and Codex and Pi report none yet. Lacks: the trace with tokens and baht per call.
 
 ## Needs the owner
 
@@ -217,8 +219,9 @@ The states whose rules are pure functions, with their tests, then the screens th
 - `apps/desktop/src/code/KitCardParts.tsx`, `KitPanel.tsx`, `kit.css`: Kit's words on an ask's card, and Kit on the
   Code page.
 - `apps/desktop/src/code/testRun.ts`: a test run read from its words (does a command run tests, and which runner it
-  names) and from its output (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test and
-  Python's `unittest`): passed, failed with how many and which, or unknown. See [What each runner's summary is read as](#what-each-runners-summary-is-read-as).
+  names) and from its output (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test,
+  Python's `unittest`, Cypress, ava, `deno test` and `cargo nextest`): passed, failed with how many and which and the lines in
+  which the runner said what was wrong, or unknown. See [What each runner's summary is read as](#what-each-runners-summary-is-read-as).
 - `apps/desktop/src/code/laneBranch.ts` and `src-tauri/src/lane.rs`: a lane's branch named from its work, planned, and
   made by the shell in a folder of its own (`git worktree add`), with the app's record of each folder it made, the list of
   them, and their removal (see [Where a lane works](#where-a-lane-works)). `code/KeptLanes.tsx` draws the folders kept after
@@ -230,8 +233,9 @@ The states whose rules are pure functions, with their tests, then the screens th
   the line under the row. `Lanes.tsx` draws the band in the Kit panel, and gives each row a slot under its line (`below`)
   that the Code page fills with Bring it back's panel and the main-moved note. A lane keeps, beside its last finished
   test run's reading and time, the command that ran it (`run.command`: one line, any key hidden by the app's masker and
-  only then cut at 160 characters), and `laneTests` reads the Tests view's facts from the record. `isLaneChat` says which
-  chats are a lane's.
+  only then cut at 160 characters) and the end of its output (`run.output`, `keptOutput`: item 250), and `laneTests` reads
+  the Tests view's facts from the record. `laneTag` and `markWords` (`laneMark.ts`) make the tag's words, count included, and
+  `editedLine` the line of a Checked lane. `isLaneChat` says which chats are a lane's.
 - `apps/desktop/src/code/LanePane.tsx`, `changes.ts`, `lanepane.css`: the pane beside a lane's chat (see
   [The pane beside a lane](#the-pane-beside-a-lane)). `LanePaneView` takes everything it shows as props and uses no hooks;
   `LanePane` reads the stores. `changes.ts` reads the files a session changed from the chat's own steps.
@@ -1201,6 +1205,14 @@ turns that state into the one thing every place draws, so no two places can say 
   word Ready beside it and no dot: the dot that said Ready was green, which says Checked and only passed tests do, and a dot and a tag
   for one state would be two marks. `HEAD_TAGGED` (`laneMark.ts`) lists the tag's states, and both read their tone and words from
   `laneMarkOf`. A session that ended, or waits for Resume, says how in its own words as before.
+- **The count in the tag** (item 250). A Checked lane's mark says how many tests the last run passed, "Checked: 14 tests passed" and
+  "Checked: 1 test passed", as the canvas's one tag does. The band's rows, the side by side view of lanes and the open lane's tag
+  draw those words; the side menu's rows, the palette's and the lane switcher draw the dot and carry the same words in the tooltip and
+  for a screen reader. `markWords` (`laneMark.ts`) is the one place the words are made from a `LaneMark` and its slots
+  (`t(m.words, m.vars)`), so no surface says them its own way. The count comes from the run's reading (`passedOf`), and a run that
+  printed none (`go test` without `-v`) says plain "Checked". The header's own chip says Ready for such a state (`headWords`), as
+  before. The tag is longer than it was, and the header's state never gives way (`lanestep.css`: the path, the branch, the request's
+  state and then the title do), so at the window's smallest width, 900, the title is what loses the room.
 - **Not looked at.** Paradev's ready for review: an agent that stopped and has not been looked at, cleared when its pane is
   focused. A lane whose turn ended while its chat was not on screen is not looked at until the person opens it. It has no colour of
   its own: the mark is still the state's, the title is weight 600 (the brand's one emphasis), and its line says when it finished
@@ -1324,8 +1336,8 @@ session's events showed and what the app already knows:
 | Working | a turn runs | Kit works on a separate branch. Nothing is live. The tag names the step and the time, or Running tests |
 | Failed | the session could not start, or ended in an error | its own words |
 | Reverted | the person took the last turn back and no turn has started since | when, and that the files stay as they are (the agent's own rewind), or are back as they were (Rewind, with Bring it back while the shell keeps the files from before it) |
-| Checked | the last test run passed, and no file changed after it | "14 tests passed." |
-| Tests failed | the last test run failed | "1 of 14 tests failed. Nothing is live." and the failing tests |
+| Checked | the last test run passed, and no file changed after it | the tag "Checked: 14 tests passed" and the line "Edited 3 files and ran 14 tests." |
+| Tests failed | the last test run failed | "1 of 14 tests failed. Nothing is live." and the failing tests, with the lines the runner said were wrong in the Tests view |
 | Not confirmed | the last test run could not be read | that the result could not be read, and that nothing is marked as passed |
 | Not run yet | no test ran, or a file changed after the last run | nothing, or that the code changed after the last run |
 
@@ -1337,19 +1349,69 @@ tests again, which the rewind cleared, so it says Not run yet, with "You brought
 where the rewind left it." until the next turn starts.
 
 A test run is a command step whose words run tests (`runsTests`: `pnpm test`, `vitest run`, `cd app && go test ./...`,
-`npx playwright test`, `python -m unittest`). The dial's own reading of a command is stricter, since it decides what Kit may
-do alone, and is not used for this. When the step ends, its output is read and thrown away: only the counts and the failing
-tests' names are kept, with a key masked, and the command that ran it, as one line with a key masked first and the rest cut
-at 160 characters (so a cut cannot leave the front of a key too short for the masker to know). The Tests view beside the
-lane shows that command; it shows no output, since the lane keeps none. A run is read as passed only when its output says
-tests ran, says none failed, and its command did not end in an error. Anything else the parser cannot read is Not confirmed. A failure is read from the output whatever the exit status
-says, since `vitest run || true` hides it from the status and not from the output. A file that changes after a run makes
-its result old: the lane then says Not run yet, whatever the run said.
+`npx playwright test`, `python -m unittest`, `cargo nextest run`). The dial's own reading of a command is stricter, since it
+decides what Kit may do alone, and is not used for this. When the step ends, its output is read, and the lane keeps these of
+the last finished run, and of no other (item 250): the counts; the failing tests' names; under each name the lines in which
+the runner said what was wrong (`wrong`: at most 6 lines of 200 characters, copied as the runner printed them from the start
+of its message to the first line of a stack, a rule, the run's totals or the next test's heading, and never worked out from
+them); the command that ran it; and the end of its output (`keptOutput`: without colours, with any key hidden by the app's
+masker, each line then cut at 400 characters, and no more than the last 12,000 characters). The whole output is masked first,
+and everything the lane takes from it is taken from the masked text: the names and the lines that say what was wrong as well as
+the end it keeps. A private key is lines of base64 that no one of them shows to be a key, so lines masked one at a time, after
+they were found, would show its body; and a cut can leave the front of a key too short for the masker to know. The command is
+kept as one line the same way, masked and then cut at 160 characters. Nothing of it reaches the chat, whose step keeps only when it ended and whether it worked,
+and none is written to disk: after a restart the lane starts again. The masker knows the shapes of keys, not a password that a
+test printed in words, so the kept output can show one; that is why the Tests view calls it "the end of what the run printed"
+and keeps it behind a fold, shut until the person opens it and left as they left it through a run that printed nothing and a look at the Diff. A run is read as passed only when its output says tests ran, says none failed, and its command did
+not end in an error. Anything else the parser cannot read is Not confirmed. A failure is read from the output whatever the exit
+status says, since `vitest run || true` hides it from the status and not from the output. A file that changes after a run makes
+its result old: the lane then says Not run yet, whatever the run said. So does a file that began to change while the run was
+still going: the run saw the code as it was when it began, and its output does not say whether it saw the edit, so its end does
+not make the lane current (the result is kept, and the Tests view says what it said). The lane keeps the id of every command in
+flight for this (`shells`), not only of those that read as a test run when they began, since a step's end may carry the command
+that makes it one (the shell cuts a step's detail short, and an ACP step with no line is titled by its description). A step's
+end always takes its step out, so a run whose end's command no longer reads as a test (an ACP end's command is capped at 4 KiB)
+is not left Running.
 
-The shell hands on the last 8 KiB of a command's output with its step's `tool.end` (`output`), for Claude Code and Codex,
-and the whole command line (`command`: the step's start cuts it to 160 characters, and a long folder before `pnpm test`
-would hide it). The other agents hand on none, so their test runs are Not confirmed. A step the person refused says
-`declined`, and is no test run.
+The shell hands on the last 64 KiB of a command's output, with any key in it hidden first, with its step's `tool.end` (`output`), and the whole command line
+(`command`: the step's start cuts it to 160 characters, and a long folder before `pnpm test` would hide it; any key in it is hidden before it is cut to 4 KiB), for Claude
+Code, Codex, pi, oh-my-pi, OmO and the ACP agents (OpenCode and Antigravity were recorded; `command_end` in
+`agent_chat/subagents.rs`). The size is the page reader's own (`TAIL_MAX`) and the shell's was 8 KiB: a mocha run prints its
+counts before its failures, and a real run of forty short failures printed 13.9 KB with its counts 12.6 KB from the end.
+DeepSeek Harness hands on none, so its test runs are Not confirmed, as is an ACP agent's step that ends with no command or
+output. A step the person refused says `declined`, and is no test run, so an earlier result stands: Claude Code says it from
+the words the shell sends back for a Deny, Codex from its own `declined` status, oh-my-pi from its own words for a denied call
+(`Tool call denied by user: bash`, as recorded), and an ACP agent only when the person pressed Deny on that very call, or manut answered its request `cancelled` (a Stop, an agent that left its asking mode, a request that offered only "always", a card still open as the turn ends), or the person skipped the question card its request became, whatever
+status the agent then reports: a call it calls `completed` after the Deny, or `failed` after the Stop as OpenCode's recorded stop does ("Tool execution aborted"), is its word against the answer it was sent, and the
+step ends as failed and no test run, so it cannot replace an earlier result; that holds for a call whose updates never gave its
+line as well (the step's start was titled with `pnpm test`, which the page reads as a test run), which then ends as a refused
+command with no line and no output. An allowed call of that shape ends the same way, with what it printed and its exit code,
+which the page reads by the title its start had, and a denied call still open when its turn ends ends declined with it. The
+other order is not reconciled: an agent that reports a call finished while its card
+still waits has its end handed on then, and a Deny or a Stop that comes after takes nothing back (the end has been read, and the run it
+reports did happen). A command the agent stopped (`Command aborted`)
+was not refused: it ends as a failed step with that line as its output. An ACP command whose reported exit code is not 0
+(OpenCode's `metadata.exit`, Antigravity's `exit_code`) ends as a failed step too. An ACP update carries only the fields that
+changed, so the update that ends a call may say only its status: the end carries the newest output and the newest exit code
+that any update of the call said. The call's `content` and its `rawOutput.output` are kept apart: an update that carries a
+`content` list replaces the earlier one, so an empty list (or one of blocks that hold no text) clears it and the end falls back to
+the raw output's text, while an update with no `content` leaves it as it was. A `content` of blank text only (a lone newline, two
+empty text blocks) says nothing either, and the end falls back to the raw output's text then. Whether a `content` says anything is asked of all of it and not of the 64 KiB tail kept of it: a text that ends in more blank lines than the tail holds still says what it said, and the end then carries that tail (blank, so no output, which the page reads as Not confirmed) and not an earlier raw summary the content replaced. That replacement is the protocol's, as CodeRabbit
+cited it; the protocol's page could not be read here, and the recorded streams do not tell the two readings apart.
+
+What reaches the page in `output` has had any key in it hidden by the shell's own masker (`mask_secrets`, the twin of the
+page's) before the cut to 64 KiB (`printed_tail`), in `command_end` for every agent and in the ACP adapter when it keeps what a
+call printed (the `command` beside it goes through the same steps, made plain, masked and then cut to 4 KiB, so a token with a colour code in it is hidden too): the masker knows the body of a private key only by the `BEGIN` line above it, so masking after the cut would leave
+the lines of a key that the cut split. The text is masked as the page masks it, without the escape sequences the page's `stripAnsi`
+takes out (colour and cursor codes, window titles, hyperlinks, two-byte codes) and with `\r\n` and `\r` made `\n`, so what the end
+carries has none of them, and a key or a token that one of them broke is hidden before the cut. The page masks what it keeps again, which changes nothing in text that is masked. The
+page's chat keeps only when a step ended and whether it worked, the lane keeps the masked, cut end in
+memory (above), and the one other reader, the pull request linker (`chatPull.ts`), looks in it for an address and keeps none of
+it, asking the host for one view of that address and no more. None of these writes the output to disk or sends it on. (The
+agent's own stream, which the daemon keeps as a bounded tape for replay, is as it was.) The same `command` and `output` make pi, oh-my-pi, OmO and the ACP
+agents eligible for that linker, as Claude Code and Codex always were: a pull request such a chat opens with `gh pr create` is
+linked to it when its address is printed. The linker is guarded for those agents' sake: a lookup still in flight when its chat
+closes links nothing (`closed`), and closing a chat takes away only its own name from a request that two chats ended up with.
 
 A lane's branch and its own folder are made by the shell (`lane_worktree`, `src-tauri/src/lane.rs`) as the session starts and
 before the agent runs: `git worktree add --no-track -b kit/<words> <folder> <commit>` from the commit the developer's folder
@@ -1372,29 +1434,63 @@ list (`{a,b}`, `{1..3}`) makes a command unreadable, so it asks at every level (
 
 ### What each runner's summary is read as
 
-Mocha, Playwright Test and Python's `unittest` are read by the rule the other six are: passed only when the output says tests
-ran, says none failed, and the command did not end in an error; anything else is Not confirmed; a failure is read from the
-output whatever the exit status says. A command names one of them (`runnerOf`) when it is `mocha` (or `_mocha`), `playwright
-test`, or `python -m unittest` (any `python3.x`, with `discover` or not), called directly or through `npx`, `pnpm exec`, `pnpm`
-or a path; `playwright install`, `codegen` and `show-report` run no test.
+Mocha, Playwright Test, Python's `unittest`, Cypress, ava, `deno test` and `cargo nextest` are read by the rule the first six
+are: passed only when the output says tests ran, says none failed, and the command did not end in an error; anything else is
+Not confirmed; a failure is read from the output whatever the exit status says. A command names one of them (`runnerOf`) when
+it is `mocha` (or `_mocha`), `playwright test`, `python -m unittest` (any `python3.x`, with `discover` or not), `cypress run`,
+`ava`, `deno test` or `cargo nextest run` (or `r`), called directly or through `npx`, `pnpm exec`, `pnpm` or a path;
+`playwright install`, `codegen` and `show-report`, `cypress open`, `install` and `verify`, and `cargo nextest list`, `archive`
+and `show-config` run no test, whatever words follow them (`cargo nextest list run` lists the tests whose name has `run`). For
+nextest the subcommand is the first word that is no option and no option's value, and the options with a value are the ones
+`cargo nextest --help` lists for 0.9.152, so `cargo nextest --profile ci run` is a run.
 
 | Runner | What is read | Never a pass |
 | --- | --- | --- |
-| mocha | the end of the spec reporter (dot, min, progress and list share it): `N passing (time)`, then `N pending` and `N failing` when there are some; each failure's title from the list after them, on one line or on several, joined with `>` | no `passing` line with its time (a line of the others alone is no summary), none passing and none failing, only pending, a run whose command ended in an error |
+| mocha | the end of the spec reporter (dot, min, progress and list share it): `N passing (time)`, then `N pending` and `N failing` when there are some; each failure's title from the list after them, on one line or on several, joined with `>`, and what was wrong from the lines of its own package under `pnpm --stream` (a title of several lines is read across the lines another package printed between them, which are that package's own) | no `passing` line with its time (a line of the others alone is no summary), none passing and none failing, only pending, a run whose command ended in an error |
 | Playwright Test | the summary the list, line and dot reporters end with: one line for each kind (`failed`, `interrupted`, `flaky`, `skipped`, `did not run`, `passed (time)`) and the place of each failed test under its line, without the project's name or the file's. A flaky test passed on its retry and counts as passed, as Playwright's own exit status counts it | a test that did not run or was interrupted, an error outside any test, no summary at all (a spec file with a syntax error, "No tests found"), a line that only looks like one (`passed` with no time, `failed` with no test under it) |
-| `unittest` | `Ran N tests`, then `OK` or `FAILED (failures=, errors=, skipped=, expected failures=, unexpected successes=)`; each `FAIL:` or `ERROR:` header under a line of `=` names a test. A test that raised or could not be imported counts as failed, an unexpected success is a failure (as unittest's own verdict makes it), a skipped test or an expected failure is neither passed nor failed | `Ran 0 tests` with `OK` (Python before 3.12) or `NO TESTS RAN`, every test skipped, a `Ran` line with no verdict after it |
+| `unittest` | `Ran N tests`, then `OK` or `FAILED (failures=, errors=, skipped=, expected failures=, unexpected successes=)`; each `FAIL:` or `ERROR:` header under a line of `=` names a test. A test that raised or could not be imported counts as failed, an unexpected success is a failure (as unittest's own verdict makes it), a skipped test or an expected failure is neither passed nor failed. A failure raised from another exception prints the cause's traceback, a line that chains the two, and then its own, so what was wrong is read from the last of them | `Ran 0 tests` with `OK` (Python before 3.12) or `NO TESTS RAN`, every test skipped, a `Ran` line with no verdict after it |
+| Cypress | the table that ends `cypress run`: its last row totals every spec, `✔  All specs passed!` or `✖  1 of 2 failed (50%)`, then the time and the counts under Tests, Passing, Failing, Pending and Skipped (a dash for none). A failing test is named, and what was wrong quoted, from a spec's own epilogue, which is mocha's: the mocha counts between a run's `(Run Starting)` banner and its table are the table's own and are not counted a second time, while a mocha run before the banner or after the table is a run of its own, and counts. A run that was canceled (`-  The run was canceled`, with the counts of the specs that ran) did not finish: it is a failure when a test in it failed, and Not confirmed when none did, and its specs' mocha lines are dropped like any run's; one canceled before its first test still makes a mocha pass beside it Not confirmed, and alone it reads as no tests. A run's verdict is the last row of its table and nothing before it (the `(Run Finished)` header comes first and says none), so a run whose `(Run Starting)` banner no table footer follows (up to the next banner of the same package, or the end) was cut off, header or not, as when a wrapper handled the process's end and went on: it is never a pass, a pass beside it is Not confirmed, and its specs' mocha lines stay what they say, so a spec that failed before the cut is still a failure. A header with no banner before it (a long output keeps its last 64 KiB, which can begin after the banner) is a run awaiting its verdict as a banner is, so a tail with a spec's `2 passing` and the header and no row after it is cut off the same way, and not read as a mocha pass. Each package's run, and each package's mocha counts, are followed on their own by the prefix pnpm puts before its lines, so a mocha run that another package printed between a banner and its table counts, and a failure it printed after a spec's `N passing` is its own and not the spec's. A command that names Cypress alone has no mocha run of its own, so a spec's failing epilogue outside a run whose table counted it (a run cut off, a table whose row cannot be read, a tail that lost the banner) is a failure of the run, with the test named, as it is when the runner is not named; a spec that passed there is never a pass | a canceled run that failed no test, a run cut off before its table (with its header or without, and a header whose banner the tail lost), a table whose tests were all pending, the row of one spec in its box, no table at all; a spec that could not run is a failed run with no count |
+| ava | the lines that end a run, one for each kind of outcome, indented two spaces: `2 tests passed` (or, when any failed, `1 test failed` and `1 lifecycle function failed`), `1 known failure`, `1 test skipped`, `1 test todo` (all of which a total counts), `1 snapshot updated` and `2 snapshots removed` (which are no test and no part of a total), and last what makes a pass a failure. A failed test is named from its `✘ [fail]: title` line, and what was wrong quoted from the account that follows its rule. ava counts the tests that passed only when none failed, so a failed run has no total. Each package's footer is followed on its own by pnpm's prefix: another package's line does not end it, and only a line of the package's own or the end of the output does | an unhandled rejection, an uncaught exception, a test left pending by a timeout or a failure in a file that was not rerun, beside tests that passed; tests all skipped; a count that is not at two spaces |
+| `deno test` | the one line that ends a run, `ok \| 2 passed \| 0 failed \| 1 ignored (1ms)` or `FAILED \| 1 passed \| 1 failed (13ms)`; a test with steps counts the tests and not its steps, and a `flaky` count (`--retry`: a test that failed and then passed, printed before `ignored`) is among the passes already and adds nothing. A failed test is named under `FAILURES` or `ERRORS` (a failed step after its test, `test > step`) and what was wrong quoted from under `ERRORS` alone, since a name under `FAILURES` has only the footer after it. A test is one place of one package (`./a_test.ts:9:6`; deno writes a path relative to the folder its command ran in, so the package is part of the place), so its entries under both are one failure; a name printed at two places, or by two packages at one path, is two failures of one name and is quoted for neither, since nothing says which was meant. Each package's section is followed on its own by pnpm's prefix, so another package's summary does not end it, and what was wrong is read from that package's lines alone with exactly its prefix off: a footer another package printed between a name and its message is no part of the message, and a name or a line with a colon of its own (`User service: creates a user`) is kept whole where no prefix stands before it | every test filtered out or ignored, no summary line (no test module found, a run that did not compile); a `FAILED` line with no failed test is a failure with no count |
+| `cargo nextest` | `Summary [   0.009s] 2 tests run: 1 passed, 1 failed, 1 skipped`, where `exec failed` and `timed out` count as failed and a flaky test that passed on its retry counts as passed, as nextest's own exit status counts it. A failing test is named from its `FAIL [...]` line, and its panic quoted from under `stderr`, read from the lines of that test's own package (another package's test can end, and print its output, in between under `pnpm --stream`). A test is one binary of one package: a name that two binaries, or one binary of each of two packages, failed in is two failures of one name and is quoted for neither. What its tests printed is theirs wherever nextest puts it: indented (the default), at the margin (`--no-output-indent`, whose headings are `── stdout ──` and `── stderr ──`) or live (`--no-capture`), and what cargo's reader would find inside the run (the `test result:` line of a test binary, the `test x ... FAILED` lines that name tests nextest names already) is not a cargo run of its own: the run is from its `Starting` line, or from the first status line when the tail lost it (a `START [         ]` with a blank duration, which `--no-capture` prints, counts), to its Summary, and cargo's reading is made again from the lines outside it, so a `cargo test` run before it or after it is a run of its own | no test chosen (`0 tests run`), a run cut short with nothing failed (`1/3 tests run`: interrupted, so whatever passed is no pass of the whole), the output of `cargo test`, which cargo's reader reads and nextest's does not |
 
-pnpm's package prefix (`apps/web test: `) is taken off each line of these three first, so the runs of a workspace add up.
-Mocha prints its counts before its list of failures, and the shell hands on only the last 8 KiB, so a list long enough to push
-the counts out of it leaves the run Not confirmed: never a pass, though it failed. Playwright's summary and unittest's verdict
-are the last lines, which the end always holds.
+For each failing test it names, a reader also keeps the lines in which the runner said what was wrong (`wrong`, all thirteen
+readers), as the runner printed them, without their indent: at most 6 lines of 200 characters, from the start of the message to
+the first line that ends it (the first of a stack, a rule, a numbered line of source, a note, the run's totals or the next
+failure's heading), the empty lines skipped. Where a runner prints no message in the place the reader looks, the test is named
+with nothing under it: nothing is worked out or guessed. pytest heads a method's details with its class (`TestCheckout.test_locks`)
+and a function's with its name alone, so a test is matched to its details by the whole of that, and a name that two tests could be
+(the same function in two files, which pytest heads alike) is given none rather than the other test's. Playwright's are found
+by the test's whole place, its project, file and position and title (a flaky test of the same title in another file has a heading
+too), and ava's by the one account whose title is the test's name or begins it at a word (the name on its `✘` line is the title with
+the error's message after it, when it threw): a name that two accounts could be the mark of, as `checkout` that threw "rejects empty
+carts" beside a test titled `checkout rejects empty carts`, or one title in two files, is given none; where two failing tests of one
+run share a name (a vitest title that two files or two projects failed, a Deno or nextest name that two packages or binaries printed, a name that two runners both reported, such as a vitest `checkout` and a mocha `checkout` of one workspace run), neither is given lines, and nor is a place that two headings give (a test flaky in one command's report and
+failing in the next's, when one output holds both: it does not say where one report ends). Go's are the lines under the test's own heading and no other's: without `-v` those below its `--- FAIL:` line, up to the report of a subtest, and with `-v` those above it, under the `=== RUN`, `=== CONT` or `=== NAME` heading that names it, so a test that logged nothing is given neither what its subtests logged nor the report of the test before it. The failing names are one list across
+the readers, at most ten, in the order the readers are read (each reader's own in print order, not the order of the whole output), so
+a failure of one runner that was printed before ten of another's is counted and may be left out of the list.
 
-The samples are kept as strings in `testRun.test.ts`. Playwright Test 1.65.1 and Python 3.9.6's unittest were run on this
-Mac, in the same small project as the fixtures; Playwright's source was read for the order and the words of its summary.
-Mocha is not installed here and was not downloaded: its samples are what its documentation shows for the spec reporter (the
-passing sample is word for word, and the failing one is too, less the last lines of its stack trace), and one written by hand
-in the form its reporter lists a nested title in. `NO TESTS RAN` is what Python 3.12 and after print for a run of none (that release's runner exits with status 5
-for it, which its changelog says); this Mac has 3.9, so that line was not run.
+pnpm's package prefix (`apps/web test: `) is taken off each line of these seven first, so the runs of a workspace add up.
+Mocha prints its counts before its list of failures. The shell's 8 KiB used to push them out of a long list and leave the run
+Not confirmed, though it failed; its 64 KiB holds a real run of forty failures (13.9 KB, its counts 12.6 KB from the end), and
+a list that runs on past 64 KiB after the counts still leaves the run Not confirmed, never a pass. Playwright's summary,
+unittest's verdict, ava's counts, deno's line and nextest's Summary are the last lines, which the end always holds.
+
+The samples are real runs where a runner could be run here, and the files say where it could not. `src/code/__fixtures__/test-output`
+holds what vitest 3.2.7, node 26.13's own runner, pytest 8.4.2 and cargo 1.100 printed, and (item 250) what mocha 12.0.3,
+Python 3.12.16's unittest, ava 8.6.0, deno 2.9.8 and cargo-nextest 0.9.152 printed, each for the same small project (one test
+expects "590.00" and gets "59.00"), run in a scratch folder that reads as `/work/shop` in the files and saved as they came;
+`mocha-many-failures.txt` is a mocha run of forty short failures, which the Rust test
+`a_mocha_runs_counts_survive_the_tail_though_they_come_before_its_failures` sends whole through the shell's own path for a
+command's end. `pytest-same-names-fail.txt` is pytest 8.4.2 on a project in which one method name stands in two classes and
+one function name in two files, for the match of details to tests. `deno-flaky.txt` and `deno-retry-fails.txt` are deno 2.9.8 run with
+`--retry 1`: a test that passed on its retry beside an ignored one, and a test that failed again. Python 3.12's `NO TESTS RAN` is
+`python312-no-tests.txt`, as 3.12.16 printed it. Playwright Test 1.65.1 and
+Python 3.9.6's unittest were run on this Mac for the strings in `testRun.test.ts`, and Playwright's source was read for the
+order and the words of its summary. Jest and Go are not installed here, so their
+files are written from each runner's documented default output. Cypress was not run, since its Electron download is large and it
+opens a window: its samples are built from the code that prints them (`packages/server/lib/util/print-run.ts` in
+cypress-io/cypress, v16.5.0), and the test says so.
 
 ### The pane beside a lane
 
@@ -1620,13 +1716,18 @@ thing it starts is the lane's preview, when the person presses Start.
   `PreviewSampleView` as on the Code page, without the band that the chip names), each with Add, which says the vault comes
   later. A session that works in the developer's own folder gets no Start.
 - **Tests.** What the lane keeps (`laneTests`): the last run that finished, in the lane's own words (`resultLine`, the row's
-  line too: "14 tests passed.", or "1 of 14 tests failed. Nothing is live." with the failing tests' names, a few, and how
-  many more; or Not confirmed with the reason in words: the agent handed on no output, the output has no summary the app can
-  read, it says no test ran, it reported errors beside the tests or stopped before every test ran, the command ended in an
-  error); when it finished; the command that ran it (`$ pnpm test`: one line, keys hidden, cut at 160 characters); a line when a
-  file changed since ("so the result is of older code"), with the result still shown; and any run in progress, with its
-  command, above the last result. A rewound turn takes the result away. The board's sample output (`PASS tests/checkout.test.ts`)
-  is not drawn: the lane keeps no output, because a test can print anything, so what is shown is what was read.
+  line too, though a Checked row's line says what Kit did: "14 tests passed." here, "Edited 3 files and ran 14 tests." there;
+  or "1 of 14 tests failed. Nothing is live." with the failing tests' names, a few, and how many more, and under each name the
+  lines in which the runner said what was wrong, as it printed them in a box of their own (`lane-tests-wrong`); or Not confirmed
+  with the reason in words: the agent handed on no output, the output has no summary the app can read, it says no test ran, it
+  reported errors beside the tests or stopped before every test ran, the command ended in an error); when it finished; the
+  command that ran it (`$ pnpm test`: one line, keys hidden, cut at 160 characters); under a fold, "The end of what the run
+  printed" (`lane-tests-output`, closed to begin with, and left as the person left it from one run to the next), the board's
+  sample output (`PASS tests/checkout.test.ts`) as the lane kept it (`keptOutput`: any key hidden, each line cut at 400
+  characters, the last 12,000 characters); a line when a file changed since ("so the result is of older code"), with the result
+  still shown; and any run in progress, with its command, above the last result. A rewound turn takes the result away, its
+  output with it. A test can print anything, so what is drawn of the output is what the lane kept after the masker, never the raw
+  output, and the masker knows the shapes of keys, not a password in plain words (see [Left for later](#left-for-later)).
 - **Not drawn.** The board's last line ("A shop owner sees only the note on the left. A developer gets the diff, the preview and
   the tests.") says what the owner's own view is, which the app does not have (the row above says Lacks), so it is not drawn.
 - **What it does not know.** A lane's events are of this run: after a restart the lane starts again, and the pane with it.
@@ -3592,10 +3693,13 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 - A closed lane's conversation: Claude Code and Codex keep it for the folder they ran in, the lane's own, so the + menu's
   past conversations of the project do not list it. And closing a lane says nothing at that moment about its folder being
   kept: the kept list on the Code page is where it shows.
-- Test output from OpenCode and the other ACP agents, and from the retained pi fixtures: their steps hand on none, so their runs are Not
-  confirmed. More runners than the nine: Cypress, ava, `deno test` and `cargo nextest` are recognised as test runs and always
-  Not confirmed, since no reader takes their output yet. A mocha run whose counts the shell's 8 KiB tail cut off is Not
-  confirmed (mocha prints its counts before its failures); the shell could hand on more of a long output.
+- What item 250 did not finish, in test results. DeepSeek Harness hands on no command's output, so its test runs are Not
+  confirmed, as is the step of an ACP agent that carries neither its command nor its output (OpenCode and Antigravity were
+  recorded; another agent's shape was not). The lane's kept output hides a key, never a password a test printed in plain words:
+  the app's masker knows the shapes of keys, so the fold shows what the run printed, and it stays in memory. pi's own and OmO's
+  words for a command the person denied were not recorded (oh-my-pi's were), so such a command ends as a failed step with the
+  refusal as its output, not as declined, and an earlier result does not stand over it. Cypress was read from its source and not
+  run. A mocha run whose failures print more than 64 KiB after its counts is still Not confirmed.
 - Ask Kit to fix it on a lane, and the effort word. (Open pull request is item 75's Put up for review.)
 - A sign-in the app cannot read (oh-my-pi, OpenCode, DeepSeek Harness, the ACP agents): no mark before the first
   message, only the chat's own words after it. A status command for each would need the shell's fixed list in
@@ -4202,3 +4306,41 @@ Built on 3 Dec 2026, with its calls in `docs/decisions/251a-code-view.md`. `src/
   Skip and Skip all, the row's switch, the first read before the first choice, Settings' search finding the row),
   `settings/search/coverage.test.tsx` (the index holds the row) and `e2e/code-first-visit.spec.ts`. Each guard was removed once and a
   test failed, and the code was put back after each.
+
+### Row 251e, built
+
+Built on 4 Dec 2026, with its calls in `docs/decisions/251e-owner-code-page.md`. `src/code/OwnerWork.tsx` draws the rows, and
+`src/code/KitPanel.tsx` and `src/pages/CodePage.tsx` choose between the two views with `useCodeView()`.
+
+- **The page.** In the owner's view the Code page is Kit's panel alone, in this order: the box "What should Kit build?" (`NextStep`,
+  drawn whether or not the project has a lane), the project's lanes as rows of work under the heading "Kit's work", and Kit's dial with
+  its line and "Going live always asks, at every level." With no project it is the box alone (`OwnerEmpty`). Not drawn: the Lanes band
+  and the Board, the machine rows, the kept folders, a lane's own notes (how far its branch is from its remote, the main branch moving,
+  its review panel), the project's notes (the last pull, a preview on a sample), what keeps running, New project, the terminals and the
+  terminal helper's card, Tasks, the phone simulators and the coding plans. The developer's page is as it was.
+- **A row** is the lane's title, its one mark in words and the request's state. The mark is `laneMarkOf`'s (item 167b), so it has the
+  words and the tone of the side menu and the Lanes band. The request's state is `requestWords` led by "Open", or "Draft" or "Merged",
+  and nothing while the app has read no list for the lane; it has no request number and no stack chip. A lane whose turn ended while
+  the person was elsewhere has its title in weight 600 until they open it. The row is one button, and it is `openLane`, the function
+  every row of the app opens a lane with: it answers no ask, sends nothing and touches no approval, so a lane that asks opens with its
+  card whole and unanswered, as it does from the developer's band.
+- **The order** is `laneOrder`'s, the one the side menu lists lanes in: pinned first, then newest first, then the settled ones. A lane
+  the person put away is left out, except that one that asks is back in its place unless it was archived, whose ask is listed in
+  Needs you.
+- **The same in both views.** A key found in a change, what Kit was stopped from touching and what the person allowed it, and the dial's
+  band with the project's name or its picker. They are Kit's permissions and the record of its asks, and a view never hides one. An ask
+  is never hidden: the lane that holds it is a row in both views, and its card names the exact action wherever it is opened.
+- **What keeps working.** `AutoPull` (Settings › Source control) and `KeptLanes`' removal of the folders of lanes whose request
+  merged (Settings › Worktrees) are effects of components the owner's page does not draw, so it mounts both with `quiet`, which draws
+  nothing and still does the work. The Tasks row's poll is not run there, since only that row's badge read it.
+- **Tests.** `code/OwnerWork.test.tsx` (a row, its mark, its request's words, the order and the put-away lanes, a row that opens its lane
+  and nothing more, the four languages), `code/KitPanel.test.tsx` (the panel in both views, what Kit may do in both, the owner's page
+  with no project), `code/quiet.test.tsx` (a quiet `AutoPull` and `KeptLanes` still ask the shell), `pages/CodePage.test.tsx` (the
+  connected page and panel in both views from a stand-in store, an asking lane opened from its row with its card unanswered, a switch of
+  the view while an ask waits), `pages/menuPages.test.tsx`, `e2e/code-owner-view.spec.ts` (the page, the marks and request words of its
+  rows, an asking lane opened in both views, a switch that redraws the page at once, the kept folder, Settings' switch, and pictures in
+  dark and light under `MANUT_SHOTS`) and `e2e/kit-code.spec.ts`, which now runs each test in both views. `playwright.config.ts` seeds
+  the developer's view for every other spec. Each guard was removed once and a test failed, and the code was put back after each.
+- **Not built here.** The lane in the owner's view (251b, 251c), the owner's button (251d), asking Kit from Home (251f) and the host's
+  read and rule (251g, 251h) are rows of their own. The header comment of `src/code/codeView.ts` still says that nothing reads the view,
+  and is left for one edit after the rows beside this one have landed.
