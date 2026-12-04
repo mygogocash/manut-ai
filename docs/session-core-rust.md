@@ -265,14 +265,14 @@ plays back, so the mock and the core cannot drift apart unnoticed.
    Row 216's first slice (4 Dec 2026) built steps 2 and 3 for the chats of the app's own process:
    `src-tauri/src/session_core/agent_asks.rs` opens each ask as the adapter emits it, before any page hears it; `core_answer`
    takes a command id, the request, the option, the revision seen and who decided, and answers with a receipt (accepted,
-   refused with approval-core's word, or undelivered); the same command id from the same chat for the same press gets the same receipt, while it is among the newest 512 kept in memory (a receipt is not kept past that, nor across an app restart, and a press whose receipt is gone is decided again by the store, which answers `already_decided` and delivers nothing). The page's answer route
+   refused with approval-core's word, or undelivered); the same command id from the same chat for the same press gets the same receipt, while it is among the newest 512 kept in memory (a receipt is not kept past that. When one is evicted, a press for an ask already settled in a chat that still exists is decided again by the store, which answers `already_decided` and delivers nothing. An app restart drops the old in-memory chat and its store with every receipt, so nothing of it is answered afterwards). The page's answer route
    (`sessions/coreAnswer.ts`, under `respond.ts`) calls it in place of `chat_input`, and `chat_input`'s own answers are decided
    there too. Lanes the terminal helper keeps still settle under `DaemonLaneAsks`. Its second slice, row 216b (4 Dec 2026,
    `docs/decisions/216b-core-asks-rest.md`), moved the keep-awake edges and the end-of-turn notification of those chats into
    the core: `session_core/turns.rs` counts the chats mid-turn from their adapters' events and sends `power.rs` one edge for
    the first and one for the last, beside the page's own; each turn end's notice is kept in the chat's record
    (`agent_chat/adopt.rs`) and given once to the first page that asks (`chat_notice`), which says it in its own words, so a
-   turn's notification fires once across reloads and one that ended with no page is told when the next loads.
+   turn's notification can be shown at most once across reloads (a reload after a page claimed the notice and before it showed it can lose that notification) and one that ended with no page is told when the next loads.
 5. What approval-core leaves out stays where it is. It has no "approve always" effect, on purpose (`types.ts`), so Always
    allow and Allow for the session approve this one request, and the rule they leave behind is the agent's own (its
    session permission) or Kit's kept rule, as today.

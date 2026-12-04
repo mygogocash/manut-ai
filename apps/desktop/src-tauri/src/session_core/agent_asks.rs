@@ -96,11 +96,12 @@ struct Cached {
     request_id: String,
     option: String,
     answer: Option<Value>,
+    seen_revision: i64,
 }
 
 impl Cached {
     fn is_the_press_of(&self, a: &Answer) -> bool {
-        self.request_id == a.request_id && self.option == a.option && self.answer == a.answer
+        self.request_id == a.request_id && self.option == a.option && self.answer == a.answer && self.seen_revision == a.seen_revision
     }
 }
 
@@ -238,7 +239,7 @@ impl AgentAsks {
             return if c.is_the_press_of(a) { (c.receipt.clone(), true) } else { (Receipt::refused("invalid"), true) };
         }
         let receipt = self.decide_then_deliver(chat, a, deliver);
-        receipts.by_id.insert(key.clone(), Cached { receipt: receipt.clone(), request_id: a.request_id.clone(), option: a.option.clone(), answer: a.answer.clone() });
+        receipts.by_id.insert(key.clone(), Cached { receipt: receipt.clone(), request_id: a.request_id.clone(), option: a.option.clone(), answer: a.answer.clone(), seen_revision: a.seen_revision });
         receipts.order.push_back(key);
         while receipts.order.len() > RECEIPTS {
             if let Some(old) = receipts.order.pop_front() {
@@ -389,6 +390,16 @@ mod tests {
         // every one of those left both asks waiting
         assert_eq!(asks.open_ids(1), ["q1", "r1"]);
         assert_eq!(asks.answer(1, &Answer { answer: Some(json!("a")), ..press("c8", "q1", "answer") }, ok), Receipt::Accepted);
+    }
+
+    #[test]
+    fn a_command_id_sent_again_with_another_seen_revision_is_refused_and_sends_nothing() {
+        let asks = AgentAsks::default();
+        asks.observe(1, &approval("r1"));
+        assert_eq!(asks.answer(1, &press("c1", "r1", "once"), ok), Receipt::Accepted);
+        let never = || -> Result<(), String> { panic!("nothing is sent for a reused command id") };
+        assert_eq!(asks.answer(1, &Answer { seen_revision: 2, ..press("c1", "r1", "once") }, never), Receipt::refused("invalid"));
+        assert_eq!(asks.answer(1, &press("c1", "r1", "once"), never), Receipt::Accepted, "an exact retry still replays");
     }
 
     #[test]

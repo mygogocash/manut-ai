@@ -173,7 +173,11 @@ impl Page {
     pub(crate) fn take_notice(&self, seq: u64) -> Option<Notice> {
         let mut h = self.held();
         let at = h.notices.iter().position(|(n, _)| *n == seq)?;
-        h.notices.remove(at).map(|(_, notice)| notice)
+        let taken = h.notices.remove(at).map(|(_, notice)| notice);
+        // an acknowledged end was kept only for this notice
+        let acked = h.acked;
+        h.ends.retain(|(n, _)| *n > acked);
+        taken
     }
 
     pub(crate) fn session(&self) -> Option<String> {
@@ -203,7 +207,9 @@ impl Page {
         }
         if seq > h.acked {
             h.acked = seq;
-            h.ends.retain(|(n, _)| *n > seq);
+            // an end whose notice no page took stays, so a reload past the bound still offers that notice
+            let waiting: Vec<u64> = h.notices.iter().map(|(n, _)| *n).collect();
+            h.ends.retain(|(n, _)| *n > seq || waiting.contains(n));
         }
         Ok(())
     }
@@ -212,7 +218,8 @@ impl Page {
     /// that finished while no page listened.
     #[cfg(test)]
     pub(crate) fn unacked_ends(&self) -> usize {
-        self.held().ends.len()
+        let h = self.held();
+        h.ends.iter().filter(|(n, _)| *n > h.acked).count()
     }
 
     /// Forget each ask the adapter no longer holds (answered, taken back, or ended with its turn), so the asks kept apart from the
@@ -318,7 +325,7 @@ impl Held {
             // Past the bound the page cannot be given the chat, only what must not be lost: each ask still waiting, and each
             // turn end no page handled. Both are kept apart from the bound for this.
             let mut v: Vec<(u64, Event)> = self.asks.iter().filter(|(rid, (n, _))| held(rid, *n)).map(|(_, (n, e))| (*n, e.clone())).collect();
-            v.extend(self.ends.iter().filter(|(n, _)| unhandled(*n)).cloned());
+            v.extend(self.ends.iter().filter(|(n, _)| unhandled(*n) || self.notices.iter().any(|(m, _)| m == n)).cloned());
             v.sort_by_key(|(n, _)| *n);
             v
         } else {
@@ -785,6 +792,26 @@ mod tests {
     }
 
     #[test]
+    fn past_the_bound_a_notice_no_page_took_is_still_offered_after_its_end_was_acknowledged() {
+        // a bound this small drops the record at once, so the replay is the kept turn ends alone
+        let (p, _seen, mut sink) = page(1);
+        sink(ChatOut::Event(ev("turn.start", json!({}))));
+        sink(line("finished"));
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        let first = events(&adopt(&p, &[]));
+        let end = seq_of(first.iter().find(|e| s(e, "event") == "turn.end").unwrap());
+        // the page handled the end but reloaded before it took the notice
+        p.ack(end).unwrap();
+        let back = events(&adopt(&p, &[]));
+        let ends: Vec<&Event> = back.iter().filter(|e| s(e, "event") == "turn.end").collect();
+        assert_eq!(ends.len(), 1, "{back:?}");
+        assert_eq!(ends[0]["notice"], true);
+        assert!(ends[0].get("unhandled").is_none(), "the end's own work is not repeated");
+        assert!(p.take_notice(end).is_some());
+        assert!(events(&adopt(&p, &[])).iter().all(|e| s(e, "event") != "turn.end"), "taken and acknowledged, so the end is let go");
+    }
+
+    #[test]
     fn a_turn_with_nothing_said_has_an_empty_notice_and_only_the_newest_notices_wait() {
         let (p, seen, mut sink) = page(CHAT_RECORD);
         p.detach();
@@ -808,6 +835,7 @@ mod tests {
         assert_eq!(clip("short", NOTICE_TEXT), "short");
     }
 
+    #[cfg(unix)]
     #[test]
     fn keep_awake_and_the_notice_follow_a_real_chat_with_no_page_open() {
         use crate::agent_chat::tests::wait_for;
@@ -833,7 +861,7 @@ mod tests {
 
         // a turn the page watches: awake from its start to its end, and its notice taken once
         send("fill 3", "local-1");
-        assert!(wait_for(|| *edges.lock().unwrap() == [true, false], 10), "{:?}", edges.lock().unwrap());
+        assert!(wait_for(|| *edges.lock().unwrap() == [true, false] && seen.lock().unwrap().iter().any(|e| s(e, "event") == "turn.end"), 10), "{:?}", edges.lock().unwrap());
         let end = seen.lock().unwrap().iter().find(|e| s(e, "event") == "turn.end").map(seq_of).unwrap();
         let taken = c.notice(id, end).unwrap().expect("the live page's notice");
         assert_eq!(taken.outcome, "done");
