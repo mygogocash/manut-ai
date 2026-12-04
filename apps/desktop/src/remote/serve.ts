@@ -98,7 +98,7 @@ import { SIM_REQUESTS, type MachineSimulators } from "./simulators";
 import type { ViewAction } from "@manut/machine-client";
 import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
 import type { MachineMoves } from "./moves";
-import { FILE_REQUESTS, SAVE_HASH, saveText, type MachineFiles } from "./files";
+import { FILE_REQUESTS, SAVE_HASH, saveText, type FileSave, type MachineFiles } from "./files";
 import type { Timers } from "./link";
 
 /** How long the chats of a device whose last channel closed by itself are held: still numbered in their journals and sent
@@ -583,6 +583,16 @@ export class Server {
         if (name === "files_list") {
           const listed = await files.list(p.chat, may);
           return listed.ok ? [{ t: "files_list", id, files: listed.value }] : refuse(listed.why);
+        }
+        if (name === "file_save") {
+          const s = payload as FileSave;
+          const saved = await files.save(s.chat, s.path, s.content, s.hash, may);
+          if (!saved.ok) return refuse(saved.why);
+          // A save acts, as a send does, so a written file keeps Work's fifteen minutes going; a conflict wrote nothing and
+          // renews them only when its own passkey was proved, as a read does. The answer is the shell's: written with the
+          // text's new hash, or refused as changed with the hash the file's bytes have now (item 165's conflict).
+          if (saved.value.status === "saved" || proved) current.last = this.#deps.now();
+          return [{ t: "done", id, saved: saved.value }];
         }
         const read = await files.read(p.chat, p.path!, may);
         if (!read.ok) return refuse(read.why);

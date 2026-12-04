@@ -51,6 +51,9 @@ export interface WireFile {
  *  file's bytes no longer have the hash the save named, with the hash they have now (item 165's conflict). */
 export interface WireSaved { readonly status: "saved" | "conflict"; readonly hash: string }
 
+/** A save as the server admitted it, field by field in the order the client signs them. */
+export interface FileSave { readonly chat: string; readonly path: string; readonly content: string; readonly hash: string }
+
 export type Answer<T> = { ok: true; value: T } | { ok: false; why: string };
 
 export interface MachineFiles {
