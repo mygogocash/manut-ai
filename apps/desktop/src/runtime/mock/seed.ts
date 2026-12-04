@@ -22,7 +22,7 @@ const DEMO_PROVIDER = "demo";
 
 export const BOT_SEED: readonly BotSeed[] = [
   // Buddy's model is whatever answers it, the person's own coding agent (host.ts reads it from buddy.ts), never a demo one
-  { name: "buddy", display_name: "Buddy", is_default: true, description: "Your assistant", status: "online", model: "", provider: "", reasoning: "" },
+  { name: "buddy", display_name: "Manut", is_default: true, description: "Your assistant", status: "online", model: "", provider: "", reasoning: "" },
   { name: "nam", display_name: "Nam", is_default: false, description: "Customer messages", status: "online", model: "demo-standard", provider: DEMO_PROVIDER, reasoning: "low" },
   { name: "pim", display_name: "Pim", is_default: false, description: "Content", status: "online", model: "demo-standard", provider: DEMO_PROVIDER, reasoning: "medium" },
   { name: "ton", display_name: "Ton", is_default: false, description: "Invoices", status: "online", model: "demo-careful", provider: DEMO_PROVIDER, reasoning: "high" },

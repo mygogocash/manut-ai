@@ -74,7 +74,7 @@ describe("Team", () => {
     const html = draw(
       <TeamView
         members={[
-          member({ name: "buddy", displayName: "Buddy", description: "Your assistant", status: "working" }),
+          member({ name: "buddy", displayName: "Manut", description: "Your assistant", status: "working" }),
           member({ name: "nam", displayName: "Nam", description: "Customer messages", status: "needs" }),
           member({ name: "ton", displayName: "Ton", description: "Books", status: "stuck" }),
           member({ name: "kit", displayName: "Kit", description: "Engineer", status: "offline" }),

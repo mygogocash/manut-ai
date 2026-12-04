@@ -325,50 +325,6 @@
   color: var(--aui-muted);
   font-size: var(--fs-13);
 }
-/* The canvas's radio option: a round mark, then the place and, under it, what the team would read there. */
-.frun .rads {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.frun .rad {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: 100%;
-  min-height: 36px;
-  padding: 7px 8px;
-  border-radius: var(--rad);
-  font-size: var(--fs-14);
-  text-align: left;
-}
-.frun .rad:hover {
-  background: var(--hov);
-}
-.frun .rad::before {
-  content: "";
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin-top: 1.5px;
-  border-radius: var(--rad-pill);
-  border: 1.5px solid var(--aui-border-strong);
-  background: var(--aui-surface);
-  /* the kit's radio: its dot answers a press on the curve */
-  transition: box-shadow var(--tr-press);
-}
-.frun .rad[aria-checked="true"]::before {
-  border-color: var(--aui-primary);
-  background: var(--aui-primary);
-  box-shadow: inset 0 0 0 3.5px var(--aui-surface);
-}
-.frun .rad small {
-  display: block;
-  margin-top: 1px;
-  color: var(--aui-muted);
-  font-size: var(--fs-12-5);
-}
 .frun .rows {
   display: flex;
   flex-direction: column;
