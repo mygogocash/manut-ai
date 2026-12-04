@@ -820,6 +820,10 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
       }
       notes={
         <>
+          {/* the session runs on the developer's own sign-in, so the menu says whose plan it is (item 252) */}
+          <div className="mp-note" data-testid="model-plan">
+            {tr("ss.plan", { agent: label })}
+          </div>
           {rec.modelNext && !note && (
             <div className="mp-note" role="status" data-testid="model-next-note">
               {tr("ss.modelNextTip", { model: rec.model ?? "" })}

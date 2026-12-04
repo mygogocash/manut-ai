@@ -280,4 +280,8 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.show.diff": "Diff を表示",
   "lane.show.preview": "プレビューを表示",
   "lane.show.tests": "テストを表示",
+  "lane.fix": "Ask Kit to fix it",
+  "lane.fixTip": "Send Kit a message to look at the failing check. Anything it then pushes asks you first.",
+  "lane.fixAsk": "The checks on pull request #{n} failed. Please read what failed, fix it, and tell me what you changed.",
+  "lane.free": "Costs nothing from the AI budget."
 };
