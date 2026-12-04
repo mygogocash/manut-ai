@@ -64,6 +64,11 @@ export default defineConfig({
             // press a developer page's own entry in Settings' list, as they did before the pages moved under it.
             // settings-column.spec.ts starts without it, as everyone else does, and opens it by hand.
             { name: "manut.settings.hood", value: "1" },
+            // Code in the developer's view (item 251e), as a returning person who used Code keeps it (item 251a's default): the owner's
+            // view, which is what a person with no sessions or projects gets, draws Kit's panel alone, so without this every spec that
+            // opens Code to find the terminals, Tasks, the simulators or a lane's band would find none of them. The specs of the owner's
+            // view (code-owner-view.spec.ts) and of the first visit (code-first-visit.spec.ts) set their own.
+            { name: "manut.code.view", value: "developer" },
           ],
         },
       ],

@@ -77,6 +77,11 @@ describe("Mission Control for the signed-in tenant", () => {
     expect(t("rt.notYetShow")).not.toMatch(/only reads/);
   });
 
+  it("cannot replay a job as a test until the API runs a task as a draft, and says so as every other write does", async () => {
+    const { req } = await connected({ tasks: [taskJson()] });
+    expect(await refusal(req("jobs.replay", { job: "task-1" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
+  });
+
   it("cannot pause or resume a team it is not told of, or change a schedule, and says so as every other write does", async () => {
     const { req } = await connected();
     for (const op of ["team.pause", "team.resume"]) expect(await refusal(req(op, {})), op).toEqual({ code: "not_yet", message: t("rt.notYet") });

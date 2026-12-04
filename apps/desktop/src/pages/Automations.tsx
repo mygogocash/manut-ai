@@ -529,7 +529,7 @@ function NewRoutineForm({ onDone }: { onDone: () => void }) {
   return (
     <div className="brain au-routine-form">
       <RoutineFormView
-        p={{ state: { kind: "ready", value: [] }, ui, nowMs: Date.now(), dispatch: route, onAdd: () => void add(), onSwitch: () => undefined, onRemove: () => undefined }}
+        p={{ ui, dispatch: route, onAdd: () => void add() }}
         f={ui.form ?? FORM_START}
       />
       {ui.error && (
