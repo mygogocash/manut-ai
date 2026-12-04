@@ -42,6 +42,7 @@ import { dw } from "./ko/dw";
 import { editor } from "./ko/editor";
 import { ef } from "./ko/ef";
 import { ew } from "./ko/ew";
+import { face } from "./ko/face";
 import { failed } from "./ko/failed";
 import { fb } from "./ko/fb";
 import { files } from "./ko/files";
@@ -151,6 +152,7 @@ import { src } from "./ko/src";
 import { ss } from "./ko/ss";
 import { st } from "./ko/st";
 import { stash } from "./ko/stash";
+import { states } from "./ko/states";
 import { sub } from "./ko/sub";
 import { suggest } from "./ko/suggest";
 import { tailscale } from "./ko/tailscale";
@@ -226,6 +228,7 @@ export const ko: Record<Key, string> = {
   ...editor,
   ...ef,
   ...ew,
+  ...face,
   ...failed,
   ...fb,
   ...files,
@@ -335,6 +338,7 @@ export const ko: Record<Key, string> = {
   ...ss,
   ...st,
   ...stash,
+  ...states,
   ...sub,
   ...suggest,
   ...tailscale,

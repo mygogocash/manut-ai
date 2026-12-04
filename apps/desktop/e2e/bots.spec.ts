@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen, homeOpen } from "./start";
+import { chatOpen, homeOpen, settingsFromMenu } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
@@ -41,7 +41,7 @@ async function open(page: Page) {
 }
 
 async function botPage(page: Page, name = "kami") {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId(`settings-nav-bot-${name}`).click();
   await expect(page.getByTestId("bot-head")).toBeVisible();
 }
@@ -105,9 +105,10 @@ test("picture: choose a file, it is cropped square and shows on every avatar; re
   const own = page.getByTestId("settings-nav-bot-kami").locator(".ui-av");
   await expect(own).toHaveAttribute("data-own", "1");
   await expect(page.getByTestId("avatar-edit").locator(".ui-av")).toHaveAttribute("data-own", "1");
-  // the picture sits on the member's tile, so the face's frame and badge still work around it (the kit's "Your picture")
-  await expect(own.locator("svg image")).toHaveAttribute("href", /^data:image\/png;base64,/);
-  await expect(own.locator("svg path.fs")).toHaveCount(0);
+  // the picture takes the drawn face's place in the same rounded square (item 322), and a state's dot still sits over it
+  await expect(own.locator("img.ui-av-pic")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  expect(await own.locator("img.ui-av-pic").evaluate((e) => getComputedStyle(e).borderRadius)).toBe("22.5%");
+  await expect(own.locator("svg.mf")).toHaveCount(0);
   const sent = (await callsOf("bots.set_avatar"))[0].params as { bot: string; data: string };
   expect(sent.bot).toBe("kami");
   expect(sent.data.startsWith("data:image/png;base64,")).toBe(true);
@@ -122,7 +123,8 @@ test("picture: choose a file, it is cropped square and shows on every avatar; re
 
   await page.getByTestId("avatar-reset").click();
   await expect(own).not.toHaveAttribute("data-own", "1");
-  await expect(own.locator("svg path.fs")).toHaveCount(1);
+  await expect(own.locator("svg.mf")).toHaveCount(1);
+  await expect(own.locator("img.ui-av-pic")).toHaveCount(0);
   await expect(page.getByTestId("avatar-reset")).toHaveCount(0);
   expect((await callsOf("bots.set_avatar")).at(-1)!.params).toEqual({ bot: "kami", clear: true });
 });
@@ -156,7 +158,7 @@ test("bot page: what the bot has done (sessions per place, skills, routines)", a
 
 test("All bots: a card per bot with status, model and places; search filters; a card opens the bot", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-bots").click();
   const grid = page.getByTestId("bots-grid");
   // kami, friren, Hermes and OMH TUI (the mention target)

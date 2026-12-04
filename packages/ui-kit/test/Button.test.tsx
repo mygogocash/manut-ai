@@ -1,0 +1,155 @@
+// The button's six kinds and the two states the kit owns: busy (the verb, the ring, the width kept by holding both
+// faces) and unavailable with a reason (focusable, the reason read beside it, the press refused).
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { Button } from "../src/Button";
+
+const Arrow = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </svg>
+);
+
+describe("Button", () => {
+  it("draws each kind with its class, a secondary when none is named, and never submits a form by default", () => {
+    render(
+      <div>
+        <Button kind="primary">Send it</Button>
+        <Button>Change</Button>
+        <Button kind="quiet">Not now</Button>
+        <Button kind="danger">Delete</Button>
+        <Button kind="icon" label="More">
+          <Arrow />
+        </Button>
+        <Button kind="send" label="Send">
+          <Arrow />
+        </Button>
+      </div>,
+    );
+    expect(screen.getByRole("button", { name: "Send it" }).className).toBe("k-btn k-primary");
+    expect(screen.getByRole("button", { name: "Change" }).className).toBe("k-btn");
+    expect(screen.getByRole("button", { name: "Not now" }).className).toBe("k-btn k-quiet");
+    expect(screen.getByRole("button", { name: "Delete" }).className).toBe("k-btn k-danger");
+    // the icon kinds are the kit's one icon button at the board's size, named by their label, shown as their tooltip
+    const more = screen.getByRole("button", { name: "More" });
+    expect(more.className).toBe("ui-ib k-icon");
+    expect(more.title).toBe("More");
+    expect(screen.getByRole("button", { name: "Send" }).className).toBe("ui-ib k-send");
+    for (const b of screen.getAllByRole("button")) expect(b.getAttribute("type")).toBe("button");
+  });
+
+  it("calls its caller on a press, and only then", () => {
+    const onClick = vi.fn();
+    render(<Button onClick={onClick}>Change</Button>);
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds both faces from the start, so it is as wide busy as idle, and reads only the one it shows", () => {
+    const { container, rerender } = render(
+      <Button kind="primary" busyLabel="Sending…">
+        Send it
+      </Button>,
+    );
+    const faces = () => [...container.querySelectorAll(".k-faces > .k-face")];
+    expect(faces()).toHaveLength(2);
+    expect(faces().map((f) => f.getAttribute("aria-hidden"))).toEqual([null, "true"]);
+    const idle = screen.getByRole("button", { name: "Send it" });
+    expect(idle.hasAttribute("aria-busy")).toBe(false);
+
+    rerender(
+      <Button kind="primary" busy busyLabel="Sending…">
+        Send it
+      </Button>,
+    );
+    expect(faces()).toHaveLength(2);
+    expect(faces().map((f) => f.getAttribute("aria-hidden"))).toEqual(["true", null]);
+    // the same element, now named by the verb, with the ring before it
+    const busy = screen.getByRole("button", { name: "Sending…" });
+    expect(busy).toBe(idle);
+    expect(busy.getAttribute("aria-busy")).toBe("true");
+    expect(faces()[1]?.querySelector(".ui-spin.k-spin-current")).not.toBeNull();
+  });
+
+  it("refuses a press while busy, and stays in the tab order so the focus is not lost", () => {
+    const onClick = vi.fn();
+    render(
+      <Button kind="primary" busy busyLabel="Sending…" onClick={onClick}>
+        Send it
+      </Button>,
+    );
+    const b = screen.getByRole("button", { name: "Sending…" });
+    fireEvent.click(b);
+    expect(onClick).not.toHaveBeenCalled();
+    expect(b.hasAttribute("disabled")).toBe(false);
+    expect(b.getAttribute("aria-disabled")).toBe("true");
+    b.focus();
+    expect(document.activeElement).toBe(b);
+  });
+
+  it("with a reason, looks unavailable, says why beside itself and as its tooltip, and refuses the press", () => {
+    const onClick = vi.fn();
+    render(
+      <Button kind="primary" why="Type a name first" onClick={onClick}>
+        Save
+      </Button>,
+    );
+    const b = screen.getByRole("button", { name: "Save" });
+    expect(b.getAttribute("aria-disabled")).toBe("true");
+    expect(b.hasAttribute("disabled")).toBe(false);
+    expect(b.title).toBe("Type a name first");
+    const reason = document.getElementById(b.getAttribute("aria-describedby") ?? "");
+    expect(reason?.textContent).toBe("Type a name first");
+    expect(reason?.className).toBe("k-vh");
+    // read as the description, not as part of the name
+    expect(b.contains(reason)).toBe(false);
+    fireEvent.click(b);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("does not submit its form while held for a reason", () => {
+    const onSubmit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <form onSubmit={onSubmit}>
+        <Button type="submit" why="Type a name first">
+          Save
+        </Button>
+      </form>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("is the browser's own disabled when the reason is plain", () => {
+    render(<Button disabled>Change</Button>);
+    const b = screen.getByRole("button", { name: "Change" });
+    expect(b.hasAttribute("disabled")).toBe(true);
+    expect(b.hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("keeps the caller's own description beside its reason", () => {
+    render(
+      <div>
+        <span id="note">Sends to every customer</span>
+        <Button why="Pick a customer first" aria-describedby="note">
+          Send
+        </Button>
+      </div>,
+    );
+    const ids = screen.getByRole("button", { name: "Send" }).getAttribute("aria-describedby")?.split(" ");
+    expect(ids?.[0]).toBe("note");
+    expect(ids).toHaveLength(2);
+  });
+
+  it("draws a busy send as the ring, named by the verb", () => {
+    render(
+      <Button kind="send" label="Send" busy busyLabel="Sending…">
+        <Arrow />
+      </Button>,
+    );
+    const b = screen.getByRole("button", { name: "Sending…" });
+    expect(b.querySelector(".ui-spin")).not.toBeNull();
+    expect(b.querySelector("svg")).toBeNull();
+    expect(b.getAttribute("aria-busy")).toBe("true");
+  });
+});

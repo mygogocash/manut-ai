@@ -42,6 +42,7 @@ import { dw } from "./zh/dw";
 import { editor } from "./zh/editor";
 import { ef } from "./zh/ef";
 import { ew } from "./zh/ew";
+import { face } from "./zh/face";
 import { failed } from "./zh/failed";
 import { fb } from "./zh/fb";
 import { files } from "./zh/files";
@@ -151,6 +152,7 @@ import { src } from "./zh/src";
 import { ss } from "./zh/ss";
 import { st } from "./zh/st";
 import { stash } from "./zh/stash";
+import { states } from "./zh/states";
 import { sub } from "./zh/sub";
 import { suggest } from "./zh/suggest";
 import { tailscale } from "./zh/tailscale";
@@ -226,6 +228,7 @@ export const zh: Record<Key, string> = {
   ...editor,
   ...ef,
   ...ew,
+  ...face,
   ...failed,
   ...fb,
   ...files,
@@ -335,6 +338,7 @@ export const zh: Record<Key, string> = {
   ...ss,
   ...st,
   ...stash,
+  ...states,
   ...sub,
   ...suggest,
   ...tailscale,
