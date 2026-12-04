@@ -74,13 +74,13 @@ export const MAX_FROM_CHARS = 120;
 /// would end the mark's own.
 const FROM_REFUSED = /[\p{Cc}\p{Zl}\p{Zp}"]/u;
 /// The longest text file the owner may attach to one message, in characters (code points), and the longest name of one
-/// (item 238d, docs/connected-writes.md, 3). A file is material for Buddy to read, kept with the owner's message.
+/// (item 238d, docs/connected-writes.md, 3). A file is material for Manut to read, kept with the owner's message.
 export const MAX_FILE_CHARS = 20_000;
 export const MAX_FILE_NAME_CHARS = 120;
 /// The most files one conversation keeps. The eleventh is refused (409 `files_full`): the owner starts a new conversation.
 export const MAX_THREAD_FILES = 10;
 /// The owner's text as the Worker sends it, masked, is at most 8,000 characters, a file's name 120 and its words 20,000, and
-/// Buddy's answer at most MAX_ANSWER_CHARS: JSON can write a character as six bytes, so the four come to 360,720 bytes, and
+/// Manut's answer at most MAX_ANSWER_CHARS: JSON can write a character as six bytes, so the four come to 360,720 bytes, and
 /// this is room for them with the rest of the body. Only the Worker reaches these paths.
 const MAX_BODY_BYTES = 384 * 1024;
 /// Durable Object storage takes at most 128 keys per delete call.

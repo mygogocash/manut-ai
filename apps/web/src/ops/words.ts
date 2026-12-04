@@ -526,6 +526,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
       : "ran a routine",
   "team.paused": () => "paused everyone",
   "team.resumed": () => "resumed everyone",
+  "team.member_added": (entry) => `added ${entry.subject.memberId ?? "a member"} to the team`,
+  "team.member_removed": (entry) => `removed ${entry.subject.memberId ?? "a member"} from the team`,
   "template.applied": () => "set the shop up from a template",
   "question.answered": () => "recorded the owner's answer to a first-week question",
   // The owner's people (docs/people.md). The log holds ids only, so a name comes from the people list when it has one.
@@ -547,6 +549,11 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
     return name ? `ended ${name}'s cover` : "ended the cover";
   },
   "request.passed_on": (_entry, { ownerName }) => `passed a request on to ${ownerName}`,
+  // The owner letting one helper see more than the requests, or taking it back (item 237i): one entry per switch.
+  "helper.access_granted": (entry, { names }) =>
+    `let ${nameOf(names, entry.subject.helperId) ?? "a helper"} see ${accessWords(entry.subject.access)}`,
+  "helper.access_revoked": (entry, { names }) =>
+    `stopped ${nameOf(names, entry.subject.helperId) ?? "a helper"} seeing ${accessWords(entry.subject.access)}`,
   // The owner's linked account and the shop sessions (docs/several-shops.md). The log holds the link's id only, never the
   // account itself, so the words say whose account by the shop's owner. A device signing in or out is the account's or the
   // helper's own doing, so it is said of them.
@@ -649,17 +656,27 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "artifact.removed": () => "removed a public link",
   // Buddy's chat with the owner (docs/connected-chat.md). The log names the thread and the message by their ids only, never
   // a word of the chat.
-  "chat.message_sent": () => "talked with Buddy in a chat thread",
-  "chat.thread_deleted": () => "deleted a chat thread with Buddy",
+  "chat.message_sent": () => "talked with Manut in a chat thread",
+  "chat.thread_deleted": () => "deleted a chat thread with Manut",
   // Stripe payment links (docs/pilot-api.md, "Stripe payment links"): a link made, which sends nothing, and a payment Stripe
   // reported that could not count. A payment Stripe confirmed is `subscription_payment.recorded`, by Manut AI.
   "subscription_checkout.created": (entry) => `made a Stripe payment link for the subscription${amountOf(entry)}`,
   "subscription_payment.refused": (entry) => `refused a payment${amountOf(entry)} that Stripe reported`,
+  // The owner's standing allowance for night order-status replies (item 237j): turned on and off by the owner, and each
+  // reply it sent without asking. The reply's text is on its action, which the entry names, never in the log.
+  "allowance.granted": () => "let a routine's night replies about order status go out without asking",
+  "allowance.revoked": () => "turned off a routine's night replies without asking",
+  "reply.allowed": () => "approved a night reply about an order's status under the owner's allowance",
 };
 
 /// " in November 2026" for an entry about a month of the model meter, or nothing for one that names none.
 function monthOfEntry(entry: AuditEntry): string {
   return entry.subject.month ? ` in ${monthName(entry.subject.month)}` : "";
+}
+
+/// What one of a helper's two switches lets them see, as the People board says it (`HELPER_ACCESS` in @manut/people-rules).
+function accessWords(access: string | undefined): string {
+  return access === "sales" ? "sales and the AI budget" : access === "chats" ? "customer chats and orders" : "more of the shop";
 }
 
 /// The words for the kind of step an entry is about, read off the ids it names: a write's carry the request, a sign-in's the
@@ -678,6 +695,8 @@ const PEOPLE_CHANGE_ACTIONS: ReadonlySet<string> = new Set([
   "helper.left",
   "away.set",
   "away.cleared",
+  "helper.access_granted",
+  "helper.access_revoked",
   "owner.linked",
   "owner.unlinked",
 ]);
@@ -935,6 +954,12 @@ const SUBJECT_LABELS: readonly (readonly [string, string])[] = [
   ["threadId", "chat thread"],
   // A Stripe payment link, by Stripe's id for it (`cs_…`), which is not the link itself.
   ["checkoutId", "Stripe checkout"],
+  // A member of the AI team, by its roster id (`nam`, `pim`, `ton`).
+  ["memberId", "team member"],
+  // Which of a helper's two switches the owner turned on or off (`sales`, `chats`).
+  ["access", "helper may see"],
+  // The owner's standing allowance for night order-status replies, by its id (`alw-…`).
+  ["allowanceId", "allowance"],
 ];
 
 export function auditSubjectText(subject: Record<string, string>): string {
@@ -1317,12 +1342,12 @@ export const newShopWords = {
   noTemplateHelp: "Every team member on, no routines and no first-week questions.",
   templatesUnavailable: "The API could not list the templates, so the shop can only start without one. Try again later.",
   summaryLabel: (template: string) => `What ${template} sets up`,
-  teamLine: (team: string[]) => `Turns on ${listOf(team.map(memberName))}. Buddy is always on.`,
+  teamLine: (team: string[]) => `Turns on ${listOf(team.map(memberName))}. Manut is always on.`,
   routinesNote: "Each starts paused until the owner turns it on, so nothing runs by surprise. A run only ever drafts.",
   routineLine: (routine: { when: string; does: string; asksFirst: boolean }) =>
     `${routine.when}: ${routine.does}${routine.asksFirst ? ". Asks first." : ""}`,
   questionsLine: (count: number, owner: string) =>
-    `${count} questions for Buddy to ask ${owner || "the owner"} in the first week.`,
+    `${count} questions for Manut to ask ${owner || "the owner"} in the first week.`,
   create: "Create shop",
   creating: "Creating",
   cancel: "Cancel",
@@ -1596,6 +1621,8 @@ export function peopleErrorText(error: unknown): string {
         return "That account already has an invite waiting. Send its link, or cancel it first.";
       case "already_helper":
         return "That person is already a helper.";
+      case "helper_limit":
+        return "A shop can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first.";
       case "bad_identity":
         return "Write a LINE ID, or an email address like name@example.com.";
       case "invalid_request":
@@ -1658,7 +1685,7 @@ export const memoryWords = {
   nav: "Memory",
   title: "Memory",
   intro: (owner: string) =>
-    `What Buddy's team knows about this shop, and where each fact came from. Correct or forget a fact only when ${owner} asks you to. What a customer said is not used until ${owner} says it is true.`,
+    `What Manut's team knows about this shop, and where each fact came from. Correct or forget a fact only when ${owner} asks you to. What a customer said is not used until ${owner} says it is true.`,
   shopLabel: "Shop",
   refresh: "Refresh",
   tryAgain: "Try again",
@@ -1670,12 +1697,12 @@ export const memoryWords = {
   // The board's groups: each band has its title, and a note on what its rows are
   knownTitle: "What your team knows",
   sourceLabel: "Where it came from",
-  knownEmpty: "Nothing yet. Tell Buddy something to remember below.",
+  knownEmpty: "Nothing yet. Tell Manut something to remember below.",
   waitingTitle: "Waiting for your OK",
   waitingNote: "Not used until you confirm",
   /// The group's one name for a list or a screen reader: the band's two parts as the plan writes them.
   waitingLabel: "Waiting for your OK: not used until you confirm",
-  tellTitle: "Tell Buddy something to remember",
+  tellTitle: "Tell Manut something to remember",
 
   // One fact
   corrected: "Corrected",
@@ -2114,7 +2141,7 @@ export const routinesWords = {
   nav: "Routines",
   title: "Routines",
   intro:
-    "What Buddy's team does for this shop on its own schedule, with each routine's next run in Bangkok time. A routine only makes a draft for the owner to read: nothing it does is sent, posted or paid without the owner's yes.",
+    "What Manut's team does for this shop on its own schedule, with each routine's next run in Bangkok time. A routine only makes a draft for the owner to read: nothing it does is sent, posted or paid without the owner's yes.",
   shopLabel: "Shop",
   refresh: "Refresh",
   tryAgain: "Try again",
@@ -2552,9 +2579,9 @@ export const switchesWords = {
     "Each shop's owner still has their own say: their consent, and their approval of every send. Turning a switch off " +
     "stops that work at once, which is how to halt it in a hurry.",
   rows: [
-    { flag: "buddyChat", name: "Buddy's chat",
-      does: "Owners write to Buddy from the app. Each message is one model call billed to the shop's monthly cap, and " +
-        "Buddy answers only once the model key is set." },
+    { flag: "buddyChat", name: "Manut's chat",
+      does: "Owners write to Manut from the app. Each message is one model call billed to the shop's monthly cap, and " +
+        "Manut answers only once the model key is set." },
     { flag: "officeCloud", name: "Cloud work",
       does: "The team works for shops in the cloud: Nam, Pim and Ton's drafts, routines' runs, and every decision an owner " +
         "makes on a reply link. Each shop's consent to cloud work still applies." },

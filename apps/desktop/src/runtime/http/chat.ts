@@ -71,7 +71,7 @@ export const MAX_CHAT_TEXT = 8_000;
 const MAX_THREADS = 50;
 const MAX_THREAD_MESSAGES = 1_000;
 const PER_HOUR = 60;
-/** A text file to Buddy (item 238d): its words at most 20,000 characters, its name 120, one a message and ten a conversation. */
+/** A text file to Manut (item 238d): its words at most 20,000 characters, its name 120, one a message and ten a conversation. */
 export const MAX_FILE_CHARS = 20_000;
 const MAX_FILE_NAME_CHARS = 120;
 const MAX_THREAD_FILES = 10;
@@ -80,7 +80,7 @@ const MAX_HELD_FILES = 20;
 /** What a file's name never keeps, since the API's fence names it on one line between double quotes: every control character, line
  *  and paragraph separators, and the double quote, each replaced by what can stand for it. */
 const NAME_BREAKS = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
-/** Names that are pictures or PDFs, which Buddy cannot read here yet (row 238j): refused in words with nothing held. */
+/** Names that are pictures or PDFs, which Manut cannot read here yet (row 238j): refused in words with nothing held. */
 const NOT_TEXT_NAME = /\.(png|jpe?g|gif|webp|bmp|tiff?|svg|ico|heic|pdf)$/i;
 
 /** A text file held for the chat's next message: its name and words, as the API will be sent them, and the shop it was attached at. */
@@ -351,7 +351,7 @@ export class BuddyChat {
     return this.inTurn(target.main ?? target.conv, () => this.post(shop, target, text, lines));
   }
 
-  /** `chat.attach` for Buddy on Connected (item 238d): a text file held in memory for the chat's next message, and its id, which that
+  /** `chat.attach` for Manut on Connected (item 238d): a text file held in memory for the chat's next message, and its id, which that
    *  message's `chat.send` names in `files`. What the API would refuse is refused here with nothing held: a picture or a PDF (row 238j),
    *  bytes that are not UTF-8 text, no words, more than 20,000 characters, or a name with nothing in it. Nothing is sent or kept on disk;
    *  the file's words never go in the message's text, so they take none of the owner's 8,000 characters. */

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import type { AgentBox, Bot } from "../../lib/protocol";
 import { getSessions } from "../../sessions/sessions";
 import type { Member } from "./context";
-import { folderKey, useStore } from "../../state/store";
+import { folderKey, useStore, type BoxChange } from "../../state/store";
 import { t, type Key } from "../../i18n";
 import { ModelMenu } from "./ModelMenu";
 import { ApprovalMenu } from "./ApprovalMenu";
@@ -44,12 +44,15 @@ export function boxLabel(box: AgentBox): string {
 /** The row that is on: the chat's pick, else the agent's own `default` entry when it listed one. */
 export const boxOn = (box: AgentBox): string => box.model || (box.models.some((m) => m.id === "default") ? "default" : "");
 
-/** The model with its effort, and the approval level, in the box of `bot`'s chat (or its thread `thread`). */
-export function AgentBoxTools({ bot, thread, box }: { bot: string; thread?: string; box: AgentBox }) {
+/** The model with its effort, and the approval level, in the box of `bot`'s chat (or its thread `thread`). A choice goes to
+ *  that chat through the runtime; `onChoose` names another place for it, and answers why it was not taken (null: taken).
+ *  Home's box uses it for a chat it has not made yet, whose choices it keeps until the first message goes (pages/HomeBox.tsx),
+ *  and opens the menus below the box (`side`), which sits high on its page where a chat's sits at the foot. */
+export function AgentBoxTools({ bot, thread, box, onChoose, side }: { bot: string; thread?: string; box: AgentBox; onChoose?: (change: BoxChange) => Promise<string | null>; side?: "top" | "bottom" }) {
   const s = useStore();
   const [note, setNote] = useState<string | null>(null);
-  const choose = async (change: { model?: string; effort?: string; approval?: string }) => {
-    const why = await s.setAgentBox(change, bot, thread);
+  const choose = async (change: BoxChange) => {
+    const why = await (onChoose ? onChoose(change) : s.setAgentBox(change, bot, thread));
     setNote(why ? t("box.notChanged", { error: why }) : null);
   };
   const label = boxLabel(box);
@@ -78,6 +81,7 @@ export function AgentBoxTools({ bot, thread, box }: { bot: string; thread?: stri
           ) : undefined
         }
         foot={t("box.appliesChat")}
+        side={side}
       />
       <ApprovalMenu
         modes={box.approvals}
@@ -87,6 +91,7 @@ export function AgentBoxTools({ bot, thread, box }: { bot: string; thread?: stri
         hint={(m) => (HINT[m] ? t(HINT[m]) : "")}
         foot={box.agent ? t("box.buddyFoot", { agent: box.label }) : undefined}
         testId="box-approval"
+        side={side}
       />
     </>
   );

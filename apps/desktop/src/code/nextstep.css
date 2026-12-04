@@ -35,7 +35,7 @@
   padding: 0 10px;
   border-radius: var(--r);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
   text-align: left;
 }
 .next-s > svg {
@@ -65,7 +65,7 @@
   padding: 0 10px;
   border-radius: var(--r);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
   text-align: left;
 }
 .lane-open > svg {

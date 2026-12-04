@@ -353,3 +353,12 @@ each does, since helm is not installed on the Mac that built the lists: its flag
 (`pkg/action/install.go`, against `pkg/engine/funcs.go`). gh's `--jq` is read as gojq with the environment loaded, from
 the symbols of go-gh's `pkg/jq` and gojq's `WithEnvironLoader` in the gh 2.103.3 binary. The other programs' lists come from
 their own manuals and `--help` as installed.
+
+Item 224 (the Seatbelt spike, `apps/desktop/src-tauri/src/seatbelt/`, `docs/seatbelt-spike.md`, behind a switch that is off)
+starts from OpenAI Codex (Apache-2.0, Copyright 2025 OpenAI, `openai/codex` at `1396b2e0e72648cb63530dd2e968ee8dd8508da3`,
+read in a read-only clone on 4 Dec 2026): its three Seatbelt profiles (`codex-rs/sandboxing/src/seatbelt_base_policy.sbpl`,
+`seatbelt_network_policy.sbpl`, `seatbelt_preferences_policy.sbpl`), copied with a header saying so and nothing else
+changed; and the parts of `seatbelt.rs` that build the write rules (each root a `-D` parameter, the anchor deny on each
+root folder, excluded subpaths as both a literal and a subpath, the refusal of a root reached through a link, the
+top-level aliases, the fcntl deny and the full-network section), rewritten without Codex's policy types, proxy or globs.
+Codex's licence and `NOTICE` are in `apps/desktop/THIRD_PARTY_NOTICES.md`, and each changed file says it was changed.

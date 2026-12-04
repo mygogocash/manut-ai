@@ -183,6 +183,8 @@ describe("a shop its owner made, until an operator counts it in", () => {
       { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } });
     expect(created.status).toBe(200);
     const routineId = created.body.routine.id;
+    // A shop its owner made starts with no member on (item 237e): the owner adds Ton, whose brief it is.
+    expect((await asSession(shop.owner, "POST", "/v1/team/add", { member: "ton" })).status).toBe(200);
     const claim = async (instant: number) => {
       const response = await tenantCall(bindings, shop.tenant, "/routines/claim", { method: "POST",
         headers: { "content-type": "application/json", "x-routines": "1" },

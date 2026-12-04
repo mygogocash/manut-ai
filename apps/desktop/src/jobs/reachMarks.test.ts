@@ -25,8 +25,8 @@ const note = buddyNote([{ n: 1, title: "Price list for March" }, { n: 3, title: 
 /** What a reader could take for the end of a line besides a line feed, as characters (written as code so no file holds them raw). */
 const BREAKS = [0x0d, 0x0b, 0x0c, 0x85, 0x2028, 0x2029].map((code) => String.fromCharCode(code));
 
-describe("Buddy's note (item 102l-3)", () => {
-  it("names each listed conversation by its number and shows every block with exactly Buddy's keys", () => {
+describe("Manut's note (item 102l-3)", () => {
+  it("names each listed conversation by its number and shows every block with exactly Manut's keys", () => {
     expect(note.startsWith(BUDDY_NOTE_HEAD)).toBe(true);
     expect(note.endsWith(BUDDY_NOTE_END)).toBe(true);
     expect(note).toContain('- "1": Price list for March');
@@ -62,7 +62,7 @@ describe("Buddy's note (item 102l-3)", () => {
       ["no last line", lines.slice(0, -1).join("\n")],
       ["a last line that only ends as the end line does", note.replace(`\n${BUDDY_NOTE_END}`, `\nx${BUDDY_NOTE_END}`)],
       ["a blank before the first line", ` ${note}`],
-      ["a first line that is not the note's", note.replace("a note to Buddy", "a message to Buddy")],
+      ["a first line that is not the note's", note.replace("a note to Manut", "a message to Manut")],
       ["the head and the end on one line", `${BUDDY_NOTE_HEAD}${BUDDY_NOTE_END}`],
       ["a second note", `${note}\n${note}`],
       ["the head twice", `${BUDDY_NOTE_HEAD}\n${note}`],

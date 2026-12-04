@@ -16,7 +16,8 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { KIT_LEVELS, type KitLevel } from "@manut/member-grants";
 import { t } from "../i18n";
 import { addedFolders, folderGroups, pathKey, useFolderPrefs } from "../sessions/folders";
-import { useSessions } from "../sessions/sessions";
+import { getSessions, useSessions } from "../sessions/sessions";
+import { askKit, fixAsk } from "./askKit";
 import type { SessionRec } from "../sessions/agents";
 import { getStore } from "../state/store";
 import { useNow } from "../elsewhere/useNow";
@@ -33,6 +34,7 @@ import { usePlace } from "../palette/places";
 import { getHost } from "../sessions/host";
 import { openFolderInEditor } from "./editor";
 import { KeptLanes, useLaneProjects } from "./KeptLanes";
+import { LaneFolderRemove } from "./LaneFolderRemove";
 import { setLaneView, useLaneView, type LaneView } from "./laneView";
 import { LaneSync } from "./LaneSync";
 import { MainMoved } from "./MainMoved";
@@ -74,6 +76,8 @@ export interface KitPanelProps {
    *  (KitPanel fills these: the panel under a Reverted lane reads the stores). */
   /** The pull request on a lane's row was pressed: Tasks opens on it (tasks/state.ts `showPull`). */
   onOpenPull?: LanesProps["onPull"];
+  /** Ask Kit to fix a lane's failing checks (item 252). */
+  onFixLane?: LanesProps["onFix"];
   laneBack?: Pick<LanesProps, "backOpen" | "onBack" | "below" | "marks" | "away" | "onAway" | "jobOpen" | "onJob" | "onJobView">;
   onProject: (root: string) => void;
   onLevel: (level: KitLevel) => void;
@@ -116,7 +120,7 @@ export function KitPanelView(p: KitPanelProps) {
       ) : (
         <>
           {/* the project's lanes come first, as the canvas's Code board draws them: the work, then how much Kit does alone */}
-          <LanesView rows={p.lanes ?? []} now={p.now ?? 0} onOpen={p.onOpenLane ?? (() => undefined)} onPull={p.onOpenPull} onNew={p.onNewLane} newKey={p.newKey} {...p.laneBack} view={p.laneView} onView={p.onLaneView} removed={p.laneView === "board" ? p.kept : undefined} machines={<MachineRows variant="band" />} />
+          <LanesView rows={p.lanes ?? []} now={p.now ?? 0} onOpen={p.onOpenLane ?? (() => undefined)} onPull={p.onOpenPull} onFix={p.onFixLane} onNew={p.onNewLane} newKey={p.newKey} {...p.laneBack} view={p.laneView} onView={p.onLaneView} removed={p.laneView === "board" ? p.kept : undefined} machines={<MachineRows variant="band" />} />
           {/* with no lane yet the page offers the next step where the lanes will be (item 167g), never in place of a lane */}
           {(p.lanes ?? []).length === 0 && p.next}
           {p.laneView !== "board" && p.kept}
@@ -264,6 +268,7 @@ function LaneBelow({ root, row, backOpen, onCloseBack }: { root: string; row: La
       {own && row.worktree && <LaneSync worktree={row.worktree} mark={`${row.status}:${row.lastAt ?? 0}`} />}
       {own && <MainMoved root={root} {...(row.dir ? { dir: row.dir } : {})} base={own.base} branch={own.branch} lane={row.id} />}
       {own && row.worktree && <LaneReview root={root} worktree={row.worktree} branch={own.branch} title={row.title} />}
+      {own && row.worktree && <LaneFolderRemove worktree={row.worktree} status={row.status} />}
     </>
   );
 }
@@ -339,6 +344,7 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
               setEditorWhy("");
               void openFolderInEditor(getHost(), root).catch((e: unknown) => setEditorWhy(e instanceof Error ? e.message : ""));
             },
+            folder: root,
           }
         : null,
     [root],
@@ -391,6 +397,10 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
         onOpenLane={openLane}
         onNewLane={() => openNewSessionMenu({ chat: true, folder: root })}
         newKey={newKey}
+        onFixLane={(row) => {
+          // to Kit as a message, to this row's lane: whatever Kit then does arrives as an ask card of its own (code/askKit.ts)
+          if (row.pull) void askKit(getSessions(), root, fixAsk(row.pull.number), row.id).then((a) => getStore().actions.openSession(a.session));
+        }}
         onOpenPull={(pull) => {
           // the same place Tasks opens a request: its list for that repository, with the request selected
           if (showPull(pull.source, pull.repo, pull.number, root)) getStore().actions.openTasks();

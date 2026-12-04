@@ -6,7 +6,7 @@
   grid-template-columns: auto 1fr;
   gap: 2px 12px;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .sh-facts dt {
   color: var(--aui-muted);
@@ -20,7 +20,7 @@
 .sh-card .sh-text {
   max-height: 320px;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .sh-url {
   overflow-wrap: anywhere;

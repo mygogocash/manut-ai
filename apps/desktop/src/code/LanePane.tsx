@@ -28,7 +28,7 @@ import { paneView, setPaneView, usePane, type PaneView } from "./paneState";
 import { hhmm } from "../app/time";
 import { t, type Key } from "../i18n";
 import type { DiffFile } from "../lib/protocol";
-import type { Chat } from "../state/store";
+import { getStore, type Chat } from "../state/store";
 import { diffsOf, newestFirst, sameDiffs } from "./changes";
 import { DIFF_DEFAULTS, setDiffPrefs, setDiffViewed, useDiffPrefs, useViewedDiffs, type DiffPrefs } from "./diffPrefs";
 import { changeMark, filesShown } from "./laneFolder";
@@ -95,6 +95,9 @@ export interface LanePaneProps {
    *  events, whose paths name no folder. */
   open?: PaneDiffProps["open"];
   openFailed?: PaneDiffProps["openFailed"];
+  /** What the link in the line under the chips does: opens Settings › Code, where "Show the code" is (item 251b). Without it the line is
+   *  drawn with no link. */
+  onSettings?: () => void;
 }
 
 function PreviewPane({ needs, asked, onAdd, preview }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview">) {
@@ -185,7 +188,7 @@ function TestsPane({ tests, time, outputOpen, onOutputOpen }: { tests: LaneTests
 const NONE: Current = { key: null, was: 0 };
 const nothing = () => undefined;
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, onSettings }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
@@ -197,6 +200,19 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
           </button>
         ))}
       </div>
+      {/* The canvas's Code board ends on this line (docs/decisions/archive.md:541, left out until there was an owner's view). The pane is
+          drawn only in the developer's view, so the line is the developer's, and its link is the way to the owner's. */}
+      <p className="mut lp-hint" data-testid="lane-pane-hint">
+        {t("lane.pane.viewHint")}
+        {onSettings && (
+          <>
+            {" "}
+            <button type="button" className="lk" onClick={onSettings} data-testid="lane-pane-hint-link">
+              {t("lane.pane.viewLink")}
+            </button>
+          </>
+        )}
+      </p>
       <div className="lp-view" data-testid={`lane-view-${view}`}>
         {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} open={open} openFailed={openFailed} />}
         {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} />}
@@ -268,8 +284,8 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   // A line of the Diff opens its file only where git read it, whose paths are relative to one folder: the repository's top for the
   // developer's own folder (the shell says which), the lane's worktree for a lane. The chat's events name no such folder.
   const editorHost = getHost();
-  const editorChoice = useEditorChoice(editorHost);
   const editorFolder = folder ? (folder.root ?? (laneDir ? (worktree ?? laneDir) : null)) : null;
+  const editorChoice = useEditorChoice(editorHost, editorFolder);
   const openLine = useOpenLine(editorChoice && editorFolder ? { host: editorHost, folder: editorFolder, name: editorChoice.label } : undefined);
   const scopes: PaneScopes | null = folder
     ? {
@@ -339,6 +355,10 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       read={folderRead}
       open={openLine.open}
       openFailed={openLine.failed}
+      onSettings={openCodeSettings}
     />
   );
 }
+
+/** The link under the chips: Settings › Under the hood › Code, which holds "Show the code" (`settings/pages.ts`, id `code`). */
+export const openCodeSettings = (): void => getStore().actions.openSettings("code");

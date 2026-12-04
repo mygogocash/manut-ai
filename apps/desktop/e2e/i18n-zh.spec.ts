@@ -37,7 +37,7 @@ async function openZh(page: Page) {
 async function englishLeft(page: Page, root: string): Promise<string[]> {
   return page.evaluate((sel) => {
     const KEEP =
-      /^(manut|Manut AI|OMH|Hermes|Kami|Friren|Frieren|Hermes Bot|OMH TUI|English|한국어|日本語|中文|Claude( Code)?|Codex|OmO|DSH|pi|omp|oh-my-pi|oh-my-hermes|Grok|Gemini( CLI)?|OpenAI|Worktrees|Machines|ChatGPT|CLIProxyAPI|Slack|Discord|Telegram|Cron|GitHub|GitLab|Linear|API|ID|PR|CI|Esc|Ctrl\+?.*|⌘.*|Max \d+x|Pro|Plus|Heaven|Highwire|Iridium|Krypton|Kzurb Sonar)$/;
+      /^(manut|Manut|Manut AI|OMH|Hermes|Kami|Friren|Frieren|Hermes Bot|OMH TUI|English|한국어|日本語|中文|Claude( Code)?|Codex|OmO|DSH|pi|omp|oh-my-pi|oh-my-hermes|Grok|Gemini( CLI)?|OpenAI|Worktrees|Machines|ChatGPT|CLIProxyAPI|Slack|Discord|Telegram|Cron|GitHub|GitLab|Linear|API|ID|PR|CI|Esc|Ctrl\+?.*|⌘.*|Max \d+x|Pro|Plus|Heaven|Highwire|Iridium|Krypton|Kzurb Sonar)$/;
     // commands (`hermes auth add …`, `npm i -g …`), paths, ids and model or provider names stay as written
     const isData = (s: string) =>
       /[@/\\:]|^\d|^[a-z0-9._-]+$|^v?\d+(\.\d+)+/.test(s) ||
@@ -135,7 +135,7 @@ for (const width of [1280, 900]) {
     await page.getByTestId("settings-nav-general").click();
     await expect(page.getByTestId("theme-seg")).toContainText("深色");
     await expect(page.getByTestId("settings-nav-general")).toHaveText("通用");
-    await expect(page.getByTestId("set-system")).toContainText("在最新的 nightly-<date> 发布中下载每日构建版");
+    await expect(page.getByTestId("set-system")).toContainText("在最新的 nightly-<date> 发布中下载 Alpha 版（抢先体验版）");
     await expect(page.getByTestId("update-channel-seg").getByRole("radio")).toHaveCount(1);
     await expect(page.getByTestId("update-channel-seg").getByRole("radio", { name: "稳定版" })).toBeChecked();
     // every shortcut is on its own page (item 99): its rows, the fixed ones with the reason, in Chinese
