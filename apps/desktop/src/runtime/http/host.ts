@@ -93,7 +93,8 @@ import type { ApiSession, SignInState } from "./session";
 import { decodeTeam, decodeTeamRoutines, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine } from "./shop";
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
-import { activityOf, jobOf, jobRows, teamStateOf } from "./work";
+import { activityOf, jobOf, jobRows, redoRefusal, teamStateOf } from "./work";
+import { decodeRedo, JOBS_REDO_PATH, redoNote, redoWords } from "./redo";
 
 /** A read of the shop while open, every minute. */
 export const POLL_MS = 60_000;
@@ -1193,6 +1194,31 @@ export class HttpHost {
     return state;
   }
 
+  /** Do it again with a note: `POST /v1/jobs/redo` with exactly `{ taskId, note }`, for a job of the shop viewed, which the person owns.
+   *  What the API would refuse for the job as the read shows it, or for the note, is refused here first, with nothing sent. The API
+   *  answers once the run ended, and the shop is read again before this answers, so the job view's next read shows the new draft. A
+   *  redo that got no answer is never sent again (a second would start a second run): the read that follows says whether it started. */
+  private async redoJob(p: OpMap["jobs.redo"]["params"]): Promise<OpMap["jobs.redo"]["result"]> {
+    const { shop, snapshot } = this.ownedTeam(this.snapshot?.viewing);
+    const id = typeof p.job === "string" ? p.job : "";
+    const refused = redoRefusal(snapshot, id, this.now());
+    if (refused === "not_found") throw notFound();
+    if (refused) throw new OpError(refused, redoWords(refused) ?? t("rt.change.refused"));
+    const note = redoNote(p.note);
+    if ("refused" in note) throw new OpError(note.refused, redoWords(note.refused, note.blank) ?? t("rt.change.refused"));
+    let json: unknown;
+    try {
+      json = await this.change(shop, JOBS_REDO_PATH, { taskId: id, note: note.note }, (code) => redoWords(code));
+    } catch (e) {
+      if (e instanceof OpError && e.code === "unavailable") throw new OpError("unavailable", t("job.redo.noReply"));
+      throw e;
+    }
+    await this.refresh().catch(() => undefined);
+    const answered = decodeRedo(json);
+    if (!answered) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return answered;
+  }
+
   /** Pauses or resumes one of `shop`'s routines (the shop its list was read for): `POST /v1/routines/pause` or `/v1/routines/resume`
    *  with exactly `{ routineId }`. Only a routine the read lists for that shop is sent. Its answer is the routine as it now stands,
    *  shown at once. */
@@ -1504,7 +1530,9 @@ export class HttpHost {
         }
         return this.chat.send(p);
       },
-      "chat.steer": notYet,
+      // A member's job is one model call and a draft, so there is no turn to steer on Connected (docs/connected-writes.md, 5): no agent
+      // saw it, and the app sends the held message as the next one, as Practice does for a turn of Buddy's agent.
+      "chat.steer": (p) => (member(p), { status: "rejected" as const }),
       "chat.interrupt": notYet,
       // An answer to one of Buddy's first-week questions, with the owner session of the question's own shop (questions.ts, item 238a).
       "clarify.respond": (p) => (member(p), this.answerQuestion(p)),
@@ -1573,11 +1601,17 @@ export class HttpHost {
       },
       // Show older: the next page of the viewed shop's older tasks, which `jobs.list` and `activity.list` then list (older.ts).
       "jobs.older": () => this.showOlder(),
+      // A job's "Ask about this job" goes to Buddy, since a member has no conversations here, and a member's job that is not running, at
+      // a shop the person owns, can be done again with a note (`jobs.redo`).
       "jobs.get": async (p) => {
-        const job = jobOf(await this.current(), String(p.job));
+        const snapshot = await this.current();
+        const job = jobOf(snapshot, String(p.job));
         if (!job) throw notFound();
-        return job;
+        const viewed = snapshot.viewing ? partOf(snapshot, snapshot.viewing) : undefined;
+        const redo = viewed?.shop.role === "owner" && redoRefusal(snapshot, job.id, this.now()) === null;
+        return { ...job, ...(job.bot !== TEAM ? { askTo: TEAM } : {}), ...(redo ? { redo: true } : {}) };
       },
+      "jobs.redo": (p) => this.redoJob(p),
       "activity.list": async () => {
         const snapshot = await this.current();
         const older = olderOf(snapshot);

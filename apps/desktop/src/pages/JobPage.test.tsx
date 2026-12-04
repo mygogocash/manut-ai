@@ -7,7 +7,7 @@ import { setLang } from "../i18n";
 import type { Job } from "../runtime/mission";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { LOADING, type Load } from "./load";
-import { JobView, jobQuestion, type JobViewProps } from "./JobPage";
+import { JobView, jobQuestion, REDO_IDLE, type JobViewProps } from "./JobPage";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
@@ -215,5 +215,37 @@ describe("a job that is still going, and ones that sent nothing", () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("teaser-post") }, who: "Pim" });
     expect(html).toMatch(/<span class="tag warn">Proposed \d\d:\d\d<\/span>/);
     expect(words(html)).toContain("Yesterday");
+  });
+});
+
+describe("Do it again with a note (item 238g)", () => {
+  it("is offered only on a job whose view says so: never on Practice's demo jobs", async () => {
+    const value = await demoJob("late-parcels");
+    expect(draw({ load: { kind: "ready", value }, redo: REDO_IDLE })).not.toContain('data-testid="job-redo"');
+    const html = draw({ load: { kind: "ready", value: { ...value, redo: true } }, redo: REDO_IDLE });
+    expect(html).toMatch(/<button[^>]*data-testid="job-redo"[^>]*>Do it again<\/button>/);
+    expect(html).not.toContain('data-testid="job-redo-note"');
+  });
+
+  it("opens a note box that sends once there are words, and cannot be sent again while the member works", async () => {
+    const value = { ...(await demoJob("late-parcels")), redo: true };
+    const empty = draw({ load: { kind: "ready", value }, redo: { ...REDO_IDLE, open: true } });
+    expect(empty).toMatch(/<input[^>]*placeholder="What should be different\?"[^>]*data-testid="job-redo-note"/);
+    expect(empty).toMatch(/<button type="submit"[^>]*disabled=""[^>]*data-testid="job-redo-send"/);
+    expect(draw({ load: { kind: "ready", value }, redo: { open: true, note: "Shorter", state: "idle" } }))
+      .toMatch(/<button type="submit"(?![^>]*disabled)[^>]*data-testid="job-redo-send"/);
+    const going = draw({ load: { kind: "ready", value }, redo: { open: true, note: "Shorter", state: "going" } });
+    expect(going).toMatch(/<button type="submit"[^>]*disabled=""[^>]*data-testid="job-redo-send"/);
+    expect(going).toMatch(/<input[^>]*disabled=""[^>]*data-testid="job-redo-note"/);
+    expect(words(after(going, "job-redo-going"))).toContain("Asking Nam to do it again…");
+  });
+
+  it("says when the new draft is in, and why a redo did not go, keeping the note", async () => {
+    const value = { ...(await demoJob("late-parcels")), redo: true };
+    expect(words(after(draw({ load: { kind: "ready", value }, redo: { ...REDO_IDLE, state: "done" } }), "job-redo-done")))
+      .toContain("Nam did it again. The new draft is above.");
+    const failed = draw({ load: { kind: "ready", value }, redo: { open: true, note: "Shorter", state: "failed", message: "Stop the job first." } });
+    expect(failed).toContain('value="Shorter"');
+    expect(failed).toMatch(/role="alert"[^>]*data-testid="job-redo-error"[^>]*>Stop the job first\./);
   });
 });
