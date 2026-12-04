@@ -97,11 +97,16 @@ export function App() {
   }, []);
 
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
+  // Settings is a window over the app (item 326), not a page in the main column: the place it was opened from stays drawn behind
+  // it, which is where closing it lands (the store's `back`, with a session only while it is still open). Everything below that
+  // reads which place is showing reads this, so the chat's panel and the terminal stay as they were under the window.
+  const settingsOpen = s.ui.view === "settings";
+  const shown = settingsOpen ? (s.ui.back === "session" && !s.ui.session ? "chat" : s.ui.back) : s.ui.view;
   // the terminal panel's next tab starts in the open thread's folder (the bot's main chat: home)
-  const threadCwd = s.ui.view === "chat" && bot && s.ui.thread ? ((s.threads[bot.name] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? null) : null;
+  const threadCwd = shown === "chat" && bot && s.ui.thread ? ((s.threads[bot.name] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? null) : null;
   useEffect(() => setTerminalCwd(threadCwd), [threadCwd]);
   // `@name` in any chat text opens that bot's chat; the open chat's own bot is not a link
-  const current = s.ui.view === "chat" ? s.selectedBot : null;
+  const current = shown === "chat" ? s.selectedBot : null;
   const mentions = useMemo<Mentions>(() => {
     const names = new Map(s.bots.map((b) => [b.name, b.display_name || b.name]));
     return {
@@ -116,13 +121,13 @@ export function App() {
     };
   }, [s.bots, current]);
   // a bot's chat shows its Details and Plans; a SESSIONS chat shows Plans for that session alone
-  const onSession = s.ui.view === "session" && !!s.ui.session;
-  const panelOpen = s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || onSession);
+  const onSession = shown === "session" && !!s.ui.session;
+  const panelOpen = s.ui.panelOpen && ((shown === "chat" && !!bot) || onSession);
   // maximised in place: the panel takes the chat column's room; the chat stays mounted (draft, scroll, stream)
   const panelMax = panelOpen && !onSession && s.ui.panelMax;
   const Details = slots.detailsPanel;
   const close = () => s.togglePanel(false);
-  const MenuPageView = isMenuPage(s.ui.view) ? MENU_PAGE_VIEWS[s.ui.view] : null;
+  const MenuPageView = isMenuPage(shown) ? MENU_PAGE_VIEWS[shown] : null;
 
   // the side menu's width and whether it shows, on the window (sidebar/SideEdge.tsx)
   const [sideDrag, setSideDrag] = useSideDrag();
@@ -139,17 +144,17 @@ export function App() {
       <SideResizer drag={sideDrag} onDrag={setSideDrag} />
       <SideShow />
       <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
-        {MenuPageView ? <MenuPageView /> : s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
+        {MenuPageView ? <MenuPageView /> : shown === "automations" ? (
           <AutomationsPage />
-        ) : s.ui.view === "plugins" ? (
+        ) : shown === "plugins" ? (
           <PluginsPage />
-        ) : s.ui.view === "tasks" ? (
+        ) : shown === "tasks" ? (
           <TasksPage />
-        ) : s.ui.view === "job" ? (
+        ) : shown === "job" ? (
           <JobPage />
-        ) : s.ui.view === "activity" ? (
+        ) : shown === "activity" ? (
           <ActivityPage />
-        ) : s.ui.view === "session" ? (
+        ) : shown === "session" ? (
           <Suspense fallback={null}>
             <SessionView />
           </Suspense>
@@ -178,6 +183,9 @@ export function App() {
             <DetailsFallback bot={bot} onClose={close} />
           ))}
       </aside>
+      {/* Settings: one window over the app, with the place it was opened from still drawn behind it (item 326). It is under the
+          palette, the key sheet and the confirm cards, which open over it. */}
+      {settingsOpen && <SettingsView />}
       {/* The undo toasts of a closed terminal belong to the app, not to the Code page's list: ⌘W closes the terminal in
           view, and the list is not drawn then. */}
       <CloseToasts />

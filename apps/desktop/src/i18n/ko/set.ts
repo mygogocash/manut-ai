@@ -92,4 +92,6 @@ export const set: Record<keyof typeof en, string> = {
   "set.alphaAskNo": "안정 버전 유지",
   "set.shortcuts": "단축키",
   "set.allBotsNav": "모든 팀원",
+  "set.groupYou": "나",
+  "set.groupApp": "앱",
 };

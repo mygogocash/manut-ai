@@ -21,7 +21,10 @@ import { Modes } from "../ui/Modes";
 import { SoundsRows } from "./SoundsRows";
 import { reasoningLabel } from "../chat/model/levels";
 import { Appearance } from "./Appearance";
-import { APP_PAGES, EVERYDAY_PAGES, HOOD_PAGES, LIST_ICON, inHood } from "./pages";
+import { APP_PAGES, LIST_ICON, inHood } from "./pages";
+import { GROUPS, hoodFor, mayOpen, pagesOf, type Viewer } from "./window/groups";
+import { tabKeys } from "./window/tabKeys";
+import { helpedShop } from "../lib/shops";
 import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
 import { hideDetails, quietHours, setHideDetails, setQuietHours } from "../lib/outside";
@@ -113,11 +116,10 @@ export default function Settings({ page }: SlotProps["settings"]) {
   const asked = pageOf(page);
   // Permission is the owner's: it is listed, and opens, only while the switcher shows a shop the person owns (ConsentPane.tsx).
   const consent = consentOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null);
-  const current = bot
-    ? `bot:${bot.name}`
-    : asked === "bots" || asked === DELETE_PAGE || (asked === "people" && peopleOffered()) || (asked === "consent" && consent) || APP_PAGES.some((p) => p.id === asked)
-      ? asked
-      : "general";
+  // Which pages are the person's (window/groups.ts): a helper at someone else's shop is shown You and App and nothing of the shop's
+  // or the hood's, and a link to a page that is not theirs opens General, as a page the list does not know always did.
+  const who: Viewer = { helping: !!helpedShop(s.shops), people: peopleOffered(), consent };
+  const current = bot && mayOpen(`bot:${bot.name}`, who) ? `bot:${bot.name}` : asked === DELETE_PAGE || mayOpen(asked, who) ? asked : "general";
   const [hood, toggleHood] = useHood(current);
   // Delete account is General's own page, reached from its row: General stays marked in the list while it shows.
   const marked = current === DELETE_PAGE ? "general" : current;
@@ -159,58 +161,62 @@ export default function Settings({ page }: SlotProps["settings"]) {
     // `s` is the store's state, new at every change; the page and the results are what this follows
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [found, marked]);
+  // The page's name over it. Three pages and the team's members head themselves (their own title, and their picture and name), so the
+  // window adds none there; Permission is named as the list names it.
+  const own = current.startsWith("bot:") || current === "bots" || current === "people" || current === DELETE_PAGE;
+  const title = own ? null : current === "consent" ? t("consent.nav") : t(APP_PAGES.find((p) => p.id === current)?.label ?? "set.general");
   const shown = (id: string) => !found.active || !!found.counts[id];
   const count = (id: string) => found.active && <span className="st-count">{found.counts[id]}</span>;
-  const hoodPages = HOOD_PAGES.filter((p) => shown(p.id));
+  // The list (window/groups.ts): each group's pages the person is shown. While a search is on only the pages with a result stay, and the
+  // shop's own pages (the team, its people) are not covered by it, so they leave; the team's members follow "All members".
+  const groups = GROUPS.map((g) => ({ ...g, ids: pagesOf(g.id, who).filter(shown) })).filter((g) => g.ids.length > 0);
+  const hoodPages = APP_PAGES.filter((p) => hoodFor(who).includes(p.id) && shown(p.id));
+  const hoodShown = found.active || hood;
+  const listed = [
+    ...groups.flatMap((g) => g.ids.flatMap((id) => (id === "bots" ? ["bots", ...s.bots.map((b) => `bot:${b.name}`)] : [id]))),
+    ...(hoodShown ? hoodPages.map((p) => p.id) : []),
+  ];
+  // the list is one stop of the Tab key: the page that is open, or the first entry when the open page is not in the list
+  const stop = listed.includes(marked) ? marked : (listed[0] ?? marked);
+  const entry = (id: string, icon: React.ReactNode, label: string, extra?: React.ReactNode) => (
+    <NavItem key={id} id={id} current={marked} stop={stop} onPick={s.openSettings}>
+      {icon}
+      <span className="st-nav-n">{label}</span>
+      {extra}
+    </NavItem>
+  );
+  const entryOf = (id: string): React.ReactNode => {
+    if (id === "bots")
+      return [
+        entry("bots", <NavIcon name={LIST_ICON.bots} />, t("set.allBotsNav"), <span className="st-count">{s.bots.length}</span>),
+        ...s.bots.map((b) => entry(`bot:${b.name}`, <Avatar bot={b.name} size={18} />, b.display_name)),
+      ];
+    if (id === "people") return entry(id, <NavIcon name={LIST_ICON.people} />, t("set.people"));
+    if (id === "consent") return entry(id, <NavIcon name={LIST_ICON.consent} />, t("consent.nav"));
+    const p = APP_PAGES.find((x) => x.id === id);
+    return p ? entry(id, <NavIcon name={p.icon} />, t(p.label), count(id)) : null;
+  };
 
   return (
     <div className="st" data-testid="settings-view">
       <nav className="st-nav" aria-label={t("set.sections")}>
         <SearchField />
-        {EVERYDAY_PAGES.filter((p) => shown(p.id)).map((p) => (
-          <NavItem key={p.id} id={p.id} current={marked} onPick={s.openSettings}>
-            <NavIcon name={p.icon} />
-            <span className="st-nav-n">{t(p.label)}</span>
-            {count(p.id)}
-          </NavItem>
-        ))}
-        {!found.active && (
-          <>
-            <div className="st-sh">{t("set.bots")}</div>
-            <NavItem id="bots" current={current} onPick={s.openSettings}>
-              <NavIcon name={LIST_ICON.bots} />
-              <span className="st-nav-n">{t("set.allBotsNav")}</span>
-              <span className="st-count">{s.bots.length}</span>
-            </NavItem>
-            {s.bots.map((b) => (
-              <NavItem key={b.name} id={`bot:${b.name}`} current={current} onPick={s.openSettings}>
-                <Avatar bot={b.name} size={18} />
-                <span className="st-nav-n">{b.display_name}</span>
-              </NavItem>
-            ))}
-            {/* who can use Manut AI for the shop the switcher shows: the shop's owner's, so it sits with the shop and not with the app */}
-            {peopleOffered() && (
-              <>
-                <div className="st-sh">{t("set.shop")}</div>
-                <NavItem id="people" current={current} onPick={s.openSettings}>
-                  <NavIcon name={LIST_ICON.people} />
-                  <span className="st-nav-n">{t("set.people")}</span>
-                </NavItem>
-                {consent && (
-                  <NavItem id="consent" current={current} onPick={s.openSettings}>
-                    <NavIcon name={LIST_ICON.consent} />
-                    <span className="st-nav-n">{t("consent.nav")}</span>
-                  </NavItem>
-                )}
-              </>
-            )}
-          </>
-        )}
+        {/* a tab list: the arrow keys move among the entries and the page follows (the WAI-ARIA tabs pattern, as the flow's last block says) */}
+        <div className="st-tabs" role="tablist" aria-orientation="vertical" aria-label={t("set.sections")} onKeyDown={tabKeys}>
+          {groups.map((g) => (
+            <div key={g.id} role="group" aria-labelledby={`st-g-${g.id}`} className="st-gnav" data-testid={`settings-group-${g.id}`}>
+              <div className="st-gl" id={`st-g-${g.id}`}>
+                {t(g.label)}
+              </div>
+              {g.ids.map(entryOf)}
+            </div>
+          ))}
+        </div>
         {hoodPages.length > 0 && (
           <button
             type="button"
-            className={`st-hood${!(found.active || hood) && inHood(current) ? " holds" : ""}`}
-            aria-expanded={found.active || hood}
+            className={`st-hood${!hoodShown && inHood(current) ? " holds" : ""}`}
+            aria-expanded={hoodShown}
             aria-controls="st-hood-list"
             // while a search is on the list shows the pages that have a result, the hood's among them: there is nothing to open or
             // shut, and a press must not change what the hood is remembered as for the next visit
@@ -223,64 +229,87 @@ export default function Settings({ page }: SlotProps["settings"]) {
             <HoodChevron />
           </button>
         )}
-        {(found.active || hood) && hoodPages.length > 0 && (
-          <div className="st-hood-list" id="st-hood-list" role="group" aria-label={t("set.hood")} data-testid="settings-hood-list">
-            {hoodPages.map((p) => (
-              <NavItem key={p.id} id={p.id} current={current} onPick={s.openSettings}>
-                <NavIcon name={p.icon} />
-                <span className="st-nav-n">{t(p.label)}</span>
-                {count(p.id)}
-              </NavItem>
-            ))}
+        {hoodShown && hoodPages.length > 0 && (
+          <div className="st-hood-list" id="st-hood-list" role="tablist" aria-orientation="vertical" aria-label={t("set.hood")} onKeyDown={tabKeys} data-testid="settings-hood-list">
+            {hoodPages.map((p) => entry(p.id, <NavIcon name={p.icon} />, t(p.label), count(p.id)))}
           </div>
         )}
       </nav>
-      <div className="st-body" ref={body} data-testid={`settings-page-${current.replace(":", "-")}`} data-find={found.active ? (whole ? "whole" : "rows") : undefined}>
-        {found.active && <SearchBanner query={query} total={found.total} />}
-        {/* keyed by the page, so each page's content comes in once, quietly, as it opens (settings.css); with nothing found there is no page to open */}
-        {found.active && found.total === 0 ? null : (
-          <Fragment key={current}>
-            {bot ? (
-              <BotPage bot={bot} />
-            ) : current === "bots" ? (
-              <BotsPage />
-            ) : current === "people" ? (
-              <PeoplePage />
-            ) : current === "consent" ? (
-              <ConsentPage />
-            ) : current === DELETE_PAGE ? (
-              <DeleteAccountPage />
-            ) : View ? (
-              <View page={page} />
-            ) : (
-              <GeneralPage />
-            )}
-          </Fragment>
+      <div className="st-main">
+        {/* the page's name over it, as the drawing has it; the team, its members, the people and Delete account head themselves */}
+        {title && (
+          <div className="st-head">
+            <h2 className="st-h" data-testid="settings-title">
+              {title}
+            </h2>
+          </div>
         )}
+        <div
+          className="st-body"
+          ref={body}
+          role="tabpanel"
+          id="settings-panel"
+          aria-labelledby={`settings-tab-${current.replace(":", "-")}`}
+          data-testid={`settings-page-${current.replace(":", "-")}`}
+          data-find={found.active ? (whole ? "whole" : "rows") : undefined}
+        >
+          {found.active && <SearchBanner query={query} total={found.total} />}
+          {/* keyed by the page, so each page's content comes in once, quietly, as it opens (settings.css); with nothing found there is no page to open */}
+          {found.active && found.total === 0 ? null : (
+            <Fragment key={current}>
+              {bot && current === `bot:${bot.name}` ? (
+                <BotPage bot={bot} />
+              ) : current === "bots" ? (
+                <BotsPage />
+              ) : current === "people" ? (
+                <PeoplePage />
+              ) : current === "consent" ? (
+                <ConsentPage />
+              ) : current === DELETE_PAGE ? (
+                <DeleteAccountPage />
+              ) : View ? (
+                <View page={page} />
+              ) : (
+                <GeneralPage />
+              )}
+            </Fragment>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
+/** One entry of the list: a tab. The page that is open is the selected one and the list's one stop of the Tab key (`stop`), so the
+ *  arrow keys move among the others (window/tabKeys.ts). `aria-current` stays beside `aria-selected`: the browser specs and the
+ *  palette's deep links read the page that is open from it. */
 function NavItem({
   id,
   current,
+  stop,
   onPick,
   children,
 }: {
   id: string;
   current: string;
+  stop: string;
   onPick: (id: string) => void;
   children: React.ReactNode;
 }) {
   const on = id === current;
+  const key = id.replace(":", "-");
   return (
     <button
       type="button"
+      role="tab"
+      id={`settings-tab-${key}`}
       className={on ? "on" : undefined}
+      aria-selected={on}
       aria-current={on ? "page" : undefined}
+      aria-controls="settings-panel"
+      tabIndex={id === stop ? 0 : -1}
       onClick={() => onPick(id)}
-      data-testid={`settings-nav-${id.replace(":", "-")}`}
+      data-testid={`settings-nav-${key}`}
     >
       {children}
     </button>

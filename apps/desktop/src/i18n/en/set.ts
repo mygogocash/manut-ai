@@ -93,4 +93,7 @@ export const set = {
   "set.alphaAskNo": "Stay on Stable",
   "set.shortcuts": "Shortcuts",
   "set.allBotsNav": "All members",
+  // The Settings window's list (item 326): its groups, with the shop's own, "set.shop", between them
+  "set.groupYou": "You",
+  "set.groupApp": "App",
 };
