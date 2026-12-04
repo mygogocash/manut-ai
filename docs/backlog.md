@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 6, ready to build 47, waiting on another item 13, waiting on the owner 34, later 16, parked 4.
+In flight 6, ready to build 46, waiting on another item 13, waiting on the owner 34, later 16, parked 4.
 
 ## In flight (6)
 
@@ -21,7 +21,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 278d | `` | A slow answer keeps the session (`session.ts`, part 13): a request's wait starts again at each frame from the machine, up to 2 minutes in all; 20 seconds with no frame ... | Sonnet |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
 
-## Ready to build (47)
+## Ready to build (46)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -67,7 +67,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 276 | Customize › Connections' left pane (`docs/browser-control.md`, "Next slices" 3): the shop's AI models and renaming a sign-in's site now; the shop's channels when LINE ... | Sonnet |
 | 277 | Another machine's phone simulators on the desktop client, and a machine's status naming its tools, Xcode and Android (`docs/multi-machine.md:1607` ... | Sonnet |
 | 278b | The chat in front, on the machine (part 13): every event only for the chat a channel's newest `open` or `catchup` named, `state` for its other chats, every event still ... | Opus |
-| 278c | Switching from kept chats, in the shared client (part 13): up to 8 chats a machine in memory with their cursors, shown at once "As of" a time with their asks waiting for ... | Sonnet |
 | 278f | Picking by role, in both clients (part 14): `pickMachine` leaves out a machine kept for other projects or for picking by name and puts first one kept for this project ... | Sonnet |
 | 278i | Saving from afar (part 15): `file_save` with Work and Terminal and the session's passkey, whole UTF-8 text up to 256 KiB with the opened hash, through ... | Opus |
 | 278k | Open on that machine, in an editor there (part 15): `editor_open` with Work and Terminal and a passkey each time, naming a chat or a listed project and an editor id the ... | Opus |
