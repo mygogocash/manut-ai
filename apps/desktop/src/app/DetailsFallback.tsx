@@ -1,5 +1,6 @@
 import type { Bot } from "../lib/protocol";
 import { Avatar, CloseIcon, IconButton } from "../ui";
+import { shownId } from "../ui/face";
 import { t } from "../i18n";
 
 /** Plain Details panel used until a `detailsPanel` slot is registered. */
@@ -17,7 +18,7 @@ export function DetailsFallback({ bot, onClose }: { bot: Bot; onClose: () => voi
         <div>
           <b>{bot.display_name}</b>
           <span>
-            {t("pn.profile", { name: bot.name })} · {bot.model}
+            {t("pn.profile", { name: shownId(bot.name) })} · {bot.model}
           </span>
         </div>
       </div>

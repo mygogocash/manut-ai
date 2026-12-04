@@ -247,6 +247,26 @@ test.describe("in Practice", () => {
     await expect(page.getByTestId("look-edit")).toHaveCount(0);
   });
 
+  test("an Escape that ends an input method's word in the name leaves the editor as it is; the next Escape asks", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("menu-team").click();
+    await page.getByTestId("team-more-nam").click();
+    await page.getByTestId("team-menu-look-nam").click();
+    const name = page.getByTestId("look-name");
+    await name.fill("Nam ไ");
+    // the keydown an input method sends for the Escape that drops the word it is composing (a Thai, Japanese or Chinese
+    // word): marked composing, it is the input method's, so no question and no closing
+    await name.evaluate((e) => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", isComposing: true, bubbles: true, cancelable: true })));
+    await expect(page.getByTestId("look-editor")).toBeVisible();
+    await expect(page.getByTestId("look-unsaved")).toHaveCount(0);
+    await expect(name).toHaveValue("Nam ไ");
+    // a plain Escape is the person's: with a changed name, it asks once
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("look-unsaved")).toBeVisible();
+    await page.getByTestId("look-discard").click();
+    await expect(page.getByTestId("look-editor")).toHaveCount(0);
+  });
+
   for (const theme of ["light", "dark"] as const)
     test(`pictures: every state at 18, 34 and 56, still and mid-move, and the look editor (${theme})`, async ({ page }) => {
       test.skip(!SHOTS, "FACES_SHOTS not set");
@@ -376,5 +396,46 @@ test.describe("on the mock bridge, with Kami at work", () => {
     await page.getByTestId("nav-settings").click();
     await page.getByTestId("settings-nav-general").click();
     await expect(page.getByTestId("faces-move")).toHaveAttribute("aria-checked", "false");
+  });
+});
+
+test.describe("on the mock bridge, in a shop of their own and one they help at", () => {
+  const OWNED = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const HELPED = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
+  test.beforeEach(async () => {
+    await mock("mock.reset");
+    await mock("mock.shops", { shops: [OWNED, HELPED], current: OWNED.id });
+  });
+
+  test("a shop where they become a helper while the editor holds changes still asks before the changes go", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("menu-team").click();
+    await page.getByTestId("team-more-kami").click();
+    await page.getByTestId("team-menu-look-kami").click();
+    const ed = page.getByTestId("look-editor");
+    await expect(ed).toBeVisible();
+    // Kami wears mint, the third free colour on this team, so rose is a change
+    await page.getByTestId("look-colour-rose").click();
+    await expect(page.getByTestId("look-preview")).toHaveAttribute("aria-label", "Kami, rose");
+    // the shop is read again, and the person is now a helper there: the same shop, so the page stays (a switch to another
+    // shop opens its chat instead), nothing can be chosen and Save waits, but the change they made is still theirs to keep
+    // or let go
+    await mock("mock.shops", { shops: [{ ...OWNED, role: "helper" }, HELPED], current: OWNED.id });
+    await mock("mock.emit", { events: [{ event: "shops.update", bot: "kami" }] });
+    await expect(page.getByTestId("look-why-helper")).toHaveText("Helpers can't edit looks.");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("look-unsaved")).toBeVisible();
+    // the question's Save waits as the editor's does, and says why
+    await expect(page.getByTestId("look-unsaved-save")).toBeDisabled();
+    await expect(page.getByTestId("look-unsaved-save")).toHaveAccessibleDescription("Helpers can't edit looks.");
+    // Keep editing gives the focus back to Close, the one thing to press here
+    await page.getByTestId("look-keep").click();
+    await expect(page.getByTestId("look-unsaved")).toHaveCount(0);
+    await expect(page.getByTestId("look-close")).toBeFocused();
+    // Close asks too, and Discard lets the change go
+    await page.getByTestId("look-close").click();
+    await expect(page.getByTestId("look-unsaved")).toBeVisible();
+    await page.getByTestId("look-discard").click();
+    await expect(ed).toHaveCount(0);
   });
 });

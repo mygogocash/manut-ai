@@ -153,6 +153,7 @@ import { src } from "./ko/src";
 import { ss } from "./ko/ss";
 import { st } from "./ko/st";
 import { stash } from "./ko/stash";
+import { states } from "./ko/states";
 import { sub } from "./ko/sub";
 import { suggest } from "./ko/suggest";
 import { tailscale } from "./ko/tailscale";
@@ -339,6 +340,7 @@ export const ko: Record<Key, string> = {
   ...ss,
   ...st,
   ...stash,
+  ...states,
   ...sub,
   ...suggest,
   ...tailscale,

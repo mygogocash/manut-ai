@@ -5,8 +5,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FAMILY, MANUT_LOOK, OWNER_LOOK, SWATCHES, lookOf, type FacePick } from "@manut/faces";
-import { BUDDY, DEFAULT_PICKS, DOT_BELOW, DOT_STATES, faceState, faceStateIn, lookIn, memberLook, personFace, pickIn, teamLooks, wearsDot } from "./face";
+import { BUDDY, DEFAULT_PICKS, DOT_BELOW, DOT_STATES, faceState, faceStateIn, lookIn, memberLook, personFace, pickIn, shownId, teamLooks, wearsDot } from "./face";
 import type { MemberStatus } from "../pages/team";
+import { teamKey } from "../runtime";
 import type { AppState } from "../state/store";
 
 const FACE_CSS = readFileSync(join(__dirname, "face.css"), "utf8");
@@ -67,6 +68,18 @@ describe("a member's face state", () => {
   it("always puts the dot over the member's own picture, which cannot show a state, and only for a state that has one", () => {
     for (const st of ["ask", "done", "work"] as const) expect(wearsDot(st, 56, true), st).toBe(true);
     for (const st of ["idle", "join", "paused", null] as const) expect(wearsDot(st, 56, true), String(st)).toBe(false);
+  });
+});
+
+describe("a member's id as a person reads it (item 320)", () => {
+  it("reads Manut's id, which is `buddy` on the wire, as manut, and leaves every other member's id as it is", () => {
+    expect(BUDDY).toBe("buddy");
+    expect(shownId(BUDDY)).toBe("manut");
+    expect(shownId("nam")).toBe("nam");
+    expect(shownId("kit")).toBe("kit");
+    expect(shownId("kami")).toBe("kami");
+    // only the whole id is Manut's: an id that merely holds the letters is not
+    expect(shownId("buddy-2")).toBe("buddy-2");
   });
 });
 
@@ -132,11 +145,11 @@ describe("a member's look", () => {
 
   it("reads the store's team and choices, the same object until either changes, so a face draws again only then", () => {
     const bots = [{ name: "nam" }, { name: "stock" }];
-    const s = { bots, ui: { faces: {} } } as unknown as AppState;
+    const s = { bots, ui: { faces: {} }, shops: { current: null } } as unknown as AppState;
     const first = lookIn(s, "stock");
     expect(lookIn(s, "stock")).toBe(first);
     expect(lookIn({ ...s, ui: { ...s.ui } } as AppState, "stock")).toBe(first);
-    const chose = { bots, ui: { faces: { stock: { colour: "rose", accessory: "flower" } } } } as unknown as AppState;
+    const chose = { bots, ui: { faces: { [teamKey(null)]: { stock: { colour: "rose", accessory: "flower" } } } } } as unknown as AppState;
     expect(lookIn(chose, "stock")).toEqual(lookOf({ colour: "rose", accessory: "flower" }));
     expect(lookIn(chose, "gone")).toEqual(memberLook("gone"));
     // a state with no choices at all (a test's stand-in) reads as none chosen
@@ -149,8 +162,20 @@ describe("a member's look", () => {
     const stock = pickIn(s, "stock");
     expect(stock.accessory).toBe("none");
     expect(lookOf(stock).ground).toBe(lookIn(s, "stock").ground);
-    const chose = { ...s, ui: { faces: { nam: { colour: "aqua", accessory: "cap" } } } } as unknown as AppState;
+    const chose = { ...s, ui: { faces: { [teamKey(null)]: { nam: { colour: "aqua", accessory: "cap" } } } } } as unknown as AppState;
     expect(pickIn(chose, "nam")).toEqual({ colour: "aqua", accessory: "cap" });
+  });
+
+  it("draws a look only on the team it was chosen in: Practice's Nam and each shop's Nam are their own", () => {
+    // every team has a Nam (runtime/index.ts teamKey), so a choice for one never dresses another
+    const bots = [{ name: "nam" }, { name: "pim" }];
+    const faces = { [teamKey(null)]: { nam: { colour: "aqua", accessory: "cap" } }, [teamKey("s1")]: { nam: { colour: "rose", accessory: "flower" } } };
+    const at = (current: string | null) => ({ bots, ui: { faces }, shops: { current } }) as unknown as AppState;
+    expect(lookIn(at(null), "nam")).toEqual(lookOf({ colour: "aqua", accessory: "cap" }));
+    expect(lookIn(at("s1"), "nam")).toEqual(lookOf({ colour: "rose", accessory: "flower" }));
+    // a shop with no choices of its own: each member's own default, in the editor too
+    expect(lookIn(at("s2"), "nam")).toEqual(FAMILY.mali);
+    expect(pickIn(at("s2"), "nam")).toEqual(DEFAULT_PICKS.nam);
   });
 });
 

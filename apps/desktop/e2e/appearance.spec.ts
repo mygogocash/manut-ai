@@ -147,11 +147,13 @@ test("text size moves answers, messages and the composer a step along the board'
   expect(await css(page, "bubble-bot", "font-size")).toBe("20px");
   expect(await css(page, "bubble-user", "font-size")).toBe("17px");
   expect(await page.getByTestId("composer").evaluate((e) => getComputedStyle(e).fontSize)).toBe("17px");
+  // the saved look carries every choice, Faces move's too (item 322), at its default here
   expect(JSON.parse((await page.evaluate(() => localStorage.getItem("manut.look"))) ?? "{}")).toEqual({
     palette: "manut",
     bubbles: "soft",
     text: "large",
     width: "medium",
+    faces: "move",
     v: 2,
   });
   await page.evaluate(() => sessionStorage.setItem("kept", "1"));

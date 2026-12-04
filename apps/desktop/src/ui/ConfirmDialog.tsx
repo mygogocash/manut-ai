@@ -4,6 +4,7 @@
 // Stop everything, item 153f).
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { composing } from "../lib/ime";
 
 // A radio group is one stop for Tab, at its chosen radio, so only that one counts among the dialog's first and last.
 const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]):not([type='radio']), input[type='radio']:checked:not([disabled]), [tabindex]:not([tabindex='-1'])";
@@ -33,6 +34,9 @@ export function useDialogFocus(box: RefObject<HTMLElement | null>, first: RefObj
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // An Escape that ends an input method's composition (a Thai, Japanese or Chinese word being typed in the look editor's
+        // name) belongs to the input method: it drops the word and leaves the dialog as it is.
+        if (composing(e)) return;
         e.preventDefault();
         e.stopPropagation();
         cancel.current();

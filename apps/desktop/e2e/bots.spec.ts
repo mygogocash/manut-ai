@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen } from "./start";
+import { chatOpen, homeOpen } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
@@ -188,6 +188,31 @@ test("Details panel Edit opens that bot's page", async ({ page }) => {
   await page.getByTestId("details-edit").click();
   await expect(page.getByTestId("settings-view")).toBeVisible();
   await expect(page.getByTestId("bot-name")).toHaveText("Kami");
+});
+
+test("Manut's own page and card in Practice read its id as manut, never as the wire id buddy (item 320)", async ({ page }) => {
+  // The app's own runtime, as Practice runs it, where Manut is the lead. Its id is an identifier that item 320b renames, so the three
+  // places that print a member's id (the page's Internal name, the rename field and its hint, the card) read it as manut meanwhile.
+  await page.addInitScript(() => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+    localStorage.removeItem("manut.resume");
+  });
+  await page.goto("/");
+  await homeOpen(page);
+  await botPage(page, "buddy");
+  await expect(page.getByTestId("bot-name")).toHaveText("Manut");
+  await expect(page.locator(".st-row", { hasText: "Internal name" })).toContainText("manut");
+  await page.getByTestId("rename").click();
+  await expect(page.getByTestId("rename-input")).toHaveAttribute("placeholder", "manut");
+  await expect(page.getByText("Only the name shown changes.")).toContainText("Its ID stays manut");
+  await page.getByTestId("rename-input").press("Escape");
+  await expect(page.getByTestId("settings-view")).not.toContainText(/buddy/i);
+  // the card has no id beside the name when the two are the same word
+  await page.getByTestId("settings-nav-bots").click();
+  const card = page.getByTestId("bot-card-buddy");
+  await expect(card).toContainText("Manut");
+  await expect(card).not.toContainText(/buddy/i);
+  await expect(card.locator("code")).toHaveCount(0);
 });
 
 test("screenshots: All bots and a bot page with its own picture, dark and light", async ({ page }) => {

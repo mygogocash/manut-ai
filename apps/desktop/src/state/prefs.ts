@@ -55,26 +55,34 @@ function readLook(): Look {
 /** Where each member's chosen look is kept on this computer (item 322). */
 export const FACES_KEY = "manut.faces";
 
-/** The members' chosen looks as `manut.faces` holds them, read tolerantly: a member's entry is kept only when it is a
- *  colour of the fixed set and a thing of the list (`parsePick`), so nothing else saved there ever reaches a face. */
-export function parseFaces(raw: string | null): Record<string, FacePick> {
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** The members' chosen looks as `manut.faces` holds them, by team (runtime/index.ts `teamKey`), then by member, read
+ *  tolerantly: a member's entry is kept only when it is a colour of the fixed set and a thing of the list (`parsePick`),
+ *  so nothing else saved there ever reaches a face, and a team left with none is dropped. */
+export function parseFaces(raw: string | null): Record<string, Record<string, FacePick>> {
   try {
     const v: unknown = raw ? JSON.parse(raw) : {};
-    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
-    const kept: [string, FacePick][] = [];
-    for (const [member, pick] of Object.entries(v)) {
-      const ok = parsePick(pick);
-      if (ok && member && member.length <= 128) kept.push([member, ok]);
+    if (!isRecord(v)) return {};
+    const teams: [string, Record<string, FacePick>][] = [];
+    for (const [team, members] of Object.entries(v)) {
+      if (!team || team.length > 512 || !isRecord(members)) continue;
+      const kept: [string, FacePick][] = [];
+      for (const [member, pick] of Object.entries(members)) {
+        const ok = parsePick(pick);
+        if (ok && member && member.length <= 128) kept.push([member, ok]);
+      }
+      // built from their entries, never by assignment, so a team or a member saved as `__proto__` stays an entry of its
+      // own and cannot change what the record is
+      if (kept.length) teams.push([team, Object.fromEntries(kept)]);
     }
-    // built from its entries, never by assignment, so a member saved as `__proto__` stays an entry of its own and cannot
-    // change what the record is
-    return Object.fromEntries(kept);
+    return Object.fromEntries(teams);
   } catch {
     return {};
   }
 }
 
-function readFaces(): Record<string, FacePick> {
+function readFaces(): Record<string, Record<string, FacePick>> {
   try {
     return parseFaces(typeof localStorage !== "undefined" ? localStorage.getItem(FACES_KEY) : null);
   } catch {

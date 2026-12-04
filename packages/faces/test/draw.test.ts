@@ -134,6 +134,20 @@ describe("a face's look", () => {
     expect(other.accessory).toBe("none");
     expect(familyLook("stock")).toEqual(other);
   });
+
+  it("draws a name that every object inherits as any other name, never as what it inherits", () => {
+    const grounds = SWATCHES.map((s) => s.ground);
+    for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+      const look = familyLook(name);
+      // a look of the set, wearing nothing: not a function, and not Object's prototype
+      expect(typeof look, name).toBe("object");
+      expect(grounds, name).toContain(look.ground);
+      expect(look.accessory, name).toBe("none");
+      expect(look, name).toEqual(lookOf({ colour: SWATCHES.find((s) => s.ground === look.ground)!.id, accessory: "none" }));
+      // and its face is drawn in that colour, not in Manut's fallback
+      expect(face(name, "idle", 24, { id: "p" }), name).toContain(`fill="${look.ground}"`);
+    }
+  });
 });
 
 describe("markup that is safe and well formed", () => {
