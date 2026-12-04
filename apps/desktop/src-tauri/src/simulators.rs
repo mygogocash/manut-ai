@@ -258,11 +258,14 @@ pub fn versions_of(tools: &Tools, read: impl Fn(&Path) -> Option<Vec<u8>>) -> Ve
     Versions { xcode, emulator: revision("emulator"), platform_tools: revision("platform-tools") }
 }
 
+/// The file's bytes, or nothing when it is longer than the cap. A prefix is never handed on as if it were the whole file:
+/// a revision line cut mid-number ("35.4.9" out of "35.4.9-rc1") would otherwise pass for a complete version.
 fn read_capped(path: &Path) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut out = Vec::new();
-    std::fs::File::open(path).ok()?.take(VERSION_FILE_CAP).read_to_end(&mut out).ok()?;
-    Some(out)
+    // One byte past the cap tells a file of exactly the cap from a longer one.
+    std::fs::File::open(path).ok()?.take(VERSION_FILE_CAP + 1).read_to_end(&mut out).ok()?;
+    (out.len() as u64 <= VERSION_FILE_CAP).then_some(out)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1964,7 +1967,21 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let big = dir.join("big");
         std::fs::write(&big, vec![b'a'; 100_000]).unwrap();
-        assert_eq!(read_capped(&big).map(|b| b.len()), Some(VERSION_FILE_CAP as usize));
+        // longer than the cap is refused whole, never a prefix
+        assert!(read_capped(&big).is_none());
+        // a file that ends right after a revision cut at the cap must not report the cut revision
+        let mut cut = format!("#{}\n", "x".repeat(8171)).into_bytes();
+        cut.extend_from_slice(b"Pkg.Revision=35.4.9-rc1\n");
+        let cut_path = dir.join("cut");
+        std::fs::write(&cut_path, &cut).unwrap();
+        assert!(read_capped(&cut_path).and_then(|b| revision_version(&b)).is_none());
+        // exactly the cap, and a small complete file, still read
+        let exact = dir.join("exact");
+        std::fs::write(&exact, vec![b'a'; VERSION_FILE_CAP as usize]).unwrap();
+        assert_eq!(read_capped(&exact).map(|b| b.len()), Some(VERSION_FILE_CAP as usize));
+        let small = dir.join("small");
+        std::fs::write(&small, b"Pkg.Revision=35.4.9\n").unwrap();
+        assert_eq!(read_capped(&small).and_then(|b| revision_version(&b)).as_deref(), Some("35.4.9"));
         assert!(read_capped(&dir.join("missing")).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
