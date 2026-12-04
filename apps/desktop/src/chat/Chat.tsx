@@ -8,7 +8,7 @@ import { t } from "../i18n";
 import { answersOnSend, can, runtimeKind } from "../runtime";
 import { ThreadChat } from "../threads/ThreadChat";
 import { BuddyMayReach } from "../jobs/MayReach";
-import { AgentBoxTools, pickFolder, teammates, useAgentBox } from "./box/AgentBox";
+import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "./box/AgentBox";
 import { slots } from "../features";
 import { chatScope } from "./box/scope";
 import { useConnection } from "../app/connection";
@@ -76,7 +76,9 @@ export function Chat() {
           // on a runtime whose models the person picks: Connected answers with the API's, so its box has no model menu
           tools={box ? <AgentBoxTools bot={bot.name} box={box} /> : Picker && can("models") && s.agentBox[bot.name] === null ? <Picker bot={bot} chat={chat} inBox /> : undefined}
           onFolder={box ? pickFolder : undefined}
-          mentions={box ? teammates(s.bots, bot.name) : undefined}
+          mentions={box ? teammates(s.bots, bot.name, stateOf(s)) : undefined}
+          onAddMember={() => s.openPage("team")}
+          onResumeMember={() => resumeTeam(s)}
           actions={!!box}
           // the box in two rows in every chat (item 324, the design system's Composer): the words across it, the bar under them
           rows

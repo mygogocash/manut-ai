@@ -137,3 +137,91 @@
   flex: 1;
   min-width: 0;
 }
+
+/* the `@` list (BoxParts.tsx MentionPicker, item 324): a face, the name, and what the member is doing now. A paused member is greyed but
+   keeps its word at full strength, since the word is what says why. The one row of a team with nobody else on it is a plus and the
+   place it opens. */
+.mn-row {
+  min-height: 30px;
+}
+.mn-row .mn-face {
+  flex: none;
+}
+.mn-state {
+  flex: none;
+  font-size: var(--fs-11-5);
+  color: var(--muted);
+}
+.mn-row.paused .mn-face,
+.mn-row.paused .sk-name,
+.mn-row.paused .sk-d {
+  opacity: 0.5;
+}
+.mn-row.paused .mn-state {
+  font-weight: 600;
+}
+.mn-plus {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+.mn-plus svg {
+  width: 12px;
+  height: 12px;
+}
+.mn-add {
+  flex: none;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+}
+/* picking a paused member: the list gives way to this question, Resume everyone first */
+.mn-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.mn-offer-t {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-13);
+  color: var(--ink);
+}
+.mn-offer-err {
+  font-size: var(--fs-12);
+  color: var(--danger);
+}
+.mn-offer-b {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mn-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+  color: var(--body);
+  background: var(--hov);
+}
+.mn-btn.primary {
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+}
+/* the key's choice, which Enter takes, is ringed like any focus: the field keeps the real focus */
+.mn-btn.on {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.mn-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

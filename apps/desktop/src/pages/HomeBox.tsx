@@ -14,7 +14,7 @@
 // leaves Home or the app closes go to Drafts, as they always did, so the next new chat starts from an empty box.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Composer } from "../chat/parts/Composer";
-import { AgentBoxTools, pickFolder, teammates, useAgentBox } from "../chat/box/AgentBox";
+import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
 import { getDraft, leftOfDraft, onDraftChange, setDraft } from "../app/drafts";
@@ -159,7 +159,9 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
           ) : undefined
         }
         onFolder={box ? pickFolder : undefined}
-        mentions={box && route ? teammates(s.bots, route.bot) : undefined}
+        mentions={box && route ? teammates(s.bots, route.bot, stateOf(s)) : undefined}
+        onAddMember={() => s.openPage("team")}
+        onResumeMember={() => resumeTeam(s)}
         // a note or another chat's context made in this shop goes only to this shop's chats (item 97)
         scope={chatScope(HOME_BOX, s.shops.current, null, null)}
         // a send that did not go says so in the chat's own words (item 324, the flow's "Didn't send"); the words stay in the box,

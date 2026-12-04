@@ -6,6 +6,12 @@ export const box = {
   "box.actions": "Actions and skills",
   "box.mentions": "Teammates",
   "box.mentionNone": "No teammate has that name",
+  // the @ list when no other member is on the team, and when it offers a paused member (the flow's "Add a member" and "Paused ... Resume")
+  "box.mentionAdd": "Add a member",
+  "box.mentionPaused": "{name} is paused",
+  "box.mentionAnyway": "Mention anyway",
+  "box.mentionResuming": "Resuming…",
+  "box.mentionResumeFailed": "Could not resume the team. Try again from My team.",
   "box.folderLine": "Folder: {path}",
   "box.folderFailed": "Couldn't pick a folder · {error}",
   "box.approval": "Approval",

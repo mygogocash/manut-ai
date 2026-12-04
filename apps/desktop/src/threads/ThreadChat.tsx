@@ -11,7 +11,7 @@ import { threadKey } from "./types";
 import { kindWord } from "./kind";
 import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
-import { AgentBoxTools, pickFolder, teammates, useAgentBox } from "../chat/box/AgentBox";
+import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { answersOnSend, runtimeKind } from "../runtime";
 import { BuddyMayReach } from "../jobs/MayReach";
@@ -92,7 +92,9 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           steers={!box}
           tools={box ? <AgentBoxTools bot={bot.name} thread={thread} box={box} /> : undefined}
           onFolder={box ? pickFolder : undefined}
-          mentions={box ? teammates(s.bots, bot.name) : undefined}
+          mentions={box ? teammates(s.bots, bot.name, stateOf(s)) : undefined}
+          onAddMember={() => s.openPage("team")}
+          onResumeMember={() => resumeTeam(s)}
           actions={!!box}
           // two rows, as in every chat (item 324)
           rows

@@ -17,6 +17,7 @@ import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from ".
 import { promptLog, walkable } from "../box/promptLog";
 import { addAt, matchMembers, mentionAt, putMention, withAction, withFolders, type Member } from "../box/context";
 import { CarriedChips, FolderChips, MentionPicker } from "../box/BoxParts";
+import { isPaused } from "../box/mentionState";
 import { getCarried, goes, setCarried, tookIn, useCarried, withCarried, type Scope } from "../box/carry";
 import { SelectionNote } from "../box/SelectionNote";
 import { BringPicker, bringInto, bringRows } from "../box/Bring";
@@ -87,6 +88,8 @@ export function Composer({
   history,
   onFolder,
   mentions,
+  onAddMember,
+  onResumeMember,
   actions,
   rows = false,
   suggestion,
@@ -146,8 +149,14 @@ export function Composer({
   history?: string[];
   /** Add context › Folder: picks a folder (null when the person cancelled); it is named in the message by its path. */
   onFolder?: () => Promise<string | null>;
-  /** Add context › Mention, and `@` typed at a word's start: the teammates this chat can mention. */
+  /** Add context › Mention, and `@` typed at a word's start: the teammates this chat can mention. An empty list is a team with no other
+   *  member yet: `@` then shows the one row that says where to add one (`onAddMember`). */
   mentions?: Member[];
+  /** The `@` list's one row on a team with nobody else on it: opens My team, where a member is added. */
+  onAddMember?: () => void;
+  /** Resume everyone, offered when a paused member is picked from the `@` list (the flow's "picking them offers Resume"): null once it
+   *  is taken, else why it was not. Left out, a paused member is mentioned as any other. */
+  onResumeMember?: () => Promise<string | null>;
   /** Add context › Actions: this chat has a `/` menu (the agent's commands and skills). */
   actions?: boolean;
   /** The text field on a row of its own, with the +, the controls and Send under it, as the design canvas draws its ask
@@ -392,20 +401,60 @@ export function Composer({
   };
 
   // `@` at a word's start: the teammates this chat can mention, narrowed as the name is typed
-  const mFrag = mentions?.length && caret !== null ? mentionAt(text, caret) : null;
+  const mFrag = mentions && caret !== null ? mentionAt(text, caret) : null;
   const mKey = mFrag ? `${mFrag.start}:${mFrag.query}` : null;
   const mItems = useMemo(() => (mFrag && mentions ? matchMembers(mentions, mFrag.query) : []), [mentions, mKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [mActive, setMActive] = useState(0);
   const [mDismissed, setMDismissed] = useState<string | null>(null);
-  const mentioning = !!mFrag && focused && mKey !== mDismissed && mItems.length > 0 && !cmdOpen;
+  // a team with nobody else on it has one row to show, which says where to add a member
+  const addRow = !!mentions && mentions.length === 0 && !!onAddMember;
+  const mentioning = !!mFrag && focused && mKey !== mDismissed && (mItems.length > 0 || addRow) && !cmdOpen;
   const mAt = Math.min(mActive, Math.max(mItems.length - 1, 0));
-  useEffect(() => setMActive(0), [mKey]);
-  const pickMention = (m: Member) => {
+  // a paused member that was picked: the list gives way to the offer to resume first; typing on, or moving the caret, drops it
+  const [offer, setOffer] = useState<{ member: Member; busy: boolean; error: string | null; at: 0 | 1 } | null>(null);
+  useEffect(() => {
+    setMActive(0);
+    setOffer(null);
+  }, [mKey]);
+  const insertMention = (m: Member) => {
     if (!mFrag || caret === null) return;
     const r = putMention(text, mFrag.start, caret, m);
     placeCaret.current = r.caret;
     setCaret(r.caret);
     edit(r.text);
+  };
+  // the offer's answer comes after a call, when the box may have moved on: the newest render's insert is the one that runs, and it
+  // does nothing once the `@` it was for is no longer at the caret
+  const insertLatest = useRef(insertMention);
+  insertLatest.current = insertMention;
+  const pickMention = (m: Member) => {
+    if (isPaused(m) && onResumeMember) setOffer({ member: m, busy: false, error: null, at: 0 });
+    else insertMention(m);
+  };
+  const answerOffer = async (choice: "resume" | "anyway") => {
+    if (!offer || offer.busy) return;
+    const member = offer.member;
+    if (choice === "anyway") {
+      setOffer(null);
+      insertMention(member);
+      return;
+    }
+    setOffer({ ...offer, busy: true, error: null });
+    const why = await onResumeMember?.();
+    if (why) {
+      setOffer((o) => (o ? { ...o, busy: false, error: why } : o));
+      return;
+    }
+    setOffer(null);
+    insertLatest.current(member);
+  };
+  /** The one row of a team with nobody else on it: the lone `@` goes from the box, and My team opens. */
+  const addMember = () => {
+    if (!mFrag || caret === null) return;
+    placeCaret.current = mFrag.start;
+    setCaret(mFrag.start);
+    edit(text.slice(0, mFrag.start) + text.slice(caret));
+    onAddMember?.();
   };
   /** Add context › Mention: an `@` at the caret, which opens the menu as typing one does. */
   const addMention = () => {
@@ -729,7 +778,7 @@ export function Composer({
   const ghost = suggestion && !text && !has && !offline && !reply && !running && !sending ? suggestion : null;
 
   // the parts of the row: the +, the text field and Send (or Stop); `rows` puts the field above the others
-  const attachEl = (onSendFiles || onFolder || !!mentions?.length || actions) && (
+  const attachEl = (onSendFiles || onFolder || !!mentions || actions) && (
     <AttachButton
       disabled={offline || sending}
       onFiles={onSendFiles ? add : undefined}
@@ -737,7 +786,7 @@ export function Composer({
       onPlugin={addPlugin}
       onManage={() => store.openPlugins(bot.name)}
       onFolder={onFolder ? () => void addFolder() : undefined}
-      onMention={mentions?.length ? addMention : undefined}
+      onMention={mentions ? addMention : undefined}
       onSkills={skillsOn ? addSkill : undefined}
       readSkills={skillsOn ? readSkills : undefined}
       onActions={actions ? openActions : undefined}
@@ -815,12 +864,43 @@ export function Composer({
           }
           if (mentioning && !composing) {
             const n = mItems.length;
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            if (offer) {
+              // Resume everyone first, then Mention anyway; Esc goes back to the list
+              if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Tab") {
+                e.preventDefault();
+                setOffer({ ...offer, at: offer.at === 0 ? 1 : 0 });
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void answerOffer(offer.at === 0 ? "resume" : "anyway");
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setOffer(null);
+                return;
+              }
+            }
+            if (n === 0) {
+              // only the add row is shown
+              if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+                e.preventDefault();
+                addMember();
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMDismissed(mKey);
+                return;
+              }
+            }
+            if (n > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
               e.preventDefault();
               setMActive((mAt + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
               return;
             }
-            if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+            if (n > 0 && (e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
               e.preventDefault();
               pickMention(mItems[mAt]);
               return;
@@ -981,7 +1061,7 @@ export function Composer({
       {picking && <SkillPicker items={items} active={at} onPick={pick} onHover={setActive} popRef={pop} />}
       {cmdOpen && cmd && <CommandPicker items={cmd.shown} more={cmd.total - cmd.shown.length} active={cmdAt} onPick={pickCommand} onHover={setCmdActive} popRef={cmdPop} />}
       {bringing && <BringPicker rows={listBring} onPick={(r) => void bring(r)} onClose={() => (setBringing(false), ref.current?.focus())} />}
-      {mentioning && <MentionPicker items={mItems} active={mAt} onPick={pickMention} onHover={setMActive} />}
+      {mentioning && <MentionPicker items={mItems} active={mAt} onPick={pickMention} onHover={setMActive} onAdd={addRow ? addMember : undefined} offer={offer} onOffer={(c) => void answerOffer(c)} />}
       {hint && (
         <div className="hint" role="note" data-testid="skill-hint" data-kind={hint}>
           <span className="hint-k">{hint === "sigil" ? "$skill" : "/skill"}</span>{" "}

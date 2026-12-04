@@ -4,12 +4,15 @@
 // the agent reads in it with its own tools, and asks before it does (Buddy's runs in a folder of its own, so every
 // other folder is outside it; Kit's dial reads a folder outside the project as blocked).
 import { t } from "../../i18n";
+import type { MemberStatus } from "../../pages/team";
 import { pickText, type AgentCommand } from "../parts/commands";
 
-/** A teammate the `@` menu offers: the name a mention is written with (the profile slug) and the one people read. */
+/** A teammate the `@` menu offers: the name a mention is written with (the profile slug) and the one people read, and what they are
+ *  doing now when the chat knows (the Team page's own status: a paused member is greyed in the menu). */
 export interface Member {
   name: string;
   label: string;
+  state?: MemberStatus;
 }
 
 /** The `@` being typed where the caret is: at the start of the box or after a space, followed by a name's letters up to
