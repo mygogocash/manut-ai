@@ -54,6 +54,7 @@ export const wf = {
   "wf.why.app_closed": "The app closed while it ran.",
   "wf.why.resume_asked": "The app closed during a step that had asked before doing something, so that step was not sent again. Look at its lane, then run the workflow again if you want it.",
   "wf.why.resume_unsure": "The app closed during a step, and whether it finished is not known, so it was not sent again. Look at its lane.",
+  "wf.goOn": "Go on from the next step",
   "wf.resumed": "went on after the app opened again",
   "wf.why.closed": "The app was not open.",
   "wf.why.asleep": "The Mac was asleep, or the app could not check the clock.",

@@ -211,3 +211,9 @@ export function resumePlan(r: RunRec, lane: { turn: boolean; kept: boolean }): R
   if (lane.kept) return { go: "end", why: "resume_unsure" };
   return { go: "send", step: r.reached - 1 };
 }
+
+/** Item 272b: whether the person may choose to go on from the step after one the run did not send again. The run ended
+ *  `resume_asked` or `resume_unsure`, so a step was left unsent on purpose; it is never sent again, and the run goes on from the
+ *  step after it. Needs its lane's session and the digest, as `resumable` does, and a step after the one left. */
+export const canGoOn = (r: RunRec): boolean =>
+  r.state === "stopped" && (r.why === "resume_asked" || r.why === "resume_unsure") && !!r.session && !!r.digest && r.reached > 0 && r.reached < r.steps;

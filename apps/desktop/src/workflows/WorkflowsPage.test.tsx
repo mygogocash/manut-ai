@@ -47,6 +47,7 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       onRunNow={noop}
       onOpenLane={noop}
       onStopAfter={noop}
+      onGoOn={noop}
       onAllow={noop}
       onDisallow={noop}
       hooks={{}}
@@ -121,6 +122,20 @@ describe("Settings › Workflows", () => {
     expect(text).toContain("24 Nov, 02:00 · Skipped · The app was not open.");
     expect(text).toContain("Failed · step 1 of 2 · A step failed. 2 tests failed");
     expect(text).toContain("Done · step 2 of 2");
+  });
+
+  it("offers Go on from the next step on the newest run that stopped because its step had asked, in every language (item 272b)", () => {
+    const asked = run({ id: "r5", state: "stopped", why: "resume_asked", steps: 3, reached: 2, session: "s1", digest: "a".repeat(64), done: 1 });
+    const on = { ...WORKFLOW_DEFAULTS, on: true };
+    expect(draw({ settings: on, runs: [asked], allowed })).toContain('data-testid="workflow-go-on"');
+    // not on an older run, not while Workflows is off, not for another ending
+    expect(draw({ settings: on, runs: [run({ id: "r6" }), asked], allowed })).not.toContain('data-testid="workflow-go-on"');
+    expect(draw({ runs: [asked], allowed })).not.toContain('data-testid="workflow-go-on"');
+    expect(draw({ settings: on, runs: [{ ...asked, why: "person" }], allowed })).not.toContain('data-testid="workflow-go-on"');
+    for (const l of LANGS) {
+      setLang(l);
+      expect(words(draw({ settings: on, runs: [asked], allowed })), l).toContain(words(t("wf.goOn")));
+    }
   });
 
   it("says why Run now did not start, and what the folder is when it is not there", () => {

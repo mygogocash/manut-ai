@@ -755,6 +755,75 @@ describe("a run that survives a restart (item 272)", () => {
     expect(gone.runs()[0]).toMatchObject({ state: "stopped", why: "closed_lane" });
   });
 
+  it("never sends again a step in flight in a lane the terminal helper kept, whose turn is not running now (item 272b)", async () => {
+    const { t, sid } = await closedInStep2();
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid, { daemonKept: true })] });
+    await t2.settle();
+    // the helper may have let the step finish, or ask, while the app was closed, and the run did not hear it
+    expect(t2.sent).toEqual([]);
+    expect(t2.live()).toBeUndefined();
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_unsure", reached: 2, done: 1 });
+  });
+
+  describe("Go on from the next step (item 272b)", () => {
+    it("goes on from the step after the one that asked, which is never sent again", async () => {
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+      await t2.settle();
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+      const id = t2.runs()[0].id;
+      expect(await t2.wf.goOnFrom("nightly.json", id)).toBe(true);
+      await t2.settle();
+      // the lane's Resume was pressed, and only step 3 went into it
+      expect(t2.started).toEqual([LANE]);
+      expect(t2.sent).toEqual(["Run them again."]);
+      expect(t2.runs()[0]).toMatchObject({ id, state: "running", reached: 3, done: 2, resumed: 1 });
+      expect(t2.runs()[0].why).toBeUndefined();
+      expect(t2.runs()[0].ended).toBeUndefined();
+      await t2.turn(sid);
+      expect(t2.runs()[0]).toMatchObject({ state: "done", reached: 3, done: 3 });
+    });
+
+    it("goes on after a run whose step was not known to have ended in a kept lane", async () => {
+      const { t, sid } = await closedInStep2();
+      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid, { daemonKept: true })] });
+      await t2.settle();
+      expect(t2.runs()[0]).toMatchObject({ why: "resume_unsure" });
+      expect(await t2.wf.goOnFrom("nightly.json", t2.runs()[0].id)).toBe(true);
+      await t2.settle();
+      expect(t2.sent).toEqual(["Run them again."]);
+      expect(t2.runs()[0]).toMatchObject({ state: "running", done: 2 });
+    });
+
+    it("is checked again like a run: a file changed meanwhile ends it, sending nothing", async () => {
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+      await t2.settle();
+      t2.files[0] = { name: "nightly.json", text: text({ steps: ["Run the tests.", "Push to main.", "x"] }) };
+      expect(await t2.wf.goOnFrom("nightly.json", t2.runs()[0].id)).toBe(true);
+      await t2.settle();
+      expect(t2.sent).toEqual([]);
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "changed" });
+    });
+
+    it("is refused for a run that did not stop for this, while Workflows is off, or for a run not the page's", async () => {
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+      await t2.settle();
+      const id = t2.runs()[0].id;
+      expect(await t2.wf.goOnFrom("nightly.json", "nope")).toBe(false);
+      expect(await t2.wf.goOnFrom("other.json", id)).toBe(false);
+      t2.wf.setOn(false);
+      expect(await t2.wf.goOnFrom("nightly.json", id)).toBe(false);
+      t2.wf.setOn(true);
+      // a run the person stopped is theirs: nothing goes on from it
+      t2.storage.set("manut.workflows.runs", JSON.stringify(t2.runs().map((r) => ({ ...r, why: "person" }))));
+      const t3 = await setup({ storage: t2.storage, restore: [laneSaved(t, sid)] });
+      expect(await t3.wf.goOnFrom("nightly.json", id)).toBe(false);
+      expect(t3.sent).toEqual([]);
+    });
+  });
+
   it("holds its workflow while it is picked up: a press meanwhile is told it is running, and starts no second run", async () => {
     const { t, sid } = await closedInStep2();
     const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });

@@ -56,6 +56,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.why.app_closed": "実行中にアプリが閉じられました。",
   "wf.why.resume_asked": "何かを行う前に確認を求めたステップの途中でアプリが閉じられたため、そのステップは再送信しませんでした。レーンを確認し、必要ならワークフローをもう一度実行してください。",
   "wf.why.resume_unsure": "ステップの途中でアプリが閉じられ、完了したかどうか分からないため、再送信しませんでした。レーンを確認してください。",
+  "wf.goOn": "Go on from the next step",
   "wf.resumed": "アプリの再起動後に続行",
   "wf.why.closed": "アプリが開いていませんでした。",
   "wf.why.asleep": "Mac がスリープしていたか、アプリが時計を確認できませんでした。",

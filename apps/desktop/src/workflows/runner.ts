@@ -42,7 +42,7 @@ import { getStore, type Store } from "../state/store";
 import { readFolder, type Workflow, type WorkflowFile } from "./file";
 import { clockStep, TICK_MS } from "./schedule";
 import { readAllowances, saveAllowances, standingOf, type Allowances } from "./allow";
-import { detailOf, keepRuns, parseRuns, resumable, resumePlan, settleLeftovers, type BlockWhy, type EndWhy, type RunRec, type RunState } from "./history";
+import { canGoOn, detailOf, keepRuns, parseRuns, resumable, resumePlan, settleLeftovers, type BlockWhy, type EndWhy, type RunRec, type RunState } from "./history";
 import { setWorkflowSettings, workflowSettings } from "./settings";
 import { getWorkflowsHost, readProjectCheck, type FolderState, type ProjectCheck, type ProjectWhy, type WorkflowsHost } from "./host";
 import {
@@ -620,6 +620,23 @@ export function createWorkflows(deps: WorkflowDeps) {
       })();
       setRefused(file, why);
       return why;
+    },
+    /** Item 272b: "Go on from the next step", pressed on a run that stopped because its step had asked (or whose end was not
+     *  known). The person chooses; the step left is never sent again, so the run goes on from the one after it, in the same lane,
+     *  and is checked again as a run picked up after a restart is (Workflows on, the exact text allowed, the project allowed).
+     *  Returns whether the run went back to running; a run barred for a marker the storage did not keep never does. */
+    async goOnFrom(file: string, runId: string): Promise<boolean> {
+      const r = state.runs.find((x) => x.id === runId);
+      if (!r || r.file !== file || !canGoOn(r) || state.live[file] || !workflowSettings().on || barredIds().includes(runId)) return false;
+      await refresh();
+      // a time or a press may have started the workflow while the folder was read
+      if (state.live[file]) return false;
+      // The step left counts as settled by the person: `done` is where the run stood, so `resumePlan` sends the next step. Its end
+      // and stop request are cleared; its `asked` marker stays, as the record of why it stopped.
+      saveRuns(state.runs.map((x) => (x.id === runId ? { ...x, state: "running", done: x.reached, ended: undefined, why: undefined, detail: undefined, stop: undefined } : x)));
+      setLive(file, { run: runId, session: r.session!, step: r.reached - 1, steps: [], resuming: "check" });
+      await resumeLeftovers();
+      return true;
     },
     /** "Allow this workflow to run", pressed on the card that shows every step of the text whose digest is `digest`. What is
      *  allowed is that text: when the folder now holds anything else for `file` (read since the page drew it), nothing is
