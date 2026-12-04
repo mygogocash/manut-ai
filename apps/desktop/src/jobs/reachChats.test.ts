@@ -16,6 +16,7 @@ import type { SessionRec } from "../sessions/agents";
 import type { ContextReader, ReadMsg, ThreadRef } from "../chat/box/threadContext";
 import type { Scope } from "../chat/box/carry";
 import { setCarryStorage, throughOf } from "../chat/box/carry";
+import { HISTORY_KEY, learnPrompt, promptLog, reloadPromptLog } from "../chat/box/promptLog";
 import { createReach, crossing, type OpenLane } from "./reachChats";
 import { reachAskRecord, resetReachAsks } from "./reachAsks";
 import { addEntry, readFromChat, REACH_HEAD, withoutReachNote, type ReachEntry } from "./reachList";
@@ -260,7 +261,8 @@ describe("adding to the list", () => {
 const DEV = "/w/baanmali-preorder";
 const laneDir = (branch: string) => `/w/.manut/lanes/baanmali-preorder/${branch.slice(4)}`;
 
-async function setup(over: { echo?: boolean } = {}) {
+/** `learn`: the store has the prompt history's tap in its way, as the app's own store has (state/store.ts, item 248). */
+async function setup(over: { echo?: boolean; learn?: boolean } = {}) {
   (globalThis as { localStorage?: unknown }).localStorage = memory();
   resetKitProjects();
   resetKitAsks();
@@ -297,7 +299,7 @@ async function setup(over: { echo?: boolean } = {}) {
     laneWorktree: async (_cwd: string, names: string[]) =>
       ({ branch: names[0], base: "main", dir: laneDir(names[0]), worktree: laneDir(names[0]), left: 0, from: "", local: "", config: 0, stayed: 0 }) satisfies LaneMade,
   } as unknown as SessionHost;
-  const store = createStore(bridge);
+  const store = createStore(bridge, over.learn ? { onAction: (a, s) => learnPrompt(a, s) } : {});
   const ss = createSessions(host, () => store);
   await ss.loadAgents();
   const startIn = async (text: string, agent = "claude") => {
@@ -492,5 +494,69 @@ describe("in the sessions store", () => {
     // the turn it starts takes back the cards still open, never the one just pressed
     expect(t.chat(a)!.turn).toBeTruthy();
     expect(t.cards(a)[0].done).toBe("yes");
+  });
+
+  // Item 248: the prompt history across chats keeps what the person typed. What a card posts is another chat's content or an
+  // agent's own message: it shows in its chat as a row of its own (`posted`), and the history, which is kept on this computer and
+  // walked in every chat's box, never learns it, so the scope the card checked does not stop at the chat it was posted to.
+  it("keeps what was typed in the prompt history, and none of a read's content, a message sent on or a lane's brief", async () => {
+    reloadPromptLog();
+    const t = await setup({ echo: true, learn: true });
+    const kept = () => promptLog().map((l) => l.text);
+    const a = await t.startIn("Add a PromptPay QR");
+    const b = await t.startIn("Fix the receipt layout", "codex");
+    t.ss.addReach(a, { kind: "session", id: b });
+    expect(kept()).toEqual(["Add a PromptPay QR", "Fix the receipt layout"]);
+
+    // a read: that chat's content is posted into the asking chat as a message
+    await t.turn(a, block("read", { chat: "1" }));
+    const read = t.cards(a)[0];
+    await t.ss.answerReach(a, read.id, true);
+    await tick();
+    const content = read.ask.kind === "read" ? read.ask.text : "";
+    expect(content).not.toBe("");
+    expect(t.users(a).at(-1)).toMatchObject({ text: content, posted: true });
+    expect(kept()).toEqual(["Add a PromptPay QR", "Fix the receipt layout"]);
+
+    // a message sent on, to a chat whose turn runs: it waits as a held row, and is let go when that turn ends
+    await t.turn(a, block("send", { chat: "1", message: "The payload now ends with a CRC-16 checksum." }));
+    await t.ss.answerReach(a, t.cards(a)[1].id, true);
+    await tick();
+    expect(t.users(b).at(-1)).toMatchObject({ held: true, posted: true });
+    t.emit(b, { event: "turn.end", outcome: "done" });
+    await tick();
+    await tick();
+    expect(t.users(b).at(-1)).toMatchObject({ posted: true });
+    expect(t.users(b).at(-1)?.held).toBeFalsy();
+    expect(readFromChat(t.users(b).at(-1)!.text)).toMatchObject({ words: "The payload now ends with a CRC-16 checksum." });
+    expect(kept()).toEqual(["Add a PromptPay QR", "Fix the receipt layout"]);
+
+    // and to a chat that is idle: it goes at once
+    t.emit(b, { event: "turn.end", outcome: "done" });
+    await tick();
+    await t.turn(a, block("send", { chat: "1", message: "And the footer too." }));
+    await t.ss.answerReach(a, t.cards(a)[2].id, true);
+    await tick();
+    expect(t.users(b).at(-1)).toMatchObject({ posted: true });
+    expect(t.users(b).at(-1)?.held).toBeFalsy();
+    expect(readFromChat(t.users(b).at(-1)!.text)).toMatchObject({ words: "And the footer too." });
+    expect(kept()).toEqual(["Add a PromptPay QR", "Fix the receipt layout"]);
+
+    // a lane another chat's card opens: its first message is the card's brief
+    await t.turn(a, block("open", { title: "Thai date on the receipt", brief: "Show the Thai Buddhist date in src/receipt.tsx.", agent: "codex" }));
+    await t.ss.answerReach(a, t.cards(a)[3].id, true);
+    await tick();
+    const lane = t.cards(a)[3].lane!;
+    expect(lane).toBeTruthy();
+    expect(t.users(lane)[0]).toMatchObject({ posted: true });
+    expect(readFromChat(t.users(lane)[0].text)).toMatchObject({ words: "Show the Thai Buddhist date in src/receipt.tsx." });
+    expect(kept()).toEqual(["Add a PromptPay QR", "Fix the receipt layout"]);
+
+    // what the person types next is kept as always, and what the page saved is exactly what is kept
+    await t.ss.send(a, "Thanks");
+    expect(kept()).toEqual(["Add a PromptPay QR", "Fix the receipt layout", "Thanks"]);
+    const saved = (globalThis as { localStorage?: Storage }).localStorage?.getItem(HISTORY_KEY) ?? "[]";
+    expect((JSON.parse(saved) as { text: string }[]).map((e) => e.text)).toEqual(kept());
+    reloadPromptLog();
   });
 });

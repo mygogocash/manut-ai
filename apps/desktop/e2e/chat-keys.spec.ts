@@ -13,7 +13,7 @@
 // What each key does in each state is pinned in src/chat/box/keys.test.ts, the list in src/app/stash.test.ts and the
 // reset's rules in src/chat/box/later.test.ts; this spec presses them.
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, homeOpen, openChat } from "./start";
+import { chatOpen, homeAsk, homeOpen, homeSend, openChat } from "./start";
 
 const CMD = "ControlOrMeta+Enter";
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
@@ -47,7 +47,7 @@ async function practice(page: Page) {
   await homeOpen(page);
 }
 
-const ask = (page: Page) => page.getByTestId("home-ask");
+const ask = homeAsk;
 const box = (page: Page) => page.getByTestId("composer");
 
 test.describe("Home's box", () => {
@@ -102,7 +102,7 @@ test.describe("Home's box", () => {
     await ask(page).fill("Reply to waiting customers");
     await ask(page).press("Enter");
     await expect(page.getByTestId("home-started")).toContainText("Sent to Buddy: Reply to waiting customers");
-    await expect(page.getByTestId("home-send")).toHaveAttribute("title", /^Send and stay here/);
+    await expect(homeSend(page)).toHaveAttribute("title", /^Send and stay here/);
     await ask(page).fill("Send today's sales summary");
     await ask(page).press(CMD);
     await chatOpen(page, "buddy", "Buddy");
@@ -253,8 +253,10 @@ test.describe("Drafts at the top of Home", () => {
     await expect(row).toHaveCount(1);
     await expect(row).toContainText("1 file · From Buddy");
     await row.getByTestId("home-draft-move").click();
-    // a draft with a picture goes to a chat whose box holds pictures: no Home box, no coding session
-    await expect(page.getByTestId("home-draft-place").first()).toHaveText("Nam's chat");
+    // a draft with a picture goes to a box that holds pictures: Home's own (item 248) and each chat's, but no coding session
+    await expect(page.getByTestId("home-draft-place").first()).toHaveText("Home's box, as a new chat");
+    await expect(page.getByTestId("home-draft-place").filter({ hasText: "Nam's chat" })).toHaveCount(1);
+    await expect(page.locator("[data-testid=home-draft-place][data-place^=project]")).toHaveCount(0);
     await page.locator("[data-testid=home-draft-place][data-place=nam]").click();
     await chatOpen(page, "nam", "Nam");
     await expect(box(page)).toHaveValue("Which shelf is the jasmine candle on?");
