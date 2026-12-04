@@ -87,8 +87,16 @@ function poolOf(api: PilotApi): Pool {
 const PENDING: ShopReading = { usage: { status: "pending" }, routines: { status: "pending" } };
 
 type Part = "usage" | "routines";
-/// `all` reads every part again; `unread` only the parts that have no good answer.
+/// `all` reads every part again; `unread` only the parts that have no good answer, or whose good answer is a minute old (`wantsReading`).
 type Mode = "all" | "unread";
+
+/// Whether a part is read in a round that reads only what is missing: it has no good answer, or its good answer is `REREAD_MS` old. The
+/// minute's timer belongs to one run of the effect, and the run ends when the page is left, a shop is opened or a long table is paged, so
+/// a figure read before that has no timer left to refresh it; and a round that was busy for longer than a minute swallows the minute that
+/// fell in it. A part that is old is read again by the first round that follows, whichever timer starts it.
+function wantsReading(reading: Reading<unknown>): boolean {
+  return reading.status !== "ok" || Date.now() - reading.at >= REREAD_MS;
+}
 
 /// When the newest good read of any of `tenants` came in, in epoch milliseconds, or null when none has. The caller names the shops it
 /// draws, so a read of a shop that is not on screen (one a search filtered out, say) is never given as the time of what is.
@@ -121,8 +129,12 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
   const [byTenant, setByTenant] = useState<ReadonlyMap<string, ShopReading>>(() => new Map());
   const [refused, setRefused] = useState(false);
   const [tick, setTick] = useState(0);
-  const latest = useRef(byTenant);
-  latest.current = byTenant;
+  /// Everything read so far, the moment it is read. `byTenant` is this, drawn together every `FLUSH_MS`, so a round that asks what is
+  /// missing or a minute old must ask this one: a part read a moment ago is not old because the page has not been drawn since.
+  const known = useRef<Map<string, ShopReading>>(new Map());
+  /// Whether `known` holds an answer that `byTenant` does not show yet. A run of the effect that ends before its answers were drawn
+  /// leaves them here, and the next run draws them.
+  const unshown = useRef(false);
   const nextMode = useRef<Mode>("unread");
   const wasPaused = useRef(false);
   const key = tenants.join("\n");
@@ -147,26 +159,22 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
     let running = false;
     let queued: Mode | null = null;
     const flight: Flight = new Set();
-    let buffer: ((draft: Map<string, ShopReading>) => void)[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
 
     const flush = () => {
       clearTimeout(flushTimer);
       flushTimer = undefined;
-      if (cancelled || buffer.length === 0) return;
-      const batch = buffer;
-      buffer = [];
-      setByTenant((current) => {
-        const draft = new Map(current);
-        for (const apply of batch) apply(draft);
-        return draft;
-      });
+      if (cancelled || !unshown.current) return;
+      unshown.current = false;
+      setByTenant(new Map(known.current));
     };
     const record = (apply: (draft: Map<string, ShopReading>) => void) => {
       if (cancelled) return;
-      buffer.push(apply);
+      apply(known.current);
+      unshown.current = true;
       flushTimer ??= setTimeout(flush, FLUSH_MS);
     };
+    flush();
 
     const readUsage = async (tenant: string) => {
       let reading: Reading<ModelUsage>;
@@ -191,8 +199,8 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
 
     const jobsFor = (mode: Mode): (() => Promise<void>)[] =>
       wanted.flatMap((tenant) => {
-        const entry = latest.current.get(tenant) ?? PENDING;
-        const parts: Part[] = (["usage", "routines"] as const).filter((part) => mode === "all" || entry[part].status !== "ok");
+        const entry = known.current.get(tenant) ?? PENDING;
+        const parts: Part[] = (["usage", "routines"] as const).filter((part) => mode === "all" || wantsReading(entry[part]));
         return parts.map((part) => (part === "usage" ? () => readUsage(tenant) : () => readRoutines(tenant)));
       });
 

@@ -675,6 +675,55 @@ describe("each shop's spend and routines, read a few at a time", () => {
     expect(getModelUsage).toHaveBeenCalledTimes(2);
   });
 
+  it("reads a shop again that comes back on screen after a minute or more, and not one that comes back sooner", async () => {
+    vi.useFakeTimers();
+    const getModelUsage = vi.fn(async (tenant: string) => usageOf(tenant));
+    const api = stubApi({ getModelUsage, getRoutines: vi.fn(async (tenant: string) => routinesOf(tenant)) });
+    const asked = (tenant: string) => getModelUsage.mock.calls.filter(([name]) => name === tenant).length;
+    const { rerender } = renderHook(({ tenants }) => useShopReadings(api, tenants, false), { initialProps: { tenants: ["t1"] } });
+    await settle();
+    expect(asked("t1")).toBe(1);
+    // Away for ten seconds: what was read is still new, and is not read again.
+    rerender({ tenants: ["t2"] });
+    await settle(10_000);
+    rerender({ tenants: ["t1"] });
+    await settle();
+    expect(asked("t1")).toBe(1);
+    // Away for more than a minute: the minute's timer went with the run that read it, so the figure is read again as it comes back.
+    rerender({ tenants: ["t2"] });
+    await settle(REREAD_MS);
+    rerender({ tenants: ["t1"] });
+    await settle();
+    expect(asked("t1")).toBe(2);
+  });
+
+  it("reads a part again whose good answer is a minute old when the next round comes, so a minute lost to a slow round is made up", async () => {
+    vi.useFakeTimers();
+    const asked: string[] = [];
+    // One shop that answers at once, and seven whose reads never come back, so a round that reads them is busy for three deadlines.
+    const answer = <T,>(tenant: string, value: T) => {
+      asked.push(tenant);
+      return tenant === "ok" ? Promise.resolve(value) : new Promise<T>(() => {});
+    };
+    const tenants = ["ok", ...Array.from({ length: 7 }, (_, i) => `s${i + 1}`)];
+    const api = stubApi({
+      getModelUsage: (tenant: string) => answer(tenant, usageOf(tenant)),
+      getRoutines: (tenant: string) => answer(tenant, routinesOf(tenant)),
+    });
+    renderHook(() => useShopReadings(api, tenants, false));
+    await settle(0);
+    const okReads = () => asked.filter((tenant) => tenant === "ok").length;
+    expect(okReads()).toBe(2);
+    // The minute falls while that round is still on and is not run (a round is not started over another). Nothing asks for the shop that
+    // answered while it is still new.
+    await settle(READ_TIMEOUT_MS * 3 - 1);
+    expect(okReads()).toBe(2);
+    // The round is over at 90 s, and the next one that follows (the recheck's, within 15 s) reads the part that is now more than a minute old,
+    // instead of leaving it until the minute after.
+    await settle(RECHECK_MS + 1);
+    expect(okReads()).toBe(4);
+  });
+
   it("reads nothing for no shops", async () => {
     vi.useFakeTimers();
     const api = stubApi({});
