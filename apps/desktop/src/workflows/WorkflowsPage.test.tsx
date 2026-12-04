@@ -6,7 +6,7 @@ import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { readFolder } from "./file";
 import { WORKFLOW_DEFAULTS } from "./settings";
-import { askNewSecret, HandedSecrets, keptOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
+import { askNewSecret, HandedSecrets, HooksOnlySheet, keptOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
 import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
 import type { HookRoad } from "./hooks";
@@ -62,6 +62,9 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       onHookNoteDone={noop}
       onCopy={noop}
       onOpenSharing={noop}
+      hooksOnly={false}
+      onHooksOnly={noop}
+      onHooksOnlyOff={noop}
       {...over}
     />,
   );
@@ -260,9 +263,43 @@ describe("Settings › Workflows", () => {
       expect(card(html, "nightly.json")).not.toContain("workflow-hook");
     });
 
+    it("offers the link for webhooks only while it is down, under a sheet of its own, and says when it is on (item 274)", () => {
+      const pr = (over: Partial<WorkflowsViewProps>) => card(draw({ files: hookFiles, allowed: allowedHooks, ...over }), "pr.json");
+      // down with neither switch on: both ways are offered, and nothing is turned on by the card's drawing
+      const down = pr({});
+      expect(down).toContain('data-testid="workflow-hook-only"');
+      expect(down).toContain('data-testid="workflow-hook-sharing"');
+      expect(down).not.toContain('data-testid="workflow-hook-only-sheet"');
+      expect(down).not.toContain('data-testid="workflow-hook-only-on"');
+      // on for webhooks only and up: no offer, the line says phones stay out, and it can be turned off from here
+      const on = pr({ hooksOnly: true, relayHooks: [] });
+      expect(on).not.toContain('data-testid="workflow-hook-only"');
+      expect(on).not.toContain('data-testid="workflow-hook-sharing"');
+      expect(words(on)).toContain("on for webhooks only. No phone can reach this Mac over it.");
+      expect(on).toContain('data-testid="workflow-hook-only-off"');
+      expect(on).not.toMatch(/disabled=""[^>]*data-testid="workflow-hook-make"/);
+      // on for webhooks only while the link is down: it says it tries again, and offers neither switch again
+      const waiting = pr({ hooksOnly: true });
+      expect(words(waiting)).toContain("The link for webhooks is not up just now.");
+      expect(waiting).not.toContain('data-testid="workflow-hook-only"');
+      expect(waiting).not.toContain('data-testid="workflow-hook-sharing"');
+    });
+
+    it("words the webhook-only sheet so it says no phone gets in, and turns on only at its own press (item 274)", () => {
+      const sheet = renderToString(<HooksOnlySheet onAccept={noop} onCancel={noop} />);
+      expect(words(sheet)).toContain("No phone can reach this Mac over it: none is let in, paired or told anything.");
+      expect(sheet).toContain('data-testid="workflow-hook-only-accept"');
+      expect(sheet).toContain('data-testid="workflow-hook-only-cancel"');
+      for (const l of LANGS) {
+        setLang(l);
+        expect(words(renderToString(<HooksOnlySheet onAccept={noop} onCancel={noop} />)), l).toContain(t("wf.hook.only.accept"));
+      }
+      setLang("en");
+    });
+
     it("can be given an address only once it is allowed, while the relay link is up and the server takes addresses", () => {
       const pr = (over: Partial<WorkflowsViewProps>) => card(draw({ files: hookFiles, ...over }), "pr.json");
-      expect(words(pr({ allowed: allowedHooks }))).toContain("turn on Reach this Mac from your phone in Sharing and access first");
+      expect(words(pr({ allowed: allowedHooks }))).toContain("Turn that link on for webhooks only, or turn on Reach this Mac from your phone in Sharing and access.");
       expect(pr({ allowed: allowedHooks })).toContain('data-testid="workflow-hook-sharing"');
       expect(pr({ allowed: allowedHooks })).toMatch(/disabled=""[^>]*data-testid="workflow-hook-make"/);
       expect(words(pr({ allowed: allowedHooks, relayHooks: null }))).toContain("This app's server does not take webhooks yet.");

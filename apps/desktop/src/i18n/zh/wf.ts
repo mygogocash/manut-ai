@@ -111,7 +111,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.hook.starts.github": "在 GitHub 上创建拉取请求时启动。",
   "wf.hook.starts.stripe": "在 Stripe 上付款成功时启动。",
   "wf.hook.allowFirst": "请先允许这个工作流。允许运行之后，才能创建它的 Webhook 地址。",
-  "wf.hook.needsLink": "Webhook 到达这台 Mac 的方式和手机一样：请先在“共享与访问”中开启“从手机访问这台 Mac”。",
+  "wf.hook.needsLink": "Webhook 通过这台 Mac 与本应用服务器的连接到达。请将该连接开启为仅用于 Webhook，或在“共享与访问”中开启“从手机访问这台 Mac”。",
   "wf.hook.serverOff": "本应用的服务器暂时还不接收 Webhook。",
   "wf.hook.consent": "这个地址在本应用的服务器上。服务器会用密钥验证每次发来的 Webhook，只保存它的类型、ID 和到达时间，在这台 Mac 不在线期间最多保存一天，绝不保存发来的内容本身。每次发来的 Webhook 只会启动这些步骤，在没有人在场的情况下，以最谨慎的设置运行。",
   "wf.hook.make": "创建 Webhook 地址",
@@ -142,4 +142,12 @@ export const wf: Record<keyof typeof en, string> = {
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "服务器已无法读取这个地址的密钥，因此会拒收所有投递。请点击“新建密钥”，再把新密钥粘贴到 GitHub 的 Webhook 中。",
   "wf.hook.unreadable.stripe": "服务器已无法读取这个地址的密钥，因此会拒收所有投递。请再次粘贴 Stripe 为这个端点显示的签名密钥。",
+  // item 274: the webhook-only link
+  "wf.hook.only.ask": "仅 Webhook",
+  "wf.hook.only.consent": "这台 Mac 会与本应用的服务器保持连接，Webhook 投递通过这条连接到达。任何手机都无法通过它访问这台 Mac：不会让手机接入，不会配对，也不会告诉它任何内容。应用再次启动后它仍然开启，直到你在这里关闭。",
+  "wf.hook.only.accept": "开启，仅用于 Webhook",
+  "wf.hook.only.cancel": "暂不",
+  "wf.hook.only.on": "这台 Mac 与服务器的连接已开启，仅用于 Webhook。任何手机都无法通过它访问这台 Mac。",
+  "wf.hook.only.off": "关闭",
+  "wf.hook.only.waiting": "Webhook 的连接暂时未连上，它会自行重试。",
 };
