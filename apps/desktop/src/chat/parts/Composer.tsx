@@ -255,8 +255,6 @@ export function Composer({
   // the walk begins, so a prompt sent meanwhile (in another window) never shifts the entry on show
   const recall = useRef<Recall>(null);
   const walked = useRef<string[]>([]);
-  // leaving this chat mid-walk keeps the text typed before the walk as the draft, not the prompt on show
-  useEffect(() => () => void (recall.current && setDraft(bot.name, recall.current.draft)), [bot.name]);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
   const edit = (next: string) => {
@@ -712,8 +710,11 @@ export function Composer({
     () => () => {
       const kept = [...asWords.current].filter(([id]) => latest.current.some((c) => c.id === id)).map(([, words]) => words);
       asWords.current.clear();
-      if (!kept.length) return;
-      setDraft(bot.name, draftWithWords(kept, textNow.current));
+      // leaving mid-walk through earlier prompts (promptHistory.ts) keeps the text typed before the walk as the draft, not the prompt on
+      // show; the same one write puts the files' words in front of it, so neither source is written over by the other
+      const typed = recall.current ? recall.current.draft : textNow.current;
+      if (kept.length) setDraft(bot.name, draftWithWords(kept, typed));
+      else if (recall.current) setDraft(bot.name, typed);
     },
     [bot.name],
   );

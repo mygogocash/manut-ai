@@ -321,6 +321,22 @@ test.describe("Manut's chat in Practice", () => {
     await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000 - typed.length - 2) + "\n\n" + typed);
   });
 
+  test("leaving in the middle of a walk through earlier prompts keeps the file's words and the text typed before the walk, not the prompt on show", async ({ page }) => {
+    const box = page.getByTestId("composer");
+    await box.fill("an earlier prompt");
+    await box.press("Enter");
+    await expect(page.getByTestId("bubble-bot").last()).toContainText("You said:");
+    await pasteAsFile(page, "a");
+    const typed = "then summarise it";
+    await box.fill(typed);
+    // ArrowUp with no line above recalls what was sent before, and the walk is on
+    await box.press("ArrowUp");
+    await expect(box).toHaveValue("an earlier prompt");
+    await leaveAndReturn(page);
+    // one write: the file's words, then the text from before the walk, and nothing of the prompt that was on show
+    await expect(box).toHaveValue("a".repeat(20_000 - typed.length - 2) + "\n\n" + typed);
+  });
+
   test("the + menu by keyboard: Enter opens it on Files, the arrows walk it, a row's key picks it, Esc goes back to the + (item 324)", async ({ page }) => {
     const plus = page.getByTestId("attach");
     await plus.focus();

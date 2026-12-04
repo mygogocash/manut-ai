@@ -1,7 +1,8 @@
 // What a draft holds once a send has taken its words (item 248, app/drafts.ts `leftOfDraft`): the box that sent them and Home's
 // own bookkeeping both ask it, so words typed while a slow send was on its way are never cleared with the ones that went.
-import { describe, expect, it } from "vitest";
-import { draftWithWords, leftOfDraft, MAX_DRAFT } from "./drafts";
+import { afterEach, describe, expect, it } from "vitest";
+import { cutDraft } from "./draftCut";
+import { clearDrafts, draftWithWords, getDraft, leftOfDraft, loadDrafts, MAX_DRAFT, setDraft } from "./drafts";
 
 describe("leftOfDraft", () => {
   it("is empty when nothing was typed since: the send took everything", () => {
@@ -64,5 +65,50 @@ describe("draftWithWords", () => {
   it("leaves the person's words as they are when they leave no room for any file's", () => {
     const typed = "x".repeat(MAX_DRAFT - 1);
     expect(draftWithWords(["a".repeat(MAX_DRAFT + 1)], typed)).toBe(typed);
+  });
+});
+
+describe("cutDraft: a draft is cut where the box stops taking words", () => {
+  afterEach(clearDrafts);
+
+  it("keeps whole a message the box takes even when it holds more UTF-16 units than the cap does", () => {
+    const emoji = "\u{1F600}".repeat(12_000);
+    expect(emoji).toHaveLength(24_000);
+    expect(cutDraft(emoji)).toBe(emoji);
+    setDraft("kami", emoji);
+    expect(getDraft("kami")).toBe(emoji);
+    // and one read back from a saved snapshot
+    clearDrafts();
+    loadDrafts({ kami: emoji });
+    expect(getDraft("kami")).toBe(emoji);
+  });
+
+  it("cuts at 20,000 code points, never between the two halves of one", () => {
+    expect(cutDraft("\u{1F600}".repeat(20_001))).toBe("\u{1F600}".repeat(20_000));
+  });
+
+  it("cuts plain text at 20,000 characters, as it always did", () => {
+    expect(cutDraft("a".repeat(20_001))).toBe("a".repeat(20_000));
+    expect(cutDraft("a".repeat(20_000))).toBe("a".repeat(20_000));
+    expect(cutDraft("short")).toBe("short");
+  });
+
+  it("does not count the spaces round the words, as the box does not", () => {
+    const words = "a".repeat(20_000);
+    expect(cutDraft(`\n\n${words}`)).toBe(`\n\n${words}`);
+    expect(cutDraft(`${words}   `)).toBe(words);
+  });
+
+  it("is bounded for a draft of nothing but spaces", () => {
+    expect(cutDraft(" ".repeat(100_000)).length).toBeLessThanOrEqual(2 * MAX_DRAFT);
+  });
+});
+
+describe("draftWithWords at a cut", () => {
+  it("does not leave the first half of a pair at the end of the files' words", () => {
+    // 19,997 units of room is the middle of a pair: the half goes, and the person's words follow whole
+    const out = draftWithWords(["\u{1F600}".repeat(20_001)], "x");
+    expect(out.endsWith("\u{1F600}\n\nx")).toBe(true);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(out)).toBe(false);
   });
 });

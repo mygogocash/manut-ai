@@ -9,6 +9,7 @@ import { isLinkId } from "../sessions/termLink";
 import { parseEntries, type ReachEntry } from "../jobs/reachList";
 import { cleanShellId } from "../sessions/term/settings";
 import { isObj } from "../lib/guards";
+import { cutDraft } from "./draftCut";
 import { parseSavedRounds, type SavedRounds } from "../jobs/helperRestore";
 import { isDaemonId } from "../sessions/term/daemon";
 
@@ -21,7 +22,6 @@ const PANEL_TABS: readonly PanelTabId[] = ["details", "terminal", "schedule", "w
 const MAX_CHATS = 20;
 const MAX_MESSAGES = 40;
 const MAX_TEXT = 4_000;
-const MAX_DRAFT = 20_000;
 /** The most a waiting issue lane's message may be for the snapshot to keep it: the longest template Settings keeps (16 KiB) around one
  *  description (4 KiB), a title and a link is about 21,000 characters. A longer one (a template that repeats the description) is never
  *  cut, since the agent would then be sent less than the person's template says: that lane is not kept as waiting. */
@@ -291,7 +291,7 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
   const sessions: SavedSession[] = [];
   for (const s of v.sessions.map(parseSession)) if (s && !sessions.some((x) => x.id === s.id)) sessions.push(s);
   const drafts: Record<string, string> = {};
-  for (const [k, d] of Object.entries(v.drafts)) if (k && typeof d === "string" && d) drafts[k] = cut(d, MAX_DRAFT);
+  for (const [k, d] of Object.entries(v.drafts)) if (k && typeof d === "string" && d) drafts[k] = cutDraft(d);
   const session = typeof v.session === "string" && sessions.some((s) => s.id === v.session) ? v.session : null;
   return {
     v: RESUME_VERSION,
@@ -360,7 +360,7 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
     panelTab: i.panelTab,
     runsFull: i.runsFull,
     runId: i.runId,
-    drafts: Object.fromEntries(Object.entries(i.drafts).filter(([k, d]) => d && keep(k)).map(([k, d]) => [k, cut(d, MAX_DRAFT)])),
+    drafts: Object.fromEntries(Object.entries(i.drafts).filter(([k, d]) => d && keep(k)).map(([k, d]) => [k, cutDraft(d)])),
     sessions,
   };
 }

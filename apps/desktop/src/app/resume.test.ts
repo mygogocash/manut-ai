@@ -252,6 +252,16 @@ describe("drafts", () => {
     expect(getDraft("agent:s1")).toBe("saved");
     expect(getDraft("nobody")).toBe("");
   });
+
+  it("keeps a draft the box took whole through the snapshot, counted as the box counts it (code points)", () => {
+    const emoji = "\u{1F600}".repeat(12_000);
+    const snap = buildResume(input({ drafts: { kami: emoji } }), T);
+    expect(snap.drafts.kami).toBe(emoji);
+    expect(parseResume(JSON.stringify(snap))?.drafts.kami).toBe(emoji);
+    // one past the box's limit is cut at the limit
+    const over = buildResume(input({ drafts: { kami: "\u{1F600}".repeat(20_001) } }), T);
+    expect(over.drafts.kami).toBe("\u{1F600}".repeat(20_000));
+  });
 });
 
 // ---- SESSIONS restore against the mock host ---------------------------------------------------
