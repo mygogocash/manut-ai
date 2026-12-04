@@ -13,10 +13,6 @@ export type LinkLocale = (typeof LINK_LOCALES)[number];
 /// each language in its own voice. `zh` is Simplified Chinese, as the desktop's dictionary is.
 export const LINK_LANG_TAG: Record<LinkLocale, string> = { en: "en", th: "th", ja: "ja", ko: "ko", zh: "zh-CN" };
 
-/// What `Intl` is given to write a time or a date for each language. Times are always on a 24-hour clock in the shop's own
-/// zone (`formatClock`), so only the words around them change.
-export const LINK_DATE_LOCALE: Record<LinkLocale, string> = { en: "en-GB", th: "th-TH", ja: "ja-JP", ko: "ko-KR", zh: "zh-CN" };
-
 /// The first of `preferred` that names one of the five languages (any `zh-*` is Chinese), else English.
 export function pickLinkLocale(preferred: readonly string[] | undefined): LinkLocale {
   for (const tag of preferred ?? []) {

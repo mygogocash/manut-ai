@@ -1,7 +1,11 @@
 import { linkLocale, type LinkLocale } from "../ui/locale";
+import { ja } from "./strings.ja";
+import { ko } from "./strings.ko";
+import { th } from "./strings.th";
+import { zh } from "./strings.zh";
 
-/// Every word on the hand-off page, in one table for each language, all of this type (the other link pages keep theirs the same
-/// way). Copy rules from the canvas: plain words, sentence case, no exclamation marks, no emoji, no em dashes. The words are
+/// Every word on the hand-off page, in one table for each language (strings.th.ts, .ja.ts, .ko.ts and .zh.ts beside this
+/// one), all of this type (the other link pages keep theirs the same way). Copy rules from the canvas: plain words, sentence case, no exclamation marks, no emoji, no em dashes. The words are
 /// the flow's (docs/design/redesign/flows/weblinks.md, "Open in the web app"): one message for a chat that does not exist and
 /// one the visitor may not see, so the page never confirms that something is there.
 
@@ -36,8 +40,9 @@ const en: OpenStrings = {
   macBody: "Terminals and local files live on your Mac, so the browser cannot show them.",
 };
 
+const TABLES: Record<LinkLocale, OpenStrings> = { en, th, ja, ko, zh };
+
 /// The table for `locale`: the person's own language (`linkLocale`), or the one a caller names.
 export function openStrings(locale: LinkLocale = linkLocale()): OpenStrings {
-  void locale;
-  return en;
+  return TABLES[locale];
 }

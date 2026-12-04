@@ -1,7 +1,11 @@
 import { linkLocale, type LinkLocale } from "../ui/locale";
+import { ja } from "./strings.ja";
+import { ko } from "./strings.ko";
+import { th } from "./strings.th";
+import { zh } from "./strings.zh";
 
-/// Every word on the owner's page, in one table: one table for each language, all of this type, so nothing else changes
-/// when a language is added. Sentences that hold a name are functions, because Thai puts the name in a different place.
+/// Every word on the owner's page, in one table: one table for each language (strings.th.ts, .ja.ts, .ko.ts and .zh.ts beside
+/// this one), all of this type, so nothing else changes when a language is added. Sentences that hold a name are functions, because Thai puts the name in a different place.
 /// Copy rules from the canvas: plain words, sentence case, no exclamation marks, no emoji, no em dashes. The error and the
 /// offline line are the redesign's (docs/design/redesign/flows/weblinks.md, "Approve from a link").
 
@@ -179,8 +183,9 @@ export const en: OwnerStrings = {
   tryAgain: "Try again",
 };
 
+const TABLES: Record<LinkLocale, OwnerStrings> = { en, th, ja, ko, zh };
+
 /// The table for `locale`: the person's own language (`linkLocale`), or the one a caller names.
 export function ownerStrings(locale: LinkLocale = linkLocale()): OwnerStrings {
-  void locale;
-  return en;
+  return TABLES[locale];
 }

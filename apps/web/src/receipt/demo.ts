@@ -27,11 +27,14 @@ export type ReceiptView = {
 export type ReceiptOutcome = { kind: "receipt"; receipt: ReceiptView } | { kind: "signIn" };
 
 /// The practice links, one for each state the flow draws. `loading` never answers and `error` always fails, as the other
-/// pages' practice links do, so each state is there to open.
+/// pages' practice links do, so each state is there to open. `refundedNextYear` is the one the flow does not draw and the Home
+/// page does not list: a refund after New Year, which is the only receipt whose refund line has to say its year, so the page's
+/// rule for that (in the shop's calendar, in every language) has a receipt to be tested on.
 export const DEMO_RECEIPT_TOKENS = {
   paid: "demo-receipt",
   pending: "demo-receipt-pending",
   refunded: "demo-receipt-refunded",
+  refundedNextYear: "demo-receipt-refunded-next-year",
   signedOut: "demo-receipt-signed-out",
   error: "demo-receipt-error",
   loading: "demo-receipt-loading",
@@ -52,6 +55,7 @@ const RECEIPTS = new Map<string, ReceiptView>([
   [DEMO_RECEIPT_TOKENS.paid, PAID],
   [DEMO_RECEIPT_TOKENS.pending, { ...PAID, status: "pending", paidAt: null }],
   [DEMO_RECEIPT_TOKENS.refunded, { ...PAID, status: "refunded", refundedAt: "2026-12-05T03:10:00Z" }],
+  [DEMO_RECEIPT_TOKENS.refundedNextYear, { ...PAID, status: "refunded", refundedAt: "2027-01-03T03:10:00Z" }],
 ]);
 
 /// The practice answer for a link: a receipt for a known demo link and the sign-in for anything else, so a link that does

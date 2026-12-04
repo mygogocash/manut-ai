@@ -1,4 +1,8 @@
 import { linkLocale, type LinkLocale } from "../ui/locale";
+import { ja } from "./strings.ja";
+import { ko } from "./strings.ko";
+import { th } from "./strings.th";
+import { zh } from "./strings.zh";
 
 /// Every word on the owner's deletion page, in one table, as the approval page keeps its own: one table for each language, all
 /// of this type. Sentences that hold a name or a number are functions, because Thai puts them in a different place. Copy
@@ -126,8 +130,9 @@ export const en: DeleteStrings = {
   tryAgain: "Try again",
 };
 
+const TABLES: Record<LinkLocale, DeleteStrings> = { en, th, ja, ko, zh };
+
 /// The table for `locale`: the person's own language (`linkLocale`), or the one a caller names.
 export function deleteStrings(locale: LinkLocale = linkLocale()): DeleteStrings {
-  void locale;
-  return en;
+  return TABLES[locale];
 }

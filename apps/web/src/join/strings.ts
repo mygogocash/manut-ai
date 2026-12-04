@@ -1,7 +1,11 @@
 import { linkLocale, type LinkLocale } from "../ui/locale";
+import { ja } from "./strings.ja";
+import { ko } from "./strings.ko";
+import { th } from "./strings.th";
+import { zh } from "./strings.zh";
 
 /// Every word on the join page, in one table, as the owner's pages keep theirs (approve/strings.ts): one table for each
-/// language, all of this type. Sentences that hold a name or a number are functions, because Thai puts them in a different
+/// language (strings.th.ts, .ja.ts, .ko.ts and .zh.ts beside this one), all of this type. Sentences that hold a name or a number are functions, because Thai puts them in a different
 /// place. Copy rules from the canvas: plain words, sentence case, no exclamation marks, no emoji, no em dashes. The
 /// sign-in words are the canvas's ("States: sign-in, files and forms"), and the invite's are its people board's, without
 /// the names the page cannot know: the API names the shop and its owner only after a signed-in accept, and never the
@@ -173,8 +177,9 @@ export const en: JoinStrings = {
   unknownBody: "It may be cut short or changed. Ask the shop's owner to send it again.",
 };
 
+const TABLES: Record<LinkLocale, JoinStrings> = { en, th, ja, ko, zh };
+
 /// The table for `locale`: the person's own language (`linkLocale`), or the one a caller names.
 export function joinStrings(locale: LinkLocale = linkLocale()): JoinStrings {
-  void locale;
-  return en;
+  return TABLES[locale];
 }

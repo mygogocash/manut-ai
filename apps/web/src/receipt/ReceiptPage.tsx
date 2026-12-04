@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { formatMoney, formatSignedMoney, splitVat } from "@manut/format";
 import { useApiSetup } from "../api";
-import { formatClock, formatShortDate } from "../format";
+import { formatClock, formatIsoDate, formatShortDate } from "../format";
 import { ActionButton, ActionLink, LinkActions, LinkCard, LinkPage, LinkSkeleton } from "../ui/link";
 import { linkLocale } from "../ui/locale";
 import { loadDemoReceipt, type ReceiptOutcome, type ReceiptView } from "./demo";
@@ -110,11 +110,12 @@ function ReceiptCard({
   }
   // The money in the VAT line is the part of the total that is VAT, made in whole satang and added back to the total exactly.
   const vat = status === "paid" ? splitVat(receipt.totalSatang).vat : null;
-  const refundedYear = receipt.refundedAt ? formatShortDate(receipt.refundedAt, s.locale, true) : "";
-  const paidYear = receipt.paidAt ? formatShortDate(receipt.paidAt, s.locale, true) : "";
-  // A refund in another year than the payment says its year; in the same year the day and month are enough.
+  // A refund in another year than the payment says its year; in the same year the day and month are enough. The years are
+  // compared as the shop's calendar writes them (2026-12-05), never as the text a language makes of a date, which in
+  // Japanese ends in the day and in Thai may count from another era.
+  const yearOf = (iso: string) => formatIsoDate(iso).slice(0, 4);
   const refundedOn = receipt.refundedAt
-    ? formatShortDate(receipt.refundedAt, s.locale, refundedYear.slice(-4) !== paidYear.slice(-4))
+    ? formatShortDate(receipt.refundedAt, s.locale, !receipt.paidAt || yearOf(receipt.refundedAt) !== yearOf(receipt.paidAt))
     : "";
 
   return (

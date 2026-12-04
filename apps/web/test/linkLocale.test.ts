@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LINK_DATE_LOCALE, LINK_LANG_TAG, LINK_LOCALES, linkLocale, pickLinkLocale } from "../src/ui/locale";
+import { LINK_LANG_TAG, LINK_LOCALES, linkLocale, pickLinkLocale } from "../src/ui/locale";
 
 describe("the language the link pages are written in", () => {
   it("takes the first preferred language Manut AI has words for", () => {
@@ -22,11 +22,10 @@ describe("the language the link pages are written in", () => {
     expect(pickLinkLocale(["tha", "english", "jar"])).toBe("en");
   });
 
-  it("gives every language a page language and a date locale of its own", () => {
+  it("gives every language a page language of its own, Chinese as the Simplified one", () => {
     expect(Object.keys(LINK_LANG_TAG).sort()).toEqual([...LINK_LOCALES].sort());
-    expect(Object.keys(LINK_DATE_LOCALE).sort()).toEqual([...LINK_LOCALES].sort());
     expect(LINK_LANG_TAG.zh).toBe("zh-CN");
-    expect(LINK_DATE_LOCALE.th).toBe("th-TH");
+    expect(LINK_LANG_TAG.th).toBe("th");
   });
 });
 

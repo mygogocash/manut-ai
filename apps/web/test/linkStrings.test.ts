@@ -1,0 +1,267 @@
+import { describe, expect, it } from "vitest";
+import { ownerStrings } from "../src/approve/strings";
+import { deleteStrings } from "../src/delete/strings";
+import { formatShortDate } from "../src/format";
+import { joinStrings } from "../src/join/strings";
+import { openStrings } from "../src/open/strings";
+import { paidStrings } from "../src/paid/strings";
+import { receiptStrings } from "../src/receipt/strings";
+import { LINK_LOCALES, type LinkLocale } from "../src/ui/locale";
+
+// Every link page keeps one table of words for each language (item 331). These tests hold every table to the English one, which
+// the pages were written in: the same words for the same things, none left empty or in English by mistake, each name or number
+// the English sentence holds still in the sentence, and the voice rules the canvas keeps for every language (no exclamation
+// marks, no emoji, no em dashes, Western digits) and for Thai (no polite particles at the end of a sentence).
+
+type Table = Record<string, unknown>;
+
+const PAGES: Record<string, (locale: LinkLocale) => Table> = {
+  approve: ownerStrings,
+  delete: deleteStrings,
+  join: joinStrings,
+  paid: paidStrings,
+  receipt: receiptStrings,
+  open: openStrings,
+};
+
+const ALL_LANGUAGES: LinkLocale[] = [...LINK_LOCALES];
+const OTHER_LANGUAGES = ALL_LANGUAGES.filter((locale): locale is Exclude<LinkLocale, "en"> => locale !== "en");
+
+/// Made-up names and times to call every sentence with, so a table that drops one shows it. Each is one word that no language
+/// would translate, as a person's name, a shop's name or a time is not.
+const SENTINELS = ["SENTINELALPHA", "SENTINELBETA", "SENTINELGAMMA"] as const;
+
+/// What a table says: each string, and what each function says when it is handed the sentinels, as a list of sentences (a
+/// function may return a list, as the approval page's permission points are).
+function said(table: Table): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [key, value] of Object.entries(table)) {
+    if (typeof value === "string") out.set(key, [value]);
+    else if (typeof value === "function") {
+      const result = (value as (...args: unknown[]) => unknown)(...SENTINELS);
+      out.set(key, Array.isArray(result) ? result.map(String) : [String(result)]);
+    }
+  }
+  return out;
+}
+
+/// The letters a sentence is made of once its names and times are taken out. A sentence that puts a name beside a role, or a
+/// date beside a time, has none, and is the same in more than one language, so it is neither checked against the English one
+/// nor for the language's script.
+function wordsIn(line: string): string {
+  return SENTINELS.reduce((text, sentinel) => text.split(sentinel).join(""), line).replace(/[^\p{L}]/gu, "");
+}
+
+// The blocks each language is written in, named by code point so the classes read the same in any editor: Thai; kana and the
+// Han characters; hangul; the Han characters. The checks for what a voice rule leaves out are the same, built from code points.
+const SCRIPT: Record<Exclude<LinkLocale, "en">, RegExp> = {
+  th: new RegExp("[\\u0e00-\\u0e7f]"),
+  ja: new RegExp("[\\u3040-\\u30ff\\u4e00-\\u9fff]"),
+  ko: new RegExp("[\\uac00-\\ud7af]"),
+  zh: new RegExp("[\\u4e00-\\u9fff]"),
+};
+const EXCLAMATION = new RegExp("[!\\uff01]");
+const EM_DASH = new RegExp("\\u2014");
+const THAI_DIGIT = new RegExp("[\\u0e50-\\u0e59]");
+const KANA_OR_HANGUL = new RegExp("[\\u3040-\\u30ff\\uac00-\\ud7af]");
+// Chinese puts no space between two Chinese characters (it may beside a number or a Latin name, which the pages do).
+const HAN_SPACE_HAN = new RegExp("[\\u4e00-\\u9fff] +[\\u4e00-\\u9fff]");
+// Thai's polite particles: the two that end a statement or a question, and the one that ends an ask. The short one is only a
+// particle at the end of a clause, so it is read only there ("คะแนน", a score, is a word that begins with it).
+const THAI_PARTICLE = new RegExp("\\u0e04\\u0e48\\u0e30|\\u0e04\\u0e23\\u0e31\\u0e1a|\\u0e04\\u0e30(?=$|[\\s.,?:;])");
+
+describe.each(Object.entries(PAGES))("the %s page's words", (_page, choose) => {
+  const english = choose("en");
+  const englishSaid = said(english);
+
+  it("has an English table that says something in every place", () => {
+    expect(englishSaid.size).toBeGreaterThan(0);
+    for (const [key, lines] of englishSaid) {
+      for (const line of lines) expect(line.trim(), key).not.toBe("");
+    }
+  });
+
+  describe.each(OTHER_LANGUAGES)("in %s", (locale) => {
+    const table = choose(locale);
+    const spoken = said(table);
+
+    it("has exactly the keys the English table has, each the same kind of thing", () => {
+      expect(Object.keys(table).sort()).toEqual(Object.keys(english).sort());
+      for (const key of Object.keys(english)) expect(typeof table[key], key).toBe(typeof english[key]);
+    });
+
+    it("says something in every place, and not the English words again", () => {
+      for (const [key, lines] of spoken) {
+        // A date locale is a tag for Intl and not a sentence, so it is checked on its own below.
+        if (key === "locale") continue;
+        const englishLines = englishSaid.get(key) ?? [];
+        expect(lines.length, key).toBe(englishLines.length);
+        lines.forEach((line, i) => {
+          expect(line.trim(), key).not.toBe("");
+          if (wordsIn(englishLines[i] ?? "") !== "") expect(line, `${key} is still the English words`).not.toBe(englishLines[i]);
+        });
+      }
+    });
+
+    it("is written in the language's own script, in every place but a date tag", () => {
+      for (const [key, lines] of spoken) {
+        if (key === "locale") continue;
+        for (const line of lines) if (wordsIn(line) !== "") expect(line, key).toMatch(SCRIPT[locale]);
+      }
+    });
+
+    it("keeps every name, time and number the English sentence holds, and the brand", () => {
+      for (const [key, englishLines] of englishSaid) {
+        const lines = spoken.get(key) ?? [];
+        for (const sentinel of SENTINELS) {
+          if (englishLines.some((line) => line.includes(sentinel))) {
+            expect(lines.some((line) => line.includes(sentinel)), `${key} drops ${sentinel}`).toBe(true);
+          }
+        }
+        if (englishLines.some((line) => line.includes("Manut AI"))) {
+          expect(lines.some((line) => line.includes("Manut AI")), `${key} drops the brand, which stays in Latin`).toBe(true);
+        }
+      }
+    });
+
+    it("never writes the word for nothing or a missing value into a sentence", () => {
+      for (const [key, lines] of spoken) for (const line of lines) expect(line, key).not.toMatch(/undefined|NaN|\[object|\bnull\b/);
+    });
+  });
+
+  describe.each(ALL_LANGUAGES)("in %s, the canvas's voice rules", (locale) => {
+    const spoken = said(choose(locale));
+
+    it("has no exclamation mark, no emoji and no em dash, and writes its digits the Western way", () => {
+      for (const [key, lines] of spoken) {
+        for (const line of lines) {
+          expect(line, `${key}: exclamation mark`).not.toMatch(EXCLAMATION);
+          expect(line, `${key}: emoji`).not.toMatch(/\p{Extended_Pictographic}/u);
+          expect(line, `${key}: em dash`).not.toMatch(EM_DASH);
+          expect(line, `${key}: Thai digit`).not.toMatch(THAI_DIGIT);
+        }
+      }
+    });
+  });
+
+  it("has no polite particle in Thai, which the canvas leaves out", () => {
+    for (const [key, lines] of said(choose("th"))) {
+      for (const line of lines) expect(line, key).not.toMatch(THAI_PARTICLE);
+    }
+  });
+
+  it("writes no Japanese kana or Korean hangul in Chinese, so a Chinese table is not the wrong one", () => {
+    for (const [key, lines] of said(choose("zh"))) {
+      for (const line of lines) expect(line, key).not.toMatch(KANA_OR_HANGUL);
+    }
+  });
+
+  it("writes no space between two Chinese characters", () => {
+    for (const [key, lines] of said(choose("zh"))) {
+      for (const line of lines) expect(line, key).not.toMatch(HAN_SPACE_HAN);
+    }
+  });
+});
+
+describe("the sentences that hold a time, a count or a choice, at their edges", () => {
+  describe.each(ALL_LANGUAGES)("in %s", (locale) => {
+    it("says an approval's time when it has one and says nothing of a time when it has none", () => {
+      const s = ownerStrings(locale);
+      for (const line of [s.alreadyAnswered("14:05"), s.approvedBy("Arm", "14:05"), s.declinedBy("Arm", "14:05")]) {
+        expect(line).toContain("14:05");
+      }
+      for (const line of [s.alreadyAnswered(null), s.approvedBy("Arm", null), s.declinedBy("Arm", null)]) {
+        expect(line.trim()).not.toBe("");
+        expect(line).not.toMatch(/14:05|null|undefined/);
+      }
+      expect(s.approvedBy("Arm", null)).toContain("Arm");
+      expect(s.alreadyAnsweredBy("Arm", true, "14:05")).toContain("14:05");
+      expect(s.alreadyAnsweredBy("Arm", true, null)).not.toMatch(/null|undefined/);
+      expect(s.alreadyAnsweredBy("Arm", true, "14:05")).not.toBe(s.alreadyAnsweredBy("Arm", false, "14:05"));
+    });
+
+    it("says a deletion's time when it has one", () => {
+      const s = deleteStrings(locale);
+      expect(s.alreadyAnswered("14:05")).toContain("14:05");
+      expect(s.alreadyAnswered(null)).not.toMatch(/14:05|null|undefined/);
+    });
+
+    it("puts the time an answer is due into its hint whichever day it falls on, with no space between two Chinese characters", () => {
+      // The sentinels the other tests hand a sentence are Latin, so a space the time's own Chinese words and the template add
+      // between two Chinese characters ("在 明天") only shows when the real day words are put into it.
+      for (const s of [ownerStrings(locale), deleteStrings(locale)]) {
+        for (const when of [s.whenToday("22:26"), s.whenTomorrow("22:26"), s.whenOn("22:26", "12月15日")]) {
+          const hint = s.expiresHint(when);
+          expect(when).toContain("22:26");
+          expect(hint).toContain(when);
+          expect(hint).not.toMatch(HAN_SPACE_HAN);
+        }
+      }
+    });
+
+    it("writes a count as a Western number with a comma per thousand", () => {
+      const s = deleteStrings(locale);
+      for (const say of [s.goesMessages, s.goesReplies, s.goesPayments]) {
+        expect(say(214)).toContain("214");
+        expect(say(1204)).toContain("1,204");
+        expect(say(0)).not.toMatch(/undefined|NaN/);
+      }
+      if (locale === "en") expect(s.goesMessages(1)).not.toBe(s.goesMessages(2));
+    });
+
+    it("says the tries a wrong code has left, and that it has ended at none", () => {
+      const s = joinStrings(locale);
+      expect(s.wrongCode(4)).toContain("4");
+      expect(s.wrongCode(1)).toContain("1");
+      expect(s.wrongCode(null)).not.toMatch(/null|undefined|NaN/);
+      expect(s.wrongCode(0)).not.toBe(s.wrongCode(null));
+      expect(s.wrongCode(0)).not.toBe(s.wrongCode(4));
+      expect(s.minutes(10)).toContain("10");
+      expect(s.hours(24)).toContain("24");
+    });
+
+    it("says what was bought and for how long, with the name left as it is", () => {
+      const s = receiptStrings(locale);
+      expect(s.domainLine("baandang.co", 1)).toContain("baandang.co");
+      expect(s.domainLine("baandang.co", 3)).toContain("3");
+    });
+
+    it("holds the approval page's permission points as a list, with the shop's name where the English has it", () => {
+      const points = ownerStrings(locale).consentPoints("Baan Mali");
+      expect(points.length).toBeGreaterThan(0);
+      for (const point of points) expect(point.trim()).not.toBe("");
+      expect(points.some((point) => point.includes("Baan Mali"))).toBe(
+        ownerStrings("en").consentPoints("Baan Mali").some((point) => point.includes("Baan Mali")),
+      );
+    });
+  });
+});
+
+describe("the dates each language's pages write", () => {
+  const PAID_AT = "2026-12-04T07:05:00Z";
+
+  it("hands Intl a tag it knows, for every page that writes a date", () => {
+    for (const locale of ALL_LANGUAGES) {
+      for (const choose of [ownerStrings, deleteStrings, receiptStrings]) {
+        const tag = (choose(locale) as { locale: string }).locale;
+        expect(Intl.DateTimeFormat.supportedLocalesOf([tag]), `${locale}: ${tag}`).toHaveLength(1);
+      }
+    }
+  });
+
+  it("writes the Gregorian year in Thai too, as the canvas does (never 2569 unless the system asks)", () => {
+    const th = formatShortDate(PAID_AT, receiptStrings("th").locale);
+    expect(th).toContain("2026");
+    expect(th).not.toContain("2569");
+    expect(th).toContain("ธ.ค.");
+  });
+
+  it("writes the day in each language in the shop's own zone, with a year", () => {
+    expect(formatShortDate(PAID_AT, receiptStrings("en").locale)).toBe("4 Dec 2026");
+    for (const locale of OTHER_LANGUAGES) {
+      const written = formatShortDate(PAID_AT, receiptStrings(locale).locale);
+      expect(written, locale).toContain("2026");
+      expect(written, locale).toContain("4");
+    }
+  });
+});

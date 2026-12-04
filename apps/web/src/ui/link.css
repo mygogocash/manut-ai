@@ -20,6 +20,11 @@
 }
 .lp-live { display: flex; flex-direction: column; gap: 12px; }
 
+/* Korean puts spaces between its words, so a line breaks at a space and not inside a word: a name and the particle after it
+   ("Manut AI" and "에") stay on one line. A word longer than the card still breaks, by `overflow-wrap` above. The page's
+   `lang` is on the document while a link page is shown (`LinkPage` in `ui/link.tsx`), which is what `:lang()` reads. */
+.lp-main:lang(ko) { word-break: keep-all; }
+
 /* On a phone the card starts near the top, where the thumb and the keyboard leave it; on a wide screen it sits in the
    middle of the page, as the drawings have it. */
 @media (min-width: 600px) {
