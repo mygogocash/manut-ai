@@ -24,6 +24,12 @@ import {
 } from "../sound";
 import { SavedRow } from "./window/SavedRow";
 import { useRowSave } from "./window/rowSave";
+import { keptOrThrow } from "./window/save";
+
+/** A sound choice is saved on this computer by a writer that drops what the storage will not take (sound/prefs.ts), so each is read back
+ *  before the control follows it: a choice that was not kept makes the row say "Couldn't save" and the control stays on what is kept,
+ *  where it would have said "Saved" for a sound that did not change (CodeRabbit on #478). */
+const kept = <T,>(write: () => void, read: () => T, want: T): void => keptOrThrow(write, read, want, t("set.saveNotKept"));
 
 export interface SoundsRowsProps {
   finish: boolean;
@@ -102,15 +108,24 @@ export function SoundsRows() {
       tone={tone}
       settle={settle}
       effort={effort}
-      onFinish={(on) => (setFinishChimeEnabled(on), setFinish(on))}
+      onFinish={(on) => {
+        kept(() => setFinishChimeEnabled(on), finishChimeEnabled, on);
+        setFinish(on);
+      }}
       onTone={(id) => {
-        setFinishTone(id);
+        kept(() => setFinishTone(id), finishTone, id);
         setTone(id);
         // its file is read now so the next finish does not wait on it; Preview is the person's to press
         void warmTone(id);
       }}
-      onSettle={(on) => (setSettleSoundEnabled(on), setSettle(on))}
-      onEffort={(on) => (setEffortSoundEnabled(on), setEffort(on))}
+      onSettle={(on) => {
+        kept(() => setSettleSoundEnabled(on), settleSoundEnabled, on);
+        setSettle(on);
+      }}
+      onEffort={(on) => {
+        kept(() => setEffortSoundEnabled(on), effortSoundEnabled, on);
+        setEffort(on);
+      }}
       onPreview={(id) => void previewTone(id)}
     />
   );

@@ -100,5 +100,7 @@ export const set = {
   "set.saving": "Saving",
   "set.saveFailed": "Couldn’t save.",
   "set.saveTry": "Try again.",
+  // the reason when a setting kept on this computer is not there when it is read back (window/save.ts, keptOrThrow)
+  "set.saveNotKept": "This computer would not keep it. Try again.",
   "set.offlineValue": "Offline",
 };

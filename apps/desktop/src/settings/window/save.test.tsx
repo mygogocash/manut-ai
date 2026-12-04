@@ -3,7 +3,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NO_CHANGE, nextSave, reasonOf, SAVED_MS, useSave, type Saver, type SaveView } from "./save";
+import { NO_CHANGE, keptOrThrow, nextSave, reasonOf, SAVED_MS, useSave, type Saver, type SaveView } from "./save";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -34,6 +34,36 @@ describe("reasonOf", () => {
     expect(reasonOf(new Error(""))).toBeNull();
     expect(reasonOf(undefined)).toBeNull();
     expect(reasonOf({ code: 500 })).toBeNull();
+  });
+});
+
+describe("keptOrThrow", () => {
+  it("writes, reads the value back and returns when it was kept", () => {
+    let stored = "off";
+    keptOrThrow(() => (stored = "on"), () => stored, "on", "It would not keep it.");
+    expect(stored).toBe("on");
+  });
+
+  it("throws the reason when the write was dropped and the old value reads back, so the row says it could not save", () => {
+    let stored = "off";
+    // a writer that swallows a storage which will not take the write, as sound/prefs.ts and sidebar/updateChannel.ts do
+    const dropped = () => {
+      try {
+        throw new Error("storage is full");
+      } catch {
+        /* swallowed, as the real ones do */
+      }
+    };
+    expect(() => keptOrThrow(dropped, () => stored, "on", "It would not keep it.")).toThrow("It would not keep it.");
+    expect(stored).toBe("off");
+  });
+
+  it("calls the writer once and reads once, so a change is not made twice", () => {
+    const write = vi.fn();
+    const read = vi.fn(() => "on");
+    keptOrThrow(write, read, "on", "It would not keep it.");
+    expect(write).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledOnce();
   });
 });
 
@@ -99,6 +129,16 @@ describe("useSave", () => {
     );
     expect(undo).toHaveBeenCalledOnce();
     expect(saver.view).toEqual({ phase: "failed", why: "Disk full" });
+  });
+
+  it("says it could not save, and not Saved, for a choice the storage did not keep", () => {
+    const undo = vi.fn();
+    act(() => saver.run(() => keptOrThrow(() => undefined, () => "off", "on", "This computer would not keep it."), undo));
+    expect(undo).toHaveBeenCalledOnce();
+    expect(saver.view).toEqual({ phase: "failed", why: "This computer would not keep it." });
+    // and nothing says Saved a moment later
+    act(() => void vi.advanceTimersByTime(SAVED_MS));
+    expect(phase()).toBe("failed");
   });
 
   it("lets a later change replace an earlier one that has not finished, and ignores the earlier one's answer", async () => {

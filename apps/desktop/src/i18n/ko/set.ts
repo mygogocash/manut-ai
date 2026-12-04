@@ -97,5 +97,6 @@ export const set: Record<keyof typeof en, string> = {
   "set.saving": "저장 중",
   "set.saveFailed": "저장하지 못했습니다.",
   "set.saveTry": "다시 시도해 주세요.",
+  "set.saveNotKept": "이 컴퓨터에 저장하지 못했습니다. 다시 시도해 주세요.",
   "set.offlineValue": "오프라인",
 };

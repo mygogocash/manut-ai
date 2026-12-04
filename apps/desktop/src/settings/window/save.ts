@@ -44,6 +44,17 @@ const isThenable = (v: unknown): v is PromiseLike<unknown> => typeof v === "obje
  *  confirm): the row then says nothing, and what it said before stands. Any other return, a promise included, is a change. */
 export const NO_CHANGE: unique symbol = Symbol("no change");
 
+/** Make a change with a writer that cannot say it failed, and check that it was kept. The app's small preferences are written to this
+ *  computer by functions that swallow a storage that will not take the write (sound/prefs.ts, sidebar/updateChannel.ts), and are read
+ *  back from that storage, so a write that was dropped reads back as the old value. Reading it back is how the row hears of it: this
+ *  throws `why`, and the row says "Couldn't save" with the old value kept, where a normal return would have said "Saved" for a choice
+ *  that was not kept (CodeRabbit on #478). A value that is read from a copy in memory would always read back as written, so it
+ *  cannot be checked this way. */
+export function keptOrThrow<T>(write: () => void, read: () => T, want: T, why: string): void {
+  write();
+  if (read() !== want) throw new Error(why);
+}
+
 export interface Saver {
   view: SaveView;
   /** Make a change: `apply` saves it (a plain call, or a promise for one that goes to the server); `undo` puts the old value back when it

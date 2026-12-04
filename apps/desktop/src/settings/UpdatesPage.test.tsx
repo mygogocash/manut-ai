@@ -256,6 +256,36 @@ describe("Settings › Updates", () => {
       expect(q("alpha-ask")).toBeNull();
       expect(mark().dataset.phase).toBe("idle");
     });
+
+    it("says it could not save, and stays on the channel that is kept, when the storage will not take the choice", async () => {
+      await open();
+      // the writer drops what the storage refuses (sidebar/updateChannel.ts), so only reading the choice back can tell
+      const refuse = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("storage is full");
+      });
+      try {
+        await click(radio(ALPHA));
+        await click(q("alpha-ask-yes"));
+        expect(refuse).toHaveBeenCalled();
+        expect(q("alpha-ask")).toBeNull();
+        expect(radio("Stable").getAttribute("aria-checked")).toBe("true");
+        expect(radio(ALPHA).getAttribute("aria-checked")).toBe("false");
+        expect(localStorage.getItem(KEY)).toBeNull();
+        // not "Saved": the row's own line says why, as it does for a change the server refused
+        expect(mark().dataset.phase).toBe("failed");
+        expect(mark().textContent).toBe("");
+        expect(q("row-why", host)?.textContent).toBe("Couldn’t save. This computer would not keep it. Try again.");
+      } finally {
+        refuse.mockRestore();
+      }
+      // the next try is a new one: with the storage working again the choice is kept and the old reason goes
+      await click(radio(ALPHA));
+      await click(q("alpha-ask-yes"));
+      expect(localStorage.getItem(KEY)).toBe("nightly");
+      expect(radio(ALPHA).getAttribute("aria-checked")).toBe("true");
+      expect(mark().textContent).toBe("Saved");
+      expect(q("row-why", host)).toBeNull();
+    });
   });
 
   it("says the Mac App Store updates this edition, and offers nothing else: no status, no channel", async () => {

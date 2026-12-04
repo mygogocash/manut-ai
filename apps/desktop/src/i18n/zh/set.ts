@@ -97,5 +97,6 @@ export const set: Record<keyof typeof en, string> = {
   "set.saving": "正在保存",
   "set.saveFailed": "无法保存。",
   "set.saveTry": "请重试。",
+  "set.saveNotKept": "这台电脑没能保存。请重试。",
   "set.offlineValue": "离线",
 };
