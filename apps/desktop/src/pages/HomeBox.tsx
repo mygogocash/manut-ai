@@ -19,6 +19,7 @@ import { chatScope } from "../chat/box/scope";
 import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
 import { getDraft, leftOfDraft, onDraftChange, setDraft } from "../app/drafts";
 import { stashDraft } from "../app/stash";
+import { onNewChat } from "../app/newChat";
 import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
 import { getStore, useStore, type BoxChange, type OutFile } from "../state/store";
@@ -104,10 +105,15 @@ export function HomeBox({ mode, route, after, onBegin, onSent }: HomeBoxProps) {
     }
   };
 
+  // ⌘N and ⌘⇧O (item 301, app/newChat.ts): a new chat is this box with the cursor in it, wherever the person was. The box is found by its
+  // own wrapper, so a second textarea on the page is never the one that takes it.
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => onNewChat(() => wrap.current?.querySelector("textarea")?.focus()), []);
+
   const bot: Bot = { name: HOME_BOX, display_name: member?.display_name ?? t("home.title"), is_default: false, model: "", provider: "", description: "", status: "online", running: false };
   const shown = box && fresh ? newChatBox(box, picks) : box;
   return (
-    <div className="hbox" data-testid="home-box">
+    <div className="hbox" data-testid="home-box" ref={wrap}>
       <Composer
         bot={bot}
         running={false}

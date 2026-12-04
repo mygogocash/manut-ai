@@ -302,6 +302,29 @@ test.describe("Home's box is the chat's own", () => {
   });
 });
 
+// item 301: not run on the Mac it was written on (no browser is installed there); CI runs it.
+test.describe("A new chat is one keystroke", () => {
+  test.beforeEach(async ({ page }) => practice(page));
+
+  test("Cmd+N from another page opens Home with the cursor in its box; Cmd+Shift+N does nothing off the Code page", async ({ page }) => {
+    await page.getByTestId("menu-team").click();
+    await page.keyboard.press("ControlOrMeta+n");
+    await expect(page.getByTestId("page-home")).toBeVisible();
+    await expect(homeAsk(page)).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+Shift+n");
+    await expect(page.getByTestId("page-home")).toBeVisible();
+    await page.getByTestId("menu-team").click();
+    await page.keyboard.press("ControlOrMeta+Shift+o");
+    await expect(page.getByTestId("page-home")).toBeVisible();
+    await expect(homeAsk(page)).toBeFocused();
+  });
+
+  test("a pasted paragraph keeps its lines in Home's box", async ({ page }) => {
+    await homeAsk(page).fill("Dear Nam,\n\nPlease reply.");
+    await expect(homeAsk(page)).toHaveValue("Dear Nam,\n\nPlease reply.");
+  });
+});
+
 test.describe("Home's box carries Buddy's model and approval level", () => {
   test.beforeEach(async ({ page }) => {
     await practice(page);
