@@ -5,6 +5,7 @@
 //! change to that wording is made once.
 
 use super::*;
+use crate::tasks::mask_secrets;
 
 // ---------------------------------------------------------------------------------------------
 // Subagents: one agent-neutral event for every agent
@@ -421,24 +422,54 @@ pub(crate) fn refused_chat_mode(reason: &str) -> bool {
         .any(|p| low.contains(p))
 }
 
-/// `text` without terminal colour and cursor codes (`ESC [ … letter`).
-fn strip_ansi(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+/// The characters of `text` that are no part of a terminal escape sequence, which are the ones the page takes out too (`ANSI` in
+/// `src/code/testRun.ts`, which `stripAnsi` and the lane's masker use): a CSI code (`ESC [`, parameter bytes `0` to `?`,
+/// intermediate bytes space to `/`, then one final byte `@` to `~`: a colour, a cursor move), an OSC string (`ESC ]` up to a BEL
+/// or an `ESC \`: a window title, a hyperlink) and a two-byte code (`ESC` and one of `@` to `Z` or `\` to `_`). An `ESC` that
+/// begins none of these is dropped alone and the text after it stays.
+///
+/// What a key or a token is to a masker is the text without these, as the page reads it, so the shell takes out the same ones
+/// before it masks: one that stands in the middle of a token (a title set, a link opened) leaves no token to a masker that has not.
+fn visible(text: &str) -> impl Iterator<Item = char> + '_ {
     let mut it = text.chars().peekable();
-    while let Some(c) = it.next() {
-        if c == '\u{1b}' {
-            if it.peek() == Some(&'[') {
-                it.next();
-                for d in it.by_ref() {
-                    if d.is_ascii_alphabetic() {
-                        break;
+    std::iter::from_fn(move || {
+        while let Some(c) = it.next() {
+            if c != '\u{1b}' {
+                return Some(c);
+            }
+            match it.peek().copied() {
+                Some('[') => {
+                    it.next();
+                    while it.next_if(|d| ('0'..='?').contains(d)).is_some() {}
+                    while it.next_if(|d| (' '..='/').contains(d)).is_some() {}
+                    it.next_if(|d| ('@'..='~').contains(d));
+                }
+                Some(']') => {
+                    it.next();
+                    while it.next_if(|d| *d != '\u{7}' && *d != '\u{1b}').is_some() {}
+                    if it.next_if_eq(&'\u{7}').is_none() {
+                        // an `ESC \` ends the string as well; an `ESC` followed by anything else begins the next code
+                        let mut ahead = it.clone();
+                        if ahead.next() == Some('\u{1b}') && ahead.next() == Some('\\') {
+                            it.next();
+                            it.next();
+                        }
                     }
                 }
+                Some(d) if ('@'..='Z').contains(&d) || ('\\'..='_').contains(&d) => {
+                    it.next();
+                }
+                _ => {}
             }
-            continue;
         }
-        out.push(c);
-    }
+        None
+    })
+}
+
+/// `text` without terminal escape sequences (colours, cursor moves, window titles, hyperlinks), as [`visible`] reads them.
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    out.extend(visible(text));
     out
 }
 
@@ -603,10 +634,15 @@ pub(super) fn never_ran(text: &str) -> bool {
     t == DENIED || t.starts_with("The user doesn't want to proceed with this tool use")
 }
 
-/// How much of the end of a command's output goes with its step's `tool.end` (`output`). The page reads a test run's
-/// result from it (`src/code/testRun.ts`) and keeps none of it; a test run's summary is printed last, so the end is what
-/// is kept, and a long output loses only its head.
-pub(super) const OUTPUT_TAIL: usize = 8 * 1024;
+/// How much of the end of a command's output goes with its step's `tool.end` (`output`), after any key in it has been
+/// hidden ([`printed_tail`]). The page reads a test run's result from it (`src/code/testRun.ts`) and keeps the end of a test
+/// run's output for its Tests view, once it has hidden any key in it again and cut it shorter still (`src/code/lane.ts`,
+/// `keptOutput`). A test run's summary is printed last, so the end is what is kept, and a long output loses only its head.
+///
+/// It is 64 KiB because a mocha run prints its counts first and its failures after them (`0 passing`, `40 failing`, then
+/// each failure with its stack): a real run of forty short failures printed 13.9 KB with its counts 12.6 KB from the end,
+/// so the old 8 KiB lost them. This only sets what one event may carry; the page keeps far less, and the chat none.
+pub(super) const OUTPUT_TAIL: usize = 64 * 1024;
 
 /// The last `OUTPUT_TAIL` bytes of `text`, starting at a character.
 pub(crate) fn output_tail(text: &str) -> &str {
@@ -618,6 +654,34 @@ pub(crate) fn output_tail(text: &str) -> &str {
         at += 1;
     }
     &text[at..]
+}
+
+/// What a command printed, as far as its step's end may carry it: the whole text with every key in it hidden, then the cut.
+/// In that order, because the masker knows the body of a private key only by the `BEGIN` line above it: a cut that falls
+/// inside a key's body leaves lines that no masker can tell from any other base64, so the text is masked while all of it is
+/// still there. The page masks what it keeps once more, which changes nothing in text that is already masked.
+///
+/// The text is masked as the page masks it, without its escape sequences (colours, titles, hyperlinks: [`visible`]) and with its
+/// line ends made `\n` (`masked` in `src/code/lane.ts`; the two places that read an end's `output`, the lane and the pull request
+/// linker, strip them themselves). A key whose lines each stand between a colour code and its reset, or end in `\r\n`, or a token
+/// with a link opened in the middle of it, is no key to a masker that has not done that, and the cut would then leave its body to
+/// a masker that cannot see where it began.
+pub(crate) fn printed_tail(text: &str) -> String {
+    output_tail(&mask_secrets(&plain(text))).to_string()
+}
+
+/// `text` as the page's masker reads it: without escape sequences, and with every line end made `\n` (`masked` in
+/// `src/code/lane.ts`). What a text holds that a masker must see whole (a key's lines, a token) is only seen once this is done,
+/// so everything that masks text before it leaves the shell, the output of a command and its line alike, does it first.
+fn plain(text: &str) -> String {
+    strip_ansi(text).replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Whether `text` says nothing once it is [`plain`]: nothing in it but white space and escape sequences. Asked of a whole text, and
+/// not of the tail [`printed_tail`] kept of it: a text that ends in more blank lines than a tail holds has a blank tail and is
+/// not blank. It looks no further than the first character that says something, and copies nothing.
+pub(crate) fn says_nothing(text: &str) -> bool {
+    visible(text).all(char::is_whitespace)
 }
 
 /// A tool result's text: its `content` when that is a string, else the text of each of its blocks, one to a line.
@@ -633,17 +697,20 @@ pub(super) fn result_text(block: &Value) -> String {
 pub(super) const COMMAND_MAX: usize = 4 * 1024;
 
 /// The `tool.end` of a step that ran a command. `command` is its whole line (the step's start cut it to one short line),
-/// for the page to tell a test run by; `output` is what it printed, when there was something and it is not the shell's own
-/// refusal; `declined`: the person said no, so the command never ran.
-pub(super) fn command_end(tool_id: &str, ok: bool, ms: u64, command: &str, output: &str, declined: bool) -> Value {
+/// for the page to tell a test run by, with any key in it hidden before it is cut to `COMMAND_MAX` (the order the output goes
+/// in, for the same reason: a cut inside a key leaves a part that no masker can tell from other text), and made [`plain`] first,
+/// as the output is, so that a key with a colour code or a carriage return in it is seen as the page sees it; `output` is what it
+/// printed, when there was something and it is not the shell's own refusal, with any key in it hidden before the end of it is
+/// cut ([`printed_tail`]); `declined`: the person said no, so the command never ran.
+pub(crate) fn command_end(tool_id: &str, ok: bool, ms: u64, command: &str, output: &str, declined: bool) -> Value {
     let mut end = json!({"tool_id": tool_id, "name": "", "ok": ok, "ms": ms});
     if !command.trim().is_empty() {
-        end["command"] = json!(command.chars().take(COMMAND_MAX).collect::<String>());
+        end["command"] = json!(mask_secrets(&plain(command)).chars().take(COMMAND_MAX).collect::<String>());
     }
     if declined {
         end["declined"] = json!(true);
     } else if !output.trim().is_empty() {
-        end["output"] = json!(output_tail(output));
+        end["output"] = json!(printed_tail(output));
     }
     end
 }
@@ -798,5 +865,30 @@ mod tests {
         assert_eq!(exit_reason(omo), "");
         assert_eq!(exit_reason(&format!("{omo}\nError: model not found")), "Error: model not found");
         assert_eq!(exit_turn_end(Some(0), &exit_reason(omo)), json!({"event": "turn.end", "outcome": "ended"}));
+    }
+
+    /// The shell takes out the escape sequences the page's `stripAnsi` does (`ANSI` in `src/code/testRun.ts`), because a masker
+    /// reads the text as the page does: a colour or a cursor code, a window title or a hyperlink (`ESC ]` up to a BEL or an
+    /// `ESC \`) and a two-byte code. A token that one of them stands in the middle of is no token to a masker that has not.
+    #[test]
+    fn escape_sequences_come_out_as_the_page_takes_them_out() {
+        assert_eq!(strip_ansi("\u{1b}[32mok\u{1b}[39m \u{1b}[1;31;4mbad\u{1b}[0m"), "ok bad");
+        // a window title ended by a BEL, and a hyperlink opened and closed around its text, each ended by `ESC \`
+        assert_eq!(strip_ansi("a\u{1b}]0;build\u{7}b"), "ab");
+        assert_eq!(strip_ansi("\u{1b}]8;;https://example.com/a?b=1\u{1b}\\docs\u{1b}]8;;\u{1b}\\!"), "docs!");
+        // two-byte codes: reverse index (`ESC M`), and an `ESC \` with no string before it
+        assert_eq!(strip_ansi("a\u{1b}Mb\u{1b}\\c"), "abc");
+        // a code whose final byte is no letter takes none of the text after it (bracketed paste ends in `~`), and a private
+        // mode (`?` among its parameters) ends at its letter
+        assert_eq!(strip_ansi("\u{1b}[200~keep\u{1b}[201~"), "keep");
+        assert_eq!(strip_ansi("\u{1b}[?25lgone\u{1b}[?25h"), "gone");
+        // an `ESC` that begins none of these is dropped alone, and what follows it stays, a string's `ESC` that is no `ESC \` too
+        assert_eq!(strip_ansi("a\u{1b}b"), "ab");
+        assert_eq!(strip_ansi("\u{1b}]0;t\u{1b}[31mred"), "red");
+        // the text of a line that has none is as it was
+        assert_eq!(strip_ansi("Tests  3 passed (3)"), "Tests  3 passed (3)");
+        // and a text of nothing but these and white space says nothing, one with a character that shows does
+        assert!(says_nothing("\u{1b}]0;title\u{7}  \n\u{1b}[0m\t"));
+        assert!(!says_nothing("\u{1b}]0;title\u{7}  x"));
     }
 }
