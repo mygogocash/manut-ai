@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
 import { answerSlot, answerSoFar, askOpen, getStore, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
@@ -20,6 +20,8 @@ export interface SessionQueue {
 import { quoteFor } from "./answers";
 import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
 import { regenerateTarget } from "./regenerate";
+import { TurnEndLine } from "./TurnEndLine";
+import { endWords, turnEnds } from "./turnEnd";
 import { takeJump } from "./jump";
 import { SystemDetail } from "./SystemDetail";
 import { ErrorBoundary } from "../../ui/ErrorBoundary";
@@ -129,17 +131,34 @@ export function Timeline({
   // the chat's last answer: its row of Copy, Regenerate and the cost stays shown (item 324), the cost only under an answer to
   // something the person sent (answered.ts)
   const { id: lastAnswer, cost: costShown } = lastAnswerOf(items);
+  // the turns that ended stopped or failed, each with the line that goes after its last row (turnEnd.ts)
+  const ends = useMemo(() => turnEnds(items), [items]);
+  // a member's chat can say "Nothing was sent"; a coding chat's agent has modes that never ask, so its line says only what the asks show
+  const member = !bot.name.startsWith("agent:");
   // A screen reader hears once that the member answered, when the turn is over (answered.ts). A runtime that answers on send
-  // has no turn while its answer is on its way, so its typing counts as the member working.
+  // has no turn while its answer is on its way, so its typing counts as the member working. Words kept from a turn that was stopped
+  // or failed are no answer: the line after them is what is said then.
   const working = !!chat?.turn || typing;
-  const watch = useRef(startWatch(bot.name, lastAnswer, working));
+  const sayable = lastAnswerOf(items.filter((i) => !(i.kind === "assistant" && i.partial))).id;
+  const watch = useRef(startWatch(bot.name, sayable, working));
   const [said, setSaid] = useState("");
   useEffect(() => {
-    const next = watchAnswers(watch.current, bot.name, lastAnswer, working);
+    const next = watchAnswers(watch.current, bot.name, sayable, working);
     watch.current = next.watch;
     if (next.say === "answered") setSaid(t("ans.answered", { name: bot.display_name }));
     else if (next.say === "quiet") setSaid("");
-  }, [bot.name, bot.display_name, lastAnswer, working]);
+  }, [bot.name, bot.display_name, sayable, working]);
+  // a turn that ends stopped or failed while the person is here is said once, politely, in the same region: what the line says. A
+  // turn already ended when the chat opened is history and is never said.
+  const heard = useRef<{ chat: string; ids: Set<string> }>({ chat: bot.name, ids: new Set(ends.keys()) });
+  useEffect(() => {
+    if (heard.current.chat !== bot.name) heard.current = { chat: bot.name, ids: new Set(ends.keys()) };
+    for (const [id, end] of ends) {
+      if (heard.current.ids.has(id)) continue;
+      heard.current.ids.add(id);
+      setSaid(endWords(end, member));
+    }
+  }, [bot.name, ends, member]);
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
@@ -380,9 +399,17 @@ export function Timeline({
       )}
       {chat?.loaded && !chat.openError && items.length === 0 && (emptyHint ?? <Greeting bot={bot} />)}
       {items.map((it, i) => {
+        // how the turn that ended on this row ended, when it was stopped or failed: its line goes after the row, and stays when the
+        // row itself is not drawn
+        const end = ends.get(it.id);
+        const endLine = end && (
+          <div className="row row-turnend" data-kind="turnend" data-row={`${it.id}-end`}>
+            <TurnEndLine end={end} member={member} onRetry={end.retry !== undefined && onRegenerate ? () => onRegenerate(end.retry as string) : undefined} />
+          </div>
+        );
         // the live activity line with nothing to say yet: the typing bubble below stands in for it
-        if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return null;
-        if (hideOpenAsks && (it.kind === "approval" || it.kind === "clarify") && askOpen(chat?.items ?? [], it)) return null;
+        if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
+        if (hideOpenAsks && (it.kind === "approval" || it.kind === "clarify") && askOpen(chat?.items ?? [], it)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
         const label = divider(items[i - 1], it);
         // the live activity line holds the face between the typing bubble and the answer, and keeps the typing
         // bubble's height until the turn ends, so neither hand-over moves it
@@ -402,6 +429,7 @@ export function Timeline({
                 {render(it, label ? undefined : items[i - 1], i)}
               </ErrorBoundary>
             </div>
+            {endLine}
           </Fragment>
         );
       })}

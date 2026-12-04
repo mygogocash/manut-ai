@@ -8,4 +8,13 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.tryAgain": "もう一度",
   "ans.tryTip": "メッセージを入力欄に戻して、もう一度送れるようにします",
   "ans.answered": "{name}が回答しました",
+  "ans.stoppedMark": "停止しました",
+  "ans.stopNone": "このターンを止めました。何も送信されていません。",
+  "ans.stopPlain": "このターンを止めました。",
+  "ans.stopSent1": "このターンを止めました。承認済みの操作が 1 件、すでに実行されています。",
+  "ans.stopSent": "このターンを止めました。承認済みの操作が {n} 件、すでに実行されています。",
+  "ans.failHalf": "回答が途中で止まりました: {why}",
+  "ans.failHalfPlain": "回答が途中で止まりました。",
+  "ans.failNone": "回答が届きませんでした: {why}",
+  "ans.failNonePlain": "回答が届きませんでした。",
 };

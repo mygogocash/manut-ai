@@ -421,6 +421,49 @@
 .msg-retry:hover {
   color: color-mix(in srgb, var(--danger) 80%, var(--ink));
 }
+/* the end of a turn that was stopped or failed (TurnEndLine.tsx, item 324). It belongs to the turn above, so it sits close under it.
+   A stopped turn's line is the system's own quiet line, allowed to wrap where a window is narrow; a failed one is a red line in the
+   answer's column, with Try again at its end. */
+.row-turnend {
+  margin-top: -10px;
+}
+.row-turnend .line.sys {
+  height: auto;
+  min-height: 24px;
+}
+.row-turnend .line-t {
+  white-space: normal;
+  text-align: center;
+}
+.turn-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-left: var(--ans-indent);
+  padding: 8px 12px;
+  border-radius: var(--rad-lg);
+  background: var(--errbg);
+  color: var(--danger);
+  font-size: var(--fs-12-5);
+}
+.turn-retry {
+  margin-left: auto;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.turn-retry:hover {
+  color: color-mix(in srgb, var(--danger) 80%, var(--ink));
+}
+/* what was written before the turn was stopped, marked under it (the flow's "Stopped answers keep what was written") */
+.msg-stopped {
+  margin-top: 4px;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
 /* a message sent while a turn runs: muted until the agent takes it */
 .msg.u.queued .b,
 .msg.u.dropped .b {

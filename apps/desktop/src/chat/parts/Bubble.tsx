@@ -50,7 +50,7 @@ export const Bubble = memo(function Bubble({
   onRetry,
   cost,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer">;
+  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "partial">;
   streaming?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
   bot?: string;
@@ -229,7 +229,8 @@ export const Bubble = memo(function Bubble({
           data-testid={onStop ? "bubble-stop" : "bubble-regenerate"}
         >
           <Icon name={onStop ? "stop" : "rotate-cw"} />
-          <span>{onStop ? t("cmp.stop") : t("cmp.regen")}</span>
+          {/* an answer that was stopped or failed halfway offers Try again where a whole one offers Regenerate: the same send */}
+          <span>{onStop ? t("cmp.stop") : item.partial ? t("ans.tryAgain") : t("cmp.regen")}</span>
         </button>
       )}
       {cost && (
@@ -247,6 +248,7 @@ export const Bubble = memo(function Bubble({
       aria-label={who}
       onKeyDown={who ? answerKeys : undefined}
       data-testid={streaming ? "bubble-streaming" : "bubble-bot"}
+      data-partial={item.partial}
     >
       {bot && live && face !== false ? (
         // the ring, or while the turn waits on a card the face's waiting look: LiveFace says which (the same node as `faceNode`)
@@ -266,6 +268,12 @@ export const Bubble = memo(function Bubble({
         {bot && !streaming && paths.length > 0 && <MediaList bot={bot} paths={paths} />}
         {/* an `manut-agent` draft in a finished reply: its Add agent chip (main and folder chats only; `bot` is the chat) */}
         {bot && !streaming && <AgentChips chatKey={bot} text={text} />}
+        {/* the words kept from a turn the person stopped: marked, so they are never taken for a whole answer */}
+        {item.partial === "stopped" && !streaming && (
+          <div className="msg-stopped" data-testid="answer-stopped">
+            {t("ans.stoppedMark")}
+          </div>
+        )}
         {acts}
       </div>
     </div>

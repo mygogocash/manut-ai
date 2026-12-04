@@ -8,4 +8,13 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.tryAgain": "重试",
   "ans.tryTip": "把消息放回输入框，以便再次发送",
   "ans.answered": "{name} 已回答",
+  "ans.stoppedMark": "已停止",
+  "ans.stopNone": "你已停止这一回合。没有发送任何内容。",
+  "ans.stopPlain": "你已停止这一回合。",
+  "ans.stopSent1": "你已停止这一回合。已批准的 1 项操作此前已经执行。",
+  "ans.stopSent": "你已停止这一回合。已批准的 {n} 项操作此前已经执行。",
+  "ans.failHalf": "这条回答中途停止了：{why}",
+  "ans.failHalfPlain": "这条回答中途停止了。",
+  "ans.failNone": "没有收到回答：{why}",
+  "ans.failNonePlain": "没有收到回答。",
 };

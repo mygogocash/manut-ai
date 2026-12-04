@@ -8,4 +8,13 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.tryAgain": "다시 시도",
   "ans.tryTip": "메시지를 입력창에 다시 넣어 다시 보낼 수 있게 해요",
   "ans.answered": "{name}가 답했어요",
+  "ans.stoppedMark": "멈춤",
+  "ans.stopNone": "이 턴을 멈췄어요. 보낸 것은 없어요.",
+  "ans.stopPlain": "이 턴을 멈췄어요.",
+  "ans.stopSent1": "이 턴을 멈췄어요. 승인한 작업 1건은 이미 실행됐어요.",
+  "ans.stopSent": "이 턴을 멈췄어요. 승인한 작업 {n}건은 이미 실행됐어요.",
+  "ans.failHalf": "답변이 중간에 멈췄어요: {why}",
+  "ans.failHalfPlain": "답변이 중간에 멈췄어요.",
+  "ans.failNone": "답변이 오지 않았어요: {why}",
+  "ans.failNonePlain": "답변이 오지 않았어요.",
 };

@@ -217,6 +217,49 @@ describe("reducer: a full turn", () => {
       { event: "turn.end", bot: "kami", outcome: "done" },
     ]);
     expect(s.chats.kami.messages.at(-1)).toMatchObject({ role: "assistant", text: "partial answer" });
+    // a finished answer carries no partial mark
+    expect(s.chats.kami.items.find((i) => i.kind === "assistant" && "partial" in i)).toBeUndefined();
+  });
+
+  it("a stopped turn keeps the whole lines the person watched being written, marked stopped (item 324)", () => {
+    const s = run(initialState(), [
+      { event: "turn.start", bot: "kami" },
+      { event: "delta", bot: "kami", text: "First line of the reply.\nSecond line, still being ty" },
+      { event: "turn.end", bot: "kami", outcome: "interrupted" },
+    ]);
+    // the line that was still being typed was never shown, so it is not kept as if it had been said
+    const answer = s.chats.kami.items.find((i) => i.kind === "assistant");
+    expect(answer).toMatchObject({ kind: "assistant", text: "First line of the reply.", partial: "stopped" });
+    expect(s.chats.kami.lastTurn).toMatchObject({ outcome: "interrupted", streaming: "" });
+    expect(s.chats.kami.turn).toBeNull();
+  });
+
+  it("a turn that failed halfway keeps what arrived, marked failed; one that only ended keeps nothing", () => {
+    const failed = run(initialState(), [
+      { event: "turn.start", bot: "kami" },
+      { event: "delta", bot: "kami", text: "Here is the start.\nAnd then the connection" },
+      { event: "turn.end", bot: "kami", outcome: "error", error: "the connection dropped" },
+    ]);
+    expect(failed.chats.kami.items.find((i) => i.kind === "assistant")).toMatchObject({ text: "Here is the start.", partial: "failed" });
+    expect(failed.chats.kami.lastTurn).toMatchObject({ outcome: "error", error: "the connection dropped" });
+    const ended = run(initialState(), [
+      { event: "turn.start", bot: "kami" },
+      { event: "delta", bot: "kami", text: "A whole line.\n" },
+      { event: "turn.end", bot: "kami", outcome: "ended" },
+    ]);
+    expect(ended.chats.kami.items.some((i) => i.kind === "assistant")).toBe(false);
+  });
+
+  it("a stopped turn with nothing written yet, or only a code block left open, keeps no answer", () => {
+    const nothing = run(initialState(), [{ event: "turn.start", bot: "kami" }, { event: "turn.end", bot: "kami", outcome: "interrupted" }]);
+    expect(nothing.chats.kami.items.some((i) => i.kind === "assistant")).toBe(false);
+    const open = run(initialState(), [
+      { event: "turn.start", bot: "kami" },
+      { event: "delta", bot: "kami", text: "Run this:\n```\nrm -rf build\n" },
+      { event: "turn.end", bot: "kami", outcome: "interrupted" },
+    ]);
+    // the block never closed, so it never showed: only the line before it is kept
+    expect(open.chats.kami.items.find((i) => i.kind === "assistant")).toMatchObject({ text: "Run this:", partial: "stopped" });
   });
 
   it("a step still running when the turn is stopped reads as stopped, not finished (a bot's turn too)", () => {

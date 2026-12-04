@@ -1,0 +1,137 @@
+// Which turns ended stopped or failed, where their line goes and what it says (item 324, the flow's "Watch a turn run, queue, stop").
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLang } from "../../i18n";
+import type { TimelineItem } from "../../state/store";
+import { endWords, turnEnds, type TurnEnd } from "./turnEnd";
+
+const item = (over: Record<string, unknown>) => ({ ts: 1, ...over }) as unknown as TimelineItem;
+const user = (id: string, text: string, over: Record<string, unknown> = {}) => item({ kind: "user", id, text, ...over });
+const bot = (id: string, text: string, over: Record<string, unknown> = {}) => item({ kind: "assistant", id, text, ...over });
+const run = (id: string, outcome: string, over: Record<string, unknown> = {}) =>
+  item({ kind: "activity", id: `act-${id}`, turn: { id, startedAt: 1, outcome, status: "", steps: [], skills: [], streaming: "", ...over } });
+const ask = (id: string, over: Record<string, unknown> = {}) => item({ kind: "approval", id, request_id: id, title: "Post it", command: "post", choices: [], ...over });
+
+afterEach(() => setLang("en"));
+
+describe("turnEnds", () => {
+  it("finds nothing in a chat whose turns finished, or ended some other way", () => {
+    expect(turnEnds([])).toEqual(new Map());
+    expect(turnEnds([user("u1", "hi"), run("t1", "done"), bot("a1", "hello")]).size).toBe(0);
+    expect(turnEnds([user("u1", "hi"), run("t1", "ended"), bot("a1", "hello")]).size).toBe(0);
+    expect(turnEnds([user("u1", "hi"), item({ kind: "activity", id: "act", turn: { id: "t1", startedAt: 1, status: "", steps: [], skills: [], streaming: "" } })]).size).toBe(0);
+  });
+
+  it("puts a stopped turn's line after the turn's last row, answer or not", () => {
+    const kept = turnEnds([user("u1", "hi"), run("t1", "interrupted"), bot("a1", "Half an", { partial: "stopped" })]);
+    expect([...kept.keys()]).toEqual(["a1"]);
+    expect(kept.get("a1")).toMatchObject({ kind: "stopped", allowed: 0, kept: true });
+    const bare = turnEnds([user("u1", "hi"), run("t1", "interrupted")]);
+    expect([...bare.keys()]).toEqual(["act-t1"]);
+    expect(bare.get("act-t1")).toMatchObject({ kind: "stopped", kept: false });
+  });
+
+  it("counts the asks the person allowed in the turn, and not the denied, expired or still open ones", () => {
+    const ends = turnEnds([
+      user("u1", "post it"),
+      run("t1", "interrupted"),
+      ask("p1", { resolved: "once" }),
+      ask("p2", { resolved: "session" }),
+      ask("p3", { resolved: "always" }),
+      ask("p4", { resolved: "deny" }),
+      ask("p5", { resolved: "once", expired: "timeout" }),
+      ask("p6"),
+    ]);
+    expect(ends.get("p6")).toMatchObject({ kind: "stopped", allowed: 3 });
+  });
+
+  it("counts asks turn by turn, so one turn's allowed actions never become another's", () => {
+    const ends = turnEnds([
+      user("u1", "one"),
+      run("t1", "interrupted"),
+      ask("p1", { resolved: "once" }),
+      user("u2", "two"),
+      run("t2", "interrupted"),
+    ]);
+    expect(ends.get("p1")).toMatchObject({ allowed: 1 });
+    expect(ends.get("act-t2")).toMatchObject({ allowed: 0 });
+  });
+
+  it("says a failed turn's own words, and whether any answer was kept", () => {
+    const half = turnEnds([user("u1", "hi"), run("t1", "error", { error: "rate limit" }), bot("a1", "The first", { partial: "failed" })]);
+    expect(half.get("a1")).toMatchObject({ kind: "failed", kept: true, why: "rate limit" });
+    const none = turnEnds([user("u1", "hi"), run("t1", "error", { error: "  " })]);
+    expect(none.get("act-t1")).toMatchObject({ kind: "failed", kept: false });
+    expect(none.get("act-t1")).not.toHaveProperty("why");
+  });
+
+  describe("Try again", () => {
+    it("is the person's message, for a failed last turn that kept nothing", () => {
+      expect(turnEnds([user("u1", "Post the sale"), run("t1", "error", { error: "offline" })]).get("act-t1")?.retry).toBe("Post the sale");
+    });
+
+    it("is left to the answer row when words were kept, so the person sees one, not two", () => {
+      expect(turnEnds([user("u1", "hi"), run("t1", "error"), bot("a1", "The first", { partial: "failed" })]).get("a1")).not.toHaveProperty("retry");
+    });
+
+    it("is not offered for a stopped turn, which the person ended on purpose", () => {
+      expect(turnEnds([user("u1", "hi"), run("t1", "interrupted")]).get("act-t1")).not.toHaveProperty("retry");
+    });
+
+    it("is not offered once the chat has moved on", () => {
+      const ends = turnEnds([user("u1", "one"), run("t1", "error"), user("u2", "two"), run("t2", "done"), bot("a2", "ok")]);
+      expect(ends.get("act-t1")).not.toHaveProperty("retry");
+    });
+
+    it("is not offered for a message that cannot be one plain turn again", () => {
+      for (const over of [{ error: "offline" }, { wait: "queued" }, { held: true }, { steered: true }, { steerUnknown: true }, { files: [{ name: "a.png" }] }]) {
+        expect(turnEnds([user("u1", "hi", over), run("t1", "error")]).get("act-t1"), JSON.stringify(over)).not.toHaveProperty("retry");
+      }
+      expect(turnEnds([user("u1", "  "), run("t1", "error")]).get("act-t1")).not.toHaveProperty("retry");
+    });
+  });
+});
+
+describe("endWords", () => {
+  const stopped = (allowed: number, kept = false): TurnEnd => ({ kind: "stopped", allowed, kept });
+  const failed = (kept: boolean, why?: string): TurnEnd => ({ kind: "failed", allowed: 0, kept, ...(why ? { why } : {}) });
+
+  it("says nothing was sent only in a member's chat, and only when nothing had gone out", () => {
+    expect(endWords(stopped(0), true)).toBe("You stopped this turn. Nothing was sent.");
+    expect(endWords(stopped(0), false)).toBe("You stopped this turn.");
+  });
+
+  it("says how many approved actions had already gone out, one or more, in either kind of chat", () => {
+    for (const member of [true, false]) {
+      expect(endWords(stopped(1), member)).toBe("You stopped this turn. 1 approved action had already gone out.");
+      expect(endWords(stopped(3), member)).toBe("You stopped this turn. 3 approved actions had already gone out.");
+    }
+  });
+
+  it("says why a failed turn stopped, and says so plainly when the runtime gave no reason", () => {
+    expect(endWords(failed(true, "rate limit"), true)).toBe("This answer stopped halfway: rate limit");
+    expect(endWords(failed(true), true)).toBe("This answer stopped halfway.");
+    expect(endWords(failed(false, "rate limit"), true)).toBe("No answer came: rate limit");
+    expect(endWords(failed(false), true)).toBe("No answer came.");
+  });
+
+  it("speaks ja, ko and zh, with the count in every language", () => {
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      for (const e of [stopped(0), stopped(1), stopped(4), failed(true, "x"), failed(false)]) {
+        const words = endWords(e, true);
+        expect(words, `${lang} ${e.kind}`).not.toMatch(/\{|\}/);
+        expect(words, `${lang} ${e.kind}`).not.toBe("");
+      }
+      expect(endWords(stopped(4), true), lang).toContain("4");
+    }
+  });
+});
+
+describe("what turnEnd.ts leaves alone", () => {
+  it("only reads the chat's rows: it sends, approves and settles nothing", () => {
+    const mine = readFileSync(new URL("./turnEnd.ts", import.meta.url), "utf8");
+    const line = readFileSync(new URL("./TurnEndLine.tsx", import.meta.url), "utf8");
+    for (const src of [mine, line]) expect(src).not.toMatch(/approv\w*\(|bridge|request\(|invoke\(|\.send\(/);
+  });
+});

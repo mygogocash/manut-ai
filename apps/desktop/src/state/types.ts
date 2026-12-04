@@ -139,6 +139,11 @@ export type MessageItem = {
   text: string;
   /** assistant rows only: the answer to an automation's delivered result, drawn under a "Watch · <name>" line. */
   watch?: { name: string; ts: number };
+  /** assistant rows only: the words that were written when the turn was stopped (`stopped`) or failed (`failed`) before the answer was
+   *  whole. They stay in the chat as they were shown, marked so (the flow's "Stopped answers keep what was written", item 324), and the
+   *  answer's row offers Try again in Regenerate's place. A finished answer has none. Kept for this run only: a history read back from
+   *  the runtime holds what the runtime kept. */
+  partial?: "stopped" | "failed";
   /** user rows only: the send failed (text of the bridge error). */
   error?: string;
   /** user rows only: sent while a turn ran, and the agent has not taken it yet (`queued`), or Stop threw it away
