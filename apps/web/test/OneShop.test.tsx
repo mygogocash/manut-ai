@@ -153,6 +153,46 @@ describe("one shop's facts", () => {
     expect(fact("Approvals waiting").textContent).toBe("1 · oldest 10 min");
   });
 
+  it("reads this month's spend again when the Bangkok month turns while the page is open, and does not call the last month's figure this month's while it is read", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const january = deferred<ModelUsage>();
+    let calls = 0;
+    const getModelUsage = vi.fn((_tenant: string, _month?: string, _options?: ReadOptions) =>
+      ++calls === 1 ? Promise.resolve(usage("t1", 41250, 100000)) : january.promise);
+    // Half a minute before midnight on 31 December in Bangkok (UTC+7).
+    show(reads({ getModelUsage }), {}, Date.parse("2026-12-31T16:59:30Z"));
+    await waitFor(() => expect(fact("Spend this month").textContent).toBe("฿412.50 of ฿1,000.00 Under half of the cap"));
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    // Still December: a clock that has not changed month asks for nothing.
+    expect(getModelUsage).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      vi.advanceTimersByTime(35_000);
+    });
+    // The page's own clock is drawn every 15 s. Midnight has passed, so December's total is not shown as this month's, and January is read.
+    expect(getModelUsage).toHaveBeenCalledTimes(2);
+    expect(fact("Spend this month").textContent).toBe("Loading");
+    await act(async () => {
+      january.resolve(usage("t1", 500, 100000));
+    });
+    expect(fact("Spend this month").textContent).toBe("฿5.00 of ฿1,000.00 Under half of the cap");
+  });
+
+  it("leaves this month's spend as it was while the browser is offline, even when the month turns in the meantime", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const getModelUsage = vi.fn(async (_tenant: string, _month?: string, _options?: ReadOptions) => usage("t1", 41250, 100000));
+    const { rerender } = show(reads({ getModelUsage }), {}, Date.parse("2026-12-31T16:59:30Z"));
+    await waitFor(() => expect(fact("Spend this month").textContent).toBe("฿412.50 of ฿1,000.00 Under half of the cap"));
+    rerender({ online: false });
+    await act(async () => {
+      vi.advanceTimersByTime(10 * 60_000);
+    });
+    // The clock is well into January and the page says it is frozen: it shows what it read, and reads nothing.
+    expect(getModelUsage).toHaveBeenCalledTimes(1);
+    expect(fact("Spend this month").textContent).toBe("฿412.50 of ฿1,000.00 Under half of the cap");
+  });
+
   it("says no failed runs and no approvals waiting when there are none, and the shop is OK", async () => {
     show(reads({
       getRoutines: vi.fn(async () => routinesView("t1", { routines: [routine("b", "done")] })),
@@ -231,13 +271,18 @@ describe("one shop's states", () => {
     await waitFor(() => expect(fact("Team").textContent).not.toBe("Loading"));
     expect(fact("Spend this month").textContent).toBe("Loading");
     expect(fact("Approvals waiting").textContent).toBe("Loading");
+    // The spend read was given its one signal, and it is live until the deadline: an empty list would pass an `every` below.
+    expect(asked).toHaveLength(1);
+    const spendSignal = asked[0]!;
+    expect(spendSignal.aborted).toBe(false);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
     });
     // A bar that is never taken down is a lie about what is going on: the facts are said to be unread, with the way to read again.
     expect(fact("Spend this month").textContent).toBe("Could not be read");
     expect(fact("Approvals waiting").textContent).toBe("Could not be read");
-    expect(asked.every((signal) => signal.aborted)).toBe(true);
+    // The request itself is taken back, apart from what the page says: the same signal is aborted.
+    expect(spendSignal.aborted).toBe(true);
     expect(screen.getByText("Couldn't read all of this shop. Nothing was changed.")).toBeTruthy();
     // What was read in time is as it was.
     expect(fact("Team").querySelector(".tag")?.textContent).toBe("On");
@@ -780,6 +825,31 @@ describe("pausing a shop's team", () => {
     expect(fact("Team").querySelector(".tag")?.textContent).toBe("On");
     expect(screen.queryByText(/Paused Baan Mali's team/)).toBeNull();
     expect(screen.getByRole("button", { name: "Pause this shop's team…" })).toBeTruthy();
+  });
+
+  it("takes focus to the confirmation when it appears, and not again when a read made after the pause comes back and the page is drawn from it", async () => {
+    const reread = deferred<RoutinesView>();
+    let calls = 0;
+    const getRoutines = vi.fn(() => (++calls === 1 ? Promise.resolve(routinesView("t1", { team: TEAM_ON })) : reread.promise));
+    show(reads({ pauseTeam: vi.fn(async (_input: { tenant: string }) => PAUSED), getRoutines }));
+    await settled();
+    const ask = openAsk();
+    type(ask, "Owner asked us to stop");
+    fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
+    const done = await screen.findByRole("status");
+    expect(document.activeElement).toBe(done);
+    await waitFor(() => expect(getRoutines).toHaveBeenCalledTimes(2));
+    // The operator moves on while the read after the pause is on its way.
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    refresh.focus();
+    expect(document.activeElement).toBe(refresh);
+    await act(async () => {
+      reread.resolve(routinesView("t1", { team: PAUSED }));
+    });
+    // The read says Paused, as the confirmation does, and the page is drawn from it: focus is where the operator put it.
+    expect(fact("Team").querySelector(".tag")?.textContent).toBe("Paused");
+    expect(screen.getByText("Paused Baan Mali's team. Nothing new starts until it is resumed.")).toBeTruthy();
+    expect(document.activeElement).toBe(refresh);
   });
 
   it("shows the team as paused from the pause's own answer when the routines have not been read yet, and does not make up what it has not read", async () => {

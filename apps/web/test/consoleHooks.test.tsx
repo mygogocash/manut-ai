@@ -15,6 +15,7 @@ import {
   READ_TIMEOUT_MS,
   RECHECK_MS,
   REREAD_MS,
+  type ShopReadings,
   useShopReadings,
 } from "../src/ops/console/useShopReadings";
 import { deferred, stubApi } from "./helpers";
@@ -185,6 +186,22 @@ describe("a search's debounce", () => {
     expect(result.current).toBe("b");
   });
 
+  it("keeps a value that is a function as it is, and never calls it", () => {
+    vi.useFakeTimers();
+    // Handed bare to `useState`, a function is an initializer, and to its setter an updater: the hook would hold what it returned.
+    const first = vi.fn(() => "first");
+    const second = vi.fn(() => "second");
+    const { result, rerender } = renderHook(({ value }) => useDebounced(value), { initialProps: { value: first } });
+    expect(result.current).toBe(first);
+    rerender({ value: second });
+    act(() => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+    });
+    expect(result.current).toBe(second);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+  });
+
   it("follows the typed value once typing has paused for 0.15 s, and not before", () => {
     vi.useFakeTimers();
     const { result, rerender } = renderHook(({ value }) => useDebounced(value), { initialProps: { value: "" } });
@@ -310,6 +327,41 @@ async function settle(ms = 100) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
+}
+
+/// Draws the hook for `tenants` and waits until `started` says its reads are on their way, then draws it paused, and calls `land` inside the
+/// commit that draws the paused page, after the hook's own layout effect: what `land` makes happen (an answer, a refusal) is heard before
+/// React's cleanup of the run that was reading, which waits for a task of its own. That is the gap an answer can land in. Not under `act`,
+/// which would end the run of the effect in the same breath as the paused page is drawn: a page drawn for a browser event that is not a click
+/// or a key (the offline event is one) has its effects run in a later task. Gives what the hook returned last, after time for what landed to
+/// be heard, for the run to end, and for anything drawn from it to be drawn.
+async function pausedAsAnAnswerLands(api: PilotApi, tenants: readonly string[], started: () => boolean, land: () => void): Promise<ShopReadings> {
+  const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean | undefined };
+  const actEnvironment = environment.IS_REACT_ACT_ENVIRONMENT;
+  environment.IS_REACT_ACT_ENVIRONMENT = false;
+  let last: ShopReadings = { byTenant: new Map(), reload: () => {}, refused: false };
+  let landed = false;
+  function Probe({ paused }: { paused: boolean }) {
+    last = useShopReadings(api, tenants, paused);
+    useLayoutEffect(() => {
+      if (!paused) return;
+      landed = true;
+      land();
+    }, [paused]);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  try {
+    root.render(<Probe paused={false} />);
+    await vi.waitFor(() => expect(started()).toBe(true));
+    root.render(<Probe paused />);
+    await vi.waitFor(() => expect(landed).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return last;
+  } finally {
+    root.unmount();
+    environment.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+  }
 }
 
 describe("each shop's spend and routines, read a few at a time", () => {
@@ -669,40 +721,49 @@ describe("each shop's spend and routines, read a few at a time", () => {
   });
 
   it("does not draw an answer that lands once the paused page is on screen, even before the run that asked for it has ended", async () => {
-    // Not under `act`, which would end the run of the effect in the same breath as the paused page is drawn. A page drawn for a browser
-    // event that is not a click or a key (the offline event is one) has its effects run in a later task, and an answer can land in between.
-    const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean | undefined };
-    const actEnvironment = environment.IS_REACT_ACT_ENVIRONMENT;
-    environment.IS_REACT_ACT_ENVIRONMENT = false;
     const spend = deferred<ModelUsage>();
     const getModelUsage = vi.fn((_tenant: string, _month?: string, _options?: ReadOptions) => spend.promise);
     const api = stubApi({ getModelUsage, getRoutines: vi.fn(async (tenant: string) => routinesOf(tenant)) });
-    let drawn: ReadonlyMap<string, ShopReading> = new Map();
-    let landedWithPausedPage = false;
-    function Probe({ paused }: { paused: boolean }) {
-      drawn = useShopReadings(api, ["t1"], paused).byTenant;
-      // Inside the commit that draws the paused page, after the hook's own layout effect: the answer comes the moment the page is drawn,
-      // and its promise is heard before React's cleanup of the run, which waits for a task of its own.
-      useLayoutEffect(() => {
-        if (!paused) return;
-        landedWithPausedPage = true;
-        spend.resolve(usageOf("t1", 777));
-      }, [paused]);
-      return null;
-    }
-    const root = createRoot(document.createElement("div"));
-    try {
-      root.render(<Probe paused={false} />);
-      await vi.waitFor(() => expect(getModelUsage).toHaveBeenCalledTimes(1));
-      root.render(<Probe paused />);
-      await vi.waitFor(() => expect(landedWithPausedPage).toBe(true));
-      // Time for the answer to be heard, for the run to end, and for anything drawn from it to be drawn.
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(drawn.get("t1")?.usage.status ?? "pending").toBe("pending");
-    } finally {
-      root.unmount();
-      environment.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
-    }
+    const drawn = await pausedAsAnAnswerLands(api, ["t1"], () => getModelUsage.mock.calls.length === 1, () => spend.resolve(usageOf("t1", 777)));
+    expect(drawn.byTenant.get("t1")?.usage.status ?? "pending").toBe("pending");
+  });
+
+  it("does not take a refusal that lands once the paused page is on screen for the key being refused, so a frozen table is not replaced by Not staff", async () => {
+    const spend = deferred<ModelUsage>();
+    const getModelUsage = vi.fn((_tenant: string, _month?: string, _options?: ReadOptions) => spend.promise);
+    const routines = deferred<RoutinesView>();
+    const getRoutines = vi.fn((_tenant: string, _options?: ReadOptions) => routines.promise);
+    const api = stubApi({ getModelUsage, getRoutines });
+    const drawn = await pausedAsAnAnswerLands(
+      api,
+      ["t1"],
+      () => getModelUsage.mock.calls.length === 1 && getRoutines.mock.calls.length === 1,
+      () => {
+        // Both readers hear a refusal at the moment the paused page is drawn.
+        spend.reject(new ApiError(403, "forbidden"));
+        routines.reject(new ApiError(401, "unauthorized"));
+      },
+    );
+    expect(drawn.refused).toBe(false);
+    expect(drawn.byTenant.get("t1")?.usage.status ?? "pending").toBe("pending");
+  });
+
+  it("starts no read once the paused page is on screen, even when a read that was on its way settles before the run that asked for it has ended", async () => {
+    // Seven shops are fourteen reads, six at a time: the first read to settle would, to its worker, be the place for the seventh.
+    const tenants = ["t1", "t2", "t3", "t4", "t5", "t6", "t7"];
+    const first = deferred<ModelUsage>();
+    const getModelUsage = vi.fn((tenant: string, _month?: string, _options?: ReadOptions) =>
+      tenant === "t1" ? first.promise : new Promise<ModelUsage>(() => {}));
+    const getRoutines = vi.fn((_tenant: string, _options?: ReadOptions) => new Promise<RoutinesView>(() => {}));
+    const api = stubApi({ getModelUsage, getRoutines });
+    await pausedAsAnAnswerLands(
+      api,
+      tenants,
+      () => getModelUsage.mock.calls.length + getRoutines.mock.calls.length === READ_CONCURRENCY,
+      () => first.resolve(usageOf("t1")),
+    );
+    // Still the six that were on their way when the table was paused; nothing was started for the shops that were waiting.
+    expect(getModelUsage.mock.calls.length + getRoutines.mock.calls.length).toBe(READ_CONCURRENCY);
   });
 
   it("asks a shop whose state could not be read again on its own, and only that shop", async () => {

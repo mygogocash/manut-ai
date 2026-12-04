@@ -1156,6 +1156,54 @@ describe("the API client, for a shop's routines and team", () => {
     await expect(routines).rejects.toMatchObject({ status: 0, code: "network" });
   });
 
+  it("reports a read that was taken back while the body of a refusal was still on its way as a request that got no answer, and not as the key being refused", async () => {
+    // The status of headers whose body never arrived is not the API's word on the read: read as one, a 401 or a 403 would turn a read that
+    // the page itself gave up on into "Not staff".
+    for (const status of [401, 403]) {
+      const controller = new AbortController();
+      const api = createHttpApi({
+        origin: "https://api.example.test",
+        operatorKey: () => "op-key-123",
+        fetch: async (_input, init) =>
+          new Response(
+            new ReadableStream({
+              start(body) {
+                init?.signal?.addEventListener("abort", () => body.error(new DOMException("The operation was aborted.", "AbortError")));
+              },
+            }),
+            { status, headers: { "content-type": "application/json" } },
+          ),
+      });
+      const usage = api.getModelUsage("t1", undefined, { signal: controller.signal });
+      const routines = api.getRoutines("t1", { signal: controller.signal });
+      // Both calls have their headers and are waiting for the rest.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      controller.abort();
+      await expect(usage).rejects.toMatchObject({ status: 0, code: "network" });
+      await expect(routines).rejects.toMatchObject({ status: 0, code: "network" });
+    }
+  });
+
+  it("keeps the status and code of a refusal that was not taken back, whether its body came whole or never was JSON", async () => {
+    const controller = new AbortController();
+    const whole = harness("op-key-123", () => json({ error: "forbidden" }, 403));
+    await expect(whole.api.getRoutines("t1", { signal: controller.signal })).rejects.toMatchObject({ status: 403, code: "forbidden" });
+    const notJson = harness("op-key-123", () => new Response("<html>denied</html>", { status: 401, headers: { "content-type": "text/html" } }));
+    await expect(notJson.api.getRoutines("t1", { signal: controller.signal })).rejects.toMatchObject({ status: 401, code: "http_401" });
+    // A body that came whole is the API's word, even when the read had been taken back by the time it was read: only a body that failed
+    // to arrive is "no answer".
+    const late = new AbortController();
+    const completed = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => "op-key-123",
+      fetch: async () => {
+        late.abort();
+        return json({ error: "forbidden" }, 403);
+      },
+    });
+    await expect(completed.getRoutines("t1", { signal: late.signal })).rejects.toMatchObject({ status: 403, code: "forbidden" });
+  });
+
   it("still calls an answer that is not JSON the API failing, when the read was not taken back", async () => {
     const controller = new AbortController();
     const api = createHttpApi({

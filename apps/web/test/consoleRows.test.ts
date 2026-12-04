@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { GateShop, ModelUsage, PilotGate, ReplyAction, Routine, RoutineRun, RoutinesView, Shop } from "../src/api";
 import { formatBahtFixed } from "../src/format";
 import { ageText, failedRunsOf, healthOf, waitingOf } from "../src/ops/console/health";
@@ -297,6 +297,21 @@ describe("searching the shops by name", () => {
     expect(filterRows(sampleRows(), " SABAI ").map((row) => row.name)).toEqual(["Sabai Tea"]);
     expect(filterRows(sampleRows(), "a").map((row) => row.name)).toEqual(["Baan Mali", "Sabai Tea"]);
     expect(filterRows(sampleRows(), "กาแฟ").map((row) => row.name)).toEqual(["ร้านกาแฟฝ้าย"]);
+  });
+
+  it("finds a name the same way whatever casing locale the browser has, so a browser set to Turkish finds \"Sabai Tea\" by \"SABAI\" too", () => {
+    // `toLocaleLowerCase()` with no locale follows the browser's, and in Turkish an "I" becomes a dotless "ı": "SABAI" would be "sabaı"
+    // and find nothing. A test cannot change the locale it runs in, so the method is made to do what it does in a browser set to Turkish.
+    const lower = String.prototype.toLocaleLowerCase;
+    const turkish = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (this: string) {
+      return lower.call(this, "tr");
+    });
+    try {
+      expect(filterRows(sampleRows(), "SABAI").map((row) => row.name)).toEqual(["Sabai Tea"]);
+      expect(filterRows(sampleRows(), "sabai").map((row) => row.name)).toEqual(["Sabai Tea"]);
+    } finally {
+      turkish.mockRestore();
+    }
   });
 
   it("finds nothing for a name no shop has, and searches no owner's name", () => {

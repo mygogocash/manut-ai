@@ -159,7 +159,7 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
 
   async function request<T>(req: Request): Promise<T> {
     const response = await send(req);
-    if (!response.ok) throw await errorOf(response);
+    if (!response.ok) throw await errorOf(response, req.signal);
     if (req.empty) return undefined as T;
     try {
       return (await response.json()) as T;
@@ -662,11 +662,16 @@ function identityBody(identity: Identity): Identity {
   return identity.kind === "line" ? { kind: "line", id: identity.id } : { kind: "email", address: identity.address };
 }
 
-async function errorOf(response: Response): Promise<ApiError> {
+/// The error of an answer that was not OK. A read that was taken back while that answer's body was still on its way got no answer, as one
+/// taken back before its headers came (`send`) and as `request` says of a good answer's body: the status of the headers that had come
+/// is not the API's word on the read, and a 401 or 403 read off them would be taken for the operator key being refused. A body that
+/// arrived whole keeps its status and its code, whether or not the read was taken back after.
+async function errorOf(response: Response, signal?: AbortSignal): Promise<ApiError> {
   let parsed: unknown;
   try {
     parsed = await response.json();
   } catch {
+    if (signal?.aborted) return new ApiError(0, "network");
     parsed = undefined;
   }
   return errorFrom(response, parsed);

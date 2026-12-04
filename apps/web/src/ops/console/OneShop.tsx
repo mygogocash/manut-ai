@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useApi, type RoutinesView, type Shop, type Team, type WorkerMember } from "../../api";
-import { formatStamp } from "../../format";
+import { formatIsoDate, formatStamp } from "../../format";
 import { useLoad } from "../useLoad";
 import { isAuthError, memberName, routinesErrorText, runText, shopsWords } from "../words";
 import { Pending, SpendCell, StateCell, Unreadable } from "./cells";
@@ -68,6 +68,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   onRefused: () => void;
 }) {
   const api = useApi();
+  const now = useNow(AGE_TICK_MS, online);
   // Held while offline, as the table's reads are: an answer that lands after the browser went offline does not move a page that
   // says it is frozen, and the page reads again when the browser is back. Each read is given up on at the deadline, as the table's are:
   // a request that never comes back is a fact that could not be read, with the way to read again, and not a bar for ever, and Pause is
@@ -77,9 +78,14 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
     `one:routines:${shop.tenant}`,
     { hold: !online },
   );
+  // "Spend this month" is one Bangkok month's figure, so its read is keyed by the month: a page left open past midnight on the 1st
+  // clears the old month's total, which would otherwise be called this month's until someone pressed Refresh, and reads again. The month
+  // comes from the page's clock, which stands still while the browser is offline (`useNow`), so a frozen page keeps what it had; the
+  // API still decides which month it answers for.
+  const month = formatIsoDate(new Date(now).toISOString()).slice(0, 7);
   const usage = useLoad(
     () => withDeadline((options) => api.getModelUsage(shop.tenant, undefined, options)),
-    `one:usage:${shop.tenant}`,
+    `one:usage:${shop.tenant}:${month}`,
     { hold: !online },
   );
   const actions = useLoad(() => withDeadline(() => api.listActions(shop.tenant)), `one:actions:${shop.tenant}`, { hold: !online });
@@ -99,7 +105,6 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   /// What became of a failed pause is not known until the team has been read well since, and the banner for a read that failed does
   /// not say that nothing was changed while it is not.
   const [unsure, setUnsure] = useState(false);
-  const now = useNow(AGE_TICK_MS, online);
   /// False once the page is gone, whether it was left or the key was forgotten. A pause that was on its way then is not applied to
   /// the console, which may by now hold another key: a refusal of the old one must not turn the new session into Not staff.
   const live = useRef(true);
@@ -129,9 +134,12 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
     if (button && !button.disabled) button.focus();
     else heading.current?.focus();
   }, [asking]);
+  // The confirmation takes focus when it appears, and only then. `done` is replaced by a copy when a read made after the pause comes
+  // back (`superseded`), and that must not pull focus back from wherever the operator has moved it since.
+  const confirmed = done !== null;
   useEffect(() => {
-    if (done !== null) doneBox.current?.focus();
-  }, [done]);
+    if (confirmed) doneBox.current?.focus();
+  }, [confirmed]);
   useEffect(() => {
     if ([routines.error, usage.error, actions.error].some(isAuthError)) onRefused();
   }, [routines.error, usage.error, actions.error, onRefused]);

@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ApiError, ApiProvider, type ModelUsage, type PilotApi, type PilotGate, type RoutinesView, type Shop } from "../src/api";
+import { SKELETON_AFTER_MS, STILL_LOADING_AFTER_MS } from "../src/ops/console/useDelayed";
 import { ShopsView } from "../src/ops/ShopsView";
 import { routine, routinesView, usage } from "./consoleFixtures";
 import { deferred, renderWithApi, stubApi } from "./helpers";
@@ -83,6 +84,13 @@ async function loaded() {
 async function settle(ms = 250) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));
+  });
+}
+
+/// Moves fake timers on by `ms` and lets the page draw what that brought, for a test that checks a threshold to the millisecond.
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
   });
 }
 
@@ -271,13 +279,14 @@ describe("the states of the table", () => {
   });
 
   it("shows skeleton rows in the table's shape only after 0.2 s, and says it is still loading after 10 s", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // Timers that move only when the test moves them, since each threshold is checked to the millisecond.
+    vi.useFakeTimers();
     show(stubApi({}), { shops: null, list: list({ loadedAt: null }) });
-    // A fast answer never flashes a skeleton: nothing yet.
+    // A fast answer never flashes a skeleton: nothing yet, and nothing a millisecond before the threshold.
     expect(screen.queryByRole("status")).toBeNull();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(250);
-    });
+    await advance(SKELETON_AFTER_MS - 1);
+    expect(screen.queryByRole("status")).toBeNull();
+    await advance(1);
     const status = screen.getByRole("status");
     expect(status.textContent).toContain("Loading shops");
     expect(within(status).getByRole("table", { hidden: true }).querySelectorAll("tbody tr")).toHaveLength(4);
@@ -286,9 +295,10 @@ describe("the states of the table", () => {
     expect(screen.queryByText(/^\d+ shops?$/)).toBeNull();
     expect(screen.queryByText("0")).toBeNull();
     expect(screen.queryByText("Still loading. You can leave this page.")).toBeNull();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10_000);
-    });
+    // The slow note counts from the start of the read, not from the skeleton: it is not there a millisecond before 10 s, and is at 10 s.
+    await advance(STILL_LOADING_AFTER_MS - SKELETON_AFTER_MS - 1);
+    expect(screen.queryByText("Still loading. You can leave this page.")).toBeNull();
+    await advance(1);
     expect(screen.getByText("Still loading. You can leave this page.")).toBeTruthy();
   });
 
@@ -544,24 +554,23 @@ describe("the states of the table", () => {
   });
 
   it("draws no skeleton and does not say it is still loading while offline with nothing loaded, and does for a slow read once the browser is back", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     const { rerender } = show(stubApi({}), { shops: null, list: list({ loadedAt: null }), online: false });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(11_000);
-    });
+    await advance(STILL_LOADING_AFTER_MS + 1_000);
     // Nothing is on its way, so nothing is slow: the banner says when it will load, and that is all.
     expect(screen.queryByText("Still loading. You can leave this page.")).toBeNull();
     expect(screen.queryByText(/Loading shops/)).toBeNull();
     expect(screen.getByRole("status").textContent).toBe("Offline. Shops will load when you are back. Actions are off.");
     rerender({ online: true });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(250);
-    });
+    // The count starts when the read does, which is when the browser is back, with the same two thresholds.
+    await advance(SKELETON_AFTER_MS - 1);
+    expect(screen.queryByText(/Loading shops/)).toBeNull();
+    await advance(1);
     expect(screen.getByText(/Loading shops/)).toBeTruthy();
     expect(screen.queryByText("Still loading. You can leave this page.")).toBeNull();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10_000);
-    });
+    await advance(STILL_LOADING_AFTER_MS - SKELETON_AFTER_MS - 1);
+    expect(screen.queryByText("Still loading. You can leave this page.")).toBeNull();
+    await advance(1);
     expect(screen.getByText("Still loading. You can leave this page.")).toBeTruthy();
   });
 
@@ -624,6 +633,25 @@ describe("a long table", () => {
     // A page that was read is not read again.
     await settle();
     expect(api.getRoutines).toHaveBeenCalledTimes(100);
+  });
+
+  it("keeps the page that a list shrinking past it was cut back to, so when the list grows again the table has not moved", async () => {
+    const api = manyReads();
+    const { rerender } = show(api, { shops: MANY });
+    await screen.findByText("Showing 1 to 50 of 612 shops");
+    const pager = screen.getByRole("navigation", { name: "Pages of shops" });
+    for (let press = 0; press < 12; press += 1) fireEvent.click(within(pager).getByRole("button", { name: "Next page" }));
+    await screen.findByText("Showing 601 to 612 of 612 shops");
+    // Twelve pages are left, so the table shows the last of them.
+    rerender({ shops: MANY.slice(0, 600) });
+    await screen.findByText("Showing 551 to 600 of 600 shops");
+    expect(screen.getByText("Page 12 of 12")).toBeTruthy();
+    // A shop comes back and there are thirteen pages again. Nobody pressed Next, so the table stays on the twelfth: it does not jump to a
+    // thirteenth of one row and take the fifty rows on screen away.
+    rerender({ shops: MANY.slice(0, 601) });
+    await screen.findByText("Showing 551 to 600 of 601 shops");
+    expect(screen.getByText("Page 12 of 13")).toBeTruthy();
+    expect(table()).toHaveLength(50);
   });
 
   it("says the shops of a page that was never read could not be read while offline, keeps the page that was read, and reads the other when the browser is back", async () => {

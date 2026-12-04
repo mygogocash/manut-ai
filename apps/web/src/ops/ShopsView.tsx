@@ -116,6 +116,10 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
   const shownSort = paged ? sortWithoutReadings(sort) : sort;
   const ordered = useMemo(() => sortRows(filterRows(rows, applied), shownSort), [rows, applied, shownSort]);
   const view = paged ? pageOf(ordered, page) : null;
+  // A list that shrinks past the page on screen shows its last page, and the page is kept there, in this render, before anything is drawn
+  // from it. Left as it was, a list that grew again would send the table back to the page that the operator had not asked for, and the
+  // fifty rows on screen would be replaced by the few of a page that was never reached.
+  if (view !== null && view.page !== page) setPage(view.page);
   const visible = view ? view.items : ordered;
   // Offline nothing is on its way, so a fact that was never read is not drawn as one that is being read: it says it could not be read,
   // and what was read stays as it was. The rows are held only for drawing, so their order, count and times are the same either way.

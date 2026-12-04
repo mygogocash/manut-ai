@@ -134,12 +134,18 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
     };
     flush();
 
+    // A refusal is heard like any other answer: not once the run is over, and not once the paused page is on screen, where the run has
+    // not ended yet (`frozen`). A table that says it is frozen must not be replaced by Not staff by a read it is about to drop; the key,
+    // if it is refused, is refused again by the reads that follow the browser's return.
+    const refusal = (error: unknown) => {
+      if (!cancelled && !frozen.current && isAuthError(error)) setRefused(true);
+    };
     const readUsage = async (tenant: string) => {
       let reading: Reading<ModelUsage>;
       try {
         reading = { status: "ok", value: await withDeadline((options) => api.getModelUsage(tenant, undefined, options), flight), at: Date.now() };
       } catch (error) {
-        if (!cancelled && isAuthError(error)) setRefused(true);
+        refusal(error);
         reading = { status: "failed", error };
       }
       record((draft) => draft.set(tenant, { ...(draft.get(tenant) ?? PENDING), usage: reading }));
@@ -149,7 +155,7 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
       try {
         reading = { status: "ok", value: await withDeadline((options) => api.getRoutines(tenant, options), flight), at: Date.now() };
       } catch (error) {
-        if (!cancelled && isAuthError(error)) setRefused(true);
+        refusal(error);
         reading = { status: "failed", error };
       }
       record((draft) => draft.set(tenant, { ...(draft.get(tenant) ?? PENDING), routines: reading }));
@@ -177,10 +183,12 @@ export function useShopReadings(api: PilotApi, tenants: readonly string[], pause
     const round = async (mode: Mode) => {
       const jobs = jobsFor(mode);
       let at = 0;
+      // A worker takes no new read once the table is paused, though its run has not ended yet (`frozen`): nothing is read while the
+      // page says it is frozen, and the reads left over are read when the browser is back.
       const worker = async () => {
-        while (at < jobs.length && !cancelled) {
+        while (at < jobs.length && !cancelled && !frozen.current) {
           await acquire();
-          if (cancelled || at >= jobs.length) {
+          if (cancelled || frozen.current || at >= jobs.length) {
             release();
             return;
           }
