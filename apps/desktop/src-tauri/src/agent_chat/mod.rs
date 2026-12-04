@@ -50,7 +50,7 @@ mod live;
 mod daemon;
 mod pi;
 mod subagents;
-pub(crate) use subagents::{call_detail, exit_turn_end, exit_why, last_line, mcp_parts, thinking_event, tool_kind};
+pub(crate) use subagents::{call_detail, command_end, exit_turn_end, exit_why, last_line, mcp_parts, printed_tail, says_nothing, thinking_event, tool_kind};
 pub use claude::{CLAUDE_EFFORTS, Claude};
 pub use adopt::Listed;
 pub use live::{ChatOut, ChatSessions};
