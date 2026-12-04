@@ -1,0 +1,17 @@
+running 3 tests from ./promptpay_test.ts
+promptpay > builds the payload ... ok (273µs)
+promptpay > locks the amount into the QR ... retrying (attempt 1 failed) (Uncaught AssertionError: Values are not equal.
+
+
+    [Diff] Actual / Expected
+
+
+-   59.00
++   590.00
+
+)
+promptpay > locks the amount into the QR ... ok (8ms)
+promptpay > handles a refund ... ignored (0ms)
+
+ok | 2 passed | 0 failed | 1 flaky | 1 ignored (10ms)
+
