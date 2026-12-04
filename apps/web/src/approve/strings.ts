@@ -1,15 +1,30 @@
-/// Every word on the owner's page, in one table. English for now; a Thai table is a second object of the
-/// same type, so nothing else changes when it arrives. Sentences that hold a name are functions, because
-/// Thai puts the name in a different place. Copy rules from the canvas: plain words, sentence case, no
-/// exclamation marks, no emoji, no em dashes.
+import { linkLocale, type LinkLocale } from "../ui/locale";
+
+/// Every word on the owner's page, in one table: one table for each language, all of this type, so nothing else changes
+/// when a language is added. Sentences that hold a name are functions, because Thai puts the name in a different place.
+/// Copy rules from the canvas: plain words, sentence case, no exclamation marks, no emoji, no em dashes. The error and the
+/// offline line are the redesign's (docs/design/redesign/flows/weblinks.md, "Approve from a link").
 
 export type OwnerStrings = {
   /// For dates written by Intl, such as "24 November".
   locale: string;
+  /// The tab's title while the ask is open. Each ending has a title of its own below, which names no customer, because a tab's
+  /// title is kept in the browser's history.
   documentTitle: string;
-  brand: string;
   practiceMode: string;
   loading: string;
+  /// The page's tab titles for each ending.
+  tabConsent: string;
+  tabSending: string;
+  tabSent: string;
+  tabDeclined: string;
+  tabExpired: string;
+  tabFailed: string;
+  tabUnknown: string;
+  /// The page cannot ask Manut AI while the phone is offline, so both answers wait.
+  offline: string;
+  /// A way into the owner's web app from an ending.
+  openApp: string;
 
   kindLineReply: string;
   memberLine: (member: string, role: string) => string;
@@ -81,9 +96,17 @@ function cap(text: string): string {
 export const en: OwnerStrings = {
   locale: "en-GB",
   documentTitle: "Approve a reply",
-  brand: "Manut AI",
   practiceMode: "Practice mode. This page uses sample data and sends nothing.",
   loading: "Loading the request",
+  tabConsent: "Allow Manut AI to send",
+  tabSending: "Sending the reply",
+  tabSent: "Reply sent",
+  tabDeclined: "Reply declined",
+  tabExpired: "Request expired",
+  tabFailed: "Reply not sent",
+  tabUnknown: "Not sure it was sent",
+  offline: "You're offline. Nothing is sent. Connect to answer.",
+  openApp: "Open the app",
 
   kindLineReply: "LINE reply",
   memberLine: (member, role) => `${member}, ${role}`,
@@ -98,7 +121,7 @@ export const en: OwnerStrings = {
   whenToday: (clock) => `${clock} today`,
   whenTomorrow: (clock) => `${clock} tomorrow`,
   whenOn: (clock, date) => `${clock} on ${date}`,
-  decisionFailed: "Your answer did not get through. Nothing was sent. Try again.",
+  decisionFailed: "Didn't send. Nothing went out. Try again.",
   decisionUnclear: "We could not reach Manut AI to check your answer. Try again.",
 
   consentTitle: (shop) => `Allow Manut AI to send messages for ${shop} on LINE`,
@@ -156,6 +179,8 @@ export const en: OwnerStrings = {
   tryAgain: "Try again",
 };
 
-export function ownerStrings(): OwnerStrings {
+/// The table for `locale`: the person's own language (`linkLocale`), or the one a caller names.
+export function ownerStrings(locale: LinkLocale = linkLocale()): OwnerStrings {
+  void locale;
   return en;
 }

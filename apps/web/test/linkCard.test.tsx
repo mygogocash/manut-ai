@@ -65,9 +65,23 @@ describe("the card", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("You've joined Baan Mali.");
     // The name is the brand's, written as the product is everywhere.
     expect(BRAND).toBe("Manut AI");
-    expect(card.firstElementChild?.textContent).toBe("Manut AI");
-    expect(card.firstElementChild?.querySelector("svg")).not.toBeNull();
+    const top = card.firstElementChild as HTMLElement;
+    expect(top.className).toBe("lc-top");
+    expect(top.querySelector(".lc-brand")?.textContent).toBe("Manut AI");
+    expect(top.querySelector(".lc-brand svg")).not.toBeNull();
+    // The status word is at the end of the same row, so the card does not stack small lines before its heading.
+    expect(top.querySelector(".lc-tag")?.textContent).toBe("Joined");
     expect(card.textContent).toBe("Manut AIJoinedYou've joined Baan Mali.Fon invited you to help.");
+  });
+
+  it("says whose a card is in the brand's row, the shop first and the brand under it", () => {
+    render(<LinkCard title="Sends a reply to Khun Ploy on LINE." shop="Baan Mali" />);
+    const brand = document.querySelector(".lc-brand") as HTMLElement;
+    expect(brand.textContent).toBe("Baan MaliManut AI");
+    expect(brand.querySelector(".lc-brand-sub")?.textContent).toBe("Manut AI");
+    // The mark is the brand's own and the card still has one heading.
+    expect(brand.querySelector("svg")).not.toBeNull();
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
   });
 
   it("gives two cards two different heading ids, so each is named by its own", () => {

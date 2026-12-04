@@ -1,5 +1,5 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type ApprovalView } from "../src/api";
 import { ApprovePage } from "../src/approve/ApprovePage";
 import { deferred, renderWithApi, sampleView, stubApi } from "./helpers";
@@ -130,9 +130,12 @@ describe("the owner's page", () => {
       stubApi({ getApproval, decide: () => Promise.resolve(sampleView({ state: "dispatching" })) }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("You approved, but LINE did not accept the reply. Nothing was sent to Khun Ploy.");
+    // The failure is the card's one heading, with the red status word beside the brand.
+    expect(await screen.findByRole("heading", {
+      name: "You approved, but LINE did not accept the reply. Nothing was sent to Khun Ploy.",
+    })).toBeTruthy();
     expect(screen.getByText("Failed")).toBeTruthy();
+    expect(screen.getByText("Nam can see that it failed.")).toBeTruthy();
   });
 
   it("warns not to send again when nobody can tell whether it was sent", async () => {
@@ -143,8 +146,11 @@ describe("the owner's page", () => {
       stubApi({ getApproval, decide: () => Promise.resolve(sampleView({ state: "dispatching" })) }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("We are not sure it was sent. Do not send it again; we will check.");
+    expect(await screen.findByRole("heading", { name: "We are not sure it was sent. Do not send it again; we will check." }))
+      .toBeTruthy();
+    expect(screen.getByText("Not sure")).toBeTruthy();
+    // The reply is kept on the card, so the owner can see exactly what may have gone.
+    expect(screen.getByTestId("reply-text").textContent).toBe(sampleView().replyText);
   });
 
   it("shows a declined request with nothing sent", async () => {
@@ -217,8 +223,9 @@ describe("the owner's page", () => {
       <ApprovePage token={TOKEN} />,
       stubApi({ getApproval: () => Promise.resolve(sampleView({ state: "failed", decidedByHelper: "Mint" })) }),
     );
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Mint approved, but LINE did not accept the reply. Nothing was sent to Khun Ploy.");
+    expect(await screen.findByRole("heading", {
+      name: "Mint approved, but LINE did not accept the reply. Nothing was sent to Khun Ploy.",
+    })).toBeTruthy();
   });
 
   it("reads an empty helper name as the owner's own answer", async () => {
@@ -277,8 +284,9 @@ describe("the owner's page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Your answer did not get through. Nothing was sent. Try again.");
+    expect(alert.textContent).toBe("Didn't send. Nothing went out. Try again.");
     expect(getApproval).toHaveBeenCalledTimes(2);
+    // The ask stays open, with Approve ready for the next press.
     expect(approveButton().hasAttribute("disabled")).toBe(false);
   });
 
@@ -290,5 +298,178 @@ describe("the owner's page", () => {
     expect(within(step).getByRole("alert").textContent).toBe(
       "Manut AI needs your permission before it can send this reply.",
     );
+  });
+});
+
+describe("the owner's page, offline", () => {
+  afterEach(() => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
+    window.dispatchEvent(new Event("online"));
+  });
+
+  function setOnline(online: boolean) {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => online });
+    act(() => void window.dispatchEvent(new Event(online ? "online" : "offline")));
+  }
+
+  it("switches both answers off while the phone is offline, says why, and switches them on again", async () => {
+    const decide = vi.fn();
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()), decide }));
+    await screen.findByRole("button", { name: "Approve" });
+
+    setOnline(false);
+    const note = screen.getByText("You're offline. Nothing is sent. Connect to answer.");
+    expect(note.closest("[role=status]")).not.toBeNull();
+    expect((approveButton() as HTMLButtonElement).disabled).toBe(true);
+    expect((noButton() as HTMLButtonElement).disabled).toBe(true);
+    // Each off button points at the words that say why.
+    expect(approveButton().getAttribute("aria-describedby")).toBe(note.closest("[role=status]")!.id);
+    expect(noButton().getAttribute("aria-describedby")).toBe(note.closest("[role=status]")!.id);
+    fireEvent.click(approveButton());
+    expect(decide).not.toHaveBeenCalled();
+
+    setOnline(true);
+    expect(screen.queryByText("You're offline. Nothing is sent. Connect to answer.")).toBeNull();
+    expect((approveButton() as HTMLButtonElement).disabled).toBe(false);
+    expect((noButton() as HTMLButtonElement).disabled).toBe(false);
+    expect(approveButton().getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("switches the one-time permission off too, and Not now still goes back", async () => {
+    renderWithApi(<ApprovePage token={TOKEN} />,
+      stubApi({ getApproval: () => Promise.resolve(sampleView({ needsConsent: true })) }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await screen.findByRole("button", { name: "Allow and send this reply" });
+    setOnline(false);
+    expect((screen.getByRole("button", { name: "Allow and send this reply" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("You're offline. Nothing is sent. Connect to answer.")).toBeTruthy();
+    // Going back sends nothing, so it needs no connection.
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
+  });
+
+  it("opens offline with the answers already off", async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()) }));
+    await screen.findByText("Sends a reply to Khun Ploy on LINE. It can't be unsent.");
+    expect(screen.getByText("You're offline. Nothing is sent. Connect to answer.")).toBeTruthy();
+    expect((approveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+/// Item 331, docs/design/redesign/flows/weblinks.md: one card with one heading for every state, a tab title for each ending
+/// (naming no customer), and a way into the app from each of them.
+describe("the owner's page as single cards", () => {
+  async function expectOneCard(heading: string, tabTitle: string) {
+    expect(document.querySelectorAll("article")).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { level: 1 }).map((element) => element.textContent)).toEqual([heading]);
+    const card = screen.getByRole("article", { name: heading });
+    expect(card.querySelector("svg")).not.toBeNull();
+    expect(card.textContent).toContain("Manut AI");
+    await waitFor(() => expect(document.title).toBe(tabTitle));
+    // A tab's title is kept in the browser's history, so it names no customer, and no shop.
+    expect(document.title).not.toMatch(/Ploy|Baan Mali|Nam/);
+  }
+
+  const DECIDED = "2026-11-23T07:05:00Z";
+  const states: [Partial<ApprovalView>, string, string][] = [
+    [{}, "Sends a reply to Khun Ploy on LINE. It can't be unsent.", "Approve a reply"],
+    [{ state: "dispatching", decidedAt: DECIDED }, "Approved. Sending the reply to Khun Ploy.", "Sending the reply"],
+    [{ state: "confirmed", decidedAt: DECIDED }, "Approved. Nam sent the reply to Khun Ploy.", "Reply sent"],
+    [{ state: "rejected", decidedAt: DECIDED }, "You said no. Nothing was sent to Khun Ploy.", "Reply declined"],
+    [{ state: "expired" }, "Nam asked to send a reply to Khun Ploy. Nobody answered in 24 hours, so nothing was sent.", "Request expired"],
+    [{ state: "failed", decidedAt: DECIDED }, "You approved, but LINE did not accept the reply. Nothing was sent to Khun Ploy.", "Reply not sent"],
+    [{ state: "unknown", decidedAt: DECIDED }, "We are not sure it was sent. Do not send it again; we will check.", "Not sure it was sent"],
+  ];
+  for (const [overrides, heading, tab] of states) {
+    it(`gives a request that is ${overrides.state ?? "proposed"} one card, and the tab "${tab}"`, async () => {
+      // A request that is sending is read again after `pollMs`; a minute keeps the read out of this test.
+      renderWithApi(<ApprovePage token={TOKEN} pollMs={60_000} />,
+        stubApi({ getApproval: () => Promise.resolve(sampleView(overrides)) }));
+      await screen.findByRole("heading", { name: heading });
+      await expectOneCard(heading, tab);
+    });
+  }
+
+  it("says whose a card is: the shop's name first in the brand's row, with the brand under it", async () => {
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()) }));
+    await screen.findByRole("article");
+    const brand = document.querySelector(".lc-brand") as HTMLElement;
+    expect(brand.textContent).toBe("Baan MaliManut AI");
+  });
+
+  it("gives the consent step, the loading skeleton and each broken link a card and a tab of their own", async () => {
+    const pending = deferred<ApprovalView>();
+    const { unmount } = renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => pending.promise }));
+    expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByText("Loading the request")).toBeTruthy();
+    expect(document.title).toBe("Approve a reply");
+    unmount();
+
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView({ needsConsent: true })) }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await screen.findByRole("heading", { name: "Allow Manut AI to send messages for Baan Mali on LINE" });
+    await expectOneCard("Allow Manut AI to send messages for Baan Mali on LINE", "Allow Manut AI to send");
+  });
+
+  for (const [error, heading] of [
+    [new ApiError(410, "link_expired"), "This link has expired"],
+    [new ApiError(404, "link_invalid"), "This link does not work"],
+    [new ApiError(0, "network"), "Could not load this request"],
+  ] as const) {
+    it(`gives "${heading}" one card and a tab of its own`, async () => {
+      renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.reject(error) }));
+      await screen.findByRole("heading", { name: heading });
+      await expectOneCard(heading, heading);
+    });
+  }
+
+  it("focuses Try again when the request cannot be loaded, and nothing on the ask, where a key could send", async () => {
+    const { unmount } = renderWithApi(<ApprovePage token={TOKEN} />,
+      stubApi({ getApproval: () => Promise.reject(new ApiError(0, "network")) }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(document.activeElement).toBe(retry);
+    unmount();
+
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()) }));
+    await screen.findByRole("button", { name: "Approve" });
+    // A send cannot be unsent, so a key pressed by accident must not be able to make one.
+    expect(document.activeElement).toBe(document.body);
+    expect(approveButton().compareDocumentPosition(noButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("offers the owner's app from every ending, and from no step that is still open", async () => {
+    for (const [overrides, open] of [
+      [{}, false],
+      [{ state: "dispatching" }, false],
+      [{ state: "confirmed" }, true],
+      [{ state: "rejected" }, true],
+      [{ state: "expired" }, true],
+      [{ state: "failed" }, true],
+      [{ state: "unknown" }, true],
+    ] as const) {
+      vi.useFakeTimers();
+      const { unmount } = renderWithApi(<ApprovePage token={TOKEN} pollMs={60_000} />,
+        stubApi({ getApproval: () => Promise.resolve(sampleView(overrides)) }));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      const links = screen.queryAllByRole("link", { name: "Open the app" });
+      expect(links.length, JSON.stringify(overrides)).toBe(open ? 1 : 0);
+      if (open) {
+        expect(links[0]!.getAttribute("href")).toBe("/app/");
+        expect(links[0]!.className).toBe("btn ghost");
+        // A link, never a button: an ending leaves nothing to press.
+        expect(screen.queryAllByRole("button")).toEqual([]);
+      }
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("is the page's language, and reads the practice banner as a note", async () => {
+    document.documentElement.lang = "en";
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()) }), "fake");
+    await screen.findByRole("article");
+    expect(document.documentElement.lang).toBe("en");
+    expect(screen.getByRole("note").textContent).toBe("Practice mode. This page uses sample data and sends nothing.");
   });
 });

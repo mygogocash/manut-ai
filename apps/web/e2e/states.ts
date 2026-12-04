@@ -132,6 +132,31 @@ export const STATES: PageState[] = [
     shows: "Approved. Sending the reply to Khun Ploy.",
     buttons: [],
   },
+  // The phone loses its connection while the ask or the permission step is open: both answers wait, with the reason beside
+  // them, and nothing is sent. The page listens only once it is on screen, so each waits for its own button first.
+  {
+    page: "approval",
+    name: "the phone is offline, so the answers wait",
+    path: "/approve/demo",
+    reach: async (page) => {
+      await page.getByRole("button", { name: "Approve", exact: true }).waitFor();
+      await goOffline(page);
+    },
+    shows: "You're offline. Nothing is sent. Connect to answer.",
+    buttons: ["Approve", "No"],
+  },
+  {
+    page: "approval",
+    name: "the phone is offline on the permission step",
+    path: "/approve/demo",
+    reach: async (page) => {
+      await tap(page, "Approve");
+      await page.getByRole("button", { name: "Allow and send this reply", exact: true }).waitFor();
+      await goOffline(page);
+    },
+    shows: "You're offline. Nothing is sent. Connect to answer.",
+    buttons: ["Allow and send this reply", "Not now"],
+  },
   {
     page: "approval",
     name: "approved, and the send failed",
@@ -139,6 +164,7 @@ export const STATES: PageState[] = [
     reach: approveAndAllow,
     shows: "You approved, but LINE did not accept the reply. Nothing was sent to Khun Nok.",
     buttons: [],
+    links: ["Open the app"],
   },
   {
     page: "approval",
@@ -147,6 +173,7 @@ export const STATES: PageState[] = [
     reach: approveAndAllow,
     shows: "We are not sure it was sent. Do not send it again; we will check.",
     buttons: [],
+    links: ["Open the app"],
   },
   {
     page: "approval",
@@ -154,6 +181,7 @@ export const STATES: PageState[] = [
     path: "/approve/demo-sent",
     shows: "Approved. Nam sent the reply to Khun Mai.",
     buttons: [],
+    links: ["Open the app"],
   },
   {
     page: "approval",
@@ -161,6 +189,7 @@ export const STATES: PageState[] = [
     path: "/approve/demo-declined",
     shows: "You said no. Nothing was sent to Khun Fah.",
     buttons: [],
+    links: ["Open the app"],
   },
   {
     page: "approval",
@@ -168,6 +197,7 @@ export const STATES: PageState[] = [
     path: "/approve/demo-old",
     shows: "Nobody answered in 24 hours, so nothing was sent.",
     buttons: [],
+    links: ["Open the app"],
   },
   {
     page: "approval",
@@ -239,6 +269,7 @@ export const STATES: PageState[] = [
     reach: (page) => tap(page, "No"),
     shows: "You said no. Nothing was sent to Khun_Wichai_Chaiyaphum_01.",
     buttons: [],
+    links: ["Open the app"],
   },
   // On a phone with a weak connection the request does not arrive: the page says so and offers one button.
   {

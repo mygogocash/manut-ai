@@ -56,12 +56,20 @@ export function LinkPage({
   );
 }
 
-/// The brand's row at the top of every card: the mark, unchanged, and the name.
-function Brand() {
+/// The brand's row at the top of every card: the mark, unchanged, and the name. A card that is about one shop (an approval)
+/// says whose it is here, as the owner's pages always have: the shop's name first and the brand under it.
+function Brand({ shop }: { shop?: string | undefined }) {
   return (
     <div className="lc-brand">
       <BrandMark />
-      <span>{BRAND}</span>
+      {shop ? (
+        <div className="lc-brand-text">
+          <span>{shop}</span>
+          <span className="lc-brand-sub">{BRAND}</span>
+        </div>
+      ) : (
+        <span>{BRAND}</span>
+      )}
     </div>
   );
 }
@@ -73,24 +81,29 @@ export function Ring() {
 }
 
 /// The card. `title` is the page's one heading (an `h1`), which names the card for a screen reader; `tag` is the small
-/// status word above it, when there is one ("Joined", "Sent"); `ring` puts a turning ring before the heading for a card
-/// that is waiting on something. Everything else a card says goes in `children`.
+/// status word at the end of the brand's row, when there is one ("Joined", "Sent"); `shop` names the shop a card is about, in
+/// the brand's row; `ring` puts a turning ring before the heading for a card that is waiting on something. Everything else a
+/// card says goes in `children`.
 export function LinkCard({
   title,
   tag,
+  shop,
   ring = false,
   children,
 }: {
   title: ReactNode;
   tag?: ReactNode;
+  shop?: string | undefined;
   ring?: boolean;
   children?: ReactNode;
 }) {
   const titleId = useId();
   return (
     <article className="box lc" aria-labelledby={titleId}>
-      <Brand />
-      {tag ? <div>{tag}</div> : null}
+      <div className="lc-top">
+        <Brand shop={shop} />
+        {tag ? <div className="lc-tag">{tag}</div> : null}
+      </div>
       <h1 className={ring ? "big lc-title lc-wait" : "big lc-title"} id={titleId}>
         {ring ? <Ring /> : null}
         {ring ? <span>{title}</span> : title}
@@ -105,7 +118,9 @@ export function LinkSkeleton({ label }: { label: string }) {
   return (
     <article className="box lc" role="status" aria-busy="true">
       <span className="vh">{label}</span>
-      <Brand />
+      <div className="lc-top">
+        <Brand />
+      </div>
       <div className="skel" style={{ width: "70%", height: 22 }} />
       <div className="skel" style={{ width: "100%", height: 56 }} />
       <div className="skel" style={{ width: "100%", height: 44 }} />
