@@ -49,10 +49,43 @@ pub fn save_with(name: &str, text: &str, pick: impl FnOnce(&str) -> Option<PathB
 
 /// Write the file at `path`. A folder is refused, so a picked name that is also a folder is never replaced.
 fn write_to(path: &Path, text: &str) -> Result<(), String> {
+    write_guarded(path, text, |p, t| std::fs::write(p, t))
+}
+
+/// Write through `put`, and put back what was there if `put` fails. `std::fs::write` truncates the file before it writes, so
+/// a full disk would leave the person's old file lost and a part of the CSV in its place. The old bytes are read first and
+/// written back on failure (and a file that did not exist is removed), which keeps the picked path itself, so a link, the
+/// owner and the mode stay as they were (a temporary file and a rename would replace all of those). An old file too large to
+/// hold in memory is written without a copy, as before.
+fn write_guarded(path: &Path, text: &str, put: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>) -> Result<(), String> {
     if path.is_dir() {
         return Err("is_a_folder".into());
     }
-    std::fs::write(path, text.as_bytes()).map_err(|e| format!("write_failed: {}", e.kind()))
+    let existed = path.exists();
+    let old = if existed {
+        match std::fs::metadata(path) {
+            Ok(m) if m.len() <= MAX_BYTES as u64 => std::fs::read(path).ok(),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    match put(path, text.as_bytes()) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            // Best effort: the failure being reported is the first one, whatever the cleanup says.
+            match (&old, existed) {
+                (Some(bytes), _) => {
+                    let _ = std::fs::write(path, bytes);
+                }
+                (None, false) => {
+                    let _ = std::fs::remove_file(path);
+                }
+                _ => {}
+            }
+            Err(format!("write_failed: {}", e.kind()))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -99,6 +132,24 @@ mod tests {
         std::fs::write(&picked, "old and longer than the new one").unwrap();
         assert_eq!(save_with("x.csv", "new", |_| Some(picked.clone())), Ok(Saved::Saved));
         assert_eq!(std::fs::read_to_string(&picked).unwrap(), "new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_that_fails_part_way_leaves_the_old_file_as_it_was() {
+        let dir = scratch("partial");
+        let picked = dir.join("keep.csv");
+        std::fs::write(&picked, "the old file").unwrap();
+        let failing = |p: &Path, t: &[u8]| {
+            std::fs::write(p, &t[..1])?;
+            Err(std::io::Error::from(std::io::ErrorKind::StorageFull))
+        };
+        let err = write_guarded(&picked, "new text", failing).unwrap_err();
+        assert!(err.starts_with("write_failed"), "{err}");
+        assert_eq!(std::fs::read_to_string(&picked).unwrap(), "the old file");
+        let fresh = dir.join("fresh.csv");
+        assert!(write_guarded(&fresh, "new text", failing).is_err());
+        assert!(!fresh.exists(), "a part of a new file is not left behind");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

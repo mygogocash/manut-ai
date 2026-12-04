@@ -1594,7 +1594,7 @@ export class MockHost implements SessionHost, BuddyHost {
     this.log({ op: "saveCsv", name, data: text });
     const answer = this.g.__manutSaveCsv;
     if (answer === "cancelled") return "cancelled" as const;
-    if (answer) throw new Error(answer);
+    if (answer && answer !== "saved") throw new Error(answer);
     return "saved" as const;
   }
   /** As the shell (folder_open.rs `files_in_folder`): the paths a spec says are files in the folder (`__manutFiles`, from the

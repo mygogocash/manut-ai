@@ -7,14 +7,21 @@
 // Four answers, each told to the person differently: "saved" closes the export, "cancelled" (they closed the dialog) leaves it
 // open and says nothing, "failed" (the shell refused or the write failed) says nothing was saved, and "not_yet" is a host with
 // no save command (a plain browser, or a shell older than the item), which says so instead of pretending a file was made.
-import { getHost } from "../sessions/host";
+import { getHost, MockHost } from "../sessions/host";
 
 export type SaveResult = "saved" | "cancelled" | "failed" | "not_yet";
 
-export async function saveCsv(name: string, text: string, host: { saveCsv?: (name: string, text: string) => Promise<"saved" | "cancelled"> } = getHost()): Promise<SaveResult> {
-  if (!host.saveCsv) return "not_yet";
+type SaveHost = { saveCsv?: (name: string, text: string) => Promise<"saved" | "cancelled"> };
+
+export async function saveCsv(name: string, text: string, host?: SaveHost): Promise<SaveResult> {
+  // A plain browser's host is the stand-in, whose save only records the text. Reporting that as a saved file would be false,
+  // so the default host counts as having no save command unless a spec set `__manutSaveCsv` to drive the stand-in on purpose.
+  // A host passed in by a test is used as it is.
+  const h: SaveHost = host ?? getHost();
+  const simulated = !host && h instanceof MockHost && (globalThis as { __manutSaveCsv?: string }).__manutSaveCsv === undefined;
+  if (simulated || !h.saveCsv) return "not_yet";
   try {
-    return await host.saveCsv(name, text);
+    return await h.saveCsv(name, text);
   } catch {
     // The shell's reason is a word for the logs, not for a shop owner; the page says one calm thing for any failure.
     return "failed";
