@@ -138,8 +138,12 @@ describe("the Code page in the owner's view", () => {
     // both lanes are cards, the one that asks with the mark that says so and the primary button
     expect(has(html, "owner-lane-asking", "owner-lane-calm")).toEqual([true, true]);
     const asking = html.slice(html.indexOf('data-testid="owner-lane-asking"')).split("</li>")[0];
-    expect(asking.match(/data-testid="owner-lane-state"[^>]*>([^<]*)</)![1]).toBe("Needs you");
-    expect(asking).toMatch(/class="btn dark"[^>]*data-testid="owner-lane-open"[^>]*>Look at it/);
+    // the state is the kit's tag, whose words follow its hidden dot; the one button is the kit's primary one, marked as the card's want
+    expect(asking.match(/data-testid="owner-lane-state"[^>]*><i aria-hidden="true"><\/i>([^<]*)</)![1]).toBe("Needs you");
+    const open = asking.match(/<button[^>]*data-testid="owner-lane-open"[^>]*>[^<]*/)![0];
+    expect(open).toMatch(/class="k-btn k-primary"/);
+    expect(open).toContain('data-primary="true"');
+    expect(open).toMatch(/>Look at it$/);
     expect(html).toContain("Fix the totals");
     expect(html).toContain("Add PromptPay");
     // the box speaks to an owner, and the room has lanes, so it is not the empty room
