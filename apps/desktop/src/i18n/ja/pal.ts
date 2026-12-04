@@ -2,7 +2,7 @@ import type { pal as en } from "../en/pal";
 
 export const pal: Record<keyof typeof en, string> = {
   "pal.title": "コマンドパレット",
-  "pal.ph": "チャット、ファイル、操作を検索",
+  "pal.ph": "チャット、チームのメンバー、操作を検索",
   "pal.go": "移動",
   "pal.do": "操作",
   "pal.chats": "チャット",

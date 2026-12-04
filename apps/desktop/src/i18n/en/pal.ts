@@ -1,6 +1,7 @@
 export const pal = {
   "pal.title": "Command palette",
-  "pal.ph": "Search chats, files and actions",
+  // the flow's "Search chats, files and actions" names files, which Search does not look in yet; it names what it finds instead
+  "pal.ph": "Search chats, team members and actions",
   "pal.go": "Go to",
   "pal.do": "Actions",
   "pal.chats": "Chats",

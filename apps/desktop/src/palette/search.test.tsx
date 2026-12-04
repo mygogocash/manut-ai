@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { buildGroups, flat, noneWords, RECENT_LIMIT, resultCount, type Group } from "./groups";
-import { memberRows, type PaletteCtx } from "./registry";
+import { memberRows, moreRoutes, type PaletteCtx } from "./registry";
+import { moreEntries } from "../sidebar/menu";
 import { PaletteView } from "./Palette";
 
 const calls: string[] = [];
@@ -130,6 +131,19 @@ describe("typed", () => {
     expect(ids(buildGroups(ctx(), "a", []))).toEqual(expect.arrayContaining(["member:nam", "go:activity", "go:automations"]));
     expect(ids(buildGroups(c, "a", [])).filter((id) => id.startsWith("member:") || id === "go:activity" || id === "go:automations")).toEqual([]);
   });
+
+  it("offers Activity and Automations to whom More lists them for: the owner, and never a helper", () => {
+    const open = { activity: spy("openActivity"), automations: spy("openAutomations") };
+    const more = (helper: boolean) => (["activity", "automations"] as const).filter((e) => moreEntries(helper).includes(e)).map((e) => `go:${e}`);
+    const found = (helper: boolean) => ids(buildGroups(ctx({ openActivity: undefined, openAutomations: undefined, ...moreRoutes(helper, open) }), "a", [])).filter((id) => id === "go:activity" || id === "go:automations");
+    expect(found(false)).toEqual(["go:activity", "go:automations"]);
+    expect(found(true)).toEqual([]);
+    // one rule for both: what Search offers is what More lists
+    for (const helper of [false, true]) expect(found(helper)).toEqual(more(helper));
+    // the owner's rows open what More opens
+    for (const [q, id] of [["activity", "go:activity"], ["automations", "go:automations"]] as const) flat(buildGroups(ctx({ ...moreRoutes(false, open) }), q, [])).find((r) => r.id === id)!.run();
+    expect(calls).toEqual(["openActivity()", "openAutomations()"]);
+  });
 });
 
 describe("when nothing matches", () => {
@@ -193,5 +207,25 @@ describe("the count a screen reader hears", () => {
     expect(countOf(draw("ref", [two]))).toBe("2 个结果");
     setLang("ja");
     expect(countOf(draw("ref", [one]))).toBe("1 件の結果");
+  });
+});
+
+describe("the field's words", () => {
+  const field = (mode: "commands" | "files") =>
+    renderToString(<PaletteView mode={mode} query="" onQuery={noop} groups={[]} cursor={0} onPick={noop} onHover={noop} onKeyDown={noop} onBackdrop={noop} />).match(/placeholder="([^"]*)"/)?.[1];
+
+  it("name what Search looks in, and not files, which only the file finder looks in", () => {
+    expect(field("commands")).toBe("Search chats, team members and actions");
+    expect(field("commands")).not.toMatch(/file/i);
+    expect(field("files")).not.toBe(field("commands"));
+  });
+
+  it("say it in the person's language, with the word each uses for a team member", () => {
+    setLang("ja");
+    expect(field("commands")).toBe("チャット、チームのメンバー、操作を検索");
+    setLang("ko");
+    expect(field("commands")).toBe("채팅, 팀원, 작업 검색");
+    setLang("zh");
+    expect(field("commands")).toBe("搜索聊天、团队成员和操作");
   });
 });
