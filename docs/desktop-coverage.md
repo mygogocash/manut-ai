@@ -24,7 +24,9 @@ Nothing here changes the plan. The rows proposed at the end are for the lead to 
   file such as `README.md`.
 - **Not read: the design canvas** (https://claude.ai/artifact/Qd8PtNKK48ji7cFU4SpTsG). It is a claude.ai artifact that
   a helper cannot read from its worktree, so nothing below comes from it except where the code or a document quotes it.
-  Comparing its boards with this list is one of the proposed rows.
+  Comparing its boards with this list is one of the proposed rows. Row 237 (4 Dec) compared the boards the documents
+  and the code quote and added plan rows 237a to 237h (`docs/decisions/237-canvas-audit.md`); the boards no document
+  quotes are row 237d's. Its two finds here were the job page and the activity log; row 237a (4 Dec) added the job page's three answers to "not yet" under Sessions and history, and the activity log is not in the tables yet.
 
 ## How to read it
 
@@ -44,15 +46,15 @@ gap, or the owner row that collects the check or decision.
 
 ## Counts
 
-479 of the 745 features are done, 49 partly, 76 missing, 63 wait on the owner and 78 are left for later.
+485 of the 746 features are done, 47 partly, 73 missing, 63 wait on the owner and 78 are left for later.
 
 | Area | done | partly | missing | owner | later | All |
 | --- | --- | --- | --- | --- | --- | --- |
 | Chat and Buddy | 41 | 5 | 2 | 4 | 7 | 59 |
-| Agents and lanes | 67 | 17 | 16 | 19 | 15 | 134 |
-| The code editor and source control | 80 | 7 | 7 | 4 | 10 | 108 |
+| Agents and lanes | 68 | 17 | 15 | 19 | 15 | 134 |
+| The code editor and source control | 83 | 4 | 7 | 4 | 10 | 108 |
 | Terminals | 24 | 1 | 2 | 2 | 10 | 39 |
-| Sessions and history | 110 | 8 | 17 | 3 | 9 | 147 |
+| Sessions and history | 112 | 9 | 15 | 3 | 9 | 148 |
 | Settings and keys | 81 | 5 | 4 | 4 | 5 | 99 |
 | The second window | 0 | 1 | 2 | 2 | 2 | 7 |
 | Other machines and the phone | 10 | 2 | 8 | 8 | 7 | 35 |
@@ -61,7 +63,7 @@ gap, or the owner row that collects the check or decision.
 | Updates and release | 7 | 1 | 0 | 5 | 0 | 13 |
 | Accounts and shops | 9 | 1 | 6 | 4 | 3 | 23 |
 | Accessibility and languages | 6 | 0 | 0 | 1 | 1 | 8 |
-| **All** | **479** | **49** | **76** | **63** | **78** | **745** |
+| **All** | **485** | **47** | **73** | **63** | **78** | **746** |
 
 ## Where documents disagree
 
@@ -212,7 +214,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | Copilot CLI: project settings, hooks and MCP files | missing | `docs/code-editor.md:2681` | `src-tauri/src/acp_agents.rs:83` (no settings check) | proposed 233 | Read Copilot's docs; add a check |
 | DeepSeek Harness and a person's own agent: project files read | missing | `docs/code-editor.md:2689` | unchecked | proposed 233 | Per-agent reading cannot cover a person's own agent |
 | Kimi Code: project MCP and permission files | missing | `docs/code-editor.md:2680` | `src-tauri/src/acp_agents.rs:82` (no settings check) | proposed 233 | Read Kimi's docs; add a check |
-| Mocha and Python 3.12 summaries checked against real runs | missing | `docs/code-editor.md:1359` | none found (samples live in `testRun.test.ts`) | proposed 250 | Run real mocha and Python 3.12 once on the fixture project and compare with the parser's samples. |
+| Mocha and Python 3.12 summaries checked against real runs | done | `docs/code-editor.md:1478` | `src/code/__fixtures__/test-output/` (`mocha-*`, `python312-*`: mocha 12.0.3 and Python 3.12.16, run and saved as they came); `src/code/testRun.test.ts` | 250 |  |
 | More reads moved onto option allow-lists (cat, ls, git, gh, docker, kubectl, terraform, helm, jq, yq) | missing | `docs/code-editor.md:469` | none found | proposed 234 | Read each program's own manual and move those reads onto option allow-lists like the checkers' KNOWN. |
 | OpenCode 2.3.0 Code Mode execute and its own schedules held to asks | missing | `docs/code-editor.md:2630` | the rule probe covers shell and edits per doc 2618; code unchecked for execute | proposed 234 | Ask rules for execute and schedules |
 | Other agents' project files (.gemini, opencode) copied into a lane | missing | `docs/code-editor.md:3319` | `src-tauri/src/lane_config.rs` (PROJECT_FILES: Claude Code and Codex only) | proposed 257 | Add the names; OpenCode's would be inert in app chats because project config is off |
@@ -229,7 +231,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | Needs you for an agent in a terminal | partly | row 152, `docs/paradev-parity.md:128` | `src-tauri/src/terminal_status.rs`, `e2e/terminal-needs-you.spec.ts` | 152 | Claude Code only: Codex documents prompt, tool, permission and stop hooks but no idle notification (`docs/code-editor.md:3491-3492`), and Windows and AppImage terminals keep the relay's limit |
 | Quota meters for each account | partly | `docs/paradev-parity.md:135` | `src/sidebar/usageFormat.ts`, `src-tauri/src/claude_usage.rs`, `src/sidebar/Usage.tsx` | proposed 260 | Meters for the other agents, which show no record. |
 | Several accounts for Grok and pi | partly | row 101d | `src-tauri/src/accounts.rs` | 101d; proposed 264 | no usage reader for either; not tried with a real sign-in (184) |
-| Test results read for agents other than Claude Code and Codex | partly | `docs/code-editor.md:1316` | `src-tauri/src/agent_chat/pi.rs`:573; `src-tauri/src/acp_chat.rs`:943,1237 (a tool end with no output) | proposed 250 | Hand on the output tail from pi and the ACP agents' tool ends so their runs can be read. |
+| Test results read for agents other than Claude Code and Codex | partly | `docs/code-editor.md:1375` | `src-tauri/src/agent_chat/pi.rs` (`tool_execution_end`), `src-tauri/src/acp_chat.rs` (`tool_call_update`, `call_output`) and `agent_chat/subagents.rs` (`command_end`) hand on a command, its output tail and `declined`; `src-tauri/src/dsh_chat.rs`:119 (a tool end with none) | 250 | DeepSeek Harness's tool ends carry no command or output, so its test runs are Not confirmed. |
 | The ACP registry's agents on Settings › Providers | partly | row 101c, `docs/t3code-parity.md:47` | `src-tauri/src/acp_registry.rs` | 101c; proposed 263 | entries that need environment variables are listed but not offered, and registry agents are not held to their asking modes |
 | Titles and words by a model | partly | row 96 | `src-tauri/src/title_run.rs` | 96; proposed 262 | Claude Code only; commit messages not done |
 | Use outside Manut AI | partly | row 106, 106b | `src-tauri/src/outside_use.rs`, `src/usage/OutsideUse.tsx` | 106, 106b; proposed 264 | Grok, OpenCode (SQLite) and pi are not read |
@@ -281,7 +283,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | A prompt template for tasks, for each agent | done | `docs/paradev-parity.md:141` | `src/settings/providers/IssueTemplate.tsx`, `src/tasks/lanes.ts` (`issueTemplate`), `src/tasks/message.ts` | 161 |  |
 | A provider for Claude Code through environment variables | done | `docs/paradev-parity.md:139` | `src/settings/providers/ProvidersPage.tsx`, `src/settings/providers/argRules.json` | none |  |
 | A test run counts as the lane's only when it runs in its folder | done | `docs/code-editor.md:1950` | `src/code/testRun.ts` testsRunOutside | 47, 51 |  |
-| A test run is read from a command step: counts and failures only | done | `docs/code-editor.md:1304` | `src/code/testRun.ts` runsTests Runner; `src/code/lane.ts` laneTests:284 declined:96 | 27, 51 |  |
+| A test run is read from a command step: the counts, the failures, the lines the runner said were wrong and the masked end of its output | done | `docs/code-editor.md:1350` | `src/code/testRun.ts` runsTests Runner; `src/code/lane.ts` laneTests keptOutput declined | 27, 51, 250 |  |
 | Accounts in every mode: the shell lists, adds, switches and removes accounts | done | `docs/code-editor.md:915` | `src-tauri/src/accounts.rs` (list_here:1051, LISTED_CLIS:794); `src/settings/accounts/AccountsPage.tsx` | 74, 101d |  |
 | Agents drive native apps | done | `docs/paradev-parity.md:205` | `src-tauri/src/computer/` (`mod.rs`, `snap.rs`, `stand.rs`, `room.rs`), `src/settings/ComputerPage.tsx` | 82 |  |
 | Agents start in a mode that asks | done | `docs/paradev-parity.md:34` | `src/settings/providers/argRules.json` | none |  |
@@ -304,7 +306,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | How much Kit does alone: four levels per project, also in the chat box's approval menu | done | `docs/code-editor.md:117` | `packages/member-grants/src/kit.ts`; `src/code/KitPanel.tsx`; `src/sessions/SessionView.tsx` (SessionApproval:522); `src/chat/box/ApprovalMenu.tsx` | 18, 80 |  |
 | Kit asks to run a command: No, Allow once, Always allow in this project | done | `docs/code-editor.md:116` | `src-tauri/src/ask_tool.rs`; `src/code/ask.ts` (readAsk:131, decideAsk:215); `src/code/KitCardParts.tsx`; `src/chat/cards/Cards.slot.tsx` | 18, 25 |  |
 | Kit's dial: inside is the lane's own folder, outside is stopped | done | `docs/code-editor.md:1946` | `src/i18n/en/kit.ts` kit.blocked.lane.read edit command:21-23 | 47 |  |
-| Last 8 KiB of a command's output handed on, Claude Code and Codex | done | `docs/code-editor.md:1314` | `src-tauri/src/agent_chat/subagents.rs` OUTPUT_TAIL:609 command_end:638; `src-tauri/src/agent_chat/claude.rs`:717; `src-tauri/src/agent_chat/codex.rs`:786 | 27 |  |
+| The end of a command's output handed on (the last 64 KiB since item 250, 8 KiB before), Claude Code and Codex | done | `docs/code-editor.md:1375` | `src-tauri/src/agent_chat/subagents.rs` OUTPUT_TAIL:645 printed_tail:669 command_end:705; `src-tauri/src/agent_chat/claude.rs`:717; `src-tauri/src/agent_chat/codex.rs`:786 | 27, 250 |  |
 | Many agents built in, and any CLI agent added | done | `docs/paradev-parity.md:121` | `src/settings/providers/ProvidersPage.tsx`, `src/settings/providers/model.ts` | none |  |
 | Mocha, Playwright Test and unittest summaries read like the others | done | `docs/code-editor.md:1340` | `src/code/testRun.ts` Runner mocha:342 unittest:474 runnerOf:718 | 51 |  |
 | Nothing is written into the person's own agent settings | done | `docs/paradev-parity.md:37` | `src-tauri/src/claude_usage.rs` (`--settings` for one session) | 72 |  |
@@ -350,9 +352,9 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | A file tree with git's marks | partly | `docs/paradev-parity.md:169` | `src/code/LaneFiles.tsx` (a flat list of up to 200 paths) | 149; proposed 255 | A tree of folders showing git's added, modified and untracked marks. |
 | Open the file at a diff line | partly | `docs/paradev-parity.md:151` | `src/code/editor.ts:145` (`openFileInEditor`, called only from `src/code/LaneFiles.tsx` and `src/sessions/term/engine-paths.ts`), `src-tauri/src/folder_open.rs` (`--goto file:line:col`) | 149; proposed 249 | Call `openFileInEditor` from a diff line in `PaneDiff.tsx`. |
 | Pane keeps a lane's events and Tests result across an app restart | partly | `docs/code-editor.md:1529` | `src/code/lane.ts` laneTests:284 (built from the lane's events); `src/code/laneFolder.ts` (Diff read from the folder) | 153h, 71; proposed 267 | Confirm whether events and the Tests result come back after a restart now that lanes live in the daemon, then fix this doc line or the gap. |
-| Test output, passing and failing, with the wrong value | partly | `docs/code-editor.md:71` | `src/code/testRun.ts`; `src/code/LanePane.tsx` | 51; proposed 250 | Keep the last run's output (masked, bounded) and show the failing test's wrong value in the Tests view. |
-| The request, "Edited 3 files and ran 14 tests", Kit's note and the changed files with counts | partly | `docs/code-editor.md:25` | `src/chat/activity/Work.tsx` (DiffView:154); `src/code/LanePane.tsx` | 51; proposed 250 | Add one line on the lane that counts the changed files and the test runs together. |
-| The test result as the canvas's one tag, "Checked: 14 tests passed" | partly | `docs/code-editor.md:157` | `src/code/lane.ts`; `src/code/Lanes.tsx` | proposed 250 | Draw one tag that carries the count instead of a tag and a count in the line under the row. |
+| Test output, passing and failing, with the wrong value | done | `docs/code-editor.md:71` | `src/code/testRun.ts` (`wrong`); `src/code/lane.ts` (`keptOutput`); `src/code/LanePane.tsx` (`lane-tests-wrong`, `lane-tests-output`) | 51, 250 |  |
+| The request, "Edited 3 files and ran 14 tests", Kit's note and the changed files with counts | done | `docs/code-editor.md:25` | `src/chat/activity/Work.tsx` (DiffView:154); `src/code/LanePane.tsx`; `src/code/lane.ts` (`editedLine`) | 51, 250 |  |
+| The test result as the canvas's one tag, "Checked: 14 tests passed" | done | `docs/code-editor.md:22` | `src/code/lane.ts` (`laneTag`); `src/code/laneMark.ts` (`markWords`); `src/code/Lanes.tsx` | 250 |  |
 | Totals of a file's several changes in the pane, not only the newest | partly | `docs/code-editor.md:3355` | `src/code/changes.ts` (newestFirst); `src/code/laneFolder.ts:121` (filesShown); `src-tauri/src/lane_diff.rs` | 71; proposed 249 | For a session in the developer's own folder the pane still reads chat events (newest change per file) |
 | A secret found in the code is moved out to a vault, never committed | owner | `docs/code-editor.md:125` | none found | proposed 293 | no row; needs the owner's word on where secrets live. |
 | Artifacts page states: Building, Private preview, Needs you, Live, Rolled back, Failed | owner | `docs/code-editor.md:72` | `src/pages/ArtifactsPage.tsx` (link sharing only) | proposed 293 | no row; the states are not built and going live reaches customers, so the owner decides first. |
@@ -368,7 +370,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | Load diff for a large file | later | `docs/paradev-ux.md:263` | `src/chat/activity/Work.tsx` (exists; its "Too large to show." note is unchecked) | none |  |
 | Opening a file at its line in Windsurf | later | `docs/code-editor.md:3531` | `src-tauri/src/folder_open.rs` (editor_file_launch) | 148 | none until Windsurf documents an option |
 | Saving a lane file on Windows | later | `docs/code-editor.md:3616` | `src-tauri/src/lane_file_write.rs:424-443` (write_unsupported) | proposed 294 | Needs a Windows machine; CI has no Windows runner (row 190's reason) |
-| "Checked: 14 tests passed" read from the test run's output | done | `docs/code-editor.md:22` | `src/code/testRun.ts` (vitest, jest, node, pytest, go, cargo, mocha, playwright, unittest); `src/code/lane.ts` (laneStatus:160, laneTests:284) | 18, 51 |  |
+| "Checked: 14 tests passed" read from the test run's output | done | `docs/code-editor.md:22` | `src/code/testRun.ts` (vitest, jest, node, pytest, go, cargo, mocha, playwright, unittest, cypress, ava, deno, nextest); `src/code/lane.ts` (laneStatus:160, laneTests:284) | 18, 51, 250 |  |
 | A built-in editor: save and a banner when the file changed underneath | done | `docs/paradev-parity.md:174` | `src/code/FileEditor.tsx`, `src/code/CodeMirrorFile.tsx`, `src/code/FileActions.tsx` (banner: Keep editing, Load from disk, Overwrite) | 165 |  |
 | A changes pane: against the base, commits, staged and unstaged | done | `docs/paradev-parity.md:147` | `src/code/PaneDiff.tsx`, `src-tauri/src/lane_diff.rs` | 146 |  |
 | A chat's own pull or merge request is linked to the chat (gh pr create, glab mr create) | done | `docs/code-editor.md:2407` | `src/code/chatPull.ts` (pullAddress, opensPull, noteChatPull); i18n kit.say.mr | 100, 100b, 120 |  |
@@ -437,7 +439,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | Tasks > Pull requests: open requests of every Code-page project in readiness bands | done | `docs/code-editor.md:2275` | `src/tasks/PullsView.tsx`; `src/tasks/board.ts` (readiness); `src-tauri/src/pulls.rs` (board_argv, parse_board); `e2e/pull-requests.spec.ts` | 100, 100b |  |
 | Teardown before removal: Allow or Skip, two-minute limit | done | `docs/code-editor.md:1620` | `src-tauri/src/lane_scripts.rs` TEARDOWN_WAIT 120s; `src-tauri/src/lane.rs` lane_scripts_running:1488; `src-tauri/src/lane_clean.rs`:200 | 145 |  |
 | Tests chip shows the last run, its time, command and stale note | done | `docs/code-editor.md:1519` | `src/code/lane.ts` laneTests:284; `src/code/LanePane.tsx` VIEWS | 27, 51 |  |
-| Tests view beside the lane: last run's result, when it finished, its command | done | `docs/code-editor.md:28` | `src/code/LanePane.tsx`; `src/code/lane.ts` (laneTests:284) | 51 |  |
+| Tests view beside the lane: last run's result, when it finished, its command, the lines the runner said were wrong and the end of its output | done | `docs/code-editor.md:28` | `src/code/LanePane.tsx`; `src/code/lane.ts` (laneTests:284) | 51, 250 |  |
 | The editor says the lane's agent may be changing files while a turn runs | done | `docs/code-editor.md:3627` | `src/code/FileEditor.tsx`; i18n files.* | 165 |  |
 | The first visit's browser spec and visual check | done | `docs/code-editor.md:109` | `e2e/code-first-visit.spec.ts` | 167j |  |
 | The lane pane's edge keys: Left and Right resize, Return resets | done | `docs/keys.md:74-75` | `src/code/PaneEdge.tsx` (arrows, Shift 64, Return and double click reset) | 167f |  |
@@ -497,17 +499,18 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 
 | Feature | State | Promised at | Code | Row | Left |
 | --- | --- | --- | --- | --- | --- |
+| A job's three answers to "not yet": Something was wrong, Do this whenever, Replay as a test | partly | the canvas's Job.dc.html, "A job, two depths"; row 237a | `src/pages/JobPage.tsx`, `src/pages/jobActions.ts`; `jobs.replay` in `src/runtime/mock/host.ts` | 237a | On Connected, Replay as a test waits for an API route that runs a task as a draft, a correction message is refused until the connected runtime takes thread messages, the routine button is hidden, and the correction is kept in the job's conversation rather than on the job itself |
 | A closed lane's conversation in the + menu's past conversations | missing | `docs/code-editor.md:3344` | `src/sessions/newMenu.ts`; `src-tauri/src/past_chats.rs` (lists by project folder); import never offers folders under ~/.manut (doc 3566-3567) | proposed 256 | Map a lane's conversation to its project |
 | A file both sides changed in the same way no longer counted as needing both | missing | `docs/code-editor.md:3364` | `src-tauri/src/git_moved.rs` (a rename counts as delete plus add, doc 2793) | proposed 253 | Compare the blobs |
 | A kept folder whose repository moved on disk is listed again | missing | `docs/code-editor.md:3342` | `src/code/KeptLanes.tsx` (a moved repository unchecked) | proposed 256 | Re-find the repository or let the person point to it |
-| A mocha run whose counts the shell's 8 KiB tail cut off | missing | `docs/code-editor.md:3349` | `src-tauri/src/agent_chat/subagents.rs:609` (OUTPUT_TAIL 8 KiB) | proposed 250 | Hand on more of a long output |
+| A mocha run whose counts the shell's 8 KiB tail cut off | done | `docs/code-editor.md:1375` | `src-tauri/src/agent_chat/subagents.rs` (OUTPUT_TAIL, now 64 KiB); `src-tauri/src/agent_chat/claude.rs` (`a_mocha_runs_counts_survive_the_tail_though_they_come_before_its_failures`) | 250 |  |
 | A skill that is a link, or a nested repository, in the developer's folder, which a lane leaves behind | missing | `docs/code-editor.md:3320` | `src-tauri/src/lane_config.rs` (links, files over 1 MiB and more than 200 files stay behind, doc 2495-2496) | proposed 257 | Copy resolved content safely |
 | Ask Kit to fix it on a lane, and the effort word | missing | `docs/code-editor.md:3351` | no such words in `src/i18n/en` (only lane.tag.testsFailed and lane.line.failed*) | proposed 252 | A lane action and a label |
 | Asks that still name no path (a search with no folder, a wide Glob, oh-my-pi's own edit, an ACP agent's search or move) | missing | `docs/code-editor.md:3381` | `src/code/command/` (each case unchecked) | proposed 234 | Name the path |
 | Bring a kept folder's changes into the developer's folder (a diff to apply) | missing | `docs/code-editor.md:3340` | `src/code/KeptLanes.tsx` | proposed 256 | A diff-and-apply action |
 | Closing a lane says at that moment that its folder is kept | missing | `docs/code-editor.md:3345` | i18n lane.kept.* (shown only in the kept list) | proposed 256 | A note at close |
 | Counts for a kept folder past the newest 20 of its repository | missing | `docs/code-editor.md:3340` | `src-tauri/src/lane.rs:67` (STATUS_MAX 20); i18n lane.kept.unread | proposed 256 | Read more than 20 or read lazily |
-| More test runners than the nine: Cypress, ava, deno test, cargo nextest | missing | `docs/code-editor.md:3348` | `src/code/testRun.ts` (nine runners; these four have runner null) | proposed 250 | Readers for their output |
+| More test runners than the nine: Cypress, ava, deno test, cargo nextest | done | `docs/code-editor.md:1436` | `src/code/testRun.ts` (thirteen runners; Cypress read from its source, the other three from real runs) | 250 |  |
 | Open an existing project from GitHub | missing | `docs/code-editor.md:132` | none found | proposed 258 | Add a clone-from-GitHub step to adding a project; trying it for real needs the owner's GitHub account. |
 | Remove a lane's folder from its own row while the session is listed | missing | `docs/code-editor.md:3339` | `src/code/KeptLanes.tsx` (Remove from the kept list only); `src/code/Lanes.tsx` has no remove action | proposed 256 | A row action |
 | The developer's uncommitted changes come into a new lane's folder, or ask first | missing | `docs/code-editor.md:3334` | i18n lane.note.leftOne and lane.note.leftMany say how many did not come along; `src-tauri/src/lane_config.rs` | proposed 257 | A choice at lane start |

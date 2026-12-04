@@ -12,7 +12,7 @@ import { hookKind, type HookEvent } from "./hooks";
 import { nextAt, zoneOf } from "./schedule";
 
 /** A weekday's name in the page's language, 0 being Sunday. 4 January 1970 was a Sunday. */
-const dayName = (d: number): string =>
+export const dayName = (d: number): string =>
   new Intl.DateTimeFormat(lang() === "en" ? "en-GB" : locale(), { weekday: "long", timeZone: "UTC" }).format(new Date(Date.UTC(1970, 0, 4 + d)));
 
 /** When the workflow runs by itself, with its zone when that is not this computer's; how it runs when it has no time. */

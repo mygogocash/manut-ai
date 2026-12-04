@@ -179,6 +179,7 @@ import { vault } from "./en/vault";
 import { voice } from "./en/voice";
 import { watch } from "./en/watch";
 import { wf } from "./en/wf";
+import { wfform } from "./en/wfform";
 import { win } from "./en/win";
 import { worktrees } from "./en/worktrees";
 import { zone } from "./en/zone";
@@ -362,6 +363,7 @@ export const en = {
   ...voice,
   ...watch,
   ...wf,
+  ...wfform,
   ...win,
   ...worktrees,
   ...zone,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { CHANNEL_EVENT, FEEDS, feedFor, parseChannel, setUpdateChannel, updateChannel } from "./updateChannel";
+import { CHANNEL_EVENT, FEEDS, availableChannels, feedFor, parseChannel, pickChannel, setUpdateChannel, showsBackNote, updateChannel } from "./updateChannel";
 import { tauriHost } from "./updater";
 
 /** A stand-in for the page's storage: the real one is per browser, and the node test has none. */
@@ -19,7 +19,7 @@ const shellFile = (name: string) => readFileSync(fileURLToPath(new URL(`../../sr
 
 describe("the update channel setting", () => {
   beforeEach(() => {
-    vi.stubGlobal("__manutNightly", true);
+    vi.stubGlobal("__manutAlphaKey", true);
     vi.stubGlobal("localStorage", memoryStorage());
     vi.stubGlobal("window", new EventTarget());
   });
@@ -41,12 +41,36 @@ describe("the update channel setting", () => {
   });
 
   it("reads a kept Nightly as Stable in a stable build and cannot keep a new Nightly choice", () => {
-    vi.stubGlobal("__manutNightly", false);
+    vi.stubGlobal("__manutAlphaKey", false);
     vi.stubGlobal("localStorage", memoryStorage({ "manut.update.channel": "nightly" }));
     expect(parseChannel("nightly")).toBe("stable");
     expect(updateChannel()).toBe("stable");
     setUpdateChannel("nightly");
     expect(localStorage.getItem("manut.update.channel")).toBeNull();
+  });
+
+  it("offers Alpha only in a build that holds the alpha key, whatever version the build is", () => {
+    expect(availableChannels()).toEqual(["stable", "nightly"]);
+    vi.stubGlobal("__manutAlphaKey", false);
+    expect(availableChannels()).toEqual(["stable"]);
+    vi.stubGlobal("__manutNightly", true);
+    expect(availableChannels()).toEqual(["stable"]);
+  });
+
+  it("asks before turning Alpha on, once per opt-in, and goes back to Stable at once", () => {
+    expect(pickChannel("stable", "nightly")).toBe("ask");
+    expect(pickChannel("nightly", "nightly")).toBe("none");
+    expect(pickChannel("nightly", "stable")).toBe("set");
+    expect(pickChannel("stable", "stable")).toBe("none");
+  });
+
+  it("says what going back to Stable means only on an Alpha build with Stable chosen", () => {
+    expect(showsBackNote("stable")).toBe(false);
+    vi.stubGlobal("__manutNightly", true);
+    expect(showsBackNote("stable")).toBe(true);
+    expect(showsBackNote("nightly")).toBe(false);
+    vi.stubGlobal("__manutAlphaKey", false);
+    expect(showsBackNote("stable")).toBe(false);
   });
 
   it("tells a watching button when it changes", () => {
@@ -90,7 +114,7 @@ describe("the feed each channel reads", () => {
 
   it("is not offered in the Mac App Store edition, which makes no updater files", () => {
     expect(JSON.parse(shellFile("tauri.appstore.conf.json")).bundle.createUpdaterArtifacts).toBe(false);
-    expect(readFileSync(fileURLToPath(new URL("../settings/Settings.slot.tsx", import.meta.url)), "utf8")).toMatch(/isAppStore\(\) \? \([\s\S]*?\) : \([\s\S]*?<UpdateChannelSeg \/>/);
+    expect(readFileSync(fileURLToPath(new URL("../settings/Settings.slot.tsx", import.meta.url)), "utf8")).toMatch(/isAppStore\(\) \? \([\s\S]*?\) : \([\s\S]*?<UpdatesRow \/>/);
   });
 });
 
@@ -98,7 +122,7 @@ describe("a check on each channel", () => {
   const sent: [string, Record<string, unknown>][] = [];
   beforeEach(() => {
     sent.length = 0;
-    vi.stubGlobal("__manutNightly", true);
+    vi.stubGlobal("__manutAlphaKey", true);
     vi.stubGlobal("localStorage", memoryStorage());
     vi.stubGlobal("window", {
       __TAURI_INTERNALS__: {
@@ -111,18 +135,17 @@ describe("a check on each channel", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("Stable asks the plugin's own check, which reads tauri.conf.json's endpoint, and names no channel", async () => {
+  it("Stable asks the shell by name, so it reads Stable's feed with the stable key even in an Alpha build", async () => {
+    vi.stubGlobal("__manutNightly", true);
     expect(await tauriHost().check()).toBeNull();
-    expect(sent.map(([cmd]) => cmd)).toEqual(["plugin:updater|check"]);
-    expect(sent[0][1]).not.toHaveProperty("channel");
+    expect(sent).toEqual([["check_update_channel", { channel: "stable", timeout: 30_000 }]]);
   });
 
-  it("a stable build with a kept Nightly never asks the nightly feed", async () => {
-    vi.stubGlobal("__manutNightly", false);
+  it("a build without the alpha key, with a kept Alpha, never asks Alpha's feed", async () => {
+    vi.stubGlobal("__manutAlphaKey", false);
     vi.stubGlobal("localStorage", memoryStorage({ "manut.update.channel": "nightly" }));
     await tauriHost().check();
-    expect(sent.map(([cmd]) => cmd)).toEqual(["plugin:updater|check"]);
-    expect(sent[0][1]).not.toHaveProperty("channel");
+    expect(sent).toEqual([["check_update_channel", { channel: "stable", timeout: 30_000 }]]);
   });
 
   it("Nightly asks the shell's own command with the channel's name and never an address", async () => {
@@ -132,11 +155,11 @@ describe("a check on each channel", () => {
     expect(JSON.stringify(sent)).not.toContain("http");
   });
 
-  it("goes back to the plugin's check when the person goes back to Stable", async () => {
+  it("asks Stable again when the person goes back to Stable", async () => {
     setUpdateChannel("nightly");
     setUpdateChannel("stable");
     await tauriHost().check();
-    expect(sent.map(([cmd]) => cmd)).toEqual(["plugin:updater|check"]);
+    expect(sent).toEqual([["check_update_channel", { channel: "stable", timeout: 30_000 }]]);
   });
 
   it("turns the shell's answer into the plugin's own update, so download and install are the plugin's", async () => {

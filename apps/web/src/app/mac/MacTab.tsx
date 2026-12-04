@@ -95,6 +95,10 @@ const NOTE_TONE: Readonly<Record<AskNote, "ok" | "info" | "warn" | "err">> = {
   path_refused: "warn",
   unread: "warn",
   role: "warn",
+  not_editable: "warn",
+  too_large: "warn",
+  unwritten: "warn",
+  displaced_kept: "warn",
 };
 
 /// One `MacRemote` for as long as the tab is shown: made and started when it mounts, and its session closed and what
@@ -424,6 +428,9 @@ function Paired({ s, view, remote, now }: { s: AppStrings; view: Extract<MacView
   const when = (ms: number) => whenText(s, new Date(ms).toISOString(), now());
   const shown = view.open !== null || view.chats !== null;
   const greyed = !live && shown && !view.cleared;
+  // What the tab shows is as of the last word the machine said, except a chat kept from before and shown while the link is down:
+  // that one is as of when the machine last answered for it (item 278c).
+  const asOf = view.open?.loaded ? (view.open.asOf ?? view.confirmedAt) : view.confirmedAt;
   const status = live ? (
     <span className="tag ok" style={{ alignSelf: "flex-start" }}>
       {m.live}
@@ -438,7 +445,7 @@ function Paired({ s, view, remote, now }: { s: AppStrings; view: Extract<MacView
       <CloudOffIcon />
       <span className="grow">
         {m.down(view.down ?? "lost", null)}
-        {greyed && view.confirmedAt !== null ? ` ${m.greyed(when(view.confirmedAt))}` : ""}
+        {greyed && asOf !== null ? ` ${m.greyed(when(asOf))}` : ""}
       </span>
     </div>
   );
@@ -466,6 +473,11 @@ function Paired({ s, view, remote, now }: { s: AppStrings; view: Extract<MacView
   return (
     <>
       {status}
+      {view.chatGone && (
+        <div className="banner warn" role="status" data-testid="mac-chat-gone">
+          <span className="grow">{m.chatGone}</span>
+        </div>
+      )}
       {view.cleared ? (
         <Notice icon={<CloudOffIcon />} title={m.clearedTitle} body={m.clearedBody} />
       ) : view.chats === null ? (
@@ -565,6 +577,10 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
   const settled = view.asks.filter((a) => !a.open);
   const hasLink = view.messages.some((msg) => /https?:\/\//i.test(msg.text));
   const when = (seconds: number) => whenText(s, new Date(seconds * 1000).toISOString(), now());
+  // A chat kept from before is shown at once, and its asks have no buttons until the Mac has answered for it on this link: one may
+  // have been settled there meanwhile (item 278c). `live` below is that, and not only the link being up.
+  const answerable = live && open.current;
+  const catchingUp = live && open.loaded && !open.current && open.asOf !== null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, ...(greyed ? { opacity: 0.6 } : {}) }}>
       <h1 style={H1}>{view.title}</h1>
@@ -576,13 +592,37 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
           </span>
         )}
       </div>
+      {catchingUp && (
+        <p className="mut" role="status" data-testid="mac-catching-up" style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+          <Pulse />
+          {m.catchingUp(whenText(s, new Date(open.asOf!).toISOString(), now()))}
+        </p>
+      )}
+      {!open.loaded && (
+        <p className="mut" role="status" data-testid="mac-chat-not-loaded" style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+          {live ? (
+            <>
+              <Pulse />
+              {m.chatLoading}
+            </>
+          ) : (
+            m.chatNotLoaded
+          )}
+        </p>
+      )}
+      {open.slow && live && (
+        <p className="mut" role="status" data-testid="mac-chat-slow" style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+          <Pulse />
+          {m.stillLoading}
+        </p>
+      )}
       {waiting.length > 0 && (
         <section aria-label={m.asksTitle} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {waiting.map((ask) =>
             ask.kind === "approval" ? (
-              <ApprovalCard key={ask.id} m={m} ask={ask} state={open.asks.get(ask.id) ?? null} live={live} remote={remote} />
+              <ApprovalCard key={ask.id} m={m} ask={ask} state={open.asks.get(ask.id) ?? null} live={answerable} waiting={catchingUp} remote={remote} />
             ) : (
-              <QuestionCard key={ask.id} m={m} ask={ask} state={open.asks.get(ask.id) ?? null} live={live} remote={remote} />
+              <QuestionCard key={ask.id} m={m} ask={ask} state={open.asks.get(ask.id) ?? null} live={answerable} waiting={catchingUp} remote={remote} />
             ),
           )}
         </section>
@@ -594,19 +634,21 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
           ))}
         </ul>
       )}
-      <section aria-labelledby="mac-messages-title" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <h2 id="mac-messages-title" className="mut" style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>
-          {m.messagesTitle}
-        </h2>
-        {view.messages.map((message) => (
-          <div key={message.id}><Message m={m} message={message} when={when} />{message.pictures?.map((p) => <Picture key={p.index} m={m} remote={remote} message={message.id} index={p.index} name={p.name} />)}</div>
-        ))}
-        {hasLink && (
-          <p className="hint" style={{ margin: 0 }}>
-            {m.linksNote}
-          </p>
-        )}
-      </section>
+      {open.loaded && (
+        <section aria-labelledby="mac-messages-title" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <h2 id="mac-messages-title" className="mut" style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>
+            {m.messagesTitle}
+          </h2>
+          {view.messages.map((message) => (
+            <div key={message.id}><Message m={m} message={message} when={when} />{message.pictures?.map((p) => <Picture key={p.index} m={m} remote={remote} message={message.id} index={p.index} name={p.name} />)}</div>
+          ))}
+          {hasLink && (
+            <p className="hint" style={{ margin: 0 }}>
+              {m.linksNote}
+            </p>
+          )}
+        </section>
+      )}
       {view.chat.startsWith("agent:") && <MachinePreviewPanel key={`preview:${view.chat}`} m={m} remote={remote} />}
       {view.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${view.chat}`} m={m} remote={remote} files={open.files} note={(n) => <NoteBanner m={m} note={n} />} />}
       {view.chat.startsWith("agent:") && <SendMessage key={view.chat} m={m} remote={remote} />}
@@ -667,7 +709,7 @@ function AskFrom({ m, from }: { m: MacStrings; from: string | undefined }) {
 /// the plan and the folder. Allow once and No only, and only while the Mac is connected. A command too long for a phone
 /// shows its start and says only the Mac can allow it; No stays. One the Mac keeps because it may hold a key says so, and
 /// only No stays (item 121).
-function ApprovalCard({ m, ask, state, live, remote }: { m: MacStrings; ask: ApprovalAsk; state: AskState | null; live: boolean; remote: MacRemote }) {
+function ApprovalCard({ m, ask, state, live, waiting, remote }: { m: MacStrings; ask: ApprovalAsk; state: AskState | null; live: boolean; waiting: boolean; remote: MacRemote }) {
   const titleId = `mac-ask-${ask.id}`;
   const busy = state?.busy ?? null;
   const offersOnce = ask.offers.includes("once") && remote.may("allow");
@@ -745,7 +787,7 @@ function ApprovalCard({ m, ask, state, live, remote }: { m: MacStrings; ask: App
         </div>
       ) : !settled ? (
         <p className="hint" style={{ margin: 0 }}>
-          {live ? m.onlyOnMac : m.answerWhenBack}
+          {live ? m.onlyOnMac : waiting ? m.askWaiting : m.answerWhenBack}
         </p>
       ) : null}
     </article>
@@ -821,7 +863,7 @@ function Choices({
 }
 
 /// A question, or an interview of several, answered by choosing or typing. Nothing goes until Send is pressed.
-function QuestionCard({ m, ask, state, live: connected, remote }: { m: MacStrings; ask: QuestionAsk; state: AskState | null; live: boolean; remote: MacRemote }) {
+function QuestionCard({ m, ask, state, live: connected, waiting, remote }: { m: MacStrings; ask: QuestionAsk; state: AskState | null; live: boolean; waiting: boolean; remote: MacRemote }) {
   const live = connected && remote.may("reply");
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [unready, setUnready] = useState(false);
@@ -896,7 +938,7 @@ function QuestionCard({ m, ask, state, live: connected, remote }: { m: MacString
         </form>
       ) : !settled ? (
         <p className="hint" style={{ margin: 0 }}>
-          {m.answerWhenBack}
+          {waiting ? m.askWaiting : m.answerWhenBack}
         </p>
       ) : null}
     </article>

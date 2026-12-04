@@ -302,6 +302,19 @@ describe("GET /v1/approvals?state=open", () => {
   });
 });
 
+describe("a proposal body that is not an object", () => {
+  it("is refused as invalid_request, not thrown on", async () => {
+    const { tenant } = await session();
+    const taskId = await ownTask(tenant);
+    for (const body of ["null", "[]", "3", "\"text\""]) {
+      const response = await task(taskId).fetch(new Request("https://task/actions", { method: "POST",
+        headers: { "content-type": "application/json", "x-tenant": tenant }, body }));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid_request" });
+    }
+  });
+});
+
 describe("a request's entry, written before it opens", () => {
   it("is written by every way a request opens: a reply, and a worker's ask", async () => {
     const { tenant } = await session();

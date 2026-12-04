@@ -8,6 +8,7 @@ import { setLang, t } from "../i18n";
 import { createStore, selectAsks, type ReachAskItem } from "../state/store";
 import { appReader } from "../chat/box/contextReader";
 import { setCarryStorage, type Scope } from "../chat/box/carry";
+import { HISTORY_KEY, learnPrompt, promptLog, reloadPromptLog } from "../chat/box/promptLog";
 import type { ContextReader } from "../chat/box/threadContext";
 import { firstWords, threadKey } from "../threads/types";
 import { ShopCache } from "../runtime/http/cache";
@@ -33,8 +34,9 @@ const settle = async () => {
 
 /** The app's store over the Connected runtime with Buddy's reach cards in its way, as `state/store.ts` and `buddyReachApp.ts` make it,
  *  over the fake API. `buddy.next` is what Buddy answers the next message that comes with the note (a field of the message, item 102l-5);
- *  every other message gets the stand-in's answer. `calls` counts every call to item 97's reader by name. */
-async function rig(approvals: Record<string, unknown[]> = {}) {
+ *  every other message gets the stand-in's answer. `calls` counts every call to item 97's reader by name. `learn`: the store has the
+ *  prompt history's tap in its way, as the app's own store has (state/store.ts, item 248). */
+async function rig(approvals: Record<string, unknown[]> = {}, opts: { learn?: boolean } = {}) {
   const api = fakeApi();
   const shops = serveShops(api, [SHOP_A, SHOP_B, SHOP_C], approvals, () => NOW);
   const disk = memoryCacheStore();
@@ -55,7 +57,7 @@ async function rig(approvals: Record<string, unknown[]> = {}) {
   let reach: BuddyReach | null = null;
   const store = createStore(
     withBuddyReach(rt, () => reach),
-    { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } },
+    { firstRoster: "all", watchSeen: { get: () => null, set: () => {} }, ...(opts.learn ? { onAction: (a, s) => learnPrompt(a, s) } : {}) },
   );
   const calls: string[] = [];
   /** What the reader says a chat belongs to, where a test says otherwise. */
@@ -473,5 +475,60 @@ describe("nothing on disk", () => {
     const kept = JSON.stringify(await keptPlain(r.disk));
     for (const word of ["Somchai", "Price list", "Buddy's answer", BUDDY_NOTE_HEAD, chatId(1)]) expect(kept, word).not.toContain(word);
     expect(OWNER_A).toBeTruthy();
+  });
+
+  // Item 248: the prompt history is kept on this computer and walked in every chat's box, so it takes the words the owner typed and
+  // none of a card's: a read's content, a message Buddy wrote and sent on, a new conversation's brief. Each is posted as a row of its
+  // own (`posted`) in the chat it went to, and the rule above holds for it as for the rest.
+  it("keeps what the owner typed in the prompt history, and none of what a card posted", async () => {
+    const saved = new Map<string, string>();
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => saved.get(k) ?? null,
+      setItem: (k: string, v: string) => void saved.set(k, v),
+      removeItem: (k: string) => void saved.delete(k),
+    };
+    reloadPromptLog();
+    try {
+      const r = await rig({}, { learn: true });
+      const typedByTheOwner = () => promptLog().map((l) => l.text);
+      const rows = (key: string) => r.chat(key).items.flatMap((i) => (i.kind === "user" ? [i] : []));
+      const prices = await r.conversation("Price list for March");
+      r.reach.add("buddy", { kind: "thread", bot: "buddy", thread: prices });
+
+      // a read: that conversation's text, posted into the asking chat
+      r.buddy.next = `I will look at the price list.\n\n${block("read", { chat: "1" })}`;
+      await r.say("What did we say about prices?");
+      const read = r.cards()[0];
+      const content = read.ask.kind === "read" ? read.ask.text : "";
+      expect(content).toContain("Buddy's answer to: Price list for March");
+      expect(await r.reach.answer("buddy", read.id, true)).toEqual({ ok: true });
+      await settle();
+      expect(rows("buddy").at(-1)).toMatchObject({ text: content, posted: true });
+
+      // a message sent on to another conversation
+      r.buddy.next = block("send", { chat: "1", message: "Please check the March prices." });
+      await r.say("Ask the price list");
+      expect(await r.reach.answer("buddy", r.cards()[1].id, true)).toEqual({ ok: true });
+      await settle();
+      // the mark names the asking chat by its title, the first words said in it
+      expect(rows(threadKey("buddy", prices)).at(-1)).toMatchObject({ text: fromChatText("What did we say about prices?", "Please check the March prices."), posted: true });
+
+      // a new conversation, its first message the brief
+      r.buddy.next = block("open", { brief: "Plan the Songkran sale: which items, what discount, from which day." });
+      await r.say("Can we plan a sale?");
+      expect(await r.reach.answer("buddy", r.cards()[2].id, true)).toEqual({ ok: true });
+      await settle();
+      const made = r.cards()[2].thread!;
+      expect(rows(threadKey("buddy", made))[0]).toMatchObject({ posted: true });
+
+      // the history holds what the owner typed, in memory and in what the page saved, and nothing a card posted
+      const typed = ["Price list for March", "What did we say about prices?", "Ask the price list", "Can we plan a sale?"];
+      expect(typedByTheOwner()).toEqual(typed);
+      expect((JSON.parse(saved.get(HISTORY_KEY) ?? "[]") as { text: string }[]).map((e) => e.text)).toEqual(typed);
+      for (const word of ["Please check the March prices", "Songkran sale", "Buddy's answer"]) expect(saved.get(HISTORY_KEY), word).not.toContain(word);
+    } finally {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+      reloadPromptLog();
+    }
   });
 });

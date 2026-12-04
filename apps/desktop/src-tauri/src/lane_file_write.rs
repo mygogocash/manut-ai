@@ -7,6 +7,26 @@ use std::sync::Mutex;
 static WRITES: Mutex<()> = Mutex::new(());
 pub const MAX_WRITE: usize = MAX_TEXT;
 
+// Tests use this to play a local writer that lands in the window just before the replacement.
+#[cfg(test)]
+thread_local! {
+    static BEFORE_REPLACE: std::cell::RefCell<Option<Box<dyn Fn(&Path)>>> = std::cell::RefCell::new(None);
+}
+#[cfg(test)]
+fn before_replace(real: &Path) {
+    BEFORE_REPLACE.with(|h| {
+        if let Some(f) = h.borrow().as_ref() {
+            f(real)
+        }
+    });
+}
+
+// Tests use this to play a local writer that lands after the exchange, just before the rollback swaps back.
+#[cfg(test)]
+thread_local! {
+    static BEFORE_ROLLBACK: std::cell::RefCell<Option<Box<dyn Fn()>>> = std::cell::RefCell::new(None);
+}
+
 #[derive(Debug, Serialize)]
 pub struct Saved {
     pub status: &'static str,
@@ -134,7 +154,17 @@ pub fn save(
             hash: latest,
         });
     }
-    temp.replace()?;
+    #[cfg(test)]
+    before_replace(&real);
+    // The check above and the replacement are two steps, so a local writer can land between them. The replacement
+    // therefore exchanges the two entries and reads the bytes it displaced: only if they are the opened version does
+    // the save stand.
+    if let Some(latest) = temp.replace_if(&expected.to_ascii_lowercase())? {
+        return Ok(Saved {
+            status: "conflict",
+            hash: latest,
+        });
+    }
     Ok(Saved {
         status: "saved",
         hash: hash(content.as_bytes()),
@@ -261,10 +291,13 @@ mod disk {
             Ok(())
         }
         fn file(&self) -> Result<fs::File, String> {
+            self.file_named(&self.leaf)
+        }
+        fn file_named(&self, leaf: &CString) -> Result<fs::File, String> {
             let fd = unsafe {
                 libc::openat(
                     self.folder.as_raw_fd(),
-                    self.leaf.as_ptr(),
+                    leaf.as_ptr(),
                     libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
                 )
             };
@@ -281,8 +314,11 @@ mod disk {
             self.file().map(|_| ())
         }
         pub fn read(&self) -> Result<Vec<u8>, String> {
+            self.read_leaf(&self.leaf)
+        }
+        fn read_leaf(&self, leaf: &CString) -> Result<Vec<u8>, String> {
             let mut bytes = Vec::new();
-            self.file()?
+            self.file_named(leaf)?
                 .take((MAX_SOURCE + 1) as u64)
                 .read_to_end(&mut bytes)
                 .map_err(|_| "unread")?;
@@ -318,7 +354,11 @@ mod disk {
                     }
                     return Err("unwritten".into());
                 }
-                let temp = Temp { parent: self, leaf };
+                let temp = Temp {
+                    parent: self,
+                    leaf,
+                    draft: hash(bytes),
+                };
                 let mut file = unsafe { fs::File::from_raw_fd(fd) };
                 file.write_all(bytes).map_err(|_| "unwritten")?;
                 // Preserve executable/read permissions, without carrying setuid or setgid bits into newly authored code.
@@ -351,9 +391,91 @@ mod disk {
     pub struct Temp<'a> {
         parent: &'a Parent,
         leaf: CString,
+        // The hash of the draft this entry was made from, so a rollback can tell whether what it swapped out of the
+        // destination is still the draft or a newer version some other writer put there.
+        draft: String,
     }
     impl Temp<'_> {
-        pub fn replace(self) -> Result<(), String> {
+        // Exchange the draft with the entry, then read what the exchange displaced. If those bytes are not the version
+        // the person opened, a writer got in after the last check: exchange back, so their bytes are the file again,
+        // and report what they wrote. Where the platform cannot exchange, fall back to a plain rename, which keeps
+        // the check done just before it as the only guard.
+        pub fn replace_if(self, expected: &str) -> Result<Option<String>, String> {
+            match self.swap() {
+                Ok(()) => {}
+                // Only a kernel or volume that cannot exchange falls back. Any other failure (the file removed or
+                // renamed by a local writer, an interrupted call) must not turn into an unconditional rename that
+                // would discard that writer's change.
+                Err(e) if matches!(e, libc::ENOSYS | libc::EINVAL | libc::ENOTSUP | libc::EOPNOTSUPP) => {
+                    return self.replace().map(|_| None);
+                }
+                Err(_) => return Err("unwritten".into()),
+            }
+            let displaced = match self.parent.read_leaf(&self.leaf) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    self.rollback()?;
+                    return Err(e);
+                }
+            };
+            let latest = hash(&displaced);
+            if latest != expected {
+                self.rollback()?;
+                return Ok(Some(latest));
+            }
+            // The displaced original is now the temporary entry, which dropping `self` unlinks.
+            Ok(None)
+        }
+        // Exchange back so the other writer's bytes are the file again. If that fails after retries, the draft
+        // stays at the destination, so the displaced bytes must stay recoverable: the temporary entry is kept on
+        // disk (its drop is skipped) and the word says so, instead of claiming nothing was written.
+        //
+        // A successful exchange back moves whatever was at the destination into the temporary entry. Normally that
+        // is the draft, which dropping `self` unlinks. If a local writer replaced the destination meanwhile, it is
+        // their newer edit instead, and unlinking it would lose it: the entry is kept and the same word is given.
+        fn rollback(self) -> Result<(), String> {
+            #[cfg(test)]
+            BEFORE_ROLLBACK.with(|h| {
+                if let Some(f) = h.borrow().as_ref() {
+                    f()
+                }
+            });
+            for _ in 0..3 {
+                if self.swap().is_ok() {
+                    let moved = self.parent.read_leaf(&self.leaf);
+                    if matches!(&moved, Ok(b) if hash(b) == self.draft) {
+                        return Ok(());
+                    }
+                    break;
+                }
+            }
+            std::mem::forget(self);
+            Err("displaced_kept".into())
+        }
+        fn swap(&self) -> Result<(), i32> {
+            let (fd, a, b) = (
+                self.parent.folder.as_raw_fd(),
+                self.leaf.as_ptr(),
+                self.parent.leaf.as_ptr(),
+            );
+            #[cfg(target_os = "macos")]
+            let result = unsafe { libc::renameatx_np(fd, a, fd, b, libc::RENAME_SWAP) };
+            #[cfg(target_os = "linux")]
+            let result = unsafe {
+                libc::syscall(libc::SYS_renameat2, fd, a, fd, b, libc::RENAME_EXCHANGE) as i32
+            };
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            let result = {
+                let _ = (fd, a, b);
+                -1
+            };
+            if result == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO))
+            }
+        }
+        fn replace(&self) -> Result<(), String> {
             if unsafe {
                 libc::renameat(
                     self.parent.folder.as_raw_fd(),
@@ -442,7 +564,7 @@ mod disk {
         pub fn prepare(&self, _: &[u8]) -> Result<Self, String> {
             Err("write_unsupported".into())
         }
-        pub fn replace(self) -> Result<(), String> {
+        pub fn replace_if(self, _: &str) -> Result<Option<String>, String> {
             Err("write_unsupported".into())
         }
         pub fn create(self) -> Result<(), String> {
@@ -510,6 +632,90 @@ mod tests {
             "saved"
         );
         assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "my draft");
+        fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn item278m_a_writer_landing_just_before_the_replacement_is_not_overwritten() {
+        let (home, wt) = lane("edit-race");
+        let dir = wt.to_str().unwrap();
+        let old = read(&home, dir, "a.txt").unwrap().hash.unwrap();
+        // Two writers: one that replaces the entry, one that writes the same inode in place.
+        for (n, in_place) in [(1, false), (2, true)] {
+            fs::write(wt.join("a.txt"), "opened").unwrap();
+            let opened = hash(b"opened");
+            let theirs = format!("their words {n}");
+            let words = theirs.clone();
+            BEFORE_REPLACE.with(|h| {
+                *h.borrow_mut() = Some(Box::new(move |real: &Path| {
+                    if in_place {
+                        fs::write(real, &words).unwrap();
+                    } else {
+                        fs::write(real.with_extension("new"), &words).unwrap();
+                        fs::rename(real.with_extension("new"), real).unwrap();
+                    }
+                }));
+            });
+            let got = save(&home, dir, "a.txt", "my draft", &opened).unwrap();
+            BEFORE_REPLACE.with(|h| *h.borrow_mut() = None);
+            assert_eq!(got.status, "conflict");
+            assert_eq!(got.hash, hash(theirs.as_bytes()));
+            assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), theirs);
+            let temps = fs::read_dir(&wt)
+                .unwrap()
+                .filter(|e| {
+                    e.as_ref()
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".manut-edit")
+                })
+                .count();
+            assert_eq!(temps, 0);
+        }
+        let _ = old;
+        fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn item278m_a_rollback_keeps_an_edit_that_landed_after_the_exchange() {
+        let (home, wt) = lane("edit-after-exchange");
+        let dir = wt.to_str().unwrap();
+        fs::write(wt.join("a.txt"), "opened").unwrap();
+        let real = wt.join("a.txt");
+        BEFORE_REPLACE.with(|h| {
+            let real = real.clone();
+            *h.borrow_mut() = Some(Box::new(move |_: &Path| fs::write(&real, "first writer").unwrap()));
+        });
+        BEFORE_ROLLBACK.with(|h| {
+            let real = real.clone();
+            *h.borrow_mut() = Some(Box::new(move || fs::write(&real, "second writer").unwrap()));
+        });
+        let got = save(&home, dir, "a.txt", "my draft", &hash(b"opened"));
+        BEFORE_REPLACE.with(|h| *h.borrow_mut() = None);
+        BEFORE_ROLLBACK.with(|h| *h.borrow_mut() = None);
+        assert_eq!(got.err().as_deref(), Some("displaced_kept"));
+        // The first writer's bytes are the file again, and the second writer's edit survives in the kept entry.
+        assert_eq!(fs::read_to_string(&real).unwrap(), "first writer");
+        let kept: Vec<String> = fs::read_dir(&wt)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(".manut-edit"))
+            .map(|p| fs::read_to_string(p).unwrap())
+            .collect();
+        assert_eq!(kept, vec!["second writer".to_string()]);
+        fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn item278m_a_file_removed_before_the_exchange_is_not_recreated_from_the_draft() {
+        let (home, wt) = lane("edit-removed");
+        let dir = wt.to_str().unwrap();
+        fs::write(wt.join("a.txt"), "opened").unwrap();
+        BEFORE_REPLACE.with(|h| {
+            *h.borrow_mut() = Some(Box::new(|real: &Path| fs::remove_file(real).unwrap()));
+        });
+        let got = save(&home, dir, "a.txt", "my draft", &hash(b"opened"));
+        BEFORE_REPLACE.with(|h| *h.borrow_mut() = None);
+        assert_eq!(got.err().as_deref(), Some("unwritten"));
+        assert!(!wt.join("a.txt").exists());
         fs::remove_dir_all(home).unwrap();
     }
     #[test]
