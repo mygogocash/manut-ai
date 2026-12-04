@@ -37,10 +37,10 @@ export function putMention(text: string, start: number, caret: number, member: M
   return { text: text.slice(0, start) + put + text.slice(end).replace(/^ /, ""), caret: start + put.length };
 }
 
-/** The box after the `@` row of the + menu: an `@` at the caret, with a space before it when a word ends there, so the
- *  `@` menu opens as it does when typed. */
-export function addAt(text: string, caret: number): { text: string; caret: number } {
-  const lead = caret > 0 && !/\s/.test(text[caret - 1]) ? " @" : "@";
+/** The box after the Teammate (`@`) or Skills (`$`) row of the + menu: the sign at the caret, with a space before it when a
+ *  word ends there, so its menu opens as it does when the sign is typed. */
+export function addAt(text: string, caret: number, sign: "@" | "$" = "@"): { text: string; caret: number } {
+  const lead = caret > 0 && !/\s/.test(text[caret - 1]) ? ` ${sign}` : sign;
   return { text: text.slice(0, caret) + lead + text.slice(caret), caret: caret + lead.length };
 }
 

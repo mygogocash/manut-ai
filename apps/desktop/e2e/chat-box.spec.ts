@@ -87,7 +87,8 @@ test.describe("Kit's chat", () => {
     await lane(page);
     await page.getByTestId("attach").click();
     const menu = page.getByTestId("attach-menu");
-    await expect(menu.getByRole("menuitem")).toHaveText([/^Add photos and files/, /^Folder/, /Actions and skills/, /^Bring context from…$/]);
+    // the flow's words and keys (item 324); a lane's session box has no `$` list, so no Skills row
+    await expect(menu.getByRole("menuitem")).toHaveText([/^FilesF$/, /^FolderO$/, /^Actions\/$/, /^Bring context from…$/]);
     await expect(page.getByTestId("attach-mention")).toHaveCount(0);
     // Folder: the native picker (the mock's stand-in), a chip, then a line of its own under the text
     await page.evaluate((root) => ((window as any).__manutPickFolder = `${root}/src`), ROOT);
@@ -208,7 +209,8 @@ test.describe("Buddy's chat in Practice", () => {
 
   test("Add context: a file's copy and a folder are named in the message, a teammate by @, and the demo's and agent's actions", async ({ page }) => {
     await page.getByTestId("attach").click();
-    await expect(page.getByTestId("attach-menu").getByRole("menuitem")).toHaveText([/^Add photos and files/, /^Folder/, /Mention a teammate/, /Actions and skills/, /^Bring context from…$/]);
+    // the flow's rows in its order, each with its key (item 324)
+    await expect(page.getByTestId("attach-menu").getByRole("menuitem")).toHaveText([/^FilesF$/, /^FolderO$/, /^Teammate@$/, /^Skills\$$/, /^Actions\/$/, /^Bring context from…$/]);
     // a file: the shell keeps a copy outside Buddy's folder, and the message names it, so the agent asks before reading
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("attach-files").click();
@@ -234,5 +236,37 @@ test.describe("Buddy's chat in Practice", () => {
     await page.getByTestId("attach-actions").click();
     await expect(page.getByTestId("composer")).toHaveValue("/");
     await expect(page.getByTestId("command-option").first()).toContainText("/approve");
+  });
+
+  test("the + menu by keyboard: Enter opens it on Files, the arrows walk it, a row's key picks it, Esc goes back to the + (item 324)", async ({ page }) => {
+    const plus = page.getByTestId("attach");
+    await plus.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("attach-files")).toBeFocused();
+    await expect(page.getByTestId("attach-files")).toHaveAttribute("aria-keyshortcuts", /^F (Meta|Control)\+O$/);
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByTestId("attach-folder")).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(page.getByTestId("attach-bring")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByTestId("attach-files")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("attach-menu")).toHaveCount(0);
+    await expect(plus).toBeFocused();
+    // a row's key: @ puts the sign in the box and its menu opens, as typing it does
+    await plus.press("Enter");
+    await page.keyboard.press("@");
+    await expect(page.getByTestId("attach-menu")).toHaveCount(0);
+    await expect(page.getByTestId("composer")).toHaveValue("@");
+    await expect(page.getByTestId("composer")).toBeFocused();
+    await expect(page.getByTestId("mention-option")).toHaveCount(4);
+    // O picks a folder; typed in the box, the same letter is only a letter
+    await page.getByTestId("composer").fill("");
+    await plus.click();
+    await page.keyboard.press("o");
+    await expect(page.getByTestId("folder-chip")).toHaveAttribute("data-path", "/home/you/Shop");
+    await page.getByTestId("composer").pressSequentially("so");
+    await expect(page.getByTestId("composer")).toHaveValue("so");
+    await expect(page.getByTestId("folder-chip")).toHaveCount(1);
   });
 });

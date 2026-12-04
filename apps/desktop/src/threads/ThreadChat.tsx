@@ -91,7 +91,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           onFolder={box ? pickFolder : undefined}
           mentions={box ? teammates(s.bots, bot.name) : undefined}
           actions={!!box}
-          rows={!!box}
+          // two rows, as in every chat (item 324)
+          rows
           voice={!!box}
           // a note or another chat's context made in this shop goes only to this shop's chats (item 97)
           scope={chatScope(key, s.shops.current, null, null)}

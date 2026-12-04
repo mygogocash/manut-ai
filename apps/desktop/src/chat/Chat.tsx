@@ -76,7 +76,8 @@ export function Chat() {
           onFolder={box ? pickFolder : undefined}
           mentions={box ? teammates(s.bots, bot.name) : undefined}
           actions={!!box}
-          rows={!!box}
+          // the box in two rows in every chat (item 324, the design system's Composer): the words across it, the bar under them
+          rows
           voice={!!box}
           // a note or another chat's context made in this shop goes only to this shop's chats (item 97)
           scope={chatScope(bot.name, s.shops.current, null, null)}

@@ -26,8 +26,9 @@
   cursor: default;
 }
 
-/* the + menu (a bot's chat): two rows, "Add photos and files" and "Plugins ›"; the plugins open in a submenu beside
-   it, bottom edges level. Above the whole composer, from its left edge. */
+/* the + menu: the rows that work in this chat (Files, Folder, Teammate, Skills, Actions, each with its key at the right),
+   Bring context from… and, in a bot's chat, its plugins in a submenu beside it, bottom edges level. Above the whole
+   composer, from its left edge. */
 .att-menu,
 .att-sub {
   padding: 5px;

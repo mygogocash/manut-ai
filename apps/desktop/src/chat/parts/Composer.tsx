@@ -294,6 +294,8 @@ export function Composer({
     };
   }, [wantSkills, skills, loadSkills, bot.name]);
   const names = useMemo(() => (skills ?? []).map((s) => s.name), [skills]);
+  // the + menu reads the same list when it opens, for its Skills row (item 324); the store asks once per member
+  const readSkills = useCallback(() => loadSkills(bot.name), [loadSkills, bot.name]);
   const threadCmd = onNewThread ? threadCommand(text) : null;
   const tokens = useMemo(() => {
     const found = findTokens(text, names);
@@ -387,6 +389,16 @@ export function Composer({
     placeCaret.current = r.caret;
     setCaret(r.caret);
     setMDismissed(null);
+    edit(r.text);
+    el?.focus();
+  };
+  /** Add context › Skills (item 324): a `$` at the caret, as if typed, so the member's skills open under it. */
+  const addSkill = () => {
+    const el = ref.current;
+    const r = addAt(text, el ? el.selectionStart : text.length, "$");
+    placeCaret.current = r.caret;
+    setCaret(r.caret);
+    setDismissed(null);
     edit(r.text);
     el?.focus();
   };
@@ -687,6 +699,8 @@ export function Composer({
       onManage={() => store.openPlugins(bot.name)}
       onFolder={onFolder ? () => void addFolder() : undefined}
       onMention={mentions?.length ? addMention : undefined}
+      onSkills={skillsOn ? addSkill : undefined}
+      readSkills={skillsOn ? readSkills : undefined}
       onActions={actions ? openActions : undefined}
       onBring={offline ? undefined : () => setBringing(true)}
     />

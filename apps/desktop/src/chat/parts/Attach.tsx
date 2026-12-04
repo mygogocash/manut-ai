@@ -1,6 +1,6 @@
 // Attaching files in the composer: the + button (one file picker, plus the bot's plugins in its chat), the chips row, the drop overlay on the chat,
 // and the files in the person's own sent bubble. Sending lives in the store (`sendWithFiles`).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { OutFile, SentFile } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
@@ -48,13 +48,28 @@ export function chipsFor(files: File[], have: number): Chip[] {
   });
 }
 
-const mod = () => (isMac() ? "⌘" : "Ctrl+");
+/** A row of the + menu that a key picks while the menu is open. */
+export type PlusRow = "files" | "folder" | "teammate" | "skills" | "actions";
+
+/** The row a key picks while the + menu is open (item 324, the flow's "press its letter"): F for Files and O for Folder, by
+ *  the key's place as well as its letter, so a Thai layout picks them too; @, $ and / as typed, the signs the box opens
+ *  those lists with. None with ⌘, Ctrl or Alt held, or while an input method is composing. */
+export function plusRowOf(e: { key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; isComposing?: boolean }): PlusRow | null {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return null;
+  if (e.key === "@") return "teammate";
+  if (e.key === "$") return "skills";
+  if (e.key === "/") return "actions";
+  if (e.code === "KeyF" || e.key.toLowerCase() === "f") return "files";
+  if (e.code === "KeyO" || e.key.toLowerCase() === "o") return "folder";
+  return null;
+}
 
 /** The + at the composer's left edge: Add context (item 80). Its menu has a row for each way of adding something that
- *  works in this chat, and no other: "Add photos and files" (one picker for every kind of file), "Folder" (named by its
- *  path, never copied), "Mention" (the `@` menu of the team) and "Actions" (the `/` menu of the agent's commands and
- *  skills), then, in a bot's chat, "Plugins ›", whose submenu beside it lists the bot's enabled plugins (a colour tile
- *  and the name; the description is the tooltip) and Manage plugins. Picking a plugin names it at the start of the
+ *  works in this chat, and no other, each with the key that picks it while the menu is open (item 324, the design system's
+ *  Composer): "Files" (F, one picker for every kind of file; ⌘O from anywhere in the chat), "Folder" (O, named by its path,
+ *  never copied), "Teammate" (@, the team's menu), "Skills" ($, the member's skills) and "Actions" (/, the agent's
+ *  commands and skills), then Bring context from… and, in a bot's chat, its plugins in a submenu beside the menu (a colour
+ *  tile and the name; the description is the tooltip) with Manage plugins. Picking a plugin names it at the start of the
  *  message. With files as its only row, the + opens the picker straight away. Pasting into the box and dropping on the
  *  chat add files too. */
 export function AttachButton({
@@ -65,6 +80,8 @@ export function AttachButton({
   onManage,
   onFolder,
   onMention,
+  onSkills,
+  readSkills,
   onActions,
   onBring,
 }: {
@@ -77,22 +94,38 @@ export function AttachButton({
   onManage?: () => void;
   /** Folder: the chat picks a folder and names it in the message. */
   onFolder?: () => void;
-  /** Mention: the `@` menu opens in the box. */
+  /** Teammate: the `@` menu opens in the box. */
   onMention?: () => void;
+  /** Skills: the `$` menu of the member's skills opens in the box. Its row shows once `readSkills`, asked when the menu
+   *  opens, finds any, so a member with none (Connected lists none) has no row that would open nothing. */
+  onSkills?: () => void;
+  readSkills?: () => Promise<readonly unknown[]>;
   /** Actions: the `/` menu opens in the box. */
   onActions?: () => void;
   /** Bring context from… (item 97): another chat's context as a chip. Only in a + that already opens a menu: a + whose one row
    *  is files still opens the file picker at once. */
   onBring?: () => void;
 }) {
+  // Skills is not counted: its row shows only once the list is read, so a + whose other row is files still opens the picker
   const menu = !!(plugins || onFolder || onMention || onActions);
   const input = useRef<HTMLInputElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
+  const plus = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState(false);
   const [rows, setRows] = useState<PluginRow[] | null>(null);
+  const [hasSkills, setHasSkills] = useState(false);
+  // what each row's key picks now (kept current after every render, below), read by the keydown listener of the open menu
+  const picks = useRef<Partial<Record<PlusRow, () => void>>>({});
   useEffect(() => {
     if (!open) setSub(false);
+  }, [open]);
+  // the menu opened from the keyboard (Enter or Space on the +): its first row takes the focus, as a menu's does
+  const focusFirst = useRef(false);
+  useEffect(() => {
+    if (!open || !focusFirst.current) return;
+    focusFirst.current = false;
+    wrap.current?.querySelector<HTMLButtonElement>(".att-menu > [role=menuitem]")?.focus();
   }, [open]);
   // → or Enter on "Plugins ›": the first row of the submenu takes the focus once the plugins have been read
   const focusSub = useRef(false);
@@ -123,8 +156,18 @@ export function AttachButton({
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        // a row had the focus: it goes back to the +, not to the page
+        if (wrap.current?.contains(document.activeElement)) plus.current?.focus();
         setOpen(false);
+        return;
       }
+      // a row's key (plusRowOf), unless it is going into a field: the box's own @, $ and / stay words there
+      if ((e.target as HTMLElement | null)?.closest?.("textarea, input, [contenteditable='true']")) return;
+      const row = plusRowOf(e);
+      const pick = row ? picks.current[row] : undefined;
+      if (!pick) return;
+      e.preventDefault();
+      pick();
     };
     document.addEventListener("mousedown", down);
     document.addEventListener("keydown", key);
@@ -146,6 +189,20 @@ export function AttachButton({
     };
   }, [open, plugins]);
 
+  // the member's skills, read when the menu opens (the store asks once per member): the Skills row is there when it has any
+  const skillsRow = !!onSkills;
+  useEffect(() => {
+    if (!open || !readSkills || !skillsRow) return;
+    let live = true;
+    readSkills().then(
+      (list) => live && setHasSkills(list.length > 0),
+      () => live && setHasSkills(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, readSkills, skillsRow]);
+
   const picked = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = [...(e.target.files ?? [])];
     e.target.value = "";
@@ -155,15 +212,42 @@ export function AttachButton({
     setOpen(false);
     input.current?.click();
   };
-  /** A row that hands the focus back to the box (Folder, Mention, Actions): the menu closes first. */
+  /** A row that hands the focus back to the box (Folder, Teammate, Skills, Actions): the menu closes first. */
   const then = (fn: () => void) => () => {
     setOpen(false);
     fn();
   };
 
+  // the flow's rows in its order, each with the key that picks it (plusRowOf); a row that does not work in this chat is not here
+  const keyed: { row: PlusRow; id: string; icon: ReactNode; label: string; key: string; pick: (() => void) | undefined }[] = [
+    { row: "files", id: "attach-files", icon: <ClipIcon />, label: t("cmp.plus.files"), key: "F", pick: onFiles ? pickFiles : undefined },
+    { row: "folder", id: "attach-folder", icon: <FolderGlyph />, label: t("box.folder"), key: "O", pick: onFolder ? then(onFolder) : undefined },
+    { row: "teammate", id: "attach-mention", icon: <Icon name="at-sign" />, label: t("cmp.plus.teammate"), key: "@", pick: onMention ? then(onMention) : undefined },
+    { row: "skills", id: "attach-skills", icon: <Icon name="sparkle" />, label: t("cmp.plus.skills"), key: "$", pick: onSkills && hasSkills ? then(onSkills) : undefined },
+    { row: "actions", id: "attach-actions", icon: <Icon name="square-slash" />, label: t("cmp.plus.actions"), key: "/", pick: onActions ? then(onActions) : undefined },
+  ];
+  const shown = keyed.filter((r) => r.pick);
+  useEffect(() => {
+    picks.current = {};
+    for (const r of shown) picks.current[r.row] = r.pick;
+  });
+
+  /** ↑ and ↓ walk the menu's own rows, Home and End go to its ends (the plugins submenu keeps its own keys). */
+  const walk = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || (e.target as HTMLElement).closest(".att-sub")) return;
+    const items = [...(wrap.current?.querySelectorAll<HTMLButtonElement>(".att-menu > [role=menuitem]") ?? [])];
+    if (!items.length) return;
+    e.preventDefault();
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next =
+      e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (at + 1) % items.length : (at <= 0 ? items.length : at) - 1;
+    items[next].focus();
+  };
+
   return (
     <div className="att-wrap" ref={wrap}>
       <button
+        ref={plus}
         type="button"
         className="att-plus"
         aria-label={onFolder || onMention || onActions ? t("box.addContext") : t("att.attach")}
@@ -171,49 +255,37 @@ export function AttachButton({
         aria-haspopup={menu ? "menu" : undefined}
         aria-expanded={menu ? open : undefined}
         disabled={disabled}
-        onClick={() => (menu ? setOpen((o) => !o) : input.current?.click())}
+        onClick={(e) => {
+          if (!menu) return input.current?.click();
+          // a click made with Enter or Space has no pointer behind it (detail 0): the first row takes the focus
+          if (!open && e.detail === 0) focusFirst.current = true;
+          setOpen((o) => !o);
+        }}
         data-testid="attach"
       >
         <PlusIcon />
       </button>
       <input ref={input} type="file" multiple hidden onChange={picked} data-testid="attach-file-input" />
       {open && (
-        <div className="att-menu" role="menu" data-testid="attach-menu">
-          {onFiles && (
-            <button type="button" role="menuitem" className="att-row" onClick={pickFiles} onMouseEnter={() => setSub(false)} data-testid="attach-files">
-              <span className="att-ic">
-                <ClipIcon />
-              </span>
-              <span className="att-n">{t("att.addFiles")}</span>
-              <kbd>{mod()}O</kbd>
-            </button>
-          )}
-          {onFolder && (
-            <button type="button" role="menuitem" className="att-row" onClick={then(onFolder)} onMouseEnter={() => setSub(false)} data-testid="attach-folder">
-              <span className="att-ic">
-                <FolderGlyph />
-              </span>
-              <span className="att-n">{t("box.folder")}</span>
-            </button>
-          )}
-          {onMention && (
-            <button type="button" role="menuitem" className="att-row" onClick={then(onMention)} onMouseEnter={() => setSub(false)} data-testid="attach-mention">
+        <div className="att-menu" role="menu" onKeyDown={walk} data-testid="attach-menu">
+          {shown.map((r) => (
+            <button
+              key={r.row}
+              type="button"
+              role="menuitem"
+              className="att-row"
+              aria-keyshortcuts={r.row === "files" ? `F ${isMac() ? "Meta" : "Control"}+O` : r.key}
+              onClick={r.pick}
+              onMouseEnter={() => setSub(false)}
+              data-testid={r.id}
+            >
               <span className="att-ic" aria-hidden="true">
-                <Icon name="at-sign" />
+                {r.icon}
               </span>
-              <span className="att-n">{t("box.mention")}</span>
-              <kbd>@</kbd>
+              <span className="att-n">{r.label}</span>
+              <kbd aria-hidden="true">{r.key}</kbd>
             </button>
-          )}
-          {onActions && (
-            <button type="button" role="menuitem" className="att-row" onClick={then(onActions)} onMouseEnter={() => setSub(false)} data-testid="attach-actions">
-              <span className="att-ic" aria-hidden="true">
-                <Icon name="square-slash" />
-              </span>
-              <span className="att-n">{t("box.actions")}</span>
-              <kbd>/</kbd>
-            </button>
-          )}
+          ))}
           {onBring && (
             <button type="button" role="menuitem" className="att-row" onClick={then(onBring)} onMouseEnter={() => setSub(false)} data-testid="attach-bring">
               <span className="att-ic">
