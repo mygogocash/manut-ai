@@ -2028,6 +2028,23 @@ from afar (278g) are not built.
   `packages/machine-client/src/remote.ts` words every reason it does not list that way; 278f words `role` and draws the
   chip. `send`, moves, terminals and every start at the machine itself are untouched.
 
+#### What 278f built (4 Dec 2026)
+
+Picking by role, in the desktop and the browser's Mac tab (the phone app has no New thread form). Changing a role from
+afar (278g) is not built.
+
+- **The pick** (`packages/remote-channel/src/machinePick.ts`). `pickMachine` leaves out a machine kept for other projects,
+  and one kept for picking by name unless the person named it; it puts first a machine kept for the thread's project.
+  `leftOutByRole` names the machines that only their role left out.
+- **The clients' side** (`packages/machine-client/src/threads.ts`). `threadOffer` says `kept` for a machine picked
+  because of its role, `roleLeftOut` and `machineOptions` serve the chip and the list, and `startShown` answers `role` when
+  the machine refuses a start for it, after reading that machine's status again. `noteFor` words `role` on its own.
+- **What a person sees** (`src/machines/NewMachineThread.tsx`, `MachineWork.tsx`). The chip says "Freest: Studio Mac, kept
+  for this project", or names the machines left out for their role when none fits; the list greys a machine kept for other
+  projects with its role; a refused start says which machine is now kept for other projects. The machines page puts the
+  role in the line under a machine's name (`MachinesPage.tsx`, `roleWords.ts`).
+- Decisions: `docs/decisions/278f-pick-by-role.md`.
+
 ### 15. A project in an editor, on another machine
 
 `docs/t3code-parity.md` has T3 Code opening a project in VS Code on a remote host too. How T3 Code does that was not

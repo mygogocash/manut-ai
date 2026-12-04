@@ -74,7 +74,11 @@ const MESSAGE_KEYS = ["thread", "text", "note", "sentOnFrom"];
 /// The first line of a whole note starts with this, and its last line is exactly the end line: the lines Manut AI writes
 /// (the desktop's `buddyNote`, apps/desktop/src/jobs/reachMarks.ts). No other line may begin a second note, a mark, or any
 /// line that says Manut AI wrote it, so a note is one whole note and nothing else.
-const NOTE_HEAD = "[Manut AI: a note to Buddy]";
+const NOTE_HEAD = "[Manut AI: a note to Manut]";
+/// What the head said before item 320 (4 Dec 2026) named the assistant Manut in every word. A desktop that has not updated
+/// yet still writes it, and the model is told to be Manut now, so the API takes both for as long as such a desktop is in
+/// use rather than refuse the owner's note. The model reads the note as it came, kept for the one message and not stored.
+const NOTE_HEAD_BEFORE_MANUT = "[Manut AI: a note to Buddy]";
 const NOTE_END = "[End of the Manut AI note]";
 const NOTE_LINE = "[Manut AI:";
 /// The longest note, in characters (code points). The desktop's own is shorter (1,900).
@@ -96,14 +100,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/// Whether `note` is one whole note: text of at most NOTE_MAX_CHARS characters whose first line starts with NOTE_HEAD, whose
+/// Whether `note` is one whole note: text of at most NOTE_MAX_CHARS characters whose first line starts with NOTE_HEAD (or the
+/// head it had before item 320, NOTE_HEAD_BEFORE_MANUT), whose
 /// last line is exactly NOTE_END, and with no line between that starts with `[Manut AI:` or is the end line (leading blanks
 /// do not hide either). Anything else is refused, so what rides with a message is never more or less than a note.
 function isWholeNote(note: unknown): note is string {
   if (typeof note !== "string" || [...note].length > NOTE_MAX_CHARS) return false;
   const lines = note.split(LINE_BREAK);
   // one line cannot both start with the head and be the end line, so a note has at least two
-  if (!lines[0]!.startsWith(NOTE_HEAD) || lines[lines.length - 1] !== NOTE_END) return false;
+  const first = lines[0]!;
+  if (!(first.startsWith(NOTE_HEAD) || first.startsWith(NOTE_HEAD_BEFORE_MANUT)) || lines[lines.length - 1] !== NOTE_END) return false;
   return lines.slice(1, -1).every((line) => !line.trimStart().startsWith(NOTE_LINE) && line.trim() !== NOTE_END);
 }
 

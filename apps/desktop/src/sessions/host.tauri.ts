@@ -424,6 +424,12 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const { invoke } = await this.core();
     return readKept(await invoke<unknown>("lane_list", { cwd }));
   }
+  async laneStatus(worktree: string) {
+    const { invoke } = await this.core();
+    const got = readKept([await invoke<unknown>("lane_status", { worktree })])[0];
+    if (!got) throw new Error("unread");
+    return got;
+  }
   async laneProjects() {
     const { invoke } = await this.core();
     const got = await invoke<unknown>("lane_projects");

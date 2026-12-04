@@ -2,6 +2,7 @@
 // what a member's face looks like and which of the kit's states it shows. Avatar.tsx draws it; face.css holds the kit's
 // styles and moves. A face is drawn like the mark, a person in profile in the mark's ink on the member's own colour, and
 // Buddy keeps the blue face (AUTHORING.md, "Team faces").
+import { BUDDY } from "../lib/lead";
 import type { AppState } from "../state/store";
 import { selectAsks } from "../state/store";
 import { asksOf, memberStatus, type MemberStatus } from "../pages/team";
@@ -26,8 +27,9 @@ export function faceState(status: MemberStatus): FaceState | null {
   return STATE_OF[status];
 }
 
-/** The member who is Buddy: the lead, whom every runtime lists by this name (runtime/http/view.ts `TEAM`). */
-export const BUDDY = "buddy";
+// Manut's id and how a person reads an id are in lib/lead.ts, since the state layer needs them and this file imports the store; they
+// are exported from here as well, where the faces' code has always found them.
+export { BUDDY, shownId } from "../lib/lead";
 
 /** The kit's hair shapes (KitFaces, "Hair"), each a `d` for the face's `fh` path, word for word. */
 export const HAIR = {

@@ -34,6 +34,7 @@ import { usePlace } from "../palette/places";
 import { getHost } from "../sessions/host";
 import { openFolderInEditor } from "./editor";
 import { KeptLanes, useLaneProjects } from "./KeptLanes";
+import { LaneFolderRemove } from "./LaneFolderRemove";
 import { setLaneView, useLaneView, type LaneView } from "./laneView";
 import { LaneSync } from "./LaneSync";
 import { MainMoved } from "./MainMoved";
@@ -267,6 +268,7 @@ function LaneBelow({ root, row, backOpen, onCloseBack }: { root: string; row: La
       {own && row.worktree && <LaneSync worktree={row.worktree} mark={`${row.status}:${row.lastAt ?? 0}`} />}
       {own && <MainMoved root={root} {...(row.dir ? { dir: row.dir } : {})} base={own.base} branch={own.branch} lane={row.id} />}
       {own && row.worktree && <LaneReview root={root} worktree={row.worktree} branch={own.branch} title={row.title} />}
+      {own && row.worktree && <LaneFolderRemove worktree={row.worktree} status={row.status} />}
     </>
   );
 }
@@ -342,6 +344,7 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
               setEditorWhy("");
               void openFolderInEditor(getHost(), root).catch((e: unknown) => setEditorWhy(e instanceof Error ? e.message : ""));
             },
+            folder: root,
           }
         : null,
     [root],
