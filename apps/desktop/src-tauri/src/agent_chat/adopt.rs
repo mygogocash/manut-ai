@@ -36,6 +36,53 @@ type Out = Box<dyn FnMut(ChatOut) + Send>;
 #[derive(Clone)]
 pub(crate) struct Page {
     inner: Arc<Mutex<Held>>,
+    gate: Arc<SendGate>,
+}
+
+/// Held by one thread while it hands the chat a message and journals it, so the chat's reader threads wait to record and journal
+/// the agent's events until the person's message is in the journal first. A thread that holds it passes through its own events
+/// (an adapter may emit while it is being written to), so the sender never waits on itself.
+#[derive(Default)]
+pub(crate) struct SendGate {
+    owner: Mutex<Option<std::thread::ThreadId>>,
+    freed: std::sync::Condvar,
+}
+
+impl SendGate {
+    /// Wait until no other thread is sending, then hold the gate until the returned guard drops.
+    pub(crate) fn enter(self: &Arc<Self>) -> SendGuard {
+        let me = std::thread::current().id();
+        let mut owner = self.owner.lock().unwrap_or_else(|e| e.into_inner());
+        while owner.is_some_and(|o| o != me) {
+            owner = self.freed.wait(owner).unwrap_or_else(|e| e.into_inner());
+        }
+        let first = owner.is_none();
+        *owner = Some(me);
+        SendGuard { gate: self.clone(), first }
+    }
+
+    /// Wait while another thread is sending; take nothing.
+    fn pass(&self) {
+        let me = std::thread::current().id();
+        let mut owner = self.owner.lock().unwrap_or_else(|e| e.into_inner());
+        while owner.is_some_and(|o| o != me) {
+            owner = self.freed.wait(owner).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+pub(crate) struct SendGuard {
+    gate: Arc<SendGate>,
+    first: bool,
+}
+
+impl Drop for SendGuard {
+    fn drop(&mut self) {
+        if self.first {
+            *self.gate.owner.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            self.gate.freed.notify_all();
+        }
+    }
 }
 
 /// Each chat's ordinals begin in a room of their own, so two chats of one session that reach a turn end at the same count still
@@ -115,7 +162,12 @@ impl Page {
             exit: None,
             journal: None,
         };
-        Page { inner: Arc::new(Mutex::new(held)) }
+        Page { inner: Arc::new(Mutex::new(held)), gate: Arc::default() }
+    }
+
+    /// The gate a send holds while the chat takes a message and the journal gets it ([`super::ChatSessions::input`]).
+    pub(crate) fn send_gate(&self) -> Arc<SendGate> {
+        self.gate.clone()
     }
 
     /// Keep every event of this chat in the app's journal too (item 217), under its SESSIONS id. A chat with no such id keeps
@@ -145,7 +197,12 @@ impl Page {
     {
         self.held().out = Some(Box::new(out));
         let inner = self.inner.clone();
-        move |o| inner.lock().unwrap_or_else(|e| e.into_inner()).take(o)
+        let gate = self.gate.clone();
+        move |o| {
+            // waited for before the record's lock is taken, so a sender never waits on a reader that holds it
+            gate.pass();
+            inner.lock().unwrap_or_else(|e| e.into_inner()).take(o)
+        }
     }
 
     /// Keep nothing more for this chat, and forget what was kept: it cannot be adopted.
@@ -326,6 +383,23 @@ mod tests {
         let s2 = seen.clone();
         let sink = p.recorder(move |o| s2.lock().unwrap().push(o));
         (p, seen, sink)
+    }
+
+    /// An event another thread emits while a message is being sent waits for the send, so a reply can never reach the journal or
+    /// the record before the message it answers; the sending thread's own events pass through.
+    #[test]
+    fn an_event_from_another_thread_waits_for_a_send_in_progress() {
+        let (p, seen, mut sink) = page(CHAT_RECORD);
+        let gate = p.send_gate();
+        let sending = gate.enter();
+        sink(ChatOut::Event(json!({"event": "turn.start"})));
+        assert_eq!(seen.lock().unwrap().len(), 1, "the sender's own thread is never held up");
+        let reader = std::thread::spawn(move || sink(ChatOut::Event(json!({"event": "message", "id": "m1", "text": "hi"}))));
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert_eq!(seen.lock().unwrap().len(), 1, "the reader waits while the message is being taken");
+        drop(sending);
+        reader.join().unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
     fn adopt(p: &Page, pending: &[&str]) -> Vec<ChatOut> {

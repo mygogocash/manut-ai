@@ -156,6 +156,9 @@ impl AgentAsks {
                 let options = vec![ApprovalOption { id: "answer".into(), label: Some("answer".into()), effect: "approve".into() }];
                 self.open(chat, &rid, options, json!({ "request_id": rid, "question": s(event, "question") }));
             }
+            // The shell's own word that a press was decided and not delivered (`undelivered`): that record is already decided, so
+            // there is nothing to withdraw, and the request id may by now name a newer ask that this old press must not close.
+            "prompt.expired" if event.get("undelivered").and_then(Value::as_bool) == Some(true) => {}
             "prompt.expired" | "approval.resolved" | "clarify.resolved" => self.withdraw(chat, &rid),
             _ => {}
         }
@@ -319,6 +322,22 @@ mod tests {
         let phone = Answer { by: "phone:dev-1".into(), ..press("c2", "r1", "deny") };
         assert_eq!(asks.answer(1, &phone, || { sent.fetch_add(1, Ordering::SeqCst); Ok(()) }), Receipt::Refused { code: "already_decided".into(), decided_by: Some("local:owner".into()), option: Some("once".into()) });
         assert_eq!(sent.load(Ordering::SeqCst), 1, "one answer reached the agent");
+        assert!(asks.open_ids(1).is_empty());
+    }
+
+    #[test]
+    fn an_undelivered_expiry_does_not_withdraw_a_newer_ask_that_reused_the_request_id() {
+        let asks = AgentAsks::default();
+        asks.observe(1, &approval("r1"));
+        assert_eq!(asks.answer(1, &press("c1", "r1", "once"), || Err("pipe closed".into())), Receipt::Undelivered { why: "pipe closed".into() });
+        // the adapter opens a new ask under the same id before the failed press's expiry is observed
+        asks.observe(1, &approval("r1"));
+        asks.observe(1, &json!({"event": "prompt.expired", "request_id": "r1", "reason": "cancelled", "undelivered": true}));
+        assert_eq!(asks.open_ids(1), ["r1"], "the new ask is still open");
+        assert_eq!(asks.answer(1, &press("c2", "r1", "once"), ok), Receipt::Accepted);
+        // an expiry the agent itself sent still withdraws
+        asks.observe(1, &approval("r2"));
+        asks.observe(1, &json!({"event": "prompt.expired", "request_id": "r2", "reason": "cancelled"}));
         assert!(asks.open_ids(1).is_empty());
     }
 

@@ -59,7 +59,7 @@ pub struct ChatSessions {
     /// and what the person sent it. None for Buddy's chats and in tests that do not ask for one.
     journal: Mutex<Option<Arc<crate::session_core::journal::Journal>>>,
     /// The SESSIONS id of each journalled chat, by chat id, so the person's own messages join its journal ([`ChatSessions::input`]).
-    journaled: Mutex<HashMap<u32, String>>,
+    journaled: Mutex<HashMap<u32, (String, Arc<super::adopt::SendGate>)>>,
     /// What the core does at each turn's end of a chat a page may take up (item 219, `session_core/turn_end.rs`). None for
     /// Buddy's chats and in tests that do not ask for one.
     turn_end: Mutex<Option<Arc<crate::session_core::turn_end::TurnEnd>>>,
@@ -351,7 +351,7 @@ impl ChatSessions {
             }
         };
         if let (Some(_), Some(session)) = (self.journal(), page.session()) {
-            self.journaled.lock().unwrap().insert(id, session);
+            self.journaled.lock().unwrap().insert(id, (session, page.send_gate()));
         }
         let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone());
         match adapter {
@@ -1055,11 +1055,14 @@ impl ChatSessions {
         // what the person sent joins the chat's journal (item 217) once the chat has taken it, since an agent's events never
         // repeat the person's message and a journal without them could not draw the chat again
         let sent = match &input {
-            Input::Send { text, id: local, .. } => self.journaled.lock().unwrap().get(&id).cloned().map(|session| (session, text.clone(), local.clone())),
+            Input::Send { text, id: local, .. } => self.journaled.lock().unwrap().get(&id).cloned().map(|(session, gate)| (session, gate, text.clone(), local.clone())),
             _ => None,
         };
+        // The chat's reader threads wait for this gate before they journal the agent's events, so the reply of a message that was
+        // taken always follows it in the journal, and a message the chat refused is never journaled at all.
+        let _sending = sent.as_ref().map(|(_, gate, ..)| gate.enter());
         let taken = self.input_now(id, input);
-        if let (Ok(()), Some((session, text, local)), Some(j)) = (&taken, sent, self.journal()) {
+        if let (Ok(()), Some((session, _, text, local)), Some(j)) = (&taken, sent, self.journal()) {
             j.append(&session, json!({"event": "user.message", "id": local, "text": text}));
         }
         taken
