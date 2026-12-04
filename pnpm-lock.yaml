@@ -303,6 +303,9 @@ importers:
       '@manut/env-example':
         specifier: workspace:*
         version: link:../../packages/env-example
+      '@manut/faces':
+        specifier: workspace:*
+        version: link:../../packages/faces
       '@manut/format':
         specifier: workspace:*
         version: link:../../packages/format

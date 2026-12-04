@@ -5,6 +5,7 @@ import type { Place } from "./navigation";
 import { t as tr, type Lang } from "../i18n";
 import type { FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
+import type { FacePick } from "@manut/faces";
 import type {
   Away,
   ApprovalChoice,
@@ -178,6 +179,8 @@ export type Action =
   | { type: "ui.closeSettings" }
   | { type: "system.note"; bot: string; text: string; now: number; detail?: { label: string; text: string } }
   | { type: "ui.pin"; bot: string; on: boolean }
+  /** A member's look as the look editor saved it (item 322), or null to draw the member in its own default look again. */
+  | { type: "ui.face"; bot: string; pick: FacePick | null }
   | { type: "ui.roster"; roster: string[] }
   /** A sidebar row moved (drag or ⌥↑/⌥↓): the pin list and roster in their new order. */
   | { type: "ui.order"; pinned: string[]; roster: string[] }
@@ -941,6 +944,11 @@ export function reduce(state: AppState, a: Action): AppState {
     case "ui.pin": {
       const rest = state.ui.pinned.filter((b) => b !== a.bot);
       return { ...state, ui: { ...state.ui, pinned: a.on ? [...rest, a.bot] : rest } };
+    }
+    case "ui.face": {
+      // A new object each time, so every face that reads the looks draws again, and only then (src/ui/face.ts lookIn).
+      const { [a.bot]: _gone, ...rest } = state.ui.faces;
+      return { ...state, ui: { ...state.ui, faces: a.pick ? { ...rest, [a.bot]: a.pick } : rest } };
     }
     case "ui.roster":
       return { ...state, ui: { ...state.ui, roster: a.roster } };

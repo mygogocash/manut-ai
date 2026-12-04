@@ -1,0 +1,50 @@
+// The look editor's rules (item 322; the redesign's team flow, "Change a member's look and name"): what it opens on, what the
+// person has changed, why Save cannot be pressed, and the words that describe the face it draws. LookEditor.tsx draws them.
+import type { Accessory, FacePick, SwatchId } from "@manut/faces";
+import { lang, t, type Key } from "../i18n";
+
+/** What the editor holds while the person chooses: a colour of the set, a thing to wear and the name shown. */
+export interface LookDraft {
+  readonly colour: SwatchId;
+  readonly accessory: Accessory;
+  readonly name: string;
+}
+
+export function draftOf(pick: FacePick, name: string): LookDraft {
+  return { colour: pick.colour, accessory: pick.accessory, name };
+}
+
+/** A name as the runtime keeps it: its spaces squeezed to one and none at the ends (runtime/mock/host.ts `bots.rename`). */
+export const cleanName = (name: string) => name.split(/\s+/).filter(Boolean).join(" ");
+
+/** Whether what the face wears changed: its colour or its thing. */
+export const lookChanged = (from: LookDraft, to: LookDraft) => from.colour !== to.colour || from.accessory !== to.accessory;
+
+/** Whether the name changed, as the runtime would keep it: a space more at the end is no change. */
+export const nameChanged = (from: LookDraft, to: LookDraft) => cleanName(from.name) !== cleanName(to.name);
+
+export const changed = (from: LookDraft, to: LookDraft) => lookChanged(from, to) || nameChanged(from, to);
+
+/** Why the editor cannot save, or null when it can. Manut's own face is the logo and cannot be changed; a helper does not
+ *  change the owner's team; and while the app is not connected Save waits, as the flow asks, though the look itself is kept
+ *  on this computer: a change of name has to reach the runtime, and the look will travel with the team when it is synced. */
+export type SaveBlock = "manut" | "helper" | "offline" | null;
+
+export function saveBlock(o: { manut: boolean; helper: boolean; online: boolean }): SaveBlock {
+  if (o.manut) return "manut";
+  if (o.helper) return "helper";
+  return o.online ? null : "offline";
+}
+
+/** Whether a block leaves the choices open: offline the person may still try a look (only Save waits), but Manut's face and
+ *  a helper's view are shown as they are, with nothing to choose. */
+export const choicesOpen = (b: SaveBlock) => b === null || b === "offline";
+
+/** The words a screen reader reads for the face drawn: "Mali, peach, with a headset", or "Mali, peach" wearing nothing. The
+ *  colour is the swatch's own name, set in the sentence's case. `fallback` names a member whose name field is empty, which
+ *  the runtime reads as its default name. */
+export function lookWords(d: LookDraft, fallback: string): string {
+  const name = cleanName(d.name) || fallback;
+  const colour = t(`face.colour.${d.colour}` as Key).toLocaleLowerCase(lang());
+  return d.accessory === "none" ? t("face.altPlain", { name, colour }) : t("face.alt", { name, colour, with: t(`face.with.${d.accessory}` as Key) });
+}

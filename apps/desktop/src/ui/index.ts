@@ -1,5 +1,5 @@
 import "./ui.css";
-export { Avatar, WaitingFace } from "./Avatar";
+export { Avatar, DrawnFace, PersonFace, WaitingFace } from "./Avatar";
 export { IconButton } from "./IconButton";
 export { KeyCaps } from "./KeyCaps";
 export { Spinner } from "./Spinner";

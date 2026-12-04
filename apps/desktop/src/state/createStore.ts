@@ -64,7 +64,8 @@ import {
   type AppState,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
-import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState } from "./prefs";
+import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState, FACES_KEY } from "./prefs";
+import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
@@ -245,6 +246,9 @@ export interface Actions {
   closeSettings(): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
   pinBot(bot: string, on: boolean): void;
+  /** A member's look from the look editor (item 322), or null for its own default look again: every face of the member
+   *  draws it at once. Saved on this computer (`manut.faces`). */
+  setFaceLook(bot: string, pick: FacePick | null): void;
   /** Put a bot in the roster (the sidebar list) or take it out ("Remove from list"; the profile stays). The last
    *  listed bot is never taken out; taking out the open bot opens the first one left. Saved on this computer. */
   listBot(bot: string, on: boolean): void;
@@ -1454,6 +1458,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     pinBot(bot, on) {
       dispatch({ type: "ui.pin", bot, on });
       saveList("manut.pinned", state.ui.pinned);
+    },
+    setFaceLook(bot, pick) {
+      dispatch({ type: "ui.face", bot, pick });
+      try {
+        if (typeof localStorage !== "undefined") localStorage.setItem(FACES_KEY, JSON.stringify(state.ui.faces));
+      } catch {
+        /* no storage: the look holds for this run */
+      }
     },
     listBot,
     moveBot(bot, to) {

@@ -6,11 +6,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseCss } from "../theme/cssRules";
-import { CHAT_WIDTHS, DEFAULT_LOOK, LOOK_VERSION, parseLook, savedLook } from "./store";
+import { CHAT_WIDTHS, DEFAULT_LOOK, FACES_KEY, LOOK_VERSION, parseFaces, parseLook, savedLook } from "./store";
 
 describe("the saved look", () => {
   it("defaults to the board: open bubbles, medium text, the brand's colours and the board's column", () => {
-    expect(DEFAULT_LOOK).toEqual({ palette: "manut", bubbles: "open", text: "medium", width: "medium" });
+    expect(DEFAULT_LOOK).toEqual({ palette: "manut", bubbles: "open", text: "medium", width: "medium", faces: "move" });
     expect(parseLook(null)).toEqual(DEFAULT_LOOK);
   });
 
@@ -22,17 +22,45 @@ describe("the saved look", () => {
     expect(parseLook(JSON.stringify({ palette: "manut", bubbles: "open", text: "medium" }))).toEqual(DEFAULT_LOOK);
   });
 
-  it("keeps soft bubbles, small text, a chat width and a theme of the person's own chosen since", () => {
-    const look = { palette: "mine-ab12cd34", bubbles: "soft", text: "small", width: "wide" } as const;
+  it("keeps soft bubbles, small text, a chat width, still faces and a theme of the person's own chosen since", () => {
+    const look = { palette: "mine-ab12cd34", bubbles: "soft", text: "small", width: "wide", faces: "still" } as const;
     const saved = savedLook(look);
     expect(JSON.parse(saved)).toEqual({ ...look, v: LOOK_VERSION });
     expect(parseLook(saved)).toEqual(look);
   });
 
   it("falls back to the defaults for what it cannot read", () => {
-    expect(parseLook('{"palette":"neon","bubbles":"round","text":9,"width":"huge"}')).toEqual(DEFAULT_LOOK);
+    expect(parseLook('{"palette":"neon","bubbles":"round","text":9,"width":"huge","faces":"wiggle"}')).toEqual(DEFAULT_LOOK);
     expect(parseLook('{"palette":"mine-../x","width":7}')).toEqual(DEFAULT_LOOK);
     expect(parseLook("{not json")).toEqual(DEFAULT_LOOK);
+  });
+});
+
+describe("the members' chosen looks (item 322)", () => {
+  it("are kept on this computer under their own key, a choice of the set for each member", () => {
+    expect(FACES_KEY).toBe("manut.faces");
+    const saved = { nam: { colour: "mint", accessory: "glasses" }, "omh-tui": { colour: "rose", accessory: "none" } };
+    expect(parseFaces(JSON.stringify(saved))).toEqual(saved);
+    expect(parseFaces(null)).toEqual({});
+  });
+
+  it("drop what is not a colour of the set and a thing of the list, so nothing else saved there reaches a face", () => {
+    const raw = JSON.stringify({
+      nam: { colour: "mint", accessory: "glasses", fill: "url(javascript:x)" },
+      pim: { colour: "#ff0000", accessory: "beret" },
+      ton: { colour: "butter", accessory: "crown" },
+      kit: "sky",
+      "": { colour: "sky", accessory: "cap" },
+      ["x".repeat(129)]: { colour: "sky", accessory: "cap" },
+    });
+    expect(parseFaces(raw)).toEqual({ nam: { colour: "mint", accessory: "glasses" } });
+    for (const bad of ["[1,2]", '"nam"', "7", "null", "{not json"]) expect(parseFaces(bad), bad).toEqual({});
+  });
+
+  it("keep a member saved as __proto__ as an entry of its own, never as what the record is", () => {
+    const read = parseFaces('{"__proto__":{"colour":"mint","accessory":"none"}}');
+    expect(Object.getPrototypeOf(read)).toBe(Object.prototype);
+    expect(Object.keys(read)).toEqual(["__proto__"]);
   });
 });
 

@@ -8,6 +8,8 @@ import { shortTime } from "../app/time";
 import { lang, t, tx } from "../i18n";
 import { composing } from "../lib/ime";
 import { Icon } from "../ui/icons";
+import { BUDDY } from "../ui/face";
+import { LookEditor } from "../pages/LookEditor";
 
 const SIDE = 256;
 const KINDS = ["image/png", "image/jpeg", "image/webp"];
@@ -137,6 +139,46 @@ export function PictureActions({ ed }: { ed: ReturnType<typeof usePictureEditor>
         <span className="be-err" role="alert" data-testid="avatar-error">
           {ed.err}
         </span>
+      )}
+    </>
+  );
+}
+
+/** Edit look (item 322), beside Change picture: the look editor on this member, and its Saved once it saves, until the next
+ *  edit. The big face above still takes a picture, as it did before the redesign; this is the flow's way in from the member's
+ *  page. Not offered for Manut, whose face is the logo. */
+export function LookLink({ bot }: { bot: Bot }) {
+  const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState(false);
+  if (bot.name === BUDDY) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="be-link"
+        onClick={() => {
+          setSaved(false);
+          setOpen(true);
+        }}
+        aria-haspopup="dialog"
+        data-testid="look-edit"
+      >
+        {t("face.edit")}
+      </button>
+      {saved && (
+        <span className="be-saved" role="status" data-testid="look-saved">
+          {t("face.saved")}
+        </span>
+      )}
+      {open && (
+        <LookEditor
+          member={bot.name}
+          onClose={() => setOpen(false)}
+          onSaved={() => {
+            setOpen(false);
+            setSaved(true);
+          }}
+        />
       )}
     </>
   );
