@@ -23,7 +23,27 @@
 // Each workflow carries the digest of its file's exact text (item 91). A run starts only while that digest is the one the person
 // allowed (allow.ts), so the steps that run are always the ones they looked at: any change to the file, a space included, is a
 // file to look at again.
+//
+// Item 273: a step may also be one of three objects beside a message (a plain string, as before):
+//
+//   { "ask": "Look at the list of failing tests. Go on?" }   the run waits until the person presses Go on, or ends it
+//   { "wait": 30 }                                            the run waits that many minutes (1 to 1,440) before the next step
+//   { "if": "ALL TESTS PASS", "yes": 5, "no": 3 }             the next step is 5 when the agent's last answer holds those words,
+//                                                             else 3; a step number, or "end" to end the run as done
+//
+// `yes` and `no`, not `then` and `else`: an object with a `then` field reads as a promise to anything that awaits it.
+//
+// A jump only goes forward (to a later step's number) or ends the run, so a run never comes back to a step it has done: every
+// run has at most as many steps as the file, and no file can make a loop that keeps an agent working while nobody watches. Step
+// 1 is always a message, since it is the lane's first message.
+//
+// Item 273 too: `level` names how much Kit may do alone in the workflow's lane, one of the dial's three lower levels
+// ("asks_every_time", "edits_alone", "edits_and_safe_commands"). Without one the lane asks every time, as before. The lane
+// reads its asks at the lower of that level and the project's own dial, never above it (code/kitAsks.ts `workflowLevel`), and
+// with no kept rule, so a workflow file can never let Kit do more than the person let it do in that project by hand, and the
+// top level, which pushes and deletes alone, is not one a workflow may name.
 import { createRoutine, type RoutineRefusal, type Trigger } from "@manut/routine-rules";
+import { isWorkflowLevel, type WorkflowLevel } from "./level";
 import { sha256Hex } from "../runtime/http/sha256";
 import { isHookEvent, type HookEvent } from "./hooks";
 
@@ -33,8 +53,22 @@ const WORKFLOW_VERSION = 1;
 export const STEPS_MAX = 20;
 /** A step's length cap, in characters. */
 export const STEP_MAX = 4000;
+/** A wait step's longest wait, in minutes: a day. A longer gap is a schedule's job. */
+export const WAIT_MAX = 1440;
+/** The words an `if` step looks for: at most this many characters. */
+export const IF_MAX = 200;
 /** The fields a workflow file may have. Any other is refused by name, so a misspelt `shedule` is not quietly ignored. */
-const FIELDS = ["version", "name", "project", "agent", "steps", "schedule", "timeZone", "webhook"] as const;
+const FIELDS = ["version", "name", "project", "agent", "steps", "schedule", "timeZone", "webhook", "level"] as const;
+
+/** Where an `if` step goes: a step's number (1-based, as the person counts them on the card), or the run's end. */
+export type Jump = number | "end";
+
+/** One step of a workflow (item 273). `say` is a message to the agent, the only kind there was before. */
+export type Step =
+  | { kind: "say"; text: string }
+  | { kind: "ask"; text: string }
+  | { kind: "wait"; minutes: number }
+  | { kind: "if"; has: string; yes: Jump; no: Jump };
 
 type ScheduleTrigger = Extract<Trigger, { kind: "daily" | "weekly" | "monthly" }>;
 
@@ -46,7 +80,9 @@ export interface Workflow {
   project: string;
   /** The coding agent's id, as Settings › Providers lists it (`claude`, `codex`, ...). */
   agent: string;
-  steps: string[];
+  steps: Step[];
+  /** item 273: how much Kit may do alone in its lane, never above the project's own dial; none: it asks every time. */
+  level?: WorkflowLevel;
   /** When it runs by itself; none: only when Run now is pressed. */
   schedule?: ScheduleTrigger;
   /** The zone its time is in; none: this computer's. */
@@ -82,7 +118,15 @@ export type WorkflowWhy =
   | "webhook"
   | "duplicate"
   /** item 91: a character the card cannot show as it is read */
-  | "unseen";
+  | "unseen"
+  /** item 273: an object step that is not an ask, a wait or an if as file.ts reads them (`detail`: the step's number) */
+  | "stepform"
+  /** item 273: step 1 is not a message */
+  | "first"
+  /** item 273: an `if` step's jump is not a later step's number or "end" (`detail`: the step's number) */
+  | "jump"
+  /** item 273: `level` is not one of the levels a workflow may name */
+  | "level";
 
 /** One file of the folder as the page lists it: a workflow, or why it is not one (`detail`: the field, the step's number or the
  *  other file, as the reason's words need it). */
@@ -124,6 +168,43 @@ function routineWhy(name: string, trigger: unknown, timeZone: string): WorkflowW
   return made.ok ? null : (ROUTINE_WHY[made.reason] ?? "schedule");
 }
 
+/** A text of 1 to `max` characters once trimmed, or null. */
+const textOf = (v: unknown, max: number): string | null => {
+  const s = typeof v === "string" ? v.trim() : "";
+  return s && s.length <= max ? s : null;
+};
+
+/** Whether `keys` are exactly `want`, in any order: an `ask` with a stray `yes` is refused, not half read. */
+const exactly = (o: Record<string, unknown>, ...want: string[]) => Object.keys(o).length === want.length && want.every((k) => k in o);
+
+/** Step `i` (0-based) of `count` as written, or null when it is no step, or "jump" when it is an `if` whose jump goes back, to
+ *  itself or past the last step. */
+function readStep(s: unknown, i: number, count: number): Step | null | "jump" {
+  if (typeof s === "string") {
+    const text = textOf(s, STEP_MAX);
+    return text === null ? null : { kind: "say", text };
+  }
+  if (!isObject(s)) return null;
+  if (exactly(s, "ask")) {
+    const text = textOf(s.ask, STEP_MAX);
+    return text === null ? null : { kind: "ask", text };
+  }
+  if (exactly(s, "wait")) {
+    const m = s.wait;
+    return typeof m === "number" && Number.isInteger(m) && m >= 1 && m <= WAIT_MAX ? { kind: "wait", minutes: m } : null;
+  }
+  if (exactly(s, "if", "yes", "no")) {
+    const has = textOf(s.if, IF_MAX);
+    if (has === null) return null;
+    // forward only: a later step's number (this step is number i + 1), or the end
+    const jump = (j: unknown): Jump | null => (j === "end" ? "end" : typeof j === "number" && Number.isInteger(j) && j > i + 1 && j <= count ? j : null);
+    const yes = jump(s.yes);
+    const no = jump(s.no);
+    return yes === null || no === null ? "jump" : { kind: "if", has, yes, no };
+  }
+  return null;
+}
+
 /** Reads file `file`'s text as a workflow, checking every field. */
 export function readWorkflow(file: string, text: string): WorkflowFile {
   let v: unknown;
@@ -143,15 +224,19 @@ export function readWorkflow(file: string, text: string): WorkflowFile {
   if (!plainFolder(v.project)) return { file, why: "project" };
   if (typeof v.agent !== "string" || !/^[a-z][a-z0-9-]{0,39}$/.test(v.agent)) return { file, why: "agent" };
   if (!Array.isArray(v.steps) || v.steps.length === 0 || v.steps.length > STEPS_MAX) return { file, why: "steps" };
-  const steps: string[] = [];
+  const steps: Step[] = [];
   for (const [i, s] of v.steps.entries()) {
-    const step = typeof s === "string" ? s.trim() : "";
-    if (!step || step.length > STEP_MAX) return { file, why: "step", detail: String(i + 1) };
+    const step = readStep(s, i, v.steps.length);
+    if (step === "jump") return { file, why: "jump", detail: String(i + 1) };
+    if (!step) return { file, why: isObject(s) ? "stepform" : "step", detail: String(i + 1) };
     steps.push(step);
   }
+  if (steps[0].kind !== "say") return { file, why: "first" };
+  if (v.level !== undefined && !isWorkflowLevel(v.level)) return { file, why: "level" };
   if (v.timeZone !== undefined && (typeof v.timeZone !== "string" || routineWhy(name, { kind: "daily", at: "00:00" }, v.timeZone) === "zone")) return { file, why: "zone" };
   const workflow: Workflow = { file, name, project: v.project, agent: v.agent, steps, digest: sha256Hex(text) };
   if (typeof v.timeZone === "string") workflow.timeZone = v.timeZone;
+  if (isWorkflowLevel(v.level)) workflow.level = v.level;
   if (v.webhook !== undefined) {
     if (!isHookEvent(v.webhook)) return { file, why: "webhook" };
     workflow.webhook = v.webhook;

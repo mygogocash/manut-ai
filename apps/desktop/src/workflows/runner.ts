@@ -27,13 +27,22 @@
 // event as its `webhook`. Nothing of the delivery reaches the agent: the steps sent are the allowed ones. A delivery is taken at
 // most once (`noteDelivery` before anything starts), and one that comes while the workflow runs is kept as skipped, "Its last
 // run was still going", as a time that comes then is.
+//
+// Item 273: a step may wait for the person (`ask`), wait a while (`wait`) or choose the next step from the agent's last answer
+// (`if`, file.ts). `advance` walks from a finished step to the next message, ask or wait, passing each `if` on the way; every
+// jump goes forward, so it sees each step at most once. While a run waits it has no turn going: a turn the person starts in its
+// lane meanwhile is theirs, and its end does not move the run. An ask is never answered by the app: only the person's Go on
+// (`answerAsk`) sends the next step, and End the run ends it. A wait ends at the clock's next look after its time, only while the
+// app is open (item 272 keeps a run across a restart). Stop after this step, and Workflows turned off, end a waiting run at once,
+// since there is no turn to finish.
 import { readStorage as read } from "../lib/storage";
 import { useSyncExternalStore } from "react";
 import { chatAgents, offeredAgents, type AgentId } from "../sessions/agents";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
 import type { ChatEvent } from "../sessions/host";
 import { getStore, type Store } from "../state/store";
-import { readFolder, type Workflow, type WorkflowFile } from "./file";
+import { t as tr } from "../i18n";
+import { readFolder, type Step, type Workflow, type WorkflowFile } from "./file";
 import { clockStep, TICK_MS } from "./schedule";
 import { readAllowances, saveAllowances, standingOf, type Allowances } from "./allow";
 import { detailOf, keepRuns, parseRuns, settleLeftovers, type BlockWhy, type EndWhy, type RunRec, type RunState } from "./history";
@@ -70,7 +79,9 @@ export interface LiveRun {
   session: string | null;
   /** the step being worked on, 0-based; -1 before the lane starts */
   step: number;
-  steps: string[];
+  steps: Step[];
+  /** item 273: the run is on an `ask` step, waiting for the person's Go on, or on a `wait` step until `until` */
+  waiting?: { kind: "ask" } | { kind: "wait"; until: number };
   /** stop when this step's turn ends: the person asked, or Workflows was turned off */
   stopAfter?: "person" | "off";
   /** its project is being checked or its lane made: a session that goes meanwhile is the start's to settle, not a closed lane */
@@ -122,7 +133,7 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export interface WorkflowDeps {
   sessions: () => WorkflowSessions;
-  store: () => Pick<Store, "getState">;
+  store: () => Pick<Store, "getState" | "dispatch">;
   host?: WorkflowsHost;
   now?: () => number;
 }
@@ -307,7 +318,9 @@ export function createWorkflows(deps: WorkflowDeps) {
       // the repository's own config first and makes nothing while it names a program or another address
       const unattended = by !== "person";
       // a webhook's run (item 109) is asked again inside the lane's own start, after its branch is read and before its agent
-      const started = await ss.startWorkflowLane({ agent: wf.agent as AgentId, cwd: project.real, workflow: wf.name, first: wf.steps[0], unattended, made, ...(still ? { still } : {}) });
+      // step 1 is always a message (file.ts); item 273: the lane carries the workflow's level, read under the project's dial
+      const first = wf.steps[0].kind === "say" ? wf.steps[0].text : "";
+      const started = await ss.startWorkflowLane({ agent: wf.agent as AgentId, cwd: project.real, workflow: wf.name, first, unattended, made, ...(wf.level ? { level: wf.level } : {}), ...(still ? { still } : {}) });
       if (started === "withdrawn") {
         endRun(id, "skipped", "withdrawn");
         setRefused(wf.file, "withdrawn");
@@ -338,25 +351,80 @@ export function createWorkflows(deps: WorkflowDeps) {
     const error = typeof ev.error === "string" && ev.error ? ev.error : undefined;
     if (ev.event === "exit") return endRun(l.run, "failed", "ended", error);
     if (ev.event !== "turn.end") return;
+    // item 273: a run waiting on an ask or a wait has no turn of its own going; a turn the person started in its lane is theirs
+    if (l.waiting) return;
     // a turn the agent began on its own while the step waited behind it is not the step's: the step goes when it ends
     const key = deps.sessions().chatKey(sid);
     if (key && deps.store().getState().chats[key]?.queue?.length) return;
     if (ev.outcome === "error") return endRun(l.run, "failed", "turn", error);
     if (ev.outcome === "interrupted") return endRun(l.run, "stopped", "interrupted");
     if (ev.outcome !== "done") return endRun(l.run, "failed", "ended", error);
+    advance(file, l, l.step + 1);
+  };
+
+  /** The agent's last answer in `sid`'s chat, for an `if` step; empty when it has none. */
+  const lastAnswer = (sid: string): string => {
+    const key = deps.sessions().chatKey(sid);
+    const msgs = key ? (deps.store().getState().chats[key]?.messages ?? []) : [];
+    for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === "assistant") return msgs[i].text;
+    return "";
+  };
+
+  /** Whether `answer` holds `has`, ignoring case and how the spaces fall, so "All tests pass" finds "ALL  TESTS\nPASS". */
+  const holds = (answer: string, has: string) => {
+    const plain = (s: string) => s.replace(/\s+/g, " ").toLocaleLowerCase();
+    return plain(answer).includes(plain(has));
+  };
+
+  /** A note in the lane's own chat, so a person looking at the lane reads why it waits. */
+  const noteInLane = (sid: string, text: string) => {
+    const key = deps.sessions().chatKey(sid);
+    if (key) deps.store().dispatch({ type: "system.note", bot: key, text, now: now() });
+  };
+
+  /** Run `l` of `file` goes on from step `from` (0-based; "end" or past the last: done): each `if` on the way chooses the next
+   *  step from the agent's last answer, and the walk stops at the first message (sent), ask or wait. Every jump goes forward
+   *  (file.ts), so no step is seen twice and the walk ends. Stop after this step and Workflows turned off are heard first, as
+   *  a step's end is where a run stops. */
+  const advance = (file: string, l: LiveRun, from: number | "end") => {
     if (l.stopAfter) return endRun(l.run, "stopped", l.stopAfter);
     if (!workflowSettings().on) return endRun(l.run, "stopped", "off");
-    const next = l.step + 1;
-    if (next >= l.steps.length) return endRun(l.run, "done");
-    setLive(file, { ...l, step: next });
-    patchRun(l.run, { reached: next + 1 });
+    const sid = l.session;
+    if (!sid) return;
+    let i = from;
+    for (;;) {
+      if (i === "end" || i >= l.steps.length) return endRun(l.run, "done");
+      const s = l.steps[i];
+      if (s.kind !== "if") break;
+      const to = holds(lastAnswer(sid), s.has) ? s.yes : s.no;
+      i = to === "end" ? "end" : to - 1;
+    }
+    const step = l.steps[i];
+    patchRun(l.run, { reached: i + 1 });
+    if (step.kind === "ask") {
+      setLive(file, { ...l, step: i, waiting: { kind: "ask" } });
+      noteInLane(sid, tr("wfstep.lane.ask", { step: i + 1, text: step.text }));
+      return;
+    }
+    if (step.kind === "wait") {
+      setLive(file, { ...l, step: i, waiting: { kind: "wait", until: now() + step.minutes * 60_000 } });
+      return;
+    }
+    if (step.kind !== "say") return;
+    setLive(file, { ...l, step: i, waiting: undefined });
     void deps
       .sessions()
-      .send(sid, l.steps[next])
+      .send(sid, step.text)
       .then(
         (ok) => !ok && endRun(l.run, "failed", "send"),
         (e) => endRun(l.run, "failed", "send", errText(e)),
       );
+  };
+
+  /** Each run whose wait is over goes on to its next step. */
+  const endWaits = () => {
+    const t = now();
+    for (const [file, l] of Object.entries(state.live)) if (l.waiting?.kind === "wait" && t >= l.waiting.until) advance(file, { ...l, waiting: undefined }, l.step + 1);
   };
 
   /** A run's lane closed, failed to start or ended, or the person turned it into its agent's terminal (which stops the chat's
@@ -434,6 +502,7 @@ export function createWorkflows(deps: WorkflowDeps) {
   /** One look at the clock: the folder read again, what fell due run, what was missed kept as skipped. */
   const tick = async () => {
     if (!workflowSettings().on) return;
+    endWaits();
     await refresh();
     const t = now();
     const last = readClock();
@@ -506,7 +575,18 @@ export function createWorkflows(deps: WorkflowDeps) {
     /** The run sends no further step: it stops when the step it is on ends. */
     stopAfterStep(file: string) {
       const l = state.live[file];
-      if (l) setLive(file, { ...l, stopAfter: "person" });
+      if (!l) return;
+      // item 273: a run waiting on an ask or a wait has no turn to finish, so it stops now
+      if (l.waiting) return endRun(l.run, "stopped", "person");
+      setLive(file, { ...l, stopAfter: "person" });
+    },
+    /** Item 273: the person's answer to the `ask` step run `file` waits on. Go on sends the next step; End the run ends it, as
+     *  stopped. Nothing else answers an ask: no clock, no webhook and no agent's words reach this. */
+    answerAsk(file: string, go: boolean) {
+      const l = state.live[file];
+      if (l?.waiting?.kind !== "ask") return;
+      if (!go) return endRun(l.run, "stopped", "asked");
+      advance(file, { ...l, waiting: undefined }, l.step + 1);
     },
     /** Settings › Workflows' switch. On: the clock starts from now, so nothing missed while off is run or listed. Off: each run going
      *  finishes its turn and stops. */
@@ -516,7 +596,11 @@ export function createWorkflows(deps: WorkflowDeps) {
         write(CLOCK_KEY, String(now()));
         void refresh();
       } else {
-        for (const [file, l] of Object.entries(state.live)) setLive(file, { ...l, stopAfter: l.stopAfter ?? "off" });
+        for (const [file, l] of Object.entries(state.live)) {
+          // item 273: a waiting run has no turn to finish, so it stops now
+          if (l.waiting) endRun(l.run, "stopped", "off");
+          else setLive(file, { ...l, stopAfter: l.stopAfter ?? "off" });
+        }
       }
     },
     /** The relay link's side of webhooks (item 109, remote/host.ts). */

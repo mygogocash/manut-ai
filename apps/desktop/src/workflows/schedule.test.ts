@@ -10,7 +10,7 @@ const wf = (over: Partial<Workflow> = {}): Workflow => ({
   name: "Nightly tests",
   project: "/w/shop",
   agent: "claude",
-  steps: ["Run the tests."],
+  steps: [{ kind: "say", text: "Run the tests." }],
   schedule: { kind: "daily", at: "02:00" },
   timeZone: "Asia/Bangkok",
   digest: "0".repeat(64),

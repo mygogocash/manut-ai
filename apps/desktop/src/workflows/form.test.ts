@@ -11,7 +11,7 @@ describe("the file the form writes", () => {
   it("is read by the page's own reader as the workflow that was typed", () => {
     const text = draftText(good({ schedule: "daily", at: "02:00", timeZone: "Asia/Bangkok" }));
     const read = readWorkflow("nightly-tests.json", text);
-    expect(read).toMatchObject({ workflow: { name: "Nightly tests", agent: "claude", steps: ["Run the tests.", "Fix them."], schedule: { kind: "daily", at: "02:00" }, timeZone: "Asia/Bangkok" } });
+    expect(read).toMatchObject({ workflow: { name: "Nightly tests", agent: "claude", steps: [{ kind: "say", text: "Run the tests." }, { kind: "say", text: "Fix them." }], schedule: { kind: "daily", at: "02:00" }, timeZone: "Asia/Bangkok" } });
     expect(text.endsWith("\n")).toBe(true);
   });
 

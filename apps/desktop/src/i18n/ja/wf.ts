@@ -142,4 +142,10 @@ export const wf: Record<keyof typeof en, string> = {
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "サーバーがこのアドレスの秘密の値を読めなくなったため、届いた配信をすべて断っています。「新しい秘密の値」を押し、新しい値を GitHub の Webhook に貼り付けてください。",
   "wf.hook.unreadable.stripe": "サーバーがこのアドレスの秘密の値を読めなくなったため、届いた配信をすべて断っています。このエンドポイントについて Stripe が表示する署名用の秘密の値を、もう一度貼り付けてください。",
+  // item 273: steps that ask, wait or choose, and a workflow's own level
+  "wf.why.asked": "You ended it at one of its questions.",
+  "wf.file.stepform": "Step {detail} is not a message, an ask, a wait of 1 to 1,440 minutes, or an if with yes and no.",
+  "wf.file.first": "Step 1 must be a message to the agent.",
+  "wf.file.jump": "Step {detail} goes to a step that is not after it. Use a later step's number, or \"end\".",
+  "wf.file.level": "Its level: asks_every_time, edits_alone or edits_and_safe_commands.",
 };

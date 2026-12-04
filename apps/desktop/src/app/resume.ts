@@ -11,6 +11,7 @@ import { cleanShellId } from "../sessions/term/settings";
 import { isObj } from "../lib/guards";
 import { parseSavedRounds, type SavedRounds } from "../jobs/helperRestore";
 import { isDaemonId } from "../sessions/term/daemon";
+import { isWorkflowLevel, type WorkflowLevel } from "../workflows/level";
 
 export const RESUME_KEY = "manut.resume";
 export const RESUME_VERSION = 1;
@@ -124,6 +125,8 @@ export interface SavedSession {
   lane?: SavedLane;
   /** A lane a workflow started: the workflow's name (SessionRec `workflow`), so it keeps asking before every change. */
   workflow?: string;
+  /** Item 273: its workflow's level (SessionRec `workflowLevel`). */
+  workflowLevel?: WorkflowLevel;
   /** Helpers is on in the lane's box (SessionRec `helpers`, item 102e). */
   helpers?: true;
   /** The "Kit may reach" list under the chat's box (SessionRec `reach`, item 102k). */
@@ -254,6 +257,8 @@ function parseSession(v: unknown): SavedSession | null {
     const s = str(v[k], 200);
     if (s) out[k] = s;
   }
+  // item 273: a workflow's lane's level, only one a workflow may name; anything else leaves it asking every time
+  if (out.workflow && isWorkflowLevel(v.workflowLevel)) out.workflowLevel = v.workflowLevel;
   const shell = cleanShellId(v.shell);
   if (shell) out.shell = shell;
   const lane = parseLane(v.lane);

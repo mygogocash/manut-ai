@@ -142,4 +142,10 @@ export const wf: Record<keyof typeof en, string> = {
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "服务器已无法读取这个地址的密钥，因此会拒收所有投递。请点击“新建密钥”，再把新密钥粘贴到 GitHub 的 Webhook 中。",
   "wf.hook.unreadable.stripe": "服务器已无法读取这个地址的密钥，因此会拒收所有投递。请再次粘贴 Stripe 为这个端点显示的签名密钥。",
+  // item 273: steps that ask, wait or choose, and a workflow's own level
+  "wf.why.asked": "You ended it at one of its questions.",
+  "wf.file.stepform": "Step {detail} is not a message, an ask, a wait of 1 to 1,440 minutes, or an if with yes and no.",
+  "wf.file.first": "Step 1 must be a message to the agent.",
+  "wf.file.jump": "Step {detail} goes to a step that is not after it. Use a later step's number, or \"end\".",
+  "wf.file.level": "Its level: asks_every_time, edits_alone or edits_and_safe_commands.",
 };

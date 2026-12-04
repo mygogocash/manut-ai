@@ -137,6 +137,15 @@ describe("resume snapshot", () => {
     expect(parseResume(JSON.stringify(buildResume(input(), T)))!.sessions[0].workflow).toBeUndefined();
   });
 
+  it("keeps a workflow lane's level (item 273), only one a workflow may name and only on a workflow's lane", () => {
+    const with_ = (over: Record<string, unknown>) => parseResume(JSON.stringify(buildResume(input({ sessions: [{ ...input().sessions[0], ...over }] }), T)))!.sessions[0];
+    expect(with_({ workflow: "Nightly tests", workflowLevel: "edits_and_safe_commands" }).workflowLevel).toBe("edits_and_safe_commands");
+    // the top level is not one a workflow may name, and a lane no workflow started has none
+    expect(with_({ workflow: "Nightly tests", workflowLevel: "everything_in_project" }).workflowLevel).toBeUndefined();
+    expect(with_({ workflow: "Nightly tests", workflowLevel: "Edits" }).workflowLevel).toBeUndefined();
+    expect(with_({ workflowLevel: "edits_alone" }).workflowLevel).toBeUndefined();
+  });
+
   it("keeps an issue lane's wait for a place with its message, name and place, only on a draft and only when it can be sent whole (item 259)", () => {
     const waiting = { id: "s6", agent: "codex" as const, cwd: "/w/till", startedAt: T, view: "chat" as const, running: false, draft: true, queued: { first: "https://github.com/o/r/issues/6\n\n#6 Receipt\n\nWork on this issue.", title: "#6 Receipt", place: 2 } };
     const good = buildResume(input({ sessions: [waiting] }), T);
