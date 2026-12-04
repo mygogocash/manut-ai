@@ -285,13 +285,42 @@ test.describe("Manut's chat in Practice", () => {
     await openChat(page, "buddy", "Manut");
   }
 
-  test("the words of a file made by Attach as file come back as the chat's draft when the person leaves before sending (item 324)", async ({ page }) => {
+  /** The line the box says when it opens with a draft that came back short of some of a file's words. */
+  const LEFT_OUT = "Your text was too long to keep as a draft, so the end of it was left out.";
+
+  test("the words of a file made by Attach as file come back as the chat's draft when the person leaves before sending, and the box says some did not fit (item 324)", async ({ page }) => {
     await pasteAsFile(page, "a");
     await expect(page.getByTestId("attach-chip")).toHaveCount(1);
+    await expect(page.getByTestId("composer-left-out")).toHaveCount(0);
     await leaveAndReturn(page);
     // the file is not kept with the box, so its words are (a draft holds 20,000 characters, the most a message does)
     await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
     await expect(page.getByTestId("attach-chip")).toHaveCount(0);
+    // the file was one character past that, so the box says the end of it was left out, as it opens
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+  });
+
+  test("the line stays through another leave and return, and goes when the person changes the draft", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+    // leaving again with nothing changed: the draft is still the one that came back short
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+    // a change is the person's own draft from then on, so the line goes, and stays gone
+    await page.getByTestId("composer").fill("a".repeat(100));
+    await expect(page.getByTestId("composer-left-out")).toHaveCount(0);
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(100));
+    await expect(page.getByTestId("composer-left-out")).toHaveCount(0);
+  });
+
+  test("a draft that is only typed words comes back whole and says nothing", async ({ page }) => {
+    await page.getByTestId("composer").fill("then summarise it");
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer")).toHaveValue("then summarise it");
+    await expect(page.getByTestId("composer-left-out")).toHaveCount(0);
   });
 
   test("of two files made that way, the one taken out on purpose does not come back and the one still in the box does", async ({ page }) => {
@@ -302,14 +331,16 @@ test.describe("Manut's chat in Practice", () => {
     await expect(page.getByTestId("attach-chip")).toHaveCount(1);
     await leaveAndReturn(page);
     await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
   });
 
-  test("of two files made that way and both still unsent, the words come back in the order they were made, as much as a draft holds", async ({ page }) => {
+  test("of two files made that way and both still unsent, the words come back in the order they were made, as much as a draft holds, and the box says the rest did not fit", async ({ page }) => {
     await pasteAsFile(page, "a");
     await pasteAsFile(page, "b");
     await leaveAndReturn(page);
     // each file is past the draft's size, so the first fills it: the second's words go with its chip, which no draft can keep
     await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
   });
 
   test("what the person typed after a file made by Attach as file is kept whole when they leave: the file's words give way, not theirs", async ({ page }) => {
@@ -319,6 +350,22 @@ test.describe("Manut's chat in Practice", () => {
     await leaveAndReturn(page);
     // the file's words come first and as much of them as is left of the draft's 20,000 characters, then the person's own, all of them
     await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000 - typed.length - 2) + "\n\n" + typed);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+  });
+
+  test("a short typed follow-up survives a converted file far over the limit, and so do its Thai words and its lines", async ({ page }) => {
+    const field = page.getByTestId("composer");
+    // 30,000 characters pasted past the limit and made a file: ten thousand more than a draft could ever hold
+    await field.fill("ก".repeat(30_000));
+    await page.getByTestId("composer-as-file").click();
+    await expect(field).toHaveValue("");
+    const typed = "สรุปให้หน่อย\nแล้วแปลเป็นอังกฤษ";
+    await field.fill(typed);
+    await leaveAndReturn(page);
+    const back = await field.inputValue();
+    expect(back.endsWith(`\n\n${typed}`)).toBe(true);
+    expect([...back]).toHaveLength(20_000);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
   });
 
   test("leaving in the middle of a walk through earlier prompts keeps the file's words and the text typed before the walk, not the prompt on show", async ({ page }) => {
@@ -335,6 +382,7 @@ test.describe("Manut's chat in Practice", () => {
     await leaveAndReturn(page);
     // one write: the file's words, then the text from before the walk, and nothing of the prompt that was on show
     await expect(box).toHaveValue("a".repeat(20_000 - typed.length - 2) + "\n\n" + typed);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
   });
 
   test("the + menu by keyboard: Enter opens it on Files, the arrows walk it, a row's key picks it, Esc goes back to the + (item 324)", async ({ page }) => {

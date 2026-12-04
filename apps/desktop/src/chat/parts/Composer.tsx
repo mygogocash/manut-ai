@@ -5,14 +5,14 @@ import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
 import { AttachButton, Chips, chipsFor, pluginName, useDropZone, type Chip } from "./Attach";
-import { withoutSame } from "./attachFiles";
+import { leftAfter, withoutSame } from "./attachFiles";
 import "./attach.css";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
 import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillTokens";
 import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
-import { draftWithWords, getDraft, leftOfDraft, setDraft } from "../../app/drafts";
+import { draftLeftOut, getDraft, leftOfDraft, putWordsBack, setDraft } from "../../app/drafts";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
@@ -225,6 +225,9 @@ export function Composer({
   const [err, setErr] = useState<string | null>(null);
   /** Cmd+S just put the draft aside: one quiet line says where it went, until the person types again. */
   const [aside, setAside] = useState(false);
+  /** The words of a long file came back as this chat's draft with some of them left out for want of room (app/drafts.ts `putWordsBack`):
+   *  one line says so, from the moment the person comes back until they change the draft. */
+  const [leftOut, setLeftOut] = useState(() => draftLeftOut(bot.name));
   const ref = useRef<HTMLTextAreaElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
@@ -261,6 +264,8 @@ export function Composer({
     recall.current = null;
     setForced(false);
     setAside(false);
+    // the draft is no longer the one that came back short (the store forgets it as the text is written)
+    setLeftOut(false);
     setText(next);
   };
   // The words in the box now, for a send that ends later than it began: its own `text` is from when it began.
@@ -662,21 +667,26 @@ export function Composer({
   }, [bot.name, draftN, add]);
 
   /** Cmd+S: the draft leaves the box for Drafts on Home, with its folders and files. Nothing is sent. A file that cannot
-   *  be saved keeps the whole draft in the box, with the reason. */
+   *  be saved keeps the whole draft in the box, with the reason. The box stays open while a file is copied, so only what the save took
+   *  leaves it, as a send's does (`spend`): words typed, a file pasted or dropped, or words made a file by Attach as file while it
+   *  ran are the next draft's and stay, instead of being cleared with the chip that was never saved. */
   const putAside = async () => {
     if (!has || sending || offline) return;
     const body = full();
+    // what this save takes from the box, to tell it from what is put in meanwhile
+    const taken = text;
+    const saved = good;
     setSending(true);
     setErr(null);
     try {
-      await stashDraft({ text: body, files: good, from: bot.name });
-      edit("");
+      await stashDraft({ text: body, files: saved, from: bot.name });
+      spend(taken);
       setFolders([]);
       sentCarried();
-      setChips((cur) => {
-        cur.forEach((c) => !c.reason && c.url && URL.revokeObjectURL(c.url));
-        return cur.filter((c) => c.reason);
-      });
+      // the saved files let go of their local copies with their chips; any other chip stays (a red one was never saved)
+      for (const c of saved) if (c.url) URL.revokeObjectURL(c.url);
+      const took = new Set(saved.map((c) => c.id));
+      setChips((cur) => leftAfter(cur, took));
       setAside(true);
     } catch (e) {
       setErr(t("stash.failed", { error: e instanceof Error ? e.message : String(e) }));
@@ -701,9 +711,10 @@ export function Composer({
   }, []);
   // Words put in a file by Attach as file (item 324), while that file is in the box unsent: a box's files are not kept when the
   // person leaves its chat, so leaving puts the words of every such file back as the chat's draft, in the order they were made and
-  // before anything typed after them, as much of them as a draft holds (app/drafts.ts, the same 20,000 characters any long paste
-  // is kept to): what was typed after them is kept whole and the files' words give way, not the person's. There can be several:
-  // each Attach as file makes its own, and one that is sent or taken out is not among them.
+  // before anything typed after them, as much of them as is left of what a draft holds (app/drafts.ts `putWordsBack`, the same
+  // 20,000 characters any long paste is kept to). What was typed after them is saved first and whole: the files' words give way, not
+  // the person's. A file is past a whole draft by itself, so some of its words never fit, and the box says so when the person comes
+  // back (`leftOut`). There can be several: each Attach as file makes its own, and one that is sent or taken out is not among them.
   const textNow = useRef(text);
   textNow.current = text;
   useEffect(
@@ -713,7 +724,7 @@ export function Composer({
       // leaving mid-walk through earlier prompts (promptHistory.ts) keeps the text typed before the walk as the draft, not the prompt on
       // show; the same one write puts the files' words in front of it, so neither source is written over by the other
       const typed = recall.current ? recall.current.draft : textNow.current;
-      if (kept.length) setDraft(bot.name, draftWithWords(kept, typed));
+      if (kept.length) putWordsBack(bot.name, kept, typed);
       else if (recall.current) setDraft(bot.name, typed);
     },
     [bot.name],
@@ -814,7 +825,7 @@ export function Composer({
       // only the files this send took leave. Red chips stay, as they were never sent, and so does a picture pasted or a file
       // dropped while it was on its way: the box stayed open, and those are the next message's
       const took = new Set(good.map((c) => c.id));
-      setChips((cur) => cur.filter((c) => c.reason || !took.has(c.id)));
+      setChips((cur) => leftAfter(cur, took));
     } catch (e) {
       releaseFailed();
       setErr(e instanceof Error ? e.message : String(e));
@@ -1275,6 +1286,13 @@ export function Composer({
       {aside && (
         <div className="cmp-keys" role="status" data-testid="composer-stashed">
           {t("stash.put")}
+        </div>
+      )}
+      {/* The words of a long file came back as this draft, and some did not fit in it (item 324): said as the person comes back, in an
+          alert so a screen reader hears it with the box it opens in, and kept until they change the draft. */}
+      {leftOut && (
+        <div className="cmp-keys" role="alert" data-testid="composer-left-out">
+          {t("cmp.leftOut")}
         </div>
       )}
       {/* While an answer runs, what Enter does with what is typed, and what Cmd+Enter does instead (item 95). */}

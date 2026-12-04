@@ -2,7 +2,7 @@
 // own bookkeeping both ask it, so words typed while a slow send was on its way are never cleared with the ones that went.
 import { afterEach, describe, expect, it } from "vitest";
 import { cutDraft } from "./draftCut";
-import { clearDrafts, draftWithWords, getDraft, leftOfDraft, loadDrafts, MAX_DRAFT, setDraft } from "./drafts";
+import { clearDrafts, draftLeftOut, getDraft, leftOfDraft, loadDrafts, MAX_DRAFT, putWordsBack, setDraft, wordsBack } from "./drafts";
 
 describe("leftOfDraft", () => {
   it("is empty when nothing was typed since: the send took everything", () => {
@@ -37,34 +37,126 @@ describe("leftOfDraft", () => {
   });
 });
 
-describe("draftWithWords", () => {
+describe("wordsBack", () => {
   it("is what the person typed when no file's words are put back, and nothing when that is only a gap", () => {
-    expect(draftWithWords([], "then summarise it")).toBe("then summarise it");
-    expect(draftWithWords([], "  ")).toBe("");
+    expect(wordsBack([], "then summarise it")).toEqual({ text: "then summarise it", cut: false });
+    expect(wordsBack([], "  ")).toEqual({ text: "", cut: false });
   });
 
-  it("puts the files' words in front, in the order they were made, then what was typed after them", () => {
-    expect(draftWithWords(["first file", "second file"], "then summarise")).toBe("first file\n\nsecond file\n\nthen summarise");
-    expect(draftWithWords(["first file"], "   ")).toBe("first file");
+  it("puts the files' words in front, in the order they were made, then what was typed after them, all of it when it fits", () => {
+    expect(wordsBack(["first file", "second file"], "then summarise")).toEqual({ text: "first file\n\nsecond file\n\nthen summarise", cut: false });
+    expect(wordsBack(["first file"], "   ")).toEqual({ text: "first file", cut: false });
   });
 
-  it("cuts the files' tail to the draft's size and never the person's own words", () => {
+  it("keeps a short typed follow-up whole beside a converted file over the limit, and the file's words give way", () => {
     const typed = "then summarise it";
-    const out = draftWithWords(["a".repeat(MAX_DRAFT + 1)], typed);
-    expect(out).toHaveLength(MAX_DRAFT);
-    expect(out.endsWith(`\n\n${typed}`)).toBe(true);
-    expect(out.startsWith("a".repeat(100))).toBe(true);
+    const { text, cut } = wordsBack(["a".repeat(MAX_DRAFT + 1)], typed);
+    expect(text).toHaveLength(MAX_DRAFT);
+    expect(text.endsWith(`\n\n${typed}`)).toBe(true);
+    expect(text.startsWith("a".repeat(100))).toBe(true);
+    // and it is said that some of the file's words did not fit
+    expect(cut).toBe(true);
+    // however far over the limit the file goes, the follow-up is the same and whole
+    const huge = wordsBack(["a".repeat(3 * MAX_DRAFT)], typed);
+    expect(huge.text.endsWith(`\n\n${typed}`)).toBe(true);
+    expect(huge.text).toHaveLength(MAX_DRAFT);
+    // two files over the limit: the follow-up still comes after, whole
+    const two = wordsBack(["a".repeat(MAX_DRAFT + 1), "b".repeat(MAX_DRAFT + 1)], typed);
+    expect(two.text.endsWith(`\n\n${typed}`)).toBe(true);
+    expect(two.text).not.toContain("b");
   });
 
-  it("fills the draft with the files' words when nothing was typed after them", () => {
-    expect(draftWithWords(["a".repeat(MAX_DRAFT + 1)], "")).toBe("a".repeat(MAX_DRAFT));
+  it("keeps a typed follow-up whole in a Thai, multi-line message too, with a file over the limit before it", () => {
+    const typed = "สรุปให้หน่อย\nแล้วแปลเป็นอังกฤษ";
+    const { text } = wordsBack(["ก".repeat(MAX_DRAFT + 1)], typed);
+    expect(text.endsWith(`\n\n${typed}`)).toBe(true);
+    expect([...text]).toHaveLength(MAX_DRAFT);
+  });
+
+  it("fills the draft with the files' words when nothing was typed after them, and says some did not fit", () => {
+    expect(wordsBack(["a".repeat(MAX_DRAFT + 1)], "")).toEqual({ text: "a".repeat(MAX_DRAFT), cut: true });
     // each file past the draft's size alone: the first fills it and the second goes with its chip
-    expect(draftWithWords(["a".repeat(MAX_DRAFT + 1), "b".repeat(MAX_DRAFT + 1)], "")).toBe("a".repeat(MAX_DRAFT));
+    expect(wordsBack(["a".repeat(MAX_DRAFT + 1), "b".repeat(MAX_DRAFT + 1)], "")).toEqual({ text: "a".repeat(MAX_DRAFT), cut: true });
   });
 
-  it("leaves the person's words as they are when they leave no room for any file's", () => {
+  it("says nothing was left out when what did not fit was only a gap", () => {
+    expect(wordsBack(["a".repeat(MAX_DRAFT - 2), "  \n\n "], "")).toMatchObject({ cut: false });
+  });
+
+  it("leaves the person's words as they are when they leave no room for any file's, and says the file's did not fit", () => {
     const typed = "x".repeat(MAX_DRAFT - 1);
-    expect(draftWithWords(["a".repeat(MAX_DRAFT + 1)], typed)).toBe(typed);
+    expect(wordsBack(["a".repeat(MAX_DRAFT + 1)], typed)).toEqual({ text: typed, cut: true });
+  });
+
+  it("counts the room as the box does, in code points, so a typed follow-up of emoji leaves the file as much as it can have", () => {
+    // 9,000 emoji are 18,000 UTF-16 units and 9,000 code points: the file gets the other 10,998 code points, and no more
+    const typed = "\u{1F600}".repeat(9_000);
+    const { text, cut } = wordsBack(["a".repeat(MAX_DRAFT + 1)], typed);
+    expect(cut).toBe(true);
+    expect([...text]).toHaveLength(MAX_DRAFT);
+    expect(text.endsWith(`\n\n${typed}`)).toBe(true);
+    expect(text.startsWith("a".repeat(10_998) + "\n\n")).toBe(true);
+    // what is written back is what the store holds: the draft's own cut takes nothing more
+    expect(cutDraft(text)).toBe(text);
+  });
+
+  it("never leaves half of a pair at the end of the files' words", () => {
+    const { text, cut } = wordsBack(["\u{1F600}".repeat(MAX_DRAFT + 1)], "x");
+    expect(cut).toBe(true);
+    expect(text.endsWith("\u{1F600}\n\nx")).toBe(true);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(text)).toBe(false);
+    expect([...text]).toHaveLength(MAX_DRAFT);
+  });
+
+  it("says so when the person's own words are past a whole draft by themselves, which is the one cut it cannot avoid", () => {
+    const typed = "x".repeat(MAX_DRAFT + 5);
+    expect(wordsBack([], typed)).toEqual({ text: "x".repeat(MAX_DRAFT), cut: true });
+    expect(wordsBack(["a file"], typed)).toEqual({ text: "x".repeat(MAX_DRAFT), cut: true });
+  });
+});
+
+describe("putWordsBack: the draft and the note that some of its words were left out", () => {
+  afterEach(clearDrafts);
+
+  it("writes the draft in one go and notes the chat when some of the files' words did not fit", () => {
+    putWordsBack("kami", ["a".repeat(MAX_DRAFT + 1)], "then summarise it");
+    expect(getDraft("kami")).toBe("a".repeat(MAX_DRAFT - "then summarise it".length - 2) + "\n\nthen summarise it");
+    expect(draftLeftOut("kami")).toBe(true);
+    // another chat has no note
+    expect(draftLeftOut("friren")).toBe(false);
+  });
+
+  it("notes nothing when everything fits", () => {
+    putWordsBack("kami", ["first file"], "then summarise it");
+    expect(getDraft("kami")).toBe("first file\n\nthen summarise it");
+    expect(draftLeftOut("kami")).toBe(false);
+  });
+
+  it("keeps the note while the draft is as it was put back, and forgets it as soon as the draft changes", () => {
+    putWordsBack("kami", ["a".repeat(MAX_DRAFT + 1)], "");
+    // the box writes the draft it opens with back as it mounts: the same words are no change
+    setDraft("kami", getDraft("kami"));
+    expect(draftLeftOut("kami")).toBe(true);
+    // a word taken out, the box emptied, or another draft put in: each is a change
+    setDraft("kami", getDraft("kami").slice(0, 100));
+    expect(draftLeftOut("kami")).toBe(false);
+    putWordsBack("kami", ["a".repeat(MAX_DRAFT + 1)], "");
+    expect(draftLeftOut("kami")).toBe(true);
+    setDraft("kami", "");
+    expect(draftLeftOut("kami")).toBe(false);
+  });
+
+  it("puts a second leave over the first: the note is for the draft as it is now", () => {
+    putWordsBack("kami", ["a".repeat(MAX_DRAFT + 1)], "");
+    putWordsBack("kami", ["short"], "");
+    expect(getDraft("kami")).toBe("short");
+    expect(draftLeftOut("kami")).toBe(false);
+  });
+
+  it("notes nothing for a draft that came to nothing", () => {
+    putWordsBack("kami", ["   "], "  ");
+    expect(getDraft("kami")).toBe("");
+    expect(draftLeftOut("kami")).toBe(false);
   });
 });
 
@@ -115,11 +207,3 @@ describe("cutDraft: a draft is cut where the box stops taking words", () => {
   });
 });
 
-describe("draftWithWords at a cut", () => {
-  it("does not leave the first half of a pair at the end of the files' words", () => {
-    // 19,997 units of room is the middle of a pair: the half goes, and the person's words follow whole
-    const out = draftWithWords(["\u{1F600}".repeat(20_001)], "x");
-    expect(out.endsWith("\u{1F600}\n\nx")).toBe(true);
-    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(out)).toBe(false);
-  });
-});

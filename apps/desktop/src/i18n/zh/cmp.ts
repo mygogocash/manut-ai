@@ -19,6 +19,7 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.countSay": "{n} / {max} 个字符",
   "cmp.tooLong": "超过了消息的长度上限（{max} 个字符）。请改为作为文件附加。",
   "cmp.asFile": "作为文件附加",
+  "cmp.leftOut": "文字太长，无法完整存为草稿，所以结尾的部分被省略了。",
   "cmp.plus.files": "文件",
   "cmp.plus.teammate": "队友",
   "cmp.plus.skills": "技能",

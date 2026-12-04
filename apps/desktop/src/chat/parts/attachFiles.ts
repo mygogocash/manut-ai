@@ -58,6 +58,13 @@ export function withoutSame(files: readonly File[], have: Iterable<string>): { f
   return { fresh, same: files.length - fresh.length };
 }
 
+/** The chips that stay once a send or a save (Cmd+S) has taken the files whose ids are in `took` (item 324). Only those leave. A red
+ *  chip stays, as it was never taken. So does a file that was added while the work ran (a paste or a drop, or words made a file by
+ *  Attach as file), since the box stays open then and that file is the next message's: taking it out with the rest would lose it. */
+export function leftAfter<C extends { id: string; reason: string | null }>(chips: readonly C[], took: ReadonlySet<string>): C[] {
+  return chips.filter((c) => c.reason || !took.has(c.id));
+}
+
 /** What a key does to the chip it is on (the flow's "Delete removes the focused chip"): Delete, and Backspace too, which is what a
  *  Mac's "delete" key sends; nothing with a modifier held, which belongs to the page's own shortcuts. `next` is the chip that takes
  *  the focus as this one goes, the one after it else the one before, and null when it was the only one. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachKind, badgeFor, chipKey, fileSig, limitReason, MAX_BYTES, previewKind, promptText, withoutSame } from "./attachFiles";
+import { attachKind, badgeFor, chipKey, fileSig, leftAfter, limitReason, MAX_BYTES, previewKind, promptText, withoutSame } from "./attachFiles";
 
 describe("attachFiles", () => {
   it("routes images, PDFs and everything else to the matching Hermes attach call", () => {
@@ -68,6 +68,30 @@ describe("the same file twice", () => {
     const first = file("image.png", "png", 1000);
     const second = file("image.png", "png", 1001);
     expect(withoutSame([second], [fileSig(first)]).same).toBe(0);
+  });
+});
+
+describe("leftAfter: the chips that stay once a send or a save has taken some files", () => {
+  const chip = (id: string, reason: string | null = null) => ({ id, reason });
+
+  it("takes out only the files that were taken", () => {
+    expect(leftAfter([chip("a"), chip("b"), chip("c")], new Set(["a", "c"]))).toEqual([chip("b")]);
+    expect(leftAfter([chip("a")], new Set(["a"]))).toEqual([]);
+  });
+
+  it("keeps a red chip, which was never taken, even when its id is among them", () => {
+    expect(leftAfter([chip("a"), chip("b", "Over 100 MB")], new Set(["a", "b"]))).toEqual([chip("b", "Over 100 MB")]);
+  });
+
+  it("keeps a file that came while the work ran, whether it was dropped, pasted or made by Attach as file: it is the next draft's", () => {
+    // the save took `saved`; `late.png` and `message.txt` were added after it began
+    const now = [chip("saved"), chip("late.png"), chip("message.txt")];
+    expect(leftAfter(now, new Set(["saved"])).map((c) => c.id)).toEqual(["late.png", "message.txt"]);
+  });
+
+  it("changes nothing when nothing was taken", () => {
+    const now = [chip("a"), chip("b", "Can't read this file")];
+    expect(leftAfter(now, new Set())).toEqual(now);
   });
 });
 

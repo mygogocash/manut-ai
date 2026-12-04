@@ -1,5 +1,5 @@
 import { changes } from "../lib/changes";
-import { cutDraft, DRAFT_CAP } from "./draftCut";
+import { cutDraft, DRAFT_CAP, endOfPoints } from "./draftCut";
 // Unsent composer text per chat (a bot's name, or a SESSIONS chat's key). The composer reads its chat's draft
 // when it mounts and writes every change here; the resume snapshot (resume.ts) saves the map, so a draft
 // survives switching chats, a reload, a quit and an update restart.
@@ -8,6 +8,9 @@ const MAX_LEN = DRAFT_CAP;
 export const MAX_DRAFT = MAX_LEN;
 
 const drafts = new Map<string, string>();
+/** The chats whose draft was put back short of some of its words (item 324, `putWordsBack`): the box says so when the person comes
+ *  back, for as long as the draft is the one that was put back. Kept for as long as the page lives, as the drafts are. */
+const leftOut = new Set<string>();
 const fns = changes();
 
 export function getDraft(key: string): string {
@@ -17,6 +20,8 @@ export function getDraft(key: string): string {
 export function setDraft(key: string, text: string): void {
   const t = cutDraft(text);
   if ((drafts.get(key) ?? "") === t) return;
+  // a draft that changed is no longer the one that was put back short
+  leftOut.delete(key);
   if (t) drafts.set(key, t);
   else drafts.delete(key);
   fns.emitSnapshot();
@@ -32,15 +37,36 @@ export function leftOfDraft(sent: string, now: string): string {
   return now.startsWith(sent) ? now.slice(sent.length).replace(/^\s+/, "") : now;
 }
 
-/** The draft a chat is left with when the words of files made by Attach as file are put back (item 324): those words first, then what
- *  the person typed after them. A draft holds MAX_LEN characters and each such file is past that alone, so the cap has to cut the
- *  files' tail and never the person's own words: those take their room first, and the files' words fill what is left. */
-export function draftWithWords(kept: readonly string[], typed: string): string {
+/** What a chat is left with when the words of the files made by Attach as file are put back (item 324): those words first, then what
+ *  the person typed after them. A draft holds MAX_LEN code points, as the box counts them, and each such file is past that alone, so the
+ *  person's own words take their room first and whole, and the files' words, in the order they were made, fill what is left and are cut
+ *  at its end. `cut` says that some words did not fit, so the box can tell the person when they come back. */
+export function wordsBack(kept: readonly string[], typed: string): { text: string; cut: boolean } {
   const own = typed.trim() ? typed : "";
-  const room = own ? Math.max(0, MAX_LEN - own.length - 2) : MAX_LEN;
-  // the cut is by UTF-16 units, so it must not leave the first half of a pair at the end of the files' words
-  const head = kept.join("\n\n").slice(0, room).replace(/[\uD800-\uDBFF]$/, "");
-  return [head, own].filter((words) => words.trim()).join("\n\n");
+  const joined = kept.join("\n\n");
+  // the person's words are counted whole, spaces and all, which is never less than the draft counts of them; the blank line between
+  // them and the files' words costs two
+  let ownPoints = 0;
+  for (const _ of own) ownPoints += 1;
+  const room = own ? Math.max(0, MAX_LEN - ownPoints - 2) : MAX_LEN;
+  const head = joined.slice(0, endOfPoints(joined, 0, room));
+  const whole = [head, own].filter((words) => words.trim()).join("\n\n");
+  // only when the person's own words are past a draft alone does the store's cut touch them, and then it says so
+  const text = cutDraft(whole);
+  return { text, cut: joined.slice(head.length).trim() !== "" || text !== whole };
+}
+
+/** Puts those words back as `key`'s draft, in one write, and notes (`draftLeftOut`) that some did not fit. */
+export function putWordsBack(key: string, kept: readonly string[], typed: string): void {
+  const { text, cut } = wordsBack(kept, typed);
+  setDraft(key, text);
+  if (cut && text) leftOut.add(key);
+  else leftOut.delete(key);
+}
+
+/** Whether `key`'s draft was put back short of some of its words and is still as it was put back. */
+export function draftLeftOut(key: string): boolean {
+  return leftOut.has(key);
 }
 
 export function allDrafts(): Record<string, string> {
@@ -59,4 +85,5 @@ export function onDraftChange(fn: () => void): () => void {
 /** Tests only. */
 export function clearDrafts(): void {
   drafts.clear();
+  leftOut.clear();
 }

@@ -19,6 +19,7 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.countSay": "{max}자 중 {n}자",
   "cmp.tooLong": "메시지로 보낼 수 있는 길이({max}자)를 넘었어요. 파일로 첨부하세요.",
   "cmp.asFile": "파일로 첨부",
+  "cmp.leftOut": "텍스트가 너무 길어 임시 저장에 다 담지 못해서 끝부분이 빠졌어요.",
   "cmp.plus.files": "파일",
   "cmp.plus.teammate": "팀원",
   "cmp.plus.skills": "스킬",
