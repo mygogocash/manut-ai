@@ -9,6 +9,8 @@
 //   api -X POST repos/<repo>/pulls ...         answers created.json, or fails as gh does for a 422 when create.fail
 //                                              exists
 //   api -X POST repos/<repo>/issues/<N>/comments ...   fails when comment.fail exists
+//   api repos/<repo>/actions/workflows/ci.yml/runs?...   answers ci-runs.json, or no run
+//   api -X POST repos/<repo>/actions/workflows/ci.yml/dispatches ...   fails when dispatch.fail exists
 //   api user                                   answers user.json (ME, the account the scripts act as), or fails when
 //                                              user.fail exists
 //   pr ready <N> --repo <repo>                 fails when ready.fail exists; given a lead worktree, it first writes that
@@ -51,10 +53,15 @@ case "$1 $2" in
       "repos/$repo/issues/"*"/comments")
         [ -f "$d/comment.fail" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
         exit 0 ;;
+      "repos/$repo/actions/workflows/ci.yml/dispatches")
+        [ -f "$d/dispatch.fail" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        exit 0 ;;
       *) echo "unexpected gh $*" >&2; exit 3 ;;
     esac ;;
   "api repos/$repo/pulls?"*)
     n=$(count_read reads); f="$d/open-$n.json"; [ -f "$f" ] || f="$d/open.json"; answer "$f" ;;
+  "api repos/$repo/actions/workflows/ci.yml/runs?"*)
+    f="$d/ci-runs.json"; [ -f "$f" ] || printf '%s' '{"workflow_runs":[]}' > "$f"; answer "$f" ;;
   "api repos/$repo/pulls/"*)
     num=$(basename "$2"); k=$(count_read "reads-$num"); f="$d/pr-$num-$k.json"; [ -f "$f" ] || f="$d/pr-$num.json"; answer "$f" ;;
   *) echo "unexpected gh $*" >&2; exit 3 ;;

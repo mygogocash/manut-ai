@@ -73,8 +73,10 @@ mod remote_keys;
 mod pty_bench;
 mod pty_open;
 mod running;
+mod session_core;
 mod session_files;
 mod sessions;
+mod seatbelt;
 mod terminal_scripts;
 mod measures;
 mod report_system;
@@ -1174,6 +1176,15 @@ async fn pulls_view(boards: State<'_, Arc<pulls::Boards>>, source: String, repo:
     tauri::async_runtime::spawn_blocking(move || b.detail(src, &repo, number)).await.map_err(|e| e.to_string())?
 }
 
+/// Pull requests (item 251g): what the host says of one request by number, as it says it: its state, head commit, update time,
+/// mergeability, review decision and checks, each unknown when the answer lacks it (pulls.rs). Only reads, and never of the list.
+#[tauri::command]
+async fn pulls_ready(boards: State<'_, Arc<pulls::Boards>>, source: String, repo: String, number: u64) -> Result<pulls::Ready, String> {
+    let src = tasks::Source::parse(&source)?;
+    let b = Arc::clone(&boards);
+    tauri::async_runtime::spawn_blocking(move || b.ready(src, &repo, number)).await.map_err(|e| e.to_string())?
+}
+
 /// Item 151 reads a GitHub diff or review query only. The typed number never becomes CLI text unchecked.
 #[tauri::command]
 async fn pulls_diff(request: pull_review::Request) -> Result<pull_review::Diff, String> {
@@ -1599,6 +1610,14 @@ async fn review_withdraw(asks: State<'_, Arc<review::Ledger>>, id: String) -> Re
 async fn lane_list(cwd: String) -> Result<Vec<lane::Kept>, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || lane::list(&home, std::path::Path::new(&cwd))).await.map_err(|e| e.to_string())?
+}
+
+/// What is in one lane's folder, read by itself: the list reads only the newest 20 of a repository, and the page asks for the
+/// rest one at a time (item 256, lane.rs `status`). Only reads.
+#[tauri::command]
+async fn lane_status(worktree: String) -> Result<lane::Kept, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane::status(&home, &worktree)).await.map_err(|e| e.to_string())?
 }
 
 /// The developer's folders the app's lanes were made from (lane.rs), so the Code page lists a project whose last session closed
@@ -2046,11 +2065,62 @@ async fn buddy_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || buddy.close_all()).await.map_err(|e| e.to_string())
 }
 
-/// Stop every chat (the UI calls this when it loads, like `session_close_all`).
+/// Stop every chat (the UI calls this when it loads, like `session_close_all`), except the ones it names in `keep` by their
+/// SESSIONS id, which it takes up again with `chat_adopt` (item 213). A chat that cannot be taken up stops whatever is named.
 #[tauri::command]
-async fn chat_close_all(shell: State<'_, Shell>) -> Result<(), String> {
+async fn chat_close_all(shell: State<'_, Shell>, keep: Option<Vec<String>>) -> Result<(), String> {
     let chats = shell.chats.clone();
-    tauri::async_runtime::spawn_blocking(move || chats.reset()).await.map_err(|e| e.to_string())
+    let keep = keep.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || chats.reset_keeping(&keep)).await.map_err(|e| e.to_string())
+}
+
+/// The chats a page that loads may take up again (item 213): each one's id, the SESSIONS id it was started for, its agent and
+/// whether it has ended. Nothing the chats said crosses here.
+#[tauri::command]
+fn chat_list(shell: State<'_, Shell>) -> Vec<agent_chat::Listed> {
+    shell.chats.list()
+}
+
+/// Take up chat `id`, started for SESSIONS id `session`, in this page: what it sent comes first on `on_event` as a replay, each ask
+/// its agent still waits on among it, then the chat goes on live there (`agent_chat/adopt.rs`). Nothing is written to the agent.
+#[tauri::command]
+async fn chat_adopt(shell: State<'_, Shell>, id: u32, session: String, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    let chats = shell.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        chats.adopt(id, &session, move |out| {
+            let _ = on_event.send(match out {
+                ChatOut::Event(e) => e,
+                ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),
+            });
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The page handled chat `id`'s turn ends up to the one numbered `seq` (its `chat_seq`), so a page that loads later does not take
+/// them for turn ends no page handled (item 213).
+#[tauri::command]
+fn chat_ack(shell: State<'_, Shell>, id: u32, seq: u64) -> Result<(), String> {
+    shell.chats.ack(id, seq)
+}
+
+/// The notice of chat `id`'s turn end numbered `seq` (item 216b): how it ended and the last thing the agent said, given to the
+/// first page that asks and to none after it, so a turn's notification fires once across reloads. `null` once taken.
+#[tauri::command]
+fn chat_notice(shell: State<'_, Shell>, id: u32, seq: u64) -> Result<Option<agent_chat::Notice>, String> {
+    shell.chats.notice(id, seq)
+}
+
+/// Answer an ask of chat `id` (item 216): `command` names the ask, the option, the revision the surface saw, who decided and a
+/// command id of the page's own. The core decides it once under approval-core's rules and only then delivers it to the agent;
+/// the receipt says `accepted`, `refused` (with approval-core's word and, when someone decided first, who) or `undelivered`
+/// (decided, and never sent again). The same command id gets the same receipt. Every surface's answer comes here through
+/// `respond.ts`, never through `chat_input`.
+#[tauri::command]
+async fn core_answer(shell: State<'_, Shell>, id: u32, command: session_core::agent_asks::Answer) -> Result<session_core::agent_asks::Receipt, String> {
+    let chats = shell.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || chats.answer(id, &command)).await.map_err(|e| e.to_string())?
 }
 
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a
@@ -2396,6 +2466,8 @@ pub fn run() {
         .plugin(app_window_guard())
         // item 212: how often main's page loads again, counted on this computer only (measures.rs)
         .plugin(measures::plugin())
+        // item 213: a chat whose page goes keeps what it sends for the page that takes it up
+        .plugin(chat_pages())
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             // Close Window goes to the window that has the keyboard, as a request of its own that it takes once, and to no other
@@ -2506,6 +2578,8 @@ pub fn run() {
                 buddy: ChatSessions::new(),
                 previews: preview::Previews::new(),
             });
+            // the chats' turns keep the Mac awake from the core, whether or not a page is open (item 216b, session_core/turns.rs)
+            app.state::<Shell>().chats.on_busy(app.state::<power::Power>().chats_edge());
             Ok(())
         })
         .build(context)
@@ -2588,6 +2662,20 @@ fn app_invoke<R: tauri::Runtime>(invoke: tauri::ipc::Invoke<R>, commands: impl F
 fn app_window_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("app-window")
         .on_navigation(|webview, url| !windows::is_app_window(webview.label()) || preview::app_window_may_load(url.as_str()))
+        .build()
+}
+
+/// Item 213: when main's page begins loading another, every chat it started lets go of that page's channel, which nothing would
+/// read again, and keeps what it sends for the page that takes it up (`agent_chat/adopt.rs`). Only main starts chats.
+fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("chat-pages")
+        .on_page_load(|webview, payload| {
+            if webview.label() == MAIN && payload.event() == tauri::webview::PageLoadEvent::Started {
+                if let Some(shell) = webview.try_state::<Shell>() {
+                    shell.chats.detach_pages();
+                }
+            }
+        })
         .build()
 }
 
@@ -2694,6 +2782,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         move_finish,
         move_forget,
         lane_list,
+        lane_status,
         lane_projects,
         lane_remove,
         lane_scripts_read,
@@ -2743,6 +2832,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         folder_review,
         lane_remote,
         chat_close_all,
+        chat_list,
+        chat_adopt,
+        chat_ack,
+        chat_notice,
+        core_answer,
         buddy_start,
         buddy_input,
         buddy_file_save,
@@ -2778,6 +2872,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         tasks_remote,
         pulls_board,
         pulls_view,
+        pulls_ready,
         pulls_diff,
         pulls_comments,
         pull_stack_read,

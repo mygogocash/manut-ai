@@ -60,6 +60,9 @@ import { LaneOpens } from "../code/LaneOpens";
 import { PaneEdge, PaneToggle } from "../code/PaneEdge";
 import { usePane } from "../code/paneState";
 import { LaneHeadTags, LaneTop } from "../code/LaneStep";
+import { useCodeView, type CodeView } from "../code/codeView";
+import { LaneSplitView, OwnerPreview, ownerLane } from "../code/ownerLane";
+import { showsCode } from "../code/viewChoice";
 import { isLaneChat, laneOf, useLanesVersion } from "../code/laneStore";
 import { laneFactsOf, laneStatus } from "../code/lane";
 import { headDot, headWords, laneMarkOf } from "../code/laneMark";
@@ -287,11 +290,12 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
   );
 }
 
-/** A lane: a coding session's chat with the pane beside it that says what to look at (code/LanePane.tsx), as the design canvas's Code
- *  board draws it. The pane goes under the chat when the column is too narrow for both (code/lanepane.css). Only the chat is
- *  `session-chat`; the pane is its own. A lane with a folder of its own has its next step (code/LaneStep.tsx, item 167e): the button in
- *  the header's `slot`, and the step's panel over the chat and the pane. */
-function LaneSplit({ rec, chatKey, chat, slot }: { rec: SessionRec; chatKey: string; chat: Chat | undefined; slot: Element | null }) {
+/** A lane: a coding session's chat with, in the developer's view, the pane beside it that says what to look at (code/LanePane.tsx), as
+ *  the design canvas's Code board draws it. The owner's view draws the chat alone (code/ownerLane.tsx, item 251b). The pane goes under
+ *  the chat when the column is too narrow for both (code/lanepane.css). Only the chat is `session-chat`; the pane is its own. A lane
+ *  with a folder of its own has its next step (code/LaneStep.tsx, item 167e): the button in the header's `slot`, and the step's panel
+ *  over the chat and the pane. The step is drawn in both views, so that a switch of view never takes back an ask that waits. */
+function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKey: string; chat: Chat | undefined; slot: Element | null; view: CodeView }) {
   const pane = usePane();
   const [drag, setDrag] = useState<number | null>(null);
   // While the lane is in its own window (item 163g, 163h) the window holds its pane as well as its chat: the lane has one interactive
@@ -299,19 +303,17 @@ function LaneSplit({ rec, chatKey, chat, slot }: { rec: SessionRec; chatKey: str
   // main (code/editBuffers.ts), and the pane is drawn again, with what was unsaved, when the lane is back.
   const away = useLaneAway(rec.id);
   return (
-    <div className="ss-lane" data-testid="session-lane">
-      {/* a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes */}
-      {rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} />}
-      <div className="ss-lane-body">
-        <ChatPane rec={rec} chatKey={chatKey} />
-        {!pane.hidden && !away && <>
-          <PaneEdge width={drag ?? pane.width} onDrag={setDrag} />
-          {/* A lane keeps its selected chip; a preview runs only in the lane's own folder. */}
-          {/* A session with no lane of its own works in the developer's folder: its Diff is read there with git, by when it began (item 249). */}
-          <LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? pane.width} />
-        </>}
-      </div>
-    </div>
+    <LaneSplitView
+      view={view}
+      paneOff={pane.hidden || away}
+      // a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes
+      top={rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} />}
+      chat={<ChatPane rec={rec} chatKey={chatKey} />}
+      edge={<PaneEdge width={drag ?? pane.width} onDrag={setDrag} />}
+      // A lane keeps its selected chip; a preview runs only in the lane's own folder. A session with no lane of its own works in the
+      // developer's folder: its Diff is read there with git, by when it began (item 249).
+      pane={<LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? pane.width} />}
+    />
   );
 }
 
@@ -820,6 +822,10 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
       }
       notes={
         <>
+          {/* the session runs on the developer's own sign-in, so the menu says whose plan it is (item 252) */}
+          <div className="mp-note" data-testid="model-plan">
+            {tr("ss.plan", { agent: label })}
+          </div>
           {rec.modelNext && !note && (
             <div className="mp-note" role="status" data-testid="model-next-note">
               {tr("ss.modelNextTip", { model: rec.model ?? "" })}
@@ -843,6 +849,8 @@ export function SessionView() {
   // a lane learns its test runs from events, so its mark in the header follows them (code/laneStore.ts)
   useLanesVersion();
   const sp = useSplit();
+  // what this Mac draws of Kit's work (item 251b): a lane's header and body follow it at once, in the same render
+  const codeView = useCodeView();
   const rec = ss.list.find((r) => r.id === s.ui.session) ?? null;
   // the header's place for a lane's next step (code/LaneStep.tsx), which the lane's split fills
   const [stepSlot, setStepSlot] = useState<HTMLSpanElement | null>(null);
@@ -867,7 +875,8 @@ export function SessionView() {
   const editable = rec?.cwd ? shown : null;
   const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable), folder: rec?.cwd } : null), [editable, rec?.cwd]);
   usePlace("editorSession", editorAction);
-  const filesDir = rec?.view !== "terminal" ? rec?.lane?.dir : null;
+  // Quick open lists the lane's files to open one in the pane (`pickLaneFile`), and the owner's view has no pane to open it in
+  const filesDir = rec?.view !== "terminal" && showsCode(codeView) ? rec?.lane?.dir : null;
   const filesPlace = useMemo(() => filesDir && shown ? { dir: filesDir, chatKey: getSessions().chatKey(shown)!, open: (path: string) => pickLaneFile(getSessions().chatKey(shown)!, filesDir, path) } : null, [filesDir, shown]);
   usePlace("laneFiles", filesPlace);
   if (!rec) {
@@ -911,6 +920,9 @@ export function SessionView() {
   // a coding session that runs as a chat is a lane (code/Lanes.tsx lists them): its chat has the pane beside it, and its header the
   // lane's branch, its state and its next step, as the design canvas's Code board draws the lane's top bar
   const lane = showChat && isLaneChat(chatKey);
+  // In the owner's view a lane's header is Kit's: its title, its state and the one button (item 251b). What it drops is the code's, and
+  // the person asks for it with Settings › Under the hood › Code › Show the code. Only a lane is changed, and only in this view.
+  const ownerHead = ownerLane(codeView, lane);
   // an approval or question of this chat is still open (the Needs-you model: answered, expired or its turn over closes it)
   const needs = !!chatKey && asksIn(s, chatKey).length > 0;
   // What the agent says is left in the background. Its count can hold a command, which has no row, so nothing is
@@ -956,23 +968,28 @@ export function SessionView() {
   return (
     <>
       {/* a lane's header gives way in its own order (code/lanestep.css) */}
-      <header className={lane ? "head ss-lane-head" : "head"} data-testid="header">
-        <span className="ss-head-mark">
-          {mode === "terminal" ? <TermRowMark agent={termMarkAgent(rec)} size={18} /> : <AgentMark agent={rec.agent} size={18} />}
-        </span>
+      <header className={lane ? "head ss-lane-head" : "head"} data-testid="header" data-code-view={lane ? codeView : undefined}>
+        {/* the agent's mark is the agent, which the owner's header leaves out with its name below */}
+        {!ownerHead && (
+          <span className="ss-head-mark">
+            {mode === "terminal" ? <TermRowMark agent={termMarkAgent(rec)} size={18} /> : <AgentMark agent={rec.agent} size={18} />}
+          </span>
+        )}
         {/* two boxes that are not there on a wide header (display: contents): on a narrow one with background work
             they let the status, the label and its Stop go under the name (sessions.css) */}
         <span className={`ss-head-id${bg ? " bg" : ""}`}>
           <span className="head-title" data-testid="session-title" title={name}>
             {name}
           </span>
-          {/* the same order as the row's second line: where, then which agent */}
-          <span className="ss-head-path" title={rec.cwd}>
-            <span data-testid="session-cwd">{tildePath(rec.cwd, ss.home)}</span>
-            {" · "}
-            <span data-testid="session-agent">{label}</span>
-            <ChatPullLink chatKey={chatKey} />
-          </span>
+          {/* the same order as the row's second line: where, then which agent; the owner's header has neither, nor the request's link */}
+          {!ownerHead && (
+            <span className="ss-head-path" title={rec.cwd}>
+              <span data-testid="session-cwd">{tildePath(rec.cwd, ss.home)}</span>
+              {" · "}
+              <span data-testid="session-agent">{label}</span>
+              <ChatPullLink chatKey={chatKey} />
+            </span>
+          )}
           <span className="ss-head-now">
             <span
               className={`ss-head-st ${rec.view === "terminal" && canToggle ? "mode" : rec.status}${mode === "terminal" ? " term" : ""}${laneMark || termMark ? " lane" : `${showChat && !turn ? " idle" : ""}${showChat && needs ? " needs" : ""}`}`}
@@ -1011,15 +1028,18 @@ export function SessionView() {
             )}
           </span>
         </span>
-        {lane && <LaneHeadTags rec={rec} agent={label} chatKey={chatKey!} live={ss.live[rec.id]} turn={c?.turn ? { status: c.turn.status, startedAt: c.turn.startedAt } : null} needs={needs} />}
+        {/* the branch is the code's and goes in the owner's view; the lane's state, which is Kit's, stays */}
+        {lane && <LaneHeadTags rec={rec} agent={label} chatKey={chatKey!} live={ss.live[rec.id]} turn={c?.turn ? { status: c.turn.status, startedAt: c.turn.startedAt } : null} needs={needs} showBranch={!ownerHead} />}
         {lane && <span className="ss-step-slot" ref={setStepSlot} />}
+        {/* the owner has no pane, so a running preview's state and its Stop are said here, in one line */}
+        {ownerHead && <OwnerPreview chatKey={chatKey!} />}
         {(showRight || lane) && (
           <div className="head-right ss-head-right" data-testid="head-right">
-            {lane && showChat && <ForkLaneAction id={rec.id} />}
+            {lane && showChat && !ownerHead && <ForkLaneAction id={rec.id} />}
             {/* only while the switch is on and the lane is here (item 163n) */}
-            {lane && showChat && <OpenLaneAction laneId={rec.id} />}
-            {lane && showChat && <PaneToggle />}
-            {canToggle && !rec.forkFrom && (
+            {lane && showChat && !ownerHead && <OpenLaneAction laneId={rec.id} />}
+            {lane && showChat && !ownerHead && <PaneToggle />}
+            {canToggle && !rec.forkFrom && !ownerHead && (
               <button
                 type="button"
                 className={`ss-toggle${rec.view === "terminal" ? " on" : ""}`}
@@ -1041,7 +1061,7 @@ export function SessionView() {
         // a TERMINALS session in a split: every pane shows, each as its session is (running, paused, ended)
         <SplitView main={rec} pane={(r) => <SplitPane rec={r} />} />
       ) : showChat ? (
-        lane ? <LaneSplit rec={rec} chatKey={chatKey!} chat={c} slot={stepSlot} /> : <ChatPane rec={rec} chatKey={chatKey!} />
+        lane ? <LaneSplit rec={rec} chatKey={chatKey!} chat={c} slot={stepSlot} view={codeView} /> : <ChatPane rec={rec} chatKey={chatKey!} />
       ) : rec.paused || ((rec.status === "exited" || rec.status === "failed") && !getSessions().hasTerm(rec.id)) ? (
         <TerminalIdle rec={rec} />
       ) : rec.view === "chat" && mode !== "terminal" ? (
