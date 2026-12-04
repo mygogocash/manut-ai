@@ -843,7 +843,8 @@ state, one record per shop in the shop's TenantObject (the facts, the fingerprin
 forget, and the counter for the next id), and `apps/api/src/memory.ts` has the routes. The owner says their word from
 their own shop session once the operator has linked their account ("The owner's own routes", below), and an operator
 relays it through the console's Memory page whenever the owner asks, linked or not: the owner's own fact, "It's true"
-on a waiting fact, Correct and Forget. A worker never does these: it proposes what it learned (below).
+on a waiting fact, Correct and Forget (not on a fact a customer said, whose words the console does not show). A worker
+never does these: it proposes what it learned (below).
 
 The operator's five routes are under the admin gate, each an exact `ADMIN_METHODS` entry (the shop travels in the query
 or the body). A shop is any valid tenant, as in the audit and model routes; a shop that was deleted is not looked up
@@ -1003,10 +1004,13 @@ and routines" board, newest fact first in each group:
 
 - "What your team knows", with "Where it came from" on its band and, on each fact, where it came from (`source`) and
   Correct and Forget. Correct opens the words in place and sends `correct`; Forget asks once more in the row, because
-  the words are gone once it is answered.
-- "Waiting for your OK: not used until you confirm", shown only while something waits: each customer's fact tinted
-  and tagged "Not confirmed", with "It's true" (`confirm`) and Forget. It has no Correct: correct a fact once the team
-  knows it.
+  the words are gone once it is answered. A fact a customer said is the exception: the console shows none of a
+  customer's words or chat (5 Dec 2026), so its row says only that a customer said something and the owner said it is
+  true, and offers no Correct or Forget.
+- "Waiting for your OK: not used until you confirm", shown only while something waits: each fact tinted and tagged
+  "Not confirmed", with "It's true" (`confirm`) and Forget. It has no Correct: correct a fact once the team knows it.
+  What a customer said waits here too, as a row with no words and no buttons, so an operator cannot relay the owner's
+  yes or Forget for it from the console.
 - "Tell Buddy something to remember", a box with a "Remember" button that sends `remember`, and a count of the 280
   characters it takes.
 
@@ -1170,7 +1174,8 @@ type WorkerJobEnding =
   shop's index of tasks; a shop record that cannot be read answers 503 `shop_unavailable`. A job is never left out of a
   page in silence.
 - **The console** has a Drafts page in the side menu, beside Audit and Memory: the shop is chosen on the page, each job
-  shows its draft in full under "Not sent", and "Show older jobs" reads the next page. It has no send button.
+  that wrote a draft says so under "Not sent" and shows no word of it (a reply draft can name the customer it answers,
+  and the console shows no message text: 5 Dec 2026), and "Show older jobs" reads the next page. It has no send button.
 
 ## Vault sign-ins and outposts
 
@@ -1887,9 +1892,10 @@ type OwnerCard = {
   - The operator's send works only while the reply still waits (proposed and unexpired). That keeps every push of a
     card inside LINE's 24-hour retry-key window. A card already sent to the owner linked now is answered as it stands,
     and one being pushed holds its claim for 2 minutes (`card_sending`).
-  - The console shows a reply's card only when it was for the owner linked now. A reply waiting for a linked owner
-    with no card for them (its first push never began, or they linked after it) says "No card was sent to {owner} on
-    LINE." and offers "Send the card", the same route as "Send the card again".
+  - The console no longer shows a reply or its card, and so offers neither "Send the card" nor "Send the card again"
+    (5 Dec 2026: it shows no message text, and the page of replies went with the Messages tab). The routes are as they
+    were. A reply waiting for a linked owner whose card never arrived has no way to be sent again from the console, and
+    where an operator does that is for the owner to say (`docs/decisions/332-redesign-console.md`).
 - **The morning brief.**
   - It runs on the API Worker's cron trigger `0,30 1 * * *` (UTC), which fires at 08:00 and 08:30 in Bangkok, set for
     every environment in `apps/api/wrangler.jsonc`. Both runs are one trigger because the Workers Free plan allows five

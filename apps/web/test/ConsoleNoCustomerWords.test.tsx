@@ -56,8 +56,12 @@ function leaksIn(page: string, words: CustomerWords): string[] {
   return [...words.names, ...words.texts].filter((word) => page.includes(word));
 }
 
+/// What a page has drawn, for `leaksIn`: its text, its markup, and each attribute's own value. The markup alone is not enough, because
+/// `innerHTML` writes `&` and `"` inside an attribute as entities, so a customer's words that hold either, in an aria-label say, would
+/// be there as something else and be missed.
 function drawn(): string {
-  return `${document.body.textContent ?? ""}\n${document.body.innerHTML}`;
+  const values = [...document.body.querySelectorAll("*")].flatMap((element) => [...element.attributes].map((attribute) => attribute.value));
+  return [document.body.textContent ?? "", document.body.innerHTML, ...values].join("\n");
 }
 
 /// An API that counts the reads it is asked for and the answers still on their way, so a test can wait until a page is drawn from
@@ -132,6 +136,20 @@ describe("what the practice world holds, which the console must not draw", () =>
     expect(leaksIn("<li>Khun Ploy</li>", words)).toEqual(["Khun Ploy"]);
     expect(leaksIn('<button aria-label="Closed on Mondays">x</button>', words)).toEqual(["Closed on Mondays"]);
     expect(leaksIn("<li>Baan Mali, Sabai Tea and 7 messages</li>", words)).toEqual([]);
+  });
+
+  it("is noticed in an attribute even when markup would write the words differently, as it does for & and a quote", () => {
+    // `innerHTML` turns the & and the quotes below into entities inside the attribute, so only the attribute's own value holds the words.
+    const words = { names: [], texts: ['Fish & "chips" for Khun Ploy'] };
+    const button = document.createElement("button");
+    button.setAttribute("aria-label", 'Fish & "chips" for Khun Ploy');
+    document.body.append(button);
+    try {
+      expect(leaksIn(document.body.innerHTML, words)).toEqual([]);
+      expect(leaksIn(drawn(), words)).toEqual(['Fish & "chips" for Khun Ploy']);
+    } finally {
+      button.remove();
+    }
   });
 });
 
