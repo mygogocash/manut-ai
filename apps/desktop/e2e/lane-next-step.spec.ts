@@ -152,7 +152,10 @@ test("with titles on, Suggest in the draft fills the title and description to be
   // the words are the person's to read and change: the draft is still a draft, and the one ask has not been made
   await expect(panel(page).getByTestId("review-draft")).toBeVisible();
   await expect(panel(page).getByTestId("review-ask")).toHaveCount(0);
-  expect(await count(page, "title.run")).toBe(1);
+  // With titles on, the lane's chat also writes its own title after its first answer (purpose "title"), so only the runs for a
+  // pull request's words are Suggest's: it made exactly one.
+  const runs = await page.evaluate(() => ((window as unknown as { __manutSessionCalls?: { op: string; purpose?: string }[] }).__manutSessionCalls ?? []).filter((c) => c.op === "title.run").map((c) => c.purpose));
+  expect(runs.filter((p) => p === "pull")).toHaveLength(1);
   expect(await count(page, "review.ask")).toBe(0);
   expect(await count(page, "review.settle")).toBe(0);
   // a failed run says why and keeps the person's own words
