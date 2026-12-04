@@ -308,16 +308,53 @@ describe("the words that follow a lost answer, a lost connection or a link that 
     }
   });
 
-  it.each(ALL_LANGUAGES)("say of a failed Approve or Delete forever that it has not happened yet, in %s", (locale) => {
-    const NOT_YET: Record<LinkLocale, RegExp> = {
-      en: /hasn't been (sent|deleted) yet/,
-      th: /ยังไม่ถูก(ส่ง|ลบ)/,
-      ja: /まだ(送信|削除)されていません/,
-      ko: /아직 (전송|삭제)되지 않았습니다/,
-      zh: /尚未(发送|被删除)/,
+  const COULD_NOT_CONFIRM: Record<LinkLocale, RegExp> = {
+    en: /Couldn't confirm your answer/,
+    th: /ยืนยันคำตอบของคุณไม่ได้/,
+    ja: /回答を確認できませんでした/,
+    ko: /응답을 확인하지 못했습니다/,
+    zh: /无法确认你的回答/,
+  };
+
+  it.each(ALL_LANGUAGES)("say of a failed Approve or Delete forever only that the answer could not be confirmed, in %s", (locale) => {
+    // Not even "not yet": the line stays on screen after the reply goes out or the data is deleted, and would turn false.
+    const SAYS_WHAT_HAPPENED: Record<LinkLocale, RegExp> = {
+      en: /\byet\b|\bsent\b|\bdeleted\b|\bremoved\b/i,
+      th: /ยังไม่|ถูกส่ง|ถูกลบ|ถูกเอาออก/,
+      ja: /まだ|送信|削除/,
+      ko: /아직|전송|삭제|제거/,
+      zh: /尚未|发送|删除|移除/,
     };
-    expect(ownerStrings(locale).decisionFailed, `approve ${locale}`).toMatch(NOT_YET[locale]);
-    expect(deleteStrings(locale).decisionFailed, `delete ${locale}`).toMatch(NOT_YET[locale]);
+    for (const [page, line] of [
+      ["approve", ownerStrings(locale).decisionFailed],
+      ["delete", deleteStrings(locale).decisionFailed],
+    ] as const) {
+      expect(line, `${page} ${locale}`).toMatch(COULD_NOT_CONFIRM[locale]);
+      expect(line, `${page} ${locale}`).not.toMatch(SAYS_WHAT_HAPPENED[locale]);
+    }
+  });
+
+  it.each(ALL_LANGUAGES)("keep the one promise a No and a Keep it can make, in %s", (locale) => {
+    // A No never sends and a Keep it never removes anything, so these two lines may say so whichever way the call ends. They
+    // still say that the answer could not be confirmed, never that it was or was not saved.
+    const NOTHING_SENT: Record<LinkLocale, RegExp> = {
+      en: /Nothing was sent/,
+      th: /ไม่มีอะไรถูกส่งออกไป/,
+      ja: /何も送信されていません/,
+      ko: /아무것도 전송되지 않았습니다/,
+      zh: /没有任何内容发出/,
+    };
+    const NOTHING_REMOVED: Record<LinkLocale, RegExp> = {
+      en: /Nothing was removed/,
+      th: /ไม่มีอะไรถูกเอาออก/,
+      ja: /何も削除されていません/,
+      ko: /아무것도 제거되지 않았습니다/,
+      zh: /没有任何内容被移除/,
+    };
+    expect(ownerStrings(locale).declineFailed, `approve ${locale}`).toMatch(COULD_NOT_CONFIRM[locale]);
+    expect(ownerStrings(locale).declineFailed, `approve ${locale}`).toMatch(NOTHING_SENT[locale]);
+    expect(deleteStrings(locale).keepFailed, `delete ${locale}`).toMatch(COULD_NOT_CONFIRM[locale]);
+    expect(deleteStrings(locale).keepFailed, `delete ${locale}`).toMatch(NOTHING_REMOVED[locale]);
   });
 
   it.each(ALL_LANGUAGES)("send a person with the wrong account to the address that received the invitation, in %s", (locale) => {

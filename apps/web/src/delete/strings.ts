@@ -43,12 +43,13 @@ export type DeleteStrings = {
   whenToday: (clock: string) => string;
   whenTomorrow: (clock: string) => string;
   whenOn: (clock: string, date: string) => string;
-  /// A Delete forever that got no answer, once the request was read again and still waits. The words say "not yet" and
-  /// never "nothing was removed": the call may still be on its way, a deletion cannot be undone, and the page must not
-  /// tell the owner it did not happen. Pressing Delete forever again is safe, since the backend settles a decision once.
+  /// A Delete forever that got no answer, once the request was read again and still waits. The words say only that the
+  /// answer could not be confirmed, never that the data was or was not deleted, not even "not yet": the call may still be
+  /// on its way, the line stays on screen after the deletion runs, and a deletion cannot be undone. Pressing Delete forever
+  /// again is safe, since the backend settles a decision once.
   decisionFailed: string;
-  /// The same for Keep it, which is not a deletion that failed but an answer that was not saved. It may say that nothing
-  /// was removed however the call ends, because a Keep it never removes anything.
+  /// The same for Keep it, with the one thing that holds however the call ends: a Keep it never removes anything, so these
+  /// words may say that nothing was removed. They still do not say whether the Keep it was saved.
   keepFailed: string;
   decisionUnclear: string;
 
@@ -110,8 +111,8 @@ export const en: DeleteStrings = {
   whenToday: (clock) => `${clock} today`,
   whenTomorrow: (clock) => `${clock} tomorrow`,
   whenOn: (clock, date) => `${clock} on ${date}`,
-  decisionFailed: "Couldn't confirm your answer. Your data hasn't been deleted yet. Try again.",
-  keepFailed: "Couldn't save your answer. Nothing was removed. Try again.",
+  decisionFailed: "Couldn't confirm your answer. Try again.",
+  keepFailed: "Couldn't confirm your answer. Nothing was removed. Try again.",
   decisionUnclear: "We could not reach Manut AI to check your answer. Try again.",
 
   deletingTitle: (shop) => `Deleting ${shop}'s data…`,

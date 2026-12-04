@@ -292,16 +292,17 @@ describe("the owner's page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
 
     const alert = await screen.findByRole("alert");
-    // The request still waits, but the answer may be on its way and a reply that goes out cannot be taken back, so the page
-    // says that the reply has not been sent yet, never that nothing went out.
-    expect(alert.textContent).toBe("Couldn't confirm your answer. The reply hasn't been sent yet. Try again.");
-    expect(alert.textContent).not.toMatch(/nothing/i);
+    // The request still waits, but the answer may be on its way, the line stays on screen after the reply goes out, and a
+    // reply cannot be taken back: the page says only that the answer could not be confirmed, never that the reply was not
+    // sent, not even "not yet".
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Try again.");
+    expect(alert.textContent).not.toMatch(/nothing|yet|sent/i);
     expect(getApproval).toHaveBeenCalledTimes(2);
     // The ask stays open, with Approve ready for the next press.
     expect(approveButton().hasAttribute("disabled")).toBe(false);
   });
 
-  it("tells a No that was lost that the answer was not saved, not that a send failed", async () => {
+  it("tells a No that was lost that the answer could not be confirmed, not that a send failed", async () => {
     const getApproval = vi.fn(() => Promise.resolve(sampleView()));
     const decide = vi.fn(() => Promise.reject(new ApiError(0, "network")));
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval, decide }));
@@ -309,7 +310,8 @@ describe("the owner's page", () => {
     fireEvent.click(noButton());
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Couldn't save your answer. Nothing was sent. Try again.");
+    // A No never sends, so these words may say that nothing was sent whichever way the call ends.
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Nothing was sent. Try again.");
     expect(decide).toHaveBeenCalledWith(TOKEN, false);
     expect(noButton().hasAttribute("disabled")).toBe(false);
   });

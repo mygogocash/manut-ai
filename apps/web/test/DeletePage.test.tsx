@@ -221,16 +221,17 @@ describe("the owner's deletion page", () => {
     await deleteForever();
 
     const alert = await screen.findByRole("alert");
-    // The request still waits, but the answer may be on its way and a deletion cannot be undone, so the page says that the
-    // data has not been deleted yet, never that nothing was removed.
-    expect(alert.textContent).toBe("Couldn't confirm your answer. Your data hasn't been deleted yet. Try again.");
-    expect(alert.textContent).not.toMatch(/nothing/i);
+    // The request still waits, but the answer may be on its way, the line stays on screen after the deletion runs, and a
+    // deletion cannot be undone: the page says only that the answer could not be confirmed, never that the data was not
+    // deleted, not even "not yet".
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Try again.");
+    expect(alert.textContent).not.toMatch(/nothing|yet|deleted|removed/i);
     expect(getDeletion).toHaveBeenCalledTimes(2);
     // The name is still typed, so Delete forever is on again for the next press.
     expect(deleteButton().hasAttribute("disabled")).toBe(false);
   });
 
-  it("tells a Keep it that was lost that the answer was not saved, not that a deletion failed", async () => {
+  it("tells a Keep it that was lost that the answer could not be confirmed, not that a deletion failed", async () => {
     const getDeletion = vi.fn(() => Promise.resolve(sampleDeletionView()));
     const decideDeletion = vi.fn(() => Promise.reject(new ApiError(0, "network")));
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
@@ -238,7 +239,8 @@ describe("the owner's deletion page", () => {
     fireEvent.click(keepButton());
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Couldn't save your answer. Nothing was removed. Try again.");
+    // A Keep it never removes anything, so these words may say that nothing was removed whichever way the call ends.
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Nothing was removed. Try again.");
     expect(decideDeletion).toHaveBeenCalledWith(TOKEN, false);
     expect(keepButton().hasAttribute("disabled")).toBe(false);
   });
