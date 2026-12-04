@@ -187,6 +187,14 @@ export function createWorkflows(deps: WorkflowDeps) {
   const storedRun = (id: string) => parseRuns(read(RUNS_KEY)).find((x) => x.id === id);
   const addRun = (r: RunRec) => saveRuns([r, ...state.runs]);
   const patchRun = (id: string, p: Partial<RunRec>) => saveRuns(state.runs.map((r) => (r.id === id ? { ...r, ...p } : r)));
+  /** Saves a stop request with its run. When storage did not keep it, the run's id goes into the small barred key, so a restart
+   *  ends the run instead of replaying a step the person asked to stop after. */
+  const keepStop = (id: string, stop: "person" | "off") => {
+    // a run whose record does not exist yet carries the request in when it is made (`begin`)
+    if (!state.runs.some((r) => r.id === id)) return;
+    patchRun(id, { stop });
+    if (storedRun(id)?.stop !== stop) bar(id);
+  };
   const newId = () => `w${(++seq).toString(36)}-${now().toString(36)}`;
 
   // ---- the folder ---------------------------------------------------------------------------
@@ -310,7 +318,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       return skip(wf, by, "withdrawn", due, event);
     }
     setRefused(wf.file, null);
-    addRun({ id, file: wf.file, name: wf.name, by, at: now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "running", digest: wf.digest, done: 0 });
+    addRun({ id, file: wf.file, name: wf.name, by, at: now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "running", digest: wf.digest, done: 0, ...(state.live[wf.file]?.stopAfter ? { stop: state.live[wf.file]!.stopAfter } : {}) });
     const ss = deps.sessions();
     if (ss.getState().agents === null) await ss.loadAgents().catch(() => undefined);
     // the agent must be one a person could start a lane with now: installed, on in Settings › Providers, and a chat here
@@ -381,7 +389,9 @@ export function createWorkflows(deps: WorkflowDeps) {
         if (storedRun(l.run)?.asked !== reached) {
           bar(l.run);
           endRun(l.run, "stopped", "resume_asked");
-          if (storedRun(l.run)?.state === "running") {
+          // a barred id that was kept already stops a restart from replaying this run, so the shared history of other workflows is
+          // not thrown away with it
+          if (storedRun(l.run)?.state === "running" && !barredIds().includes(l.run)) {
             try {
               localStorage.removeItem(RUNS_KEY);
             } catch {
@@ -394,7 +404,16 @@ export function createWorkflows(deps: WorkflowDeps) {
     }
     // a run being picked up after a restart is moved only by `resumeLeftovers` and `check`: an end heard meanwhile is the
     // kept lane's, and the plan then reads the lane as it is
-    if (l.resuming) return;
+    if (l.resuming) {
+      // a step that really ended while the run was still being checked is kept as done, so the plan does not read its lane as an
+      // unknown end; nothing is sent from here, `check` and `goOn` do that
+      const queued = (() => {
+        const k = deps.sessions().chatKey(sid);
+        return !!(k && deps.store().getState().chats[k]?.queue?.length);
+      })();
+      if (l.resuming === "check" && ev.event === "turn.end" && ev.outcome === "done" && !queued && l.step >= 0) patchRun(l.run, { done: l.step + 1 });
+      return;
+    }
     const error = typeof ev.error === "string" && ev.error ? ev.error : undefined;
     if (ev.event === "exit") return endRun(l.run, "failed", "ended", error);
     if (ev.event !== "turn.end") return;
@@ -448,7 +467,9 @@ export function createWorkflows(deps: WorkflowDeps) {
         // the allowance is read again after the wait: a Stop allowing pressed meanwhile must not be answered with the old one
         const now = readAllowances();
         const standingNow = standingOf(wf, now);
-        why = "why" in project ? project.why : standingNow !== "allowed" ? (standingNow ?? "unreadable") : project.real !== now[file]?.project ? "moved" : null;
+        // the folder may have been read again while the shell looked: the run goes on only if the file is still the text it started from
+        const current = workflowOf(file);
+        why = current?.digest !== wf.digest ? "changed" : "why" in project ? project.why : standingNow !== "allowed" ? (standingNow ?? "unreadable") : project.real !== now[file]?.project ? "moved" : null;
       }
       // another scan (the start-up one and a Go on press) may have taken this run past `check` while this one waited: only one sends
       if (state.live[file]?.run !== l.run || state.live[file]?.resuming !== "check") continue;
@@ -642,10 +663,14 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (!(await refresh())) return false;
       // a time or a press may have started the workflow while the folder was read
       if (state.live[file]) return false;
+      // two presses may both have passed the first guard: the run must still be the one chosen, in the same place, and the file the same
+      const again = state.runs.find((x) => x.id === runId);
+      if (!again || !canGoOn(again) || again.reached !== r.reached || again.why !== r.why || barredIds().includes(runId)) return false;
+      if (state.runs.find((x) => x.file === file)?.id !== runId) return false;
       // The step left counts as settled by the person: `done` is where the run stood, so `resumePlan` sends the next step. Its end
       // and stop request are cleared; its `asked` marker stays, as the record of why it stopped.
-      saveRuns(state.runs.map((x) => (x.id === runId ? { ...x, state: "running", done: x.reached, ended: undefined, why: undefined, detail: undefined, stop: undefined } : x)));
-      setLive(file, { run: runId, session: r.session!, step: r.reached - 1, steps: [], resuming: "check" });
+      saveRuns(state.runs.map((x) => (x.id === runId ? { ...x, state: "running", done: again.reached, ended: undefined, why: undefined, detail: undefined, stop: undefined } : x)));
+      setLive(file, { run: runId, session: again.session!, step: again.reached - 1, steps: [], resuming: "check" });
       await resumeLeftovers();
       return true;
     },
@@ -681,7 +706,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (!l) return;
       setLive(file, { ...l, stopAfter: "person" });
       // item 272: kept with the run, so closing the app during the step does not lose the request
-      patchRun(l.run, { stop: "person" });
+      keepStop(l.run, "person");
     },
     /** Settings › Workflows' switch. On: the clock starts from now, so nothing missed while off is run or listed. Off: each run going
      *  finishes its turn and stops. */
@@ -691,7 +716,11 @@ export function createWorkflows(deps: WorkflowDeps) {
         write(CLOCK_KEY, String(now()));
         void refresh();
       } else {
-        for (const [file, l] of Object.entries(state.live)) setLive(file, { ...l, stopAfter: l.stopAfter ?? "off" });
+        for (const [file, l] of Object.entries(state.live)) {
+          setLive(file, { ...l, stopAfter: l.stopAfter ?? "off" });
+          // kept with the run too, so switching back on before the step ends does not let a restart send the next step
+          keepStop(l.run, l.stopAfter ?? "off");
+        }
       }
     },
     /** The relay link's side of webhooks (item 109, remote/host.ts). */

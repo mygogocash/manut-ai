@@ -717,6 +717,73 @@ describe("a run that survives a restart (item 272)", () => {
     expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
   });
 
+  it("keeps a Stop after this step pressed while the project was still being checked, before the run's record existed", async () => {
+    let during = () => {};
+    const t = await setup({ onProject: () => during() });
+    during = () => t.wf.stopAfterStep("nightly.json");
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    expect(JSON.parse(t.storage.get("manut.workflows.runs")!)[0]).toMatchObject({ state: "running", stop: "person" });
+  });
+
+  it("keeps the stop that turning Workflows off and on again during a step asked for", async () => {
+    const { t, sid } = await closedInStep2();
+    t.wf.setOn(false);
+    t.wf.setOn(true);
+    expect(JSON.parse(t.storage.get("manut.workflows.runs")!)[0]).toMatchObject({ stop: "off" });
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "off", reached: 2, done: 1 });
+  });
+
+  it("never sends the next step after a Stop whose record the storage did not keep, as long as the small barred key was", async () => {
+    const { t, sid } = await closedInStep2();
+    const ls = (globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void } }).localStorage;
+    const keep = ls.setItem;
+    ls.setItem = (k, v) => {
+      if (k !== "manut.workflows.barred") throw new Error("quota");
+      keep(k, v);
+    };
+    t.wf.stopAfterStep("nightly.json");
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped" });
+  });
+
+  it("does not drop the shared history when the barred id was kept and only the runs list was refused", async () => {
+    const { t, sid } = await closedInStep2();
+    const ls = (globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void; removeItem: (k: string) => void } }).localStorage;
+    const keep = ls.setItem;
+    const removed: string[] = [];
+    ls.setItem = (k, v) => {
+      if (k !== "manut.workflows.barred") throw new Error("quota");
+      keep(k, v);
+    };
+    ls.removeItem = (k) => void removed.push(k);
+    await t.emit(sid, { event: "approval.request", request_id: "p1", title: "Run this command?", command: "gh pr create", cwd: LANE, choices: ["deny", "once", "session"] });
+    expect(removed).not.toContain("manut.workflows.runs");
+  });
+
+  it("does not send a step of a file that changed while the project was checked, as Go on presses it", async () => {
+    let during = () => {};
+    const { t, sid } = await closedInStep2(true);
+    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)], onProject: () => during() });
+    await t2.settle();
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+    const id = t2.runs()[0].id;
+    // the folder is read again with other text while the shell looks at the project
+    during = () => {
+      t2.files[0] = { name: "nightly.json", text: text({ steps: ["Run the tests.", "Fix what fails.", "Push to main."] }) };
+      void t2.wf.refresh();
+    };
+    await t2.wf.goOnFrom("nightly.json", id);
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "changed" });
+  });
+
   it("goes on only from the exact text allowed: a file changed while the app was closed ends the run", async () => {
     const { t, sid } = await closedInStep2();
     const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)], files: [{ name: "nightly.json", text: text({ steps: ["Run the tests.", "Push to main."] }) }] });
