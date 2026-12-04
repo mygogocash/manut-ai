@@ -33,6 +33,7 @@ import { currentRow, MENU_ROWS, recentParts, rowPage, type MenuRow } from "./men
 import { rowStatus } from "../threads/ThreadTree";
 import { MoreButton, settledWhy, useRowMenu } from "./RowMenu";
 import { threadRowKey, useRowMarks } from "./rows";
+import { acceptsPinned, dropPinned, keyMovePinned, startPinnedDrag } from "./pinnedDrag";
 import { RowsWatcher } from "./RowsWatcher";
 import { useInbox } from "./inbox";
 import { useRowSelect, useSelectionEscape } from "./useRowSelect";
@@ -42,6 +43,7 @@ import type { ConversationRef } from "../threads/removeAsk";
 import { canRemove, type ThreadRow } from "../threads/types";
 
 type RowSelect = ReturnType<typeof useRowSelect>;
+const NO_KEYS: readonly string[] = [];
 import { togglePalette } from "../palette/state";
 import { BrandMark, MenuIcon, SearchGlyph } from "./menuIcons";
 import { Icon } from "../ui/icons";
@@ -88,15 +90,49 @@ export interface RecentItem {
 
 /** One chat of Recent: the row, and the menu of what can be done to it (Pin, Snooze, Done for now, Archive), to it alone or to every
  *  row selected with it (item 94). */
-function RecentRow({ item, select }: { item: RecentItem; select: RowSelect }) {
+function RecentRow({ item, select, pinned = NO_KEYS }: { item: RecentItem; select: RowSelect; pinned?: readonly string[] }) {
   const marks = useRowMarks();
   const keys = item.rowKey ? select.actsOn(item.rowKey) : [];
   const many = keys.length > 1;
   const menu = useRowMenu({ rowKey: item.rowKey ?? "", kind: "chat", mark: item.rowKey ? marks[item.rowKey] : undefined, name: many ? t("row.count", { n: keys.length }) : item.title, working: item.working, keys, extra: item.remove ? removeEntry(item.remove) : undefined });
   const selected = select.selected(item.rowKey);
+  // Only a pinned row with a key is moved, and only onto another pinned row (item 258, pinnedDrag.ts).
+  const movable = item.place === "pinned" && !!item.rowKey && pinned.length > 1 ? item.rowKey : null;
+  const drag = item.drag ? dragRef(item.drag) : null;
   return (
-    <li className={`rec-li${item.place ? ` ${item.place}` : ""}${menu.isOpen ? " menu-open" : ""}`} data-place={item.place} data-flip={item.key} data-row-key={item.rowKey} data-sel={selected || undefined} onContextMenu={item.rowKey ? menu.onContextMenu : undefined}>
-      <button type="button" className="rec" title={item.title} onClick={(e) => select.click(e, item.rowKey, item.open)} onKeyDown={(e) => select.keyDown(e, item.rowKey)} {...(item.drag ? dragRef(item.drag) : {})} data-testid="menu-recent">
+    <li
+      className={`rec-li${item.place ? ` ${item.place}` : ""}${menu.isOpen ? " menu-open" : ""}`}
+      data-place={item.place}
+      data-flip={item.key}
+      data-row-key={item.rowKey}
+      data-sel={selected || undefined}
+      onContextMenu={item.rowKey ? menu.onContextMenu : undefined}
+      onDragOver={movable ? (e) => {
+        if (!acceptsPinned(e.dataTransfer)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+      } : undefined}
+      onDrop={movable ? (e) => {
+        if (!acceptsPinned(e.dataTransfer)) return;
+        e.preventDefault();
+        dropPinned(e.dataTransfer, pinned, movable);
+      } : undefined}
+    >
+      <button
+        type="button"
+        className="rec"
+        title={item.title}
+        onClick={(e) => select.click(e, item.rowKey, item.open)}
+        onKeyDown={(e) => {
+          if (movable && keyMovePinned(e, pinned, movable)) e.preventDefault();
+          else select.keyDown(e, item.rowKey);
+        }}
+        {...(drag ? { draggable: drag.draggable, onDragStart: (e: React.DragEvent) => {
+          drag.onDragStart(e);
+          if (movable) startPinnedDrag(e, movable);
+        } } : {})}
+        data-testid="menu-recent"
+      >
         {item.place === "pinned" && (
           <span className="rec-pin" role="img" aria-label={t("row.pinned")} title={t("row.pinned")} data-testid="menu-recent-pin">
             <PinGlyph />
@@ -180,6 +216,8 @@ export function SideMenu({
   // Recent and the Working group are one list to select in, in the order they are drawn
   const order = showLanes ? [] : [...recent, ...working].flatMap((r) => (r.rowKey ? [r.rowKey] : []));
   const select = useRowSelect("recent", order);
+  // the pinned rows as drawn, the places a pinned row can be moved among (pinnedDrag.ts)
+  const pinnedKeys = recent.flatMap((r) => (r.place === "pinned" && r.rowKey ? [r.rowKey] : []));
   useSelectionEscape();
   // the person's keys for the buttons that have one, in their tooltips (item 167d)
   const keys = useKeys();
@@ -226,7 +264,7 @@ export function SideMenu({
           </div>
           <ul className="sb-recent" aria-labelledby="menu-recent-h" data-arrive="sidebar" data-arrive-rows=".rec-li" data-flip-list>
             {recent.map((r) => (
-              <RecentRow key={r.key} item={r} select={select} />
+              <RecentRow key={r.key} item={r} select={select} pinned={pinnedKeys} />
             ))}
           </ul>
         </>
