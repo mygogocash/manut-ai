@@ -5,8 +5,8 @@
 //   holds and their dates, with a progress bar while it reads, and keeps nothing until Import. The chats then join History,
 //   marked "From ChatGPT".
 // - What ChatGPT remembers: a box to paste ChatGPT's memory list into (the export does not hold it), split into one fact per line
-//   for the person to change or drop, then told to Buddy as Customize's Remember box tells it (facts.ts).
-// - One imported chat, read-only, with Continue with Buddy, which puts the chat in Buddy's box for the person to send (carry.ts).
+//   for the person to change or drop, then told to Manut as Customize's Remember box tells it (facts.ts).
+// - One imported chat, read-only, with Continue with Manut, which puts the chat in Manut's box for the person to send (carry.ts).
 //   Reading a chat sends nothing: only that press, and then the person's own Send, ever takes it to a model.
 //
 // Keyboard: as Bring over's dialog (importPast/ImportPast.tsx), the focus starts in the dialog and stays inside it, and Esc closes
@@ -497,7 +497,7 @@ export interface ReaderViewProps {
   /** the chat, null while it is read, "gone" when it could not be */
   chat: ImportedChat | null | "gone";
   nowMs?: number;
-  /** Continue with Buddy; not drawn while the team has no lead to continue with */
+  /** Continue with Manut; not drawn while the team has no lead to continue with */
   onContinue?: () => void;
   onClose: () => void;
 }

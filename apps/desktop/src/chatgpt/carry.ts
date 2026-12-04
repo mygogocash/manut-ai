@@ -1,5 +1,5 @@
 // Continuing a chat brought over from ChatGPT (item 311). An imported chat is never sent to a model by being imported or read:
-// only Continue with Buddy carries it on, and even then it is put into Buddy's chat box as words the person sees, and goes
+// only Continue with Manut carries it on, and even then it is put into Manut's chat box as words the person sees, and goes
 // nowhere until they press Send, as anything else in that box (app/stash.ts `intoChat` does the same with a kept draft).
 import { getDraft, MAX_DRAFT, setDraft } from "../app/drafts";
 import { joinDraft } from "../app/stash";
@@ -14,7 +14,7 @@ function line(m: ImportedChat["messages"][number]): string {
   return `${who}: ${m.text}${files}`;
 }
 
-/** The words Continue puts in Buddy's box: a line naming the chat, then its messages, the newest kept whole when they do not all
+/** The words Continue puts in Manut's box: a line naming the chat, then its messages, the newest kept whole when they do not all
  *  fit in `room` characters (the older ones are left out, and a line says so). */
 export function carryText(chat: Pick<ImportedChat, "title" | "messages">, room: number = MAX_DRAFT): string {
   const head = t("gpt.carry", { title: chat.title || t("thread.untitled") });

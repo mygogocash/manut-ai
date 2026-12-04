@@ -1,6 +1,6 @@
 // What ChatGPT remembers about the person, brought over by pasting it (item 311). A data export does not hold ChatGPT's memory,
 // but its Settings › Personalization › Memory lists each thing it remembers on a line of its own, which a person can copy. The
-// pasted text becomes one fact per line, shown for the person to change or drop before any is kept; Save then tells Buddy
+// pasted text becomes one fact per line, shown for the person to change or drop before any is kept; Save then tells Manut
 // each one through `memory.remember`, the same op Customize's Remember box uses, so `@manut/shop-memory`'s rules (the length of
 // a fact, a fact known already, the most the team holds) apply in the runtime as they do there, and its refusals are said in
 // the memory page's words.
@@ -49,7 +49,7 @@ interface Calls {
   memoryRemember(shop: string | null, text: string): Promise<{ fact: MemoryFact }>;
 }
 
-/** Tells Buddy each fact, one at a time, for the shop the list is read for (as Customize names it). A fact the team knows
+/** Tells Manut each fact, one at a time, for the shop the list is read for (as Customize names it). A fact the team knows
  *  already is counted, not refused; a full memory stops there, and the facts after it are not sent. */
 export async function saveFacts(calls: Calls, facts: readonly string[]): Promise<SaveResult> {
   const out: SaveResult = { saved: 0, known: 0, failed: [] };

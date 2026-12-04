@@ -1,6 +1,6 @@
 // The rules around the ChatGPT import (item 311): History's rows for the imported chats and the search that finds one, what
-// Continue puts in Buddy's box (and that it sends nothing), the paste of what ChatGPT remembers split into facts and told to
-// Buddy through `memory.remember`, the import's steps, and the heads History reads from the store after an import.
+// Continue puts in Manut's box (and that it sends nothing), the paste of what ChatGPT remembers split into facts and told to
+// Manut through `memory.remember`, the import's steps, and the heads History reads from the store after an import.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { getDraft, setDraft } from "../app/drafts";
@@ -65,7 +65,7 @@ describe("the store's heads after an import", () => {
   });
 });
 
-describe("Continue with Buddy", () => {
+describe("Continue with Manut", () => {
   it("puts the chat in the box as words, names it, keeps the newest messages when they do not fit", () => {
     const chat = toChat(withTools)!;
     expect(carryText(chat)).toBe(
@@ -126,7 +126,7 @@ describe("what ChatGPT remembers", () => {
   const fact = (text: string): MemoryFact => ({ id: text, text, status: "confirmed", source: { kind: "owner" }, at: 0, correctedAt: null });
   const refuse = (code: string) => Object.assign(new Error(code), { code });
 
-  it("tells Buddy each fact for the shop the list was read for, counts a known one, and stops at a full memory", async () => {
+  it("tells Manut each fact for the shop the list was read for, counts a known one, and stops at a full memory", async () => {
     const sent: [string | null, string][] = [];
     const calls = {
       memoryList: async () => ({ shop: "s1", facts: [] }),

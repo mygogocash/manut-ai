@@ -13,12 +13,12 @@ what ChatGPT remembers about them. Code: `apps/desktop/src/chatgpt/`.
   until Import. Afterwards the chats are Chat rows in History marked *From ChatGPT*, found by the search (title, last
   message, the word ChatGPT, as the other rows are found). With nothing typed History lists the newest 50 and says the
   search finds the rest; a search lists up to 200.
-- **An imported chat** opens read-only, with its files' names (never their bytes) and *Continue with Buddy*, which puts
-  the chat into Buddy's chat box as words for the person to send. Nothing is sent by importing, opening or continuing:
+- **An imported chat** opens read-only, with its files' names (never their bytes) and *Continue with Manut*, which puts
+  the chat into Manut's chat box as words for the person to send. Nothing is sent by importing, opening or continuing:
   only the person's own Send takes it to a model.
 - **What ChatGPT remembers.** The export does not hold ChatGPT's memory. The person copies the list from ChatGPT ›
   Settings › Personalization › Memory › Manage and pastes it; each line becomes one fact shown for editing or removal;
-  *Keep* tells Buddy each one through `memory.remember`, the op Customize's Remember box uses, so `@manut/shop-memory`'s
+  *Keep* tells Manut each one through `memory.remember`, the op Customize's Remember box uses, so `@manut/shop-memory`'s
   rules (280 characters, known already, at most 200 facts) apply in the runtime, and the facts show in Customize.
 
 ## How it reads the file

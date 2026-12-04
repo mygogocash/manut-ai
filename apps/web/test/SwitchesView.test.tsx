@@ -43,15 +43,15 @@ describe("the Switches page", () => {
     expect(switchesWords.rows.map((one) => one.flag).sort()).toEqual(Object.keys(OFF).sort());
     expect(rows).toHaveLength(Object.keys(OFF).length);
     for (const item of rows) expect(within(item).getByText("Off")).toBeTruthy();
-    expect(within(row("Buddy's chat")).getByText("buddyChat")).toBeTruthy();
+    expect(within(row("Manut's chat")).getByText("buddyChat")).toBeTruthy();
   });
 
   it("asks in the row before turning a switch on, sends one request for a double press, and reads the switches again", async () => {
     const { api, setFlag, getFlags } = switchesApi();
     renderWithApi(<SwitchesView onForget={() => undefined} />, api);
     await screen.findByRole("list", { name: "Switches" });
-    fireEvent.click(screen.getByRole("button", { name: "Turn on Buddy's chat" }));
-    const question = screen.getByRole("dialog", { name: "Turn on Buddy's chat?" });
+    fireEvent.click(screen.getByRole("button", { name: "Turn on Manut's chat" }));
+    const question = screen.getByRole("dialog", { name: "Turn on Manut's chat?" });
     expect(question.textContent).toContain("Each message is one model call billed to the shop's monthly cap");
     expect(setFlag).not.toHaveBeenCalled();
     // Keeping it as it is sends nothing.
@@ -59,15 +59,15 @@ describe("the Switches page", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(setFlag).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Turn on Buddy's chat" }));
-    const again = screen.getByRole("dialog", { name: "Turn on Buddy's chat?" });
+    fireEvent.click(screen.getByRole("button", { name: "Turn on Manut's chat" }));
+    const again = screen.getByRole("dialog", { name: "Turn on Manut's chat?" });
     const yes = within(again).getByRole("button", { name: "Turn on" });
     fireEvent.click(yes);
     fireEvent.click(yes);
-    expect(await screen.findByText("Buddy's chat is on now.")).toBeTruthy();
+    expect(await screen.findByText("Manut's chat is on now.")).toBeTruthy();
     expect(setFlag).toHaveBeenCalledTimes(1);
     expect(setFlag).toHaveBeenCalledWith("buddyChat", true);
-    await waitFor(() => expect(within(row("Buddy's chat")).getByText("On")).toBeTruthy());
+    await waitFor(() => expect(within(row("Manut's chat")).getByText("On")).toBeTruthy());
     expect(getFlags).toHaveBeenCalledTimes(2);
     // Only that switch changed.
     expect(within(row("Cloud work")).getByText("Off")).toBeTruthy();

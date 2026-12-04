@@ -1,6 +1,6 @@
 // The ChatGPT dialogs and History's rows for the imported chats (item 311), drawn with react-dom/server: the import's one sentence
 // that nothing is uploaded, what the look found with its dates, a bad file's reason, the progress bar, the paste of what ChatGPT
-// remembers and its check, the read-only chat with Continue with Buddy, Settings' two rows, and an imported chat among History's
+// remembers and its check, the read-only chat with Continue with Manut, Settings' two rows, and an imported chat among History's
 // days, marked From ChatGPT and found by the search.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
@@ -110,7 +110,7 @@ describe("what ChatGPT remembers", () => {
 });
 
 describe("an imported chat, read", () => {
-  it("is read-only, marked From ChatGPT, with its files' names and Continue with Buddy", () => {
+  it("is read-only, marked From ChatGPT, with its files' names and Continue with Manut", () => {
     setLang("en");
     const onContinue = vi.fn();
     const html = renderToString(<ReaderView chat={toChat(withTools)} nowMs={NOW} onContinue={onContinue} onClose={noop} />);
