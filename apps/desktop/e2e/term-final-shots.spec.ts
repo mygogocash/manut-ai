@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { feed, mock, modKey, newTerminal, openApp, pointAt } from "./term-find-helpers";
+import { settingsFromMenu } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 
@@ -66,7 +67,7 @@ async function session(page: Page) {
 }
 
 async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   // the preview is wide enough here for its second pane
   await expect(page.getByTestId("term-preview").locator(".xterm-rows")).toContainText("api-server");
