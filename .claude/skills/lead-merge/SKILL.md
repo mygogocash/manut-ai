@@ -263,3 +263,10 @@ request's rules (`open-pr.sh`, the check in `finish-item.sh`, `delete-merged.sh`
   those to know which tasks are done).
 - Force anything, or remove a worktree with uncommitted or unmerged work.
 - Merge an item's branch without its own pull request, or several items through one (the owner, 2 Dec 2026).
+
+## Moving to another Mac, and the lead's own scripts (4 Dec 2026)
+
+`docs/moving-to-another-mac.md` is the move of 4 Dec, from the Mac Studio to the MacBook Pro, and `new-mac.sh` sets a Mac
+up (tools checked, the clone, the lead's worktree, one worktree per item in flight, the helper accounts' folders).
+The scripts the lead kept in `/tmp/lead-cc` until then are here now: `claude-resume.sh`, `merge-disjoint.sh`,
+`merge-queue.sh`, `day-scheduler.py` and `watch-helpers.sh`; that document says what each does.
