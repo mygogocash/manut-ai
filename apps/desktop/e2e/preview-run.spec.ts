@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 /** A folder the mock does not call a repository: a session there works in the developer's own folder. */
 const PLAIN = "/home/you/code/notes";
 const URL = "http://localhost:5173/";
@@ -81,7 +81,7 @@ test("names the command first; Start runs it in the lane's own folder on samples
   await expect(page.getByTestId("lane-preview-script")).toHaveText("The dev script runs: vite");
   await expect(page.getByTestId("lane-preview-start")).toHaveText("Start");
   // the folder's .env.example names the shop ID and a Stripe key: their names, never a value
-  await expect(page.getByTestId("lane-preview-samples")).toHaveText("Secrets run on samples: PROMPTPAY_SHOP_ID and STRIPE_SECRET_KEY.");
+  await expect(page.getByTestId("lane-preview-samples")).toHaveText("Secrets run on samples: PROMPTPAY_ID and STRIPE_SECRET_KEY.");
   // nothing runs before Start
   expect(await ops(page)).not.toContain("start");
 
@@ -89,13 +89,13 @@ test("names the command first; Start runs it in the lane's own folder on samples
   await expect(page.getByTestId("lane-preview-state")).toHaveText("Starting…");
   await expect(page.getByTestId("lane-preview-state")).toHaveText(`Running at ${URL}`);
   const dir = await laneDir(page);
-  expect(dir).toMatch(/^\/home\/you\/\.manut\/lanes\/baanmali-preorder\//);
+  expect(dir).toMatch(/^\/home\/you\/\.manut\/lanes\/northlight-portal\//);
   const start = (await calls(page)).find((c) => c.op === "start")!;
   // the folder read again right before the start, the command as words, in the lane's own folder, and each secret on its sample
   expect((await ops(page)).slice(-2)).toEqual(["read", "start"]);
   expect(start).toMatchObject({ dir, argv: ["pnpm", "run", "dev"] });
   expect(start.env).toEqual([
-    ["PROMPTPAY_SHOP_ID", "0000000000"],
+    ["PROMPTPAY_ID", "0000000000"],
     ["STRIPE_SECRET_KEY", "sample-value"],
   ]);
   // no sample's value is on the page, and the one page of the project drawn in the app is its preview's own address, in the

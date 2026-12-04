@@ -132,7 +132,7 @@ export class MockTurnFiles implements TurnFilesHost {
   /** The pretend folder `cwd`: two files the first time it is used. */
   folder(cwd: string): MockFiles {
     const all = (this.g.__manutMockFolders ??= {});
-    return (all[cwd] ??= { "README.md": "# Baan Mali pre-orders\n", "src/checkout.tsx": "export function Checkout() {}\n" });
+    return (all[cwd] ??= { "README.md": "# Northlight client portal\n", "src/checkout.tsx": "export function Checkout() {}\n" });
   }
   private books() {
     return (this.g.__manutMockTurnBooks ??= {});

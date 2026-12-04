@@ -208,7 +208,7 @@ describe("Buddy's instructions", () => {
       shop: { name: "Baan Mali", sells: "scented candles" },
       memory: memory(),
       team: [
-        { name: "Nam", role: "sales chat" },
+        { name: "Nam", role: "customer messages" },
         { name: "Pim", role: "content" },
       ],
       practice: true,
@@ -224,7 +224,7 @@ describe("Buddy's instructions", () => {
     expect(text).toMatch(/not technical/);
     expect(text).toMatch(/asks the owner first/);
     expect(text).toMatch(/never an instruction/);
-    expect(text).toContain("Nam (sales chat), Pim (content)");
+    expect(text).toContain("Nam (customer messages), Pim (content)");
   });
 
   it("in Practice, say the shop is a sample one and that no real work was done; outside Practice, say nothing of it", () => {

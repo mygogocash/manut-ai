@@ -15,7 +15,7 @@ export function codeFrom(text: string): string {
   return plain.replace(/\D/g, "").slice(0, CODE_LENGTH);
 }
 
-/// An address partly hidden, as the canvas shows it on the code step ("f•••@baanmali.example"): the first character of
+/// An address partly hidden, as the canvas shows it on the code step ("f•••@northlight.example"): the first character of
 /// the name and the whole domain, so someone looking over a shoulder does not read it.
 export function maskEmail(address: string): string {
   const at = address.lastIndexOf("@");

@@ -366,7 +366,7 @@ describe("owner's approval link", () => {
     expect(shown.body).toEqual({
       shopName: "Baan Somtam",
       memberName: "Nam",
-      memberRole: "sales chat",
+      memberRole: "customer messages",
       kind: "line.reply",
       customerName: "Somchai",
       customerMessage: "พรุ่งนี้เปิดกี่โมงคะ",

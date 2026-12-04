@@ -24,8 +24,8 @@ const memory = () => {
   const m = new Map<string, string>();
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
 };
-const DEV = "/w/baanmali-preorder";
-const laneDir = (branch: string) => `/w/.manut/lanes/baanmali-preorder/${branch.slice(4)}`;
+const DEV = "/w/northlight-portal";
+const laneDir = (branch: string) => `/w/.manut/lanes/northlight-portal/${branch.slice(4)}`;
 
 // the agents as the shell lists them since item 139: pi and OmO with their terminal mode, which since item 170 starts nothing
 const AGENTS: AgentInfo[] = [

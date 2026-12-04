@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 
 /** The mock bridge's own reset: an account a spec before this one limited (ask-several's Codex) would keep a helper lane from

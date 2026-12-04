@@ -9,7 +9,7 @@ async function setup(page: Page, theme: "light" | "dark" = "light") {
   await page.addInitScript((theme) => {
     localStorage.removeItem("manut.keys");
     localStorage.setItem("manut.theme", theme);
-    (window as any).__manutBranches = { "/home/you/code/baanmali-preorder": "main" };
+    (window as any).__manutBranches = { "/home/you/code/northlight-portal": "main" };
   }, theme);
   await page.goto("/");
   await chatOpen(page);
@@ -21,7 +21,7 @@ async function startLane(page: Page, title: string, ask = false): Promise<string
     const sessions = (window as any).__manutSessions;
     await sessions.loadAgents();
     const id = sessions.draft("claude");
-    sessions.setDraft(id, { cwd: "/home/you/code/baanmali-preorder" });
+    sessions.setDraft(id, { cwd: "/home/you/code/northlight-portal" });
     await sessions.start(id, title);
     await sessions.send(id, ask ? "/kit install" : "/kit pass");
     return id as string;

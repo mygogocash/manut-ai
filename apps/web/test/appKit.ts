@@ -14,7 +14,7 @@ export const OPTIONS = [
 ];
 
 /// What a LINE reply's request names (`replyRequest` in task-object.ts, `ReplyDetail` in docs/pilot-api.md).
-export function replyDetail(id = "action-1", text = "Your order ships tomorrow morning.") {
+export function replyDetail(id = "action-1", text = "Your files go out tomorrow morning.") {
   return { actionId: id, operationType: "line.message.push", targetResourceId: "bot-user-1", recipient: "U-customer", text, payloadHash: "hash" };
 }
 
@@ -59,8 +59,8 @@ export function listing(state: "open" | "recent", ...approvals: unknown[]): WebA
   return { status: 200, body: { state, approvals } };
 }
 
-export const OWNED: WebShop = { id: "pilot:baan-mali", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-fon", ready: true };
-export const HELPED: WebShop = { id: "pilot:khao-soi", name: "Khao Soi Nimman", ownerName: "Lek", role: "helper", you: "helper-noi",
+export const OWNED: WebShop = { id: "pilot:baan-mali", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-fon", ready: true };
+export const HELPED: WebShop = { id: "pilot:khao-soi", name: "Noi Photography", ownerName: "Lek", role: "helper", you: "helper-noi",
   ready: true };
 
 /// A decision the API settled, as approval-core's wire JSON carries it.

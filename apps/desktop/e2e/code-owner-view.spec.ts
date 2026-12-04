@@ -13,8 +13,8 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openCode, openSettings } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
-const REPO = "you/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
+const REPO = "you/northlight-portal";
 const BRANCH = "kit/add-promptpay-qr-checkout";
 const SHOTS = process.env.MANUT_SHOTS || "";
 type View = "owner" | "developer";
@@ -115,9 +115,9 @@ test("a project's page is the box, its lanes as rows of work, then Kit's dial: t
   await send(page, asking, "/kit install");
   const checked = await startIn(page, "Thai date format");
   await send(page, checked, "/kit pass");
-  const failed = await startIn(page, "Fix stock sync with Shopee");
+  const failed = await startIn(page, "Fix invoice sync with Xero");
   await send(page, failed, "/kit fail");
-  const working = await startIn(page, "Rename the pre-order page");
+  const working = await startIn(page, "Rename the client portal page");
   await send(page, working, "/kit slow");
   await openCode(page);
 
@@ -285,7 +285,7 @@ test("the same project in each view: the developer's page draws the lanes, termi
 
 test("a lane's folder that Kit kept is the developer's to see: the owner's page lists no kept folder, and removes nothing", async ({ page }) => {
   const id = await startIn(page, "Thai date format");
-  const dir = "/home/you/.manut/lanes/baanmali-preorder/thai-date-format";
+  const dir = "/home/you/.manut/lanes/northlight-portal/thai-date-format";
   await page.evaluate((d) => {
     (window as any).__manutLaneChanged = { [d]: 2 };
     (window as any).__manutLaneAhead = { [d]: 1 };
@@ -355,9 +355,9 @@ test("pictures of the owner's page in dark and light: the box, a row for each ma
   await send(page, asking, "/kit install");
   const checked = await startIn(page, "Thai date format");
   await send(page, checked, "/kit pass");
-  const failed = await startIn(page, "Fix stock sync with Shopee");
+  const failed = await startIn(page, "Fix invoice sync with Xero");
   await send(page, failed, "/kit fail");
-  await startIn(page, "Rename the pre-order page");
+  await startIn(page, "Rename the client portal page");
   await openCode(page);
   await expect(page.getByTestId("owner-lanes").locator("li")).toHaveCount(4);
   await expect(row(page, failed).getByTestId("owner-lane-state")).toHaveText("Tests failed");

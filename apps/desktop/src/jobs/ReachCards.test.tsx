@@ -30,7 +30,7 @@ const lane = (agent?: string) =>
     { id: "codex", label: "Codex", mode: "chat", path: "/bin/codex" },
     { id: "opencode", label: "OpenCode", mode: "chat", path: null },
   ]).rows[0];
-const OPEN: ReachAsk = { ...base, kind: "open", lane: lane("codex"), cwd: "/w/baanmali-preorder" };
+const OPEN: ReachAsk = { ...base, kind: "open", lane: lane("codex"), cwd: "/w/northlight-portal" };
 
 describe("the cards", () => {
   it("a read shows the text Kit would get, whole, with No before Let Kit read", () => {
@@ -57,7 +57,7 @@ describe("the cards", () => {
     expect(text(html)).toContain("Codex · its default model");
     expect(text(html)).toContain("Thai date on the receipt");
     expect(text(html)).toContain("Check with pnpm test.");
-    expect(text(html)).toContain("made from baanmali-preorder, in its agent's Ask mode");
+    expect(text(html)).toContain("made from northlight-portal, in its agent's Ask mode");
     expect(html).not.toMatch(/data-testid="reach-yes"[^>]*disabled/);
     const off = draw(createElement(ReachCardView, { ask: { ...OPEN, lane: lane("opencode") } }));
     expect(text(off)).toContain("not installed, will not start");

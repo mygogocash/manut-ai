@@ -13,7 +13,7 @@ interface Reply {
 }
 
 const CLAUDE = { name: "Claude", path: "/Applications/Claude.app/Contents/MacOS/Claude", callsItself: "Claude 1.0" };
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** A lane in the project on `agent`, started through the sessions store as the + menu's Chat with Kit does (as reach-chats.spec). */
 async function lane(page: Page, agent: string, first: string): Promise<string> {
@@ -178,7 +178,7 @@ test("a new lane starts only on Start lane, in the listed chat's project, with t
   await call(page, "tm-51", "open_chat", { chat: 1, title: "Print the shop's name", brief: "Add the shop's name at the top of the receipt." });
   const card = page.locator('[data-testid="tm-card"][data-kind="open"]');
   await expect(card).toContainText("Claude asks to start a lane in the project of “Print the receipt in Thai”");
-  await expect(card.getByTestId("tm-lane")).toContainText("/home/you/code/baanmali-preorder");
+  await expect(card.getByTestId("tm-lane")).toContainText("/home/you/code/northlight-portal");
   await expect(card.getByTestId("tm-text")).toHaveText("Add the shop's name at the top of the receipt.");
   expect(await starts()).toBe(before);
   await card.getByTestId("tm-yes").click();

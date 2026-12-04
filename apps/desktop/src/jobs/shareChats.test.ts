@@ -34,7 +34,7 @@ import { createShare } from "./shareChats";
 
 const NOW = T0 + 600_000;
 const OWNER_A = shopToken(SHOP_A.id, "owner");
-const LANE = "/w/.manut/lanes/baanmali/kit-menu";
+const LANE = "/w/.manut/lanes/northlight/kit-menu";
 const PAGE = "<!doctype html>\n<h1>Somtam Baan Mali</h1>\n<p>Thai iced tea, 40 baht</p>\n";
 const LINK = `https://links.example/a/${"S".repeat(43)}.${"k".repeat(32)}`;
 const ARTIFACT = { id: "art-1", title: "Menu", kind: "html", bytes: utf8Bytes(PAGE), createdAt: NOW - 60_000, url: LINK };
@@ -222,7 +222,7 @@ describe("1. the agent's ask is the Artifacts page's own, with the file's whole 
 
   it.each([
     ["a file that is neither HTML nor Markdown", "src/app.ts", {}, "Only an HTML or Markdown file can be shared as a link."],
-    ["a file outside the lane", "../baanmali/pages/menu.html", {}, "It is not a file in this lane's folder."],
+    ["a file outside the lane", "../northlight/pages/menu.html", {}, "It is not a file in this lane's folder."],
     ["a file git ignores, or that is not there", "pages/draft.html", {}, "It could not be read as one of this lane's files: git may ignore it, or it is not there."],
     ["a file the shell would not read", "pages/linked.html", { "pages/linked.html": "path_refused" }, "It is not a file in this lane's folder."],
     ["a file cut short", "pages/big.html", { "pages/big.html": file("pages/big.html", "<p>x</p>", { cut: true, hash: undefined }) }, "This file is too large: a page can be at most 128 KB."],
@@ -579,7 +579,7 @@ describe("3. offered only with the switch on, on Connected, in a chat the app ru
 
 describe("in the sessions store", () => {
   const DEV = "/w/baanmali";
-  const laneDir = (branch: string) => `/w/.manut/lanes/baanmali/${branch.replace(/\//g, "-")}`;
+  const laneDir = (branch: string) => `/w/.manut/lanes/northlight/${branch.replace(/\//g, "-")}`;
 
   async function setup() {
     localStorage.setItem(RUNTIME_KEY, JSON.stringify({ mode: "connected", origin: ORIGIN }));

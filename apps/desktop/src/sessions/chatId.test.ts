@@ -39,10 +39,10 @@ async function setup(answer: () => number) {
 test("a coding chat has the id the shell answered once it started, and none before", async () => {
   const { ss, startIn } = await setup(() => 7);
   const draft = ss.draft("claude" as never);
-  ss.setDraft(draft, { cwd: "/w/baanmali-preorder" });
+  ss.setDraft(draft, { cwd: "/w/northlight-portal" });
   // a draft runs nothing
   expect(ss.chatIdOf(draft)).toBeNull();
-  const id = await startIn("/w/baanmali-preorder", "Add a PromptPay QR to the checkout.");
+  const id = await startIn("/w/northlight-portal", "Add a PromptPay QR to the checkout.");
   expect(ss.chatIdOf(id)).toBe(7);
   // a chat has no pty, and a session nobody started has no chat
   expect(ss.ptyOf(id)).toBeNull();

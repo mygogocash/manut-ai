@@ -1,12 +1,12 @@
 // Let Kit merge, without a DOM: the ask goes to the project's own running lane as a message, or into a new session's box,
-// and never starts an agent or answers a card. The project is the canvas's baanmali-preorder.
+// and never starts an agent or answers a card. The project is the canvas's northlight-portal.
 import { afterEach, describe, expect, it } from "vitest";
 import { clearDrafts, getDraft, setDraft } from "../app/drafts";
 import type { Recent, SessionRec } from "../sessions/agents";
 import type { SessionsState } from "../sessions/sessions";
 import { askKit, fixAsk, laneOf, type Lanes } from "./askKit";
 
-const ROOT = "/Users/fon/baanmali-preorder";
+const ROOT = "/Users/fon/northlight-portal";
 const ASK = "main changed while you worked on kit/promptpay-qr. Merge main into kit/promptpay-qr.";
 
 const rec = (id: string, over: Partial<SessionRec> = {}): SessionRec => ({ id, agent: "claude", cwd: ROOT, startedAt: 1, status: "running", view: "chat", ...over }) as SessionRec;

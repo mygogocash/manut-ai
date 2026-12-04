@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { openLines, pairRows, quoteOf, rangeOf, rowsOf, type DiffRow, type SplitRow } from "./diffLayout";
 
 // the canvas's checkout change: three lines of context, one removed and two added, in a hunk that starts at line 12 on both sides
-const LINES = ["@@ -12,4 +12,5 @@", "   const total = order.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(SHOP_ID, total);", "+  return <PromptPayQR value={qr} />;", " }"];
+const LINES = ["@@ -12,4 +12,5 @@", "   const total = invoice.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(PAYEE_ID, total);", "+  return <PromptPayQR value={qr} />;", " }"];
 
 describe("the numbers a hunk's header gives each line", () => {
   it("numbers a line of context on both sides, a removed line on the old side and an added line on the new side", () => {
@@ -23,7 +23,7 @@ describe("the numbers a hunk's header gives each line", () => {
     const rows = rowsOf(LINES);
     expect(rows.map((r) => r.index)).toEqual([0, 1, 2, 3, 4, 5]);
     expect(rows[2].text).toBe("  return <PayByTransfer amount={total} />;");
-    expect(rows[1].text).toBe("  const total = order.items.reduce(sum, 0);");
+    expect(rows[1].text).toBe("  const total = invoice.items.reduce(sum, 0);");
     expect(rows[0].text).toBe("@@ -12,4 +12,5 @@");
   });
 
@@ -173,11 +173,11 @@ describe("the line of the file as it is now that each row opens (item 249)", () 
 describe("the lines as a patch fragment", () => {
   it("gives each line its mark, so the added lines can be told from the removed", () => {
     const rows = rowsOf(LINES);
-    expect(quoteOf(rows.slice(1, 5))).toBe(["   const total = order.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(SHOP_ID, total);", "+  return <PromptPayQR value={qr} />;"].join("\n"));
+    expect(quoteOf(rows.slice(1, 5))).toBe(["   const total = invoice.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(PAYEE_ID, total);", "+  return <PromptPayQR value={qr} />;"].join("\n"));
   });
 
   it("leaves a hunk's rule out", () => {
-    expect(quoteOf(rowsOf(LINES).slice(0, 2))).toBe("   const total = order.items.reduce(sum, 0);");
+    expect(quoteOf(rowsOf(LINES).slice(0, 2))).toBe("   const total = invoice.items.reduce(sum, 0);");
     expect(quoteOf([])).toBe("");
   });
 });

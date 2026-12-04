@@ -285,21 +285,21 @@ describe("which field each refusal is about, and what is said of it", () => {
   });
 
   it("says a failure no field is to blame for in words that say whether the routine may exist", () => {
-    expect(makeErrorText(new ApiError(409, "full"), "Baan Mali"))
-      .toBe("Baan Mali already has 50 routines, which is the most a workspace may have. Remove one, then make this one. What you typed is kept.");
-    expect(makeErrorText(new ApiError(503, "routines_unavailable"), "Baan Mali"))
+    expect(makeErrorText(new ApiError(409, "full"), "Northlight Studio"))
+      .toBe("Northlight Studio already has 50 routines, which is the most a workspace may have. Remove one, then make this one. What you typed is kept.");
+    expect(makeErrorText(new ApiError(503, "routines_unavailable"), "Northlight Studio"))
       .toBe("The API could not reach this workspace's routines, so this routine may or may not have been made. Press Refresh and look at the list before making it again.");
-    expect(makeErrorText(new ApiError(503, "clock_unavailable"), "Baan Mali"))
+    expect(makeErrorText(new ApiError(503, "clock_unavailable"), "Northlight Studio"))
       .toBe("The API could not set this routine's clock, so nothing was made. What you typed is kept. Try again.");
-    expect(makeErrorText(new ApiError(0, "network"), "Baan Mali"))
+    expect(makeErrorText(new ApiError(0, "network"), "Northlight Studio"))
       .toBe("Could not reach the API. This routine may or may not have been made: press Refresh and look at the list before making it again.");
-    expect(makeErrorText(new ApiError(404, "shop_not_found"), "Baan Mali")).toBe("This is not one of the pilot's workspaces, so it has no routines. It may have been deleted.");
-    expect(makeErrorText(new ApiError(503, "shop_unavailable"), "Baan Mali"))
+    expect(makeErrorText(new ApiError(404, "shop_not_found"), "Northlight Studio")).toBe("This is not one of the pilot's workspaces, so it has no routines. It may have been deleted.");
+    expect(makeErrorText(new ApiError(503, "shop_unavailable"), "Northlight Studio"))
       .toBe("The API could not read this workspace's record, so it cannot say whether it is a pilot workspace. Nothing was changed. Try again.");
-    expect(makeErrorText(new ApiError(403, "forbidden"), "Baan Mali")).toContain("The API refused the operator key");
-    expect(makeErrorText(new ApiError(0, "operator_key_missing"), "Baan Mali")).toContain("The API refused the operator key");
-    expect(makeErrorText(new ApiError(400, "invalid_request"), "Baan Mali")).toBe("The API did not accept this (invalid_request).");
-    expect(makeErrorText(new Error("boom"), "Baan Mali")).toBe("Something unexpected went wrong. Try again.");
+    expect(makeErrorText(new ApiError(403, "forbidden"), "Northlight Studio")).toContain("The API refused the operator key");
+    expect(makeErrorText(new ApiError(0, "operator_key_missing"), "Northlight Studio")).toContain("The API refused the operator key");
+    expect(makeErrorText(new ApiError(400, "invalid_request"), "Northlight Studio")).toBe("The API did not accept this (invalid_request).");
+    expect(makeErrorText(new Error("boom"), "Northlight Studio")).toBe("Something unexpected went wrong. Try again.");
   });
 });
 

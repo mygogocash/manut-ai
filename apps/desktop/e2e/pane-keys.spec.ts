@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { mock, openApp, platformIsMac } from "./term-find-helpers";
 import { shortcutsPage } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const SHOTS = process.env.MANUT_SHOTS || "";
 async function lane(page: Page): Promise<string> {
   return page.evaluate(async (cwd) => {

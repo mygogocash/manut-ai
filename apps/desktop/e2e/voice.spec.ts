@@ -4,7 +4,7 @@
 // agent of src/sessions/host.ts, as chat-box.spec.ts's does. What only a real microphone can show is in docs/voice.md.
 import { expect, test, type Page } from "@playwright/test";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 type Call = { op: string; input?: { kind: string; text?: string } };
 type Voice = { calls: string[]; spoken: string[]; status: unknown };
 const sends = async (page: Page) =>

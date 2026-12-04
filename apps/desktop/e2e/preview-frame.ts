@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 /** The stand-in dev server: its page, as the preview prints its address. */
 const STAND = "http://localhost:5373/";
 /** Another site: a link in the page leads here, and a pop-up and the top frame are sent here. */

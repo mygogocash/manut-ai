@@ -1,6 +1,6 @@
 // The real shell's boundary is covered in Rust; this walks the Files and palette UI against the same-shaped mock answers.
 import { expect, test, type Page } from "@playwright/test";
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const KEY = "sk-FAKE0000000000000000TEST";
 async function lane(page: Page): Promise<string> {
   return page.evaluate(async (root) => {

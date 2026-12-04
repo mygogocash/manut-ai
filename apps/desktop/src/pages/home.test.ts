@@ -74,7 +74,7 @@ describe("the ask box's modes", () => {
       word: "make",
       placeholder: "What should Manut make?",
       title: "Ask Manut to make something",
-      chips: ["Build a pre-order page", "Fix the stock sync", "Make a booking form", "Add PromptPay to checkout"],
+      chips: ["Build a client portal page", "Fix the stock sync", "Make a booking form", "Add PromptPay to checkout"],
     });
   });
 
@@ -341,25 +341,25 @@ describe("sending from the ask box, on the demo runtime", () => {
   it("Make opens a new thread with Kit and sends the words there", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
-    expect(await sendAsk(store.actions, askRoute("make", "buddy", "kit")!, "Build a pre-order page")).toMatchObject({ to: "thread", bot: "kit" });
+    expect(await sendAsk(store.actions, askRoute("make", "buddy", "kit")!, "Build a client portal page")).toMatchObject({ to: "thread", bot: "kit" });
     const s = store.getState();
     expect(s.selectedBot).toBe("kit");
     expect(s.ui.thread).not.toBeNull();
-    expect(s.chats[threadKey("kit", s.ui.thread!)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Build a pre-order page"]);
+    expect(s.chats[threadKey("kit", s.ui.thread!)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Build a client portal page"]);
   });
 
   it("Cmd+Enter (stay): Make makes Kit's thread and sends there without opening it; Home stays open", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("home");
-    const sent = await sendAsk(store.actions, askRoute("make", "buddy", "kit")!, "Build a pre-order page", true);
+    const sent = await sendAsk(store.actions, askRoute("make", "buddy", "kit")!, "Build a client portal page", true);
     expect(sent).toMatchObject({ to: "thread", bot: "kit", thread: expect.any(String) });
     const s = store.getState();
     expect(s.ui.view).toBe("home");
     expect(s.ui.thread).toBeNull();
     const thread = (sent as { thread: string }).thread;
     expect(s.threads.kit.some((r) => r.thread === thread)).toBe(true);
-    expect(s.chats[threadKey("kit", thread)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Build a pre-order page"]);
+    expect(s.chats[threadKey("kit", thread)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Build a client portal page"]);
   });
 
   it("Cmd+Enter (stay): Chat sends to Buddy's main chat once, and Home stays open", async () => {

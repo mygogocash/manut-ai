@@ -103,7 +103,7 @@ export type PilotEvents = {
 const MAX_BODY_BYTES = 256 * 1024;
 /// The pilot's single AI team member, as the owner's page presents it.
 const MEMBER_NAME = "Nam";
-const MEMBER_ROLE = "sales chat";
+const MEMBER_ROLE = "customer messages";
 const UNKNOWN_CUSTOMER = "a customer";
 /// Vault ids are `crypto.randomUUID()`. Anything else in the webhook path is
 /// not a connection and is answered before any object wakes.

@@ -291,14 +291,14 @@ describe("drawn", () => {
 
 describe("a note on lines selected in a diff (item 146)", () => {
   // the canvas's change, in a hunk that starts at line 12: a line of context, one removed, two added
-  const rows = rowsOf(["@@ -12,4 +12,5 @@", "   const total = order.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(SHOP_ID, total);", "+  return <PromptPayQR value={qr} />;", " }"]);
+  const rows = rowsOf(["@@ -12,4 +12,5 @@", "   const total = invoice.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(PAYEE_ID, total);", "+  return <PromptPayQR value={qr} />;", " }"]);
   const picked = (...i: number[]) => pickedLines("apps/web/src/checkout.tsx", i.map((n) => rows[n]))!;
   const added = picked(3, 4);
   const chip = () => noteChip(added.quote, "check the QR", SHOP, "d1", added.at)!;
 
   it("carries the file and the line range, with the person's words beside them", () => {
     expect(chip()).toMatchObject({ kind: "note", id: "d1", note: "check the QR", at: { file: "apps/web/src/checkout.tsx", range: { from: 13, to: 14, side: "new" } } });
-    expect(chip().quote).toBe(["+  const qr = promptPayQR(SHOP_ID, total);", "+  return <PromptPayQR value={qr} />;"].join("\n"));
+    expect(chip().quote).toBe(["+  const qr = promptPayQR(PAYEE_ID, total);", "+  return <PromptPayQR value={qr} />;"].join("\n"));
   });
 
   it("names the place in Paradev's form: the path, then L12 or L12-L18, and what is not the new file's said in words", () => {
@@ -311,7 +311,7 @@ describe("a note on lines selected in a diff (item 146)", () => {
   });
 
   it("goes out with the place as the quote's first line, the lines as a patch, and the note under them", () => {
-    expect(noteBlock(chip())).toBe(["> apps/web/src/checkout.tsx:L13-L14", "> +  const qr = promptPayQR(SHOP_ID, total);", "> +  return <PromptPayQR value={qr} />;", "Note: check the QR"].join("\n"));
+    expect(noteBlock(chip())).toBe(["> apps/web/src/checkout.tsx:L13-L14", "> +  const qr = promptPayQR(PAYEE_ID, total);", "> +  return <PromptPayQR value={qr} />;", "Note: check the QR"].join("\n"));
     // a note on any other text is as it was
     expect(noteBlock(noteChip("The fee is 2%", "check", SHOP, "n1")!)).toBe("> The fee is 2%\nNote: check");
   });
@@ -321,9 +321,9 @@ describe("a note on lines selected in a diff (item 146)", () => {
     const block = noteBlock(noteChip(mixed.quote, "", SHOP, "d2", mixed.at)!);
     expect(block.split("\n")).toEqual([
       "> apps/web/src/checkout.tsx:L12-L13 (across deleted and added lines, numbered after the change)",
-      ">    const total = order.items.reduce(sum, 0);",
+      ">    const total = invoice.items.reduce(sum, 0);",
       "> -  return <PayByTransfer amount={total} />;",
-      "> +  const qr = promptPayQR(SHOP_ID, total);",
+      "> +  const qr = promptPayQR(PAYEE_ID, total);",
     ]);
   });
 

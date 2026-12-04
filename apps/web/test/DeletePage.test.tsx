@@ -20,7 +20,7 @@ describe("the owner's deletion page", () => {
     const getDeletion = vi.fn(() => Promise.resolve(sampleDeletionView()));
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion }));
 
-    const card = await screen.findByRole("article", { name: "Delete everything Manut AI stores for Baan Mali?" });
+    const card = await screen.findByRole("article", { name: "Delete everything Manut AI stores for Northlight Studio?" });
     expect(getDeletion).toHaveBeenCalledWith(TOKEN);
     expect(within(card).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       "Your workspace's details",
@@ -55,7 +55,7 @@ describe("the owner's deletion page", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Delete everything" }));
 
-    expect(await screen.findByText("Done. Baan Mali's data is deleted.")).toBeTruthy();
+    expect(await screen.findByText("Done. Northlight Studio's data is deleted.")).toBeTruthy();
     expect(decideDeletion).toHaveBeenCalledWith(TOKEN, true);
     expect(screen.getByText("Deleted")).toBeTruthy();
     expect(screen.getByText("Answered at 14:05.")).toBeTruthy();
@@ -94,7 +94,7 @@ describe("the owner's deletion page", () => {
     expect(keep.hasAttribute("disabled")).toBe(true);
 
     await act(async () => pending.resolve(sampleDeletionView({ state: "deleted", decidedAt: DECIDED_AT })));
-    expect(screen.getByText("Done. Baan Mali's data is deleted.")).toBeTruthy();
+    expect(screen.getByText("Done. Northlight Studio's data is deleted.")).toBeTruthy();
   });
 
   it("reads the request again every 2 seconds while it is being deleted, and stops once it is", async () => {
@@ -110,7 +110,7 @@ describe("the owner's deletion page", () => {
     await flush(0);
     fireEvent.click(deleteButton());
     await flush(0);
-    expect(screen.getByText("You said yes. Deleting Baan Mali's data.")).toBeTruthy();
+    expect(screen.getByText("You said yes. Deleting Northlight Studio's data.")).toBeTruthy();
     expect(screen.getByText("Manut AI finishes it even if you close this page.")).toBeTruthy();
     expect(getDeletion).toHaveBeenCalledTimes(1);
 
@@ -120,7 +120,7 @@ describe("the owner's deletion page", () => {
     expect(getDeletion).toHaveBeenCalledTimes(2);
     await flush(2000);
     expect(getDeletion).toHaveBeenCalledTimes(3);
-    expect(screen.getByText("Done. Baan Mali's data is deleted.")).toBeTruthy();
+    expect(screen.getByText("Done. Northlight Studio's data is deleted.")).toBeTruthy();
 
     await flush(10000);
     expect(getDeletion).toHaveBeenCalledTimes(3);
@@ -133,7 +133,7 @@ describe("the owner's deletion page", () => {
     const flush = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
     await flush(0);
-    expect(screen.getByText("You said yes. Deleting Baan Mali's data.")).toBeTruthy();
+    expect(screen.getByText("You said yes. Deleting Northlight Studio's data.")).toBeTruthy();
     // One interval at a time, so each read's answer renders before the next is due.
     for (let step = 0; step < 10; step++) await flush(2000);
     expect(getDeletion).toHaveBeenCalledTimes(4);
@@ -156,10 +156,10 @@ describe("the owner's deletion page", () => {
   });
 
   it.each([
-    ["deleted", "Done. Baan Mali's data is deleted."],
+    ["deleted", "Done. Northlight Studio's data is deleted."],
     ["declined", "You kept your data. Nothing was deleted."],
     ["expired", "Nobody answered in 24 hours, so nothing was deleted."],
-    ["deleting", "You said yes. Deleting Baan Mali's data."],
+    ["deleting", "You said yes. Deleting Northlight Studio's data."],
   ] as const)("opens straight to the outcome of a request that is %s", async (state, text) => {
     vi.useFakeTimers();
     const view = sampleDeletionView({ state, ...(state === "expired" ? {} : { decidedAt: DECIDED_AT }) });
@@ -216,7 +216,7 @@ describe("the owner's deletion page", () => {
     const decideDeletion = vi.fn(() => Promise.reject(new ApiError(503, "unavailable")));
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete everything" }));
-    expect(await screen.findByText("Done. Baan Mali's data is deleted.")).toBeTruthy();
+    expect(await screen.findByText("Done. Northlight Studio's data is deleted.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

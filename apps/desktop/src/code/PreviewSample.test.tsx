@@ -1,5 +1,5 @@
 // "No secret in the preview", drawn with react-dom/server from props, and its buttons read from the elements it returns
-// (the view uses no hooks). The project is the canvas's baanmali-preorder, whose checkout reads a PromptPay shop ID.
+// (the view uses no hooks). The project is the canvas's northlight-portal, whose checkout reads a PromptPay shop ID.
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { setLang } from "../i18n";
 import type { Need } from "./preview";
 import { PreviewSampleView, type PreviewSampleProps } from "./PreviewSample";
 
-const SHOP: Need = { name: "PROMPTPAY_SHOP_ID", kind: "shop_id" };
+const SHOP: Need = { name: "PROMPTPAY_ID", kind: "shop_id" };
 const STRIPE: Need = { name: "STRIPE_SECRET_KEY", kind: "key" };
 
 const props = (over: Partial<PreviewSampleProps> = {}): PreviewSampleProps => ({ needs: [SHOP], asked: null, onAdd: vi.fn(), ...over });
@@ -59,8 +59,8 @@ describe("a preview on a sample", () => {
     expect(html(props())).not.toContain("comes later");
     const p = props();
     (byId(p, "kit-sample-add")[0].props.onClick as () => void)();
-    expect(p.onAdd).toHaveBeenCalledWith("PROMPTPAY_SHOP_ID");
-    const out = html(props({ asked: "PROMPTPAY_SHOP_ID" }));
+    expect(p.onAdd).toHaveBeenCalledWith("PROMPTPAY_ID");
+    const out = html(props({ asked: "PROMPTPAY_ID" }));
     expect(out).toContain("The vault for a project&#x27;s secrets comes later.");
     expect(out).toContain("a test payment can&#x27;t reach your account");
   });

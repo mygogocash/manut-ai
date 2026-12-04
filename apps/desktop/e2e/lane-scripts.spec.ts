@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 // MANUT_SHOTS=<dir> keeps pictures of the cards in dark and light (the last test; skipped without it).
 const SHOTS = process.env.MANUT_SHOTS || "";
 const FAKE_KEY = "sk-FAKE0000000000000000TEST";
@@ -113,7 +113,7 @@ test("an agent refusal explains why and offers no Allow", async ({ page }) => {
 test("pictures in dark and light: a setup card with commands that wrap, its result, a refused list, an unreadable file and a teardown, wide and narrow", async ({ page }) => {
   test.skip(!SHOTS, "MANUT_SHOTS=<dir> keeps the pictures");
   mkdirSync(SHOTS, { recursive: true });
-  const long = `pnpm install --frozen-lockfile && node scripts/seed.mjs --shop baanmali-preorder --menu ${"promptpay-qr,".repeat(14)}end`;
+  const long = `pnpm install --frozen-lockfile && node scripts/seed.mjs --site northlight-portal --menu ${"promptpay-qr,".repeat(14)}end`;
   let n = 0;
   for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });

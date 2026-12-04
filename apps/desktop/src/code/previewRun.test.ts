@@ -29,7 +29,7 @@ import {
   type PreviewProject,
 } from "./previewRun";
 
-const SHOP: Need = { name: "PROMPTPAY_SHOP_ID", kind: "shop_id" };
+const SHOP: Need = { name: "PROMPTPAY_ID", kind: "shop_id" };
 const STRIPE: Need = { name: "STRIPE_SECRET_KEY", kind: "key" };
 const KEY = "sk-FAKE0000000000000000TEST";
 const project = (o: Partial<PreviewProject> = {}): PreviewProject => ({ packageJson: JSON.stringify({ scripts: { dev: "vite" } }), files: ["package.json", "pnpm-lock.yaml"], envExample: null, ...o });
@@ -72,14 +72,14 @@ describe("what a script runs", () => {
 describe("what it runs with", () => {
   it("sets each secret Kit's changes read to its sample through previewEnv: a shop ID of zeros, a key a plain fake", () => {
     expect(previewSecrets([SHOP, STRIPE], null)).toEqual([
-      ["PROMPTPAY_SHOP_ID", "0000000000"],
+      ["PROMPTPAY_ID", "0000000000"],
       ["STRIPE_SECRET_KEY", "sample-value"],
     ]);
   });
 
   it("a secret the owner added is the one real value that gets in, and only through previewEnv", () => {
-    expect(previewSecrets([SHOP, STRIPE], null, { PROMPTPAY_SHOP_ID: "0812345678" })).toEqual([
-      ["PROMPTPAY_SHOP_ID", "0812345678"],
+    expect(previewSecrets([SHOP, STRIPE], null, { PROMPTPAY_ID: "0812345678" })).toEqual([
+      ["PROMPTPAY_ID", "0812345678"],
       ["STRIPE_SECRET_KEY", "sample-value"],
     ]);
   });
@@ -87,17 +87,17 @@ describe("what it runs with", () => {
   it("adds each secret the folder's .env.example names, with a fake value, never the one written there", () => {
     const example = [
       "# the shop's PromptPay ID",
-      "PROMPTPAY_SHOP_ID=0812345678",
+      "PROMPTPAY_ID=0812345678",
       "OPENAI_API_KEY=sk-live-written-by-mistake",
       "SUPABASE_PRIVATE_URL=https://db.example",
       "SESSION_SIGNING=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       "PORT=3000",
-      "VITE_SHOP_NAME=Baan Mali",
+      "VITE_STUDIO_NAME=Northlight Studio",
     ].join("\n");
     const env = Object.fromEntries(previewSecrets([], example));
     expect(env).toEqual({
       // its name says it is a shop ID: all zeros, as previewEnv has it, though the file wrote a real-looking one
-      PROMPTPAY_SHOP_ID: "0000000000",
+      PROMPTPAY_ID: "0000000000",
       // a key by its name (previewEnv), and secrets by .env.example's own rule (sampleEnv)
       OPENAI_API_KEY: "sample-value",
       SUPABASE_PRIVATE_URL: "sample-supabase_private_url",
@@ -105,7 +105,7 @@ describe("what it runs with", () => {
     });
     // what is no secret is left to the project: the app sets nothing a .env file would not
     expect(env).not.toHaveProperty("PORT");
-    expect(env).not.toHaveProperty("VITE_SHOP_NAME");
+    expect(env).not.toHaveProperty("VITE_STUDIO_NAME");
     expect(JSON.stringify(previewSecrets([], example))).not.toMatch(/0812345678|sk-live|db\.example|AAAA/);
   });
 
@@ -119,7 +119,7 @@ describe("what it runs with", () => {
 
   it("leaves out a name the shell keeps for itself, which it would refuse to start over", () => {
     for (const name of ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TERM", "LC_ALL", "LC_API_KEY", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD"]) expect(reservedName(name), name).toBe(true);
-    for (const name of ["API_KEY", "PROMPTPAY_SHOP_ID", "PATH_TOKEN", "LCD_KEY"]) expect(reservedName(name), name).toBe(false);
+    for (const name of ["API_KEY", "PROMPTPAY_ID", "PATH_TOKEN", "LCD_KEY"]) expect(reservedName(name), name).toBe(false);
     expect(previewSecrets([], "LC_API_KEY=x\nDYLD_SECRET=y\nAPI_KEY=z\n")).toEqual([["API_KEY", "sample-value"]]);
   });
 

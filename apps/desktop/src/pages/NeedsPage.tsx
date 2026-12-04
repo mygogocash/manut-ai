@@ -40,7 +40,7 @@ export interface NeedRow {
   age: string;
   face: ReactNode;
   open: () => void;
-  /** what the member who asks does ("Sales chat"); none for a terminal session */
+  /** what the member who asks does ("Customer messages"); none for a terminal session */
   role?: string;
   /** the shop the ask comes from, when the runtime shows several */
   shop?: string;

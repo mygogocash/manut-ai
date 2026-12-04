@@ -28,7 +28,7 @@ const row = (agent: "claude" | "codex", over: Partial<AskRowView> = {}): AskRowV
   ...over,
 });
 const props = (rows: AskRowView[], over: Partial<AskSeveralViewProps> = {}): AskSeveralViewProps => ({
-  folder: "/Users/fon/baanmali-preorder",
+  folder: "/Users/fon/northlight-portal",
   rows,
   onAgent: vi.fn(),
   onModel: vi.fn(),
@@ -50,7 +50,7 @@ describe("the Ask several agents panel", () => {
   it("is headed with the folder, says what it does, and holds a row for each agent and the shared box", () => {
     const out = html(props([row("claude"), row("codex")]));
     expect(out).toContain("Ask several agents");
-    expect(out).toContain("baanmali-preorder");
+    expect(out).toContain("northlight-portal");
     expect(out).toContain("Nothing is sent until you press Send.");
     expect(out.split('data-testid="ask-row-').length - 1).toBe(2);
     expect(out).toContain('data-testid="composer"');

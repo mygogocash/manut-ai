@@ -31,7 +31,7 @@ const says = (text: string) => SHOP.test(text.replace(INTERNAL, ""));
 describe("no word of the web app says shop", () => {
   it("finds the word where it is, so the checks below mean something", () => {
     for (const s of ["Your shops", "SHOP", "the shop's name", "the shop’s name"]) expect(says(s), s).toBe(true);
-    for (const s of ["Shopee Seller Centre", "a workshop", "shop_not_found and more", "POST /v1/admin/pilot/shops now"]) expect(says(s), s).toBe(false);
+    for (const s of ["Project board", "a workshop", "shop_not_found and more", "POST /v1/admin/pilot/shops now"]) expect(says(s), s).toBe(false);
     expect(prose('const a = "Your shop is open"; const b = <p>Join a shop here</p>;').filter(says)).toEqual(["Your shop is open", "Join a shop here"]);
   });
 

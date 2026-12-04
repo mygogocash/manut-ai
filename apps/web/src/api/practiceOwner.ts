@@ -7,9 +7,9 @@ import type { WebAnswer, WebApprovalsState, WebDecision, WebShop } from "./types
 /// web routes' (docs/pilot-api.md, "The web app's session"): a listing as `GET /v1/approvals` answers it, a decision as
 /// `POST /v1/approvals/{requestId}/decision` does.
 ///
-/// A practice sign-in owns Baan Mali, the console's sample shop, as Fon, and helps at Khao Soi Nimman, the join page's
-/// demo shop, as Noi. Baan Mali waits for two LINE replies (LINE accepts the first and refuses the second) and Ton's
-/// books for October; Khao Soi Nimman for a reply whose send nobody can confirm, a reply its owner Lek answers from LINE
+/// A practice sign-in owns Northlight Studio, the console's sample shop, as Fon, and helps at Noi Photography, the join page's
+/// demo shop, as Noi. Northlight Studio waits for two LINE replies (LINE accepts the first and refuses the second) and Ton's
+/// books for October; Noi Photography for a reply whose send nobody can confirm, a reply its owner Lek answers from LINE
 /// a moment before Noi does, and its own books, which wait for Lek. Each shop also has two requests answered lately: one a
 /// helper decided, one that nobody answered in time. No payment or post is asked for, since both are parked.
 ///
@@ -42,9 +42,9 @@ type Sample = {
 };
 
 export const PRACTICE_SHOPS: readonly WebShop[] = [
-  { id: "shop_baanmali", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-fon", ready: true },
+  { id: "shop_baanmali", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-fon", ready: true },
   // The join page's demo shop (`DEMO_JOIN_SHOP` in fake.ts), where the practice person helps.
-  { id: "pilot:practice-khao-soi-nimman", name: "Khao Soi Nimman", ownerName: "Lek", role: "helper", you: "helper-noi",
+  { id: "pilot:practice-khao-soi-nimman", name: "Noi Photography", ownerName: "Lek", role: "helper", you: "helper-noi",
     ready: true },
 ];
 
@@ -76,7 +76,7 @@ function books(id: string, title: string): Record<string, unknown> {
 
 /// Ton's books as a helper is shown them (books-detail.ts, `helperBooksDetail`): that they wait, and nothing of the sales.
 function helperBooks(id: string): Record<string, unknown> {
-  return { actionId: id, operationType: "google.sheets.append", month: "2026-10", sheet: { title: "Manut AI books: Khao Soi Nimman" },
+  return { actionId: id, operationType: "google.sheets.append", month: "2026-10", sheet: { title: "Manut AI books: Noi Photography" },
     ownerOnly: true, text: "Ton asks to append the books for 2026-10 to the owner's Google Sheet. Only the owner sees the books " +
       "and can approve it." };
 }
@@ -84,24 +84,24 @@ function helperBooks(id: string): Record<string, unknown> {
 const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   shop_baanmali: [
     { id: "practice-bm-late", kind: "reply", askedAgo: 25, sends: "confirmed",
-      detail: reply("practice-bm-late", "ขออภัยที่พัสดุล่าช้านะคะ ตอนนี้ของออกจากคลังแล้ว คาดว่าจะถึงภายในวันอังคารค่ะ") },
+      detail: reply("practice-bm-late", "ขออภัยที่ส่งงานล่าช้านะคะ ตอนนี้ไฟล์พร้อมแล้ว คาดว่าจะส่งให้ภายในวันอังคารค่ะ") },
     { id: "practice-bm-free", kind: "reply", askedAgo: 12, sends: "failed",
-      detail: reply("practice-bm-free", "รอบหน้ามีโปรส่งฟรีเมื่อซื้อครบ 500 บาทนะคะ") },
+      detail: reply("practice-bm-free", "รอบหน้ามีส่วนลด 10% เมื่อจ้างงานต่อเนื่องนะคะ") },
     { id: "practice-bm-books", kind: "command", askedAgo: 4, sends: "confirmed",
-      detail: books("practice-bm-books", "Manut AI books: Baan Mali") },
+      detail: books("practice-bm-books", "Manut AI books: Northlight Studio") },
     { id: "practice-bm-mint", kind: "reply", askedAgo: 180, answered: "byHelper",
-      detail: reply("practice-bm-mint", "ได้ค่ะ เดี๋ยวแอดมินส่งรูปสีอื่นให้นะคะ") },
+      detail: reply("practice-bm-mint", "ได้ค่ะ เดี๋ยวทีมส่งแบบสีอื่นให้นะคะ") },
     { id: "practice-bm-old", kind: "reply", askedAgo: 30 * 60, answered: "expired",
-      detail: reply("practice-bm-old", "สินค้าหมดชั่วคราวค่ะ") },
+      detail: reply("practice-bm-old", "คิวงานเต็มชั่วคราวค่ะ") },
   ],
   "pilot:practice-khao-soi-nimman": [
     { id: "practice-ksn-hours", kind: "reply", askedAgo: 18, sends: "unknown",
-      detail: reply("practice-ksn-hours", "พรุ่งนี้ร้านเปิด 10 โมงค่ะ") },
+      detail: reply("practice-ksn-hours", "พรุ่งนี้สตูดิโอเปิด 10 โมงค่ะ") },
     { id: "practice-ksn-taken", kind: "reply", askedAgo: 9, sends: "confirmed", takenFirst: true,
-      detail: reply("practice-ksn-taken", "รับจองโต๊ะ 4 ที่ 19:00 ค่ะ") },
+      detail: reply("practice-ksn-taken", "รับจองคิวถ่ายภาพ 19:00 ค่ะ") },
     { id: "practice-ksn-books", kind: "command", askedAgo: 6, sends: "confirmed", detail: helperBooks("practice-ksn-books") },
     { id: "practice-ksn-mint", kind: "reply", askedAgo: 240, answered: "byHelper",
-      detail: reply("practice-ksn-mint", "มีเมนูมังสวิรัติค่ะ") },
+      detail: reply("practice-ksn-mint", "มีแพ็กเกจถ่ายภาพครอบครัวค่ะ") },
   ],
 };
 

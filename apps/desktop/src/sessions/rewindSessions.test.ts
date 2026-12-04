@@ -59,7 +59,7 @@ async function setup(agent = "claude", answer: "rewound" | "refused" | "noted" =
   await ss.loadAgents();
   const id = ss.draft(agent as never);
   ss.setDraft(id, { cwd: "/w/shop" });
-  await ss.start(id, "Fix stock sync with Shopee");
+  await ss.start(id, "Fix invoice sync with Xero");
   const key = ss.chatKey(id)!;
   const chat = () => store.getState().chats[key]!;
   const row = (text: string) => chat().items.find((i) => i.kind === "user" && i.text === text) as { id: string } | undefined;
@@ -81,7 +81,7 @@ test("each turn keeps its files before its message goes out; Rewind puts back th
   await t.ss.send(t.id, "PromptPay QR at checkout");
   await t.end();
   expect(t.calls).toEqual(["forget", "take", "end", "take", "end"]);
-  const first = t.row("Fix stock sync with Shopee")!.id;
+  const first = t.row("Fix invoice sync with Xero")!.id;
   expect(t.ss.turns.marksOf(t.id).map((m) => m.id)).toEqual([first, t.row("PromptPay QR at checkout")!.id]);
   // the person changes a file by hand after the last turn
   t.folder()["README.md"] = "# changed by hand\n";
@@ -96,29 +96,29 @@ test("each turn keeps its files before its message goes out; Rewind puts back th
   expect(t.folder()["README.md"]).toBe("# changed by hand\n");
   // the chat is back to before that message: its words wait in the box, and a line says what went back
   expect(t.chat().items.filter((i) => i.kind === "user")).toEqual([]);
-  expect(t.store.getState().ui.draft).toMatchObject({ bot: t.key, text: "Fix stock sync with Shopee" });
-  expect(t.chat().items.at(-1)).toMatchObject({ kind: "system", text: "Rewound to before “Fix stock sync with Shopee”. 2 files are back as they were." });
+  expect(t.store.getState().ui.draft).toMatchObject({ bot: t.key, text: "Fix invoice sync with Xero" });
+  expect(t.chat().items.at(-1)).toMatchObject({ kind: "system", text: "Rewound to before “Fix invoice sync with Xero”. 2 files are back as they were." });
   expect(t.ss.turns.marksOf(t.id)).toEqual([]);
 });
 
 test("when the agent refuses, the files go back as they were and the chat keeps its turns", async () => {
   const t = await setup("codex", "refused");
   await t.end();
-  const first = t.row("Fix stock sync with Shopee")!.id;
+  const first = t.row("Fix invoice sync with Xero")!.id;
   const before = { ...t.folder() };
   const e = await t.ss.rewindTo(t.id, first, []).catch((x: unknown) => x);
   expect(e).toBeInstanceOf(RewindError);
   expect((e as RewindError).message).toBe("Not taken back: busy");
   expect((e as RewindError).filesBack).toBe(true);
   expect(t.folder()).toEqual(before);
-  expect(t.row("Fix stock sync with Shopee")).toBeDefined();
+  expect(t.row("Fix invoice sync with Xero")).toBeDefined();
   expect(t.ss.turns.marksOf(t.id).map((m) => m.id)).toEqual([first]);
 });
 
 test("a note the agent sends while a rewind waits is not taken for its answer", async () => {
   const t = await setup("claude", "noted");
   await t.end();
-  const first = t.row("Fix stock sync with Shopee")!.id;
+  const first = t.row("Fix invoice sync with Xero")!.id;
   const done = await t.ss.rewindTo(t.id, first, []);
   expect(done.changed).toBe(1);
   expect(t.folder()["notes/turn-1.md"]).toBeUndefined();
@@ -130,7 +130,7 @@ test("Bring it back puts the files back as they were just before the rewind, and
   await t.end();
   await t.ss.send(t.id, "PromptPay QR at checkout");
   await t.end();
-  const first = t.row("Fix stock sync with Shopee")!.id;
+  const first = t.row("Fix invoice sync with Xero")!.id;
   const before = { ...t.folder() };
   expect(t.ss.turns.backOf(t.id)).toBeUndefined();
   await t.ss.rewindTo(t.id, first, []);
@@ -160,7 +160,7 @@ test("the files from before a rewind are not offered once a turn starts: the per
   for (const starts of ["message", "agent"] as const) {
     const t = await setup();
     await t.end();
-    const first = t.row("Fix stock sync with Shopee")!.id;
+    const first = t.row("Fix invoice sync with Xero")!.id;
     await t.ss.rewindTo(t.id, first, []);
     expect(t.ss.turns.backOf(t.id)).toBe(first);
     if (starts === "message") await t.ss.send(t.id, "Thai date format");
@@ -173,7 +173,7 @@ test("the files from before a rewind are not offered once a turn starts: the per
 test("a rewind the agent refused leaves nothing to bring back", async () => {
   const t = await setup("codex", "refused");
   await t.end();
-  const first = t.row("Fix stock sync with Shopee")!.id;
+  const first = t.row("Fix invoice sync with Xero")!.id;
   await t.ss.rewindTo(t.id, first, []).catch(() => undefined);
   expect(t.ss.turns.backOf(t.id)).toBeUndefined();
 });

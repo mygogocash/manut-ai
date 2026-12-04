@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { COMMAND_MAX, MIN_AGE_MS, commandLabel, commandText, evalCommand, inProject, listed, portsText, ranFor, rowKey, runFor, type RunningRow } from "./model";
 
-const row = (o: Partial<RunningRow> = {}): RunningRow => ({ kind: "pty", session: 1, folder: "/home/you/code/baanmali-preorder", pid: 100, started: 1_000_000, argv: ["sleep", "30"], ports: [], ...o });
+const row = (o: Partial<RunningRow> = {}): RunningRow => ({ kind: "pty", session: 1, folder: "/home/you/code/northlight-portal", pid: 100, started: 1_000_000, argv: ["sleep", "30"], ports: [], ...o });
 
 /** What Claude Code's Bash tool runs a command as, read from a live process list (a snapshot file, three settings,
  *  then `eval` of the command in single quotes, `< /dev/null`, and a file that keeps the folder it ended in). */
@@ -182,19 +182,19 @@ describe("what is listed", () => {
   });
 
   it("keeps the project's own commands, comparing folders as the Code page does", () => {
-    const mine = row({ pid: 1, folder: "/home/you/code/baanmali-preorder/" });
+    const mine = row({ pid: 1, folder: "/home/you/code/northlight-portal/" });
     const other = row({ pid: 2, folder: "/home/you/code/other" });
-    const inside = row({ pid: 3, folder: "/home/you/code/baanmali-preorder/apps/web" });
-    expect(inProject([mine, other, inside], "/home/you/code//baanmali-preorder").map((r) => r.pid)).toEqual([1]);
+    const inside = row({ pid: 3, folder: "/home/you/code/northlight-portal/apps/web" });
+    expect(inProject([mine, other, inside], "/home/you/code//northlight-portal").map((r) => r.pid)).toEqual([1]);
     expect(inProject([mine, other], undefined).map((r) => r.pid)).toEqual([1, 2]);
   });
 
   it("keeps a lane's commands with its project, though they run in the lane's own folder", () => {
-    const lane = row({ pid: 4, session: 7, folder: "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr" });
-    const mine = row({ pid: 1, folder: "/home/you/code/baanmali-preorder" });
+    const lane = row({ pid: 4, session: 7, folder: "/home/you/.manut/lanes/northlight-portal/promptpay-qr" });
+    const mine = row({ pid: 1, folder: "/home/you/code/northlight-portal" });
     // the session's own folder, as the page knows it
-    const projectOf = (r: RunningRow) => (r.session === 7 ? "/home/you/code/baanmali-preorder" : r.folder);
-    expect(inProject([mine, lane], "/home/you/code/baanmali-preorder", projectOf).map((r) => r.pid)).toEqual([1, 4]);
-    expect(inProject([mine, lane], "/home/you/code/baanmali-preorder").map((r) => r.pid)).toEqual([1]);
+    const projectOf = (r: RunningRow) => (r.session === 7 ? "/home/you/code/northlight-portal" : r.folder);
+    expect(inProject([mine, lane], "/home/you/code/northlight-portal", projectOf).map((r) => r.pid)).toEqual([1, 4]);
+    expect(inProject([mine, lane], "/home/you/code/northlight-portal").map((r) => r.pid)).toEqual([1]);
   });
 });

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const calls = (page: Page) => page.evaluate(() => (window as any).__manutSessionCalls ?? []);
 const record = (page: Page, id: string) => page.evaluate(i => (window as any).__manutSessions.getState().list.find((r: any) => r.id === i), id);
 const open = (page: Page, id: string) => page.evaluate(async i => {

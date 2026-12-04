@@ -7,7 +7,7 @@
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const SHOTS = process.env.REACH_SHOTS || "test-results";
 type Call = { op: string; id?: number; session?: string; agent?: string; mode?: string; input?: { kind: string; text?: string } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []));

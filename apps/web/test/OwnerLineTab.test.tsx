@@ -34,7 +34,7 @@ describe("the console's owner on LINE", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const api = fakeApi();
     renderWithApi(<OpsConsole />, api);
-    const panel = await openOwnerTab("Sabai Tea");
+    const panel = await openOwnerTab("Willow Tutoring");
     expect(screen.getByText("Owner not linked on LINE")).toBeTruthy();
     await within(panel).findByText("Dao is not linked yet.");
 
@@ -61,7 +61,7 @@ describe("the console's owner on LINE", () => {
 
   it("says why a code would get no answer while owner messages are off, and offers none", async () => {
     renderWithApi(<OpsConsole />, fakeApi({ ownerLineEnabled: false }));
-    const panel = await openOwnerTab("Sabai Tea");
+    const panel = await openOwnerTab("Willow Tutoring");
     await within(panel).findByText(
       "Owner messages on LINE are turned off. Codes get no answer and nothing is sent until they are turned on.");
     expect((within(panel).getByRole("button", { name: "Get a link code" }) as HTMLButtonElement).disabled).toBe(true);
@@ -71,7 +71,7 @@ describe("the console's owner on LINE", () => {
     const api = fakeApi();
     const unlink = vi.spyOn(api, "unlinkOwnerLine");
     renderWithApi(<OpsConsole />, api);
-    const panel = await openOwnerTab("Baan Mali");
+    const panel = await openOwnerTab("Northlight Studio");
     await within(panel).findByText("Fon linked on LINE on 20 November at 10:00.");
 
     fireEvent.click(within(panel).getByRole("button", { name: "Unlink" }));
@@ -111,7 +111,7 @@ describe("the console's owner on LINE", () => {
 
   it("offers the card of a waiting reply that has none for the owner linked now, and sends it", async () => {
     const api = fakeApi();
-    // Khun Nok's reply waits for Fon with no card for this link: its first push never began, or Fon linked after it.
+    // Nok's reply waits for Fon with no card for this link: its first push never began, or Fon linked after it.
     const listActions = api.listActions.bind(api);
     let sent = false;
     vi.spyOn(api, "listActions").mockImplementation(async (tenant) => (await listActions(tenant)).map((action) => {
@@ -139,7 +139,7 @@ describe("the console's owner on LINE", () => {
     await api.unlinkOwnerLine("shop_baanmali");
     renderWithApi(<OpsConsole />, api);
     const replies = await screen.findByRole("list", { name: "Replies" });
-    await within(replies).findAllByText(/^To Khun/);
+    await within(replies).findAllByText(/^To (Ploy|Arthit|Nok)/);
     expect(within(replies).queryByText("No card was sent to Fon on LINE.")).toBeNull();
     expect(within(replies).queryByRole("button", { name: /^Send the card/ })).toBeNull();
     // A card sent before the unlink was for a link that is gone, so it is not shown.

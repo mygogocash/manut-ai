@@ -154,7 +154,7 @@ function bangkokYesterday(nowMs: number): string {
   return new Date(nowMs + 7 * 60 * 60 * 1000 - DAY_MS).toISOString().slice(0, 10);
 }
 
-describe("Nam, sales chat", () => {
+describe("Nam, customer messages", () => {
   it("drafts a reply to a customer's message in practice mode, and asks the owner for nothing", async () => {
     const s = await shop();
     const messageId = await customerWrites(s, "Is the green papaya salad spicy?");

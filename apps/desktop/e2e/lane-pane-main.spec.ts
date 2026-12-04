@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** The shell and its bridge, stood in the page before it loads (as e2e/lane-display.spec.ts does). `__window.ask` is the second window asking:
  *  a request against the view it last read, handed over as a started one. */

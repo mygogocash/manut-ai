@@ -106,7 +106,7 @@ export const STATES: PageState[] = [
     page: "approval",
     name: "a reply waits for the owner",
     path: "/approve/demo",
-    shows: "Sends a reply to Khun Ploy on LINE.",
+    shows: "Sends a reply to Ploy on LINE.",
     buttons: ["Approve", "No"],
   },
   {
@@ -114,7 +114,7 @@ export const STATES: PageState[] = [
     name: "the one-time permission step",
     path: "/approve/demo",
     reach: (page) => tap(page, "Approve"),
-    shows: "Allow Manut AI to send messages for Baan Mali on LINE",
+    shows: "Allow Manut AI to send messages for Northlight Studio on LINE",
     buttons: ["Allow and send this reply", "Not now"],
   },
   {
@@ -122,7 +122,7 @@ export const STATES: PageState[] = [
     name: "approved, the send is under way",
     path: "/approve/demo",
     reach: approveAndAllow,
-    shows: "Approved. Sending the reply to Khun Ploy.",
+    shows: "Approved. Sending the reply to Ploy.",
     buttons: [],
   },
   {
@@ -130,7 +130,7 @@ export const STATES: PageState[] = [
     name: "approved, and the send failed",
     path: "/approve/demo-failed",
     reach: approveAndAllow,
-    shows: "You approved, but LINE did not accept the reply. Nothing was sent to Khun Nok.",
+    shows: "You approved, but LINE did not accept the reply. Nothing was sent to Nok.",
     buttons: [],
   },
   {
@@ -145,14 +145,14 @@ export const STATES: PageState[] = [
     page: "approval",
     name: "already sent",
     path: "/approve/demo-sent",
-    shows: "Approved. Nam sent the reply to Khun Mai.",
+    shows: "Approved. Nam sent the reply to Mai.",
     buttons: [],
   },
   {
     page: "approval",
     name: "already declined",
     path: "/approve/demo-declined",
-    shows: "You said no. Nothing was sent to Khun Fah.",
+    shows: "You said no. Nothing was sent to Fah.",
     buttons: [],
   },
   {
@@ -214,7 +214,7 @@ export const STATES: PageState[] = [
     name: "the permission step, with a long link in the reply",
     path: "/approve/demo-long-link",
     reach: (page) => tap(page, "Approve"),
-    shows: "Allow Manut AI to send messages for Baan Suan Mali Natural Candles and Essential Oils, Chiang Mai",
+    shows: "Allow Manut AI to send messages for Northlight Design and Brand Photography Studio, Chiang Mai",
     buttons: ["Allow and send this reply", "Not now"],
   },
   {
@@ -245,21 +245,21 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "the workspace's data waits for the owner",
     path: "/delete/demo-delete",
-    shows: "Delete everything Manut AI stores for Khao Soi Nimman?",
+    shows: "Delete everything Manut AI stores for Noi Photography?",
     buttons: ["Delete everything", "Keep my data"],
   },
   {
     page: "deletion",
     name: "being deleted",
     path: "/delete/demo-delete-deleting",
-    shows: "You said yes. Deleting Khao Soi Nimman's data.",
+    shows: "You said yes. Deleting Noi Photography's data.",
     buttons: [],
   },
   {
     page: "deletion",
     name: "already deleted",
     path: "/delete/demo-delete-done",
-    shows: "Done. Khao Soi Nimman's data is deleted.",
+    shows: "Done. Noi Photography's data is deleted.",
     buttons: [],
   },
   {
@@ -306,7 +306,7 @@ export const STATES: PageState[] = [
     buttons: ["Try again"],
   },
   // The page an invite link opens: signing in with a code sent by email, then the invite's answer. Every demo link names
-  // Khao Soi Nimman and answers as its name says whoever signs in; the sign-in-off link stands for every real
+  // Noi Photography and answers as its name says whoever signs in; the sign-in-off link stands for every real
   // environment today.
   {
     page: "join",
@@ -329,7 +329,7 @@ export const STATES: PageState[] = [
     name: "joined the workspace",
     path: "/join/demo-join",
     reach: signIn,
-    shows: "You've joined Khao Soi Nimman.",
+    shows: "You've joined Noi Photography.",
     buttons: [],
   },
   {
@@ -337,7 +337,7 @@ export const STATES: PageState[] = [
     name: "the invite is for another email",
     path: "/join/demo-join-wrong",
     reach: signIn,
-    shows: "This invite to Khao Soi Nimman is for another email address.",
+    shows: "This invite to Noi Photography is for another email address.",
     buttons: ["Switch account"],
   },
   {
@@ -345,7 +345,7 @@ export const STATES: PageState[] = [
     name: "the invite is for a LINE account",
     path: "/join/demo-join-line",
     reach: signIn,
-    shows: "This invite to Khao Soi Nimman is for a LINE account.",
+    shows: "This invite to Noi Photography is for a LINE account.",
     buttons: ["Switch account"],
   },
   {
@@ -392,7 +392,7 @@ export const STATES: PageState[] = [
     buttons: [],
   },
   // The owner's web app, which a person adds to their home screen: signing in, then Today, Needs you across a shop they
-  // own and one they help at, the answers, Chat and their shops. Practice's person owns Baan Mali and helps at Khao Soi
+  // own and one they help at, the answers, Chat and their shops. Practice's person owns Northlight Studio and helps at Noi Photo
   // Nimman; the sign-in-off link stands for every real environment today.
   {
     page: "app",

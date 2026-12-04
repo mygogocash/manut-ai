@@ -26,8 +26,8 @@ import { startTaskLane } from "../tasks/lanes";
 import { DEFAULT_ISSUE_TEMPLATE } from "../tasks/message";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
-const DEV = "/w/baanmali-preorder";
-const LANES = "/w/.manut/lanes/baanmali-preorder";
+const DEV = "/w/northlight-portal";
+const LANES = "/w/.manut/lanes/northlight-portal";
 const GB = 1024 ** 3;
 const T0 = 1_800_000_000_000;
 const MIN = 60_000;

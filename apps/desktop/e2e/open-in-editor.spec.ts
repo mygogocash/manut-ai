@@ -6,8 +6,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { openCode, openSettings } from "./start";
 import { mock, newTerminal, openApp, usePlatform } from "./term-find-helpers";
 
-const ROOT = "/home/you/code/baanmali-preorder";
-const LANES = "/home/you/.manut/lanes/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
+const LANES = "/home/you/.manut/lanes/northlight-portal";
 const SHOTS = process.env.MANUT_SHOTS || "";
 const THEME = process.env.MANUT_THEME || "light";
 

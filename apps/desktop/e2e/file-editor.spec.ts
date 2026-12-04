@@ -1,6 +1,6 @@
 // CI runs this browser proof. Local file boundaries, hashing and atomic replacement are proved with real Git in Rust.
 import { expect, test, type Page } from "@playwright/test";
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 /** A path's row in the Files tree (item 255): a folder's, or a file's. A row shows a name and not the whole path, so a row is found by its path. */
 const row = (page: Page, path: string) => page.getByTestId("lane-files-list").locator(`[data-path="${path}"]`);
 /** Opens the folders above a path that the tree shows shut, as a person clicks them, so that the path's row is there to use. */

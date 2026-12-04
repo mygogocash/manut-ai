@@ -36,16 +36,16 @@ describe("the operator console", () => {
     expect(sessionStorage.getItem("manut.pilot.operatorKey")).toBe("op-key-123");
     expect(Object.values({ ...localStorage })).not.toContain("op-key-123");
 
-    const shopButton = await screen.findByRole("button", { name: "Baan Mali" });
+    const shopButton = await screen.findByRole("button", { name: "Northlight Studio" });
     await waitFor(() => expect(shopButton.getAttribute("aria-current")).toBe("page"));
-    expect(screen.getByRole("button", { name: "Sabai Tea" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Willow Tutoring" })).toBeTruthy();
     const section = await screen.findByRole("region", { name: "Customer messages" });
-    await within(section).findByText("Khun Ploy");
+    await within(section).findByText("Ploy");
     const names = within(section)
       .getAllByRole("button")
       .map((row) => row.textContent ?? "");
     expect(names).toHaveLength(7);
-    const order = ["Khun Ploy", "Khun Arthit", "Khun Nok", "A customer", "Khun Mai", "Khun Fah", "Khun Joy"];
+    const order = ["Ploy", "Arthit", "Nok", "A customer", "Mai", "Fah", "Joy"];
     expect(names.map((text) => order.find((name) => text.includes(name)))).toEqual(order);
   });
 
@@ -57,7 +57,7 @@ describe("the operator console", () => {
     const propose = vi.spyOn(api, "proposeReply");
     renderWithApi(<OpsConsole />, api);
 
-    fireEvent.click(await screen.findByRole("button", { name: /Khun Arthit/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Arthit/ }));
     const reply = screen.getByLabelText("Reply as Nam");
     fireEvent.change(reply, { target: { value: "  ขออภัยด้วยนะคะ จะคืนเงิน ฿350 ให้ภายในวันนี้ค่ะ  " } });
     expect(screen.getByText(/Fon sees exactly this text and approves it before anything is sent\. 47 of 5,000 characters\./)).toBeTruthy();
@@ -109,22 +109,22 @@ describe("the operator console", () => {
     fireEvent.change(id, { target: { value: "0812345678" } });
 
     const form = screen.getByRole("form", { name: "Slip checked in the bank app" });
-    fireEvent.change(within(form).getByLabelText("Order"), { target: { value: "SP-2310" } });
+    fireEvent.change(within(form).getByLabelText("Order"), { target: { value: "NL-2310" } });
     fireEvent.change(within(form).getByLabelText("Amount in baht"), { target: { value: "1,290.50" } });
     fireEvent.change(within(form).getByLabelText("Note (optional)"), { target: { value: "Slip time 14:02" } });
     fireEvent.click(within(form).getByRole("button", { name: "Record payment" }));
 
-    expect((await within(form).findByRole("status")).textContent).toBe("Recorded. Order SP-2310, ฿1,290.50.");
+    expect((await within(form).findByRole("status")).textContent).toBe("Recorded. Order NL-2310, ฿1,290.50.");
     expect(record).toHaveBeenCalledWith({
       tenant: "shop_baanmali",
-      orderRef: "SP-2310",
+      orderRef: "NL-2310",
       amountSatang: 129050,
       promptPayId: "0812345678",
       slipNote: "Slip time 14:02",
     });
     const payments = await screen.findByRole("list", { name: "Recorded payments" });
-    await within(payments).findByText("Order SP-2310, ฿1,290.50");
-    expect(within(payments).getByText("Order SP-2301, ฿1,290")).toBeTruthy();
+    await within(payments).findByText("Order NL-2310, ฿1,290.50");
+    expect(within(payments).getByText("Order NL-2301, ฿1,290")).toBeTruthy();
   });
 
   it("refuses to record a payment with no order or a bad amount", async () => {
@@ -136,7 +136,7 @@ describe("the operator console", () => {
     const form = await screen.findByRole("form", { name: "Slip checked in the bank app" });
     fireEvent.change(within(form).getByLabelText("Amount in baht"), { target: { value: "12.345" } });
     fireEvent.click(within(form).getByRole("button", { name: "Record payment" }));
-    expect(within(form).getByText("Write the order number, like SP-2301.")).toBeTruthy();
+    expect(within(form).getByText("Write the order number, like NL-2301.")).toBeTruthy();
     expect(within(form).getByText("Write the amount in baht, like 1,290 or 1,290.50.")).toBeTruthy();
     expect(record).not.toHaveBeenCalled();
   });

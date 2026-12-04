@@ -8,7 +8,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 type Call = { op: string; id?: number; agent?: string; cwd?: string; input?: { kind: string; text?: string } };

@@ -8,7 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 import { usePlatform } from "./term-find-helpers";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 test.beforeEach(async ({ page }) => {
   await usePlatform(page);
@@ -50,7 +50,7 @@ test("off at first; turned on, Run now starts a lane that takes each step in ord
   const on = page.getByTestId("workflows-on");
   await expect(on).toHaveAttribute("aria-checked", "false");
   const card = page.getByTestId("workflow").filter({ hasText: "Nightly tests" });
-  await expect(card).toContainText("Claude Code · baanmali-preorder · 2 steps");
+  await expect(card).toContainText("Claude Code · northlight-portal · 2 steps");
   await expect(card.getByTestId("workflow-run-now")).toBeDisabled();
   // a file that is not a workflow is listed with why, and left as it is
   await expect(page.getByTestId("workflow-bad")).toContainText("broken.json");

@@ -7,8 +7,8 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
-const LANES = "/home/you/.manut/lanes/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
+const LANES = "/home/you/.manut/lanes/northlight-portal";
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS || "";
 
@@ -99,7 +99,7 @@ test("the panel opens under the folder, with two rows and the shared box; Back r
   await m.getByTestId("session-ask-several").click();
   const panel = page.getByTestId("ask-panel");
   await expect(panel).toBeVisible();
-  await expect(panel.getByTestId("ask-folder")).toHaveText("baanmali-preorder");
+  await expect(panel.getByTestId("ask-folder")).toHaveText("northlight-portal");
   await expect(panel.getByTestId("ask-row-0")).toHaveAttribute("data-agent", "claude");
   await expect(panel.getByTestId("ask-row-1")).toHaveAttribute("data-agent", "codex");
   await expect(panel.getByTestId("ask-row-2")).toHaveCount(0);

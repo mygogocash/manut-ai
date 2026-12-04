@@ -43,7 +43,7 @@ async function rejection(promise: Promise<unknown>): Promise<ApiError> {
 
 const JOINED = {
   answer: "joined",
-  shop: { id: "pilot:baan-mali", name: "Baan Mali", ownerName: "Fon" },
+  shop: { id: "pilot:baan-mali", name: "Northlight Studio", ownerName: "Fon" },
   helper: { id: "helper-1", name: "Mint" },
   session: { accessToken: "mhs1.cGlsb3Q.abc", expiresAt: "2026-12-24T10:00:00.000Z" },
 };
@@ -57,8 +57,8 @@ describe("the API client, for the join page", () => {
         : url.endsWith("/session/end") ? json({ ended: { shop: "pilot:baan-mali", role: "helper" } })
         : json({ revoked: true }));
 
-    expect(await api.requestEmailCode("mint@baanmali.example")).toEqual({ sent: true, expiresIn: 600, resendIn: 60 });
-    expect(await api.exchangeEmailCode({ email: "mint@baanmali.example", code: "246810", deviceId: "web-1" }))
+    expect(await api.requestEmailCode("mint@northlight.example")).toEqual({ sent: true, expiresIn: 600, resendIn: 60 });
+    expect(await api.exchangeEmailCode({ email: "mint@northlight.example", code: "246810", deviceId: "web-1" }))
       .toEqual({ accessToken: ACCESS, refreshToken: "r", csrf: "c", expiresIn: 3600, tenant: "email:ab" });
     expect(await api.acceptInvite({ accessToken: ACCESS, inviteToken: INVITE_TOKEN })).toEqual(JOINED);
     await api.endShopSession("mhs1.cGlsb3Q.abc");
@@ -72,8 +72,8 @@ describe("the API client, for the join page", () => {
       "DELETE https://pilot.manut.test/v1/auth/session",
     ]);
     expect(calls.map((call) => call.raw)).toEqual([
-      JSON.stringify({ email: "mint@baanmali.example" }),
-      JSON.stringify({ provider: "email", email: "mint@baanmali.example", code: "246810", deviceId: "web-1" }),
+      JSON.stringify({ email: "mint@northlight.example" }),
+      JSON.stringify({ provider: "email", email: "mint@northlight.example", code: "246810", deviceId: "web-1" }),
       JSON.stringify({ token: INVITE_TOKEN }),
       JSON.stringify({}),
       undefined,
@@ -98,19 +98,19 @@ describe("the API client, for the join page", () => {
   it("resolves every answer of the accept, whatever its status, keeping only what each answer carries", async () => {
     const cases: [number, unknown, JoinAnswer][] = [
       [200, JOINED, JOINED as JoinAnswer],
-      [403, { answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "line" },
-        { answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "line" }],
+      [403, { answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" }, invitedOn: "line" },
+        { answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" }, invitedOn: "line" }],
       // A field the contract does not give a wrong account, an invited address above all, never reaches the page.
-      [403, { answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon", address: "beam@x.test" }, invitedOn: "email",
+      [403, { answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon", address: "beam@x.test" }, invitedOn: "email",
         invited: "beam@x.test" },
-        { answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "email" }],
+        { answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" }, invitedOn: "email" }],
       [409, { answer: "already_used" }, { answer: "already_used" }],
       [409, { answer: "helper_limit" }, { answer: "helper_limit" }],
       [410, { answer: "expired" }, { answer: "expired" }],
       [410, { answer: "revoked" }, { answer: "revoked" }],
       [404, { answer: "unknown" }, { answer: "unknown" }],
       // Nothing about the shop rides on the answers that name none.
-      [410, { answer: "expired", shop: { name: "Baan Mali" } }, { answer: "expired" }],
+      [410, { answer: "expired", shop: { name: "Northlight Studio" } }, { answer: "expired" }],
     ];
     for (const [status, body, expected] of cases) {
       const { api } = harness(() => json(body, status));
@@ -127,8 +127,8 @@ describe("the API client, for the join page", () => {
       [() => Promise.reject(new TypeError("Failed to fetch")), 0, "network"],
       // An answer that is not the contract's is never shown as one.
       [() => json({ ok: true }), 200, "bad_response"],
-      [() => json({ answer: "joined", shop: { name: "Baan Mali" } }), 200, "bad_response"],
-      [() => json({ answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "phone" }, 403), 403,
+      [() => json({ answer: "joined", shop: { name: "Northlight Studio" } }), 200, "bad_response"],
+      [() => json({ answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" }, invitedOn: "phone" }, 403), 403,
         "bad_response"],
       [() => json({ answer: "welcome" }, 200), 200, "bad_response"],
     ];
@@ -141,12 +141,12 @@ describe("the API client, for the join page", () => {
 
   it("keeps the wait and the tries left that the sign-in refusals carry, and drops a value of the wrong type", async () => {
     const tooMany = await rejection(harness(() => json({ error: "too_many_codes", retryAfter: 42 }, 429, { "retry-after": "42" }))
-      .api.requestEmailCode("mint@baanmali.example"));
+      .api.requestEmailCode("mint@northlight.example"));
     expect([tooMany.status, tooMany.code, tooMany.retryAfter]).toEqual([429, "too_many_codes", 42]);
 
     // The limit per network says its wait only in the header.
     const limited = await rejection(harness(() => json({ error: "rate_limited" }, 429, { "retry-after": "60" }))
-      .api.requestEmailCode("mint@baanmali.example"));
+      .api.requestEmailCode("mint@northlight.example"));
     expect([limited.code, limited.retryAfter]).toEqual(["rate_limited", 60]);
 
     const off = await rejection(harness(() => json({ error: "email_not_configured" }, 400)).api.requestEmailCode("a@b.test"));

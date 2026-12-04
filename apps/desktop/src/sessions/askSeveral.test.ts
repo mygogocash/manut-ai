@@ -16,7 +16,7 @@ import { createSessions } from "./sessions";
 import type { ChatEvent, ChatInput, SessionHost } from "./host";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
-const DEV = "/w/baanmali-preorder";
+const DEV = "/w/northlight-portal";
 const MSG = "Add a PromptPay QR to the checkout.";
 
 interface Start {
@@ -108,7 +108,7 @@ test("safety: each lane's chat_start names a lane folder of its own, never the d
   const t = await setup();
   await t.ss.startJob({ cwd: DEV, text: MSG, picks: [pick("claude"), pick("codex"), pick("claude")] });
   const dirs = t.starts.map((s) => s.cwd);
-  expect(dirs.every((d) => d.startsWith("/w/.manut/lanes/baanmali-preorder/"))).toBe(true);
+  expect(dirs.every((d) => d.startsWith("/w/.manut/lanes/northlight-portal/"))).toBe(true);
   expect(dirs).not.toContain(DEV);
   expect(new Set(dirs).size).toBe(3);
   // the row keeps the developer's folder as its project and the lane's own as where it works

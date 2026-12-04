@@ -42,7 +42,7 @@ import { Icon } from "../ui/icons";
 export interface TeamRow {
   name: string;
   displayName: string;
-  /** what the member does ("Sales chat"), as the runtime describes it */
+  /** what the member does ("Customer messages"), as the runtime describes it */
   description: string;
   status: MemberStatus;
   open: () => void;

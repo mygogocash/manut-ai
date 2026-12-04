@@ -8,7 +8,7 @@ import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
 
 const BAAN_MALI = PRACTICE_SHOPS[0]!.id;
 const KHAO_SOI = PRACTICE_SHOPS[1]!.id;
-const EMAIL = "fon@baanmali.example";
+const EMAIL = "fon@northlight.example";
 
 /// A storage that records every write, so a test can say nothing was kept.
 function recordingStorage() {

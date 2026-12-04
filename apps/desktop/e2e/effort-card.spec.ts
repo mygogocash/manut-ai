@@ -12,7 +12,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 type Input = { kind: string; text?: string; model?: string; effort?: string };
 type Call = { op: string; input?: Input };
 const inputs = async (page: Page): Promise<Input[]> =>

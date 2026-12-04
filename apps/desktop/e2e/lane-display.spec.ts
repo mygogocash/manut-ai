@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { openCode } from "./start";
 import { mock, usePlatform } from "./term-find-helpers";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** The shell and its bridge, stood in the page before it loads. `shell` makes, reads and closes the window as the test says (`openMode`,
  *  `view`); `bridge` is main's side of the mailbox: it keeps what main publishes, hands main one request at a time and keeps what main

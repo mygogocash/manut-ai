@@ -122,7 +122,7 @@ test.describe("the text-size emulation", () => {
 
     // Declining swaps the card for another one, whose text the page adds after the emulation was installed.
     await page.getByRole("button", { name: "No", exact: true }).tap();
-    await page.getByText("You said no. Nothing was sent to Khun Ploy.").waitFor();
+    await page.getByText("You said no. Nothing was sent to Ploy.").waitFor();
     expect(await sizeOf("span.mut"), "inline text added later").toBe(19.5);
     expect(await sizeOf("p.hint"), "stylesheet text added later").toBe(18.75);
 

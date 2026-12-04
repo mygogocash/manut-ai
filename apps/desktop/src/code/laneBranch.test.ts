@@ -11,7 +11,7 @@ describe("a lane's branch is named from its work", () => {
     expect(first("PromptPay QR")).toBe("kit/promptpay-qr");
     expect(first("PromptPay QR at checkout")).toBe("kit/promptpay-qr-checkout");
     expect(first("Add a PromptPay QR to the checkout")).toBe("kit/add-promptpay-qr-checkout");
-    expect(first("Fix stock sync with Shopee")).toBe("kit/fix-stock-sync-shopee");
+    expect(first("Fix invoice sync with Xero")).toBe("kit/fix-invoice-sync-xero");
     expect(first("Thai date format")).toBe("kit/thai-date-format");
   });
 

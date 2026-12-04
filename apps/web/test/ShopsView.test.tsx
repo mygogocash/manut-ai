@@ -10,17 +10,17 @@ import { deferred, renderWithApi, stubApi } from "./helpers";
 const NOW = Date.parse("2026-11-23T03:00:00Z");
 
 const SHOPS: Shop[] = [
-  { tenant: "t1", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
-  { tenant: "t2", name: "Sabai Tea", ownerName: "Dao", consent: false },
+  { tenant: "t1", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
+  { tenant: "t2", name: "Willow Tutoring", ownerName: "Dao", consent: false },
 ];
 
 const GATE: PilotGate = {
   asOf: "2026-11-23T03:00:00.000Z",
   rules: { trialDays: 14, priceSatang: 49900, activeWindowDays: 7 },
   shops: [
-    { tenant: "t1", name: "Baan Mali", trialStartedAt: "2026-11-10T03:00:00.000Z", day: 14, trialEnded: false, paid: true,
+    { tenant: "t1", name: "Northlight Studio", trialStartedAt: "2026-11-10T03:00:00.000Z", day: 14, trialEnded: false, paid: true,
       paidAt: "2026-11-20T03:00:00.000Z", paidSatang: 49900, activeOnDay14: "yes", lastDecisionAt: "2026-11-23T02:00:00.000Z" },
-    { tenant: "t2", name: "Sabai Tea", trialStartedAt: null, day: null, trialEnded: false, paid: false, paidSatang: 20000,
+    { tenant: "t2", name: "Willow Tutoring", trialStartedAt: null, day: null, trialEnded: false, paid: false, paidSatang: 20000,
       activeOnDay14: "not_yet" },
   ],
   cohort: { counted: 0, paid: { count: 0, percent: null, thresholdPercent: 25, met: false },
@@ -64,7 +64,7 @@ describe("the Workspaces overview", () => {
     renderWithApi(<OpsConsole />,
       createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" }));
 
-    await screen.findByRole("button", { name: "Baan Mali" });
+    await screen.findByRole("button", { name: "Northlight Studio" });
     const menu = within(screen.getByRole("navigation", { name: "Console" })).getAllByRole("button");
     expect(menu.slice(0, 2).map((button) => button.textContent)).toEqual(["Workspaces", "Pilot gate"]);
     fireEvent.click(menu[0]!);
@@ -74,7 +74,7 @@ describe("the Workspaces overview", () => {
     await waitFor(() => expect(table()[0]![4]).toContain("฿186 of ฿300"));
 
     const [baanMali, sabaiTea] = table();
-    expect(baanMali![0]).toContain("Baan Mali");
+    expect(baanMali![0]).toContain("Northlight Studio");
     expect(baanMali![0]).toContain("Fon");
     expect(baanMali![1]).toBe("Day 14 of 14");
     expect(baanMali![2]).toBe("Not yet");
@@ -83,7 +83,7 @@ describe("the Workspaces overview", () => {
     expect(baanMali![4]).toContain("Over half of the cap");
     // The newest entry of the log is Fon's reply proposal, ten minutes before the practice clock.
     expect(baanMali![5]).toContain("09:50");
-    expect(sabaiTea![0]).toContain("Sabai Tea");
+    expect(sabaiTea![0]).toContain("Willow Tutoring");
     expect(sabaiTea![1]).toBe("Starts when LINE is connected");
     expect(sabaiTea![2]).toBe("Not yet");
     expect(sabaiTea![3]).toBe("Not yet");
@@ -98,55 +98,55 @@ describe("the Workspaces overview", () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     renderWithApi(<OpsConsole />,
       createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" }));
-    await screen.findByRole("button", { name: "Baan Mali" });
+    await screen.findByRole("button", { name: "Northlight Studio" });
     const openOverview = async () => {
       fireEvent.click(screen.getByRole("button", { name: "Workspaces" }));
       await screen.findByRole("table", { name: "Every workspace" });
     };
 
     await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Audit for Sabai Tea" }));
+    fireEvent.click(screen.getByRole("button", { name: "Audit for Willow Tutoring" }));
     expect(await screen.findByRole("heading", { name: "Audit" })).toBeTruthy();
     expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_sabaitea");
 
     await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Drafts for Baan Mali" }));
+    fireEvent.click(screen.getByRole("button", { name: "Drafts for Northlight Studio" }));
     expect(await screen.findByRole("heading", { name: "Drafts" })).toBeTruthy();
     expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_baanmali");
-    await screen.findByRole("list", { name: "Baan Mali's worker jobs" });
+    await screen.findByRole("list", { name: "Northlight Studio's worker jobs" });
 
     await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Memory for Sabai Tea" }));
+    fireEvent.click(screen.getByRole("button", { name: "Memory for Willow Tutoring" }));
     expect(await screen.findByRole("heading", { name: "Memory" })).toBeTruthy();
     expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_sabaitea");
 
     await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "People for Baan Mali" }));
+    fireEvent.click(screen.getByRole("button", { name: "People for Northlight Studio" }));
     expect(await screen.findByRole("heading", { name: "People" })).toBeTruthy();
     expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_baanmali");
-    await screen.findByRole("list", { name: "Baan Mali's people" });
+    await screen.findByRole("list", { name: "Northlight Studio's people" });
 
     await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Model spend for Baan Mali" }));
+    fireEvent.click(screen.getByRole("button", { name: "Model spend for Northlight Studio" }));
     expect(await screen.findByRole("heading", { name: "Model spend" })).toBeTruthy();
     expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_baanmali");
 
     await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Connections for Baan Mali" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connections for Northlight Studio" }));
     expect(await screen.findByRole("heading", { name: "Connections" })).toBeTruthy();
     expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_baanmali");
-    await screen.findByRole("list", { name: "Baan Mali's site sign-ins" });
-    await screen.findByRole("list", { name: "Baan Mali's outposts" });
+    await screen.findByRole("list", { name: "Northlight Studio's site sign-ins" });
+    await screen.findByRole("list", { name: "Northlight Studio's outposts" });
 
     await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Routines for Baan Mali" }));
+    fireEvent.click(screen.getByRole("button", { name: "Routines for Northlight Studio" }));
     expect(await screen.findByRole("heading", { name: "Routines" })).toBeTruthy();
     expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_baanmali");
-    await screen.findByRole("list", { name: "Baan Mali's routines" });
+    await screen.findByRole("list", { name: "Northlight Studio's routines" });
 
     await openOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Messages for Sabai Tea" }));
-    expect(await screen.findByRole("heading", { name: "Sabai Tea" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Messages for Willow Tutoring" }));
+    expect(await screen.findByRole("heading", { name: "Willow Tutoring" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Messages" }).getAttribute("aria-selected")).toBe("true");
   });
 
@@ -193,8 +193,8 @@ describe("the Workspaces overview", () => {
     await screen.findByRole("table", { name: "Every workspace" });
     const rows = table();
     expect(rows[2]![0]).toBe("Khao HomDaoMade by its owner");
-    expect(rows[0]![0]).toBe("Baan MaliFon");
-    expect(rows[1]![0]).toBe("Sabai TeaDao");
+    expect(rows[0]![0]).toBe("Northlight StudioFon");
+    expect(rows[1]![0]).toBe("Willow TutoringDao");
     const tag = within(screen.getByRole("rowheader", { name: /Khao Hom/ })).getByText("Made by its owner");
     expect(tag.getAttribute("title")).toBe(
       "Its owner made it in the app, signed in, with no operator. The pilot gate leaves it out unless an operator adds it.");
@@ -214,7 +214,7 @@ describe("the Workspaces overview", () => {
     renderWithApi(<ShopsView shops={SHOPS} onOpen={noop} onForget={noop} />, api);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(
-      "Some workspaces could not be read in full: Baan Mali (audit log) and Sabai Tea (model spend). Try again.");
+      "Some workspaces could not be read in full: Northlight Studio (audit log) and Willow Tutoring (model spend). Try again.");
 
     const [baanMali, sabaiTea] = table();
     // Each shop shows what was read, and says what was not, in the cell it belongs to.
@@ -315,14 +315,14 @@ describe("the Workspaces overview", () => {
     const onOpen = vi.fn();
     renderWithApi(<ShopsView shops={SHOPS} onOpen={onOpen} onForget={noop} />, reads());
     await screen.findByRole("table", { name: "Every workspace" });
-    fireEvent.click(screen.getByRole("button", { name: "Audit for Sabai Tea" }));
-    fireEvent.click(screen.getByRole("button", { name: "Messages for Baan Mali" }));
-    fireEvent.click(screen.getByRole("button", { name: "Drafts for Baan Mali" }));
-    fireEvent.click(screen.getByRole("button", { name: "Memory for Sabai Tea" }));
-    fireEvent.click(screen.getByRole("button", { name: "People for Sabai Tea" }));
-    fireEvent.click(screen.getByRole("button", { name: "Model spend for Sabai Tea" }));
-    fireEvent.click(screen.getByRole("button", { name: "Connections for Baan Mali" }));
-    fireEvent.click(screen.getByRole("button", { name: "Routines for Sabai Tea" }));
+    fireEvent.click(screen.getByRole("button", { name: "Audit for Willow Tutoring" }));
+    fireEvent.click(screen.getByRole("button", { name: "Messages for Northlight Studio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Drafts for Northlight Studio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Memory for Willow Tutoring" }));
+    fireEvent.click(screen.getByRole("button", { name: "People for Willow Tutoring" }));
+    fireEvent.click(screen.getByRole("button", { name: "Model spend for Willow Tutoring" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connections for Northlight Studio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Routines for Willow Tutoring" }));
     expect(onOpen.mock.calls).toEqual([["t2", "audit"], ["t1", "shop"], ["t1", "drafts"], ["t2", "memory"], ["t2", "people"],
       ["t2", "model"], ["t1", "connections"], ["t2", "routines"]]);
   });

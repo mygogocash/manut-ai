@@ -2,7 +2,7 @@
 // preview"): "The preview has no shop ID yet, so the QR code is a sample", with "Add the shop ID".
 //
 // Two things live here. The first is what makes a project need a secret to show something: a line Kit changes reads one
-// from the environment by a name that says what it is (`process.env.PROMPTPAY_SHOP_ID`). Only the name is read, never a
+// from the environment by a name that says what it is (`process.env.PROMPTPAY_ID`). Only the name is read, never a
 // value, and only code Kit changed (its `tool.diff` events, as secrets.ts reads them). The second is the one rule for
 // what a preview runs with, `previewEnv`: a sample for every secret, unless the owner added that very secret. Nothing
 // else can put a real one in, not this computer's environment and not a value found in the code, so a test payment

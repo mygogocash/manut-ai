@@ -35,7 +35,7 @@ describe("the client's workspace template routes", () => {
   it("lists the templates, makes a workspace from one, reads its questions and relays an answer, with the operator key", async () => {
     const template = { id: "food", name: "Packaged food and drinks", fits: "Workspaces selling packaged food.", team: ["nam", "ton"],
       routines: [{ when: "Every day at 08:00", does: "Morning brief", asksFirst: false }], questions: ["Q1?", "Q2?"] };
-    const answered = { ...QUESTION, answer: { factId: "f1", text: "Candles ฿290.", answeredAt: "2026-11-23T03:00:00.000Z" } };
+    const answered = { ...QUESTION, answer: { factId: "f1", text: "Logos ฿8,900.", answeredAt: "2026-11-23T03:00:00.000Z" } };
     const { api, calls } = harness((url) => {
       const { pathname } = new URL(url);
       if (pathname === "/v1/admin/templates") return json({ templates: [template] });
@@ -48,7 +48,7 @@ describe("the client's workspace template routes", () => {
     expect(await api.createShop({ name: "Sabai", ownerName: "Dao", template: "food" }))
       .toEqual({ tenant: "pilot:1", name: "Sabai", ownerName: "Dao", template: "food" });
     expect(await api.getQuestions("pilot:1")).toEqual({ tenant: "pilot:1", template: "food", questions: [QUESTION] });
-    expect(await api.answerQuestion({ tenant: "pilot:1", questionId: "q1", text: "Candles ฿290." })).toEqual(answered);
+    expect(await api.answerQuestion({ tenant: "pilot:1", questionId: "q1", text: "Logos ฿8,900." })).toEqual(answered);
 
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
       "GET https://api.example.test/v1/admin/templates",
@@ -58,7 +58,7 @@ describe("the client's workspace template routes", () => {
     ]);
     expect(calls.every((call) => call.authorization === "Bearer op-key-123")).toBe(true);
     expect(calls[1]?.body).toEqual({ name: "Sabai", ownerName: "Dao", template: "food" });
-    expect(calls[3]?.body).toEqual({ tenant: "pilot:1", questionId: "q1", text: "Candles ฿290." });
+    expect(calls[3]?.body).toEqual({ tenant: "pilot:1", questionId: "q1", text: "Logos ฿8,900." });
   });
 
   it("turns the routes' refusals into ApiError", async () => {
@@ -82,8 +82,8 @@ describe("the fake's workspace templates, kept as the API keeps them", () => {
     expect(food.team).toEqual(["nam", "ton"]);
     expect(food.routines).toHaveLength(4);
 
-    const created = await api.createShop({ name: " Sabai Snacks ", ownerName: "Dao", template: "food" });
-    expect(created).toMatchObject({ name: "Sabai Snacks", ownerName: "Dao", template: "food" });
+    const created = await api.createShop({ name: " Willow Bakery ", ownerName: "Dao", template: "food" });
+    expect(created).toMatchObject({ name: "Willow Bakery", ownerName: "Dao", template: "food" });
     expect((await api.listShops()).find((shop) => shop.tenant === created.tenant)).toMatchObject({ template: "food" });
     expect(await api.getQuestions(created.tenant)).toEqual({ tenant: created.tenant, template: "food",
       questions: food.questions.map((text, index) => ({ id: `q${index + 1}`, text, answer: null })) });
@@ -106,8 +106,8 @@ describe("the fake's workspace templates, kept as the API keeps them", () => {
 
   it("turns the owner's answer into the owner's own fact once, and keeps Forget's promise", async () => {
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test" });
-    const { tenant } = await api.createShop({ name: "Baan Mali Two", ownerName: "Fon", template: "handmade" });
-    const text = "Candles are ฿290 and soap bars ฿120.";
+    const { tenant } = await api.createShop({ name: "Northlight Studio Two", ownerName: "Fon", template: "handmade" });
+    const text = "A logo project is ฿8,900 and a photo day ฿4,500.";
     const answered = await api.answerQuestion({ tenant, questionId: "q1", text });
     expect(answered).toEqual({ id: "q1", text: "What is your price list?",
       answer: { factId: expect.any(String), text, answeredAt: new Date(NOW).toISOString() } });

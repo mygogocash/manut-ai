@@ -36,8 +36,8 @@ describe("the + menu's opener from the Lanes band", () => {
     const seen: (NewMenuStart | undefined)[] = [];
     const off = onOpenNewSessionMenu((s) => seen.push(s));
     openNewSessionMenu();
-    openNewSessionMenu({ chat: true, folder: "/home/you/baanmali-preorder" });
-    expect(seen).toEqual([undefined, { chat: true, folder: "/home/you/baanmali-preorder" }]);
+    openNewSessionMenu({ chat: true, folder: "/home/you/northlight-portal" });
+    expect(seen).toEqual([undefined, { chat: true, folder: "/home/you/northlight-portal" }]);
     off();
   });
 

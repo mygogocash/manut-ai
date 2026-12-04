@@ -10,7 +10,7 @@ import { kitDecide } from "@manut/member-grants";
 import { readCommand, type Where } from "./command";
 import { ON_THIS_MAC } from "./ask";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const at: Where = { cwd: root, root, home: "/Users/fon", branch: "kit/promptpay-qr" };
 
 type Want = "alone" | "ask";

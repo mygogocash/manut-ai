@@ -7,10 +7,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 // where the session works: a folder inside the repository, whose top the shell names as `root`
 const SUB = `${ROOT}/apps/web`;
-const LANES = "/home/you/.manut/lanes/baanmali-preorder";
+const LANES = "/home/you/.manut/lanes/northlight-portal";
 
 const patch = (path: string, body: string[], head: string[] = []) => [`diff --git a/${path} b/${path}`, ...head, `--- a/${path}`, `+++ b/${path}`, ...body].join("\n") + "\n";
 const file = (path: string, diff: string, state = "changed") => ({ path, state, from: null, note: null, diff });
@@ -19,9 +19,9 @@ const CHECKOUT = file(
   "src/checkout.tsx",
   patch("src/checkout.tsx", [
     "@@ -12,4 +12,5 @@",
-    "   const total = order.items.reduce(sum, 0);",
+    "   const total = invoice.items.reduce(sum, 0);",
     "-  return <PayByTransfer amount={total} />;",
-    "+  const qr = promptPayQR(SHOP_ID, total);",
+    "+  const qr = promptPayQR(PAYEE_ID, total);",
     "+  return <PromptPayQR value={qr} />;",
     " }",
   ]),

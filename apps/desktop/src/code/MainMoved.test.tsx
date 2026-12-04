@@ -1,5 +1,5 @@
 // "The main branch moved", drawn with react-dom/server from props, and its buttons read from the elements it returns (the
-// view uses no hooks; its two sides are drawn by the diff view, which has). The project is the canvas's baanmali-preorder.
+// view uses no hooks; its two sides are drawn by the diff view, which has). The project is the canvas's northlight-portal.
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -80,10 +80,10 @@ describe("both sides", () => {
   });
 
   it("shows what main changed beside what Kit changed, for each file", () => {
-    const out = html(props({ both: { state: "open", sides: [side(["-  const total = 1;", "+  const total = 1 + shipping(order);"], ["-  const total = 1;", "+  const total = 2;"])] } }));
+    const out = html(props({ both: { state: "open", sides: [side(["-  const total = 1;", "+  const total = 1 + vat(invoice);"], ["-  const total = 1;", "+  const total = 2;"])] } }));
     expect(out).toContain("What main changed");
     expect(out).toContain("What Kit changed");
-    expect(out).toContain("const total = 1 + shipping(order);");
+    expect(out).toContain("const total = 1 + vat(invoice);");
     expect(out).toContain("const total = 2;");
     expect(out).toContain("Hide both");
     // one heading for the file, and one diff for each side

@@ -4,18 +4,18 @@
 // `window.__manutMoved`.
 import type { GitView } from "./moved";
 
-export const MOCK_MOVED_ROOT = "/home/you/code/baanmali-preorder";
+export const MOCK_MOVED_ROOT = "/home/you/code/northlight-portal";
 
 const CHECKOUT_THEIRS = [
   "diff --git a/src/checkout.tsx b/src/checkout.tsx",
   "index 1a2b3c4..5d6e7f8 100644",
   "--- a/src/checkout.tsx",
   "+++ b/src/checkout.tsx",
-  "@@ -12,5 +12,6 @@ export function Checkout({ order }: Props) {",
-  " export function Checkout({ order }: Props) {",
-  "-  const total = order.items.reduce(sum, 0);",
-  "+  const total = order.items.reduce(sum, 0) + shipping(order);",
-  "+  const note = t(\"checkout.shippingIncluded\");",
+  "@@ -12,5 +12,6 @@ export function Checkout({ invoice }: Props) {",
+  " export function Checkout({ invoice }: Props) {",
+  "-  const total = invoice.items.reduce(sum, 0);",
+  "+  const total = invoice.items.reduce(sum, 0) + vat(invoice);",
+  "+  const note = t(\"checkout.vatIncluded\");",
   "   return <PayByTransfer amount={total} />;",
   " }",
   "",
@@ -26,11 +26,11 @@ const CHECKOUT_OURS = [
   "index 1a2b3c4..9f8e7d6 100644",
   "--- a/src/checkout.tsx",
   "+++ b/src/checkout.tsx",
-  "@@ -12,5 +12,11 @@ export function Checkout({ order }: Props) {",
-  " export function Checkout({ order }: Props) {",
-  "   const total = order.items.reduce(sum, 0);",
+  "@@ -12,5 +12,11 @@ export function Checkout({ invoice }: Props) {",
+  " export function Checkout({ invoice }: Props) {",
+  "   const total = invoice.items.reduce(sum, 0);",
   "-  return <PayByTransfer amount={total} />;",
-  "+  const qr = promptPayQR(SHOP_ID, total);",
+  "+  const qr = promptPayQR(PAYEE_ID, total);",
   "+  return (",
   "+    <PayPanel amount={total}>",
   "+      <QRCode value={qr} label=\"Scan to pay\" />",

@@ -258,8 +258,8 @@ describe("adding to the list", () => {
 
 // ---- the sessions store, against a fake shell -----------------------------------------------------------------------------
 
-const DEV = "/w/baanmali-preorder";
-const laneDir = (branch: string) => `/w/.manut/lanes/baanmali-preorder/${branch.slice(4)}`;
+const DEV = "/w/northlight-portal";
+const laneDir = (branch: string) => `/w/.manut/lanes/northlight-portal/${branch.slice(4)}`;
 
 /** `learn`: the store has the prompt history's tap in its way, as the app's own store has (state/store.ts, item 248). */
 async function setup(over: { echo?: boolean; learn?: boolean } = {}) {
@@ -464,7 +464,7 @@ describe("in the sessions store", () => {
     await tick();
     expect(t.starts.length).toBe(n + 1);
     const started = t.starts.at(-1)!;
-    expect(started).toEqual({ agent: "codex", cwd: expect.stringMatching(/^\/w\/\.manut\/lanes\/baanmali-preorder\//), mode: ASK_MODE.codex });
+    expect(started).toEqual({ agent: "codex", cwd: expect.stringMatching(/^\/w\/\.manut\/lanes\/northlight-portal\//), mode: ASK_MODE.codex });
     const lane = t.cards(a)[1].lane!;
     expect(t.row(lane)).toMatchObject({ agent: "codex", title: "Thai date on the receipt", openedBy: a });
     expect(t.row(lane).lane?.dir).toBe(started.cwd);

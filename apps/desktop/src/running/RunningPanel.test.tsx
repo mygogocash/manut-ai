@@ -1,5 +1,5 @@
 // What keeps running on the Code page, drawn with react-dom/server from props, and its buttons read from the elements it
-// returns (the view uses no hooks). The project is the canvas's baanmali-preorder.
+// returns (the view uses no hooks). The project is the canvas's northlight-portal.
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ import { RunningPanelView, othersOf, runningItems, resourceItems, type ItemConte
 import type { ResourceRow, ResourceSnapshot } from "./resources";
 
 const NOW = 10_000_000;
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const row = (o: Partial<RunningRow> = {}): RunningRow => ({ kind: "pty", session: 1, folder: ROOT, pid: 100, started: NOW - 42 * 60_000, argv: ["node", "/opt/homebrew/lib/node_modules/pnpm/bin/pnpm.cjs", "dev"], ports: [3000], ...o });
 const state = (rows: RunningRow[], o: Partial<{ seen: Record<string, number>; stopping: Record<string, number>; failed: Record<string, true> }> = {}) => ({ rows, seen: {}, stopping: {}, failed: {}, ...o });
 const ctx = (o: Partial<ItemContext> = {}): ItemContext => ({ now: NOW, lane: () => null, ...o });
@@ -81,14 +81,14 @@ describe("the items", () => {
     expect(runningItems(state([a]), ctx()).map((i) => i.project)).toEqual([null]);
     expect(runningItems(state([a, b]), ctx()).map((i) => [i.row.pid, i.project])).toEqual([
       [2, "storefront"],
-      [1, "baanmali-preorder"],
+      [1, "northlight-portal"],
     ]);
     // asked for one project, it is only that one's, and it needs no name
     expect(runningItems(state([a, b]), ctx({ project: ROOT })).map((i) => [i.row.pid, i.project])).toEqual([[1, null]]);
   });
 
   it("list a lane's command with its project, though it runs in the lane's own folder, and name it by the project", () => {
-    const lane = row({ pid: 3, kind: "chat", session: 4, folder: "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr" });
+    const lane = row({ pid: 3, kind: "chat", session: 4, folder: "/home/you/.manut/lanes/northlight-portal/promptpay-qr" });
     const other = row({ pid: 2, folder: "/home/you/code/storefront/", started: NOW - 3_600_000 });
     // the page knows the lane's session started in the project's folder
     const projectOf = (r: RunningRow) => (r.kind === "chat" && r.session === 4 ? ROOT : r.folder);
@@ -96,14 +96,14 @@ describe("the items", () => {
     expect(othersOf(state([lane, other]), ctx({ project: ROOT, projectOf }))).toBe(1);
     expect(runningItems(state([lane, other]), ctx({ projectOf })).map((i) => [i.row.pid, i.project])).toEqual([
       [2, "storefront"],
-      [3, "baanmali-preorder"],
+      [3, "northlight-portal"],
     ]);
     // without the page's word, it is the lane folder's
     expect(runningItems(state([lane]), ctx({ project: ROOT })).map((i) => i.row.pid)).toEqual([]);
   });
 
   it("list a lane's preview as a Preview, with its project and its lane, though it runs in the lane's own folder", () => {
-    const shown = row({ pid: 5, kind: "preview", session: 1, folder: "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr", argv: ["node", "/opt/homebrew/lib/node_modules/pnpm/bin/pnpm.cjs", "run", "dev"], ports: [5173] });
+    const shown = row({ pid: 5, kind: "preview", session: 1, folder: "/home/you/.manut/lanes/northlight-portal/promptpay-qr", argv: ["node", "/opt/homebrew/lib/node_modules/pnpm/bin/pnpm.cjs", "run", "dev"], ports: [5173] });
     const command = row({ pid: 6, kind: "chat", session: 1, started: NOW - 3_600_000 });
     const open = vi.fn();
     // the page knows whose preview it is (previewStore.ts), and so its lane and that lane's project

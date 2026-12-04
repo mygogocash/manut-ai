@@ -45,11 +45,11 @@ describe("the shell", () => {
       return 4;
     });
     const got: PreviewEvent[] = [];
-    const id = await h.start("/lanes/a/b", ["pnpm", "run", "dev"], '{"scripts":{"dev":"vite"}}', [["PROMPTPAY_SHOP_ID", "0000000000"]], (ev) => got.push(ev));
+    const id = await h.start("/lanes/a/b", ["pnpm", "run", "dev"], '{"scripts":{"dev":"vite"}}', [["PROMPTPAY_ID", "0000000000"]], (ev) => got.push(ev));
     expect(id).toBe(4);
     const { onEvent: _ch, ...sent } = h.calls[0].args!;
     expect(h.calls[0].cmd).toBe("preview_start");
-    expect(sent).toEqual({ cwd: "/lanes/a/b", argv: ["pnpm", "run", "dev"], package: '{"scripts":{"dev":"vite"}}', env: [["PROMPTPAY_SHOP_ID", "0000000000"]] });
+    expect(sent).toEqual({ cwd: "/lanes/a/b", argv: ["pnpm", "run", "dev"], package: '{"scripts":{"dev":"vite"}}', env: [["PROMPTPAY_ID", "0000000000"]] });
     channel!.onmessage({ event: "lines", lines: ["ready", 3] });
     channel!.onmessage({ event: "nonsense" });
     channel!.onmessage({ event: "exit", code: 1, stopped: false });
@@ -101,11 +101,11 @@ describe("the browser's fake preview", () => {
   it("serves: prints a dev server's lines, then its address, and Stop ends it as stopped", async () => {
     const h = new MockPreviewHost(g);
     const got: PreviewEvent[] = [];
-    const id = await h.start("/lanes/a/b", ["pnpm", "run", "dev"], "{}", [["PROMPTPAY_SHOP_ID", "0000000000"]], (ev) => got.push(ev));
+    const id = await h.start("/lanes/a/b", ["pnpm", "run", "dev"], "{}", [["PROMPTPAY_ID", "0000000000"]], (ev) => got.push(ev));
     await vi.advanceTimersByTimeAsync(h.control.delay);
     const lines = got.flatMap((e) => (e.event === "lines" ? e.lines : []));
     expect(lines.join("\n")).toContain("http://localhost:");
-    expect(g.__manutPreviewCalls?.[0]).toEqual({ op: "start", dir: "/lanes/a/b", argv: ["pnpm", "run", "dev"], env: [["PROMPTPAY_SHOP_ID", "0000000000"]], id });
+    expect(g.__manutPreviewCalls?.[0]).toEqual({ op: "start", dir: "/lanes/a/b", argv: ["pnpm", "run", "dev"], env: [["PROMPTPAY_ID", "0000000000"]], id });
     // one per lane, as the shell has it
     await expect(h.start("/lanes/a/b", ["pnpm", "run", "dev"], "{}", [], () => {})).rejects.toThrow("running");
     expect(await h.stop(id)).toBe("stopping");

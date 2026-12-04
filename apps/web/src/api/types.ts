@@ -629,7 +629,7 @@ export const SIGN_IN_MEMBERS: readonly string[] = ["nam", "pim", "ton", "kit"];
 /// an id such as `nam`; one this console does not know yet is shown as it is.
 export type SignIn = {
   id: string;
-  /// The name people use: "Shopee Seller Centre".
+  /// The name people use: "Project board".
   site: string;
   /// 1 to 5 https origins: the only places the vault types this sign-in's password.
   origins: string[];

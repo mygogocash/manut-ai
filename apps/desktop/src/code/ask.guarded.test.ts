@@ -10,7 +10,7 @@ import { readCommand, type Where } from "./command";
 import { emptyProject, type KitProject } from "./project";
 import type { AskTool } from "../lib/protocol";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const where: Where = { cwd: root, root, home: "/Users/fon", branch: "kit/promptpay-qr" };
 const at = (level: KitProject["level"]): KitProject => ({ ...emptyProject(), level });
 const named = (tool: AskTool): AskWords => ({ title: "Allow Edit to change a file?", command: "", cwd: root, tool });
@@ -96,7 +96,7 @@ describe("an agent's own settings and instructions, a tool's that runs by itself
   it("finds one whatever its letter case, through `.` and `..`, and from a folder inside it", () => {
     for (const p of [
       ".CLAUDE/settings.json", ".Claude/Settings.json", "PACKAGE.JSON", "Package.Json", "src/../package.json", "./.husky/pre-commit",
-      "src/x/../../.vscode/tasks.json", `${root}/src/../.mcp.json`, `../baanmali-preorder/.npmrc`, ".Husky/pre-commit", "makefile",
+      "src/x/../../.vscode/tasks.json", `${root}/src/../.mcp.json`, `../northlight-portal/.npmrc`, ".Husky/pre-commit", "makefile",
       "GNUmakefile", ".Github/Workflows/ci.yml", "package.json.", ".envrc ", "PACKAG~1.JSO", "package.json::$DATA",
       "pacKage.json".replace("K", "k"), ".HUSKY/pre-commit",
     ])
@@ -176,7 +176,7 @@ describe("a command that changes one of them", () => {
 
 describe("the app's own storage", () => {
   const home = "/Users/fon";
-  const lane = `${home}/.manut/lanes/baanmali-preorder/promptpay-qr`;
+  const lane = `${home}/.manut/lanes/northlight-portal/promptpay-qr`;
   const inLane: Where = { cwd: lane, root: lane, home };
   const read = (w: Where, paths: string[], cwd = w.cwd) => readAsk(named({ kind: "write", name: "Write", paths, cwd }), w)!;
   /** Asked at every level: read as `unknown`, and never taken alone, at Everything in this project either. */
@@ -189,14 +189,14 @@ describe("the app's own storage", () => {
     const wrong: string[] = [];
     const cases: [Where, string][] = [
       [inLane, `${home}/.manut/workflows/x.json`],
-      [inLane, `${home}/.manut/lanes/baanmali-preorder/other-lane/src/a.ts`],
+      [inLane, `${home}/.manut/lanes/northlight-portal/other-lane/src/a.ts`],
       [inLane, "../other-lane/src/a.ts"],
-      [inLane, `${home}/.manut/lanes/baanmali-preorder/promptpay-qr.json`],
+      [inLane, `${home}/.manut/lanes/northlight-portal/promptpay-qr.json`],
       [inLane, `${home}/.manut/lanes/.no-hooks`],
       [inLane, "~/.manut/providers.json"],
       [inLane, "~/.manut/custom-agents.json.tmp"],
       [inLane, `${home}/.MANUT/Workflows/x.json`],
-      [inLane, `${home}/.Manut/lanes/baanmali-preorder/promptpay-qr/src/a.ts`],
+      [inLane, `${home}/.Manut/lanes/northlight-portal/promptpay-qr/src/a.ts`],
       [inLane, `${lane}/../../../peers.json`],
       [inLane, `${home}/Library/WebKit/xyz.manut.desktop/WebsiteData/x`],
       [inLane, `${home}/Library/Caches/XYZ.Manut.Desktop/x`],
@@ -206,7 +206,7 @@ describe("the app's own storage", () => {
       [{ cwd: `${home}/.manut`, root: `${home}/.manut`, home }, "workflows/x.json"],
       [{ cwd: `${home}/.manut`, root: `${home}/.manut`, home }, "buddy/chat/a.md"],
       // a folder above the lane is the app's, not the session's own
-      [{ cwd: `${home}/.manut/lanes/baanmali-preorder`, root: `${home}/.manut/lanes/baanmali-preorder`, home }, "promptpay-qr/src/a.ts"],
+      [{ cwd: `${home}/.manut/lanes/northlight-portal`, root: `${home}/.manut/lanes/northlight-portal`, home }, "promptpay-qr/src/a.ts"],
       // the home folder not known: `~` cannot be placed, and is the app's all the same
       [{ cwd: lane, root: lane }, "~/.manut/workflows/x.json"],
     ];
@@ -220,6 +220,6 @@ describe("the app's own storage", () => {
   it("lets the lane change its own folder as any project's", () => {
     for (const p of ["src/a.ts", `${lane}/src/checkout.tsx`, "./docs/notes.md"]) expect([p, decideAsk(read(inLane, [p]), at("edits_alone"), [])]).toEqual([p, { answer: "alone" }]);
     expect(readCommand("echo x > src/a.txt", inLane).action).toBe("change");
-    expect(readCommand("cat ~/.manut/lanes/baanmali-preorder/promptpay-qr.json", inLane).action).toBe("read");
+    expect(readCommand("cat ~/.manut/lanes/northlight-portal/promptpay-qr.json", inLane).action).toBe("read");
   });
 });

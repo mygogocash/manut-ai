@@ -17,7 +17,7 @@ import {
   type Projects,
 } from "./project";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const none: Projects = {};
 
 describe("a project's settings", () => {
