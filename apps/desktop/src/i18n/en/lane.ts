@@ -280,4 +280,8 @@ export const lane = {
   "lane.show.diff": "Show the Diff",
   "lane.show.preview": "Show the Preview",
   "lane.show.tests": "Show the Tests",
+  "lane.fix": "Ask Kit to fix it",
+  "lane.fixTip": "Send Kit a message to look at the failing check. Anything it then pushes asks you first.",
+  "lane.fixAsk": "The checks on pull request #{n} failed. Please read what failed, fix it, and tell me what you changed.",
+  "lane.free": "Costs nothing from the AI budget."
 };
