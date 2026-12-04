@@ -77,7 +77,10 @@ export function SettingsWindow({ onClose, children }: { onClose: () => void; chi
     const first = els[0];
     const last = els[els.length - 1];
     if (!first || !last) return;
-    if (e.shiftKey && (at === first || !inside)) {
+    // The window itself can hold the keyboard: a press on a part of it that takes none gives it here, and so does a page with no tab
+    // chosen. It is not a stop (tabindex -1), so the browser's step back from it goes to what is before it, the app behind the dim:
+    // it is in front of the first stop, and a step back from in front of the first stop is the last one (CodeRabbit on #478).
+    if (e.shiftKey && (at === first || at === box.current || !inside)) {
       e.preventDefault();
       last.focus();
     } else if (!e.shiftKey && (at === last || !inside)) {

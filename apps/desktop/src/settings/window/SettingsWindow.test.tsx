@@ -193,6 +193,22 @@ describe("SettingsWindow", () => {
     expect(press(q("settings-close"), "Tab").defaultPrevented).toBe(false);
   });
 
+  it("takes Shift+Tab from the window itself to the last stop, not out to the app behind it, as a press on a part that takes no keyboard leaves it", () => {
+    open();
+    // a click on the whitespace of a row gives the keyboard to the window (tabindex -1), which is not one of the stops
+    q("settings-window").focus();
+    expect(document.activeElement).toBe(q("settings-window"));
+    const back = press(q("settings-window"), "Tab", { shiftKey: true });
+    expect(back.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(q("field"));
+  });
+
+  it("leaves Tab from the window itself to the browser, whose next stop is the first one inside it", () => {
+    open();
+    q("settings-window").focus();
+    expect(press(q("settings-window"), "Tab").defaultPrevented).toBe(false);
+  });
+
   it("gives the keyboard back to the person's name in the sidebar when it is gone", () => {
     open();
     expect(document.activeElement).toBe(q("tab-1"));
