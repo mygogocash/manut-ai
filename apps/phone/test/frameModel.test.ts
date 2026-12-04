@@ -298,6 +298,17 @@ describe("which approval the sheet shows", () => {
     expect(sheetAsk(view, place, ALL, none)?.id).toBe("first");
   });
 
+  it("is the oldest by its own time, not by where it sits in the list: an older one that came after a newer one is first", () => {
+    const view = paired({ open: open("launch", [approval("newer", { ts: 20 }), approval("older", { ts: 10 }), approval("middle", { ts: 15 })]) });
+    expect(sheetAsk(view, place, ALL, none)?.id).toBe("older");
+    // the oldest that can still be answered: one already answered is skipped, and then the next oldest is
+    const answered = paired({ open: open("launch", [approval("newer", { ts: 20 }), approval("older", { ts: 10 }), approval("middle", { ts: 15 })], { older: { ...idle, note: "allowed" } }) });
+    expect(sheetAsk(answered, place, ALL, none)?.id).toBe("middle");
+    // two with the same time keep the order they came in
+    const tied = paired({ open: open("launch", [approval("a", { ts: 10 }), approval("b", { ts: 10 })]) });
+    expect(sheetAsk(tied, place, ALL, none)?.id).toBe("a");
+  });
+
   it("skips a question, a closed ask, one this phone cannot answer, and one the Mac is waiting to be updated for", () => {
     expect(sheetAsk(paired({ open: open("launch", [question("q")]) }), place, ALL, none)).toBeNull();
     expect(sheetAsk(paired({ open: open("launch", [approval("a", { open: false, outcome: "allowed" })]) }), place, ALL, none)).toBeNull();

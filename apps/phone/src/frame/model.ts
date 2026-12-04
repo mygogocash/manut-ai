@@ -151,17 +151,19 @@ export function forgetSheets(shown: ReadonlySet<string>, place: ChatPlace): Read
 }
 
 /** The approval the bottom sheet shows next for the chat on screen: the oldest open one this phone can answer now, that no
- *  sheet has shown before. Once shown, closing it is not an answer: the card keeps waiting in the chat with its own buttons,
- *  and the sheet does not come back for it by itself. */
+ *  sheet has shown before. Oldest is by the ask's own time (`ts`), not by its place in the list, which is the order the asks
+ *  came in; two of the same time keep that order. Once shown, closing it is not an answer: the card keeps waiting in the chat
+ *  with its own buttons, and the sheet does not come back for it by itself. */
 export function sheetAsk(view: MacView, place: ChatPlace, remote: Pick<MacRemote, "may">, shown: ReadonlySet<string>): ApprovalAsk | null {
   if (view.phase !== "paired" || !view.open || view.open.view.chat !== place.chat) return null;
   const live = chatLive(view);
+  let oldest: ApprovalAsk | null = null;
   for (const ask of view.open.view.asks) {
     if (ask.kind !== "approval" || !ask.open || shown.has(sheetKey(place, ask.id))) continue;
     const offer = approvalOffer(ask, view.open.asks.get(ask.id) ?? null, remote, live);
-    if (offer.answerable && !offer.settled) return ask;
+    if (offer.answerable && !offer.settled && (oldest === null || ask.ts < oldest.ts)) oldest = ask;
   }
-  return null;
+  return oldest;
 }
 
 /** Whether the sheet for `ask` should go by itself: this phone's answer settled it, the Mac settled it (or it ended), or the
