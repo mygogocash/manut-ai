@@ -1922,8 +1922,16 @@ covers the console and the operator routes. They are two Workers, both deployed 
   it ([Cloudflare's note](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#ctxaccess-limitations)).
 - **The pages Worker** (`wrangler.web.jsonc`, `src/pages.ts`) serves `apps/web`'s build: a file when one
   matches, otherwise the app's one page, which picks the screen from the path (`/approve/{token}`,
-  `/delete/{token}`, `/join/{token}`, `/ops`). The owner's web app has a page of its own at `/app/`, with its manifest,
-  icons and service worker (`docs/web-app.md`).
+  `/delete/{token}`, `/join/{token}`, `/paid`, `/ops`). The owner's web app has a page of its own at `/app/`, with its
+  manifest, icons and service worker (`docs/web-app.md`).
+  The four link pages (approve, delete, join and the payment's thanks) are each one centred card (item 331), in the
+  browser's language: English, Thai, Japanese, Korean or Chinese. The API names no language for a link, so the page reads
+  the browser's, and every page has a table of words for each (`strings.<language>.ts` beside it). Two more paths are
+  drawn **only in practice mode** (`/receipt/{token}`, a payment's receipt, and `/open/{token}`, the hand-off to the app):
+  no route in this API reads a payment back for a page, and the desktop takes only `manut://terminal/<id>`, so a live
+  environment answers both as a path that does not exist. When a real route is added for either, the rules below for a
+  path that carries a token (`NEVER_STORED` in `src/pages.ts`, the script policy in `src/app-policy.ts`, and
+  `scripts/one-origin-contract.mjs`) must be extended in the same change.
   `wrangler dev` and `wrangler deploy` build the web app first with `VITE_API_ORIGIN=same-origin`, so the pages
   call the API that served them and a deploy never ships a missing or stale web app.
 - **Page headers**, set in `src/pages.ts`: no framing (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), so
