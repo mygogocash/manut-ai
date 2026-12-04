@@ -7,6 +7,12 @@
 // One Tab stop for the pair, and the arrow keys move between the two and choose, as in any radio group (the lane header's Chat and
 // Terminal pair, SessionView.tsx, does the same). The flow's ⌘⇧D is not given to it: on a Mac that key is the terminal's split down
 // (app/keys.ts, item 99), and a key the person set for it would be taken from a terminal.
+//
+// The focus stays on the switch when the view changes under it. Each view draws the box that starts a lane under a parent of its own, so
+// a switch draws a new box, and the box's chat field takes the focus as it is drawn (Composer.tsx `autoFocus`). So the change is drawn at
+// once (`flushSync`) and the focus is then put back on the option chosen: always after an arrow, and after a press when the press had
+// put the focus on the option (a browser that does not focus a pressed button leaves the focus where it was).
+import { flushSync } from "react-dom";
 import { t, type Key } from "../i18n";
 import { setCodeView, useCodeView, type CodeView } from "./codeView";
 
@@ -32,17 +38,22 @@ export function CodeViewSwitchView({ view, onPick }: { view: CodeView; onPick: (
             aria-checked={on}
             tabIndex={on ? 0 : -1}
             title={t(o.tip)}
-            onClick={() => {
-              if (!on) onPick(o.view);
+            onClick={(e) => {
+              if (on) return;
+              const button = e.currentTarget;
+              const kept = typeof document !== "undefined" && document.activeElement === button;
+              flushSync(() => onPick(o.view));
+              if (kept) button.focus();
             }}
             onKeyDown={(e) => {
               const step = ARROWS[e.key];
               if (!step) return;
               e.preventDefault();
               const next = OPTIONS[(i + step + OPTIONS.length) % OPTIONS.length]!;
+              const group = e.currentTarget.parentElement;
+              flushSync(() => onPick(next.view));
               // the focus goes with the choice, so the next arrow starts from the option now chosen
-              e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-testid="code-view-${next.id}"]`)?.focus();
-              onPick(next.view);
+              group?.querySelector<HTMLButtonElement>(`[data-testid="code-view-${next.id}"]`)?.focus();
             }}
             data-testid={`code-view-${o.id}`}
           >

@@ -17,7 +17,7 @@
 // the developer's its Developer view, and the switch between the two sits at the right of the top bar once the first visit is over
 // (its fourth card asks the same). The room has its own states around Kit's panel: a line while the window is offline, and the
 // flow's words with Try again in place of the panel if drawing it threw, so the rest of the page and the lanes go on.
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import "../sessions/sessions.css";
 import { SESSIONS_ENTRY } from "../sessions/entry";
@@ -53,6 +53,16 @@ export function CodePage() {
   const firstVisit = useCodePreferences().stage !== "done";
   // read before the early return below, so a switch of the view never changes the order of this page's hooks
   const owner = useCodeView() === "owner";
+  // A switch of the view draws the other view in the same scrolling body, so the room starts again at its top. Kept, the place a
+  // person had reached down the developer's longer page opened the Simple view part way down, past its cards (item 328: what its
+  // pictures showed). Only a change scrolls: the page's first drawing is at its top already.
+  const col = useRef<HTMLDivElement>(null);
+  const drawnView = useRef(owner);
+  useLayoutEffect(() => {
+    if (drawnView.current === owner) return;
+    drawnView.current = owner;
+    col.current?.closest(".mpage-body")?.scrollTo({ top: 0 });
+  }, [owner]);
   const online = useOnline();
   const [menu, setMenu] = useState<{ x: number; y: number; focus: HTMLElement } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -94,7 +104,7 @@ export function CodePage() {
         ) : undefined
       }
     >
-      <div className="col" data-view={owner ? "owner" : "developer"}>
+      <div className="col" ref={col} data-view={owner ? "owner" : "developer"}>
         {/* Kit's coding agents need the internet; the lanes stay as they are on this Mac, and nothing is held back by the line */}
         {SESSIONS_ENTRY && !online && <RoomOffline />}
         {/* a terminal helper whose terminals cannot reach Apple's certificate service (item 153i): only while its switch is on */}

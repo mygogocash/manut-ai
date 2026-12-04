@@ -17,15 +17,26 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 }
 const options = (view: CodeView, onPick = vi.fn()) => drawn(CodeViewSwitchView({ view, onPick })).filter((e) => e.props.role === "radio");
 
-/** A key press on option `i` of the switch, with the option its focus would move to standing in for the page's buttons. */
+/** A key press on option `i` of the switch, with the option its focus would move to standing in for the page's buttons. `order` is
+ *  what happened, in the order it happened. */
 function press(view: CodeView, i: number, key: string) {
-  const onPick = vi.fn();
-  const focus = vi.fn();
+  const order: string[] = [];
+  const onPick = vi.fn(() => void order.push("pick"));
+  const focus = vi.fn(() => void order.push("focus"));
   const found: string[] = [];
   const preventDefault = vi.fn();
   const target = { parentElement: { querySelector: (sel: string) => (found.push(sel), { focus }) } };
   (options(view, onPick)[i].props.onKeyDown as (e: unknown) => void)({ key, preventDefault, currentTarget: target });
-  return { onPick, focus, found, preventDefault };
+  return { onPick, focus, found, preventDefault, order };
+}
+/** A press on option `i`, by a pointer that focused the option (`focused`) or did not. */
+function click(view: CodeView, i: number, focused: boolean, onPick = vi.fn()) {
+  const order: string[] = [];
+  const pick = vi.fn((v: CodeView) => (order.push("pick"), onPick(v)));
+  const button = { focus: vi.fn(() => void order.push("focus")) };
+  vi.stubGlobal("document", { activeElement: focused ? button : null });
+  (options(view, pick)[i].props.onClick as (e: unknown) => void)({ currentTarget: button });
+  return { pick, focus: button.focus, order };
 }
 
 let saved: Map<string, string>;
@@ -66,20 +77,28 @@ describe("the switch", () => {
   });
 
   it("chooses the other view on a press, and does nothing on a press of the view already chosen", () => {
-    const onPick = vi.fn();
-    const [simple, developer] = options("owner", onPick);
-    (developer.props.onClick as () => void)();
-    expect(onPick).toHaveBeenCalledWith("developer");
-    (simple.props.onClick as () => void)();
-    expect(onPick).toHaveBeenCalledTimes(1);
+    const press = click("owner", 1, false);
+    expect(press.pick).toHaveBeenCalledWith("developer");
+    const again = click("owner", 0, true);
+    expect(again.pick).not.toHaveBeenCalled();
+    expect(again.focus).not.toHaveBeenCalled();
   });
 
-  it("moves to the other option with the arrows, choosing it and taking the focus with it, both ways round", () => {
+  it("keeps the focus on the option pressed once the view is drawn, when the press had put it there, and leaves it alone otherwise", () => {
+    // the box of the view now drawn takes the focus as it is drawn, so the focus is put back after the pick, never before it
+    expect(click("owner", 1, true).order).toEqual(["pick", "focus"]);
+    expect(click("developer", 0, true).order).toEqual(["pick", "focus"]);
+    // a browser that does not focus a pressed button (WebKit's) leaves the focus where the person had it
+    expect(click("owner", 1, false).order).toEqual(["pick"]);
+  });
+
+  it("moves to the other option with the arrows, choosing it and taking the focus with it once the view is drawn, both ways round", () => {
     for (const key of ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"]) {
       const fromSimple = press("owner", 0, key);
       expect(fromSimple.onPick, key).toHaveBeenCalledWith("developer");
       expect(fromSimple.found, key).toEqual(['[data-testid="code-view-developer"]']);
       expect(fromSimple.focus, key).toHaveBeenCalledOnce();
+      expect(fromSimple.order, key).toEqual(["pick", "focus"]);
       expect(fromSimple.preventDefault, key).toHaveBeenCalledOnce();
       const fromDeveloper = press("developer", 1, key);
       expect(fromDeveloper.onPick, key).toHaveBeenCalledWith("owner");
@@ -119,8 +138,7 @@ describe("the switch on the Code page", () => {
   it("sets the one choice of view the app keeps, which Settings and the first visit set too, and it outlasts a quit", () => {
     saved.set(CODE_VIEW_KEY, "owner");
     const onPick = vi.fn(setCodeView);
-    const [, developer] = options(codeView(), onPick);
-    (developer.props.onClick as () => void)();
+    click(codeView(), 1, false, onPick);
     expect(onPick).toHaveBeenCalledWith("developer");
     expect(codeView()).toBe("developer");
     expect(saved.get(CODE_VIEW_KEY)).toBe("developer");
