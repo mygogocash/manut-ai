@@ -84,11 +84,16 @@ export function Modes({ value, options, onChange, label, disabled, testId, class
             title={alone ? o.why : undefined}
             onClick={() => !on && !off(o) && onChange(o.value)}
           >
-            {o.label}
-            {whyId && (
-              <span id={whyId} className="k-vh">
-                {o.why}
-              </span>
+            {/* the label alone unless a reason is read with it, so a choice that is not off is drawn as it always was */}
+            {whyId ? (
+              <>
+                {o.label}
+                <span id={whyId} className="k-vh">
+                  {o.why}
+                </span>
+              </>
+            ) : (
+              o.label
             )}
           </button>
         );

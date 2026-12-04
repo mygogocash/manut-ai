@@ -61,8 +61,9 @@ test.describe("Home's box", () => {
   });
 
   test("Cmd+Enter sends and stays on Home, with one line that says where it went and opens it", async ({ page }) => {
-    // Chat, the mode Home opens on, sends to Buddy's main chat (the owner, 3 Dec 2026: the canvas's Chat and Team as one)
-    await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
+    // Chat, the mode Home opens on, sends to Buddy's main chat (the owner, 3 Dec 2026: the canvas's Chat and Team as one). It is
+    // the strip's first choice over the box (item 324)
+    await expect(page.getByTestId("nc-strip").getByRole("radio", { name: /^Chat/ })).toHaveAttribute("aria-checked", "true");
     await ask(page).fill("Translate a message");
     await ask(page).press(CMD);
     const line = page.getByTestId("home-started");
@@ -82,8 +83,7 @@ test.describe("Home's box", () => {
   });
 
   test("Cmd+Enter in Make starts Kit's thread without opening it, and the line opens that thread", async ({ page }) => {
-    await page.getByTestId("home-mode-pick").click();
-    await page.getByTestId("home-mode-make").click();
+    await page.getByTestId("nc-strip").getByRole("radio", { name: /^Make with / }).click();
     await ask(page).fill("Build a pre-order page");
     await ask(page).press(CMD);
     await expect(page.getByTestId("home-started")).toContainText("Sent to Kit: Build a pre-order page");
@@ -388,8 +388,7 @@ test.describe("shots", () => {
         await ask(page).fill(words);
         await ask(page).press("ControlOrMeta+s");
       }
-      await page.getByTestId("home-mode-pick").click();
-    await page.getByTestId("home-mode-chat").click();
+      await page.getByTestId("nc-strip").getByRole("radio", { name: /^Chat/ }).click();
       await ask(page).fill("Translate a message");
       await ask(page).press(CMD);
       await expect(page.getByTestId("home-started")).toBeVisible();

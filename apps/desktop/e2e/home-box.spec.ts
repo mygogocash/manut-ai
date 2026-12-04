@@ -34,9 +34,11 @@ const box = (page: Page) => page.getByTestId("home-box");
 const pictureUrl = (page: Page) => box(page).getByTestId("attach-chip").locator("img").getAttribute("src");
 const canReadPicture = (page: Page, url: string) => page.evaluate((src) => fetch(src).then((r) => r.ok, () => false), url);
 
+/** Chat or Make with Kit on Home's strip, the radio group over the box (item 324; it replaced the mode menu). */
 async function pickMode(page: Page, mode: "chat" | "make") {
-  await page.getByTestId("home-mode-pick").click();
-  await page.getByTestId(`home-mode-${mode}`).click();
+  const choice = page.getByTestId("nc-strip").getByRole("radio", { name: mode === "chat" ? /^Chat/ : /^Make with / });
+  await choice.click();
+  await expect(choice).toHaveAttribute("aria-checked", "true");
 }
 
 /** A picture in Home's box, through the + as a chat's is added. Buddy's + opens a menu (files, a folder, a teammate); Kit's,
@@ -145,7 +147,8 @@ test.describe("Home's box is the chat's own", () => {
   });
 
   test("a suggestion fills the box once: sent, and Home left and shown again, the box is empty", async ({ page }) => {
-    const chip = page.getByTestId("home-chip").first();
+    // the starter cards under the box (item 324) are Home's suggestions
+    const chip = page.getByTestId("nc-starter").first();
     const words = (await chip.textContent())!.trim();
     await chip.click();
     await expect(homeAsk(page)).toHaveValue(words);
@@ -281,7 +284,8 @@ test.describe("Home's box is the chat's own", () => {
     await addPicture(page, "shelf.png", { menu: false });
     await homeAsk(page).fill("Translate a message");
     await homeAsk(page).press("Enter");
-    await expect(page.getByTestId("home-send-error")).toHaveText("Not sent · Kit is not connected");
+    // the chat's own words for a send that did not go (item 324)
+    await expect(page.getByTestId("home-send-error")).toHaveText("Didn't send · Kit is not connected");
     await expect(page.getByTestId("page-home")).toBeVisible();
     await expect(homeAsk(page)).toHaveValue("Translate a message");
     await expect(box(page).getByTestId("attach-chip")).toHaveCount(1);
@@ -357,7 +361,8 @@ test.describe("Home's box carries Buddy's model and approval level", () => {
 
   test("Make, whose Kit answers through no agent of the person's, shows no model controls, as Kit's chat shows none", async ({ page }) => {
     await pickMode(page, "make");
-    await expect(box(page).getByTestId("composer")).toHaveAttribute("placeholder", "What should Manut make?");
+    // the box names who takes the ask, in the flow's words (item 324)
+    await expect(box(page).getByTestId("composer")).toHaveAttribute("placeholder", "What should Kit make?");
     await expect(box(page).getByTestId("model-pill")).toHaveCount(0);
     await expect(box(page).getByTestId("box-approval")).toHaveCount(0);
   });

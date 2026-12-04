@@ -166,11 +166,10 @@ test.describe("lists arrive once", () => {
     await still(page);
     const home = page.getByTestId("page-home");
     await page.getByTestId("home-box").getByTestId("composer").fill("hello");
-    await page.getByTestId("home-mode-pick").click().catch(() => {});
-    await page.getByTestId("home-mode-chat").click().catch(() => {});
-    // the mode menu (ModePicker.tsx) rises and fades on its own; what is measured is that Home does not rise again. A
-    // popover that is fading is inert, so it is waited for by its class, not its role
-    await expect(home.locator(".ui-pop")).toHaveCount(0);
+    // a starter card under the box (item 324, Home's suggestions) fills the box again, which draws Home again; what is measured
+    // is that Home does not rise again
+    await page.getByTestId("nc-starter").first().click();
+    await expect(page.getByTestId("home-box").getByTestId("composer")).not.toHaveValue("hello");
     await expect(home.locator(".mo-rise")).toHaveCount(0);
     expect(await arrivals(home)).toBe(0);
   });

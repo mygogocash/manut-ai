@@ -28,7 +28,6 @@ export const home: Record<keyof typeof en, string> = {
   "home.working": "正在工作",
   "home.seeTeam": "查看团队",
   "home.idle": "现在没有正在进行的工作。",
-  "home.forShop": "为 {shop} 服务",
   "home.forHelped": "在 {shop} 帮 {owner}",
   "home.recent": "最近的工作",
   "home.seeHistory": "查看历史记录",
