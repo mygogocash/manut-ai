@@ -1,6 +1,7 @@
 // The button's six kinds and the two states the kit owns: busy (the verb, the ring, the width kept by holding both
 // faces) and unavailable with a reason (focusable, the reason read beside it, the press refused).
 import { fireEvent, render, screen } from "@testing-library/react";
+import type { ReactElement, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { Button } from "../src/Button";
 
@@ -139,6 +140,24 @@ describe("Button", () => {
     const ids = screen.getByRole("button", { name: "Send" }).getAttribute("aria-describedby")?.split(" ");
     expect(ids?.[0]).toBe("note");
     expect(ids).toHaveLength(2);
+  });
+
+  // The desktop's tests of a view walk the elements it returns and call each component as a plain function (`drawn`), which a hook
+  // outside a render would throw in. Only a button that gives a reason needs the hook's id, so only it is a component with one.
+  it("is a plain function, with no hook, unless it gives a reason", () => {
+    const plain = Button({ kind: "primary", testId: "go", children: "Go" }) as ReactElement<{ children: ReactNode[] }>;
+    const host = (plain.props.children[0] as ReactElement<Record<string, unknown>>);
+    expect(host.type).toBe("button");
+    expect(host.props["data-testid"]).toBe("go");
+    expect(host.props.className).toBe("k-btn k-primary");
+    expect(plain.props.children[1]).toBeNull();
+    // a held button is still a plain function: busy and a plain `disabled` need no id either
+    expect(() => Button({ busy: true, busyLabel: "Going…", children: "Go" })).not.toThrow();
+    expect(() => Button({ kind: "icon", label: "More", disabled: true, children: <Arrow /> })).not.toThrow();
+    // one with a reason is the component that holds the id, as a render draws it
+    expect(() => Button({ why: "Pick one first", children: "Go" })).not.toThrow();
+    render(<Button why="Pick one first">Go</Button>);
+    expect(screen.getByRole("button", { name: "Go" }).getAttribute("aria-describedby")).toBeTruthy();
   });
 
   it("draws a busy send as the ring, named by the verb", () => {

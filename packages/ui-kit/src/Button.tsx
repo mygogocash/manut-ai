@@ -50,8 +50,18 @@ export type ButtonProps = WordButtonProps | IconKindButtonProps;
 
 const KIND_CLASS: Record<ButtonKind, string> = { primary: " k-primary", secondary: "", quiet: " k-quiet", danger: " k-danger" };
 
+/** The button. Only one that gives a reason (`why`) needs an id for it to point at, so only that one is a component with a hook:
+ *  any other is a plain function, which a test that walks a view's elements and calls each component as a function (the
+ *  desktop's `drawn`, item 328) can call as it calls the rest. */
 export function Button(props: ButtonProps) {
-  const reasonId = useId();
+  return props.why !== undefined ? <ButtonWithReason {...props} /> : draw(props, "");
+}
+
+function ButtonWithReason(props: ButtonProps) {
+  return draw(props, useId());
+}
+
+function draw(props: ButtonProps, reasonId: string) {
   if (props.kind === "icon" || props.kind === "send") {
     const { kind, label, children, ...common } = props;
     const s = shared(common, reasonId);
