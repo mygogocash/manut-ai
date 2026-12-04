@@ -1153,11 +1153,13 @@ and where the flows and the code disagreed, are in `docs/decisions/323-redesign-
 - **Its order.** The workspace's name at the top opens the switcher. Then five links: New chat, Manut (the lead's own chat), Search
   (⌘K), Needs you with its count, and My team. Then the chats, and at the foot More, Code and the person's name.
 - **The chats by day.** What the sections above call Recent is now the chats under Pinned and Working, then Today, Yesterday, This
-  week and Earlier (by calendar midnights), 50 at a time. The marks, Undo, the select-several and settling by itself are unchanged.
+  week and Earlier (by calendar midnights), 50 at a time; Show more hands the focus to the first chat it draws. The marks, Undo,
+  the select-several and settling by itself are unchanged.
 - **A chat's menu** begins with Rename and Share…, drawn unavailable until the runtime can do them, and ends, after a divider, with
   Delete… in red, which opens the one removal question (`threads/RemoveConversation.tsx`); ⌘⌫ (Ctrl+Backspace or Delete elsewhere)
   on a focused row opens the same question. A choice that moves a row into another group draws it anew there, so the focus goes to
-  the same row in its new place, and ⌘Z still reaches it (`useRowMenu` in `sidebar/RowMenu.tsx`).
+  the same row in its new place, and ⌘Z still reaches it; one that leaves it drawn nowhere (Archive, Snooze, or Done for now past a
+  long list's first page) puts the focus on the row below it, else the one above (`useRowMenu` in `sidebar/RowMenu.tsx`).
 - **What moved.** History left the sidebar: ⌘K reaches it, and its days, Archive and select-several are as they were. More holds
   Artifacts, Customize, Activity, Automations and Machines; the person's name holds Settings, Language, Help and Sign out….
 
