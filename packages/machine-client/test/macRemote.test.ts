@@ -219,6 +219,30 @@ describe("answering from the phone", () => {
     },
   );
 
+  // The same window earlier on: the Mac settles the ask after the phone set it busy and before the prompt can open (the challenge
+  // came, and the phone is still working out what it signs). No prompt opens, so nothing later can clear the busy state.
+  it("sends nothing, opens no prompt and leaves nothing busy when the Mac settles the ask before the prompt can open", async () => {
+    const nonce = crypto.getRandomValues(new Uint8Array(32));
+    let settleAtMac = (): void => undefined;
+    const { remote, passkeys, link } = await setup({
+      answer: macAnswers((m) => {
+        if (m.t !== "allow") return null;
+        if (m.answer !== undefined) return { t: "done" };
+        // the event that closes the ask reaches the phone just before the challenge does
+        settleAtMac();
+        return { t: "challenge", chat: "buddy", ask: "req-1", revision: 2, option: "once", nonce: toBase64Url(nonce), expiresAt: 0 };
+      }),
+    });
+    settleAtMac = () => link().push("buddy", { k: "ask", ask: { ...BUDDY.asks[0]!, open: false, outcome: "allowed" } }, 1);
+    await openBuddy(remote);
+    await remote.allowOnce("req-1");
+    await settle();
+    expect(paired(remote.view).open!.view.asks.find((a) => a.id === "req-1")).toMatchObject({ open: false });
+    expect(passkeys.signed).toEqual([]);
+    expect(link().sent.filter((m) => m.t === "allow")).toHaveLength(1);
+    expect(paired(remote.view).open!.asks.get("req-1")).toMatchObject({ busy: null, confirm: null });
+  });
+
   it("opens no prompt for a challenge that names another ask, revision or choice", async () => {
     const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
     for (const wrong of [

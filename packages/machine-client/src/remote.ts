@@ -1277,14 +1277,17 @@ export class MacRemote {
       }
       return true;
     };
-    // What the person's tap started is over when the ask can no longer be answered from here while the prompt was open (the Mac
-    // settled it, or the chat left the screen): nothing is sent for it, and nothing may go on saying an answer is on its way,
-    // which would hold the ask's sheet shut. On another link `#down` has cleared it, and that link's state is not this one's.
+    // What the person's tap started is over when the ask can no longer be answered from here before the prompt opens or while it
+    // is open (the Mac settled it, or the chat left the screen): nothing is sent for it, and nothing may go on saying an answer
+    // is on its way, which would hold the ask's sheet shut. On another link `#down` has cleared it, and that link's state is not
+    // this one's.
     const letGo = (): void => {
       if (this.#link === link) this.#setAsk(chat, id, { busy: null, confirm: null });
     };
     const prompt = (): void => {
-      if (!stillAllowed()) return;
+      // No prompt opens past this guard, so nothing later could clear the busy state it leaves: the ask can have been settled
+      // at the Mac while the challenge was being worked out, or a Confirm can be pressed after it was.
+      if (!stillAllowed()) return letGo();
       // Started inside the person's tap when it comes from Confirm: the prompt opens before anything awaits.
       const asked = this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, purpose: decision.busy === "allow" ? "allow" : "answer" });
       this.#setAsk(chat, id, { busy: decision.busy, confirm: null });
