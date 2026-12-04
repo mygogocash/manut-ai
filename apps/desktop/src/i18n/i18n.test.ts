@@ -117,8 +117,9 @@ describe("i18n", () => {
     for (const l of LANGS) for (const k of keys) expect(DICT[l][k], `${l} ${k}`).not.toMatch(/buddy/i);
     // The Thai dictionary is item 334's; this holds its rule for any Thai that reaches a dictionary before then: Manut's own
     // voice has no ค่ะ, คะ or ครับ (a shop's replies to its customers are the shop's, and are not in a dictionary). A particle
-    // ends a word, so one followed by another Thai letter (คะแนน, "score"; คับแคบ, "narrow") is a word of its own.
-    for (const l of LANGS) for (const k of keys) expect(DICT[l][k], `${l} ${k}`).not.toMatch(/(ค่ะ|คะ|ครับ|คับ)(?![฀-๿])/);
+    // ends a word, so one followed by another Thai letter (คะแนน, "score") is a word of its own. The informal spelling คับ is left out on
+    // purpose: it is also the word for "tight", which a line about fit may need.
+    for (const l of LANGS) for (const k of keys) expect(DICT[l][k], `${l} ${k}`).not.toMatch(/(ค่ะ|คะ|ครับ)(?![฀-๿])/);
     // and the brand is in Latin letters in every language: each language names Manut as "Manut" where it names it at all
     expect(DICT.en["history.emptyText"]).toBe("Threads with Manut and the team show here, newest first.");
     for (const l of LANGS) expect(DICT[l]["history.emptyText"], l).toContain("Manut");
