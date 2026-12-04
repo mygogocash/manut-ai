@@ -10,8 +10,11 @@ each ending. This page says what CI checks about them at phone sizes, what it ca
 owner makes on a real phone. It is December item 35 in `docs/plan.md`.
 
 The pages are written in the browser's language (Thai, Japanese, Korean, Simplified Chinese, else English: `ui/locale.ts`).
-The specs run in English, because a state is found by its words; the Thai pages were looked at in screenshots at 390 and
-1280 pixels, light and dark, with the long Thai names, and the words are a draft for the owner's native read (item 334).
+The state specs run in English, because a state is found by its words and a step presses a button by its English name.
+`link-languages.spec.ts` opens every page a link opens as a finished card (no step) in Thai, Japanese, Korean and Chinese on
+each phone, in light, at the same three text sizes and by the same checks, and fails if the page did not take the language.
+The Thai pages were also looked at in screenshots at 390 and 1280 pixels, light and dark, with the long Thai names, and the
+words are a draft for the owner's native read (item 334).
 
 ## What the CI pass covers
 
