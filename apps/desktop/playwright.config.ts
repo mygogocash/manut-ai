@@ -1,6 +1,7 @@
 import { defineConfig } from "@playwright/test";
 import { chatResume } from "./e2e/start";
 import { ownStandIn, standIns, workerCount } from "./e2e/standIns";
+import { loadWorkspacePorts } from "../../.paradev/portsEnv.mjs";
 // The Playwright suite inherited from Oh My Hermes. It reaches the app through the WebSocket runtime adapter
 // (VITE_MANUT_BRIDGE below) and the Node mock bridge in e2e/mock-bridge.mjs, not the in-process runtime the app
 // uses by default. CI runs it as shards of whole spec files balanced by their measured time, several workers to a shard
@@ -20,6 +21,8 @@ import { ownStandIn, standIns, workerCount } from "./e2e/standIns";
 // MANUT_E2E_BASE_PORT and MANUT_E2E_BASE_MOCK_PORT, which the runner sets for its workers, so that writing them is never
 // counted twice.
 const env = process.env;
+// In a Paradev workspace the base ports default to the workspace's own (.paradev/portsEnv.mjs).
+loadWorkspacePorts(env);
 env.MANUT_E2E_BASE_PORT ||= env.MANUT_PORT || "5307";
 env.MANUT_E2E_BASE_MOCK_PORT ||= env.MANUT_MOCK_PORT || "5308";
 const workers = workerCount(env.MANUT_E2E_WORKERS);
@@ -53,6 +56,11 @@ export default defineConfig({
           localStorage: [
             { name: "manut.onboarded", value: "1" },
             { name: "manut.code.visit", value: "done" },
+            // The developer's view of a lane (item 251b): its header with the folder, the agent and the branch, and the pane beside the
+            // chat. Every spec before the owner's view was written for that lane, so it is the view they start with, as a person who
+            // used Code before is given it (item 251a). e2e/lane-owner.spec.ts and e2e/code-first-visit.spec.ts set the view they
+            // mean to see themselves.
+            { name: "manut.code.view", value: "developer" },
             // quiet hours (22:00 to 08:00 Bangkok by default) would hold notifications back by the hour the suite runs at
             { name: "manut.notify.quiet", value: "00:00-00:00" },
             { name: "manut.roster", value: JSON.stringify(["kami", "friren", "default", "omh-tui"]) },
@@ -61,6 +69,11 @@ export default defineConfig({
             // press a developer page's own entry in Settings' list, as they did before the pages moved under it.
             // settings-column.spec.ts starts without it, as everyone else does, and opens it by hand.
             { name: "manut.settings.hood", value: "1" },
+            // Code in the developer's view (item 251e), as a returning person who used Code keeps it (item 251a's default): the owner's
+            // view, which is what a person with no sessions or projects gets, draws Kit's panel alone, so without this every spec that
+            // opens Code to find the terminals, Tasks, the simulators or a lane's band would find none of them. The specs of the owner's
+            // view (code-owner-view.spec.ts) and of the first visit (code-first-visit.spec.ts) set their own.
+            { name: "manut.code.view", value: "developer" },
           ],
         },
       ],

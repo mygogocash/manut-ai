@@ -9,3 +9,5 @@ dist/
 coverage/
 # One person's changes to the Paradev workspace config (.paradev/config.toml), kept in their main checkout.
 .paradev/config.local.toml
+# A Paradev workspace's own ports (.paradev/ports.sh writes it), different in every worktree.
+.paradev/ports.env

@@ -17,6 +17,8 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { pullRequest, setOpen, standInGh } from "../../.claude/skills/lead-merge/scripts/stand-in-gh.mjs";
 import "../../.claude/skills/lead-merge/scripts/item-pr.test.mjs";
+// The merge queue's CI step (item 299b), tested beside its script for the same reason.
+import "../../.claude/skills/lead-merge/scripts/merge-queue.test.mjs";
 
 const scripts = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".claude", "skills", "lead-merge", "scripts");
 const scratch = mkdtempSync(join(tmpdir(), "lead-merge-"));
@@ -32,6 +34,17 @@ const commit = (env, cwd, file, text) => {
   writeFileSync(join(cwd, file), text);
   git(env, cwd, "add", file);
   git(env, cwd, "commit", "-q", "-m", `change ${file}`);
+  return git(env, cwd, "rev-parse", "HEAD");
+};
+/** Commits scripts that may run, each at its path, in one commit. */
+const commitScripts = (env, cwd, files) => {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), text);
+    chmodSync(join(cwd, path), 0o755);
+    git(env, cwd, "add", path);
+  }
+  git(env, cwd, "commit", "-q", "-m", "scripts");
   return git(env, cwd, "rev-parse", "HEAD");
 };
 
@@ -169,6 +182,8 @@ describe("finish-item.sh --ci", () => {
     const repo = join(home, "Developer", "manut-ai");
     git(env, home, "clone", "-q", origin, repo);
     commit(env, repo, "base.txt", "base\n");
+    // A stand-in for the item's port script (.paradev/ports.test.mjs tests the real one), noting each call.
+    commitScripts(env, repo, { ".paradev/ports.sh": `#!/bin/bash\necho "ports $1" >> "${home}/ports-ran"\n` });
     git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/alpha");
     const lead = join(home, ".t3", "worktrees", "manut-ai", "t3-0c461873-e8dd6bc2489b4766");
     git(env, repo, "worktree", "add", "-q", "-b", "feat/continue-alpha", lead, "HEAD");
@@ -202,7 +217,8 @@ exit "\${WAIT_VERDICT:-0}"
     };
     const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8") : "");
     const leadHead = () => git(env, lead, "rev-parse", "HEAD");
-    return { env, repo, lead, item, head, finish, asked, leadHead };
+    const portsRan = () => (existsSync(join(home, "ports-ran")) ? readFileSync(join(home, "ports-ran"), "utf8") : "");
+    return { env, repo, lead, item, head, finish, asked, leadHead, portsRan };
   }
 
   it("merges the exact commit CI passed, then removes the item's worktree and local branch, keeping it on GitHub", () => {
@@ -214,6 +230,8 @@ exit "\${WAIT_VERDICT:-0}"
     assert.equal(git(w.env, w.lead, "rev-parse", "HEAD^2"), w.head);
     assert.equal(git(w.env, w.lead, "rev-parse", "HEAD^1"), before);
     assert.ok(!existsSync(w.item));
+    // The worktree's port slot went back before the worktree went.
+    assert.equal(w.portsRan(), "ports release\n");
     assert.equal(git(w.env, w.repo, "branch", "--list", "feat/x"), "");
     // Deleting an open pull request's branch closes it unmerged, so the branch stays on GitHub until the lead's push has
     // GitHub mark the pull request merged; delete-merged.sh deletes it then (item-pr.test.mjs).
@@ -228,6 +246,7 @@ exit "\${WAIT_VERDICT:-0}"
     assert.match(out, /CI is not green on .*: nothing merged/);
     assert.equal(w.leadHead(), before);
     assert.ok(existsSync(w.item));
+    assert.equal(w.portsRan(), "");
   });
 
   it("refuses a head GitHub does not have, so CI checks the commit that merges", () => {
@@ -392,6 +411,22 @@ describe("start-item.sh", () => {
     assert.notEqual(w.alpha, w.frozen);
     assert.equal(git(w.env, wt, "rev-parse", "HEAD"), w.alpha);
     assert.equal(git(w.env, wt, "branch", "--show-current"), "chore/x");
+  });
+
+  it("gives the worktree a Paradev workspace's setup, env files from the clone and a port slot, and still prints only its path", () => {
+    const w = world("start-setup");
+    // Stand-ins for the real scripts (.paradev/ports.test.mjs and setup.test.mjs test those), noting how they were run.
+    const note = join(w.home, "ran");
+    commitScripts(w.env, w.repo, {
+      ".paradev/setup.sh": `#!/bin/bash\necho "setup from $SUPERSET_ROOT_PATH" >> "${note}"\necho noisy\n`,
+      ".paradev/ports.sh": `#!/bin/bash\necho "ports $1" >> "${note}"\necho noisy\n`,
+    });
+    git(w.env, w.repo, "push", "-q", "origin", "HEAD:refs/heads/alpha");
+    const { status, out } = w.start("198", "x", "chore/y");
+    assert.equal(status, 0, out);
+    const wt = join(w.worktrees, "cc-item198-x");
+    assert.equal(out, `${wt}\n`);
+    assert.equal(readFileSync(note, "utf8"), `setup from ${w.repo}\nports claim\n`);
   });
 
   it("refuses main, alpha or a pilot/ branch as a new item's branch, by any name, a cloud/ one, and a name that is not plain, making nothing", () => {
