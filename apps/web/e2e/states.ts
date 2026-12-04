@@ -25,6 +25,8 @@ export type PageState = {
   /// The buttons the state offers, by name. The checks measure every button on the page whatever this says; the list
   /// makes sure the state really offers them, so a page that lost its buttons cannot pass as having none to measure.
   buttons: string[];
+  /// The links the state offers that are drawn as buttons (a way on to the owner's app), by name, checked the same way.
+  links?: string[];
 };
 
 const tap = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).tap();
@@ -331,13 +333,14 @@ export const STATES: PageState[] = [
     reach: signIn,
     shows: "You've joined Khao Soi Nimman.",
     buttons: [],
+    links: ["Continue in the browser"],
   },
   {
     page: "join",
     name: "the invite is for another email",
     path: "/join/demo-join-wrong",
     reach: signIn,
-    shows: "This invite to Khao Soi Nimman is for another email address.",
+    shows: "This invite to Khao Soi Nimman is for another email address",
     buttons: ["Switch account"],
   },
   {
@@ -345,7 +348,7 @@ export const STATES: PageState[] = [
     name: "the invite is for a LINE account",
     path: "/join/demo-join-line",
     reach: signIn,
-    shows: "This invite to Khao Soi Nimman is for a LINE account.",
+    shows: "This invite to Khao Soi Nimman is for a LINE account",
     buttons: ["Switch account"],
   },
   {
@@ -363,6 +366,7 @@ export const STATES: PageState[] = [
     reach: signIn,
     shows: "This invite has already been used",
     buttons: [],
+    links: ["Open Manut AI"],
   },
   {
     page: "join",
@@ -390,6 +394,24 @@ export const STATES: PageState[] = [
     },
     shows: "Joining by email isn't on yet",
     buttons: [],
+  },
+  // An accept that gets no answer: the checking card stays up while it waits, and a request that cannot reach Manut AI
+  // is told as not joined yet, with the one button that asks again.
+  {
+    page: "join",
+    name: "checking the link, which has not answered yet",
+    path: "/join/demo-join-checking",
+    reach: signIn,
+    shows: "Checking your link…",
+    buttons: [],
+  },
+  {
+    page: "join",
+    name: "the link cannot be checked: no connection",
+    path: "/join/demo-join-offline",
+    reach: signIn,
+    shows: "You have not joined yet. Check your connection and try again.",
+    buttons: ["Try again"],
   },
   // The owner's web app, which a person adds to their home screen: signing in, then Today, Needs you across a shop they
   // own and one they help at, the answers, Chat and their shops. Practice's person owns Baan Mali and helps at Khao Soi
@@ -613,5 +635,8 @@ export async function openState(page: Page, state: PageState): Promise<void> {
   // them all.
   for (const name of state.buttons) {
     await page.getByRole("button", { name, exact: true }).first().waitFor({ state: "visible", timeout: 15_000 });
+  }
+  for (const name of state.links ?? []) {
+    await page.getByRole("link", { name, exact: true }).first().waitFor({ state: "visible", timeout: 15_000 });
   }
 }

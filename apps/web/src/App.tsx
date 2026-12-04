@@ -68,6 +68,8 @@ const DEMO_LINKS: { href: string; label: string }[] = [
   { href: `/join/${DEMO_JOIN_TOKENS.revoked}`, label: "Join a shop: invite cancelled" },
   { href: "/join/not-a-real-invite", label: "Join a shop: invite link that does not work" },
   { href: `/join/${DEMO_JOIN_TOKENS.signInOff}`, label: "Join a shop: signing in by email is off" },
+  { href: `/join/${DEMO_JOIN_TOKENS.checking}`, label: "Join a shop: checking the link, which never answers" },
+  { href: `/join/${DEMO_JOIN_TOKENS.offline}`, label: "Join a shop: no connection, the invite cannot be checked" },
 ];
 
 /// The codes an owner's app might show, for linking an owner's account on a shop's People page in practice mode: what each one does.

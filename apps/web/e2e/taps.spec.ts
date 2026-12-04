@@ -108,7 +108,39 @@ test("the owner's app: Sign out goes back to signing in", async ({ page }) => {
 test("the join page: Switch account goes back to signing in", async ({ page }) => {
   await page.goto("/join/demo-join-wrong");
   await signIn(page);
-  await shows(page, "This invite to Khao Soi Nimman is for another email address.");
+  await shows(page, "This invite to Khao Soi Nimman is for another email address");
+  // The one thing to do has the focus, so a keyboard or a screen reader starts on it (the flow's last block).
+  await expect(page.getByRole("button", { name: "Switch account", exact: true })).toBeFocused();
   await tap(page, "Switch account");
   await shows(page, "You've been invited to help with a shop on Manut AI");
+});
+
+test("the join page: Continue in the browser opens the owner's app, which asks to sign in as it does for anyone", async ({ page }) => {
+  await page.goto("/join/demo-join");
+  await signIn(page);
+  await shows(page, "You've joined Khao Soi Nimman.");
+  const next = page.getByRole("link", { name: "Continue in the browser", exact: true });
+  await expect(next).toBeFocused();
+  await next.tap();
+  await expect(page).toHaveURL(/\/app\/$/);
+  await shows(page, "Sign in to Manut AI");
+});
+
+test("the join page: Try again asks the link again, and says so when it still cannot be reached", async ({ page }) => {
+  await page.goto("/join/demo-join-offline");
+  await signIn(page);
+  await shows(page, "You have not joined yet. Check your connection and try again.");
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeFocused();
+  // The card swaps for its checking card while it asks again; a watcher records that it did, because the practice
+  // fake answers at once.
+  await page.evaluate(() => {
+    const seen = window as unknown as { __checked?: boolean };
+    new MutationObserver(() => {
+      if (document.body.textContent?.includes("Checking your link…")) seen.__checked = true;
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await tap(page, "Try again");
+  await page.waitForFunction(() => (window as unknown as { __checked?: boolean }).__checked === true);
+  await shows(page, "You have not joined yet. Check your connection and try again.");
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
 });

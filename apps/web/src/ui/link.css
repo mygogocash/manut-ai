@@ -1,0 +1,71 @@
+/* The pages a link opens: join, approve, delete, the payment's thanks and receipt, and the hand-off to the app (item 331,
+   docs/design/redesign/flows/weblinks.md). Each is one centred card with one job. This file is layout only: every colour,
+   size, control and state comes from the ui-kit (`box`, `btn`, `tag`, `banner`, `field`, `input`, `skel`), so the cards
+   follow it when its controls change. One column at every width with 16px gutters, buttons 44px tall. */
+
+.lp { min-height: 100vh; min-height: 100dvh; }
+
+/* A word that has nowhere to break (a customer's name made of one word, an order id, a link) breaks at the edge of its
+   card instead of running out of it and widening the page. */
+.lp-main {
+  min-height: inherit;
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 16px 16px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.lp-live { display: flex; flex-direction: column; gap: 12px; }
+
+/* On a phone the card starts near the top, where the thumb and the keyboard leave it; on a wide screen it sits in the
+   middle of the page, as the drawings have it. */
+@media (min-width: 600px) {
+  .lp-main { padding-top: 24px; }
+  .lp-live { margin: auto 0; }
+}
+
+.lc { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+@media (min-width: 600px) {
+  .lc { padding: 28px; gap: 16px; }
+}
+.lc p, .lc ul, .lc ol, .lc dl, .lc figure, .lc table { margin: 0; }
+.lc ul { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+
+.lc-brand { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.lc-title { overflow-wrap: anywhere; }
+/* A small heading inside a card ("What comes next"), the ui-kit's label size and weight, never a second `h1`. */
+.lc-sub { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.lc-wait { display: flex; align-items: center; gap: 10px; }
+.lc-note { margin: 0; text-align: center; }
+
+/* The buttons: the first is the primary one, each as wide as the card. A label that is long, in Thai or at a larger text
+   size, wraps inside its button instead of running out of the card. */
+.lc-actions { display: flex; flex-direction: column; gap: 8px; }
+.lc-actions .btn {
+  width: 100%;
+  min-height: 44px;
+  padding-block: 8px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.4;
+}
+.lc .btn[aria-busy="true"] { opacity: 0.75; }
+/* A button that is off still sits where a thumb would press it: the ui-kit's `pointer-events: none` would let the press
+   fall through to the card, and a layout check would take the card for what covers the button. A disabled button takes no
+   click either way. */
+.lc .btn:disabled, .lc .btn[aria-disabled="true"] { pointer-events: auto; cursor: not-allowed; }
+
+/* The ring of a card that is waiting. Work in progress is what may loop; the ui-kit stops it under reduced motion. */
+.lc-ring {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: lc-spin 0.8s linear infinite;
+}
+@keyframes lc-spin { to { transform: rotate(360deg); } }

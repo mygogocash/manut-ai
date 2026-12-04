@@ -102,7 +102,9 @@ type Answered = { ask: Ask; outcome: Outcome; tone: Tone; text: string };
 export function OwnerApp() {
   const { api, mode } = useApiSetup();
   const s = appStrings();
-  const js = joinStrings();
+  // The owner's app keeps its own words in English (docs/web-app.md), so its sign-in steps read the English table, whatever
+  // language the link pages next door speak.
+  const js = joinStrings("en");
   const scheme = useColorScheme();
   const online = useOnline();
   const tab = useTab();
