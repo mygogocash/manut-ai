@@ -1,0 +1,40 @@
+#!/bin/bash
+# CodeRabbit's word on one pull request, so the lead queues an item on its review instead of reviewing it by hand (the
+# owner, 4 Dec 2026: "for code reviewer please use coderabbit to do it so we can focus on building").
+# Usage: cr-state.sh <pr> [--ask]
+# Prints one line:
+#   none        CodeRabbit has not reviewed the head yet (with --ask, a draft is asked to with "@coderabbitai review",
+#               since CodeRabbit skips drafts by itself; asked at most once a head)
+#   pending     CodeRabbit says it is still reviewing
+#   clean       reviewed, and no thread of CodeRabbit's is left open
+#   open <n>    reviewed, and n of CodeRabbit's threads are open: hand them to a helper to fix or answer, then ask again
+set -eu
+pr=${1:?usage: cr-state.sh <pr> [--ask]}
+repo=${REPO:-mygogocash/manut-ai}
+owner=${repo%%/*}; name=${repo#*/}
+data=$(gh api graphql -F owner="$owner" -F name="$name" -F pr="$pr" -f query='
+query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){
+  headRefOid
+  reviews(last:50){nodes{author{login} commit{oid}}}
+  comments(last:30){nodes{author{login} body}}
+  reviewThreads(first:100){nodes{isResolved isOutdated comments(first:1){nodes{author{login}}}}}}}}')
+head=$(jq -r '.data.repository.pullRequest.headRefOid' <<< "$data")
+# A review of any earlier head counts once its threads are settled: CodeRabbit reviews only what is new, and a push of
+# nothing but fixes may draw no new review at all.
+reviewed=$(jq '[.data.repository.pullRequest.reviews.nodes[] | select(.author.login | test("coderabbit"))] | length' <<< "$data")
+processing=$(jq '[.data.repository.pullRequest.comments.nodes[] | select(.author.login | test("coderabbit")) |
+  select(.body | test("Currently processing new changes|review in progress"; "i"))] | length' <<< "$data")
+open=$(jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | select(.isOutdated | not) |
+  select(.comments.nodes[0].author.login | test("coderabbit"))] | length' <<< "$data")
+on_head=$(jq --arg h "$head" '[.data.repository.pullRequest.reviews.nodes[] | select(.author.login | test("coderabbit")) |
+  select(.commit.oid == $h)] | length' <<< "$data")
+if [ "$on_head" -eq 0 ] && [ "$processing" -gt 0 ]; then echo pending
+elif [ "$reviewed" -eq 0 ]; then
+  if [ "${2:-}" = "--ask" ]; then
+    mark="/tmp/lead-cc/cr-asked-$pr-$head"
+    [ -e "$mark" ] || { gh pr comment "$pr" --repo "$repo" --body "@coderabbitai review" > /dev/null && touch "$mark"; }
+  fi
+  echo none
+elif [ "$open" -gt 0 ]; then echo "open $open"
+else echo clean
+fi
