@@ -268,4 +268,11 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.show.diff": "显示 Diff",
   "lane.show.preview": "显示预览",
   "lane.show.tests": "显示测试",
+  // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
+  "lane.pane.viewHint": "店主只会看到 Kit 的说明。开发者还能看到 Diff、预览和测试。",
+  "lane.pane.viewLink": "在设置中更改显示内容",
+  // English for now: the owner's one line for a running preview, and its Stop (item 251b)
+  "lane.owner.previewStarting": "Preview starting",
+  "lane.owner.previewRunning": "Preview running",
+  "lane.owner.previewStop": "Stop",
 };

@@ -201,6 +201,14 @@
   background: var(--hover);
   border-color: var(--ink);
 }
+/* The board's last line under the chips (item 251b), as quiet as the pane's other notes and a size smaller than its text. */
+.second-pane-hint {
+  margin: 0;
+  padding: 8px 12px 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .second-pane-body {
   flex: 1;
   min-height: 0;
