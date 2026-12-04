@@ -3,7 +3,7 @@
 // as words that name the option or the variable, never a value.
 import { afterEach, describe, expect, it } from "vitest";
 import { LANGS, setLang, t } from "../../i18n";
-import { argLines, checkArgs, checkForm, checkVars, errorText, formOf, optionOf, patchOf, refusalOf, refusalText, statusLine, type ProviderView } from "./model";
+import { argLines, checkArgs, checkForm, checkVars, errorText, formOf, notInstalled, optionOf, patchOf, refusalOf, refusalText, statusLine, type ProviderView } from "./model";
 import { planName } from "../accounts/rules";
 
 const view = (over: Partial<ProviderView> = {}): ProviderView => ({
@@ -157,5 +157,15 @@ describe("a row's line", () => {
     expect(statusLine(view(), { logged_in: false }, planName).text).toBe("Not signed in");
     // an agent with no sign-in check of its own: installed, nothing invented
     expect(statusLine(view({ id: "gemini", signin: false }), null, planName).text).toBe(t("ag.installed"));
+  });
+});
+
+describe("a tool that is not installed (item 307)", () => {
+  it("is the one whose row says Not installed, so its switch can show off and dimmed", () => {
+    expect(notInstalled(view({ found: null }))).toBe(true);
+    expect(notInstalled(view())).toBe(false);
+    // turned off has its own line, and a set path that is gone is a warning, not "Not installed"
+    expect(notInstalled(view({ found: null, off: true }))).toBe(false);
+    expect(notInstalled(view({ found: null, path: "/gone", path_ok: false }))).toBe(false);
   });
 });

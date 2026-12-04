@@ -1240,3 +1240,29 @@
 .later-home .later-row {
   width: 100%;
 }
+
+/* "Connecting…" that has lasted too long: the system-states banner, in the error colours, with Try again (item 307). */
+.chat-stuck {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  max-width: 460px;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  background: var(--errbg);
+  color: var(--danger, var(--ink));
+  font-size: 13px;
+}
+.chat-stuck-act {
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--pop);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.chat-stuck-act:hover {
+  background: var(--hov);
+}

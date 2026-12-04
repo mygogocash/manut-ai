@@ -92,4 +92,5 @@ export const set = {
   "set.alphaAskYes": "Use Alpha",
   "set.alphaAskNo": "Stay on Stable",
   "set.shortcuts": "Shortcuts",
+  "set.allBotsNav": "All members",
 };

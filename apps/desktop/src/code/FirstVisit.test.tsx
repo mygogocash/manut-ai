@@ -489,3 +489,13 @@ describe("provider states and words", () => {
     for (const k of keys) expect(t(k, undefined, "en")).not.toContain(emDash);
   });
 });
+
+describe("the first visit's buttons (item 307)", () => {
+  it("has one primary, Next or Done, with the two Skips beside it as quiet buttons", () => {
+    resetCodeVisit();
+    const html = renderToString(<CodePreferences visit />);
+    expect(html).toMatch(/class="btn ghost"[^>]*data-testid="code-visit-skip-all"/);
+    expect(html).toMatch(/class="btn ghost"[^>]*data-testid="code-visit-skip"/);
+    expect(html).toMatch(/class="btn dark"[^>]*data-testid="code-visit-next"/);
+  });
+});

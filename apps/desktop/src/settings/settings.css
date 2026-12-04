@@ -684,6 +684,46 @@
   outline: none;
   border-color: var(--ink);
 }
+/* A field that is wrong stays red while it has the focus: the ring is red too, never the blue one beside a red border (item 307). */
+.dev-in[aria-invalid="true"],
+.dev-in[aria-invalid="true"]:focus {
+  border-color: var(--aui-danger);
+}
+.dev-in[aria-invalid="true"]:focus-visible {
+  outline: 2px solid var(--aui-danger);
+  outline-offset: 2px;
+}
+/* A native select drawn as the app's own field (item 307): the browser's arrows and grey are dropped for the field token and a
+   chevron made of two token-coloured gradients, so it follows both themes. Its list is the system's, which takes the page's
+   color-scheme (theme/tokens.css). The time inputs keep their own clock button, also drawn in the page's colour scheme. */
+select.dev-in,
+select.vc-select {
+  appearance: none;
+  padding-right: 34px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--aui-muted) 50%),
+    linear-gradient(135deg, var(--aui-muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 18px) 50%,
+    calc(100% - 13px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+input[type="time"].dev-in {
+  appearance: none;
+  background-color: var(--aui-surface);
+  font-family: inherit;
+}
+input[type="time"].dev-in::-webkit-calendar-picker-indicator {
+  opacity: 0.6;
+  cursor: pointer;
+}
+select.dev-in:disabled,
+select.vc-select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 /* Settings › Developer › Sign in by email (EmailSignIn.tsx): the code box reads as six digits (the indent keeps them
    centred, since the spacing after the last one is part of the line), a line about what went wrong is in the danger
    colour where the rest of Settings keeps its notes quiet, and the box and its button wrap when the page is narrow. */
@@ -1492,6 +1532,17 @@
 .keys-cell .keys-row {
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+/* Change and Add a key show on a row only while it is pointed at or holds the focus, or while one is waiting for its key, so a list of
+   twenty actions is not twenty rows of the same two buttons (item 307). Where nothing can hover they stay shown. */
+@media (hover: hover) {
+  .keys-act:not([aria-pressed="true"]) {
+    opacity: 0;
+  }
+  .st-row:hover .keys-act,
+  .st-row:focus-within .keys-act {
+    opacity: 1;
+  }
 }
 .keys-chip {
   display: inline-flex;

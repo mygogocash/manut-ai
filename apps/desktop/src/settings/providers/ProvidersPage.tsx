@@ -28,6 +28,7 @@ import {
   errorText,
   formOf,
   isEmptyPatch,
+  notInstalled,
   patchOf,
   refusalText,
   shownName,
@@ -151,7 +152,7 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
                   </span>
                 </button>
                 {/* pi and OmO are offered nowhere whatever a switch says (item 170), so they have none */}
-                {asksFirst(v.id) && <Toggle on={!v.off} label={t("prov.switchOf", { agent: shownName(v) })} onChange={(on) => void toggle(v, on)} testId={`provider-switch-${v.id}`} />}
+                {asksFirst(v.id) && <Toggle on={!v.off && !notInstalled(v)} disabled={notInstalled(v)} label={t("prov.switchOf", { agent: shownName(v) })} onChange={(on) => void toggle(v, on)} testId={`provider-switch-${v.id}`} />}
               </div>
               {/* the chosen agent's settings open under its own row, where the person pressed */}
               {open && view && (

@@ -278,6 +278,11 @@ export interface SignIn {
   plan?: string | null;
 }
 
+/** A tool whose program is not here (the row says "Not installed"): its switch shows off and dimmed, never on-looking grey. */
+export function notInstalled(v: ProviderView): boolean {
+  return !v.off && !(v.path && !v.path_ok) && !v.found;
+}
+
 /** The row's line under the name: turned off, not installed, its set path no longer a program, else the sign-in when
  *  the app can read one (Claude Code, Codex, Cursor, Antigravity), else installed. An agent with no check of its own gets
  *  none. */

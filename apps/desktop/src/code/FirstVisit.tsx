@@ -173,9 +173,9 @@ export function CodePreferences({ visit = false }: { visit?: boolean }) {
       </CodeChoiceView>)}
       {!visit && <ShowCodeRow view={view} onView={setCodeView} />}
       {visit && <div className="code-choice-actions code-visit-foot">
-        <button type="button" className="btn" onClick={() => advanceCodeVisit(true)} data-testid="code-visit-skip-all">{t("codevisit.skipAll")}</button>
-        <button type="button" className="btn" onClick={() => advanceCodeVisit()} data-testid="code-visit-skip">{t("codevisit.skip")}</button>
-        <button type="button" className="btn" onClick={() => advanceCodeVisit()} data-testid="code-visit-next">{t(prefs.stage === "view" ? "codevisit.done" : "codevisit.next")}</button>
+        <button type="button" className="btn ghost" onClick={() => advanceCodeVisit(true)} data-testid="code-visit-skip-all">{t("codevisit.skipAll")}</button>
+        <button type="button" className="btn ghost" onClick={() => advanceCodeVisit()} data-testid="code-visit-skip">{t("codevisit.skip")}</button>
+        <button type="button" className="btn dark" onClick={() => advanceCodeVisit()} data-testid="code-visit-next">{t(prefs.stage === "view" ? "codevisit.done" : "codevisit.next")}</button>
       </div>}
     </div>
   );

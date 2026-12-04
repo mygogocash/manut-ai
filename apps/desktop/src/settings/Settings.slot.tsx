@@ -179,7 +179,7 @@ export default function Settings({ page }: SlotProps["settings"]) {
             <div className="st-sh">{t("set.bots")}</div>
             <NavItem id="bots" current={current} onPick={s.openSettings}>
               <NavIcon name={LIST_ICON.bots} />
-              <span className="st-nav-n">{t("set.allBots")}</span>
+              <span className="st-nav-n">{t("set.allBotsNav")}</span>
               <span className="st-count">{s.bots.length}</span>
             </NavItem>
             {s.bots.map((b) => (
@@ -493,17 +493,14 @@ function BotCard({ bot }: { bot: Bot }) {
 
 function NotifySeg() {
   const [on, setOn] = useState(notifyEnabled());
+  // An on/off setting is a toggle, never a two-way segment (item 307).
   return (
-    <Modes
+    <Toggle
+      on={on}
       label={t("set.notify")}
-      value={on ? "on" : "off"}
-      options={[
-        { value: "on", label: t("set.on") },
-        { value: "off", label: t("set.off") },
-      ]}
       onChange={(v) => {
-        setNotifyEnabled(v === "on");
-        setOn(v === "on");
+        setNotifyEnabled(v);
+        setOn(v);
       }}
       testId="notify-seg"
     />
@@ -513,16 +510,12 @@ function NotifySeg() {
 function NotifyErrorsSeg() {
   const [on, setOn] = useState(notifyErrorsEnabled());
   return (
-    <Modes
+    <Toggle
+      on={on}
       label={t("set.notifyErrors")}
-      value={on ? "on" : "off"}
-      options={[
-        { value: "on", label: t("set.on") },
-        { value: "off", label: t("set.off") },
-      ]}
       onChange={(v) => {
-        setNotifyErrorsEnabled(v === "on");
-        setOn(v === "on");
+        setNotifyErrorsEnabled(v);
+        setOn(v);
       }}
       testId="notify-errors-seg"
     />
@@ -600,16 +593,12 @@ function SoundsSeg() {
       <button type="button" className="st-btn" disabled={!on} onClick={() => appSounds().preview()} data-testid="sounds-play">
         {t("sounds.play")}
       </button>
-      <Modes
+      <Toggle
+        on={on}
         label={t("sounds.title")}
-        value={on ? "on" : "off"}
-        options={[
-          { value: "on", label: t("sounds.on") },
-          { value: "off", label: t("sounds.off") },
-        ]}
         onChange={(v) => {
-          setSoundsEnabled(v === "on");
-          setOn(v === "on");
+          setSoundsEnabled(v);
+          setOn(v);
         }}
         testId="sounds-seg"
       />

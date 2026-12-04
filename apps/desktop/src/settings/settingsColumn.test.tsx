@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { renderToString } from "react-dom/server";
-import { setLang } from "../i18n";
+import { setLang, t } from "../i18n";
 import { parseCss, type CssRule } from "../theme/cssRules";
 import { Modes } from "../ui/Modes";
 import { APP_PAGES, EVERYDAY_PAGES, HOOD_PAGES, inHood, LIST_ICON } from "./pages";
@@ -216,5 +216,28 @@ describe("Settings' stylesheets", () => {
     expect(decl(".st", "grid-template-columns", narrow)).toBe("minmax(0, 1fr)");
     expect(decl(".st-nav", "flex-wrap", narrow)).toBe("wrap");
     expect(decl(".st-hood-list", "display", narrow)).toBe("contents");
+  });
+});
+
+describe("native controls and fields (item 307)", () => {
+  const rules = parseCss(read("settings/settings.css")).rules;
+  const decl = (sel: string, prop: string) => rules.find((r) => r.selector === sel)?.decls.find((d) => d.prop === prop)?.value;
+
+  it("draws the select and the time inputs as the app's own field, with a chevron in the muted token", () => {
+    expect(decl("select.dev-in, select.vc-select", "appearance")).toBe("none");
+    expect(decl("select.dev-in, select.vc-select", "background-image")).toContain("var(--aui-muted)");
+    expect(decl('input[type="time"].dev-in', "appearance")).toBe("none");
+    expect(decl('input[type="time"].dev-in', "background-color")).toBe("var(--aui-surface)");
+  });
+
+  it("makes the focus ring red as well as the border while a field is invalid", () => {
+    expect(decl('.dev-in[aria-invalid="true"]:focus-visible', "outline")).toBe("2px solid var(--aui-danger)");
+    expect(decl('.dev-in[aria-invalid="true"], .dev-in[aria-invalid="true"]:focus', "border-color")).toBe("var(--aui-danger)");
+  });
+
+  it("names the team's row in the list shortly enough for the 196px column", () => {
+    setLang("en");
+    const html = renderToString(<span>{t("set.allBotsNav")}</span>);
+    expect(html.replace(/<[^>]*>/g, "").length).toBeLessThanOrEqual(12);
   });
 });

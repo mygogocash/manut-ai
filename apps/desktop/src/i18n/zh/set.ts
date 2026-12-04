@@ -91,4 +91,5 @@ export const set: Record<keyof typeof en, string> = {
   "set.alphaAskYes": "使用 Alpha 版",
   "set.alphaAskNo": "继续用稳定版",
   "set.shortcuts": "快捷键",
+  "set.allBotsNav": "全部成员",
 };

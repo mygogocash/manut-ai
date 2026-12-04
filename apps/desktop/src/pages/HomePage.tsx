@@ -290,7 +290,8 @@ export function HomeView(p: HomeViewProps) {
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : p.recent?.some((r) => r.cls.split(" ").includes("run")) ? null : (
+            // Nothing says "Nothing is running" above a job its own row calls Working (item 307): Recent work below tells it.
             <p className="none" data-testid="home-idle">
               {t("home.idle")}
             </p>

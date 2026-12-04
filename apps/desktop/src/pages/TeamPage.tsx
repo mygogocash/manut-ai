@@ -153,18 +153,8 @@ function PauseSide({ p, state }: { p: TeamPauseProps; state: TeamState | null })
         ))}
       </>
     );
-  return (
-    <>
-      <h2 className="h2">{t("pause.button")}</h2>
-      <p className="hint">{t(words.hint)}</p>
-      <div className="tr">
-        <span className="grow">{t("pause.not1")}</span>
-      </div>
-      <div className="tr">
-        <span className="grow">{t("pause.not2")}</span>
-      </div>
-    </>
-  );
+  // Not paused there is no panel at all (item 307): what Pause everyone does not do is said in its own question.
+  return null;
 }
 
 function PauseQuestion({ p, state }: { p: TeamPauseProps; state: TeamState }) {
@@ -187,6 +177,9 @@ function PauseQuestion({ p, state }: { p: TeamPauseProps; state: TeamState }) {
           ))}
         </ul>
       )}
+      <p className="mut small">
+        {t("pause.not1")} {t("pause.not2")}
+      </p>
       <p className="mut small">{t(words.keeps)}</p>
       <div className="chips">
         <button type="button" className="btn danger solid" disabled={p.ui.busy} onClick={p.onPause} data-testid="pause-confirm">
@@ -359,7 +352,7 @@ export function TeamView({
         {t("pause.resume")}
       </button>
     ) : (
-      <button type="button" className="btn" disabled={loading || pause.ui.busy} aria-busy={loading || undefined} onClick={pause.onAsk} data-testid="pause-open">
+      <button type="button" className="btn" disabled={loading || pause.ui.busy} aria-busy={loading || undefined} title={t(pauseWords(state).hint)} onClick={pause.onAsk} data-testid="pause-open">
         {t("pause.button")}
       </button>
     ));
@@ -471,7 +464,7 @@ export function TeamView({
     );
   return (
     <MenuPageFrame page="team" title={t("menu.team")} acts={acts || undefined}>
-      <div className="teamp">
+      <div className={paused ? "teamp" : "teamp solo"}>
         <div className="pane">
           {pause.ui.error && (
             <div className="banner err" role="alert" data-testid="pause-error">
@@ -494,9 +487,11 @@ export function TeamView({
           {list}
           {roster && <AddMembers r={roster} />}
         </div>
-        <aside className="side2" data-testid="pause-side">
-          <PauseSide p={pause} state={state} />
-        </aside>
+        {paused && (
+          <aside className="side2" data-testid="pause-side">
+            <PauseSide p={pause} state={state} />
+          </aside>
+        )}
       </div>
     </MenuPageFrame>
   );

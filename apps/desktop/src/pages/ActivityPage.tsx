@@ -488,15 +488,17 @@ export function ActivityView(p: ActivityViewProps) {
               </Chip>
             ))}
           </div>
-          <span className="lab datel" id="act-date-l">
-            {t("act.date")}
-          </span>
-          <div role="group" aria-labelledby="act-date-l" className="fgroup">
+          <div className="datel-group">
+            <span className="lab datel" id="act-date-l">
+              {t("act.date")}
+            </span>
+            <div role="group" aria-labelledby="act-date-l" className="fgroup">
             {RANGES.map((r) => (
               <Chip key={r} on={f.range === r} onClick={() => p.onFilter({ type: "range", range: r })} id={`act-range-${r}`}>
                 {t(RANGE_KEY[r])}
               </Chip>
             ))}
+            </div>
           </div>
           {f.range === "custom" && (
             <div className="pair small">

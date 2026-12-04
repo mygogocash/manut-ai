@@ -388,6 +388,9 @@
   color: var(--aui-muted);
   font-size: 13.5px;
 }
+.mpage .empty .btn {
+  margin-top: 8px;
+}
 
 /* History's search box, as the canvas's History board draws it: a bordered box holding the magnifier and the field.
    The focus ring goes round the box, not the borderless field inside it */

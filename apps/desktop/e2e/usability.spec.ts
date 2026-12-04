@@ -94,12 +94,12 @@ test("Notify me can be turned off in Settings and stays off", async ({ page }) =
   await open(page);
   await page.getByTestId("nav-settings").click();
   const seg = page.getByTestId("notify-seg");
-  await expect(seg.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
-  await seg.getByRole("radio", { name: "Off" }).click();
+  await expect(seg).toHaveAttribute("aria-checked", "true");
+  await seg.click();
   await page.reload();
   await startDone(page);
   await page.getByTestId("nav-settings").click();
-  await expect(page.getByTestId("notify-seg").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("notify-seg")).toHaveAttribute("aria-checked", "false");
   await page.getByRole("button", { name: "Close settings" }).click();
 
   await watched(page, false);

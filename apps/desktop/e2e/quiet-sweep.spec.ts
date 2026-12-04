@@ -158,10 +158,10 @@ test("Code opens on the grey Lanes band and its next step; each coding tool is i
   }
 });
 
-test("at 900 wide, Team's and Customize's right panel follows the list at its own height, its edge on top, with no blank strip", async ({ page }) => {
+test("at 900 wide, Customize's right panel follows the list at its own height, its edge on top, with no blank strip", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 820 });
   await start(page);
-  for (const [row, list, side] of [["team", ".teamp > .pane", "pause-side"], ["customize", ".brain > .pane", "routines"]] as const) {
+  for (const [row, list, side] of [["customize", ".brain > .pane", "routines"]] as const) {
     await page.getByTestId(`menu-${row}`).click();
     await expect(page.getByTestId(side)).toBeVisible();
     await motionDone(page);
@@ -178,6 +178,9 @@ test("at 900 wide, Team's and Customize's right panel follows the list at its ow
     expect(gap, row).toBeLessThanOrEqual(32);
     expect(await page.getByTestId(side).evaluate((e) => [getComputedStyle(e).borderLeftWidth, getComputedStyle(e).borderTopWidth])).toEqual(["0px", "1px"]);
   }
+  // Team has no right panel until everyone is paused (item 307): its list takes the whole column
+  await page.getByTestId("menu-team").click();
+  await expect(page.getByTestId("pause-side")).toHaveCount(0);
   // at 1280 they stand side by side again, the panel's edge on its left
   await page.setViewportSize({ width: 1280, height: 820 });
   await expect.poll(() => page.getByTestId("routines").evaluate((e) => getComputedStyle(e).borderLeftWidth)).toBe("1px");
@@ -195,7 +198,7 @@ test("the Voice board's words on everyday pages: team members, Routines, Skills 
   await page.getByTestId("nav-settings").click();
   const list = page.locator(".st-nav");
   await expect(list).toContainText("Team members");
-  await expect(list).toContainText("All team members");
+  await expect(list).toContainText("All members");
   expect(await list.innerText()).not.toMatch(/\bbots?\b/i);
   await page.locator(".st-nav").getByText("Kami", { exact: true }).click();
   const pic = page.getByTestId("avatar-edit");
