@@ -1,0 +1,155 @@
+/* Manut's updates (UpdatesPage.tsx, item 333a): short posts under one another, each the member's face, one sentence that opens
+   what it came from, and its time in the kit's second line. A helper's new sign-in is the flow's quiet card, in the kit's quiet
+   panel, with its two buttons. Past twenty posts the list is told by day under small headings. menuPages.css gives the frame.
+   The classes are mfeed-*, after the dictionary area: upd-* is the app updater's (sidebar.css), and its pill would draw here. */
+.mpage .mfeed {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.mpage .mfeed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mpage .mfeed-post {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
+.mpage .mfeed-post.quiet-card {
+  background: var(--soft);
+}
+.mpage .mfeed-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.mpage .mfeed-open {
+  text-align: left;
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+.mpage .mfeed-open:hover {
+  text-decoration: underline;
+}
+.mpage .mfeed-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.mpage .mfeed-when,
+.mpage .mfeed-seen {
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+}
+.mpage .mfeed-acts {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.mpage .mfeed-day-h {
+  margin: 0 0 8px;
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+.mpage .mfeed-empty {
+  margin: 24px 0;
+  color: var(--aui-muted);
+  text-align: center;
+}
+.mpage .mfeed-older {
+  align-self: center;
+}
+/* The owner's daily summary switch (item 333b): one card above the posts, the switch on the right of its title, the hour under
+   it, and the line on what it spends in the kit's second-line ink. The switch is drawn as the Customize page draws its own (customize.css, `.brain .sw`): a 44px target around a 40 by 24
+   track. It has a class of its own, since the kit's .sw (packages/ui-kit/app.css) is a box of another shape. */
+.mpage .mfeed-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
+.mpage .mfeed-summary-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.mpage .mfeed-summary-h {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+.mpage .mfeed-summary-label,
+.mpage .mfeed-summary-cost {
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+}
+.mpage .mfeed-summary-at {
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+}
+.mpage .mfeed-summary-hour {
+  width: auto;
+}
+.mpage .mfeed-sw {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.mpage .mfeed-sw::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 10px;
+  width: 40px;
+  height: 24px;
+  border-radius: var(--rad-pill);
+  background: var(--toggle-off);
+  box-shadow: inset 0 0 0 1px var(--toggle-off-line);
+  transition: var(--tr-switch-track);
+}
+.mpage .mfeed-sw::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 13px;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--rad-pill);
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: var(--tr-switch-thumb);
+}
+.mpage .mfeed-sw[aria-checked="true"]::before {
+  background: var(--aui-primary);
+}
+.mpage .mfeed-sw[aria-checked="true"]::after {
+  transform: translateX(16px);
+}
+:root:not([data-theme="light"]) .mpage .mfeed-sw[aria-checked="true"]::after {
+  background: #111110;
+}
+.mpage .mfeed-sw:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

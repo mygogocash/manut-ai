@@ -57,6 +57,9 @@ export function currentRow(ui: Pick<Ui, "view" | "thread">, selectedBot: string 
     case "team":
     case "code":
       return ui.view;
+    // Manut's update feed is part of the Manut page (item 333a), so it lights Manut's row.
+    case "updates":
+      return "manut";
     // More's pages light More, the row their menu opens from; Plugins is an entry of Customize.
     case "artifacts":
     case "customize":

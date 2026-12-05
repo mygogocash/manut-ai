@@ -128,6 +128,11 @@ export interface LaneRow {
   notLooked: boolean;
   /** When that last turn ended (ms); set only with `notLooked`, and none when the lane never learned of an end. */
   finishedAt?: number;
+  /** When the lane saw its last turn end (ms), whether or not it was looked at; none when it never saw one. Manut's updates
+   *  (item 333a) post a finished coding job only on this, never on a start or a message's time. */
+  endedAt?: number;
+  /** That last turn ended with an error, though the session goes on: Manut's updates say Kit stopped, not finished. */
+  endedInError?: boolean;
   /** The job (Ask several agents, item 102a) whose one message started the lane; the band groups a job's lanes under one row. */
   job?: string;
   /** When the lane was started (ms): the order of a job's lanes under its row. */
@@ -238,6 +243,8 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     canBringBack: status === "reverted" && lane.revertedFiles === true && i.canBringBack === true,
     notLooked,
     ...(notLooked && finishedAt !== undefined ? { finishedAt } : {}),
+    ...(lane.endedAt !== undefined ? { endedAt: lane.endedAt } : {}),
+    ...(lane.endedInError ? { endedInError: true } : {}),
     ...(rec.job ? { job: rec.job } : {}),
     ...(rec.helperOf ? { helper: { lead: rec.helperOf.lead, n: rec.helperOf.index + 1, leadTitle: i.leadTitle ?? "" } } : {}),
     ...(rec.startedAt !== undefined ? { startedAt: rec.startedAt } : {}),

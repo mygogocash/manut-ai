@@ -2226,8 +2226,9 @@ Cloudflare is in `docs/turning-on.md`.
   `manut-ticket.<ticket>`, beside `manut-feed.v1`, answers 101 with `Sec-WebSocket-Protocol: manut-feed.v1`, never naming the
   ticket. A page's WebSocket can set no `Authorization` header, and Cloudflare's request logs record that protocol header as it
   is, so it carries a ticket and never a session: a ticket that reaches a log was spent by the request that put it there. The
-  upgrade is taken on its ticket alone. An `Authorization` header on it is never read, and a plain `GET /v1/feed`, which the
-  mint replaced as the desktop's look, answers 401 with no ticket. The Worker reads the shop from the ticket and hands that
+  upgrade is taken on its ticket alone. An `Authorization` header on it is never read. A request with an `Upgrade` or a
+  `Sec-WebSocket-Protocol` header is the socket's, and spends its ticket as below; a plain `GET /v1/feed` with neither is
+  Manut's updates since item 333a ("Manut's updates", below), read with a shop's session. The Worker reads the shop from the ticket and hands that
   shop's TenantObject only the SHA-256 of its secret. The object takes the ticket out before anything else, so every request
   that carries one spends it, even one refused afterwards for its method, its upgrade, its query or its protocols. It then
   checks the session behind the ticket once more against the shop's people record, accepts the socket with the hibernation
@@ -2242,7 +2243,8 @@ Cloudflare is in `docs/turning-on.md`.
   the shop's people (a note passed on, a helper's new device, a removal, a device signing out). And a task object's own
   change, which it tells the shop's object in one call (`POST /feed/touch`, `feed-touch.ts`): the task written, a command, a
   run claimed, its asks, its draft and its end, a sweep of runs that ran out, an action proposed, decided, begun or settled,
-  and a request decided. Never a read: a session check, what a read tells the approval lookup and the lookup's backfill ping
+  and a request decided. And a new post in Manut's updates (item 333a), whichever write made it, the model meter's 80% included;
+  a post a once key kept from being posted again pings nothing. Never a read: a session check, what a read tells the approval lookup and the lookup's backfill ping
   nothing, so the reads a ping sets off never set off another. Nor a run's progress (its heartbeats, steps and events), nor
   the model meter, the audit log, what the team knows, consent or the pilot's own records, none of which a desktop reads each
   minute. A write that changed nothing (a task indexed again, a delivery seen before) pings nothing.
@@ -2295,6 +2297,74 @@ Refusals of the upgrade, in this order. Every one after the first two rows comes
 | 403 | `{ error: "feature_disabled", feature: "shopFeed" }` | The shop's object has read the switch off since the ticket was minted |
 | 429 | `{ error: "feed_session_full" }`, `retry-after: 60` | The session already holds 3 sockets |
 | 429 | `{ error: "feed_shop_full" }`, `retry-after: 60` | The shop already holds 50 sockets |
+
+## Manut's updates
+
+`GET /v1/feed?before=&limit=` without an upgrade (`apps/api/src/updates.ts`, `update-store.ts`, item 333a): the short posts the
+Manut page lists, newest first, each one fixed sentence the desktop says from its dictionaries. They are built from events the
+app already records, with no model call and nothing spent (the owner, 5 Dec 2026; `docs/decisions/333a-update-feed.md`).
+
+- **A post** is `{ id, kind, member, at, opens, params }`: `at` an ISO time, `member` one of `manut`, `nam`, `pim`, `ton`,
+  `opens` one of `{ task }`, `{ routine }` or `{ page: "people" | "team" | "budget" }`, and `params` only counts, ids, codes,
+  percents, months and times, each kind's own by name. A post with any other field is refused when it is written, so no post
+  can carry a customer's name or anything typed.
+- **The kinds, and where each is written.** Each is written where its event is already recorded, never as a second record of it:
+  `job.done` and `job.failed` when a member's job ends (`workers.ts`; a routine's own runs are quiet, as the routine posts);
+  `routine.done` and `routine.failed` at `POST /routines/finish`; `night.replied` after a reply under the night allowance's
+  `reply.allowed` audit, one post a night a routine counted up (`count`); `team.paused_long` once a pause, read lazily when
+  the feed is read 24 hours or more after the team paused (`since`, `hours`); `device.new` when a helper's first session on
+  a new device is kept (`helperId`, `sessionId`); `budget.near` when the month's model meter first passes 80%, once a month
+  (`percent`, `month`). Kit's coding jobs are the desktop's own, from its lanes, and never reach the API. `summary` and
+  `summary.skipped` are the daily summary's ("Manut's daily summary", below), the owner's alone; a `summary` is the one post
+  with words of its own (`text`), and `text` is refused on every other kind.
+- **Fail-safe.** A post that cannot be written never fails its event: the store catches every error, and a write from another
+  object answers false rather than throwing.
+- **Kept.** The newest 200 a shop, in its TenantObject. Once keys are remembered (the newest 100) after their post has gone.
+  `GET /v1/tenant/export` carries them as `updates`, newest first, and every wipe of the tenant removes them.
+- **Who sees what.** A shop's session (`callerOf`), owner or helper. The owner sees every post. A helper sees a job's end and
+  the night's replies when the owner lets them see chats, the budget when the owner lets them see sales, and nothing else
+  (routines, a helper's device, a long pause), as each kind's own route decides.
+- **Paging.** `limit` 1 to 100, 50 when left out; `before` the id of the last post of the page before, which `next` gives
+  (`null` at the end). A `before` that fell off the end or names a post the reader may not see ends the feed.
+- **The answer.** 200 `{ posts, next }` with `cache-control: no-store`.
+- **The live feed.** A new post pings the shop's live feed ("The shop's live feed", above).
+- **The web app** reads it as `GET /v1/web/feed?shop=&before=&limit=` ("The web app's session").
+
+| Status | Body | When |
+| --- | --- | --- |
+| 401 | `{ error: "unauthorized" }` | No session, an ended one, or the operator key |
+| 405 | `{ error: "method_not_allowed" }` | Anything but `GET` |
+| 400 | `{ error: "invalid_request" }` | A query naming anything but `before` and `limit`, either twice, or a value out of range |
+| 404 | `{ error: "not_found" }` | A person's own sign-in, which has no shop |
+| 503 | `{ error: "updates_unavailable" }` | The shop's object could not be read, or its record could not |
+
+## Manut's daily summary
+
+`GET` and `POST /v1/feed/summary` (`apps/api/src/daily-summary.ts`, `summary-store.ts`, item 333b;
+`docs/decisions/333b-daily-summary.md`): once a day, at the hour the owner chose, Manut writes one short summary of the day
+before through the model gateway and posts it to the feed above as a `summary`. Off by default, and it spends from the shop's
+AI budget only while the owner has it on (the owner, 5 Dec 2026).
+
+- **The switch** is `{ on, hour, minute, timeZone, language, updatedAt }`, kept in the shop's TenantObject: off, 08:00,
+  `Asia/Bangkok` and English until the owner sets it (`updatedAt` null). `GET` answers it with `maxDailySatang`, the most one
+  day's summary can cost (the call's 1,500 input and 200 output tokens at chat's model's price, rounded up; null when the
+  gateway's settings cannot be read). `POST { on, hour?, minute?, language?, timeZone? }` sets it: `hour` 0 to 23, `minute`
+  0, 15, 30 or 45, `language` one of `en`, `ja`, `ko`, `zh`, `th`, `timeZone` an IANA zone; what is left out stays as it was.
+  `GET /v1/tenant/export` carries it as `dailySummary`, and every wipe of the tenant removes it and its clock.
+- **Who.** The owner's own shop session alone: a helper is refused 403 `owner_only` whatever the owner lets them see, and a
+  `summary` post is the owner's alone in the feed. Order: who is asking (401 or 503), the role (403), the method (`GET` or
+  `POST`, else 405), the query (any: 400) and the body (400 `invalid_request`, 413), then the shop (404 for a person's own
+  sign-in). 503 `summary_unavailable` when the shop's objects cannot be read or written.
+- **The clock.** Turning it on keeps a clock in the shop's schedule object at the hour, in the zone, every day. Each day's run
+  is claimed before it starts and never tried again; one more than 15 minutes late is recorded missed and runs nothing.
+- **A run**, in this order, stops at the first no and spends nothing: the switch (off: the clock removes itself), Manut's AI
+  switch (`buddyChat`, the switch chat checks), the shop's consent to cloud work, the day's posts (none: nothing), and the
+  budget's room for the call's worst case, read as `GET /v1/budget` reads it. Then one call through `callModel`, held and
+  settled as chat's are, with only how many of each kind the day's posts say (never an id, a time, a name or a word).
+- **What is posted.** The answer, masked by `@manut/mask-secrets` and cut to 600 characters, as `{ kind: "summary", member:
+  "manut", opens: { page: "team" }, params: { day }, text }`, once a day. A refused or failed call, or an answer that did not
+  finish, posts nothing. A budget without room posts `{ kind: "summary.skipped", params: { reason: "budget_used", month } }`
+  instead, at most once a Bangkok month, which the app says as "Skipped today's summary: the AI budget is used up".
 
 ## Signing in by email
 
@@ -3597,6 +3667,7 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/approvals` | `?shop=&state=open\|recent[&limit=]` | `GET /v1/approvals` |
 | `POST /v1/web/approvals/{requestId}/decision` | `{ shop, optionId, seenRevision }` | `POST /v1/approvals/{requestId}/decision` |
 | `POST /v1/web/approvals/{requestId}/pass-on` | `{ shop, note }` | `POST /v1/approvals/{requestId}/pass-on` (helper only) |
+| `GET /v1/web/feed` | `?shop=[&before=&limit=]` | `GET /v1/feed` without an upgrade: Manut's updates (item 333a), a helper's as the owner's switches allow |
 | `GET /v1/web/chat/threads` | `?shop=` | `GET /v1/chat/threads` (owner only) |
 | `GET /v1/web/chat/threads/{id}` | `?shop=[&before=&limit=]` | `GET /v1/chat/threads/{id}` (owner only) |
 | `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 192 KB + shop field; preserves `retry-after`) |

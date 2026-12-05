@@ -39,8 +39,10 @@ import { bearer, callerOf, fromBase64url, hasExactly, isShopSession, queryNamesS
 import { shopSessionWorks } from "./people-store";
 import { base64url } from "./relay";
 import { authCall, tenantStub, type TenantDataEnv } from "./tenant-data";
+import { asksForSocket, readUpdates } from "./updates";
 
-/// The socket's address. A plain `GET` with no ticket is no longer a look at whether the feed is on: the mint says so.
+/// The socket's address. A plain `GET` with no ticket is no longer a look at whether the feed is on: the mint says so. A
+/// plain `GET` with a shop's session is Manut's update feed (updates.ts).
 export const FEED_PATH = "/v1/feed";
 /// Where a shop's session mints the ticket that opens its socket.
 export const FEED_TICKET_PATH = "/v1/feed/ticket";
@@ -118,7 +120,10 @@ export type FeedFlags = () => Promise<{ shopFeed: boolean }>;
 /// `POST /v1/feed/ticket` and `GET /v1/feed` (docs/pilot-api.md, "The shop's live feed"). Answers null for any other path.
 export async function feedRoute(request: Request, url: URL, env: PeopleEnv, flags: FeedFlags): Promise<Response | null> {
   if (url.pathname === FEED_TICKET_PATH) return mintTicket(request, url, env, flags);
-  if (url.pathname === FEED_PATH) return openFeed(request, url, env);
+  // The same path read with a shop's session and no sign of a socket is Manut's update feed (updates.ts, item 333a): what
+  // changed, where the socket only says that something did. Anything that asks for a socket stays the socket's, so a ticket
+  // is spent by every request that carries one, as before.
+  if (url.pathname === FEED_PATH) return asksForSocket(request) ? openFeed(request, url, env) : readUpdates(request, url, env);
   return null;
 }
 
