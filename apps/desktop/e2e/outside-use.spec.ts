@@ -100,6 +100,8 @@ test("the switch in Settings turns the lines on and off, and a close cancels wha
   await expect(sw).toHaveAttribute("aria-checked", "true");
   expect(await page.evaluate(() => localStorage.getItem("manut.outsideuse"))).toBe("1");
   await page.screenshot({ path: join(SHOTS, "outside-switch-light.png") });
+  // the side menu is behind the Settings window (item 326): the window is closed first, each time
+  await page.getByTestId("settings-close").click();
   await openCode(page);
   await expect(page.getByTestId("outside-claude")).toBeVisible();
   // leaving the page (the lines unmount) cancels any read still running; here the reads are done, so only the page's own
@@ -107,6 +109,7 @@ test("the switch in Settings turns the lines on and off, and a close cancels wha
   await settingsFromMenu(page);
   await page.getByTestId("settings-nav-providers").click();
   await page.getByTestId("outside-switch").click();
+  await page.getByTestId("settings-close").click();
   await openCode(page);
   await expect(page.getByTestId("outside-off")).toBeVisible();
   const scans = await page.evaluate(() => (window as any).__outside.scans.length);

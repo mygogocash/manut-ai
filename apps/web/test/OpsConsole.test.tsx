@@ -20,13 +20,24 @@ function fakeApi() {
   return createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" });
 }
 
+/// The console opens on the Shops table, so a shop's own page, with its tabs, is opened from the side menu.
+async function openShopPage(name: "Baan Mali" | "Sabai Tea" = "Baan Mali") {
+  const nav = await screen.findByRole("navigation", { name: "Console" });
+  fireEvent.click(await within(nav).findByRole("button", { name }));
+  await screen.findByRole("tab", { name: "PromptPay" });
+}
+
 describe("the operator console", () => {
   beforeEach(() => {
     vi.mocked(promptPayPayload).mockClear();
   });
 
-  it("keeps the operator key in sessionStorage only, then loads the shops and messages newest first", async () => {
-    renderWithApi(<OpsConsole />, fakeApi());
+  it("keeps the operator key in sessionStorage only, then opens on Shops with every shop listed and no page of messages", async () => {
+    const api = fakeApi();
+    // The messages and replies a shop holds are still in the API; the console must not even ask for them.
+    const messages = vi.spyOn(api, "listMessages");
+    const actions = vi.spyOn(api, "listActions");
+    renderWithApi(<OpsConsole />, api);
 
     const field = screen.getByLabelText("Operator key");
     expect(field.getAttribute("type")).toBe("password");
@@ -36,57 +47,72 @@ describe("the operator console", () => {
     expect(sessionStorage.getItem("manut.pilot.operatorKey")).toBe("op-key-123");
     expect(Object.values({ ...localStorage })).not.toContain("op-key-123");
 
-    const shopButton = await screen.findByRole("button", { name: "Baan Mali" });
-    await waitFor(() => expect(shopButton.getAttribute("aria-current")).toBe("page"));
-    expect(screen.getByRole("button", { name: "Sabai Tea" })).toBeTruthy();
-    const section = await screen.findByRole("region", { name: "Customer messages" });
-    await within(section).findByText("Khun Ploy");
-    const names = within(section)
-      .getAllByRole("button")
-      .map((row) => row.textContent ?? "");
-    expect(names).toHaveLength(7);
-    const order = ["Khun Ploy", "Khun Arthit", "Khun Nok", "A customer", "Khun Mai", "Khun Fah", "Khun Joy"];
-    expect(names.map((text) => order.find((name) => text.includes(name)))).toEqual(order);
+    // The first page is Shops, first in the menu, as the spec says (docs/design/redesign/flows/weblinks.md), and not one shop's page.
+    const nav = await screen.findByRole("navigation", { name: "Console" });
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBe("page"));
+    expect(await screen.findByRole("heading", { level: 1, name: "Shops" })).toBeTruthy();
+    const table = await screen.findByRole("table");
+    expect(within(table).getByRole("button", { name: "Baan Mali" })).toBeTruthy();
+    expect(within(table).getByRole("button", { name: "Sabai Tea" })).toBeTruthy();
+    // Both shops are in the menu, and neither is the page shown: no tab of a shop's page is drawn.
+    expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBeNull();
+    expect(within(nav).getByRole("button", { name: "Sabai Tea" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
+    // No page of customer messages, and no customer's name on the page.
+    expect(screen.queryByRole("region", { name: "Customer messages" })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Khun Ploy|Khun Arthit|Khun Nok|Khun Mai|Khun Fah|Khun Joy/);
+    expect(messages).not.toHaveBeenCalled();
+    expect(actions).not.toHaveBeenCalled();
   });
 
-  it("proposes a reply on the selected message and shows the approval link with Copy", async () => {
+  it("opens on Shops again when a key is entered after the last was forgotten, even from one shop's own page", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
-    const writeText = vi.fn(() => Promise.resolve());
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    const api = fakeApi();
-    const propose = vi.spyOn(api, "proposeReply");
-    renderWithApi(<OpsConsole />, api);
+    renderWithApi(<OpsConsole />, fakeApi());
 
-    fireEvent.click(await screen.findByRole("button", { name: /Khun Arthit/ }));
-    const reply = screen.getByLabelText("Reply as Nam");
-    fireEvent.change(reply, { target: { value: "  ขออภัยด้วยนะคะ จะคืนเงิน ฿350 ให้ภายในวันนี้ค่ะ  " } });
-    expect(screen.getByText(/Fon sees exactly this text and approves it before anything is sent\. 47 of 5,000 characters\./)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Propose reply" }));
+    // Away from Shops, on one shop's own page.
+    await openShopPage();
+    const nav = screen.getByRole("navigation", { name: "Console" });
+    expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBeNull();
 
-    const box = await screen.findByRole("status");
-    const link = within(box).getByLabelText("Approval link") as HTMLInputElement;
-    expect(link.value).toMatch(/^https:\/\/web\.test\/approve\/[A-Za-z0-9_-]+$/);
-    // The link expires at 10:00 on 24 November, which the console writes as "10:00" when the browser's clock says it is
-    // that day, so both forms are accepted.
-    expect(within(box).getByText(/Send it to Fon on LINE\. It answers this one reply only and works until (24 November )?10:00\./)).toBeTruthy();
-    expect(propose).toHaveBeenCalledWith({
-      tenant: "shop_baanmali",
-      messageId: "msg_arthit",
-      text: "ขออภัยด้วยนะคะ จะคืนเงิน ฿350 ให้ภายในวันนี้ค่ะ",
-    });
+    // Forget the key, then give one again: the console starts from its first page, not from the shop it was on.
+    fireEvent.click(within(nav).getByRole("button", { name: "Forget" }));
+    expect(sessionStorage.getItem("manut.pilot.operatorKey")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Operator key"), { target: { value: "op-key-456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use this key" }));
 
-    fireEvent.click(within(box).getByRole("button", { name: "Copy approval link" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(link.value));
-    expect(await within(box).findByRole("button", { name: "Copied" })).toBeTruthy();
+    const again = await screen.findByRole("navigation", { name: "Console" });
+    await waitFor(() => expect(within(again).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBe("page"));
+    expect(await screen.findByRole("heading", { level: 1, name: "Shops" })).toBeTruthy();
+    expect(within(again).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
+  });
 
-    // The link really is the owner's: it opens this exact reply.
-    const token = decodeURIComponent(link.value.split("/approve/")[1]!);
-    expect((await api.getApproval(token)).replyText).toBe("ขออภัยด้วยนะคะ จะคืนเงิน ฿350 ให้ภายในวันนี้ค่ะ");
+  it("starts the Shops table over from inside a shop when Shops is pressed in the menu", async () => {
+    sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
+    renderWithApi(<OpsConsole />, fakeApi());
+    await openShopPage("Sabai Tea");
+    const nav = screen.getByRole("navigation", { name: "Console" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Shops" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Shops" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.queryByRole("tab")).toBeNull();
+  });
 
-    // The new reply joins the replies list, waiting for Fon.
-    const replies = await screen.findByRole("list", { name: "Replies" });
-    await within(replies).findByText("ขออภัยด้วยนะคะ จะคืนเงิน ฿350 ให้ภายในวันนี้ค่ะ");
-    expect(within(replies).getAllByText("Waiting for Fon").length).toBeGreaterThan(0);
+  it("opens a shop pressed in the menu on its LINE account, not on the Shop data tab the last shop was left on", async () => {
+    sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
+    renderWithApi(<OpsConsole />, fakeApi());
+    await openShopPage("Baan Mali");
+
+    // The Shop data tab holds a shop's deletion, so a menu press must not carry it over to the next shop.
+    fireEvent.click(screen.getByRole("tab", { name: "Shop data" }));
+    expect(screen.getByRole("tab", { name: "Shop data" }).getAttribute("aria-selected")).toBe("true");
+
+    const nav = screen.getByRole("navigation", { name: "Console" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Sabai Tea" }));
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Sabai Tea" }).getAttribute("aria-current")).toBe("page"));
+    expect(screen.getByRole("tab", { name: "LINE account" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Shop data" }).getAttribute("aria-selected")).toBe("false");
   });
 
   it("shows the PromptPay QR and records a payment checked in the bank app", async () => {
@@ -95,6 +121,7 @@ describe("the operator console", () => {
     const record = vi.spyOn(api, "recordPayment");
     renderWithApi(<OpsConsole />, api);
 
+    await openShopPage();
     fireEvent.click(await screen.findByRole("tab", { name: "PromptPay" }));
     const id = (await screen.findByLabelText("Shop's PromptPay id")) as HTMLInputElement;
     await waitFor(() => expect(id.value).toBe("0812345678"));
@@ -132,6 +159,7 @@ describe("the operator console", () => {
     const api = fakeApi();
     const record = vi.spyOn(api, "recordPayment");
     renderWithApi(<OpsConsole />, api);
+    await openShopPage();
     fireEvent.click(await screen.findByRole("tab", { name: "PromptPay" }));
     const form = await screen.findByRole("form", { name: "Slip checked in the bank app" });
     fireEvent.change(within(form).getByLabelText("Amount in baht"), { target: { value: "12.345" } });

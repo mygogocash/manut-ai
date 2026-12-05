@@ -1,6 +1,8 @@
 .code-preferences { display: flex; flex-direction: column; gap: 16px; }
 .code-choice { padding: 20px; border: 1px solid var(--line); border-radius: var(--rad-lg); }
 .code-choice h2 { margin: 0; font-size: var(--fs-17); font-weight: 600; }
+/* Its copy starts where its title does: kit.css indents a panel's lines to the rows' words, and a choice has no rows (item 307). */
+.code-choice.kitp > .mut, .code-choice.kitp .lv { padding: 0; }
 .code-choice-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .code-visit-foot { justify-content: flex-end; }
 .code-choice select { min-height: 44px; max-width: 100%; }

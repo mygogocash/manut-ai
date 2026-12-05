@@ -389,6 +389,10 @@ export function HistoryView({
       {find}
     </>
   );
+  // A chip that is the same on every row says nothing (item 307): the kind shows only where the listed rows differ in it, so a
+  // History of nothing but jobs, or of one lane, carries no "Job" or "Team" on each line.
+  const laneVaries = new Set(days.flatMap((d) => d.rows.map((r) => r.lane ?? ""))).size > 1;
+  const jobVaries = new Set(days.flatMap((d) => d.rows.map((r) => r.kind ?? ""))).size > 1;
   // The canvas's chips: All and each kind there are entries of. One kind has nothing to filter.
   const chips =
     lanes && lanes.length > 1 && onLane ? (
@@ -425,7 +429,7 @@ export function HistoryView({
                         data-testid="history-row"
                         data-kind={r.kind}
                       >
-                        {r.lane && (
+                        {r.lane && laneVaries && (
                           <span className="tag kind" data-testid="history-kind">
                             {t(LANE_WORD[r.lane])}
                           </span>
@@ -438,7 +442,7 @@ export function HistoryView({
                           <Avatar bot={r.bot} size={24} />
                         )}
                         <span className="grow">{r.title}</span>
-                        {r.kind === "job" && <span className="tag">{t("history.kind.job")}</span>}
+                        {r.kind === "job" && jobVaries && <span className="tag">{t("history.kind.job")}</span>}
                         {r.kind === "past" && r.folder && (
                           <span className="tag" data-testid="history-folder">
                             {r.folder}
