@@ -36,6 +36,44 @@ touch sizes to `@manut/ui-kit`, since the web's link pages draw them too.
 A change here runs CI's type check, the packages job, the web job (with the phone's tests) and Web on phones, and none
 of the desktop's jobs (`.github/scripts/changed-areas.mjs`).
 
+## The stylesheet rules
+
+Read these before you write a `.css` file here (item 336's shell, first). `test/shellCss.test.ts` walks `src/` for every
+`.css` file, so a new one is held to all of them the day it lands, with no list to add it to. A failure names the file, the
+rule's number and the rule that broke.
+
+0. **Flat rules.** No rule is nested in another (no `&`, no at-rule inside a rule): the test's reader sees only the outer block, so
+   a nested one would pass unchecked.
+1. **No colour literal.** No hex, `rgb()`, `rgba()`, `hsl()` (or `hwb`, `lab`, `oklch`, `color-mix`) and no named colour. Only
+   `transparent` and `currentColor`. Colours, scrims and shadows are the kit's tokens: `--glass-scrim`, `--sh`, `--line`.
+2. **Only tokens that exist.** Every `var(--x)` is defined in `@manut/ui-kit` (`app.css`, `motion.css`, `type-scale.css`,
+   `controls.css`) or in the same stylesheet. `--pf-kb` is the one set at run time (by `src/frame/hooks.ts`). A renamed kit
+   token fails here.
+3. **The kit's motion.** No `@keyframes`. Every `animation` and `transition` reads a `--tr-*`, `--anim-*` or `--move-*`
+   token (or is `none` or a zero time); no time written out, and the sheet defines no token of those names itself.
+4. **The ask sheet never moves.** A rule whose selector names `.pf-sheet` (the `AskSheet`, and `.pf-sheet-*`) sets no `transform`,
+   `translate`, `transition` or `animation`, so an approval's buttons never shift under a thumb. A sheet that slides is
+   `.pf-modal-sheet`, and only by `var(--tr-slide)`.
+5. **Touch targets.** Every rule for a `button`, `a`, `input`, `select`, `textarea`, `[role=button]` or a class in the test's
+   `TOUCH_CLASSES` (`.k-btn`, `.ui-ib`, `.pf-row`, `.pf-card`, `.pf-pill`, `.pf-round`) sets `height` or `min-height` of 44px or
+   more (or the kit's `--touch` token), or sits under another rule for the same target that does. The ask sheet's buttons
+   and the composer's (`.pf-pill`, `.pf-round`, `.pf-send`, `.pf-box`) are 48px or more. A class that is a button in your
+   markup and is not in `TOUCH_CLASSES` is not seen: add it there.
+6. **Safe areas.** `env(safe-area-inset-top|right|bottom|left)` are each used, where the frame meets that edge.
+7. **The keyboard.** A box pinned to the bottom edge (`position: fixed` or `absolute` with `bottom`, and no `top` or `inset`)
+   reads `var(--pf-kb)`. The frame's footer reads it through `--pf-safe-b`.
+8. **Type.** No `font-size` of 9px to 17px written as a literal: use `var(--fs-*)`, which is the size times `--ui-scale`.
+   Every `line-height` is 1.45 or more (Thai's tall vowels and tone marks), or `inherit`.
+9. **Fallbacks.** A rule that uses `backdrop-filter`, `--glass-bg` or `--glass-border` has a rule with the same selector under
+   `@media (prefers-reduced-transparency: reduce)` giving an opaque `background` (and `backdrop-filter: none` if it blurs).
+   `--glass-scrim` is a dimming veil and stays see-through. Every `transition` and `animation` ends under
+   `@media (prefers-reduced-motion: reduce)`: the kit's `motion.css` block does it for all of them, and the test fails if that
+   block changes.
+
+The reader is `parseCss` from `packages/ui-kit/test/cssRules.ts`, shared, with no CSS parsing dependency. It reads plain CSS
+with no nesting outside an at-rule. Each check is also run on a small bad stylesheet in the test, so it is shown to catch
+what it claims to.
+
 ## Commands
 
 ```sh
@@ -44,4 +82,4 @@ pnpm --filter @manut/mobile-ui typecheck
 ```
 
 The tests run in jsdom with the web app's setup. The frame's tests read the desktop's English `phone` words and the
-desktop's `tokens.css` as data (`test/words.ts`, `test/frameCss.test.ts`); only `src/` is held to the boundary.
+desktop's `tokens.css` as data (`test/words.ts`, `test/shellCss.test.ts`); only `src/` is held to the boundary.
