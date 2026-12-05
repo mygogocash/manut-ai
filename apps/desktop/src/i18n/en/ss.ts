@@ -153,6 +153,8 @@ export const ss = {
   "ss.noAsksCheck": "{agent} did not start because Manut AI could not check that its own settings make it ask first. Check that omp config list --json works in a terminal in this folder and that PI_CONFIG_FILES is not set, then start the chat again.",
   // oh-my-pi in a folder whose own tools, plugins or .env variables would act as it starts (item 139b)
   "ss.ompProjectCode": "{agent} did not start because this folder holds its own code or variables for it ({what}), which would run or apply as soon as it starts, before anything asks you. To use them, open this folder in a terminal session of {agent}; otherwise remove {what} (for .env, only its lines that start with PI_ or OMP_), then start the chat again.",
+  // Qwen Code or Cursor in a folder holding their own settings files, which no switch leaves out (item 233)
+  "ss.projectFiles": "{agent} did not start because this folder holds its own settings for it ({what}), which could run a program or let a tool run before anything asks you. To use them, open this folder in a terminal session of {agent}, which asks its own questions; otherwise move what you need into your own {agent} settings, remove {what}, then start the chat again.",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
   "ss.plan": "Your {agent} plan",
 };

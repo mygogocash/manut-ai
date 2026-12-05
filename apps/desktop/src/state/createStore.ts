@@ -3,14 +3,15 @@ import { beginMachineInput, clearMachineInputs, machineUpdateHeld } from "../rem
 // (item 125d), which keeps the app's one store and re-exports every name here.
 import { recordError } from "../report/errors";
 import { changes } from "../lib/changes";
+import { memberName } from "../lib/lead";
 import { errText } from "../lib/errText";
 import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
-import type { RuntimeAdapter } from "../runtime";
+import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import type { MemoryFact } from "../runtime/memory";
 import type { ActivityEvent, Job, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineRow } from "../runtime/routines";
-import { promptText } from "../chat/parts/attachFiles";
+import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { getDraft } from "../app/drafts";
@@ -64,7 +65,8 @@ import {
   type AppState,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
-import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState } from "./prefs";
+import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState, FACES_KEY } from "./prefs";
+import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
@@ -245,6 +247,11 @@ export interface Actions {
   closeSettings(): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
   pinBot(bot: string, on: boolean): void;
+  /** A member's look from the look editor (item 322), or null for its own default look again: every face of the member
+   *  draws it at once. Kept for `team` (runtime/index.ts `teamKey`), since every team has a Nam: the team being viewed
+   *  unless the caller names one, as the editor names the team it opened on, so a shop switched in the meantime never
+   *  takes the look. Saved on this computer (`manut.faces`), but for a shop made in Practice, whose looks last the run. */
+  setFaceLook(bot: string, pick: FacePick | null, team?: string): void;
   /** Put a bot in the roster (the sidebar list) or take it out ("Remove from list"; the profile stays). The last
    *  listed bot is never taken out; taking out the open bot opens the first one left. Saved on this computer. */
   listBot(bot: string, on: boolean): void;
@@ -534,14 +541,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const to = chatTarget(bot);
       try {
         let wire = p.wire;
+        let files: { files?: string[] } = {};
         if (p.files?.length) {
           const results: AttachResult[] = [];
           for (const f of p.files) results.push(await bridge.request("chat.attach", { bot: to.bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
           wire = toWire(promptText(p.text, results), skillNames.get(bot) ?? []);
+          files = heldFiles(results);
         }
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
-        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true } : { ...to, text: wire, queued: true });
+        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true, ...files } : { ...to, text: wire, queued: true, ...files });
         dispatch({ type: "send.ok", bot, id, now: now() });
         idleLater(bot, id);
       } catch (e) {
@@ -657,7 +666,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
     dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), files: shown, sent, skills: tokenNames(text.trim(), bot) });
     try {
-      await guardedSend({ bot, text: sent });
+      await guardedSend({ bot, text: sent, ...heldFiles(results) });
       dispatch({ type: "send.ok", bot, id, now: now() });
     } catch (e) {
       dispatch({ type: "send.failed", bot, id, error: errText(e) });
@@ -675,7 +684,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
     if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(t) || files[0].name), last: now() / 1000 } });
     try {
-      await guardedSend({ bot, session: thread, text: sent });
+      await guardedSend({ bot, session: thread, text: sent, ...heldFiles(results) });
       dispatch({ type: "send.ok", bot: key, id, now: now() });
     } catch (e) {
       dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
@@ -894,6 +903,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  other members' chats and threads, and the lists. */
   const showShop = async (): Promise<void> => {
     dispatch({ type: "shop.switched" });
+    // the lists went with the shop: the sidebar's quiet bars stand in for them until the reads below end, however they end
+    dispatch({ type: "threads.loading", on: true });
+    await readShop().finally(() => dispatch({ type: "threads.loading", on: false }));
+  };
+  const readShop = async (): Promise<void> => {
     try {
       const { bots } = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots });
@@ -906,7 +920,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (first) await selectBot(first).catch(fail);
     await Promise.allSettled([
       ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadChat(b.name)),
-      ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name)),
+      loadOtherThreads(first),
       ...peekUnlisted(),
       loadAutomations(),
     ]);
@@ -919,9 +933,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const key = threadKey(bot, thread);
     threadKeys.add(key);
     setChatRoute(key, {
-      label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${
-        state.bots.find((b) => b.name === bot)?.display_name ?? bot
-      }`,
+      label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${memberName(state.bots, bot)}`,
       open: () => void actions.openThread(bot, thread),
       send: (text) => actions.threadSend(bot, thread, text),
       interrupt: () => actions.threadInterrupt(bot, thread),
@@ -946,6 +958,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       /* an offline bot, or a bridge without threads: the bot row shows none */
     }
   };
+  /** Reads the lists of the online members but `first`, and ends the sidebar's quiet bars (`threadsLoading`) with them, not with the
+   *  slower reads that go beside them (the members' chats, the profiles outside the list): the bars stand in for the lists alone. */
+  const loadOtherThreads = (first: string | undefined) =>
+    Promise.allSettled(selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name))).then(() =>
+      dispatch({ type: "threads.loading", on: false }),
+    );
   const loadThread = async (bot: string, thread: string) => {
     const key = threadRoute(bot, thread);
     const since = now();
@@ -1046,6 +1064,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "hello", hello: await bridge.request("hello", {}) });
         const { bots } = await bridge.request("bots.list", {});
         dispatch({ type: "bots", bots });
+        // the members are known: until their lists are read the sidebar draws its quiet bars where the chats will be
+        dispatch({ type: "threads.loading", on: true });
         // pick up where the person left off: the bot, panel and Plans view saved before a restart (a bot that
         // is gone takes them with it)
         const saved = opts.resume?.();
@@ -1084,7 +1104,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
         await Promise.allSettled([
           ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadChat(b.name)),
-          ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name)),
+          loadOtherThreads(first),
           // every bot outside the list, not only `online` ones: bots.list reads offline for any profile the bridge
           // has not attached yet, which is every one of these at start; chat.open attaches on demand, and one that
           // cannot start just fails and is skipped
@@ -1094,6 +1114,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       } catch (e) {
         fail(e);
       }
+      // a start that failed, or had no other member to read, ends the bars too
+      dispatch({ type: "threads.loading", on: false });
       markResumed();
       opts.onSettled?.();
     },
@@ -1454,6 +1476,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     pinBot(bot, on) {
       dispatch({ type: "ui.pin", bot, on });
       saveList("manut.pinned", state.ui.pinned);
+    },
+    setFaceLook(bot, pick, team = teamKey(state.shops.current)) {
+      dispatch({ type: "ui.face", team, bot, pick });
+      try {
+        // Every team's looks but those of a team that lasts this run only (a shop made in Practice: runtime/index.ts
+        // `teamLasts`), which stay in memory and go with it.
+        const lasting = Object.fromEntries(Object.entries(state.ui.faces).filter(([t]) => teamLasts(t)));
+        if (typeof localStorage !== "undefined") localStorage.setItem(FACES_KEY, JSON.stringify(lasting));
+      } catch {
+        /* no storage: the look holds for this run */
+      }
     },
     listBot,
     moveBot(bot, to) {

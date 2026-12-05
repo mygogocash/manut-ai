@@ -878,7 +878,7 @@ export function SessionView() {
   }, [shown, unseen]);
   // The palette's Open this session in <editor>: the session's own folder (a lane's when it has one), through the store's host
   const editable = rec?.cwd ? shown : null;
-  const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable) } : null), [editable]);
+  const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable), folder: rec?.cwd } : null), [editable, rec?.cwd]);
   usePlace("editorSession", editorAction);
   // Quick open lists the lane's files to open one in the pane (`pickLaneFile`), and the owner's view has no pane to open it in
   const filesDir = rec?.view !== "terminal" && showsCode(codeView) ? rec?.lane?.dir : null;
