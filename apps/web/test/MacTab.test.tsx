@@ -119,7 +119,7 @@ describe("the Your Mac tab", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
-    expect(screen.queryByRole("button", { name: /Shop launch plan/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /December client update/ })).toBeNull();
     for (const state of ["needs_you", "working", "done"] as const) expect(screen.queryByRole("heading", { name: m.states[state] })).toBeNull();
   });
 
@@ -141,7 +141,7 @@ describe("the Your Mac tab", () => {
   it("lists a paired Mac's chats by default, which the web app and the desktop's pages rely on", async () => {
     const practice = practiceBackend({ paired: true, timers: quick });
     render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
-    expect(await screen.findByRole("button", { name: /Shop launch plan/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /December client update/ })).toBeTruthy();
   });
 
   it("shows a chat's asks whole and offers Allow once, No, an answer and Stop, and nothing else", async () => {

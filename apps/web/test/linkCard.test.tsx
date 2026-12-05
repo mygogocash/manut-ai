@@ -171,7 +171,7 @@ describe("the buttons and links of a card", () => {
         <ActionButton kind="danger" disabled aria-describedby="why" onClick={press}>
           Delete forever
         </ActionButton>
-        <span id="why">Type the shop's name to enable</span>
+        <span id="why">Type the workspace's name to enable</span>
       </>,
     );
     const button = screen.getByRole("button", { name: "Delete forever" }) as HTMLButtonElement;

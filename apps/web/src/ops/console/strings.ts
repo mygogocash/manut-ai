@@ -131,8 +131,8 @@ export const consoleStrings: ConsoleStrings = {
   navGroup: "Console",
 
   offline: {
-    asOf: (clock) => `Offline. Showing shops as of ${clock}. Actions are off.`,
-    nothingLoaded: "Offline. Shops will load when you are back. Actions are off.",
+    asOf: (clock) => `Offline. Showing workspaces as of ${clock}. Actions are off.`,
+    nothingLoaded: "Offline. Workspaces will load when you are back. Actions are off.",
     elsewhere: "Offline. What is on screen was loaded earlier, and changes will not go through until you are back.",
     actionsOff: "Actions are off while you are offline.",
   },
@@ -141,7 +141,7 @@ export const consoleStrings: ConsoleStrings = {
     title: "This page is for Manut AI staff",
     body: "The API refused the operator key. Check the key, and that this browser is signed in to Cloudflare Access.",
     enterAnother: "Enter another key",
-    goToMyShop: "Go to my shop",
+    goToMyShop: "Go to my workspace",
   },
 
   sessionEnded: {
@@ -151,15 +151,15 @@ export const consoleStrings: ConsoleStrings = {
   },
 
   shops: {
-    title: "Shops",
+    title: "Workspaces",
     refresh: "Refresh",
-    searchLabel: "Search shops",
+    searchLabel: "Search workspaces",
     clear: "Clear",
-    tableLabel: "Every shop",
-    columns: { shop: "Shop", plan: "Plan", month: "This month", state: "State" },
-    count: (shown, total) => (shown === total ? countText(total, "shop", "shops") : `${shown.toLocaleString("en-US")} of ${countText(total, "shop", "shops")}`),
-    range: (from, to, total) => `Showing ${from.toLocaleString("en-US")} to ${to.toLocaleString("en-US")} of ${countText(total, "shop", "shops")}`,
-    pagesLabel: "Pages of shops",
+    tableLabel: "Every workspace",
+    columns: { shop: "Workspace", plan: "Plan", month: "This month", state: "State" },
+    count: (shown, total) => (shown === total ? countText(total, "workspace", "workspaces") : `${shown.toLocaleString("en-US")} of ${countText(total, "workspace", "workspaces")}`),
+    range: (from, to, total) => `Showing ${from.toLocaleString("en-US")} to ${to.toLocaleString("en-US")} of ${countText(total, "workspace", "workspaces")}`,
+    pagesLabel: "Pages of workspaces",
     previous: "Previous page",
     next: "Next page",
     pageOf: (page, pages) => `Page ${page.toLocaleString("en-US")} of ${pages.toLocaleString("en-US")}`,
@@ -174,18 +174,18 @@ export const consoleStrings: ConsoleStrings = {
       partly: (paid, price) => `${paid} of ${price} paid`,
     },
     state: { ok: "OK", failed: (count) => `${count} failed`, paused: "Paused", checking: "Checking…" },
-    checkingHelp: "This shop's health has not been read yet, so it is not shown as OK. It is checked again on its own.",
+    checkingHelp: "This workspace's health has not been read yet, so it is not shown as OK. It is checked again on its own.",
     unreadable: "Could not be read",
     capOf: (cap) => `of ${cap}`,
     loadingCell: "Loading",
     selfServe: "Made by its owner",
     selfServeHelp: "Its owner made it in the app, signed in, with no operator. The pilot gate leaves it out unless an operator adds it.",
-    noShops: "No shops yet.",
-    noShopsHint: "Shops appear here when an owner signs up, or when you add one with New shop in the side menu.",
-    noMatch: (query) => `No shops match “${query}”.`,
-    loading: "Loading shops",
+    noShops: "No workspaces yet.",
+    noShopsHint: "Workspaces appear here when an owner signs up, or when you add one with New workspace in the side menu.",
+    noMatch: (query) => `No workspaces match “${query}”.`,
+    loading: "Loading workspaces",
     stillLoading: "Still loading. You can leave this page.",
-    couldntLoad: "Couldn't load shops. Nothing was changed.",
+    couldntLoad: "Couldn't load workspaces. Nothing was changed.",
     lastLoaded: (clock) => `Last loaded ${clock}.`,
     tryAgain: "Try again",
     gateFailed: "The pilot gate could not be read, so plans are not shown. Try again.",
@@ -193,14 +193,14 @@ export const consoleStrings: ConsoleStrings = {
       const named = failures.slice(0, NAMED).map((failure) => `${failure.name} (${listOf(failure.parts)})`);
       const more = failures.length - named.length;
       const list = more > 0 ? `${named.join(", ")} and ${more.toLocaleString("en-US")} more` : listOf(named);
-      return `Some shops could not be read in full: ${list}. Try again.`;
+      return `Some workspaces could not be read in full: ${list}. Try again.`;
     },
     parts: { usage: "model spend", health: "health" },
   },
 
   oneShop: {
-    back: "All shops",
-    factsLabel: "This shop",
+    back: "All workspaces",
+    factsLabel: "This workspace",
     team: "Team",
     teamOn: "On",
     teamOff: "Off",
@@ -214,14 +214,14 @@ export const consoleStrings: ConsoleStrings = {
     spend: "Spend this month",
     pages: "Open",
     couldntRead: "Could not be read",
-    loading: "Loading this shop",
-    couldntLoad: "Couldn't read all of this shop. Nothing was changed.",
-    couldntLoadNeutral: "Couldn't read all of this shop.",
+    loading: "Loading this workspace",
+    couldntLoad: "Couldn't read all of this workspace. Nothing was changed.",
+    couldntLoadNeutral: "Couldn't read all of this workspace.",
     tryAgain: "Try again",
   },
 
   pause: {
-    button: "Pause this shop's team…",
+    button: "Pause this workspace's team…",
     title: (shop) => `Pause ${shop}'s team?`,
     reasonLabel: "Reason",
     reasonHelp: "Say why. For now the reason stays on this page: the API does not send it to the owner, so tell them yourself.",
@@ -233,7 +233,7 @@ export const consoleStrings: ConsoleStrings = {
     done: (shop) => `Paused ${shop}'s team. Nothing new starts until it is resumed.`,
     yourReason: (reason) => `Your reason: “${reason}”`,
     ownerNotTold: "The owner has not been told. Tell them yourself.",
-    alreadyPaused: "This shop's team is already paused.",
+    alreadyPaused: "This workspace's team is already paused.",
     resumeWhere: "To resume, use Resume on the Routines page.",
   },
 };

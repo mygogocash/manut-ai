@@ -78,7 +78,7 @@ async function goOffline(page: Page): Promise<void> {
 
 /// The shop's name typed in the deletion page's field, which turns Delete forever on.
 async function typeShopName(page: Page, name: string): Promise<void> {
-  await page.getByLabel("Type the shop's name to confirm").fill(name);
+  await page.getByLabel("Type the workspace's name to confirm").fill(name);
 }
 
 /// Your Mac in practice: a pasted link, Pair, and the pretend Mac's four digits.
@@ -290,7 +290,7 @@ export const STATES: PageState[] = [
   // The name typed, so Delete forever is on; and the phone offline, so both answers wait.
   {
     page: "deletion",
-    name: "the shop's name is typed and Delete forever is on",
+    name: "the workspace's name is typed and Delete forever is on",
     path: "/delete/demo-delete",
     reach: (page) => typeShopName(page, "Khao Soi Nimman"),
     shows: "The name matches. Delete forever is on.",

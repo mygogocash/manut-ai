@@ -441,12 +441,12 @@ describe("the join page as single cards", () => {
     const { api } = signedInApi({ acceptInvite: vi.fn(() => pending.promise) });
     renderWithApi(<JoinPage token={TOKEN} />, api);
 
-    await expectOneCard("You've been invited to help with a shop on Manut AI", "Join a shop");
+    await expectOneCard("You've been invited to help with a workspace on Manut AI", "Join a workspace");
     expect(document.activeElement).toBe(screen.getByLabelText("Email"));
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@baanmali.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     await screen.findByLabelText("6-digit code");
-    await expectOneCard("Check your email", "Join a shop");
+    await expectOneCard("Check your email", "Join a workspace");
     expect(document.activeElement).toBe(screen.getByLabelText("6-digit code"));
 
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: "246810" } });
@@ -470,7 +470,7 @@ describe("the join page as single cards", () => {
     [{ answer: "expired" }, "This invite has expired"],
     [{ answer: "revoked" }, "This invite was cancelled"],
     [{ answer: "already_used" }, "This invite has already been used"],
-    [{ answer: "helper_limit" }, "This shop already has 3 helpers"],
+    [{ answer: "helper_limit" }, "This workspace already has 3 helpers"],
     [{ answer: "unknown" }, "This invite link does not work"],
   ];
 
@@ -540,7 +540,7 @@ describe("the join page as single cards", () => {
     await screen.findByRole("heading", { name: "This invite link does not work" });
     // Nothing says which of those it was, so a guessed link learns nothing about a shop.
     expect(screen.getByRole("article").textContent).toBe(
-      "Manut AIThis invite link does not workIt may be cut short or changed. Ask the shop's owner to send it again.",
+      "Manut AIThis invite link does not workIt may be cut short or changed. Ask the workspace's owner to send it again.",
     );
   });
 

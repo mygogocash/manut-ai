@@ -42,21 +42,21 @@ test("No declines the reply, and nothing is sent", async ({ page }) => {
   await expect(page.getByRole("button")).toHaveCount(0);
 });
 
-test("Keep it keeps the shop's data, with nothing typed", async ({ page }) => {
+test("Keep it keeps the workspace's data, with nothing typed", async ({ page }) => {
   await page.goto("/delete/demo-delete");
   await tap(page, "Keep it");
   await shows(page, "You kept your data. Nothing was deleted.");
   await expect(page.getByRole("button")).toHaveCount(0);
 });
 
-test("Delete forever waits for the shop's name, then deletes the shop's data (a practice shop's)", async ({ page }) => {
+test("Delete forever waits for the workspace's name, then deletes the workspace's data (a practice workspace's)", async ({ page }) => {
   await page.goto("/delete/demo-delete");
   // The focus starts in the name field, and the button that is off says why.
-  const field = page.getByLabel("Type the shop's name to confirm");
+  const field = page.getByLabel("Type the workspace's name to confirm");
   await expect(field).toBeFocused();
   const remove = page.getByRole("button", { name: "Delete forever", exact: true });
   await expect(remove).toBeDisabled();
-  await shows(page, "Type the shop's name to enable");
+  await shows(page, "Type the workspace's name to enable");
   // Almost the name is not the name, and nothing is sent by pressing a button that is off.
   await field.fill("Khao Soi Nimma");
   await expect(remove).toBeDisabled();

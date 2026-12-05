@@ -50,16 +50,16 @@ describe("routing", () => {
     render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
     const links = screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")]);
     expect(links.filter(([, href]) => href?.startsWith("/join/"))).toEqual([
-      ["Join a shop: the invite works", `/join/${DEMO_JOIN_TOKENS.joined}`],
-      ["Join a shop: the invite is for another email", `/join/${DEMO_JOIN_TOKENS.wrongEmail}`],
-      ["Join a shop: the invite is for a LINE account", `/join/${DEMO_JOIN_TOKENS.wrongLine}`],
-      ["Join a shop: invite expired", `/join/${DEMO_JOIN_TOKENS.expired}`],
-      ["Join a shop: invite already used", `/join/${DEMO_JOIN_TOKENS.used}`],
-      ["Join a shop: invite cancelled", `/join/${DEMO_JOIN_TOKENS.revoked}`],
-      ["Join a shop: invite link that does not work", "/join/not-a-real-invite"],
-      ["Join a shop: signing in by email is off", `/join/${DEMO_JOIN_TOKENS.signInOff}`],
-      ["Join a shop: checking the link, which never answers", `/join/${DEMO_JOIN_TOKENS.checking}`],
-      ["Join a shop: no connection, the invite cannot be checked", `/join/${DEMO_JOIN_TOKENS.offline}`],
+      ["Join a workspace: the invite works", `/join/${DEMO_JOIN_TOKENS.joined}`],
+      ["Join a workspace: the invite is for another email", `/join/${DEMO_JOIN_TOKENS.wrongEmail}`],
+      ["Join a workspace: the invite is for a LINE account", `/join/${DEMO_JOIN_TOKENS.wrongLine}`],
+      ["Join a workspace: invite expired", `/join/${DEMO_JOIN_TOKENS.expired}`],
+      ["Join a workspace: invite already used", `/join/${DEMO_JOIN_TOKENS.used}`],
+      ["Join a workspace: invite cancelled", `/join/${DEMO_JOIN_TOKENS.revoked}`],
+      ["Join a workspace: invite link that does not work", "/join/not-a-real-invite"],
+      ["Join a workspace: signing in by email is off", `/join/${DEMO_JOIN_TOKENS.signInOff}`],
+      ["Join a workspace: checking the link, which never answers", `/join/${DEMO_JOIN_TOKENS.checking}`],
+      ["Join a workspace: no connection, the invite cannot be checked", `/join/${DEMO_JOIN_TOKENS.offline}`],
     ]);
     fireEvent.click(screen.getByRole("link", { name: "Join a workspace: the invite works" }));
     expect(window.location.pathname).toBe("/join/demo-join");
