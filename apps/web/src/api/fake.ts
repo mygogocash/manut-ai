@@ -2093,6 +2093,10 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       await quiet(() => undefined);
       return webSession ? webSession.world.decide(input) : { status: 401, body: { error: "session_ended", shop: input.shop } };
     },
+    webShop: async (call) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.shop(call) : { status: 401, body: { error: "session_ended", shop: call.shop } };
+    },
     webSignOut: async () => {
       await quiet(() => {
         webSession = null;
