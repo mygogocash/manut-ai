@@ -330,8 +330,8 @@ const modalSheetSlidesByTrSlide: Check = (sheet) =>
 const modalSheetUsed = sheets.some((s) => s.rules.some((r) => r.selector.includes(".pf-modal-sheet")));
 
 /** The classes that are a button or a link in the markup, so a rule for them is a touch target as much as `button` is. */
-const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".ps-tab", ".ps-practice-exit"]);
-const COMPOSER_CLASSES = [".pf-pill", ".pf-round", ".pf-send", ".pf-box"];
+const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".ps-tab", ".ps-practice-exit", ".pc-composer", ".pc-input", ".pc-send", ".pc-again"]);
+const COMPOSER_CLASSES = [".pf-pill", ".pf-round", ".pf-send", ".pf-box", ".pc-composer", ".pc-input", ".pc-send"];
 const TOUCH_TOKEN = /^var\(--touch(?:-[\w-]+)?\)$/;
 
 /** The last compound of a selector, split on whitespace and combinators outside brackets and parentheses. */
@@ -370,7 +370,11 @@ const heightOf = (sheet: Sheet, r: CssRule): Array<number | null> => {
     const d = decls(r, new RegExp(`^${prop}$`)).at(-1);
     if (!d) return undefined;
     const v = d.value.replace(/\s*!important/, "").trim();
-    return TOUCH_TOKEN.test(v) ? tokenPx(sheet, v) : px(v);
+    if (TOUCH_TOKEN.test(v)) return tokenPx(sheet, v);
+    // A height in em (a textarea's cap of a few lines) is read at the smallest text the app draws, 12px to the em, so it is never
+    // credited with more than it has; a number the check cannot read at all still credits nothing.
+    const em = /^(\d+(?:\.\d+)?)em$/.exec(v);
+    return em ? Number(em[1]) * 12 : px(v);
   };
   const [h, min, max] = [read("height"), read("min-height"), read("max-height")];
   if (h === undefined && min === undefined) return [];
@@ -647,5 +651,14 @@ describe("every stylesheet under src/, as item 336's will be", () => {
     const moves = ".a { transition: opacity var(--tr-hover) }";
     expect(fallbacks(false)(sheetOf(moves))).toHaveLength(1);
     expect(fallbacks(false)(sheetOf(`${moves} @media (prefers-reduced-motion: reduce) { .a { transition: none } }`))).toEqual([]);
+  });
+
+  it("keeps the tab bar inside the screen: the list is capped and its tabs shrink no lower than 44 points and labels truncate", () => {
+    const css = readFileSync(join(PACKAGE, "src/shell/shell.css"), "utf8");
+    const block = (sel: string) => new RegExp(`${sel.replace(/\./g, "\\.")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+    expect(block(".ps-tab-list")).toMatch(/max-width:\s*100%/);
+    expect(block(".ps-tab-item")).toMatch(/min-width:\s*44px/);
+    expect(block(".ps-tab")).toMatch(/min-width:\s*44px/);
+    expect(block(".ps-tab-word")).toMatch(/min-width:\s*0/);
   });
 });

@@ -42,6 +42,11 @@ export const phone = {
   "phone.showAll": "Show all",
   "phone.showLess": "Show less",
   "phone.backOnline": "Back online.",
+  // a message the person sent from the phone (item 338): honest receipts only, never a read mark
+  "phone.sending": "Sending",
+  "phone.queued": "Queued",
+  "phone.notSent": "Didn't send",
+  "phone.tryAgain": "Try again",
   // the approval's sheet: closing it is not an answer
   "phone.answerLater": "Answer later",
 };

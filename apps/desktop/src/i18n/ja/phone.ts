@@ -40,6 +40,10 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.showAll": "すべて表示",
   "phone.showLess": "折りたたむ",
   "phone.backOnline": "オンラインに戻りました。",
+  "phone.sending": "送信中",
+  "phone.queued": "順番待ち",
+  "phone.notSent": "送信できませんでした",
+  "phone.tryAgain": "もう一度",
   // the approval's sheet
   "phone.answerLater": "あとで答える",
 };
