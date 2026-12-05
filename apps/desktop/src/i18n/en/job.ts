@@ -45,6 +45,10 @@ export const job = {
   "job.copy": "Copy trace",
   "job.replay": "Replay as a test",
   "job.copyFailed": "Could not copy",
+  "job.stop": "Stop",
+  "job.stopping": "Stopping…",
+  "job.stopped": "Stopped by you",
+  "job.stopAlready": "It had already stopped",
   // Do it again with a note (item 238g): the button, the note box, and how it went
   "job.redo": "Do it again",
   "job.redo.note": "What should be different?",

@@ -8,7 +8,7 @@ import { setLang } from "../i18n";
 import type { Job } from "../runtime/mission";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { LOADING, type Load } from "./load";
-import { JobView, jobQuestion, REDO_IDLE, settledRedo, type JobViewProps } from "./JobPage";
+import { JobView, jobQuestion, REDO_IDLE, settledRedo, type JobViewProps, type StopProps } from "./JobPage";
 import { REPLAY_START, routineFormFor, WRONG_START, type WrongUi } from "./jobActions";
 import { ROUTINES_START } from "./routines";
 
@@ -295,6 +295,45 @@ describe("a job that is still going, and ones that sent nothing", () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("teaser-post") }, who: "Pim" });
     expect(html).toMatch(/<span class="tag warn">Proposed \d\d:\d\d<\/span>/);
     expect(words(html)).toContain("Yesterday");
+  });
+});
+
+describe("Stop on a job that is running", () => {
+  const stop = (over: Partial<StopProps> = {}): StopProps => ({ onStop: noop, stopping: false, note: null, error: null, ...over });
+
+  it("draws Stop beside the job's actions while it works, for an owner, and nothing for a job that is done", async () => {
+    const running = draw({ load: { kind: "ready", value: await demoJob("weekend-replies") }, stop: stop() });
+    expect(running).toMatch(/<button[^>]*data-testid="job-stop"[^>]*>Stop<\/button>/);
+    expect(running).not.toMatch(/data-testid="job-stop"[^>]*disabled|disabled[^>]*data-testid="job-stop"/);
+    const done = draw({ load: { kind: "ready", value: await demoJob("late-parcels") }, stop: stop() });
+    expect(done).not.toContain('data-testid="job-stop"');
+  });
+
+  it("draws no Stop where the page is given none (a shop the person only helps at), even for a running job", async () => {
+    const html = draw({ load: { kind: "ready", value: await demoJob("weekend-replies") } });
+    expect(html).not.toContain('data-testid="job-stop"');
+  });
+
+  it("says Stopping… and holds the button until the runtime answers", async () => {
+    const html = draw({ load: { kind: "ready", value: await demoJob("weekend-replies") }, stop: stop({ stopping: true }) });
+    expect(html).toMatch(/data-testid="job-stop"[^>]*disabled|disabled[^>]*data-testid="job-stop"/);
+    expect(words(html)).toContain("Stopping…");
+  });
+
+  it("says Stopped by you once it stopped, and It had already stopped when the job had, on the cancelled job the read shows", async () => {
+    const job = await demoJob("weekend-replies");
+    const cancelled = { ...job, stage: "cancelled" as const };
+    const stopped = draw({ load: { kind: "ready", value: cancelled }, stop: stop({ note: "stopped" }) });
+    expect(words(after(stopped, "job-stop-note"))).toMatch(/^Stopped by you/);
+    expect(stopped).not.toContain('data-testid="job-stop"');
+    expect(words(after(draw({ load: { kind: "ready", value: cancelled }, stop: stop({ note: "already" }) }), "job-stop-note"))).toMatch(/^It had already stopped/);
+  });
+
+  it("shows the runtime's own words in an alert when the stop did not go, and keeps Stop for another try", async () => {
+    const html = draw({ load: { kind: "ready", value: await demoJob("weekend-replies") }, stop: stop({ error: "No reply from the API. Checking whether it stopped." }) });
+    expect(html).toMatch(/role="alert"[^>]*data-testid="job-stop-error"|data-testid="job-stop-error"[^>]*role="alert"/);
+    expect(words(after(html, "job-stop-error"))).toMatch(/^No reply from the API/);
+    expect(html).toContain('data-testid="job-stop"');
   });
 });
 

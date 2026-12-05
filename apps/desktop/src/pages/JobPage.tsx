@@ -14,6 +14,9 @@ import "./mission.css";
 import { t } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
 import type { Job } from "../runtime/mission";
+import { isBridgeError } from "../lib/protocol";
+import { canStopJobs } from "../lib/shops";
+import { runtimeKind } from "../runtime";
 import { getStore, useStore } from "../state/store";
 import { ArrowLeft, IconButton } from "../ui";
 import { Composer } from "../chat/parts/Composer";
@@ -69,10 +72,21 @@ export interface JobViewProps {
   onCopy: () => void;
   /** how the last Copy trace went */
   copy: "idle" | "done" | "failed";
+  /** Stop, while the job runs, for the owner of its shop: absent for a helper (the team is its owner's), so no Stop is drawn. */
+  stop?: StopProps;
   /** Do it again with a note, for a job whose view says `redo`: the note box, and how the last ask went */
   redo?: RedoState;
   onRedo?: (change: "open" | "cancel" | "send") => void;
   onRedoNote?: (note: string) => void;
+}
+
+/** What Stop shows. `note` is how the last stop went and stays after the read shows the job cancelled; `error` is the runtime's
+ *  own words when the stop did not go (the job is then still shown as it was read). */
+export interface StopProps {
+  onStop: () => void;
+  stopping: boolean;
+  note: "stopped" | "already" | null;
+  error: string | null;
 }
 
 /** Do it again with a note on the job view: whether the note box is open, its words, and how the last ask went (`going` while the
@@ -323,7 +337,12 @@ export function JobView(p: JobViewProps) {
                 <span className="mut">{t("job.took")}</span> <span className="v" data-testid="job-took">{tookText(j.tookSeconds)}</span>
               </span>
             )}
-            <button type="button" className="chip first" aria-expanded={p.panel === "wrong"} onClick={() => toggle("wrong")} data-testid="job-wrong">
+            {p.stop && j.stage === "working" && (
+              <button type="button" className="chip first" onClick={p.stop.onStop} disabled={p.stop.stopping} data-testid="job-stop">
+                {p.stop.stopping ? t("job.stopping") : t("job.stop")}
+              </button>
+            )}
+            <button type="button" className={p.stop && j.stage === "working" ? "chip" : "chip first"} aria-expanded={p.panel === "wrong"} onClick={() => toggle("wrong")} data-testid="job-wrong">
               {t("job.wrong")}
             </button>
             {j.again && (
@@ -332,6 +351,16 @@ export function JobView(p: JobViewProps) {
               </button>
             )}
           </div>
+          {p.stop?.note && (
+            <p className="hint" role="status" data-testid="job-stop-note">
+              {t(p.stop.note === "stopped" ? "job.stopped" : "job.stopAlready")}
+            </p>
+          )}
+          {p.stop?.error && (
+            <p className="err" role="alert" data-testid="job-stop-error">
+              {p.stop.error}
+            </p>
+          )}
           {j.redo && p.redo && (
             <RedoBox redo={p.redo} who={p.who || j.bot} onRedo={p.onRedo} onRedoNote={p.onRedoNote} />
           )}
@@ -457,6 +486,10 @@ export function JobPage() {
   const asking = useRef(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
+  const [stopping, setStopping] = useState(false);
+  const [stopNote, setStopNote] = useState<"stopped" | "already" | null>(null);
+  const [stopError, setStopError] = useState<string | null>(null);
+  // A stop has the job read again, whatever the runtime answered, so the page shows what it now holds.
   const [redo, setRedo] = useState<RedoState>(REDO_IDLE);
   // The job the page shows now, for a redo that settles after the person moved to another one.
   const shown = useRef<string | null>(id);
@@ -477,6 +510,9 @@ export function JobPage() {
     routineDispatch({ type: "reset" });
     setReplay(REPLAY_START);
     setCopy("idle");
+    setStopping(false);
+    setStopNote(null);
+    setStopError(null);
     setRedo(REDO_IDLE);
   }, [id, guard]);
   useEffect(() => {
@@ -528,6 +564,25 @@ export function JobPage() {
     asking.current = false;
     if (!sent) setAskError(store.getState().lastError || t("card.notTaken"));
     return !!sent;
+  };
+
+  // A shop the person only helps at has its jobs' stops with its owner, and a connected person with no shop has no team to stop.
+  const mayStop = canStopJobs(s.shops, runtimeKind() === "http");
+  const stopJob = async () => {
+    if (!job || stopping) return;
+    setStopping(true);
+    const current = guard.ticket();
+    setStopNote(null);
+    setStopError(null);
+    try {
+      const r = await getStore().actions.missionStop(job.id);
+      if (current()) setStopNote(r.already ? "already" : "stopped");
+    } catch (e) {
+      if (current()) setStopError(isBridgeError(e) && typeof e.message === "string" && e.message ? e.message : t("rt.change.noReply"));
+    }
+    if (!current()) return;
+    setStopping(false);
+    setReads((n) => n + 1);
   };
 
   /** Opens one panel and closes the other. Something was wrong starts afresh once its last correction went; Do this whenever
@@ -632,6 +687,7 @@ export function JobPage() {
       scope={chatScope(`job:${id}`, s.shops.current, null, null)}
       onCopy={() => void copyTrace()}
       copy={copy}
+      stop={!mayStop ? undefined : { onStop: () => void stopJob(), stopping, note: stopNote, error: stopError }}
       redo={redo}
       onRedo={(change) => {
         if (change === "open") setRedo({ ...REDO_IDLE, open: true });
