@@ -20,6 +20,8 @@
 	<string>0.1.0</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Manut AI uses the camera only while you scan the code on your Mac to pair this phone. Nothing is recorded or kept.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Manut AI uses Face ID to unlock the Macs this phone is paired with.</string>
 	<key>NSMicrophoneUsageDescription</key>

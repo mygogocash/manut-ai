@@ -21,6 +21,8 @@ it is named for the device's role, not one platform.
 | `src/keychain.ts` | The vault the shared client asks for, over the plugin's one Keychain item, in the desktop's record format |
 | `src/nativePush.ts` | The shared client's `NativePush` over the push plugin: the device token and the Live Activity's tokens for the Mac, and the app's own activity on iOS 17.0 and 17.1 |
 | `src/voice.ts` | The phone's voice (item 346a): `@manut/voice`'s Ears and Mouth over the voice plugin, which the host hands the views as `MobileHost.voice` |
+| `src/haptics.ts` | The haptics the shell's screens will call (item 347): `impact`, `notification`, `selection`, none under reduced motion or while busy, never throwing and never awaited. A haptic follows what happened and never stands in for it |
+| `src/scanner.ts` | The camera QR reader (item 347): `nativeScanner()` (`available`, `scan(signal)`) and `pairingFromScan`, the one place a scanned text is read, by `readPairingLink`. Wired into no screen yet (items 336 and 339) |
 | `src/api.ts` | The page's side of the API plugin (item 341a): `request`, `clear` and `signedIn`, the web app's `/v1/web/*` contract with no host, header or cookie in the page; wired into the screens by items 336 and 342 |
 | `src/answerOnly.ts` | Watch and Answer only (the design's question 6), at the one road every request takes |
 | `src/passkeys.ts` | The passkey seam that item 243 fills |
@@ -31,6 +33,8 @@ it is named for the device's role, not one platform.
 | `src-tauri/vault/` | The Keychain plugin: the crate (`src`, `build.rs`, `permissions`), its Swift plugin (`ios`) and the Keychain logic as a Swift package of its own (`core`), tested on any Mac |
 | `src-tauri/push/` | The push plugin (items 241 and 242), laid out as the vault is: Apple's registration and ActivityKit's tokens in its Swift plugin (`ios`), and PushCore (`core`), the activity's content, words and token forms, which the widget extension links too |
 | `src-tauri/voice/` | The voice plugin (item 346a), laid out as the vault is: `SFSpeechRecognizer` and `AVSpeechSynthesizer` in its Swift plugin (`ios`), and VoiceCore (`core`), the languages, permissions, route and turns, tested on any Mac (`docs/voice.md`, "The phone and the web") |
+| `src-tauri/haptics/` | The haptics plugin (item 347), laid out as the push plugin is: UIKit's generators in `ios`, and HapticsCore (`core`), the choices and the Reduce Motion rule behind a protocol, tested with `swift test` |
+| `src-tauri/scanner/` | The camera reader plugin (item 347): an `AVCaptureSession` reader with Cancel in `ios`, and ScannerCore (`core`), the text rule (empty, longer than a pairing link, the first of several) and the answer shapes. `NSCameraUsageDescription` is in `gen/apple` |
 | `src-tauri/api/` | The API plugin (item 341a, `docs/decisions/341a-phone-api.md`), laid out as the vault is: the crate checks the build's `VITE_API_ORIGIN` and hands it to the Swift plugin (`ios`), and ApiCore (`core`) holds which requests may leave the phone, the cookie jar the page never sees, its Keychain item (`xyz.manut.ios.api`) and the URLSession that follows no redirect |
 | `src-tauri/gen/apple/ManutActivity/` | The Live Activity's widget extension (`co.gogocash.gogocode.liveactivity`): its Lock Screen and Dynamic Island layouts |
 | `src-tauri/gen/apple/LiveWords/` | The activity's words in the app's four languages, written from the dictionaries by `test/liveWords.test.ts` (`UPDATE_LIVE_WORDS=1`) |
