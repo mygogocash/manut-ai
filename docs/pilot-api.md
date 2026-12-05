@@ -2207,7 +2207,8 @@ Cloudflare is in `docs/turning-on.md`.
   `ping`, which the runtime answers `pong` without waking the object; anything else closes the socket with 4400.
 - **What pings.** Each write the shop's TenantObject takes that a screen reads: a task new to the index, a request about to
   open (its entry in the approval lookup), a new attention item, any change to the routines and the team, and any change to
-  the shop's people (a note passed on, a helper's new device, a removal, a device signing out). And a task object's own
+  the shop's people (a note passed on, a helper's new device, a removal, a device signing out), and a chat exchange kept or a
+  chat thread removed (item 342a; never a message refused, an admit or a removal's ask or decision). And a task object's own
   change, which it tells the shop's object in one call (`POST /feed/touch`, `feed-touch.ts`): the task written, a command, a
   run claimed, its asks, its draft and its end, a sweep of runs that ran out, an action proposed, decided, begun or settled,
   and a request decided. Never a read: a session check, what a read tells the approval lookup and the lookup's backfill ping
@@ -3540,6 +3541,7 @@ settle-once rules run identically to the desktop.
 | `POST /v1/web/approvals/{requestId}/pass-on` | `{ shop, note }` | `POST /v1/approvals/{requestId}/pass-on` (helper only) |
 | `GET /v1/web/chat/threads` | `?shop=` | `GET /v1/chat/threads` (owner only) |
 | `GET /v1/web/chat/threads/{id}` | `?shop=[&before=&limit=]` | `GET /v1/chat/threads/{id}` (owner only) |
+| `GET /v1/web/chat/companion` | `?shop=` | `GET /v1/chat/companion` (owner only; item 342a). Messages to it go through `POST /v1/web/chat/messages` with `thread: "companion"` |
 | `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 192 KB + shop field; preserves `retry-after`) |
 | `POST /v1/web/chat/threads/removal` | `{ shop, id, title }` | `POST /v1/chat/threads/removal` (owner only; approval-core step 1) |
 | `POST /v1/web/chat/threads/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/chat/threads/removal/decision` (owner only; approval-core step 2) |
@@ -4001,8 +4003,9 @@ is abuse control, not accounting. The binding is in every environment (`apps/api
 
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
-| `POST /v1/chat/messages` | `{ text }` (a new thread) or `{ thread, text }` (`thread` may be `null` for a new one), each with `note` and `sentOnFrom` if it has them, and no other key | `{ thread: Thread, message: Message, answer: Message, costSatang }` |
-| `GET /v1/chat/threads` | none | `{ threads: Thread[] }`, newest written first; at most 50, so there is no page |
+| `POST /v1/chat/messages` | `{ text }` (a new thread) or `{ thread, text }` (`thread` may be `null` for a new one, or `"companion"` for the companion below), each with `note` and `sentOnFrom` if it has them, and no other key | `{ thread: Thread, message: Message, answer: Message, costSatang }` |
+| `GET /v1/chat/threads` | none | `{ threads: Thread[] }`, newest written first; at most 50 task threads and 10 companion segments, so there is no page. A companion segment carries `companion: true`, so the drawer leaves it out of Chats |
+| `GET /v1/chat/companion` | none | `{ current: Thread \| null, earlier: Thread[] }`: the companion's live segment (null before its first message) and every earlier one, newest first. It makes nothing |
 | `GET /v1/chat/threads/{id}` | `?limit=` (1 to 200, default 50) and `?before=` (a message id), nothing else | `{ thread: Thread, messages: Message[], next }`: the newest `limit` messages, or the `limit` before `before`, oldest first; `next` is the id to ask the page before with, null at the first message |
 | `POST /v1/chat/threads/removal` | exactly `{ id, title }`, the conversation id and the title the owner saw | `{ request: ApprovalRequest }`: a pending approval-core `command`, revision 1, lasting ten minutes; nothing deleted |
 | `POST /v1/chat/threads/removal/decision` | exactly `{ approval, seenRevision, approve }`, `approve` a boolean | `{ decision: SettledDecision }`: the requesting owner's yes or no, through approval-core's settle-once rules; nothing deleted |
@@ -4038,7 +4041,8 @@ Expected gate refusals preserve these codes; none deletes or consumes anything:
 | 503 | `chat_unavailable` | The object could not perform the operation; nothing is retried automatically |
 
 ```ts
-type Thread = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number };
+type Thread = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number;
+  companion?: true; segment?: number; continues?: string }; // the last three on a companion segment only
 type Message = { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true;
   file?: { name: string; chars: number } }; // the export's has file?: { name: string; text: string }
 ```
@@ -4092,7 +4096,7 @@ nothing is kept for any refusal:
 | 401, 503 | `unauthorized`, `unlinked`, `removed`, `people_unavailable` | Who is asking (above) |
 | 403 | `owner_only` | A helper's session |
 | 405 | `method_not_allowed` | Not `POST` |
-| 400 | `invalid_request` | Any query; a body with a key other than `thread`, `text`, `note`, `sentOnFrom` and `file`, or with no `text` (a `tenant`, `shop`, `role` or `model` above all); a `thread` that is not a thread id; a `note` that is not a whole note; a `sentOnFrom` that is not a title the route keeps (the last two refused whatever else is wrong with the message, and before the switch is read) |
+| 400 | `invalid_request` | Any query; a body with a key other than `thread`, `text`, `note`, `sentOnFrom` and `file`, or with no `text` (a `tenant`, `shop`, `role` or `model` above all); a `thread` that is not a thread id or exactly `"companion"`; a `note` that is not a whole note; a `sentOnFrom` that is not a title the route keeps (the last two refused whatever else is wrong with the message, and before the switch is read) |
 | 400, 413 | `invalid_json`, `body_too_large` | A body that is not JSON; over 192 KiB (the removal routes: 64 KiB) |
 | 400 | `invalid_text` | `text` missing, not text or blank |
 | 400 | `text_too_long` with `maxChars: 8000` | Over 8,000 characters once trimmed, counted by characters (Thai as any other) |
@@ -4102,7 +4106,8 @@ nothing is kept for any refusal:
 | 403 | `consent_required` | The shop has not the owner's consent to cloud work: what goes to the model holds the shop's facts and customers' words, so it needs the consent the team's work needs |
 | 404 | `thread_not_found` | `thread` names no thread of this shop (another shop's included) |
 | 409 | `thread_full` with `maxMessages: 1000` | The thread cannot take two more messages |
-| 409 | `threads_full` with `maxThreads: 50` | A new thread, and the shop holds 50 |
+| 409 | `threads_full` with `maxThreads: 50` | A new thread, and the shop holds 50 task threads (companion segments not counted) |
+| 409 | `companion_full` with `maxSegments: 10` | A message to the companion, whose live segment is full, and the shop holds 10 segments |
 | 409 | `files_full` with `maxFiles: 10` | A message with a file, and the thread already holds ten |
 | 429 | `rate_limited` with `retryAfter` and `perHour: 60`, and `retry-after` | The shop's 60th message in the last hour has been let through; `retryAfter` is the seconds until the oldest of them is an hour old |
 | 402 | `budget_exceeded` with `month`, `capSatang`, `spentSatang`, `heldSatang`, `neededSatang` | The gateway: the month's cap is reached |
@@ -4147,6 +4152,20 @@ note is kept nowhere. Full is refused, never trimmed: nothing the owner said is 
 room, because deleting a conversation is the owner's to do. Messages are kept until the owner removes the thread or the shop is
 deleted. Each kept exchange writes `chat.message_sent` naming the thread and the owner's message (`threadId`, `messageId`), and
 each removal `chat.thread_deleted` naming the thread, never a word of either. Nothing about a message is logged.
+
+**The companion** (item 342a, Gate G4 of `docs/decisions/2026-12-05-mobile-redesign.md`; `docs/decisions/342a-companion-thread.md`).
+One conversation with Manut is the shop's for life. A message with `thread: "companion"` goes to it, and so does one naming any of
+its segments by id; the first such message makes it. Who may use it is who may use the chat: the owner, as above. It is kept as
+segments, each an ordinary thread (so read, paged and removed as any thread is) that carries `companion: true`, its `segment` number
+from 1 and, after the first, `continues` naming the segment before it (which may be one the owner has since removed). When the live
+segment, the highest number, cannot take the next two messages, or the next file once it holds ten, the exchange is kept in a new
+segment instead, made in the same transaction as the write: at the commit, after Buddy answered, so two messages arriving at the
+boundary make one new segment between them and neither is lost. The answer's `thread` is the segment the exchange was written to.
+Earlier segments are never written again or trimmed. The model's history crosses the boundary: a segment holding fewer than the 100
+turns read for the model is given the rest from the segment it continues. Companion segments do not count toward the 50 threads,
+so a busy companion never blocks a new task chat; they have their own cap of 10 (10,000 messages), and past it the next message is
+refused 409 `companion_full` with `maxSegments: 10`, before the model is asked, until the owner removes a segment through the
+removal approval above. The export carries every segment with its `companion`, `segment` and `continues`.
 
 **Export and deletion.** The tenant export carries `chat: { threads }`, each thread with every message, oldest first
 (`Thread` with `messages: Message[]`), the owner's words and the `sentOnFrom` and `noted` the views carry, and nothing of any note. Every tenant wipe removes every thread, message, removal approval and the hour's count:

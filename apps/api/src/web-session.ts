@@ -185,6 +185,9 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
 
   // Chat (static paths live here so `/removal` and `/remove` are never matched as a thread id)
   ["/v1/web/chat/threads", { GET: { innerPath: "/v1/chat/threads", query: [], target: callChat } }],
+  // The shop's lifelong conversation with Manut (item 342a). Messages to it go through `/v1/web/chat/messages` with
+  // `thread: "companion"`, a value the field already carries, so that route's allowlist is unchanged.
+  ["/v1/web/chat/companion", { GET: { innerPath: "/v1/chat/companion", query: [], target: callChat } }],
   ["/v1/web/chat/messages", {
     POST: {
       method: "POST",
