@@ -2,8 +2,8 @@
 // the Mac's voice, the chat and the clock. What is sent when, what is read aloud, and that an ask is never answered by
 // voice: it pauses, says so, and goes on only after the person decided with the card.
 import { describe, expect, it } from "vitest";
-import type { Ears, HearCallbacks, Mouth } from "./engine";
-import { createVoiceMode, OFF, PAUSE_MS, step, TICK_MS, WAIT_START_MS, type ModeEffect, type ModeEvent, type ModeState } from "./mode";
+import type { Ears, HearCallbacks, Mouth } from "../src/engine";
+import { createVoiceMode, OFF, PAUSE_MS, step, TICK_MS, WAIT_START_MS, type ModeEffect, type ModeEvent, type ModeState } from "../src/mode";
 
 /** Runs events through `step` from `from`, and gives the state and every effect in order. */
 function walk(events: ModeEvent[], from: ModeState = OFF) {

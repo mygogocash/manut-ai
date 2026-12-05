@@ -3,7 +3,7 @@
 // typing, sending or leaving the chat drops the listening at once, and what is already in the box stays as it is.
 // A controller over the Ears interface (engine.ts), so mic.test.ts drives it with a stand-in instead of a microphone.
 import type { Ears, Hearing } from "./engine";
-import { refusalOf, withHeard, type Refusal, type Route, type Spoken } from "./voice";
+import { refusalOf, withHeard, type Refusal, type Route, type Spoken } from "./rules";
 
 export type MicView = { kind: "off" } | { kind: "starting" } | { kind: "listening"; route: Route } | { kind: "stopping"; route: Route };
 

@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
-import { readPrefs } from "../voice/voice";
+import { readPrefs, readStoredPrefs } from "../voice/voice";
 import { VoicePage } from "./VoicePage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -68,7 +68,8 @@ describe("Settings › Voice, used", () => {
       refuse.mockRestore();
     }
     expect(chosen("voice-lang")).toBe("Thai (ไทย)");
-    expect(readPrefs().lang).toBe("th-TH");
+    expect(readStoredPrefs().lang).toBe("th-TH");
+    expect(readPrefs().lang).toBe("en-US");;
     expect(rowOf("voice-lang").querySelector('[data-testid="row-why"]')?.textContent).toBe(WHY);
     expect(rowOf("voice-lang").querySelector('[data-testid="row-save"]')?.textContent ?? "").not.toContain("Saved");
   });
