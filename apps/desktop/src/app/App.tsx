@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo } from "react";
+import { KitWordsProvider } from "@manut/ui-kit";
 import { unlistedName } from "../lib/lead";
 import "../theme/fonts.css";
 import "../theme/tokens.css";
@@ -16,6 +17,10 @@ import { SideResizer, SideShow, useSideDrag, useSideOnWindow } from "../sidebar/
 import { Chat } from "../chat/Chat";
 import { DetailsFallback } from "./DetailsFallback";
 import { PanelResizer } from "./PanelResizer";
+import { PauseBanner } from "./PauseBanner";
+import { useSharedPause } from "../pages/pauseShared";
+import { kitWords } from "../ui/kitWords";
+import { AppToasts } from "../ui/toasts";
 import { TermMenu } from "../sessions/term/TermMenu";
 import { CloseToasts } from "../sessions/CloseToasts";
 import { WindowNote } from "../windows/WindowNote";
@@ -117,6 +122,8 @@ export function App() {
       },
     };
   }, [s.bots, current]);
+  // the kit's controls say a few words of their own (a field's count, a toast's Undo): in the person's language, made once per language
+  const kitSays = useMemo(() => kitWords(s.ui.lang), [s.ui.lang]);
   // a bot's chat shows its Details and Plans; a SESSIONS chat shows Plans for that session alone
   const onSession = s.ui.view === "session" && !!s.ui.session;
   const panelOpen = s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || onSession);
@@ -130,17 +137,35 @@ export function App() {
   const [sideDrag, setSideDrag] = useSideDrag();
   useSideOnWindow(sideDrag);
 
+  // While everyone is paused the banner is the page's first stop (PauseBanner.tsx), but it stands in the chat column, which a maximised
+  // panel folds away and makes inert, so a pause that arrives gives the column back (the panel stays open) and the person is told, with
+  // Resume in reach. Only the arrival does it: the panel's own button is the person's, and pressing it while paused is theirs to choose
+  // (CodeRabbit, 5 Dec 2026).
+  const team = useSharedPause(s.shops.current);
+  const teamPaused = team?.paused === true;
+  // What the app knows of the shown shop's team, on the window: paused, working, or nothing while nobody has read it. The banner draws nothing
+  // both for a team that works and for one not read yet, so this is how a spec can tell that the banner has read the shop shown before it
+  // says there is no banner (e2e/team-page.spec.ts, CodeRabbit, 5 Dec 2026).
+  const teamKnown = team ? (team.paused ? "paused" : "working") : undefined;
+  useEffect(() => {
+    if (teamPaused && getStore().getState().ui.panelMax) getStore().actions.setPanelMax(false);
+  }, [teamPaused]);
+
   // The first-run setup fills the window, as the canvas's Welcome and Onboarding boards have no side menu. The store
   // still starts behind it (the effect above), so Home and the team are ready when it ends.
   if (firstRun) return <Onboarding />;
 
   return (
     <MentionContext.Provider value={mentions}>
-    <div className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`} data-testid="window" lang={s.ui.lang}>
+    <KitWordsProvider words={kitSays}>
+    <div className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`} data-testid="window" data-team={teamKnown} lang={s.ui.lang}>
       <Sidebar />
       <SideResizer drag={sideDrag} onDrag={setSideDrag} />
       <SideShow />
       <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
+        {/* while everyone is paused, on every page, first in the page: Resume is the first thing the keyboard reaches in the page, after the
+            side menu, which comes before every page (item 327; docs/design/redesign/flows/team.md, "Keyboard and screen reader") */}
+        <PauseBanner />
         {MenuPageView ? <MenuPageView /> : s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
           <AutomationsPage />
         ) : s.ui.view === "plugins" ? (
@@ -208,7 +233,10 @@ export function App() {
       <NewMachineThreadSheet />
       {/* Move to another machine (item 108i), opened from a project's menu: nothing is drawn until it is */}
       <MoveProjectSheet />
+      {/* the app's one shelf of toasts: what a page did, with Undo or a next step, outliving the page that said it (item 327) */}
+      <AppToasts />
     </div>
+    </KitWordsProvider>
     </MentionContext.Provider>
   );
 }
