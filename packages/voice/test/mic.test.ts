@@ -2,9 +2,9 @@
 // was typed, nothing is ever sent, a second press or Esc finishes, typing drops the rest, and a refusal comes back as
 // words to show.
 import { describe, expect, it } from "vitest";
-import type { Ears, HearCallbacks } from "./engine";
-import { createMic, type MicView } from "./mic";
-import type { Spoken } from "./voice";
+import type { Ears, HearCallbacks } from "../src/engine";
+import { createMic, type MicView } from "../src/mic";
+import type { Spoken } from "../src/rules";
 
 /** A stand-in for the shell's listening that a test speaks into. */
 function fakeEars(opts: { refuse?: string } = {}) {
