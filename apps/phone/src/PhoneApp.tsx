@@ -1,7 +1,8 @@
 // The app's one screen (items 240 and 330): the chat-first frame (@manut/mobile-ui/frame, inside this app's host in
-// src/host.tsx) over the shared client the web app's Your Mac pages use, in the web app's tokens (the kit's variables under `.r`, light or dark as the phone is set),
-// with what the app adds around it: Practice mode from the pairing screen ("Try without a Mac", so App Review needs no Mac,
-// docs/ios-design.md question 9), and a way to ask for Face ID again after the person closed it.
+// src/host.tsx) over the shared client the web app's Your Mac pages use, in the web app's tokens (the kit's variables
+// under `.r`, light or dark as the phone is set), with what the app adds around it: Practice mode from the pairing screen
+// ("Try without a Mac", so App Review needs no Mac, docs/ios-design.md question 9), and a way to ask for Face ID again
+// after the person closed it.
 import { Banner, Button } from "@manut/ui-kit";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import type { AppStrings } from "../../web/src/app/strings";
