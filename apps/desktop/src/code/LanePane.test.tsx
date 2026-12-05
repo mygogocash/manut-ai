@@ -665,6 +665,14 @@ describe("Tests", () => {
     expect(html(first)).not.toContain("lane-tests-last");
   });
 
+  it("says a run that came back with the lane's replay finished before the lane was taken up again, not at a time it never had (item 267)", () => {
+    const replayed = tests(ran("pnpm test", true, PASS14).map((ev) => ({ ...ev, replay: true })));
+    expect(words(replayed)).toContain("Tests 14 passed (14)");
+    expect(words(replayed)).toContain("Finished before this lane was taken up again.");
+    expect(words(replayed)).not.toContain("Finished at");
+    expect(words(tests(ran("pnpm test", true, PASS14)))).toContain("Finished at");
+  });
+
   it("never shows a key: not in the command that ran, nor the one that runs, nor a test's name", () => {
     const named = ` FAIL  a.test.ts > sends ${KEY} to the api\n      Tests  1 failed (1)\n`;
     const out = html(tests([...ran(`API_KEY=${KEY} pnpm test`, false, named), { event: "tool.start", tool_id: "t2", name: "terminal", detail: `vitest run --token ${KEY}` }]));

@@ -118,6 +118,7 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.pane.tests.none": "このレーンではまだテストを実行していません。",
   "lane.pane.tests.running": "テストを実行中です。",
   "lane.pane.tests.at": "{time} に終わりました。",
+  "lane.pane.tests.atReplayed": "このレーンを再び引き継ぐ前に終わりました。",
   "lane.pane.tests.stale": "この実行のあとにファイルが変わったため、結果は古いコードのものです。",
   "lane.pane.tests.output": "実行が出力した内容の末尾",
   "lane.pane.why.no_output": "エージェントが実行の出力を渡しませんでした。",
