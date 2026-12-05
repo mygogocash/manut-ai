@@ -18,7 +18,7 @@ import {
 } from "@manut/approval-core";
 import { indexRequest, isReportableRequestId, OPEN_WINDOW_MS, reportGone } from "./approval-index";
 import { readJsonBody } from "./body";
-import { FEED_QUIET_MS, touchFeed } from "./feed-touch";
+import { FEED_QUIET_MS, notifyEvent, touchFeed } from "./feed-touch";
 import { BOOKS_KIND, booksDetail, booksPayloadOf, SHEETS_APPEND, type BooksDetail } from "./books-detail";
 import {
   BROWSER_SUBMIT,
@@ -734,9 +734,30 @@ export class TaskObject extends DurableObject {
   /// first, and the desktops' one-minute read stands whatever becomes of it. This is the one extra call the feed costs a
   /// task, and none while the shop has nobody following it, beyond one a minute.
   override async fetch(request: Request): Promise<Response> {
+    // A write that leaves the task failed, from any state but failed, is a job its owner hears of by push (item 349,
+    // workspace-push.ts). The state before is read only for writes, and both reads are the object's own storage.
+    const before = request.method === "GET" ? null : await this.stateNow().catch(() => null);
     const response = await this.route(request);
     if (response.ok && touchesFeed(request.method, new URL(request.url).pathname)) this.touchFeed(request);
+    if (request.method !== "GET" && response.ok && before !== "failed") this.pushIfFailed(request);
     return response;
+  }
+
+  /// The task's state as stored, read without the legacy migration `load` may write, or null with no task.
+  private async stateNow(): Promise<string | null> {
+    const doc = await this.ctx.storage.get<TaskDocJSON>("task");
+    if (doc) return doc.state;
+    return (await this.ctx.storage.get<TaskRecordJSON>("record"))?.state ?? null;
+  }
+
+  /// Tells the task's workspace that its job failed, if it did. Never waited on, and it can fail nothing: the push is a
+  /// nudge, and the task's own answer stands whatever becomes of it.
+  private pushIfFailed(request: Request): void {
+    this.ctx.waitUntil((async () => {
+      const doc = await this.load();
+      if (doc?.state !== "failed") return;
+      await notifyEvent(this.tenantEnv, this.ownerOf(doc, request), "job_failed");
+    })().catch(() => undefined));
   }
 
   /// Tells the task's shop that the task changed, unless the shop said a moment ago that nobody follows it. The shop is

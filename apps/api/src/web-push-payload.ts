@@ -1,0 +1,113 @@
+import { base64UrlDecode } from "./auth";
+
+/// An encrypted Web Push payload (RFC 8291, "Message Encryption for Web Push", with RFC 8188's `aes128gcm` coding), for
+/// the workspace's pushes (item 349, workspace-push.ts).
+///
+/// The relay's pushes carry nothing at all (web-push.ts), which is right while there is only one thing a push can mean.
+/// Since item 349 a browser can be woken for two reasons, its Mac or its workspace, and one browser holds one push
+/// subscription for both, so its service worker cannot tell them apart from an empty push. A workspace push therefore
+/// carries a marker and one count, `{"v":1,"k":"workspace","n":3}`, and nothing else (workspace-push.ts builds it), and
+/// RFC 8291 makes even that unreadable to the push service: only the browser that subscribed holds the key to open it.
+///
+/// The steps are the RFC's section 3.4, with WebCrypto's HKDF in place of its HMAC chain (HKDF-Extract then -Expand
+/// with one block is exactly that chain):
+/// 1. a fresh ECDH key pair for this one message, and the shared secret with the browser's key (`p256dh`);
+/// 2. `IKM = HKDF(salt = auth secret, ikm = shared secret, info = "WebPush: info\0" || ua_public || as_public, 32)`;
+/// 3. a fresh 16-byte salt, `CEK = HKDF(salt, IKM, "Content-Encoding: aes128gcm\0", 16)` and
+///    `NONCE = HKDF(salt, IKM, "Content-Encoding: nonce\0", 12)`;
+/// 4. one record: the plaintext, the last-record delimiter 0x02, sealed with AES-128-GCM;
+/// 5. the body: salt, record size (4096, big-endian), key id length 65, our public key, then the record.
+///
+/// Nothing here logs a key or a payload.
+
+/// The browser's subscription keys as `PushSubscription.toJSON()` gives them: `p256dh`, base64url of its 65-byte P-256
+/// point, and `auth`, base64url of its 16-byte secret.
+export type PushKeys = { readonly p256dh: string; readonly auth: string };
+
+const RECORD_SIZE = 4096;
+/// The most a payload may be: one record, less the delimiter and AES-GCM's 16-byte tag. A workspace payload is some 30.
+const MAX_PLAINTEXT = RECORD_SIZE - 17;
+
+/// Whether `value` holds subscription keys of the right shape: a 65-byte uncompressed point and a 16-byte secret, in
+/// base64url without padding.
+export function pushKeysOk(value: unknown): value is PushKeys {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const { p256dh, auth } = value as Record<string, unknown>;
+  if (typeof p256dh !== "string" || typeof auth !== "string") return false;
+  if (!/^[A-Za-z0-9_-]{87}$/.test(p256dh) || !/^[A-Za-z0-9_-]{22}$/.test(auth)) return false;
+  try {
+    const point = base64UrlDecode(p256dh);
+    return point.byteLength === 65 && point[0] === 0x04 && base64UrlDecode(auth).byteLength === 16;
+  } catch {
+    return false;
+  }
+}
+
+function utf8(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
+}
+
+function concat(...parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.byteLength;
+  }
+  return out;
+}
+
+/// WebCrypto's types want an `ArrayBuffer`-backed view; every array here is one, and this says so once.
+function bytes(view: Uint8Array): Uint8Array<ArrayBuffer> {
+  return view as Uint8Array<ArrayBuffer>;
+}
+
+/// ECDH's derive parameters. WebCrypto names the other side's key `public`, which the Workers types spell `$public` since
+/// `public` is a reserved word in their generator; the runtime reads the standard name, so the object is made with it.
+export function ecdh(other: CryptoKey): SubtleCryptoDeriveKeyAlgorithm {
+  return { name: "ECDH", public: other } as unknown as SubtleCryptoDeriveKeyAlgorithm;
+}
+
+/// HKDF-SHA-256 of `length` bytes.
+export async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, length: number): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey("raw", bytes(ikm), "HKDF", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: bytes(salt), info: bytes(info) }, key,
+    length * 8);
+  return new Uint8Array(bits);
+}
+
+/// The content key and nonce for one message, from the shared secret, both public keys, the auth secret and the salt.
+/// Exported so the tests can open what `encryptPayload` sealed, as a browser does, with the browser's own private key.
+export async function contentKeys(sharedSecret: Uint8Array, auth: Uint8Array, uaPublic: Uint8Array, asPublic: Uint8Array,
+  salt: Uint8Array): Promise<{ cek: Uint8Array; nonce: Uint8Array }> {
+  const ikm = await hkdf(auth, sharedSecret, concat(utf8("WebPush: info\0"), uaPublic, asPublic), 32);
+  const cek = await hkdf(salt, ikm, utf8("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdf(salt, ikm, utf8("Content-Encoding: nonce\0"), 12);
+  return { cek, nonce };
+}
+
+/// `plaintext` sealed for the browser whose keys are `keys`, as the body of one `aes128gcm` push, or null when the keys
+/// cannot be used or the plaintext is too long for one record.
+export async function encryptPayload(keys: PushKeys, plaintext: Uint8Array): Promise<Uint8Array | null> {
+  if (!pushKeysOk(keys) || plaintext.byteLength > MAX_PLAINTEXT) return null;
+  try {
+    const uaPublic = base64UrlDecode(keys.p256dh);
+    const auth = base64UrlDecode(keys.auth);
+    const browser = await crypto.subtle.importKey("raw", bytes(uaPublic), { name: "ECDH", namedCurve: "P-256" }, false, []);
+    const ours = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+    const asPublic = new Uint8Array((await crypto.subtle.exportKey("raw", ours.publicKey)) as ArrayBuffer);
+    const shared = new Uint8Array(await crypto.subtle.deriveBits(ecdh(browser), ours.privateKey, 256));
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const { cek, nonce } = await contentKeys(shared, auth, uaPublic, asPublic, salt);
+    const key = await crypto.subtle.importKey("raw", bytes(cek), "AES-GCM", false, ["encrypt"]);
+    const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: bytes(nonce) }, key,
+      bytes(concat(plaintext, new Uint8Array([2])))));
+    const header = new Uint8Array(21);
+    header.set(salt, 0);
+    new DataView(header.buffer).setUint32(16, RECORD_SIZE);
+    header[20] = asPublic.byteLength;
+    return concat(header, asPublic, sealed);
+  } catch {
+    return null;
+  }
+}
