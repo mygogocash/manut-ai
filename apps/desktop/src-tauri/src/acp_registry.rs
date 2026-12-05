@@ -837,6 +837,9 @@ mod tests {
         custom_agents::confirm_add(&home, &card.entry, Os::Unix, any).unwrap();
         let mine = custom_agents::load(&home, Os::Unix, any).agents;
         assert_eq!(mine, vec![card.entry.clone()]);
+        // item 263: its chat row is a hand-added agent's, held to the mode its conversation opens in, with no other rule
+        let row = custom_agents::adapter_row(&mine[0]);
+        assert!(row.holds_opening && row.asks_in.is_empty() && row.settings.is_empty() && row.ask_switches.is_empty() && row.rules.is_none());
         let after = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &mine);
         assert_eq!((state_of(&after, "goose").state, state_of(&after, "goose").note.as_str()), (State::Yours, "goose"));
         assert_eq!(preview_in(&home, state_of(&after, "goose"), &pin.tag, &dirs, Os::Unix, any).unwrap_err(), "why:dup");
