@@ -5,8 +5,10 @@ import { whenText } from "@manut/format";
 import type { Machines } from "@manut/machine-client";
 import { Banner, BrokenLinkIcon, Button, CloudOffIcon, EmptyState, Pulse, Skeleton, Tag, type TagTone } from "@manut/ui-kit";
 import type { ReactNode } from "react";
+import { CloudAccount } from "../cloud/CloudAccount";
 import { useMobileHost } from "../host";
 import { NewThread } from "../mac/MachineWork";
+import { OfflineStorage } from "../offline/OfflineStorage";
 import { Notify } from "../mac/Notify";
 import { fill, type FrameWords, type MobileStrings } from "../strings/frame";
 import type { MacStrings } from "../strings/mac";
@@ -203,13 +205,16 @@ export function NeedsPage({ s, words, machines, chats, multi, settled, now, go }
 }
 
 /** More: the Your Mac page as it was (the Macs, pairing another, each one's controls), with no chat list of its own, since
- *  the drawer has them. The page is the host's (host.tsx `YourMac`). */
+ *  the drawer has them. The page is the host's (host.tsx `YourMac`). Below it, the account card and Settings › Storage
+ *  (item 345), each drawn only where the host has a cloud or a store. */
 export function MorePage({ machines, now }: { machines: Machines; now: () => number }) {
   const { YourMac } = useMobileHost();
   return (
     <div className="pf-scroll">
       <div className="pf-page pf-more">
         <YourMac machines={machines} chats={false} now={now} />
+        <CloudAccount />
+        <OfflineStorage />
       </div>
     </div>
   );
