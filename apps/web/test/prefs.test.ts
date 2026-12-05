@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   applyMobilePrefsPatch,
+  createMobilePrefsStore,
   createWebPrefsStore,
   DEFAULT_MOBILE_PREFS,
   localStoragePrefsBacking,
@@ -23,6 +24,7 @@ import {
   validateMobilePrefsStrict,
   WEB_PREFS_STORAGE_KEY,
   type MobilePrefs,
+  type MobilePrefsBacking,
   type PinnableTab,
   type WebPrefsStorage,
 } from "../src/app/prefs";
@@ -405,5 +407,66 @@ describe("review fixes for the web store (item 335c)", () => {
     await Promise.all([loading, last]);
     expect(store.get()).toMatchObject({ theme: "system", tabLabels: DEFAULT_MOBILE_PREFS.tabLabels, textSize: "large" });
     expect(parseMobilePrefs(storage.data.get(WEB_PREFS_STORAGE_KEY))).toMatchObject({ theme: "system", textSize: "large" });
+  });
+});
+
+describe("review fixes for the store's first write (item 335c, CodeRabbit round 3)", () => {
+  function asyncBacking(stored: string | null, failReads: number) {
+    let reads = failReads;
+    const state = { stored, writes: 0, removes: 0 };
+    const backing: MobilePrefsBacking = {
+      read: async () => {
+        if (reads > 0) {
+          reads -= 1;
+          throw new Error("read failed");
+        }
+        return state.stored;
+      },
+      write: async (document) => {
+        state.writes += 1;
+        state.stored = document;
+      },
+      remove: async () => {
+        state.removes += 1;
+        state.stored = null;
+      },
+    };
+    return { backing, state };
+  }
+
+  it("never replaces stored prefs with defaults when the first read fails, and retries the read before writing", async () => {
+    const saved = serializeMobilePrefs({ ...DEFAULT_MOBILE_PREFS, theme: "dark", tabLabels: true });
+    const { backing, state } = asyncBacking(saved, 1);
+    const store = createMobilePrefsStore(backing);
+    await store.update({ textSize: "large" });
+    expect(store.get()).toMatchObject({ theme: "dark", tabLabels: true, textSize: "large" });
+    expect(parseMobilePrefs(state.stored)).toMatchObject({ theme: "dark", tabLabels: true, textSize: "large" });
+  });
+
+  it("holds the write back while every read fails, so storage keeps what it had", async () => {
+    const saved = serializeMobilePrefs({ ...DEFAULT_MOBILE_PREFS, theme: "dark" });
+    const { backing, state } = asyncBacking(saved, 5);
+    const store = createMobilePrefsStore(backing, { onError: () => {} });
+    await store.update({ textSize: "large" });
+    expect(state.writes).toBe(0);
+    expect(state.stored).toBe(saved);
+    expect(store.get().textSize).toBe("large");
+  });
+
+  it("keeps a reset made by a subscriber during the first update", async () => {
+    const saved = serializeMobilePrefs({ ...DEFAULT_MOBILE_PREFS, tabLabels: true });
+    const { backing, state } = asyncBacking(saved, 0);
+    const store = createMobilePrefsStore(backing);
+    let once = true;
+    let resetting: Promise<unknown> = Promise.resolve();
+    store.subscribe(() => {
+      if (!once) return;
+      once = false;
+      resetting = store.reset();
+    });
+    await Promise.all([store.update({ theme: "dark" }), store.load()]);
+    await resetting;
+    expect(store.get()).toEqual(DEFAULT_MOBILE_PREFS);
+    expect(state.stored).toBeNull();
   });
 });

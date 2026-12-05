@@ -392,10 +392,15 @@ export function createMobilePrefsStore(
     options?.onError?.(error);
   };
 
+  // True only once storage was read successfully (a readSync that returned counts). A write before that would replace
+  // stored values that were never read with defaults plus a patch, so writes retry the read first and hold back if it fails.
+  let hydrated = false;
+
   let current: MobilePrefs = DEFAULT_MOBILE_PREFS;
   if (backing?.readSync) {
     try {
       current = parseMobilePrefs(backing.readSync());
+      hydrated = true;
     } catch (error) {
       report(error);
       current = DEFAULT_MOBILE_PREFS;
@@ -423,6 +428,30 @@ export function createMobilePrefsStore(
     return next;
   };
 
+  // One read of storage with the replay of every mutation made since the last successful read. Runs inside the queue.
+  // Returns whether the read succeeded.
+  const readAndReplay = async (): Promise<boolean> => {
+    if (!backing) return false;
+    try {
+      const raw = await backing.read();
+      let next = parseMobilePrefs(raw);
+      // Replay any explicit user mutations made before the read succeeded so neither persisted prefs nor the person's
+      // tap are lost.
+      for (const op of pendingDuringLoad) {
+        next = op.kind === "reset" ? DEFAULT_MOBILE_PREFS : applyMobilePrefsPatch(next, op.patch);
+      }
+      hydrated = true;
+      if (!mobilePrefsEqual(current, next)) {
+        current = next;
+        notify();
+      }
+      return true;
+    } catch (error) {
+      report(error);
+      return false;
+    }
+  };
+
   const load = (): Promise<MobilePrefs> => {
     if (!backing) return Promise.resolve(current);
     hydrationStarted = true;
@@ -430,22 +459,11 @@ export function createMobilePrefsStore(
     inFlightLoads += 1;
     return enqueue(async () => {
       try {
-        const raw = await backing.read();
-        let hydrated = parseMobilePrefs(raw);
-        // Replay any explicit user mutations made while the async read was in flight so neither persisted prefs nor
-        // the person's tap are lost.
-        for (const op of pendingDuringLoad) {
-          hydrated = op.kind === "reset" ? DEFAULT_MOBILE_PREFS : applyMobilePrefsPatch(hydrated, op.patch);
-        }
-        if (!mobilePrefsEqual(current, hydrated)) {
-          current = hydrated;
-          notify();
-        }
-      } catch (error) {
-        report(error);
+        await readAndReplay();
       } finally {
         inFlightLoads -= 1;
-        if (inFlightLoads === 0) pendingDuringLoad = [];
+        // Mutations stay recorded until a read has succeeded, so a later retry can still replay them.
+        if (inFlightLoads === 0 && hydrated) pendingDuringLoad = [];
       }
       return current;
     });
@@ -466,34 +484,41 @@ export function createMobilePrefsStore(
       if (backing && !hydrationStarted && hasEffectivePatch(patch)) void load();
       const next = applyMobilePrefsPatch(current, patch);
       const changed = !mobilePrefsEqual(current, next);
-      if (changed) {
-        current = next;
-        notify();
-      }
-      if (inFlightLoads > 0) {
+      if (changed) current = next;
+      const recording = inFlightLoads > 0 || (backing !== null && !hydrated);
+      let queued: Promise<MobilePrefs> | null = null;
+      if (recording) {
         // A patch with no valid field changes no hydrated state either, so it must not create storage.
-        if (!hasEffectivePatch(patch)) return Promise.resolve(current);
-        pendingDuringLoad.push({ kind: "patch", patch: copyPatch(patch) });
+        if (hasEffectivePatch(patch)) pendingDuringLoad.push({ kind: "patch", patch: copyPatch(patch) });
+        else queued = Promise.resolve(current);
       } else if (!changed) {
-        return Promise.resolve(current);
+        queued = Promise.resolve(current);
       }
-      if (!backing) return Promise.resolve(current);
-      const opId = ++latestMutationId;
-      return enqueue(async () => {
-        // Coalesce rapid updates: a newer mutation or reset queued right behind this one will write the final state.
-        if (opId !== latestMutationId && opId > loadBarrierId) return current;
-        try {
-          await backing.write(serializeMobilePrefs(current));
-        } catch (error) {
-          report(error);
-        }
-        return current;
-      });
+      if (!queued && !backing) queued = Promise.resolve(current);
+      if (!queued && backing) {
+        const opId = ++latestMutationId;
+        // The write is queued before listeners run, so a subscriber that resets during notify queues its removal after it
+        // and the replay keeps the order the person saw.
+        queued = enqueue(async () => {
+          // Coalesce rapid updates: a newer mutation or reset queued right behind this one will write the final state.
+          if (opId !== latestMutationId && opId > loadBarrierId) return current;
+          // Never write over storage that was not read: retry the read, and hold the write back if it still fails.
+          if (!hydrated && !(await readAndReplay())) return current;
+          try {
+            await backing.write(serializeMobilePrefs(current));
+          } catch (error) {
+            report(error);
+          }
+          return current;
+        });
+      }
+      if (changed) notify();
+      return queued ?? Promise.resolve(current);
     },
     reset: () => {
       const changed = !mobilePrefsEqual(current, DEFAULT_MOBILE_PREFS);
       if (changed) current = DEFAULT_MOBILE_PREFS;
-      if (inFlightLoads > 0) {
+      if (inFlightLoads > 0 || (backing !== null && !hydrated)) {
         pendingDuringLoad.push({ kind: "reset" });
       }
       if (!backing) {
