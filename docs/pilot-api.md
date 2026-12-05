@@ -2200,6 +2200,37 @@ order and the order of refusals are the ones above, and the desktop and the web 
   one call per task the shop ever had. A read now makes a few calls to the shop's own object and one per task with
   something to read.
 
+## Workspace notifications
+
+Item 349 (`apps/api/src/notify.ts`, `apps/api/src/workspace-push.ts`; decisions in `docs/decisions/349-cloud-push.md`).
+The relay already wakes a person's phone when their Mac needs them; this does the same when the workspace in the cloud has
+something waiting: an approval asked, new first-week questions, a job that failed, a routine that stopped.
+
+- **Who.** A shop session only, an owner's (`mos1.`) or a helper's (`mhs1.`), each for themselves (`callerOf`). The shop's
+  own session answers 403 `not_a_shop_session`; no session, 401. Any query string is 400.
+- `GET /v1/notify`: `{ on, quietHours: { start, end }, timeZone, device: { web, apns }, available: { webPush, apns }, kinds }`.
+  `available.webPush` is the push key's public half a browser subscribes with (the relay's key), or null; `available.apns`
+  is `"on"` only while `APNS_ENABLED` is "1" and the Apple key is set (item 243). `kinds` is what this person hears of: the
+  owner all four, a helper `["approval"]`.
+- `PUT /v1/notify/prefs` with exactly `{ on }` or `{ on, quietHours }` (`HH:MM` each; equal start and end mean none).
+  On by default, quiet 22:00 to 08:00 Bangkok (`@manut/notify-rules`).
+- `POST /v1/notify/device` with `{ web?, apns? }`: `web` is `{ endpoint, p256dh, auth }` (a push service's address and the
+  subscription's keys), `apns` is `{ token, env }`; null removes that part. Kept under this session's hash, so it goes when
+  the session ends (sign-out, a helper's removal, an unlink, expiry), and a push service's 404 or 410 or APNs's 410 forgets it.
+- `POST /v1/notify/device/remove` with `{}`: forgets this session's device.
+- **Web app.** `GET /v1/web/notify?shop=`, `PUT /v1/web/notify/prefs` (`{ shop, on, quietHours? }`), `POST
+  /v1/web/notify/device` (`{ shop, web }`, a browser subscription only) and `POST /v1/web/notify/device/remove`
+  (`{ shop }`), under the shop cookie's session. Web sign-out ends those sessions, and their registrations with them.
+- **Sending.** Each event only adds to the workspace's count; the TenantObject's alarm sends once a burst is a minute old,
+  one push per device saying how many (capped at 99). Nothing is sent to a person who turned it off or during their quiet
+  hours, and nothing is held for later. Without a push key and with APNs off, nothing is sent and nothing fails; a failed
+  push never fails or retries the event.
+- **Zero content** (RT-11). A Web Push body is `{"v":1,"k":"workspace","n":N}`, sealed for the one browser (RFC 8291,
+  `aes128gcm`, topic `manut-workspace`); the app shows "Manut AI needs you" and "N new things wait for you", and opening it
+  opens Needs you. An APNs alert is `title-loc-key` "Manut AI needs you", `loc-key` "One new thing waits for you" or "%@ new
+  things wait for you" with the count, collapse id `manut-workspace`, and `manut: { v: 1, open: "needs" }`. No name, words,
+  amount, id or action; nothing is approved from a notification.
+
 ## The shop's live feed
 
 `GET /v1/feed` (`apps/api/src/feed.ts`, December item 61), opened with a one-use ticket from `POST /v1/feed/ticket`: a

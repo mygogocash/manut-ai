@@ -11,6 +11,7 @@ import { Loading, Notice, OWNER_CARD as CARD, Pulse, whenText } from "../ui/owne
 import { answeredWords, askParts, AskCard, outcomeWords, type Tone } from "./AskCard";
 import { askId, type Outcome } from "./asks";
 import { MacTab } from "./mac/MacTab";
+import { browserSubscriber, type Subscriber, WorkspaceNotify } from "./WorkspaceNotify";
 import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
 import { decideAsk, isOver, readInFull, readNeeds, type Ask, type NeedsRead } from "./needs";
 import type { ShellView } from "./OwnerShell";
@@ -121,6 +122,8 @@ export function OwnerApp() {
   const readSeq = useRef(0);
   // The Your Mac tab's backend, made once: practice mode's pretend Mac, or the relay on this origin.
   const [mac] = useState(() => macSetup(mode, s.mac.passkeyName));
+  // The browser's push subscription for the workspace notifications row (item 349), made once.
+  const [subscriber] = useState(browserSubscriber);
   // A pairing link the page was opened with, taken out of the address as soon as the page runs.
   const [opened, setOpened] = useState<OpenedLink | null>(null);
   useEffect(() => {
@@ -305,6 +308,8 @@ export function OwnerApp() {
           signingOut={signingOut}
           signOutError={signOutError}
           onSignOut={() => void signOut()}
+          api={api}
+          subscriber={subscriber}
         />
       );
       break;
@@ -340,6 +345,8 @@ export function OwnerApp() {
           signingOut={signingOut}
           signOutError={signOutError}
           onSignOut={() => void signOut()}
+          api={api}
+          subscriber={subscriber}
         />
       ) : (
         body
@@ -472,6 +479,9 @@ type SignedInProps = {
   signingOut: boolean;
   signOutError: string | null;
   onSignOut: () => void;
+  /// For the workspace notifications row on each workspace (item 349).
+  api: PilotApi;
+  subscriber: Subscriber;
 };
 
 /// The four tabs of a signed-in person, as the phone board has them: Today, Needs you, Chat, and their Shops.
@@ -617,7 +627,7 @@ function RecentRow({ s, ask }: { s: AppStrings; ask: Ask }) {
 }
 
 /// The shops the person is in, what they are there, and signing out.
-function Shops({ s, shops, signingOut, signOutError, onSignOut, live }: SignedInProps) {
+function Shops({ s, shops, signingOut, signOutError, onSignOut, live, api, subscriber }: SignedInProps) {
   return (
     <>
       <h1 style={{ margin: 0, fontSize: 24, fontWeight: 600, letterSpacing: "-.03em" }}>{s.shopsTitle}</h1>
@@ -640,6 +650,7 @@ function Shops({ s, shops, signingOut, signOutError, onSignOut, live }: SignedIn
                 {s.shopNotReady}
               </p>
             )}
+            {shop.ready && <WorkspaceNotify s={s} api={api} shop={shop.id} subscriber={subscriber} />}
           </li>
         ))}
       </ul>

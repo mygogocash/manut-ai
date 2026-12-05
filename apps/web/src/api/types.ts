@@ -540,6 +540,10 @@ export type WebDecision = { shop: string; requestId: string; optionId: string; s
 /// (src/app/asks.ts), since every answer of the decision route's table is one to show.
 export type WebAnswer = { status: number; body: unknown };
 
+/// A browser's push subscription as the workspace's notifications take it (item 349): its address on a push service and
+/// the two keys a push is sealed with, as `PushSubscription.toJSON()` gives them.
+export type WebPushSubscription = { endpoint: string; p256dh: string; auth: string };
+
 /// Who set a shop's monthly model cap, and when. `setBy` is the operator's Cloudflare Access email, and null for a
 /// service token (and in practice mode, whose key has no identity).
 export type ModelCapOverride = { capSatang: number; setAt: string; setBy: string | null };
@@ -1067,6 +1071,13 @@ export interface PilotApi {
   webDecide(input: WebDecision): Promise<WebAnswer>;
   /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds and clears its cookies.
   webSignOut(): Promise<void>;
+  /// Workspace notifications (item 349; docs/pilot-api.md, "Workspace notifications"), each resolving as `webApprovals`
+  /// does: `GET /v1/web/notify?shop=`, the person's settings and this browser's registration; `PUT /v1/web/notify/prefs`
+  /// with exactly `{ shop, on }`; and `POST /v1/web/notify/device` with exactly `{ shop, web }`, this browser's
+  /// subscription (its address and keys) or null to remove it.
+  webNotify(shop: string): Promise<WebAnswer>;
+  webNotifyPrefs(shop: string, on: boolean): Promise<WebAnswer>;
+  webNotifyDevice(shop: string, web: WebPushSubscription | null): Promise<WebAnswer>;
 
   /// Owner messages on LINE (docs/pilot-api.md): whether they are on, and Manut AI's own account.
   getOwnerLine(): Promise<OwnerLineStatus>;
