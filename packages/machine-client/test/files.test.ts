@@ -4,7 +4,7 @@
 // answers this same code through the real relay in apps/api/test/remote-mac.test.ts.
 import { answerOption, importSharedSecret, toBase64Url, type Grant } from "@manut/remote-channel";
 import { describe, expect, it, vi } from "vitest";
-import { FILES_MAX, lanePath, readFileList, readFileView } from "../src/files";
+import { FILES_MAX, SAVE_MAX_BYTES, lanePath, readFileList, readFileView, readSaved, saveFits, textHash } from "../src/files";
 import { PasskeyCancelled } from "../src/passkeys";
 import { CLEAR_MS, MacRemote, type MacBackend, type MacView } from "../src/remote";
 import type { MacLink, Message, SessionEnd } from "../src/session";
@@ -13,7 +13,7 @@ import { ManualClock, StandInPasskeys, settle } from "./kit";
 
 const LANE = "agent:fix-cart";
 const BINDING = "channel:one";
-const HASH = "a".repeat(64);
+const HASH = "a".repeat(64), SAVED = "b".repeat(64), THEIRS = "c".repeat(64);
 const CART = "export const total = 0;\n";
 const PATHS = ["src/cart.ts", "README.md"];
 const WORK: Grant = { level: "work", terminal: false, manage: false };
@@ -94,9 +94,10 @@ async function setup() {
   const clock = new ManualClock(), vault = memoryVault(), passkeys = new StandInPasskeys(), links: FakeLink[] = [];
   const state = {
     grant: WORK,
-    requests: ["list", "open", "catchup", "status", "files_list", "file_read", "send"],
+    requests: ["list", "open", "catchup", "status", "files_list", "file_read", "file_save", "send"],
     list: (): Message | null => ({ t: "files_list", files: { paths: PATHS, cut: false } }),
     read: (m: Message): Message | null => ({ t: "done", file: file(String(m.path)) }),
+    save: (_m: Message): Message | null => ({ t: "done", saved: { status: "saved", hash: SAVED } }),
     hold: null as Promise<void> | null,
   };
   const status = (): Message => ({ t: "status", grant: state.grant, requests: state.requests, binding: BINDING,
@@ -112,6 +113,9 @@ async function setup() {
         // The session's passkey, as the machine asks for it outside Work's grace.
         if (!m.passkey) return { t: "challenge", binding: BINDING, revision: 1, nonce: toBase64Url(new Uint8Array(32).fill(5)), expiresAt: clock.now + 60_000, option: await answerOption(JSON.stringify(["file_read", { chat: m.chat, path: m.path }])) };
         await state.hold; return state.read(m);
+      case "file_save":
+        if (!m.passkey) return { t: "challenge", binding: BINDING, revision: 1, nonce: toBase64Url(new Uint8Array(32).fill(6)), expiresAt: clock.now + 60_000, option: await answerOption(JSON.stringify(["file_save", { chat: m.chat, path: m.path, content: m.content, hash: m.hash }])) };
+        await state.hold; return state.save(m);
       default: return null;
     }
   };
@@ -352,5 +356,235 @@ describe("a remote lane's files", () => {
     expect(await t.remote.forget()).toBe(true);
     expect(t.remote.view).toEqual({ phase: "unpaired", failed: null });
     t.remote.dispose();
+  });
+});
+
+// Item 278i: saving from afar (part 15). Work and Terminal, the session's passkey, the hash the file was opened with, 165's
+// conflict, a save the link cut never sent again, and edits that are the person's own until they save or discard them.
+const TERMINAL: Grant = { level: "work", terminal: true, manage: false };
+const draftsOf = (s: Setup) => paired(s.remote.view).drafts ?? [];
+
+/// The cart file open, with Terminal, ready to edit.
+async function editing() {
+  const s = await setup();
+  grant(s, TERMINAL);
+  await s.remote.listFiles();
+  await s.remote.openFile("src/cart.ts");
+  return s;
+}
+
+describe("saving a remote lane's file", () => {
+  it("checks a save's text and answer as the machine does", async () => {
+    expect(saveFits("a".repeat(SAVE_MAX_BYTES))).toBeNull();
+    expect(saveFits("a".repeat(SAVE_MAX_BYTES + 1))).toBe("too_large");
+    expect(saveFits("ก".repeat(90_000))).toBe("too_large");
+    expect(saveFits("half \ud800 pair")).toBe("malformed");
+    expect(saveFits("lone \udc00")).toBe("malformed");
+    expect(saveFits("whole 😀 pair")).toBeNull();
+    expect(readSaved({ status: "saved", hash: SAVED })).toEqual({ status: "saved", hash: SAVED });
+    for (const raw of [null, { status: "written", hash: SAVED }, { status: "saved", hash: "A".repeat(64) }, { status: "conflict" }]) expect(readSaved(raw)).toBeNull();
+    // the machine's shell's hash: SHA-256 of the UTF-8 bytes in lower-case hex
+    expect(await textHash("")).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  });
+
+  it("saves the edits with the session's passkey, naming the hash the file was opened with, and the edits then go", async () => {
+    const s = await editing();
+    try {
+      s.remote.editFile("export const total = 1;\n");
+      expect(draftsOf(s)).toEqual([{ chat: LANE, path: "src/cart.ts", text: "export const total = 1;\n", base: HASH, state: "editing", theirs: null, found: null, gone: false }]);
+      await s.remote.saveFile();
+      expect(sent(s, "file_save").map((m) => [m.chat, m.path, m.content, m.hash, m.passkey !== undefined])).toEqual([
+        [LANE, "src/cart.ts", "export const total = 1;\n", HASH, false], [LANE, "src/cart.ts", "export const total = 1;\n", HASH, true]]);
+      expect(s.passkeys.signed.map((p) => p.purpose)).toEqual(["file_read", "file_save"]);
+      expect(draftsOf(s)).toEqual([]);
+      expect(filesOf(s)?.file).toMatchObject({ content: "export const total = 1;\n", hash: SAVED });
+    } finally { s.remote.dispose(); }
+  });
+
+  it("takes no edits without Terminal or of a file with no hash, and sends no save that cannot be taken", async () => {
+    const s = await setup();
+    try {
+      await s.remote.listFiles();
+      await s.remote.openFile("src/cart.ts");
+      // Work alone: the file is read only
+      s.remote.editFile("x");
+      expect(draftsOf(s)).toEqual([]);
+      grant(s, TERMINAL);
+      // a masked or cut file comes with no hash, and is never the source of a save
+      s.state.read = (m) => ({ t: "done", file: file(String(m.path), { hash: undefined, content: "TOKEN=••••" }) });
+      await s.remote.openFile("README.md");
+      s.remote.editFile("TOKEN=mine");
+      expect(draftsOf(s)).toEqual([]);
+      s.state.read = (m) => ({ t: "done", file: file(String(m.path)) });
+      await s.remote.openFile("src/cart.ts");
+      s.remote.editFile("a".repeat(SAVE_MAX_BYTES + 1));
+      await s.remote.saveFile();
+      expect(paired(s.remote.view).operation.note).toBe("too_large");
+      // Terminal taken away with edits waiting: they stay, and no save goes
+      grant(s, WORK);
+      await s.remote.saveFile();
+      expect(sent(s, "file_save")).toEqual([]);
+      expect(draftsOf(s)).toHaveLength(1);
+    } finally { s.remote.dispose(); }
+  });
+
+  it("shows 165's banner for a changed file: Keep editing, Overwrite against the new hash by the press, Load from the machine", async () => {
+    const s = await editing();
+    try {
+      s.state.save = () => ({ t: "done", saved: { status: "conflict", hash: THEIRS } });
+      s.remote.editFile("mine");
+      await s.remote.saveFile();
+      expect(draftsOf(s)[0]).toMatchObject({ state: "conflict", theirs: THEIRS, base: HASH, text: "mine" });
+      s.remote.keepEditing();
+      expect(draftsOf(s)[0]).toMatchObject({ state: "editing", theirs: null });
+      await s.remote.saveFile();
+      expect(sent(s, "file_save").at(-1)?.hash).toBe(HASH);
+      s.state.save = () => ({ t: "done", saved: { status: "saved", hash: SAVED } });
+      await s.remote.overwriteFile();
+      expect(sent(s, "file_save").at(-1)).toMatchObject({ content: "mine", hash: THEIRS });
+      expect(draftsOf(s)).toEqual([]);
+      // Load: the edits go and the file is read again
+      s.state.save = () => ({ t: "done", saved: { status: "conflict", hash: THEIRS } });
+      s.remote.editFile("again");
+      await s.remote.saveFile();
+      const reads = sent(s, "file_read").length;
+      s.state.read = (m) => ({ t: "done", file: file(String(m.path), { content: "theirs", hash: THEIRS }) });
+      // a read that fails keeps the edits, the only copy of them
+      s.state.read = () => ({ t: "refused", reason: "unwritten" }) as never;
+      await s.remote.loadFromMachine();
+      expect(draftsOf(s)).toHaveLength(1);
+      s.state.read = (m) => ({ t: "done", file: file(String(m.path), { content: "theirs", hash: THEIRS }) });
+      await s.remote.loadFromMachine();
+      expect(draftsOf(s)).toEqual([]);
+      expect(sent(s, "file_read").length).toBeGreaterThan(reads);
+      expect(filesOf(s)?.file).toMatchObject({ content: "theirs", hash: THEIRS });
+    } finally { s.remote.dispose(); }
+  });
+
+  it("a save whose rollback kept a newer local edit is its own word, not nothing written, and keeps the edits", async () => {
+    const s = await editing();
+    try {
+      s.state.save = () => ({ t: "refused", reason: "displaced_kept" }) as never;
+      s.remote.editFile("mine");
+      await s.remote.saveFile();
+      expect(paired(s.remote.view).operation.note).toBe("displaced_kept");
+      expect(draftsOf(s)).toHaveLength(1);
+    } finally { s.remote.dispose(); }
+  });
+
+  it("a save the link cut is not known,is never sent again by itself, and Look again says what the file holds", async () => {
+    const s = await editing();
+    try {
+      s.remote.editFile("mine");
+      const release = s.held();
+      const saving = s.remote.saveFile();
+      await vi.waitFor(() => expect(sent(s, "file_save")).toHaveLength(2));
+      expect(draftsOf(s)[0]?.state).toBe("saving");
+      s.link().drop("lost");
+      expect(draftsOf(s)[0]).toMatchObject({ state: "unknown", text: "mine" });
+      release();
+      await saving;
+      // the answer on the old link lands nowhere, and the session dialled again sends nothing of the save
+      expect(draftsOf(s)[0]?.state).toBe("unknown");
+      s.clock.advance(1_000);
+      await settle();
+      expect(s.links).toHaveLength(2);
+      expect(sent(s, "file_save")).toHaveLength(2);
+      expect(paired(s.remote.view).link).toBe("live");
+
+      // the edits are there: Studio Mac has them, and they stay until the person saves, copies or discards them
+      const mine = await textHash("mine");
+      s.state.read = (m) => ({ t: "done", file: file(String(m.path), { content: "mine", hash: mine }) });
+      await s.remote.lookAgain("src/cart.ts");
+      expect(draftsOf(s)[0]).toMatchObject({ state: "editing", found: "edits", base: mine, text: "mine" });
+      expect(sent(s, "file_save")).toHaveLength(2);
+    } finally { s.remote.dispose(); }
+  });
+
+  it("Look again finds the text as opened, or a change it shows with 165's banner, and never says whether the save landed", async () => {
+    for (const [hash, found, state] of [[HASH, "opened", "editing"], [THEIRS, "changed", "conflict"], [undefined, "changed", "conflict"]] as const) {
+      const s = await editing();
+      try {
+        s.remote.editFile("mine");
+        s.state.save = () => null;
+        await s.remote.saveFile();
+        expect(draftsOf(s)[0]?.state).toBe("unknown");
+        s.state.read = (m) => ({ t: "done", file: file(String(m.path), hash === undefined ? { hash: undefined, content: "masked ••••" } : { content: "other", hash }) });
+        await s.remote.lookAgain("src/cart.ts");
+        expect(draftsOf(s)[0], String(hash)).toMatchObject({ state, found, text: "mine", theirs: state === "conflict" ? hash ?? null : null });
+        expect(sent(s, "file_save")).toHaveLength(2);
+      } finally { s.remote.dispose(); }
+    }
+  });
+
+  it("a save still waiting for the passkey when the link drops wrote nothing, and its edits are as they were", async () => {
+    const s = await editing();
+    try {
+      s.passkeys.refuse.push(new PasskeyCancelled());
+      s.remote.editFile("mine");
+      const saving = s.remote.saveFile();
+      await vi.waitFor(() => expect(paired(s.remote.view).operation.note).toBe("confirm"));
+      s.link().drop("lost");
+      await saving;
+      expect(draftsOf(s)[0]).toMatchObject({ state: "editing", text: "mine" });
+      expect(sent(s, "file_save")).toHaveLength(1);
+      // a refusal wrote nothing either
+      s.clock.advance(1_000);
+      await settle();
+      s.state.save = () => ({ t: "refused", reason: "not_editable" });
+      await s.remote.saveFile();
+      expect(draftsOf(s)[0]?.state).toBe("editing");
+      expect(paired(s.remote.view).operation.note).toBe("not_editable");
+    } finally { s.remote.dispose(); }
+  });
+
+  it("a lane that ended closes the file and keeps the edits to copy", async () => {
+    const s = await editing();
+    try {
+      s.state.save = () => ({ t: "refused", reason: "no_lane" });
+      s.remote.editFile("mine");
+      await s.remote.saveFile();
+      expect(filesOf(s)).toMatchObject({ list: null, file: null });
+      expect(draftsOf(s)).toEqual([expect.objectContaining({ text: "mine", gone: true })]);
+      expect(paired(s.remote.view).operation.note).toBe("no_lane");
+    } finally { s.remote.dispose(); }
+  });
+
+  it("edits outlive the greyed view's 15-minute clear, Back and a lower level, and go on Discard", async () => {
+    const s = await editing();
+    try {
+      s.remote.editFile("mine");
+      s.remote.closeFile();
+      grant(s, ANSWER);
+      s.refuse({ why: "mac_away", state: "offline" });
+      s.link().drop("mac_away");
+      s.clock.advance(CLEAR_MS + 1);
+      await settle();
+      expect(paired(s.remote.view)).toMatchObject({ cleared: true, open: null });
+      expect(draftsOf(s)).toEqual([expect.objectContaining({ chat: LANE, path: "src/cart.ts", text: "mine" })]);
+      s.remote.discardDraft(LANE, "src/cart.ts");
+      expect(draftsOf(s)).toEqual([]);
+    } finally { s.remote.dispose(); }
+  });
+
+  it("edits go on Forget, on Revoke by the machine, and with the window", async () => {
+    const forget = await editing();
+    forget.remote.editFile("mine");
+    expect(await forget.remote.forget()).toBe(true);
+    expect(forget.remote.view).toEqual({ phase: "unpaired", failed: null });
+    forget.remote.dispose();
+
+    const revoked = await editing();
+    try {
+      revoked.remote.editFile("mine");
+      revoked.refuse({ why: "revoked" } as SessionEnd);
+      revoked.link().drop("revoked");
+      expect(draftsOf(revoked)).toEqual([]);
+    } finally { revoked.remote.dispose(); }
+
+    const closed = await editing();
+    closed.remote.editFile("mine");
+    closed.remote.dispose();
+    expect(closed.remote.view).toEqual({ phase: "unpaired", failed: null });
   });
 });

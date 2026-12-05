@@ -329,7 +329,15 @@ describe("no second way round", () => {
   it("gives the second window no ledger, no approval store and no chat input of its own", () => {
     for (const f of files.filter((f) => f.startsWith(root + "windows/"))) {
       const text = readFileSync(f, "utf8").replace(/\/\/.*$/gm, "");
-      expect(text, f).not.toMatch(/InMemoryApprovalStore|approval-core|chat_input|approval\.respond|respondApproval|respondClarify/);
+      expect(text, f).not.toMatch(/InMemoryApprovalStore|approval-core|chat_input|core_answer|coreAnswer|approval\.respond|respondApproval|respondClarify/);
     }
+  });
+
+  // Item 216: an agent's ask is decided in the core (`core_answer`), reached from the shell's host alone and called from the one
+  // place the session's answers go, under the store's respondApproval, so every surface still comes through respond.ts.
+  it("reaches the core's answer from one place, under the store's respondApproval", () => {
+    expect(holding(/"core_answer"/)).toEqual(["sessions/host.tauri.ts"]);
+    expect(holding(/\.coreAnswer\(/)).toEqual(["sessions/coreAnswer.ts"]);
+    expect(holding(/\banswerInCore\(/).sort()).toEqual(["sessions/coreAnswer.ts", "sessions/sessions.ts"]);
   });
 });

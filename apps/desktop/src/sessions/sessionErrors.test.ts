@@ -3,7 +3,7 @@
 // shell writes them, so a change on either side fails here.
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
-import { MODE_KEPT, NO_ASK_PATH, NO_ASKS, NO_ASKS_COMMAND, NO_CHECK, OMP_PROJECT_CODE, signedOutSaid } from "./sessionErrors";
+import { MODE_KEPT, NO_ASK_PATH, NO_ASKS, NO_ASKS_COMMAND, NO_CHECK, OMP_PROJECT_CODE, PROJECT_FILES, signedOutSaid } from "./sessionErrors";
 
 afterEach(() => setLang("en"));
 
@@ -82,5 +82,30 @@ describe("an agent that would not ask before it acts", () => {
     }
     setLang("en");
     expect(signedOutSaid(shell(".omp/tools"))).toContain("open this folder in a terminal session of oh-my-pi");
+  });
+
+  // item 233: project_files.rs `refusal(label, what)`, word for word, for Qwen Code and Cursor, with what it found named in
+  // every language
+  it("a Qwen Code or Cursor chat refused for its own project settings names the agent and the file", () => {
+    const shell = (agent: string, what: string) =>
+      `${agent} did not start because this folder holds its own settings for it (${what}), which could run a program or let a tool run before anything asks you.`;
+    for (const [agent, what] of [
+      ["Qwen Code", ".qwen"],
+      ["Cursor", ".cursor/hooks.json"],
+      ["Cursor", "/Users/k/work/.cursor/mcp.json"],
+    ] as const) {
+      expect(PROJECT_FILES.exec(shell(agent, what))?.slice(1)).toEqual([agent, what]);
+      for (const lang of ["en", "ja", "ko", "zh"] as const) {
+        setLang(lang);
+        const said = signedOutSaid(shell(agent, what));
+        expect(said).toBe(t("ss.projectFiles", { agent, what }));
+        expect(said).toContain(what);
+        expect(said).toContain(agent);
+      }
+    }
+    setLang("en");
+    expect(signedOutSaid(shell("Cursor", ".cursor/cli.json"))).toContain("open this folder in a terminal session of Cursor");
+    // oh-my-pi's own sentence is still its own
+    expect(OMP_PROJECT_CODE.exec(shell("Cursor", ".cursor/cli.json"))).toBeNull();
   });
 });

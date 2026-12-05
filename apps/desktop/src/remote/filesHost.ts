@@ -11,8 +11,13 @@
 //   well, since a shell that ever hashed one would hand a save from afar the masked text to write over the key.
 // - A picture only as R13 allows one from a machine (PNG, JPEG or WebP): the shell also shows GIFs on this Mac, which go from
 //   afar as a file the client cannot show.
+//
+// A save from afar (item 278i) is the shell's own `save` (src-tauri/src/lane_file_write.rs), as item 165's editor calls it on
+// this Mac, with every check it has: lanes this app made, a path the lane lists that is neither git's nor ignored, whole text
+// of at most 256 KiB, a file it would show whole and unmasked, and bytes that still have the hash the save names. Of its
+// refusals only fixed words cross, and every one of them wrote nothing.
 import { MASK } from "@manut/mask-secrets";
-import { readFile, readFiles, relativeFile, type FilesHost } from "../code/fileRead";
+import { readFile, readFiles, readSaved, relativeFile, type FilesHost } from "../code/fileRead";
 import { boundedList, type MachineFiles, type WireFile } from "./files";
 
 const R13_PICTURE = /^data:image\/(png|jpeg|webp);base64,/;
@@ -26,15 +31,25 @@ export interface LaneSession {
 export interface FilesDeps {
   /** The session whose chat has this key, as the sessions store's `byKey` finds it. */
   readonly sessions: { byKey(key: string): LaneSession | null };
-  readonly host: Pick<FilesHost, "laneFiles" | "laneFile">;
+  readonly host: Pick<FilesHost, "laneFiles" | "laneFile" | "laneFileSave">;
 }
+
+const wordOf = (error: unknown): string => (typeof error === "string" ? error : error instanceof Error ? error.message : "");
 
 /** The shell's refusal as one of the words that may cross. `not_a_lane` is a folder this app did not make, and `path_refused`
  *  a path the lane does not list (or git's own, an ignored one, one outside); anything else, a git setting the shell would not
  *  run with included, is only that the machine could not read it. */
 function shellWord(error: unknown): string {
-  const word = typeof error === "string" ? error : error instanceof Error ? error.message : "";
+  const word = wordOf(error);
   return word === "not_a_lane" ? "no_lane" : word === "path_refused" ? "path_refused" : "unread";
+}
+
+/** The shell's refusal of a save as one of the words that may cross: as a read's, and `too_large` for text over its bound and
+ *  `not_editable` for a file it would show masked, cut or as not text. Anything else (a write that failed, a git setting it
+ *  would not run with, the time it allows) is only that the machine could not write it. */
+function saveWord(error: unknown): string {
+  const word = wordOf(error);
+  return word === "not_a_lane" ? "no_lane" : ["path_refused", "too_large", "not_editable", "displaced_kept"].includes(word) ? word : "unwritten";
 }
 
 /** The view that crosses: the shell's, read again by the page's own reader, held to R13's pictures and to a hash only for a
@@ -57,19 +72,34 @@ export function laneDir(sessions: FilesDeps["sessions"], chat: string): string |
 
 export function machineFiles(d: FilesDeps): MachineFiles {
   /** `laneDir`'s folder, or the word that refuses the request: `no_lane` for a chat with none, `path_refused` for a path no lane
-   *  could list, and `not_offered` for a shell without the command. */
-  const admit = (chat: string, path: string | null): { dir: string } | { why: string } => {
+   *  could list, and `not_offered` for a shell without the command (the save's, with `save`). */
+  const admit = (chat: string, path: string | null, save = false): { dir: string } | { why: string } => {
     const dir = laneDir(d.sessions, chat);
     if (!dir) return { why: "no_lane" };
     // The page's own rule before the shell's: a parent, an absolute path, git's own folder, a home path or a name the masker
     // would change is refused here without starting git.
     if (path !== null && !relativeFile(path)) return { why: "path_refused" };
-    return (path === null ? d.host.laneFiles : d.host.laneFile) ? { dir } : { why: "not_offered" };
+    return (save ? d.host.laneFileSave : path === null ? d.host.laneFiles : d.host.laneFile) ? { dir } : { why: "not_offered" };
   };
   return {
-    check: (chat, path) => {
-      const admitted = admit(chat, path);
+    check: (chat, path, save = false) => {
+      const admitted = admit(chat, path, save);
       return "why" in admitted ? admitted.why : null;
+    },
+    save: async (chat, path, content, hash, may) => {
+      // Admitted again after the sheet: the lane may have ended while the passkey's answer was checked.
+      const admitted = admit(chat, path, true);
+      if ("why" in admitted) return { ok: false, why: admitted.why };
+      // Asked last before the shell writes, with nothing awaited between this and the write: a connection narrowed, unpaired or
+      // switched off before it is refused, and one narrowed after it was let in learns what its own save came to, since a
+      // refusal would say nothing was written when something was.
+      const denied = may();
+      if (denied) return { ok: false, why: denied };
+      try {
+        return { ok: true, value: readSaved(await d.host.laneFileSave!(admitted.dir, path, content, hash)) };
+      } catch (error) {
+        return { ok: false, why: saveWord(error) };
+      }
     },
     list: async (chat, may) => {
       const admitted = admit(chat, null);

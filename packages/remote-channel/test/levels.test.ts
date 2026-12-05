@@ -50,6 +50,8 @@ const CELLS: [string, Form, string, Passkey][] = [
   // item 278h: a remote lane's files, read only (part 15's table)
   ["files_list", {}, "001111", "none"],
   ["file_read", {}, "001111", "session"],
+  // item 278i: saving one needs Terminal as well, so Work alone and Work with Manage are refused
+  ["file_save", {}, "000101", "session"],
   ["term_open", {}, "000101", "each"],
   // item 278k: a lane or a listed project opened in an editor on the machine's own screen (part 15's table)
   ["editor_open", {}, "000101", "each"],

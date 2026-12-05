@@ -20,7 +20,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ApprovalAsk, AskNote, AskState, AskView, MacRemote, MessageView, Operation, QuestionAsk } from "@manut/machine-client";
 import "./machines.css";
 import { MachinePreviewPanel } from "./Preview";
-import { MachineFilesPanel } from "./Files";
+import { MachineDrafts, MachineFilesPanel } from "./Files";
 import { MachineEditorPanel } from "./Editor";
 import { dayTime } from "../app/time";
 import { answerOf, EMPTY, type Pick } from "../chat/cards/answers";
@@ -59,6 +59,11 @@ const NOTE_WORDS: Record<AskNote, Key> = {
   unread: "machines.note.unread",
   no_editor: "machines.note.no_editor",
   no_project: "machines.note.no_project",
+  role: "machines.note.role",
+  not_editable: "machines.note.not_editable",
+  too_large: "machines.note.too_large",
+  unwritten: "machines.note.unwritten",
+  displaced_kept: "machines.note.displaced_kept",
 };
 
 /** A note's tone: what settled well, what only holds back, and what the person must do or know. */
@@ -92,6 +97,11 @@ const NOTE_TONE: Record<AskNote, "ok" | "info" | "warn"> = {
   unread: "warn",
   no_editor: "warn",
   no_project: "warn",
+  role: "warn",
+  not_editable: "warn",
+  too_large: "warn",
+  unwritten: "warn",
+  displaced_kept: "warn",
 };
 
 function Note({ note }: { note: AskNote }) {
@@ -361,6 +371,7 @@ export function MachineChatView({ remote, machine, onClose, now = Date.now() }: 
         {!live && !view.cleared && open?.loaded && open.asOf !== null && <p className="help" data-testid="machine-chat-asof">{t("machines.chat.asOf", { time: dayTime(open.asOf, now) })}</p>}
         {catchingUp && <p className="help" role="status" data-testid="machine-chat-catching-up">{t("machines.chat.catchingUp", { time: dayTime(open!.asOf!, now) })}</p>}
         {!chat && live && !gone && <p className="help" role="status">{t("machines.chat.loading")}</p>}
+        {open?.slow && live && <p className="help" role="status" data-testid="machine-chat-slow">{t("machines.chat.stillLoading")}</p>}
         {open && !open.loaded && <p className="help" role="status" data-testid="machine-chat-not-loaded">{t(live ? "machines.chat.loadingNow" : "machines.chat.notLoaded")}</p>}
         {chat?.step && <p className="help">{t("machines.chat.stepNow", { step: chat.step })}</p>}
         {chat && waiting.length > 0 && (
@@ -387,8 +398,10 @@ export function MachineChatView({ remote, machine, onClose, now = Date.now() }: 
           </section>
         )}
         {chat && chat.chat.startsWith("agent:") && <MachinePreviewPanel key={`preview:${chat.chat}`} remote={remote} />}
-        {chat && chat.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${chat.chat}`} remote={remote} files={open?.files} note={(n) => <Note note={n} />} />}
+        {chat && chat.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${chat.chat}`} remote={remote} files={open?.files} chat={chat.chat} machine={machine || t("machines.aMachine")} note={(n) => <Note note={n} />} />}
         {chat && chat.chat.startsWith("agent:") && <MachineEditorPanel key={`editor:${chat.chat}`} remote={remote} name={machine} chat={chat.chat} />}
+        {/* The person's unsaved edits stay after the greyed view's clear, Back and another chat (item 278i). */}
+        <MachineDrafts remote={remote} drafts={view.drafts ?? []} machine={machine || t("machines.aMachine")} shown={chat && open?.files?.file?.hash && remote.may("file_save") ? { chat: chat.chat, path: open.files.file.path } : null} />
         {chat && chat.chat.startsWith("agent:") && <SendBox key={chat.chat} remote={remote} />}
         <OperationNote remote={remote} />
         {chat && open && chat.state !== "done" && live && remote.may("stop") && (
