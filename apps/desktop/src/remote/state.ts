@@ -27,6 +27,7 @@ import { readRole } from "./role";
 import { localMoves } from "./localMoves";
 import { shellGate } from "./coreGate";
 import { machineFiles } from "./filesHost";
+import { machineEditors } from "./editorsHost";
 import { MachineUpdater, machineUpdateHost } from "./update";
 import { reserveMachineUpdate } from "./updateGate";
 import { holdResumeForMachineUpdate } from "../app/resumeBoot";
@@ -252,8 +253,12 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       changed: () => { if (made?.isOn) made.publish(); },
     });
     let facts: ReturnType<typeof systemFacts> | null = null;
-    const terminals = new MachineTerminals(getShellHost(), terminalFolder(knownMachineProjects({ sessions, host: getHost() })),
+    const projectFolder = terminalFolder(knownMachineProjects({ sessions, host: getHost() }));
+    const terminals = new MachineTerminals(getShellHost(), projectFolder,
       { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) });
+    // Opening a lane or a listed project in an editor on this machine's screen (item 278k): the folder from the same list a
+    // terminal from afar starts in, and the shell's own list of editors and its one launcher (item 107).
+    const editors = machineEditors({ sessions, folder: (project) => projectFolder(project), host: getHost() });
     made = new RemoteMac({
       keyring: shellKeyring(),
       origin,
@@ -268,6 +273,7 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       // A remote lane's files (items 278h and 278i): the same host commands the local Files pane reads and saves with, so a
       // shell without them answers `not_offered` rather than the list being left out.
       files: machineFiles({ sessions, host: getHost() }),
+      editors,
       chats: fromStore(store),
       actions: storeActions(store),
       manage: {
@@ -278,6 +284,7 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
         sessions, store, host: getHost(),
         // What this machine is for (part 14, item 278e): set in Settings, kept in page storage as `manut.remote.role`, and read at each use.
         role: () => readRole(),
+        editors: () => editors.installed(),
         // Names of the simulator tools only, from the shell's look that starts no tool (item 277); outside the app there is none.
         // The versions come from the tools' own files and are left out when they cannot be read (item 277b).
         tools: async () => {

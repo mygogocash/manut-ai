@@ -21,6 +21,6 @@ describe("the chips of a lane's box", () => {
     expect(src).toContain("chips.agent &&");
     expect(src).toContain("chips.model &&");
     expect(src).toContain("modes={chips.modes}");
-    expect(src).toContain("t(`kit.level.${careful ? DEFAULT_KIT_LEVEL : project.level}`)");
+    expect(src).toContain("t(`kit.level.${careful ? carefulLevel : project.level}`)");
   });
 });

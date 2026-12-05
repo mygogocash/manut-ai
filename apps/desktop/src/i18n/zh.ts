@@ -15,12 +15,14 @@ import { att } from "./zh/att";
 import { auto } from "./zh/auto";
 import { aw } from "./zh/aw";
 import { awake } from "./zh/awake";
+import { bai } from "./zh/bai";
 import { bb } from "./zh/bb";
 import { bot } from "./zh/bot";
 import { box } from "./zh/box";
 import { brief } from "./zh/brief";
 import { bub } from "./zh/bub";
 import { buddy } from "./zh/buddy";
+import { canvas } from "./zh/canvas";
 import { card } from "./zh/card";
 import { carry } from "./zh/carry";
 import { chat } from "./zh/chat";
@@ -187,6 +189,7 @@ import { voice } from "./zh/voice";
 import { watch } from "./zh/watch";
 import { wf } from "./zh/wf";
 import { wfform } from "./zh/wfform";
+import { wfstep } from "./zh/wfstep";
 import { win } from "./zh/win";
 import { worktrees } from "./zh/worktrees";
 import { zone } from "./zh/zone";
@@ -207,12 +210,14 @@ export const zh: Record<Key, string> = {
   ...auto,
   ...aw,
   ...awake,
+  ...bai,
   ...bb,
   ...bot,
   ...box,
   ...brief,
   ...bub,
   ...buddy,
+  ...canvas,
   ...card,
   ...carry,
   ...chat,
@@ -379,6 +384,7 @@ export const zh: Record<Key, string> = {
   ...watch,
   ...wf,
   ...wfform,
+  ...wfstep,
   ...win,
   ...worktrees,
   ...zone,

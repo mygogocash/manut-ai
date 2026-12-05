@@ -60,6 +60,7 @@ import type { MachineSimulators } from "./simulators";
 import type { MachineTerminals, RemoteTerminalRow } from "./terminals";
 import type { MachineMoves } from "./moves";
 import type { MachineFiles } from "./files";
+import type { MachineEditors } from "./editors";
 import type { MachineWork } from "./work";
 import type { MachineManagement } from "./manage";
 import type { CoreGate } from "./coreGate";
@@ -111,6 +112,8 @@ export interface RemoteMacDeps {
   readonly moves?: MachineMoves;
   /** A remote lane's files, read only, for a device with Work (item 278h, files.ts). */
   readonly files?: MachineFiles;
+  /** Opening a lane or a listed project in an editor on this Mac's screen, for a device with Work and Terminal (item 278k, editors.ts). */
+  readonly editors?: MachineEditors;
   readonly manage?: MachineManagement;
   /** The gate in the desktop's Rust core (item 206, coreGate.ts), which the server asks beside its own checks; the desktop
    *  app only. */
@@ -717,6 +720,7 @@ export class RemoteMac {
       views: this.#deps.views,
       simulators: this.#deps.simulators,
       files: this.#deps.files,
+      editors: this.#deps.editors,
       revoke: (deviceId) => this.unpair(deviceId),
       manage: this.#deps.manage,
       devices: {
