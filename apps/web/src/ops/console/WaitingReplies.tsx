@@ -10,31 +10,39 @@ import { consoleStrings } from "./strings";
 
 const W = consoleStrings;
 
-/// What the presses of a row's send came to, as of the read of the list the row was drawn from when they were kept (`on`): the newest
-/// card the API answered with, if one did, and the words of the last press if it did not go through. The words are about that read
-/// alone. The card goes on standing for a newer read only where `answerStands` says so, and a press that fails after one that answered
-/// keeps that card for as long as it does.
-type Outcome = { on: HeldReply; card: OwnerCard | null; error: string | null };
+/// A card a send answered with, and the read of the list that press was made on (`pressedOn`), which is what `answerStands` tells a
+/// first send's answer from one that came after the owner link moved on by.
+type Answer = { card: OwnerCard; pressedOn: HeldReply };
 
-/// The card a send answered with, where it still stands for `reply`, the read of the list the row is drawn from now, and null where the
-/// read speaks for the card instead. Two cards can claim the row, the answer and the one the read shows, and the API's own count of a
-/// card's attempts says which is the newer (`isOlderCard`): the answer stands unless the read shows a card newer than it. That holds
-/// whichever of the two came in last, since Refresh asks the list again while a send is on its way and the two answers can cross. A
-/// read asked before the send answered can come back after it, showing the card as it was before; and a send's answer that was held up
-/// can come in after a read asked later, which shows a later attempt than the answer does. Either would take the newer card back for the
-/// older one, and offer the send again for a card that went.
+/// What the presses of a row's send came to, as of the read of the list the row was drawn from when they were kept (`on`): the newest
+/// answer the API gave, if one did, and the words of the last press if it did not go through. The words are about that read alone. The
+/// answer goes on standing for a newer read only where `answerStands` says so, and a press that fails after one that answered keeps
+/// that answer for as long as it does.
+type Outcome = { on: HeldReply; answer: Answer | null; error: string | null };
+
+/// The answer of a send, where it still stands for `reply`, the read of the list the row is drawn from now, and null where the read
+/// speaks for the card instead. Two cards can claim the row, the answer's and the one the read shows, and the API's own count of a card's
+/// attempts says which is the newer (`isOlderCard`): the answer stands unless the read shows a card newer than it. That holds whichever
+/// of the two came in last, since Refresh asks the list again while a send is on its way and the two can cross. A read asked before the
+/// send answered can come back after it, showing the card as it was before; and a send's answer that was held up can come in after a
+/// read asked later, which shows a later attempt than the answer does. Either would take the newer card back for the older one, and
+/// offer the send again for a card that went.
 ///
 /// A read that shows no card cannot be told by its attempts. The list shows none both before a first push and for an owner link that has
-/// moved on (`cardOf` in `listActions`, apps/api/src/pilot.ts), and the read cannot say which. So the answer stands over such a read
-/// only when it was kept against that very read, which was then already on the row (a first send's answer, for a reply with no card
-/// yet), and a read of no card that comes in after the answer speaks for the card, since saying a card was sent to an owner who is gone
-/// is the worse mistake. What this leaves is a first send's answer that a slow read from before it replaces, until the next read or
-/// press says where the card stands.
-function answerStands(outcome: Outcome | null, reply: HeldReply): OwnerCard | null {
-  if (outcome === null || outcome.card === null) return null;
+/// moved on (`cardOf` in `listActions`, apps/api/src/pilot.ts), and the read cannot say which. The API does not stop a push that began
+/// for an owner link when the owner links again before the push settles (`settleCard`, apps/api/src/owner-line-store.ts, looks at the
+/// claim and not at the link): it records and answers that push as sent, to an owner who is gone, and a read made after the new link
+/// shows no card for the owner linked now. So the answer stands over a read with no card only when its press was made on that very
+/// read, and no other read came between (a first send's answer, for a reply with no card yet). Any other read with no card speaks for
+/// the card, since saying a card was sent to an owner who is gone, and hiding the send from the owner linked now, is the worse mistake.
+/// What this leaves is a first send's answer that a slow read from before it replaces, and an owner link that moved on while a press was
+/// on its way with no read since, which the console cannot know until the next read; the next read or press says where the card stands.
+function answerStands(outcome: Outcome | null, reply: HeldReply): Answer | null {
+  const answer = outcome?.answer ?? null;
+  if (answer === null) return null;
   const read = reply.ownerCard;
-  if (read === undefined) return outcome.on === reply ? outcome.card : null;
-  return isOlderCard(outcome.card, read) ? null : outcome.card;
+  if (read === undefined) return answer.pressedOn === reply ? answer : null;
+  return isOlderCard(answer.card, read) ? null : answer;
 }
 
 /// The approvals waiting on One shop, one row each, oldest first, under their count. A row says when the reply began to wait, when its
@@ -129,7 +137,7 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
   // of the list, another object, takes them away. The card a send answered with goes on standing against a newer read only while that
   // read shows an older card (`answerStands`); a read that does not says where the card stands from then on.
   const current = outcome !== null && outcome.on === reply ? outcome : null;
-  const card = answerStands(outcome, reply) ?? reply.ownerCard;
+  const card = answerStands(outcome, reply)?.card ?? reply.ownerCard;
   const error = current?.error ?? null;
   // A row speaks of a card when one was tried, or when the owner is linked and one can be sent; a reply to an owner who is not linked
   // and was never sent a card has none to speak of. The send is offered where the card may not have arrived (`canRetryCard`, the
@@ -147,6 +155,8 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
     if (inFlight.current || !online) return;
     inFlight.current = true;
     setSending(true);
+    // The read this press is made on, which an answer keeps beside its card (`Answer`).
+    const pressedOn = reply;
     // The words of a send that failed are about that press, so they go when it is tried again; a card a send answered with stays, so
     // the row does not fall back to an older read while it waits.
     setOutcome((before) => (before === null || before.error === null ? before : { ...before, error: null }));
@@ -158,7 +168,7 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
       if (!live.current) return;
       if (focusWasHere()) focusTo.current = "card";
       const on = latest.current;
-      setOutcome({ on, card: answered, error: null });
+      setOutcome({ on, answer: { card: answered, pressedOn }, error: null });
       onCardAnswered(on, Date.now());
     } catch (failure) {
       if (!live.current) return;
@@ -170,7 +180,7 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
         // press that failed changed nothing that is known about the card.
         const on = latest.current;
         const words = notSentText(failure, shop.ownerName);
-        setOutcome((before) => ({ on, card: answerStands(before, on), error: words }));
+        setOutcome((before) => ({ on, answer: answerStands(before, on), error: words }));
       }
     } finally {
       inFlight.current = false;

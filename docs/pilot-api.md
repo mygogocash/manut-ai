@@ -1914,8 +1914,10 @@ type OwnerCard = {
     of the list shows, the newer speaks for the row, by the card's `attempts`, which only grows for a reply, whichever
     came in last: a Refresh asked before the send answered, and answered after it, cannot take the answer back, and an
     answer held up on its way cannot take back a later attempt a read has shown. A read with no card has no attempts to
-    count, and the list shows none both before a first push and for an owner link that has moved on, so such a read
-    speaks for the row when it came in after the answer. The send pushes
+    count: the list shows none both before a first push and for an owner link that has moved on, and a push that began
+    for the old link is still recorded as sent if the owner links again before it settles. So such a read speaks for
+    the row, unless the send was pressed on that very read with no other between, as a first send for a reply with no
+    card is. The send pushes
     the owner's own card, to the owner: it approves nothing and sends nothing to a customer. The list
     (`GET /v1/admin/pilot/actions`) still carries each reply's words, and the page drops them as they arrive
     (`docs/decisions/332-redesign-console.md`). The console still shows no reply's words, proposes none and copies no

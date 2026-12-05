@@ -785,6 +785,41 @@ describe("the approvals waiting, one row each", () => {
     expect(screen.getByRole("button", { name: "Send the card" })).toBeTruthy();
   });
 
+  it("does not hide the send for an answer that came in after a read showing no card, as when the owner linked again while the card was on its way", async () => {
+    // The press claimed the second attempt for the owner linked then. The owner linked again while LINE was being asked, which the API
+    // does not stop: it records that push as sent (`settleCard` does not look at the owner link), and the list shows a card only for the
+    // owner linked now, so a Refresh made meanwhile shows none. The answer comes in against that read. It is for an owner who is gone,
+    // and the owner linked now has no card: the row says so and offers to send it, and does not say the card was sent.
+    const held = deferred<OwnerCard>();
+    const listActions = vi.fn().mockResolvedValueOnce([waiting(OLDER, FAILED)]).mockResolvedValueOnce([waiting(OLDER)]);
+    const retryOwnerCard = vi.fn(() => held.promise);
+    show(reads({ listActions, retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("No card was sent to Fon on LINE.");
+
+    await act(async () => {
+      held.resolve(SENT_NOW);
+    });
+    expect(waitingRows()).toEqual([
+      ["Waiting since 12:00 · link works until 5 December 12:00", "No card was sent to Fon on LINE.", "Send the card"],
+    ]);
+    expect(screen.queryByText("Card sent to Fon on LINE at 14:00.")).toBeNull();
+    expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("says where the card stands after a first send, for a reply that had no card, since the press was made on that very read", async () => {
+    // The list shows no card both before a first push and for an owner link that has moved on, so the answer can only be told from the
+    // second by the read its press was made on: here there was no other read, and the owner is the one the card went to.
+    const retryOwnerCard = vi.fn().mockResolvedValueOnce({ ...SENT_NOW, attempts: 1 });
+    show(reads({ listActions: vi.fn(async () => [waiting(OLDER)]), retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card" }));
+    await screen.findByText("Card sent to Fon on LINE at 14:00.");
+    expect(waitingRows()).toEqual([["Waiting since 12:00 · link works until 5 December 12:00", "Card sent to Fon on LINE at 14:00."]]);
+    expect(screen.queryByRole("button", { name: /^Send the card/ })).toBeNull();
+    expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+  });
+
   it("lets a read of the card mid-push, asked after the press, land after the answer without taking the card back", async () => {
     // The press claims the second attempt, and a read asked while it is being pushed shows that attempt still sending. If that read
     // answers after the send does, it is the same attempt before its outcome, so the outcome stands.
