@@ -30,13 +30,13 @@ const words = {
     ask: "How did the weekend go? Did the new menu sell?",
     short: "Forty orders on Saturday, and the green curry sold out by two.",
     long: Array.from({ length: 16 }, (_, i) => `${i + 1}. A step of the plan for next week, with what it needs and who does it.`).join("\n"),
-    title: "Launch the new menu",
+    title: "Launch the new menu at the weekend market stall",
   },
   th: {
     ask: "สุดสัปดาห์เป็นอย่างไรบ้าง เมนูใหม่ขายดีไหม",
     short: "วันเสาร์มีออเดอร์สี่สิบรายการ และแกงเขียวหวานหมดก่อนบ่ายสองโมง ขออภัยที่พัสดุล่าช้า",
     long: Array.from({ length: 16 }, (_, i) => `${i + 1}. ขั้นตอนของแผนสัปดาห์หน้า พร้อมสิ่งที่ต้องใช้และผู้รับผิดชอบ`).join("\n"),
-    title: "เปิดตัวเมนูใหม่",
+    title: "เปิดตัวเมนูใหม่ที่ร้านตลาดนัดสุดสัปดาห์",
   },
 }[thai ? "th" : "en"];
 

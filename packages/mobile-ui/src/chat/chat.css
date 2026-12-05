@@ -22,20 +22,22 @@
   border-radius: 10px;
   box-shadow: var(--sh);
 }
+/* A long title, or a larger text size, wraps onto another line rather than being cut: the top's height is measured, so the
+   thread still starts below it (shell.css `--ps-top-h`). */
 .pc-head-pill {
   max-width: 100%;
   min-width: 0;
-  overflow: hidden;
   padding: 2px 12px;
   border: 1px solid var(--glass-border);
-  border-radius: var(--rad-pill);
+  border-radius: 14px;
   background: var(--glass-bg);
   color: var(--ink);
   font-size: var(--fs-13);
   font-weight: 600;
   line-height: 1.45;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* The companion's pill sits on the foot of Manut's face, as a name tag. */
 .pc-head[data-companion] .pc-head-pill {
