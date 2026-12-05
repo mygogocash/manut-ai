@@ -627,15 +627,13 @@ describe("Depot runner assignments (ticket 490)", () => {
     ]);
   });
 
-  it("keeps cache-free automation on Depot and secret-holding cached jobs on GitHub", () => {
+  it("keeps promotion, the nightly decision and feed, and secret-holding cached jobs on GitHub", () => {
     assert.equal(runner(job(workflow("deploy-dev"), "deploy")), "ubuntu-latest");
-    const promote = job(workflow("promote-alpha"), "promote");
-    assert.equal(runner(promote), "depot-ubuntu-24.04");
-    assert.equal(restoresCache(promote), false, "promote restores no cache");
+    // Promotion and the feed must not depend on a third-party runner being up.
+    assert.equal(runner(job(workflow("promote-alpha"), "promote")), "ubuntu-latest");
     const nightly = workflow("nightly-desktop");
     for (const name of ["decide", "feed"]) {
-      assert.equal(runner(job(nightly, name)), "depot-ubuntu-24.04", name);
-      assert.equal(restoresCache(job(nightly, name)), false, `${name} restores no cache`);
+      assert.equal(runner(job(nightly, name)), "ubuntu-latest", name);
     }
     assert.equal(runner(job(nightly, "build")), "${{ matrix.os }}");
     assert.deepEqual([...job(nightly, "build").matchAll(/- label: ([^\n]+)\n {12}os: ([^\n]+)/g)].map((m) => [m[1], m[2]]), [

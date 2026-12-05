@@ -54,8 +54,9 @@ env:
 jobs:
   decide:
     name: Did alpha change
-    # This job restores no cache, so it can stay on Depot (#490, 5 Dec 2026).
-    runs-on: depot-ubuntu-24.04
+    # The decision gates the whole night, so like the feed it stays on GitHub: a Depot outage must not silently skip a
+    # nightly build (#490, 5 Dec 2026).
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       build: ${{ steps.pick.outputs.build }}
@@ -214,8 +215,9 @@ jobs:
     name: Publish the nightly feed
     needs: [decide, build]
     if: ${{ needs.build.result == 'success' }}
-    # This job restores no cache, so it can stay on Depot (#490, 5 Dec 2026).
-    runs-on: depot-ubuntu-24.04
+    # The feed must publish whenever the GitHub-hosted builds have published, so a Depot outage cannot leave a prerelease
+    # without its updater feed (#490, 5 Dec 2026).
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
