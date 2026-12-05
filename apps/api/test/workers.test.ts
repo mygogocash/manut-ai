@@ -1,4 +1,4 @@
-import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { createExecutionContext, env, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import type { ApprovalRecord } from "@manut/approval-core";
 import type { FactSource } from "@manut/shop-memory";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +9,8 @@ import { proposeFact } from "../src/memory";
 import { bangkokMonth } from "../src/model-price";
 import { standInProvider, type ChatRequest, type ModelProvider } from "../src/model-provider";
 import type { ActionProposalJSON, AttemptJSON, DraftJSON, TaskEventJSON } from "../src/task-object";
-import { credStub, tenantCall } from "../src/tenant-data";
+import { routineStateKey } from "../src/routine-store";
+import { credStub, tenantCall, tenantStub } from "../src/tenant-data";
 import { WORKER_MODEL, runWorker, type WorkerJob, type WorkerMember } from "../src/workers";
 
 // Nam, Pim and Ton as workers on the job flow (workers.ts; docs/phase-0-spikes.md, section 4), end to end in real
@@ -459,10 +460,13 @@ describe("POST /v1/admin/workers/run", () => {
     expect((await admin("POST", "/v1/admin/workers/run", { tenant: paused.tenant, member: "pim", job: post })).status)
       .toBe(200);
 
-    // A shop whose template turned on Nam alone takes no job from Pim.
+    // A shop with Nam alone on its team takes no job from Pim. Members are the owner's to add and remove (item 237e), so the
+    // record is written here as the owner's removals would leave it.
     const narrow = await shop();
-    expect((await routines(narrow, "/routines/template", { template: "chat-only", members: ["nam"], routines: [],
-      questions: [] })).status).toBe(200);
+    await runInDurableObject(tenantStub(bindings, narrow.tenant), async (_instance, state) => {
+      await state.storage.put(routineStateKey(narrow.tenant), { team: { paused: false, since: null, members: ["nam"] },
+        routines: [], questions: [] });
+    });
     expect(await admin("POST", "/v1/admin/workers/run", { tenant: narrow.tenant, member: "pim", job: post }))
       .toEqual({ status: 409, body: { error: "member_off" } });
     expect(await indexed(narrow)).toEqual([]);

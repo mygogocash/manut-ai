@@ -10,8 +10,8 @@ import { checkedStackRequest, exactStackApproval, type StackAsk, type StackDone,
 import type { ApprovalRecord } from "@manut/approval-core";
 import { exactPullApproval, hasWords, type PullActionAsk, type PullActionRequest, type PullActionDone } from "./pullReply";
 import { maskSecrets } from "../lib/secrets";
-import type { CliSource, CliStatus, GhAccount, GhAccounts, MeFailKind, MeItem, MePage, MeSection, MergeMethods, OtherBoard, OtherRemote, PullBoard, PullDetail, PullRow, TaskDetail, TaskFilter, TaskItem, TaskKind, TaskPage, TaskRemote } from "./types";
-import { PAGE } from "./types";
+import type { CliSource, CliStatus, GhAccount, GhAccounts, MeFailKind, MeItem, MePage, MeSection, MergeMethods, OtherBoard, OtherRemote, PullBoard, PullDetail, PullReady, PullRow, TaskDetail, TaskFilter, TaskItem, TaskKind, TaskPage, TaskRemote } from "./types";
+import { completeReady, PAGE } from "./types";
 import { readLaneFolder } from "../code/laneFolder";
 import { NO_COMMENTS, type PullComments, type PullDiff } from "./pullReview";
 import { pullLaneSource } from "./pulls";
@@ -53,6 +53,9 @@ export interface TaskHost {
   board?(source: CliSource, repo: string): Promise<PullBoard>;
   /** One request opened in the app: description, checks, changed files and counts. Only reads. */
   pullView?(source: CliSource, repo: string, number: number): Promise<PullDetail>;
+  /** What the host says of one request by number, each field as it said it and null where the answer lacks it (item 251g,
+   *  src-tauri/src/pulls.rs `ready`). Never a read of the list. Only reads; `readReady` (pulls.ts) keeps the answer and limits the asks. */
+  ready?(source: CliSource, repo: string, number: number): Promise<PullReady>;
   /** Item 151: fixed GitHub read calls, never mutations. */
   pullDiff?(repo: string, number: number): Promise<PullDiff>;
   pullComments?(repo: string, number: number): Promise<PullComments>;
@@ -108,6 +111,10 @@ export class TauriTaskHost implements TaskHost {
   async pullView(source: CliSource, repo: string, number: number) {
     const { invoke } = await this.core();
     return invoke<PullDetail>("pulls_view", { source, repo, number });
+  }
+  async ready(source: CliSource, repo: string, number: number) {
+    const { invoke } = await this.core();
+    return invoke<PullReady>("pulls_ready", { source, repo, number });
   }
   async pullDiff(repo: string, number: number): Promise<PullDiff> {
     checkReview(repo, number);
@@ -187,6 +194,10 @@ export interface MockTasks {
   stacks?: Record<string, StackSnapshot>;
   /** `<source>:<repo>:<number>` -> the request's detail beside its row (else none) */
   pullDetails?: Record<string, Partial<Omit<PullDetail, "pull">>>;
+  /** `<source>:<repo>:<number>` -> what the host says of that request (item 251g), a field not named unknown. Read by number and
+   *  never from `boards`, as the shell reads it: a request in no list is read all the same, and one not named here fails the read
+   *  (`no #<number>`), as a request the host does not have does. `errors` fails every read of its repository. */
+  ready?: Record<string, Partial<PullReady>>;
   /** `<source>:<repo>` -> the merge methods it allows (else all three, not read) */
   methods?: Record<string, MergeMethods>;
   pullDiffs?: Record<string, { files: unknown[]; more_files?: number; too_large?: boolean }>;
@@ -206,6 +217,7 @@ export type MockTaskCall =
   | { op: "me"; account: string; section: MeSection; page: number; fresh: boolean }
   | { op: "board"; source: CliSource; repo: string }
   | { op: "pullView"; source: CliSource; repo: string; number: number }
+  | { op: "ready"; source: CliSource; repo: string; number: number }
   | { op: "pullDiff" | "pullComments"; repo: string; number: number }
   | { op: "pullStackRead"; repo: string }
   | { op: "pullStackAsk"; request: StackRequest }
@@ -295,6 +307,15 @@ export class MockTaskHost implements TaskHost {
     if (!pull) throw new Error(`no #${number}`);
     const d = this.data.pullDetails?.[`${source}:${repo}:${number}`] ?? {};
     return { pull, body: d.body ?? "", checks: d.checks ?? [], files: d.files ?? [], additions: d.additions ?? null, deletions: d.deletions ?? null, changed: d.changed ?? null };
+  }
+  async ready(source: CliSource, repo: string, number: number): Promise<PullReady> {
+    this.log({ op: "ready", source, repo, number });
+    await new Promise((r) => setTimeout(r, 30));
+    const err = this.data.errors?.[`${source}:${repo}`];
+    if (err) throw new Error(err);
+    const said = this.data.ready?.[`${source}:${repo}:${number}`];
+    if (!said) throw new Error(`no #${number}`);
+    return completeReady(said);
   }
   async pullDiff(repo: string, number: number): Promise<PullDiff> {
     checkReview(repo, number);
@@ -455,6 +476,12 @@ export class MaskingTaskHost implements TaskHost {
     if (!this.inner.pullView) throw new Error("no_shell");
     const d = await this.inner.pullView(source, repo, number).catch((e) => Promise.reject(masked(e)));
     return { ...d, pull: maskItem(d.pull), body: maskSecrets(d.body), checks: d.checks.map((c) => ({ ...c, name: maskSecrets(c.name) })), files: d.files.map((f) => ({ ...f, path: maskSecrets(f.path) })) };
+  }
+  /** The answer is enum words, a commit id, a time and counts, with no text of a stranger's to mask; a failed call's line is masked as
+   *  every other call's is. */
+  async ready(source: CliSource, repo: string, number: number): Promise<PullReady> {
+    if (!this.inner.ready) throw new Error("no_shell");
+    return this.inner.ready(source, repo, number).catch((e) => Promise.reject(masked(e)));
   }
   async pullDiff(repo: string, number: number): Promise<PullDiff> {
     checkReview(repo, number);

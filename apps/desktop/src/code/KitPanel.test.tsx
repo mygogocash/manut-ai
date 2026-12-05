@@ -3,10 +3,12 @@
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setLang } from "../i18n";
+import { LANGS, setLang, t } from "../i18n";
 import { forgetKeys } from "../app/keys";
-import { NextStepView } from "./NextStep";
-import { KitPanelView, LanesEmpty, codeProjects, onlyInOwnFolders, type KitPanelProps } from "./KitPanel";
+import { NextStepView, OWNER_STARTERS, simpleHead } from "./NextStep";
+import { KitPanel, KitPanelView, LanesEmpty, OwnerEmpty, codeProjects, onlyInOwnFolders, type KitPanelProps } from "./KitPanel";
+import { getSessions } from "../sessions/sessions";
+import { resetCodeView, setCodeView, type CodeView } from "./codeView";
 import { laneRowOf } from "./Lanes";
 import { emptyLane, noteLane } from "./lane";
 import { emptyProject } from "./project";
@@ -82,6 +84,14 @@ describe("how much Kit does alone", () => {
     const p = props({ projects: [root, "/Users/fon/storefront"] });
     expect(byId(p, "kit-project")).toHaveLength(1);
     expect(html(p)).toContain("storefront");
+  });
+
+  it("tells two projects of one name apart in the picker by the folder each is in, with no path, in both views", () => {
+    for (const view of ["owner", "developer"] as const) {
+      const out = html(props({ projects: ["/Users/fon/code/shop", "/Users/fon/work/shop"], root: "/Users/fon/code/shop", view }));
+      expect(out, view).toMatch(/<option value="\/Users\/fon\/code\/shop"[^>]*>shop \(in code\)<\/option>/);
+      expect(out, view).toMatch(/<option value="\/Users\/fon\/work\/shop"[^>]*>shop \(in work\)<\/option>/);
+    }
   });
 
   it("is in all four languages", () => {
@@ -249,5 +259,191 @@ describe("the Code page with no project yet (item 85i)", () => {
     // the empty state's drawing is the menu's Code icon, from the set: no maker's mark
     expect(html).toMatch(/<span class="ico" aria-hidden="true"><svg class="ic"[^>]*><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/);
     expect(html).not.toMatch(/<img|data-agent|data-brand/);
+  });
+});
+
+// ---- the owner's view (item 251e) ------------------------------------------------------------------------------------------
+
+describe("the panel in both views (item 251e)", () => {
+  const lane = laneRowOf({ rec: { id: "s1", agent: "claude", cwd: root, status: "running", promptTitle: "PromptPay QR at checkout", lane: { name: "kit/promptpay-qr", base: "main" } }, agent: "Claude Code", lane: emptyLane(), turn: null, asks: [] });
+  const stand = (id: string) => createElement("div", { "data-testid": id }, id);
+  /** A panel with everything the page can give it: the lanes, the box, the kept folders, the project's notes and the Board's switch. */
+  const full = (view: CodeView | undefined, over: Partial<KitPanelProps> = {}) =>
+    props({ view, lanes: [lane], now: 1, onOpenLane: vi.fn(), onNewLane: vi.fn(), onLaneView: vi.fn(), laneView: "list", next: stand("next-stand-in"), kept: stand("kept-stand-in"), children: stand("notes-stand-in"), ...over });
+
+  describe("the owner's", () => {
+    it("is Kit's work as cards, the box that asks what Kit should build under them, then the dial and that going live always asks", () => {
+      setLang("en");
+      const out = renderToString(
+        createElement(KitPanelView, full("owner", { next: createElement(NextStepView, { box: createElement("textarea", { "data-testid": "composer" }), empty: true, onFill: () => {} }) })),
+      );
+      const order = ['data-testid="owner-work"', "PromptPay QR at checkout", "What should Kit build?", "How much Kit does alone", 'data-testid="kit-dial"', "Going live always asks, at every level."].map((s) => out.indexOf(s));
+      expect(order.every((i) => i > -1)).toBe(true);
+      expect([...order].sort((a, b) => a - b)).toEqual(order);
+      expect(out).toContain('data-testid="kit-panel" data-view="owner"');
+    });
+
+    it("names the project over the dial by its name alone, with no path even on hover, where the developer's keeps the path", () => {
+      const own = html(full("owner"));
+      expect(own).toMatch(/<span data-testid="kit-project-name">baanmali-preorder<\/span>/);
+      expect(own).not.toContain(`title="${root}"`);
+      expect(html(full("developer"))).toMatch(new RegExp(`<span class="mono" title="${root}" data-testid="kit-project-name">baanmali-preorder</span>`));
+    });
+
+    it("puts what a screen reader is told of a card in the cards' polite region", () => {
+      expect(html(full("owner", { news: "PromptPay QR at checkout is ready for you" }))).toMatch(/aria-live="polite" data-testid="owner-news">PromptPay QR at checkout is ready for you</);
+      expect(html(full("owner"))).toMatch(/aria-live="polite" data-testid="owner-news"><\/p>/);
+    });
+
+    it("draws none of the Lanes band's machinery: the band, the Board and its switch, New lane, the machines, the kept folders and the project's notes", () => {
+      const out = html(full("owner", { laneView: "board" }));
+      for (const gone of ['data-testid="lanes"', 'data-testid="lane-board"', 'data-testid="lane-view-list"', 'data-testid="lane-view-board"', 'data-testid="lane-new"', 'data-testid="remote-machines"', "kept-stand-in", "notes-stand-in"]) {
+        expect(out, gone).not.toContain(gone);
+      }
+      // a row of the band has the branch, the agent and the lane's own menu; a row of the owner's has none of them
+      for (const gone of ["kit/promptpay-qr", "Claude Code", 'data-testid="lane-branch"']) expect(out, gone).not.toContain(gone);
+      expect(byId(full("owner"), "lane-new")).toHaveLength(0);
+      expect(byId(full("owner"), "lane-view-board")).toHaveLength(0);
+    });
+
+    it("draws the box under the cards whether or not the project has lanes", () => {
+      const some = html(full("owner"));
+      expect(some.indexOf('data-testid="owner-work"')).toBeGreaterThan(-1);
+      expect(some.indexOf('data-testid="owner-work"')).toBeLessThan(some.indexOf("next-stand-in"));
+      const none = html(full("owner", { lanes: [] }));
+      expect(none).toContain("next-stand-in");
+      // no lane, no list of work and no heading over nothing
+      expect(none).not.toContain('data-testid="owner-work"');
+      expect(none).toContain("How much Kit does alone");
+    });
+
+    it("opens a lane from its card, and the card is the only way to open one", () => {
+      const p = full("owner");
+      const open = byId(p, "owner-lane-open");
+      expect(open).toHaveLength(1);
+      (open[0].props.onClick as () => void)();
+      expect(p.onOpenLane).toHaveBeenCalledTimes(1);
+      expect(p.onOpenLane).toHaveBeenCalledWith("s1");
+      // with no way given to open a lane the card is still drawn, and a press does nothing
+      expect(() => (byId(full("owner", { onOpenLane: undefined }), "owner-lane-open")[0].props.onClick as () => void)()).not.toThrow();
+    });
+
+    it("keeps the dial, as it is drawn in the developer's view, and sets the level a stop names", () => {
+      const p = full("owner");
+      const pressed = byId(p, "kit-dial")[0];
+      expect(drawn(pressed.props.children as ReactNode).map((b) => b.props["aria-pressed"])).toEqual([false, false, true, false]);
+      expect(byId(p, "kit-line")[0].props.children).toBe(t("kit.line.edits_and_safe_commands"));
+      (byId(p, "kit-level-everything_in_project")[0].props.onClick as () => void)();
+      expect(p.onLevel).toHaveBeenCalledWith("everything_in_project");
+      // the project it is for, and the picker when the page lists several
+      expect(html(p)).toContain("baanmali-preorder");
+      expect(byId(full("owner", { projects: [root, "/Users/fon/storefront"] }), "kit-project")).toHaveLength(1);
+    });
+  });
+
+  describe("the developer's", () => {
+    it("is the panel as it was: the Lanes band with its New lane and machines, then the kept folders, the dial and the project's notes", () => {
+      for (const view of ["developer", undefined] as const) {
+        const out = html(full(view));
+        const order = ['data-testid="lanes"', "PromptPay QR at checkout", "kit/promptpay-qr", "kept-stand-in", "How much Kit does alone", "notes-stand-in"].map((s) => out.indexOf(s));
+        expect(order.every((i) => i > -1), String(view)).toBe(true);
+        expect([...order].sort((a, b) => a - b), String(view)).toEqual(order);
+        for (const there of ['data-testid="lane-new"', 'data-testid="remote-machines"']) expect(out, there).toContain(there);
+        // a draw that gives no view is the developer's, which is how every draw was before the owner's view
+        expect(out).toContain('data-testid="kit-panel" data-view="developer"');
+        // the owner's rows are not drawn beside the band's
+        expect(out).not.toContain('data-testid="owner-work"');
+      }
+    });
+
+    it("draws the box only while the project has no lane, as it always did, and the Board with the kept folders inside it", () => {
+      expect(html(full("developer"))).not.toContain("next-stand-in");
+      expect(html(full("developer", { lanes: [] }))).toContain("next-stand-in");
+      const board = html(full("developer", { laneView: "board" }));
+      expect(board).toContain('data-testid="lane-board"');
+      expect(board.match(/data-testid="kept-stand-in"/g)).toHaveLength(1);
+    });
+  });
+
+  describe.each(["owner", "developer"] as const)("the %s's view keeps what Kit may do in sight", (view) => {
+    it("lists what was stopped, with Allow this folder, and what is allowed, each of which can be taken back", () => {
+      const p = full(view, { project: { ...emptyProject(), blocked: [{ what: "read", path: "~/Documents/tax-2026.xlsx", folder: "/Users/fon/Documents", at: 1 }], rules: [{ words: ["pnpm", "add"] }], folders: ["/Users/fon/Documents"] } });
+      const out = html(p);
+      for (const words of ["Kit tried to read a file outside baanmali-preorder. It was stopped.", "~/Documents/tax-2026.xlsx", "Always allowed in this project", "pnpm add …", "Folders Kit may read"]) expect(out, words).toContain(words);
+      (byId(p, "kit-allow-folder")[0].props.onClick as () => void)();
+      expect(p.onAllow).toHaveBeenCalledWith("/Users/fon/Documents");
+      const takeBack = drawn(KitPanelView(p)).filter((e) => e.props.children === "Take back");
+      expect(takeBack).toHaveLength(2);
+      (takeBack[0].props.onClick as () => void)();
+      (takeBack[1].props.onClick as () => void)();
+      expect(p.onDropRule).toHaveBeenCalledWith({ words: ["pnpm", "add"] });
+      expect(p.onDropFolder).toHaveBeenCalledWith("/Users/fon/Documents");
+    });
+
+    it("says that a key was typed into a change, and opens the session that holds it", () => {
+      const p = full(view, { keys: [{ session: "s1", files: ["src/config.ts"] }] });
+      expect(html(p)).toContain("A key was typed into src/config.ts.");
+      (drawn(KitPanelView(p)).find((e) => e.props.children === "See the change")!.props.onClick as () => void)();
+      expect(p.onOpenSession).toHaveBeenCalledWith("s1");
+    });
+
+    it("says that going live always asks, at every level", () => {
+      expect(html(full(view))).toContain("Going live always asks, at every level.");
+    });
+  });
+
+  it("reads the heading, the dial and the cards in all four languages", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const out = html(full("owner"));
+      for (const words of [t("kit.work"), t("kit.dial"), t("kit.live"), t("kit.line.edits_and_safe_commands")]) expect(out.replace(/&#x27;/g, "'"), `${lang}: ${words}`).toContain(words);
+    }
+  });
+});
+
+describe("the owner's Code page with no project yet (items 251e and 328)", () => {
+  afterEach(() => resetCodeView());
+
+  it("is, connected, the room's loading cards while this Mac says which agents it has, then the box alone; the developer's has the Lanes band over the box", async () => {
+    // the app's own stores hold no session here, so the page lists no project, and no one has asked for the agents yet
+    setLang("en");
+    setCodeView("owner");
+    expect(getSessions().getState().agents).toBeNull();
+    const waiting = renderToString(createElement(KitPanel));
+    expect(waiting).toContain('data-testid="owner-empty"');
+    expect(waiting).toMatch(/data-testid="room-loading"/);
+    // the kit's skeleton, which draws nothing for its first 0.2s (packages/ui-kit's Skeleton)
+    expect(waiting).toMatch(/<div class="k-skels" data-testid="room-loading"><div role="status" aria-atomic="false"><\/div><\/div>/);
+    expect(waiting).not.toContain('data-testid="next-step"');
+    // the agents are known: the room is the flow's empty room, the box under "Nothing is being built" with its three starters' place
+    await getSessions().loadAgents();
+    const owner = renderToString(createElement(KitPanel));
+    expect(owner).not.toContain("room-loading");
+    expect(owner).toMatch(/data-testid="owner-empty".*data-testid="next-step".*Nothing is being built/);
+    for (const gone of ['data-testid="lanes-empty"', 'data-testid="lane-new"', 'data-testid="remote-machines"']) expect(owner, gone).not.toContain(gone);
+    setCodeView("developer");
+    const dev = renderToString(createElement(KitPanel));
+    expect(dev.indexOf('data-testid="lanes-band"')).toBeGreaterThan(-1);
+    expect(dev.indexOf('data-testid="lanes-band"')).toBeLessThan(dev.indexOf('data-testid="next-step"'));
+    expect(dev).toContain('data-testid="lane-new"');
+    expect(dev).not.toContain('data-testid="owner-empty"');
+    // the developer's box keeps its own question
+    expect(dev).toContain("What should Kit build?");
+    expect(dev).not.toContain("Nothing is being built");
+  });
+
+  it("is the box that starts a lane under the flow's empty room and nothing around it: no Lanes band, no New lane and no machines", () => {
+    setLang("en");
+    const out = renderToString(
+      <OwnerEmpty>
+        <NextStepView box={<textarea data-testid="composer" />} empty onFill={() => {}} head={simpleHead(true)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />
+      </OwnerEmpty>,
+    );
+    expect(out).toContain('data-testid="owner-empty" data-view="owner"');
+    expect(out).toMatch(/data-testid="owner-empty".*data-testid="next-step".*Nothing is being built.*Ask Kit for an order form, a shop page or a price list\..*data-testid="composer".*data-testid="next-suggestions"/);
+    expect(out).toMatch(/aria-label="Starters" data-testid="next-suggestions"/);
+    expect([...out.matchAll(/data-testid="next-s-(\w+)"/g)].map((m) => m[1])).toEqual(["order", "shop", "prices"]);
+    for (const gone of ['data-testid="lanes-empty"', 'data-testid="lanes-band"', 'data-testid="lane-new"', 'data-testid="remote-machines"']) expect(out, gone).not.toContain(gone);
+    expect(out).not.toMatch(/>Lanes</);
   });
 });

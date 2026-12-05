@@ -49,9 +49,18 @@ describe("the list", () => {
 
   it("says a press of Stop is under way, and that one could not stop", () => {
     expect(html([item(A, { stopping: true })])).toContain("Stopping");
-    // and Open does nothing while it is being stopped: the helper will not hand over a program it is hanging up
-    expect(html([item(A, { stopping: true })])).toMatch(/aria-label="Open Shell" aria-disabled="true"/);
-    expect(html([item(A)])).not.toContain("aria-disabled");
+    // and Open does nothing while it is being stopped, as the kit's other button of a busy group: the helper will not hand over a
+    // program it is hanging up. Stop itself is the kit's busy button, which keeps the focus and takes no second press.
+    const stopping = html([item(A, { stopping: true })]);
+    expect(stopping).toMatch(/<button[^>]*aria-label="Open Shell"[^>]*disabled=""[^>]*data-testid="kept-open"/);
+    expect(stopping).toMatch(/<button[^>]*aria-label="Stop Shell"[^>]*aria-disabled="true"[^>]*aria-busy="true"[^>]*data-testid="kept-stop"/);
+    const idle = html([item(A)]);
+    expect(idle).not.toContain("aria-disabled");
+    expect(idle).not.toContain("aria-busy");
+    expect(idle).not.toMatch(/disabled=""/);
+    // both are the kit's buttons
+    expect(idle).not.toContain('class="btn"');
+    expect(idle.match(/class="k-btn"/g)).toHaveLength(2);
     expect(html([item(A, { failed: true })])).toContain("Could not stop it.");
   });
 });

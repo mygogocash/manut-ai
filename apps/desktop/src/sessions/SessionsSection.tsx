@@ -16,6 +16,8 @@
 // folder) and line 2 the folder and the agent. Double-click the name, or right-click › Rename, to name it. A TERMINALS
 // row dragged onto the open terminal splits it there (splitDrag.ts).
 import { ProjectIcon } from "../code/ProjectIcon";
+import { projectWhy } from "../code/NewProject";
+import { makeScratch } from "./scratch";
 import { FromBranch } from "../code/FromBranch";
 import { sourceName, type LaneSource } from "../code/laneBranch";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
@@ -65,6 +67,7 @@ import { TermLinkGone } from "./termLinkOpen";
 import type { Account, AccountGroup } from "../lib/protocol";
 import { SESSION_CLI } from "./sessionCli";
 import { agentSignedOut, signedOutTip, signedOutWord } from "./signedOut";
+import { readProviderSignins, useProviderSignins } from "./providerSignins";
 import { useAccounts } from "../settings/accounts/useAccounts";
 import { accountForNewSessions } from "../settings/accounts/rules";
 import { Icon, type IconName } from "../ui/icons";
@@ -289,9 +292,12 @@ function useMoreBelow(el: RefObject<HTMLDivElement | null>, on: boolean, shape: 
 function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trigger: RefObject<HTMLButtonElement | null>; start?: NewMenuStart }) {
   const ss = useSessions();
   const accounts = useAccounts();
+  // Cursor's and Antigravity's own sign-in reads (item 260), written by this menu on opening and by Settings › Providers
+  const own = useProviderSignins();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (ss.agents === null) void getSessions().loadAgents();
+    else void readProviderSignins(getHost(), ss.agents);
   }, [ss.agents]);
   const parts = ss.agents ? terminalAgents(offeredAgents(ss.agents), ss.recent) : null;
   const agents = parts ? [...parts.shown, ...parts.more] : null;
@@ -317,6 +323,8 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
   const machineTargets = threadMachines(useMachines());
   const [branches, setBranches] = useState(false);
   const [folders, setFolders] = useState(false);
+  // No project (item 258): a scratch folder with git is being made, or why it could not be
+  const [scratch, setScratch] = useState<{ busy: boolean; why: string | null }>({ busy: false, why: null });
   // measured again whenever its rows change (the folded agents, the folder list)
   const fit = useMenuFit(box, ready && !past, `${unfold ? "open" : "folded"}:${folders ? "folders" : ""}:${asking ? "ask" : ""}:${branches}:${!!source}`);
   // once placed (a hidden menu cannot take focus)
@@ -404,6 +412,17 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
     setFolders(false);
   };
   const { recent: recentFolders, home } = folderChoices(ss.recent, ss.home);
+  // No project: a folder of its own with git, made now, becomes the chip's folder (scratch.ts); nothing starts until a row is picked
+  const noProject = async () => {
+    if (scratch.busy) return;
+    setScratch({ busy: true, why: null });
+    const made = await makeScratch(getHost(), ss.home);
+    if (made.ok) {
+      setScratch({ busy: false, why: null });
+      setFolder(made.folder);
+      setFolders(false);
+    } else setScratch({ busy: false, why: projectWhy(made.why) });
+  };
   // an agent that is not installed: its install line goes to the clipboard, as text (manut runs nothing)
   const copyInstall = (id: AgentId) => {
     void navigator.clipboard?.writeText(installLine(id)).then(
@@ -416,7 +435,7 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
     const account = sessionAccountSuffix(accounts.groups, a.id);
     const missing = !a.path;
     // installed, and the app has read that it is not signed in: said before the first message, and still pickable
-    const signedOut = !missing && agentSignedOut(accounts, a.id);
+    const signedOut = !missing && agentSignedOut(accounts, a.id, own);
     return (
       <button
         key={a.id}
@@ -484,7 +503,7 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
         <p className="ss-from mono" data-testid="lane-source" title={sourceName(source)}>{sourceName(source)}</p>
         <div className="ss-scroll" style={fit ? { maxHeight: fit.max } : undefined}>
           <button type="button" role="menuitem" className="ss-item" onClick={() => { setSource(undefined); setBranches(false); }}>{t("lane.from.back")}</button>
-          {ready && <ChatWay agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id) }))} onPick={pickChat} />}
+          {ready && <ChatWay agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id, own) }))} onPick={pickChat} />}
         </div>
       </div>
     </Popover>;
@@ -574,6 +593,17 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
                 <span className="ss-path">{parentPath(tildePath(cwd, ss.home))}</span>
               </button>
             ))}
+            <button type="button" role="menuitem" className="ss-item" title={t("sessions.noProjectTip")} disabled={scratch.busy} onClick={() => void noProject()} data-testid="session-scratch">
+              <span className="ss-ic" aria-hidden="true">
+                <Icon name="plus" />
+              </span>
+              <span className="ss-n">{t("sessions.noProject")}</span>
+            </button>
+            {scratch.why && (
+              <div className="ss-empty" role="alert" data-testid="session-scratch-why">
+                {t("sessions.noProjectWhy", { why: scratch.why })}
+              </div>
+            )}
             <button type="button" role="menuitem" className="ss-item" onClick={() => void choose()} data-testid="session-choose">
               <span className="ss-ic" aria-hidden="true">
                 <Icon name="search" />
@@ -589,7 +619,7 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
         {branches && <FromBranch cwd={at} onPick={(s) => { setSource(s); setBranches(false); }} />}
         {ready && (
           <ChatWay
-            agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id) }))}
+            agents={chats.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents), account: sessionAccountSuffix(accounts.groups, a.id), signedOut: agentSignedOut(accounts, a.id, own) }))}
             onPick={pickChat}
           />
         )}
@@ -1554,7 +1584,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const rowMark = useRowMarks()[sessionRowKey(rec)];
   const titleSettings = useTitleModel();
   // Open in <editor> is offered only while one is installed here (code/editor.ts)
-  const editor = useEditorChoice(getHost());
+  const editor = useEditorChoice(getHost(), rec.cwd);
   const actions = termMenuItems(rec, rowMark ?? null, rec.status !== "draft" && wantsTitle(rec, titleSettings, true), editor !== null);
   const pick = (a: RowAction) => {
     const sx = getSessions();

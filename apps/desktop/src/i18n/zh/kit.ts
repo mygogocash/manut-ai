@@ -91,4 +91,6 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.script": "运行项目的 {name} 脚本，该脚本未经事先检查。",
   "kit.say.unknown": "运行 {program}，该程序未经事先检查。",
   "kit.say.opaque": "运行一条无法事先读懂的命令。",
+  // item 251e: the owner's view draws the project's lanes as rows of work under this heading
+  "kit.work": "Kit 的工作",
 };

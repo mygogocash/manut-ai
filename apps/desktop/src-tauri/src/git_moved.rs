@@ -51,6 +51,9 @@ pub struct MainMoved {
     pub fork: String,
     pub ours: Vec<String>,
     pub theirs: Vec<String>,
+    /// The paths in both lists whose content is the same on both sides now (the very same change, or both deleted), so
+    /// merging them needs nothing from the person. A file git does not track yet is never listed: it has no blob to compare.
+    pub same: Vec<String>,
     pub both: Vec<Both>,
 }
 
@@ -208,10 +211,22 @@ fn tip_of(git: &Git, name: &str) -> Result<Option<String>, String> {
 /// branch the work started from; none means the one `origin/HEAD` points at, else `main`, else `master`. `show` are the
 /// paths whose two diffs are wanted.
 pub fn main_moved(cwd: &Path, base: Option<&str>, show: &[String]) -> Result<Option<MainMoved>, String> {
+    main_moved_for(cwd, base, None, show)
+}
+
+/// As [`main_moved`], for the branch `branch` (none: whichever the folder has checked out). A named branch the folder is not
+/// on is read from its own commits alone: the work tree and the staging area are another branch's, so they are left out, and
+/// so are the files git does not track yet. A branch that is not there is no lane (None).
+pub fn main_moved_for(cwd: &Path, base: Option<&str>, branch: Option<&str>, show: &[String]) -> Result<Option<MainMoved>, String> {
     if !cwd.is_absolute() || !cwd.is_dir() || crate::git_branch::git_dir(cwd).is_none() {
         return Ok(None);
     }
     if let Some(b) = base {
+        if !valid_branch(b) {
+            return Err("that is not a branch name".into());
+        }
+    }
+    if let Some(b) = branch {
         if !valid_branch(b) {
             return Err("that is not a branch name".into());
         }
@@ -228,9 +243,21 @@ pub fn main_moved(cwd: &Path, base: Option<&str>, show: &[String]) -> Result<Opt
         return Ok(None);
     }
 
-    // a detached HEAD is on no branch, so no lane
-    let Some(head) = git.line(&["symbolic-ref", "--quiet", "HEAD"])? else { return Ok(None) };
-    let Some(branch) = head.strip_prefix("refs/heads/").map(str::to_string) else { return Ok(None) };
+    // a detached HEAD is on no branch, so no lane, unless the page names the lane's branch: then that branch is read
+    let head = git.line(&["symbolic-ref", "--quiet", "HEAD"])?.and_then(|h| h.strip_prefix("refs/heads/").map(str::to_string));
+    let Some(branch) = branch.map(str::to_string).or_else(|| head.clone()) else { return Ok(None) };
+    // where the lane's own side is read from: the folder's HEAD (and its work tree) when the folder is on the branch, else
+    // the branch's own newest commit, as an id so no later argument names a branch
+    let at_head = head.as_deref() == Some(branch.as_str());
+    let side = if at_head {
+        "HEAD".to_string()
+    } else {
+        let spec = format!("refs/heads/{branch}^{{commit}}");
+        match git.line(&["rev-parse", "--verify", "--quiet", &spec])? {
+            Some(id) if is_commit_id(&id) => id,
+            _ => return Ok(None),
+        }
+    };
 
     let names = match base {
         Some(b) => vec![b.to_string()],
@@ -248,11 +275,11 @@ pub fn main_moved(cwd: &Path, base: Option<&str>, show: &[String]) -> Result<Opt
         return Ok(None);
     }
     // an unborn branch, or one with no history in common with the base, has nothing it started from
-    let Some(fork) = git.line(&["merge-base", &tip, "HEAD"])? else { return Ok(None) };
+    let Some(fork) = git.line(&["merge-base", &tip, &side])? else { return Ok(None) };
     if !is_commit_id(&fork) {
         return Ok(None);
     }
-    let mut out = MainMoved { branch, base, tip: tip.clone(), fork: fork.clone(), ours: Vec::new(), theirs: Vec::new(), both: Vec::new() };
+    let mut out = MainMoved { branch, base, tip: tip.clone(), fork: fork.clone(), ours: Vec::new(), theirs: Vec::new(), same: Vec::new(), both: Vec::new() };
     // the base is where the branch left it: nothing changed under it, so there is nothing to compare
     if fork == tip {
         return Ok(Some(out));
@@ -261,12 +288,25 @@ pub fn main_moved(cwd: &Path, base: Option<&str>, show: &[String]) -> Result<Opt
     // Since the fork: what the base changed, and what the branch changed (committed, staged or not, in the work tree) with
     // the files it has that git does not track yet.
     out.theirs = git.names(&refs(&diff_args(&["--name-only", "-z"], &[&fork, &tip, "--"])))?;
-    let mut ours = git.names(&refs(&diff_args(&["--name-only", "-z"], &[&fork, "--"])))?;
-    let untracked = git.names(&["ls-files", "-z", "--others", "--exclude-standard", "--full-name"])?;
+    // from the fork to the folder's work tree when the folder is on the branch, else to the branch's own newest commit
+    let ours_to: Vec<&str> = if at_head { vec![fork.as_str(), "--"] } else { vec![fork.as_str(), side.as_str(), "--"] };
+    let mut ours = git.names(&refs(&diff_args(&["--name-only", "-z"], &ours_to)))?;
+    let untracked = if at_head { git.names(&["ls-files", "-z", "--others", "--exclude-standard", "--full-name"])? } else { Vec::new() };
     ours.extend(untracked.iter().cloned());
     ours.sort();
     ours.dedup();
     out.ours = ours;
+
+    // The blobs compared: a path both sides changed, that does not differ between where the base is now and where the lane
+    // is now, was changed the same way on both sides (or deleted on both), so merging it needs nothing from the person.
+    let apart: Vec<&str> = if at_head { vec![tip.as_str(), "--"] } else { vec![tip.as_str(), side.as_str(), "--"] };
+    let differ = git.names(&refs(&diff_args(&["--name-only", "-z"], &apart)))?;
+    out.same = out
+        .ours
+        .iter()
+        .filter(|p| out.theirs.binary_search(p).is_ok() && untracked.binary_search(p).is_err() && differ.binary_search(p).is_err())
+        .cloned()
+        .collect();
 
     for p in show.iter().take(MAX_SHOWN) {
         // only a path both sides changed: nothing else the page names gets to git
@@ -278,7 +318,8 @@ pub fn main_moved(cwd: &Path, base: Option<&str>, show: &[String]) -> Result<Opt
         let ours = if untracked.binary_search(p).is_ok() {
             git.diff_text(&["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "-U3", "--", "/dev/null", p], &[0, 1])?
         } else {
-            git.diff_text(&refs(&diff_args(&["--no-color", "-U3"], &[&fork, "--", p])), &[0])?
+            let to: Vec<&str> = if at_head { vec![fork.as_str(), "--", p.as_str()] } else { vec![fork.as_str(), side.as_str(), "--", p.as_str()] };
+            git.diff_text(&refs(&diff_args(&["--no-color", "-U3"], &to)), &[0])?
         };
         out.both.push(Both { path: p.clone(), theirs, ours });
     }
@@ -376,6 +417,7 @@ mod tests {
             fork: "a1b3c5d7e9f0a2b4c6d8e0f1a3b5c7d9e1f3a5b7".into(),
             ours: strs(&["src/checkout.tsx", "src/promptpay.ts", "tests/checkout.test.ts"]),
             theirs: strs(&["README.md", "src/checkout.tsx"]),
+            same: Vec::new(),
             both: vec![both("1 + shipping", "qr(1)")],
         };
         assert_eq!(copy, serde_json::to_value(&answer).unwrap());
@@ -513,6 +555,78 @@ mod tests {
         for good in ["main", "feat/x", "release-1.2", "kit/promptpay-qr"] {
             assert!(valid_branch(good), "{good:?}");
         }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_file_both_sides_changed_to_the_same_content_needs_neither() {
+        let d = repo("same");
+        git(&d, &["branch", "kit/x"]);
+        write(&d, "a.txt", "a.txt\nsame\n");
+        write(&d, "b.txt", "b.txt\nmain\n");
+        commit(&d, "main moves");
+        git(&d, &["switch", "-q", "kit/x"]);
+        // a.txt the very same way in a commit, b.txt differently, c.txt deleted on both sides (here only in the work tree)
+        write(&d, "a.txt", "a.txt\nsame\n");
+        write(&d, "b.txt", "b.txt\nlane\n");
+        commit(&d, "lane");
+        let v = view(&d);
+        assert_eq!(v.same, strs(&["a.txt"]));
+        assert_eq!(v.ours, strs(&["a.txt", "b.txt"]));
+        // changed again in the work tree after the same change: the two now differ
+        write(&d, "a.txt", "a.txt\nlater\n");
+        assert!(view(&d).same.is_empty());
+        // both deleted counts as the same, and a file new on both sides with one content too
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_file_new_on_both_sides_with_the_same_content_is_the_same_but_not_while_untracked() {
+        let d = repo("same-new");
+        git(&d, &["branch", "kit/x"]);
+        write(&d, "n.txt", "new\n");
+        commit(&d, "main adds");
+        git(&d, &["switch", "-q", "kit/x"]);
+        write(&d, "n.txt", "new\n");
+        // not tracked yet: no blob to compare, so it stays counted
+        assert!(view(&d).same.is_empty());
+        commit(&d, "lane adds");
+        assert_eq!(view(&d).same, strs(&["n.txt"]));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn reads_a_named_branch_the_folder_has_left_from_its_own_commits() {
+        let d = moved("left-folder");
+        // what the work tree held is committed; a file git does not track yet (e.txt) comes along when the folder leaves
+        commit(&d, "lane more");
+        write(&d, "e.txt", "not tracked\n");
+        git(&d, &["switch", "-q", "--detach", "main"]);
+        // with no name, a detached HEAD is no lane
+        assert_eq!(main_moved(&d, None, &[]).unwrap(), None);
+        let v = main_moved_for(&d, None, Some("kit/promptpay-qr"), &strs(&["a.txt", "b.txt"])).unwrap().expect("a view");
+        assert_eq!(v.branch, "kit/promptpay-qr");
+        assert_eq!(v.ours, strs(&["a.txt", "c.txt", "d.txt"]));
+        assert_eq!(v.theirs, strs(&["a.txt", "b.txt", "d.txt"]));
+        assert_eq!(v.both.iter().map(|b| b.path.as_str()).collect::<Vec<_>>(), vec!["a.txt"]);
+        assert!(v.both[0].ours.contains("+lane"), "{}", v.both[0].ours);
+        // a branch that is not there, or not a name, is nothing
+        assert_eq!(main_moved_for(&d, None, Some("kit/missing"), &[]).unwrap(), None);
+        assert!(main_moved_for(&d, None, Some("--output=x"), &[]).is_err());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_named_branch_the_folder_is_on_is_read_with_its_work_tree_as_before() {
+        let d = moved("named-here");
+        let named = main_moved_for(&d, None, Some("kit/promptpay-qr"), &[]).unwrap().unwrap();
+        assert_eq!(named, view(&d));
+        // the folder is on another branch now: the same lane is read from its commits, and its untracked file is not counted
+        git(&d, &["stash", "-u", "-q"]);
+        git(&d, &["switch", "-q", "-c", "other", "main"]);
+        let there = main_moved_for(&d, None, Some("kit/promptpay-qr"), &[]).unwrap().unwrap();
+        assert_eq!(there.branch, "kit/promptpay-qr");
+        assert_eq!(there.ours, strs(&["a.txt"]));
         let _ = std::fs::remove_dir_all(d);
     }
 
