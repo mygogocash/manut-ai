@@ -3,6 +3,7 @@
 // The stub stands in for that command and for the shop's API (one owner, one shop, two tasks), as show-older.spec.ts does. The
 // customer's message text is left out unless "Include customer message text" is ticked. The clock is fixed at 24 November 2026.
 import { expect, test, type Page } from "@playwright/test";
+import { openMore } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 
@@ -101,8 +102,7 @@ async function stubShell(page: Page) {
 
 async function openExport(page: Page) {
   await page.goto("/");
-  await page.getByTestId("menu-history").click();
-  await page.getByTestId("history-activity").click();
+  await openMore(page, "activity");
   await expect(page.getByTestId("act-row").first()).toBeVisible();
   await page.getByTestId("act-export").click();
   await expect(page.getByTestId("act-export-go")).toBeVisible();
