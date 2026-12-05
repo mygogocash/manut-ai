@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 21, ready to build 25, waiting on another item 19, waiting on the owner 35, later 18, parked 4.
+In flight 27, ready to build 25, waiting on another item 17, waiting on the owner 35, later 18, parked 4.
 
-## In flight (21)
+## In flight (27)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -23,18 +23,24 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 253 | `` | Main moving under a lane, the rest (`docs/code-editor.md:1326`, `:3360-3364`): the note for a lane whose folder has left its branch (a branch argument in Rust); the ... | Sonnet |
 | 256 | `` | Kept lane folders, the rest (`docs/code-editor.md:3339-3345`, `docs/paradev-parity.md:91`): a lane's folder removed from its own row while the session is listed, and ... | Sonnet |
 | 257 | `` | What comes into a new lane's folder (`docs/code-editor.md:3319-3320`, `:3334`): the developer's uncommitted changes, or an ask first; other agents' project files ... | Opus |
+| 258 | `feat/start-sessions` | Starting and arranging sessions (`docs/code-editor.md:132`; `docs/paradev-parity.md:86-87`, `:127`): a coding chat with no project, in a scratch folder with git; an ... | Sonnet |
 | 260b | `feat/agent-signin-rest` | Sign-in marks, meters and versions for every agent, slice 2 (row 260, #362's "Left"): one-press sign-in for Claude Code and Codex when a session needs one (a Rust ... | Opus |
 | 271 | `` | A form to write a workflow (row 77b, "Open"): today a workflow is a JSON file in the folder the page names (`wf.folder.hint`); the form writes that same file and checks ... | Sonnet |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
 | 299b | `` | CI that spends minutes only on what merges (the lead's CI review, 4 Dec: 61% of a morning's 6,341 job-minutes went to helpers' push runs later cancelled, 14% to alpha ... | Opus |
 | 299c | `` | The merge queue runs ahead (CI on Depot since #491, about 7 minutes a run and already paid for, while the queue took one entry at a time: about 45 entries at 20 to 30 ... | Opus |
+| 304 | `feat/buddy-built-in-ai` | Buddy answers out of the box (the owner, 4 Dec: "Both", a hosted free allowance first and "use your own key" in Settings, the coding agents a third choice for ... | Opus |
+| 305 | `feat/self-serve-signup` | Sign up on your own (the UX cross-check, 4 Dec: no self-serve path to real use; the owner chose "Email sign-in, workspace made"): a release or nightly build carries its ... | Opus |
 | 307 | `feat/pages-polish` | The pages and Settings tidied (the lead's visual UI review of 4 Dec 2026, Practice, light and dark, 1280 and 900 wide): Artifacts' empty page with its one action and a ... | Sonnet |
 | 335d | `feat/shell-css` | Evolve `frameCss.test.ts` into `shellCss.test.ts` (mobile redesign Phase 0): enforce zero hex literals, allowed tokens only, zero custom `@keyframes`, motionless ... | Sonnet |
 | 336 | `feat/mobile-shell` | Floating liquid-glass chrome, 3-tab bottom bar and dual-host mount (mobile redesign Phase 1, Gates G2 and G3): floating top buttons, strict 3-tab bar (`Home`, `Manut` ... | Opus |
 | 337 | `feat/mobile-home` | Mobile Screen 1: Home (mobile redesign Phase 1): time-of-day greeting, stationary non-dismissible `Needs you` Card #1 when approvals wait, stacked swipeable proactive ... | Sonnet |
 | 338 | `feat/mobile-chat` | Mobile Screen 2: persistent `Manut` companion thread and task chats (mobile redesign Phase 1, Gate G7): floating `@manut/faces` `MANUT_LOOK` rounded-square avatar and ... | Opus |
+| 339 | `feat/mobile-more` | Mobile Screens 3 and 4: `More` 2-column bento hub and slide-over `Drawer` (mobile redesign Phase 1): 2-column rounded bento grid (3 to 4 columns on tablet) with synced ... | Sonnet |
 | 341 | `` | Dual Cloud Shop Bridge (mobile redesign Phase 2): Swift `URLSession` `manut-api` plugin (`apps/phone/src-tauri/api/`) mirroring `api_link.rs` allowlist, zero-redirect ... | Opus |
 | 342 | `feat/companion-thread` | Lift `answerOnly.ts`, companion rollover and unified timeline (mobile redesign Phase 2, Gate G4): replace watch-and-answer cap with grant-aware composer in ... | Opus |
+| 346 | `feat/mobile-voice` | Mobile voice dictation, Voice Mode and Call UI (mobile redesign Phase 3, Gate G6, `docs/voice.md`): Swift `manut-voice` (`SFSpeechRecognizer` and `AVSpeechSynthesizer` ... | Opus |
+| 347 | `feat/haptics-scanner` | Native iOS haptics and camera QR scanner (mobile redesign Phase 3): Swift `manut-haptics` (`UIImpactFeedbackGenerator`, respecting `prefers-reduced-motion`, zero haptics ... | Sonnet |
 
 ## Ready to build (25)
 
@@ -56,7 +62,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 251c | Kit's note: in the owner's view a lane's finished turn is one line that does not open (no commands, file diffs, thinking or todo list drawn), saying what it did as row ... | Sonnet |
 | 251d | The owner's one button: in the owner's view the top bar's button is `nextStep`'s, pressed through `pressStep` and settled by `answerReviewAsk` as today, in an owner's ... | Opus |
 | 251f | Asking Kit from Home on Connected (open question 3): Home's Make mode offered on Connected while this Mac has the project and a signed-in agent chosen on Code's first ... | Sonnet |
-| 258 | Starting and arranging sessions (`docs/code-editor.md:132`; `docs/paradev-parity.md:86-87`, `:127`): a coding chat with no project, in a scratch folder with git; an ... | Sonnet |
 | 262 | Titles and words by a model, the rest of row 96: commit messages, and agents other than Claude Code for titles and pull request words (`src-tauri/src/title_run.rs`). ... | Sonnet |
 | 269 | The lane preview, the rest (`docs/code-editor.md:3368-3374`): the shell's hook telling the frame from the window, so the window loads only the app's own pages and the ... | Opus |
 | 270 | What keeps running, the rest (`docs/code-editor.md:2848`, `:3365-3368`): shown inside an open session; commands an agent runs other than by `sh -c` (OpenCode, the ACP ... | Sonnet |
@@ -64,11 +69,12 @@ Everything each depends on is done, and nothing waits on the owner.
 | 277 | Another machine's phone simulators on the desktop client, and a machine's status naming its tools, Xcode and Android (`docs/multi-machine.md:1607` ... | Sonnet |
 | 278k | Open on that machine, in an editor there (part 15): `editor_open` with Work and Terminal and a passkey each time, naming a chat or a listed project and an editor id the ... | Opus |
 | 281 | The look's leftovers (`docs/design-audit.md:15`, `:82`, `:94`, `:146`; `docs/motion.md:75`): the 196 font sizes of 10 to 11.5px in 31 stylesheets, and the eleven under ... | Sonnet |
+| 281b | The rest of 281 (stacks on 281, branch `feat/look-switch`): one 28px segmented switch (`ui/Modes.tsx`) for the model picker, Automations and Settings in place of their ... | Sonnet |
 | 282 | Lane review, Viewed and project-command words in ko, ja and zh (`docs/code-editor.md:1534`; rows 145, 146, 167h): the English copies left in those dictionaries ... | Sonnet |
 | 329 | First run: a link, one question, the chat (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | Sonnet |
 | 335c | Non-secret `MobilePrefsStore` and Swift `manut-prefs` plugin (mobile redesign Phase 0): strictly allowlisted non-secret UI prefs (`theme`, `oledDark`, `textSize` ... | Sonnet |
 
-## Waiting on another item (19)
+## Waiting on another item (17)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -79,15 +85,13 @@ Everything each depends on is done, and nothing waits on the owner.
 | 271b | The rest of the workflow form (row 271, "Left"): editing an existing workflow in the form (the shell replaces the file only while it is still the text the card was drawn ... | 271 | Sonnet |
 | 273 | Richer workflows (`docs/code-editor.md:3310-3311`): steps that branch, wait or ask the person, and a run on another project's lane settings (a level per workflow, which ... | 271 | Opus |
 | 277b | The rest of 277 (its helper's "Left"; `docs/multi-machine.md:1607`): the simulator tools' versions in a machine's status (Xcode's, the Android SDK's emulator and ... | 277 | Sonnet |
+| 278l | What the review of 278k left: a replay test (the passkey proof of a successful `editor_open`, sent again, is refused and opens nothing); a sentence in ... | 278k | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 298c | Program servers after a session in the home folder (#321's folder rule, `docs/decisions/2026-12-03-mcp-servers.md`): a chat with no recent folder starts in a scratch ... | 298b | Sonnet |
 | 325 | The canvas beside the chat, for drafts and jobs (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | 238f | Opus |
-| 339 | Mobile Screens 3 and 4: `More` 2-column bento hub and slide-over `Drawer` (mobile redesign Phase 1): 2-column rounded bento grid (3 to 4 columns on tablet) with synced ... | 335c, 336 | Sonnet |
 | 340 | Mobile Screens 5 and 6: iOS inset-grouped `Settings` modal sheet and bottom-anchored `Search` overlay (mobile redesign Phase 1): `.pf-modal-sheet` Settings (`Workspace` ... | 335c, 336, 339 | Sonnet |
 | 343 | Attachments (`+` sheet), server `pinned` metadata and honest `Seen` receipts (mobile redesign Phase 2): wire Cloud text attachments (up to 20k chars, masked via ... | 341, 342 | Opus |
 | 344 | Live `More` and `Settings` controls (mobile redesign Phase 2): wire Workspace switcher, `Scheduled` routines (including night `order_status_reply` allowance via ... | 341 | Sonnet |
-| 346 | Mobile voice dictation, Voice Mode and Call UI (mobile redesign Phase 3, Gate G6, `docs/voice.md`): Swift `manut-voice` (`SFSpeechRecognizer` and `AVSpeechSynthesizer` ... | 337, 338, 342 | Opus |
-| 347 | Native iOS haptics and camera QR scanner (mobile redesign Phase 3): Swift `manut-haptics` (`UIImpactFeedbackGenerator`, respecting `prefers-reduced-motion`, zero haptics ... | 336, 339 | Sonnet |
 | 348 | Full-text global search API and Mac search RPC (mobile redesign Phase 3): `GET /v1/search` and `/v1/web/search` (rate-limited, tenant and role scoped, masked via ... | 340, 341 | Opus |
 | 349 | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | 341, 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 206, 244, 346, 347, 348, 349 | Opus |

@@ -1,6 +1,6 @@
 // The runtime choice in Settings › Developer: Practice (the in-process demo, the default) or Connected (an API origin).
 import { describe, expect, it } from "vitest";
-import { hostOf, parseOrigin, readRuntimeSetting, RUNTIME_KEY, writeRuntimeSetting } from "./setting";
+import { builtInOrigin, hostOf, parseOrigin, readRuntimeSetting, RUNTIME_KEY, writeRuntimeSetting } from "./setting";
 
 /** A localStorage stand-in that keeps what it is given. */
 function storage(initial: Record<string, string> = {}) {
@@ -81,5 +81,22 @@ describe("the runtime setting", () => {
     const s = storage();
     expect(() => writeRuntimeSetting({ mode: "connected", origin: "http://evil.example" }, s)).toThrow();
     expect(s.data.has(RUNTIME_KEY)).toBe(false);
+  });
+});
+
+describe("the API address a build carries (item 305)", () => {
+  it("is the address given at build time, written the one way", () => {
+    expect(builtInOrigin("https://api.manut.xyz")).toBe("https://api.manut.xyz");
+    expect(builtInOrigin("  HTTPS://Dev.Manut.XYZ/ ")).toBe("https://dev.manut.xyz");
+  });
+
+  it("is none for a build given none, and for one that a typed address would not pass", () => {
+    for (const raw of ["", "   ", "http://api.manut.xyz", "https://api.manut.xyz/v1", "https://me:pw@api.manut.xyz", "not a url at all"]) {
+      expect(builtInOrigin(raw), raw).toBeNull();
+    }
+  });
+
+  it("is none in the tests' own build, which is given no address", () => {
+    expect(builtInOrigin()).toBeNull();
   });
 });

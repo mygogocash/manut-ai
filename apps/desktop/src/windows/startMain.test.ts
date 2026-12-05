@@ -97,6 +97,22 @@ describe("the owner window's start-up", () => {
     }
   });
 
+  it("draws nothing and opens no link until the core's session list is back, then runs the rest in its order (item 218)", async () => {
+    let back!: () => void;
+    vi.doMock("../app/resumeBoot", () => ({
+      bootResume: () => (calls.push("bootResume"), new Promise<void>((resolve) => { back = resolve; })),
+    }));
+    const { startMain } = await import("./main");
+    startMain();
+    await settle();
+    expect(calls).toEqual(["resolveTheme:system", "bootTheme", "watchPageErrors", "codeView", "reset", "learnThisHost", "bootResume"]);
+    back();
+    await settle();
+    expect(calls.slice(7)).toEqual(["startTermLinks", "startTermShare", "startSnapshots", "startMotionDriver", "startHiddenMark", "watchFirstPaint", "render", "resumeRemote", "resumeMachines"]);
+    // the other tests have the stand-in that returns nothing again
+    vi.doMock("../app/resumeBoot", () => ({ bootResume: note("bootResume") }));
+  });
+
   it("is run once by the bootstrap, whatever the number of times the entry asks", async () => {
     vi.doMock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
     vi.doMock("@tauri-apps/api/event", () => ({ emitTo: vi.fn(), listen: vi.fn() }));

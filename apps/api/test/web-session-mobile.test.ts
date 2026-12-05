@@ -212,6 +212,8 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["POST", "/v1/web/routines/allowance/revoke", { shop: sampleShop, routineId: "rt-1" }],
     ["POST", "/v1/web/team/pause", { shop: sampleShop }],
     ["POST", "/v1/web/team/resume", { shop: sampleShop }],
+    ["POST", "/v1/web/team/member/pause", { shop: sampleShop, member: "pim" }],
+    ["POST", "/v1/web/team/member/resume", { shop: sampleShop, member: "pim" }],
     ["POST", "/v1/web/team/add", { shop: sampleShop, member: "pim" }],
     ["POST", "/v1/web/team/removal", { shop: sampleShop, member: "pim" }],
     ["POST", "/v1/web/team/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
@@ -775,6 +777,8 @@ describe("routines, schedules, team, questions and night allowance", () => {
       ["POST", "/v1/web/routines/allowance/revoke", { shop: helped.tenant, routineId: routine.id }],
       ["POST", "/v1/web/team/pause", { shop: helped.tenant }],
       ["POST", "/v1/web/team/resume", { shop: helped.tenant }],
+      ["POST", "/v1/web/team/member/pause", { shop: helped.tenant, member: "pim" }],
+      ["POST", "/v1/web/team/member/resume", { shop: helped.tenant, member: "pim" }],
       ["POST", "/v1/web/team/add", { shop: helped.tenant, member: "pim" }],
       ["POST", "/v1/web/team/removal", { shop: helped.tenant, member: "pim" }],
       ["POST", "/v1/web/team/removal/decision", { shop: helped.tenant, approval: memberReq.id, seenRevision: 1, approve: true }],
@@ -1134,6 +1138,25 @@ describe("self-serve shop creation, owner link code, consent, export and account
     expect(code.status).toBe(200);
     expect(code.body.code).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
     expect(typeof code.body.expiresAt).toBe("string");
+  });
+
+  it("counts web makes against the browser's own source, the same day cap the desktop's makes share", async () => {
+    // The proxy carries the browser's address to the inner route, so three people on one network make three shops and
+    // a fourth from there is refused, while another network still makes one (item 305's per-source cap).
+    const here = freshIp();
+    const shop = { name: "Khao Hom", ownerName: "Dao", template: "food" };
+    for (let i = 0; i < 3; i++) {
+      const browser = new Browser();
+      expect((await browser.signIn(address(`net-${i}`))).status).toBe(200);
+      expect((await browser.send("POST", "/v1/web/shops/new", shop, { ip: here })).status).toBe(201);
+    }
+    const fourth = new Browser();
+    expect((await fourth.signIn(address("net-3"))).status).toBe(200);
+    const refused = await fourth.send("POST", "/v1/web/shops/new", shop, { ip: here });
+    expect(refused.status).toBe(429);
+    expect(refused.body.error).toBe("too_many_from_here");
+    expect(refused.headers.get("retry-after")).toMatch(/^\d+$/);
+    expect((await fourth.send("POST", "/v1/web/shops/new", shop)).status).toBe(201);
   });
 
   it("reads and updates cloud consent and exports shop data for the owner, refusing helpers", async () => {

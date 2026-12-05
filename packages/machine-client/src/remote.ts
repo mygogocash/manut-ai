@@ -35,7 +35,7 @@
 import { MachineTerminal, terminalBytes } from "./terminal";
 import { MachinePreview, PREVIEW_ID } from "./preview";
 import { SIM_ACTIONS, SIM_ID, SIM_LIST_MS, SIM_POWER_MS, readSimListing, type SimAction, type SimListing } from "./simulators";
-import { answerOption, apnsTargetOf, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type ApnsTarget, type Grant, type Preference } from "@manut/remote-channel";
+import { answerOption, apnsTargetOf, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type ApnsTarget, type Grant, type Preference, type RemoteEditorId } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
 import { MOVE_REQUESTS, MOVE_SLOW_MS } from "./move";
@@ -174,6 +174,10 @@ export type AskNote =
   | "path_refused"
   /// The machine could not read the lane's files or that file, or sent something this client cannot show (item 278h).
   | "unread"
+  /// The machine does not have that editor now (item 278k): it was removed there since its status was read.
+  | "no_editor"
+  /// The project is not on the machine's list now (item 278k), as a terminal's opening says of one it does not know.
+  | "no_project"
   /// The machine is kept for other projects than the one a start named, and refused it (part 14, item 278f): its role changed after the pick was shown.
   | "role"
   /// The machine would show that file masked, cut or as not text, so it is not saved from afar (item 278i).
@@ -381,6 +385,11 @@ export function noteFor(reason: unknown, request?: string): AskNote {
       return "path_refused";
     case "unread":
       return "unread";
+    // Opening in an editor on the machine (item 278k).
+    case "no_editor":
+      return "no_editor";
+    case "no_project":
+      return "no_project";
     // A start outside what the machine is kept for (part 14, item 278f): said in its own words, never as a passkey's.
     case "role":
       return "role";
@@ -1531,6 +1540,26 @@ export class MacRemote {
     const file = answer?.t === "done" ? readFileView(answer.file, path) : null;
     this.#setFiles(chat, turn, { reading: null, ...(file ? { file } : answer?.t === "done" ? { note: "unread" as const } : {}) });
   }
+  /// The editors the machine says it has (item 278k, its `status`), in 107's order; none while this connection may not open one.
+  editors(): readonly RemoteEditorId[] {
+    const info = this.#view.phase === "paired" ? this.#view.machine : null;
+    return info && this.may("editor_open") ? info.status.editors ?? [] : [];
+  }
+  /// Opens a coding chat's lane, or a project the machine listed, in one of the editors it says it has, on the machine's own
+  /// screen (item 278k; docs/multi-machine.md, part 15). It asks for the passkey each time, through the one path every request a
+  /// passkey answers takes, and the sheet names the opening. Nothing is sent for a chat that is not a coding chat, a project
+  /// the machine did not list or an editor it did not name: the machine would refuse each, and the person would have touched
+  /// for nothing. The request is built in the machine's own order, the target and then the editor, which the passkey binds.
+  async openInEditor(target: { chat: string } | { project: string }, editor: RemoteEditorId): Promise<Message | null> {
+    const view = this.#view;
+    if (view.phase !== "paired" || !this.editors().includes(editor)) return null;
+    if ("chat" in target) {
+      if (!target.chat.startsWith("agent:")) return null;
+      return this.#operate("editor_open", { chat: target.chat, editor });
+    }
+    if (!view.projects.some((p) => p.id === target.project)) return null;
+    return this.#operate("editor_open", { project: target.project, editor });
+  }
   /// Back to the list: the file shown, or the one on its way, goes from memory.
   closeFile(): void {
     const open = this.#view.phase === "paired" ? this.#view.open : null;
@@ -1728,7 +1757,7 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read", "file_save"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read", "file_save", "editor_open"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
         if (!current()) return finish(null);
         if (sent) sent.maybe = true;
         return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms ?? (name === "revoke" ? REQUEST_MS : undefined)));

@@ -267,6 +267,12 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
   ["/v1/web/team/resume", {
     POST: { method: "POST", innerPath: "/v1/team/resume", keys: { exact: [] }, target: callRoutines },
   }],
+  ["/v1/web/team/member/pause", {
+    POST: { method: "POST", innerPath: "/v1/team/member/pause", keys: { exact: ["member"] }, target: callRoutines },
+  }],
+  ["/v1/web/team/member/resume", {
+    POST: { method: "POST", innerPath: "/v1/team/member/resume", keys: { exact: ["member"] }, target: callRoutines },
+  }],
   ["/v1/web/team/add", {
     POST: { method: "POST", innerPath: "/v1/team/add", keys: { exact: ["member"] }, target: callRoutines },
   }],
@@ -894,6 +900,11 @@ async function newShop(request: Request, url: URL, env: WebSessionEnv, ctx: Exec
   const cookies: string[] = [];
   const response = await withPersonSession(env, jar, cookies, (access) => {
     const create = inner(url, "/v1/shops/new", "POST", access, body);
+    // The inner route counts every make against the source it came from (self-serve.ts, `SELF_SERVE_MAKES_PER_SOURCE_DAY`)
+    // and makes nothing when it cannot read one, so the browser's own address, which Cloudflare set on the outer request,
+    // goes with it. A browser cannot set this header on the outer request: Cloudflare replaces it at the edge.
+    const ip = request.headers.get("cf-connecting-ip");
+    if (ip !== null) create.request.headers.set("cf-connecting-ip", ip);
     return shopsRoute(create.request, create.url, env, ctx);
   });
   if (!response) return signedOut(env, jar);

@@ -31,4 +31,5 @@ export const outpost = {
   "outpost.err.failed": "That did not work. Try again.",
   "outpost.err.left": "You no longer have access to this shop, so this Mac was not added.",
   "outpost.err.noShop": "No shop is linked to your account yet, so this Mac has no shop to work for.",
+  "outpost.err.tooManyOwn": "You already have 20 outposts. Remove one you no longer use, then add this Mac.",
 };
