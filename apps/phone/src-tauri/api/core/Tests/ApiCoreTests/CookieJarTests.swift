@@ -158,6 +158,22 @@ final class CookieJarTests: XCTestCase {
     XCTAssertTrue(again)
   }
 
+  func testASnapshotTakesTheCookiesAndTheGenerationTogether() async throws {
+    let jar = CookieJar(store: MemoryStore(), origin: devOrigin, now: { [start] in start })
+    await jar.absorb(set("__Host-manut-sign-in", "s", 600))
+    let before = await jar.snapshot(web: true)
+    XCTAssertEqual(before.cookie, "__Host-manut-sign-in=s")
+    try await jar.clear()
+    // A request that took its snapshot before the clear carries the old generation, so its answer is refused.
+    await jar.absorb(set("__Host-manut-sign-in", "late", 600), generation: before.generation)
+    let after = await jar.snapshot(web: true)
+    XCTAssertNil(after.cookie)
+    XCTAssertEqual(after.generation, before.generation + 1)
+    // A route that is not the web's carries no cookie.
+    let open = await jar.snapshot(web: false)
+    XCTAssertNil(open.cookie)
+  }
+
   func testAnItemSetByAnotherOriginIsNeverUsedOrSent() async {
     let other = keptJar([Cookie(name: "__Host-manut-sign-in", value: "dev-session", expires: nil)], origin: "https://manut.xyz")
     let store = MemoryStore(other)

@@ -15,12 +15,14 @@ import { att } from "./ko/att";
 import { auto } from "./ko/auto";
 import { aw } from "./ko/aw";
 import { awake } from "./ko/awake";
+import { bai } from "./ko/bai";
 import { bb } from "./ko/bb";
 import { bot } from "./ko/bot";
 import { box } from "./ko/box";
 import { brief } from "./ko/brief";
 import { bub } from "./ko/bub";
 import { buddy } from "./ko/buddy";
+import { canvas } from "./ko/canvas";
 import { card } from "./ko/card";
 import { carry } from "./ko/carry";
 import { chat } from "./ko/chat";
@@ -145,6 +147,7 @@ import { several } from "./ko/several";
 import { shops } from "./ko/shops";
 import { side } from "./ko/side";
 import { signin } from "./ko/signin";
+import { signup } from "./ko/signup";
 import { sims } from "./ko/sims";
 import { skills } from "./ko/skills";
 import { skl } from "./ko/skl";
@@ -207,12 +210,14 @@ export const ko: Record<Key, string> = {
   ...auto,
   ...aw,
   ...awake,
+  ...bai,
   ...bb,
   ...bot,
   ...box,
   ...brief,
   ...bub,
   ...buddy,
+  ...canvas,
   ...card,
   ...carry,
   ...chat,
@@ -337,6 +342,7 @@ export const ko: Record<Key, string> = {
   ...shops,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,

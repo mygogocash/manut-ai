@@ -109,14 +109,16 @@ public enum ApiRules {
     return request
   }
 
-  /// `/v1/` and then nothing a server's parser could read as a step outside it: no `..`, no `//`, no encoded dot or
-  /// slash (a parser reads `%2e%2e` as `..`), and only the characters an API path uses.
+  /// `/v1/` and then nothing a server's parser could read as a step outside it: no `..`, no `//`, and no `%` at all.
+  /// Every id a `/v1/web/` path carries is plain (letters, digits, `-`, `_`, `.`, `~`: the web app's
+  /// `encodeURIComponent` leaves them as they are), so no path needs an escape, and refusing every `%` covers an encoded
+  /// dot, slash or backslash (`%2e`, `%2f`, `%5c`, in either case), a double encoding (`%252f`) and a malformed escape
+  /// together, without relying on how any server decodes one. A raw backslash is outside the characters allowed.
   static func routeIsPlain(_ route: String) -> Bool {
     guard route.hasPrefix("/v1/") else { return false }
-    let lower = route.lowercased()
-    guard !route.contains(".."), !route.contains("//"), !lower.contains("%2e"), !lower.contains("%2f") else { return false }
+    guard !route.contains(".."), !route.contains("//") else { return false }
     return route.unicodeScalars.allSatisfy { scalar in
-      scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || "/-_.~%".unicodeScalars.contains(scalar))
+      scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || "/-_.~".unicodeScalars.contains(scalar))
     }
   }
 

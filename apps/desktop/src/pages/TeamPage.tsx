@@ -46,6 +46,7 @@ import { Avatar } from "../ui";
 import { sayToast, withdrawToast } from "../ui/toasts";
 import { BUDDY, faceState } from "../ui/face";
 import { LOADING, load, type Load } from "./load";
+import { useFocusBack } from "./focusBack";
 import { LookEditor } from "./LookEditor";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
@@ -1022,6 +1023,14 @@ function ShopTeam({ shop }: { shop: string | null }) {
   askRef.current = askPause;
   const pausePlace = useMemo(() => (offersPause ? { ask: () => askRef.current() } : null), [offersPause]);
   usePlace("pause", pausePlace);
+  // Keep working, Keep and Esc give the keyboard back to the button that asked; an answer that settled (Pause, Remove) leaves no button
+  // to give it to, and nothing is moved.
+  const pauseAsking = ui.ask && !(state.kind === "ready" && state.value.paused);
+  useFocusBack(pauseAsking, () => document.querySelector<HTMLElement>('[data-testid="pause-open"]'));
+  const removingName = removing?.name ?? null;
+  const removeFrom = useRef(removingName);
+  if (removingName) removeFrom.current = removingName;
+  useFocusBack(removingName !== null, () => document.querySelector<HTMLElement>(`[data-testid="team-more-${removeFrom.current}"]`));
 
   const run = async (resuming: boolean) => {
     // the question can be open when the connection goes: nothing is sent into it (CodeRabbit, 5 Dec 2026)
