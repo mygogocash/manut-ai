@@ -141,6 +141,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.question.full": "팀이 이미 {max}가지를 기억하고 있어요. 먼저 맞춤 설정 › 기억과 루틴에서 하나를 잊게 해 주세요.",
   // Mission Control: the job view, the activity log and Pause everyone (src/pages/Job*, Activity*, Pause*)
   "rt.notYetShow": "아직 안 돼요. 연결 모드에서는 지금은 이것을 볼 수 없어요. 다음 버전에 나와요.",
+  "rt.notRoutine": "This schedule is not one of your team's routines, so it cannot be changed from here.",
   // Manut's chat on the connected runtime (item 102l-2, src/runtime/http/chat.ts): a refused message is marked not sent with these
   "rt.chat.disabled": "Manut's chat is not on for this shop yet.",
   "rt.chat.notConfigured": "Manut cannot answer yet: the team's model is not set up.",

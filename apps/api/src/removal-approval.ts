@@ -7,6 +7,7 @@ type RemovalDetails = {
   chat: { action: "chat.thread.remove"; threadId: string; title: string };
   artifact: { action: "artifact.remove"; artifactId: string; title: string };
   memory: { action: "memory.forget"; factId: string; text: string };
+  routine: { action: "routine.remove"; routineId: string; name: string };
   /// A member of the AI team taken off it (item 237e): the roster id and the name the owner was asked about.
   member: { action: "team.member.remove"; memberId: string; name: string };
 };
@@ -104,6 +105,11 @@ export const artifactRemoval = removalApproval<"artifact">({
 export const memoryRemoval = removalApproval<"memory">({
   prefix: "memory-removal", action: "memory.forget", idField: "factId", label: "Forget fact",
   blank: detail => ({ ...detail, text: "" }),
+});
+/// A routine's name is the owner's own words but no secret the team was told, so it stays with the consumed marker as a
+/// conversation's title does (item 238b).
+export const routineRemoval = removalApproval<"routine">({
+  prefix: "routine-removal", action: "routine.remove", idField: "routineId", label: "Remove routine",
 });
 export const memberRemoval = removalApproval<"member">({
   prefix: "member-removal", action: "team.member.remove", idField: "memberId", label: "Remove from team",
