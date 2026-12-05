@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { BrandMark, useColorScheme } from "./marks";
 import { LINK_LANG_TAG, type LinkLocale } from "./locale";
 import { Pulse } from "./owner";
@@ -189,7 +189,9 @@ export function ActionLink({
   autoFocus?: boolean;
 }) {
   const ref = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
+  // A layout effect, not a passive one: React focuses an autoFocus button or field in the commit that draws it, and a
+  // passive effect runs after that, so a person (or a test) who saw the card could still find the focus not yet there.
+  useLayoutEffect(() => {
     if (autoFocus) ref.current?.focus();
   }, [autoFocus]);
   return (
