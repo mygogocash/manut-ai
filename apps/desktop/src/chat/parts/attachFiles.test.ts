@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachKind, badgeFor, chipKey, fileSig, leftAfter, limitReason, MAX_BYTES, previewKind, promptText, withoutSame } from "./attachFiles";
+import { attachKind, badgeFor, chipKey, fileSig, heldFiles, leftAfter, limitReason, MAX_BYTES, previewKind, promptText, withoutSame } from "./attachFiles";
 
 describe("attachFiles", () => {
   it("routes images, PDFs and everything else to the matching Hermes attach call", () => {
@@ -115,5 +115,14 @@ describe("a key on a chip", () => {
     expect(chipKey(key("Enter"), ids, "a")).toBeNull();
     expect(chipKey(key("x"), ids, "a")).toBeNull();
     expect(chipKey(key("Delete"), ids, "gone")).toBeNull();
+  });
+});
+
+describe("heldFiles (item 238d)", () => {
+  it("names the ids a runtime answered for the files it holds, and nothing for a runtime that stages them", () => {
+    const staged = { kind: "file" as const, name: "a.txt", text: "", ref_text: "@file:attachments/a.txt" };
+    expect(heldFiles([staged])).toEqual({});
+    expect(heldFiles([])).toEqual({});
+    expect(heldFiles([{ ...staged, ref_text: "", text: "a.txt", id: "file-1" }, { ...staged, id: "" }])).toEqual({ files: ["file-1"] });
   });
 });
