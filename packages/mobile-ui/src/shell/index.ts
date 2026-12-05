@@ -9,3 +9,5 @@ export { MAX_PINNED, ROOT_TABS, canGoBack, pinTab, pinnedOf, popOff, pushOnto, r
 export { useKeyboardInset, useWide } from "../frame/hooks";
 export { HomeIcon, MoreIcon, NeedsIcon } from "../frame/icons";
 export { MemberFace } from "../frame/Face";
+// The chat's floating title (item 338), which the web's `/app/` puts over its own chat with Manut, the companion.
+export { ChatTitle } from "../chat/ChatTitle";
