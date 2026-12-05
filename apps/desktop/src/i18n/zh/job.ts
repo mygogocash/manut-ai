@@ -25,7 +25,8 @@ export const job: Record<keyof typeof en, string> = {
   "job.result.pass": "通过",
   "job.result.fail": "未通过",
   "job.result.running": "运行中",
-  // the job view (src/pages/JobPage.tsx)
+  "job.result.stopped": "已停止",
+  // the job view, the canvas beside the chat since item 325 (src/canvas/JobCanvas.tsx)
   "job.title": "工作",
   "job.loading": "正在加载工作…",
   "job.unavailable": "无法显示这项工作",

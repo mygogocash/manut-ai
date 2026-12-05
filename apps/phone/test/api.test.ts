@@ -32,7 +32,7 @@ describe("the phone's pipe to the API", () => {
   it("answers failed, and calls no plugin, for a body that cannot be JSON", async () => {
     const circular: Record<string, unknown> = {};
     circular.self = circular;
-    for (const body of [{ value: 1n }, circular]) {
+    for (const body of [{ value: 1n }, circular, () => 1, Symbol("x")]) {
       const { calls, api } = plugin(() => ({ status: 200, body: "{}" }));
       expect(await api.request("POST", "/v1/web/shops", body)).toEqual({ error: "failed" });
       expect(calls).toEqual([]);
