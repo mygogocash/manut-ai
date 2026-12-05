@@ -3,6 +3,7 @@
 // on the demo runtime, the way the ask box does.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
+import type { AgentBox } from "../lib/protocol";
 import { createStore, selectAsks, type Actions, type ApprovalItem, type Ask, type Chat, type ClarifyItem } from "../state/store";
 import { threadKey } from "../threads/types";
 import { MockHost, MockRuntime } from "../runtime/mock";
@@ -15,8 +16,10 @@ import {
   HOME_MODES,
   homeAsks,
   kitOf,
+  liveChoice,
   type MacKit,
   MODE_WORDS,
+  newChatBox,
   offeredModes,
   sendAsk,
   settledAsks,
@@ -67,7 +70,7 @@ describe("the ask box's modes", () => {
       label: "Chat",
       word: "chat",
       placeholder: "Ask anything or give the team a job, in Thai or English",
-      title: "Ask Buddy, or give the team a job",
+      title: "Ask Manut, or give the team a job",
       chips: ["Reply to waiting customers", "Explain yesterday’s sales", "Draft a 12.12 post", "Set a routine"],
     });
     // Make is the canvas's Code, saying "make" where it said "build", and naming Manut where it named Kit (the owner,
@@ -114,7 +117,7 @@ describe("the ask box's modes", () => {
 });
 
 describe("where an ask goes", () => {
-  it("Chat goes to Buddy's main chat, where Buddy answers a question or hands a job to the team", () => {
+  it("Chat goes to Manut's main chat, where Manut answers a question or hands a job to the team", () => {
     expect(askRoute("chat", "buddy", "kit")).toEqual({ to: "main", bot: "buddy" });
     expect(askRoute("chat", "buddy", null)).toEqual({ to: "main", bot: "buddy" });
   });
@@ -166,7 +169,7 @@ describe("sending a Make from Home as a lane on this Mac (item 251f)", () => {
     const startLane = vi.fn<StartLane>(() => "s7");
     const words = "Build a pre-order page\nwith a deposit";
     const route = { to: "lane", mac: { ...MAC, account: "as work" } } as const;
-    expect(await sendAsk(asActions(a), route, words, false, startLane)).toEqual({ to: "lane", lane: "s7" });
+    expect(await sendAsk(asActions(a), route, words, false, {}, startLane)).toEqual({ to: "lane", lane: "s7" });
     expect(startLane).toHaveBeenCalledTimes(1);
     expect(startLane).toHaveBeenCalledWith({ agent: "claude", folder: MAC.folder, text: words, account: "as work" });
     nothingSent(a);
@@ -175,7 +178,7 @@ describe("sending a Make from Home as a lane on this Mac (item 251f)", () => {
   it("opens the lane whichever key sent it: Cmd+Enter starts the same one, since a stay belongs to the team's chats", async () => {
     const a = spies();
     const startLane = vi.fn<StartLane>(() => "s7");
-    expect(await sendAsk(asActions(a), LANE, "Fix the stock sync", true, startLane)).toEqual({ to: "lane", lane: "s7" });
+    expect(await sendAsk(asActions(a), LANE, "Fix the stock sync", true, {}, startLane)).toEqual({ to: "lane", lane: "s7" });
     expect(startLane).toHaveBeenCalledTimes(1);
     expect(startLane).toHaveBeenCalledWith({ agent: "claude", folder: MAC.folder, text: "Fix the stock sync", account: "" });
     nothingSent(a);
@@ -183,7 +186,7 @@ describe("sending a Make from Home as a lane on this Mac (item 251f)", () => {
 
   it("says nothing was started when the lane could not be, so the words stay in the box", async () => {
     const a = spies();
-    expect(await sendAsk(asActions(a), LANE, "Fix the stock sync", false, () => null)).toBeNull();
+    expect(await sendAsk(asActions(a), LANE, "Fix the stock sync", false, {}, () => null)).toBeNull();
     // and with no way to start one handed in
     expect(await sendAsk(asActions(a), LANE, "Fix the stock sync")).toBeNull();
     nothingSent(a);
@@ -192,11 +195,47 @@ describe("sending a Make from Home as a lane on this Mac (item 251f)", () => {
   it("starts no lane for the team's own routes, which are sent as they were", async () => {
     const a = spies();
     const startLane = vi.fn<StartLane>(() => "s7");
-    expect(await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", false, startLane)).toEqual({ to: "main", bot: "buddy" });
-    expect(await sendAsk(asActions(a), { to: "thread", bot: "kit" }, "Build a pre-order page", false, startLane)).toEqual({ to: "thread", bot: "kit", thread: "t1" });
-    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales");
-    expect(a.newThreadWith).toHaveBeenCalledWith("kit", "Build a pre-order page", false);
+    expect(await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", false, {}, startLane)).toEqual({ to: "main", bot: "buddy" });
+    expect(await sendAsk(asActions(a), { to: "thread", bot: "kit" }, "Build a pre-order page", false, {}, startLane)).toEqual({ to: "thread", bot: "kit", thread: "t1" });
+    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined);
+    expect(a.newThreadWith).toHaveBeenCalledWith("kit", "Build a pre-order page", false, {});
     expect(startLane).not.toHaveBeenCalled();
+  });
+});
+
+// The model, effort and approval level picked in Home's box for a chat that does not exist yet (item 248). No mode reaches a
+// member whose box the runtime lists since Chat went to Buddy's main chat (#312), so these rules are pinned here, apart from the
+// box, and `newThreadWith` setting them before the first message is pinned in runtime/mock/buddy.test.ts.
+describe("the picks Home holds for a chat it has not made yet", () => {
+  /** A box as the agent lists it: two models, two effort levels and Buddy's two approval levels, with the main chat's own picks. */
+  const BOX: AgentBox = {
+    agent: "claude",
+    label: "Claude Code",
+    models: [
+      { id: "default", label: "Default" },
+      { id: "opus", label: "Opus 5.5" },
+    ],
+    model: "opus",
+    running: "Opus 5.5",
+    efforts: ["low", "high"],
+    effort: "high",
+    approvals: ["default", "plan"],
+    approval: "plan",
+  };
+
+  it("keeps only what the agent still lists, each pick judged alone, so a stale pick is never sent with the first message", () => {
+    expect(liveChoice(BOX, { model: "opus", effort: "low", approval: "plan" })).toEqual({ model: "opus", effort: "low", approval: "plan" });
+    expect(liveChoice(BOX, { model: "opus-9", effort: "ultra", approval: "bypassPermissions" })).toEqual({});
+    expect(liveChoice(BOX, { model: "gone", effort: "high" })).toEqual({ effort: "high" });
+    // a pick never made stays unmade
+    expect(liveChoice(BOX, {})).toEqual({});
+  });
+
+  it("shows the chat as it will start: the agent's own model and effort, its first approval level, the live picks over them and nothing of the main chat's own", () => {
+    expect(newChatBox(BOX, {})).toMatchObject({ label: "Claude Code", model: "", running: "", effort: "", approval: "default" });
+    expect(newChatBox(BOX, { model: "opus", effort: "low", approval: "plan" })).toMatchObject({ model: "opus", running: "", effort: "low", approval: "plan" });
+    // a pick the agent no longer lists is not shown as if it would be set
+    expect(newChatBox(BOX, { model: "gone", approval: "bypassPermissions" })).toMatchObject({ model: "", approval: "default" });
   });
 });
 
@@ -372,7 +411,7 @@ describe("sending from the ask box, on the demo runtime", () => {
     vi.useRealTimers();
   });
 
-  it("Chat sends a question or a job to Buddy's main chat, and starts no thread of its own", async () => {
+  it("Chat sends a question or a job to Manut's main chat, and starts no thread of its own", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("history");
@@ -413,7 +452,7 @@ describe("sending from the ask box, on the demo runtime", () => {
     expect(s.chats[threadKey("kit", thread)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Build a pre-order page"]);
   });
 
-  it("Cmd+Enter (stay): Chat sends to Buddy's main chat once, and Home stays open", async () => {
+  it("Cmd+Enter (stay): Chat sends to Manut's main chat once, and Home stays open", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("home");

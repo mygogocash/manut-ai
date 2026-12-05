@@ -3,14 +3,18 @@
 // canvas draws three), a few of the asks waiting on the person, and who is working now. Everything here reads what the
 // store already holds, so nothing on Home is a made-up number.
 import { t, type Key } from "../i18n";
-import type { Bot } from "../lib/protocol";
+import type { AgentBox, Bot } from "../lib/protocol";
 import type { AgentId } from "../sessions/agents";
-import { askText, type Actions, type ApprovalItem, type Ask, type Chat, type ClarifyItem } from "../state/store";
+import { askText, type Actions, type ApprovalItem, type Ask, type BoxChange, type Chat, type ClarifyItem, type OutFile } from "../state/store";
 import { riskOf } from "../chat/cards/risk";
 import { maskCommand, revealHidden, showCommand } from "../lib/secrets";
 import { asksOf, memberStatus } from "./team";
 
 export type HomeMode = "chat" | "make";
+
+/** The key Home's box keeps its words under, as a chat's box keeps its own under the chat's key (app/drafts.ts). It is also what
+ *  a draft put aside from Home's box is marked as written in (app/stash.ts `from`), so Drafts puts it back here. */
+export const HOME_BOX = "home";
 
 /** The ask box's modes. The canvas draws three, Chat, Team and Code; the owner asked on 3 Dec 2026 for Chat and Team to
  *  be one mode, Chat, and for Code to be called Make. */
@@ -107,17 +111,27 @@ export type Sent = { to: "main"; bot: string } | { to: "thread"; bot: string; th
  *  nothing was started. */
 export type StartLane = (p: { agent: AgentId; folder: string; text: string; account: string }) => string | null;
 
+/** What goes with the words (item 248): the files attached in the box, and, for a new thread, the model, effort and approval
+ *  level picked in the box before the thread existed (a main chat has its own, which the box changes as it is picked). */
+export interface AskExtra {
+  files?: OutFile[];
+  choice?: BoxChange;
+}
+
 /** Sends `text` where `route` says, through the store's own actions: `sendTo` opens a member's main chat and sends
  *  there, `newThreadWith` opens a new thread and sends its first message. With `stay` (Cmd+Enter, item 95) nothing is
- *  opened: `sendAway` sends to the main chat where it is, and the new thread is made without opening it. Null when the
- *  thread could not be made, so the ask box keeps the words. A lane is Kit's work on this Mac and never the team's, so it is
- *  started by `startLane` and no action above runs: nothing is sent to the runtime. It opens in front whichever key sent it, as
- *  the Code page's box opens the lane it starts (`stay` belongs to the team's chats), and null when nothing was started. */
+ *  opened: `sendAway` sends to the main chat where it is, and the new thread is made without opening it. Files are attached
+ *  first by the same actions, as a chat's box does, so one that cannot be sends nothing and throws. Null when the thread
+ *  could not be made, so the ask box keeps the words. A lane is Kit's work on this Mac and never the team's, so it is
+ *  started by `startLane` and no action above runs: nothing is sent to the runtime, and it takes words alone (Home's box
+ *  offers no + for it). It opens in front whichever key sent it, as the Code page's box opens the lane it starts (`stay`
+ *  belongs to the team's chats), and null when nothing was started. */
 export async function sendAsk(
   actions: Pick<Actions, "sendTo" | "sendAway" | "newThreadWith">,
   route: AskRoute,
   text: string,
   stay = false,
+  extra: AskExtra = {},
   startLane?: StartLane,
 ): Promise<Sent | null> {
   if (route.to === "lane") {
@@ -125,11 +139,30 @@ export async function sendAsk(
     return lane === null ? null : { to: "lane", lane };
   }
   if (route.to === "main") {
-    await (stay ? actions.sendAway(route.bot, text) : actions.sendTo(route.bot, text));
+    await (stay ? actions.sendAway(route.bot, text, extra.files) : actions.sendTo(route.bot, text, extra.files));
     return { to: "main", bot: route.bot };
   }
-  const thread = await actions.newThreadWith(route.bot, text, stay);
+  const thread = await actions.newThreadWith(route.bot, text, stay, extra);
   return thread === null ? null : { to: "thread", bot: route.bot, thread };
+}
+
+/** The picks the agent still offers (item 248): a model, effort or approval level it no longer lists is left out, as the runtime
+ *  would refuse it. Home holds the picks made for a chat it has not made yet and checks them again as the first message goes. */
+export function liveChoice(box: AgentBox, pick: BoxChange): BoxChange {
+  return {
+    ...(pick.model !== undefined && box.models.some((m) => m.id === pick.model) ? { model: pick.model } : {}),
+    ...(pick.effort !== undefined && box.efforts.includes(pick.effort) ? { effort: pick.effort } : {}),
+    ...(pick.approval !== undefined && box.approvals.includes(pick.approval) ? { approval: pick.approval } : {}),
+  };
+}
+
+/** The box of a chat Home has not made yet: what the agent lists, with the person's picks for it and nothing of the main
+ *  chat's own. A new chat starts at the agent's own model and effort and at the first approval level it lists (Buddy's `default`,
+ *  where everything that acts asks first, runtime/mock/buddy.ts), so a model picked here and the one the first message is
+ *  answered with are the same. */
+export function newChatBox(box: AgentBox, pick: BoxChange): AgentBox {
+  const keep = liveChoice(box, pick);
+  return { ...box, model: keep.model ?? "", running: "", effort: keep.effort ?? "", approval: keep.approval ?? box.approvals[0] ?? "" };
 }
 
 /** Whether Home may offer Approve on an ask, beside Look first. Only for an approval whose chat card would show no more

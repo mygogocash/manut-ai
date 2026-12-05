@@ -4,13 +4,25 @@ import { changes } from "../lib/changes";
 import { getHost } from "../sessions/host";
 import { setPaneView } from "./paneState";
 import { relativeFile, type FilesHost, type LaneFiles, type FileView } from "./fileRead";
+import { changedFolders, foldersAbove, treeOf } from "./fileTree";
 
 export interface FilesState {
   files: LaneFiles | null; reading: boolean; failed: boolean;
   selected: string | null; file: FileView | null; opening: boolean; fileFailed: boolean;
   recent: string[]; token: number;
+  /** The folders of the tree that are open (item 255), in memory like a draft: a pane switch keeps them, a restart does not. */
+  open: ReadonlySet<string>;
+  /** Whether the first list has been read, which is when the folders holding changes were opened for the person. */
+  seeded: boolean;
 }
-const EMPTY: FilesState = { files: null, reading: false, failed: false, selected: null, file: null, opening: false, fileFailed: false, recent: [], token: 0 };
+const EMPTY: FilesState = { files: null, reading: false, failed: false, selected: null, file: null, opening: false, fileFailed: false, recent: [], token: 0, open: new Set(), seeded: false };
+/** At most this many folders are opened by the first read, so a lane that changed files everywhere is not the flat list again. */
+const SEEDED_FOLDERS = 50;
+/** `open` with the folders above `path` opened, or `open` itself when they all are. */
+function withAbove(open: ReadonlySet<string>, path: string): ReadonlySet<string> {
+  const above = foldersAbove(path).filter((f) => !open.has(f));
+  return above.length ? new Set([...open, ...above]) : open;
+}
 const states = new Map<string, FilesState>();
 const reads = new Map<string, { again: boolean; promise: Promise<void> }>();
 const listeners = changes();
@@ -36,7 +48,11 @@ export async function loadFiles(dir: string, host: FilesHost = getHost()): Promi
       put(dir, { reading: true, failed: false });
       try {
         const files = await host.laneFiles?.(dir);
-        put(dir, { files: files ?? null, failed: !files });
+        const now = filesState(dir);
+        // The first list opens the folders that hold changes, once: after that the tree is the person's, and a later read never
+        // opens or shuts a folder under their hand.
+        const first = files && !now.seeded ? { seeded: true, open: new Set([...now.open, ...changedFolders(treeOf(files), SEEDED_FOLDERS)]) } : {};
+        put(dir, { files: files ?? null, failed: !files, ...first });
       } catch { put(dir, { failed: true }); }
       // The last change hint during a read must still be read once after it, as the Diff's folderReader does.
     } while (read.again);
@@ -46,7 +62,8 @@ export async function loadFiles(dir: string, host: FilesHost = getHost()): Promi
 export async function showFile(dir: string, path: string, host: FilesHost = getHost()): Promise<void> {
   if (!relativeFile(path)) return;
   const token = filesState(dir).token + 1;
-  put(dir, { token, selected: path, file: null, opening: true, fileFailed: false });
+  // A file opened from Quick open, a found line or the palette is revealed in the tree: the folders above it open.
+  put(dir, { token, selected: path, file: null, opening: true, fileFailed: false, open: withAbove(filesState(dir).open, path) });
   try {
     if (!host.laneFile) throw new Error("unread");
     const file = await host.laneFile(dir, path);
@@ -60,6 +77,14 @@ export async function showFile(dir: string, path: string, host: FilesHost = getH
       localStorage.setItem(RECENT, JSON.stringify({ ...o, [dir]: recent }));
     } catch { /* The in-memory list still remembers successful opens when storage is unavailable. */ }
   } catch { if (filesState(dir).token === token) put(dir, { opening: false, fileFailed: true }); }
+}
+/** Opens (`open` true) or shuts a folder of the tree, by the person's own hand. */
+export function toggleFolder(dir: string, folder: string, open: boolean): void {
+  const now = filesState(dir).open;
+  if (now.has(folder) === open) return;
+  const next = new Set(now);
+  if (open) next.add(folder); else next.delete(folder);
+  put(dir, { open: next });
 }
 export function pickLaneFile(chatKey: string, dir: string, path: string): void {
   setPaneView(chatKey, "files");

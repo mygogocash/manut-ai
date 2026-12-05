@@ -84,7 +84,7 @@ describe("a Make sent from Home on Connected, with this Mac's project and agent"
     const route = askRoute("make", "buddy", null, MAC);
     expect(route).toEqual({ to: "lane", mac: MAC });
     const words = "Build a pre-order page\nwith a deposit";
-    const sentTo = await sendAsk(x.team, route!, words, false, x.startLane);
+    const sentTo = await sendAsk(x.team, route!, words, false, {}, x.startLane);
     expect(sentTo).toEqual({ to: "lane", lane: expect.any(String) });
     const id = (sentTo as { lane: string }).lane;
     // opened in the person's view: the lane's own session, in front
@@ -101,7 +101,7 @@ describe("a Make sent from Home on Connected, with this Mac's project and agent"
 
   it("sends nothing to the API: no team action runs and the bridge is asked for nothing", async () => {
     const x = await home();
-    await sendAsk(x.team, askRoute("make", "buddy", null, MAC)!, "Fix the stock sync", false, x.startLane);
+    await sendAsk(x.team, askRoute("make", "buddy", null, MAC)!, "Fix the stock sync", false, {}, x.startLane);
     await vi.waitFor(() => expect(x.sent).toEqual(["Fix the stock sync"]));
     expect(x.teamCalls.sendTo).not.toHaveBeenCalled();
     expect(x.teamCalls.sendAway).not.toHaveBeenCalled();
@@ -111,7 +111,7 @@ describe("a Make sent from Home on Connected, with this Mac's project and agent"
 
   it("opens the lane in front on Cmd+Enter too, since a lane has no chat of the team's to stay beside", async () => {
     const x = await home();
-    const sentTo = await sendAsk(x.team, askRoute("make", "buddy", null, MAC)!, "Fix the stock sync", true, x.startLane);
+    const sentTo = await sendAsk(x.team, askRoute("make", "buddy", null, MAC)!, "Fix the stock sync", true, {}, x.startLane);
     expect(sentTo).toEqual({ to: "lane", lane: expect.any(String) });
     expect(x.store.getState().ui).toMatchObject({ view: "session", session: (sentTo as { lane: string }).lane });
     await vi.waitFor(() => expect(x.sent).toEqual(["Fix the stock sync"]));
@@ -120,8 +120,8 @@ describe("a Make sent from Home on Connected, with this Mac's project and agent"
 
   it("starts nothing, and answers null so the words stay in the box, for empty words or an agent that cannot ask first", async () => {
     const x = await home();
-    expect(await sendAsk(x.team, { to: "lane", mac: MAC }, "   ", false, x.startLane)).toBeNull();
-    expect(await sendAsk(x.team, { to: "lane", mac: { ...MAC, agent: "pi" } }, "Fix the stock sync", false, x.startLane)).toBeNull();
+    expect(await sendAsk(x.team, { to: "lane", mac: MAC }, "   ", false, {}, x.startLane)).toBeNull();
+    expect(await sendAsk(x.team, { to: "lane", mac: { ...MAC, agent: "pi" } }, "Fix the stock sync", false, {}, x.startLane)).toBeNull();
     expect(x.ss.getState().list.filter((r) => r.status !== "draft")).toEqual([]);
     expect(x.starts).toEqual([]);
     expect(x.made).toEqual([]);
@@ -129,7 +129,7 @@ describe("a Make sent from Home on Connected, with this Mac's project and agent"
 
   it("starts the agent this Mac chose, not another it has", async () => {
     const x = await home();
-    await sendAsk(x.team, askRoute("make", "buddy", null, { ...MAC, agent: "codex", agentWord: "Codex" })!, "Add tests for the cart", false, x.startLane);
+    await sendAsk(x.team, askRoute("make", "buddy", null, { ...MAC, agent: "codex", agentWord: "Codex" })!, "Add tests for the cart", false, {}, x.startLane);
     await vi.waitFor(() => expect(x.starts).toHaveLength(1));
     expect(x.starts[0]).toMatchObject({ agent: "codex", mode: "ask" });
   });

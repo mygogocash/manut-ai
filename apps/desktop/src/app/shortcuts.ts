@@ -54,6 +54,8 @@ import { menuLanesNow } from "../sidebar/MenuLanes";
 import { isLaneChat } from "../code/laneStore";
 import { secondWindowOn } from "../windows/secondWindowSetting";
 import { setPaneView, togglePane } from "../code/paneState";
+import { codeView } from "../code/codeView";
+import { showsCode } from "../code/viewChoice";
 import { cancelLaneSwitcher, laneSwitcherNow, onLaneSwitcherKey, onLaneSwitcherRelease, openLaneSwitcher } from "../code/switcherState";
 
 export const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -212,6 +214,9 @@ export function onShortcutKey(e: KeyboardEvent): void {
   if (keySheetOpen() && hit.kind !== "key-sheet") return;
   if (hit.kind === "pane" || hit.kind === "pane-diff" || hit.kind === "pane-preview" || hit.kind === "pane-tests") {
     if (e.defaultPrevented || e.repeat || keepsPaneKeys(e.target)) return;
+    // The owner's view draws no pane (item 251b), so these keys have nothing to show or hide there. They are left to the page, as in a
+    // terminal, and change nothing the person set: a fold or a chip pressed unseen would be waiting for them in the developer's view.
+    if (!showsCode(codeView())) return;
     const s = getStore().getState();
     const ss = getSessions();
     const rec = s.ui.view === "session" ? ss.getState().list.find((r) => r.id === s.ui.session) : undefined;

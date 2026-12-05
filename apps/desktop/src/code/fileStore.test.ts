@@ -1,6 +1,6 @@
-import { expect, it, vi } from "vitest";
-import { filesState, loadFiles, showFile } from "./fileStore";
-import type { FileView } from "./fileRead";
+import { describe, expect, it, vi } from "vitest";
+import { filesState, loadFiles, showFile, toggleFolder } from "./fileStore";
+import type { FileView, LaneFiles } from "./fileRead";
 const file = (path: string): FileView => ({ path, kind: "text", content: path, cut: false });
 it("remembers successful opens in each lane and ignores an old read that finishes last", async () => {
   const dir = "/test/files-order";
@@ -40,4 +40,65 @@ it("coalesces the last change during a slow read without overlapping reads", asy
   await Promise.all([first, second, third]);
   expect(host.laneFiles).toHaveBeenCalledTimes(2);
   expect(filesState(dir)).toMatchObject({ files: { paths: ["new"] }, reading: false });
+});
+describe("the folders of the tree", () => {
+  const list = (marked: string[], more: string[] = []): LaneFiles => ({ paths: [...marked, ...more, "README.md"], cut: false, marks: marked.map((path) => ({ path, mark: "modified" as const })) });
+  const reading = (files: LaneFiles | null) => ({ laneFiles: async () => files });
+  it("opens the folders that hold a change when the first list arrives, and never again, so a later read leaves the person's own folders alone", async () => {
+    const dir = "/test/tree-seed";
+    await loadFiles(dir, reading(list(["src/ui/Button.tsx"], ["docs/guide.md"])));
+    expect([...filesState(dir).open].sort()).toEqual(["src", "src/ui"]);
+    expect(filesState(dir).seeded).toBe(true);
+    toggleFolder(dir, "src", false);
+    toggleFolder(dir, "docs", true);
+    // a change that appears in another folder later is not opened for the person; the folder they shut stays shut
+    await loadFiles(dir, reading(list(["src/ui/Button.tsx", "lib/a.ts"], ["docs/guide.md"])));
+    expect([...filesState(dir).open].sort()).toEqual(["docs", "src/ui"]);
+  });
+  it("opens nothing for a list with no marks or with marks git could not give, and seeds on the first list that arrives", async () => {
+    const dir = "/test/tree-unmarked";
+    await loadFiles(dir, reading(null));
+    expect(filesState(dir)).toMatchObject({ seeded: false, failed: true });
+    await loadFiles(dir, reading({ paths: ["src/a.ts"], cut: false, marks: null }));
+    expect(filesState(dir)).toMatchObject({ seeded: true });
+    expect(filesState(dir).open.size).toBe(0);
+    await loadFiles(dir, reading({ paths: ["src/a.ts"], cut: false }));
+    expect(filesState(dir).open.size).toBe(0);
+  });
+  it("opens at most fifty folders at first, the outer ones first, so a lane that changed files everywhere is not the flat list again", async () => {
+    const dir = "/test/tree-cap";
+    const folders = Array.from({ length: 60 }, (_, i) => `f${String(i).padStart(2, "0")}`);
+    await loadFiles(dir, reading(list(folders.map((f) => `${f}/inner/a.ts`))));
+    expect(filesState(dir).open.size).toBe(50);
+    expect([...filesState(dir).open].every((f) => /^f\d\d$/.test(f))).toBe(true);
+  });
+  it("opens the folders above a file that is shown, keeping the ones already open, and says nothing for a path it refuses", async () => {
+    const dir = "/test/tree-reveal";
+    await loadFiles(dir, reading(list([], ["a/b/c.ts", "x/y.ts"])));
+    toggleFolder(dir, "x", true);
+    await showFile(dir, "a/b/c.ts", { laneFile: async () => file("a/b/c.ts") });
+    expect([...filesState(dir).open].sort()).toEqual(["a", "a/b", "x"]);
+    const before = filesState(dir).open;
+    await showFile(dir, "../outside", { laneFile: async () => file("../outside") });
+    expect(filesState(dir).open).toBe(before);
+    // a file already revealed changes nothing, not even the set
+    await showFile(dir, "a/b/c.ts", { laneFile: async () => file("a/b/c.ts") });
+    expect(filesState(dir).open).toBe(before);
+  });
+  it("opens and shuts a folder by the person's hand, and a call that changes nothing does not replace the set", async () => {
+    const dir = "/test/tree-toggle";
+    await loadFiles(dir, reading(list([], ["a/b.ts"])));
+    const empty = filesState(dir).open;
+    toggleFolder(dir, "a", false);
+    expect(filesState(dir).open).toBe(empty);
+    toggleFolder(dir, "a", true);
+    expect([...filesState(dir).open]).toEqual(["a"]);
+    const one = filesState(dir).open;
+    toggleFolder(dir, "a", true);
+    expect(filesState(dir).open).toBe(one);
+    toggleFolder(dir, "a", false);
+    expect(filesState(dir).open.size).toBe(0);
+    // each lane's folders are its own
+    expect(filesState("/test/tree-other").open.size).toBe(0);
+  });
 });

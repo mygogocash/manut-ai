@@ -96,7 +96,7 @@ const TEMPLATES: readonly ShopTemplate[] = [
       "How long does each product keep?",
       "Where do you deliver, and what is the day's cut-off time?",
       "Which products must stay cold?",
-      "What should Buddy say when a customer asks about allergies? (Buddy never answers allergy questions from guesswork.)",
+      "What should Manut say when a customer asks about allergies? (Manut never answers allergy questions from guesswork.)",
     ],
   },
 ];
@@ -122,7 +122,7 @@ export function checkTemplate(template: ShopTemplate): string[] {
 
   const seen = new Set<string>();
   for (const member of template.team as readonly string[]) {
-    if (member === "buddy") problems.push("Buddy is always part of the team and must not be listed.");
+    if (member === "buddy") problems.push("Manut is always part of the team and must not be listed.");
     else if (!MEMBER_IDS.has(member)) problems.push(`Unknown team member "${member}".`);
     if (seen.has(member)) problems.push(`Team member "${member}" is listed twice.`);
     seen.add(member);

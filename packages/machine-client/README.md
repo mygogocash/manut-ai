@@ -10,10 +10,10 @@ pairing. `liveBackend` (`src/live.ts`) builds one from those.
 | --- | --- |
 | `vault.ts` | One machine's record (`PairedMac`: host id, device id, door token, K as a key that cannot be exported, the passkey's id, the roads it knows), the vault interface, the one projection every vault writes through, and the memory vault |
 | `passkeys.ts` | The passkey interface and its two errors. The browser's is `navigator.credentials` (apps/web); the desktop's is a keychain key the shell makes and uses (apps/desktop) |
-| `relay.ts`, `session.ts` | The relay's socket, the tailnet's door, the roads tried in order, and one encrypted session with the machine's own K |
+| `relay.ts`, `session.ts` | The relay's socket, the tailnet's door, the roads tried in order, and one encrypted session with the machine's own K. A request waits on the machine's silence, not its slowness: 20 seconds from the request and from each frame the machine sends, 2 minutes in all, and the relay's `pong` never counts (`docs/multi-machine.md`, part 13) |
 | `pair.ts`, `decision.ts` | Pairing as a device of its own, and the answers a passkey signs |
 | `wire.ts`, `work.ts` | What a machine sends, each read as `unknown` and kept only if it has the shape |
-| `remote.ts` | One machine's state: its chats, an open chat, the grant it holds, each action sent only at the level that covers it |
+| `remote.ts` | One machine's state: its chats, an open chat (and whether the machine has taken more than 3 seconds to answer for it), the grant it holds, each action sent only at the level that covers it |
 | `move.ts` | Moving a project (item 108i): the plan a machine lists and the digest both passkeys are bound to, the limits, and `runMove`, which carries the chunks from one machine to another |
 | `machines.ts`, `threads.ts` | The list of machines, and New thread's machine chip (Freest or a machine picked, shown before Start) |
 | `notify.ts` | The push interface (the browser's only; the desktop has none) |

@@ -126,3 +126,38 @@ test("a machine's phone simulators list, start with a passkey, and show an iPhon
   await card.screenshot({ path: info.outputPath("simulators-screen.png") });
   expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
 });
+
+// Switching between chats (item 278c, docs/multi-machine.md part 13). What only a real engine can say: the chat left comes back at
+// once from the page's memory, as of a time, its asks without buttons while the machine is asked, then up to date; the line fits a
+// phone's width; and nothing of either chat was written to the page's storage. The pretend machine answers after 200 ms, so the
+// page's clock is held while the first look is taken and moved on after it.
+test("switching between two chats brings the first back at once as of a time, its asks waiting for the machine, then up to date", async ({ page }, info) => {
+  await page.clock.install();
+  await page.goto("/app/?demo=machines#mac");
+  await page.getByRole("complementary", { name: "Paired machines" }).getByRole("button", { name: /Practice Mac mini/ }).click();
+  const allow = page.getByRole("button", { name: "Allow once", exact: true });
+  const allChats = page.getByRole("button", { name: "All chats", exact: true });
+  await page.getByRole("button", { name: /Shop launch plan/ }).click();
+  await expect(allow).toBeVisible();
+  await allChats.click();
+  await page.getByRole("button", { name: /Tidy the shop's website/ }).click();
+  await expect(page.getByRole("heading", { name: "Tidy the shop's website", exact: true })).toBeVisible();
+  await allChats.click();
+  // The page's clock stops here, so the pretend machine's answer waits for it.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  await page.getByRole("button", { name: /Shop launch plan/ }).click();
+  const line = page.getByTestId("mac-catching-up");
+  await expect(line).toHaveText(/^As of .+\. Bringing it up to date\.$/);
+  await expect(page.getByText("Send a LINE broadcast", { exact: true })).toBeVisible();
+  await expect(allow).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "No", exact: true })).toHaveCount(0);
+  await expect(page.getByText("Waiting for your Mac", { exact: true })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("kept-chat-catching-up.png") });
+  await page.clock.runFor(1000);
+  await expect(allow).toBeVisible();
+  await expect(line).toHaveCount(0);
+  await expect(page.getByText("Waiting for your Mac", { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
+});

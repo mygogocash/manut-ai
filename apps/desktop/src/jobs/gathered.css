@@ -30,7 +30,7 @@
   align-items: center;
   gap: 8px;
   color: var(--aui-warn, var(--ink));
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .gt-compare-wrap {
   position: relative;
@@ -50,7 +50,7 @@
   border: 1px solid var(--line);
   border-radius: var(--rad);
   background: var(--aui-subtle);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .gt-body {
   min-height: 0;
@@ -83,7 +83,7 @@
   font-weight: 600;
 }
 .gt-model {
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 /* the whole answer, in a box that scrolls rather than a cut one */
 .gt-answer {
@@ -94,7 +94,7 @@
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--rad);
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1.5;
   user-select: text;
 }
@@ -108,13 +108,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .gt-why.err {
   color: var(--aui-danger, var(--ink));
 }
 .gt-k {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
   margin-bottom: 2px;
 }
@@ -122,7 +122,7 @@
   list-style: none;
   margin: 0;
   padding: 0;
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .gt-list li {
   display: flex;
@@ -143,7 +143,7 @@
   color: var(--aui-danger, var(--ink));
 }
 .gt-result {
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .gt-result.ok {
   color: var(--aui-ok, var(--ink));
@@ -152,7 +152,7 @@
   color: var(--aui-danger, var(--ink));
 }
 .gt-stale {
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 
 @container jv (max-width: 760px) {

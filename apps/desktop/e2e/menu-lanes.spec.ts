@@ -89,7 +89,7 @@ test("the menu lists every project's lanes in Recent's place while the code mode
   // a lane started opens it: the code mode, so the menu lists the lanes
   await expect(page.getByTestId("menu-lanes")).toHaveCount(2);
   // Home is Buddy's side: Recent, and no lanes
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   await expect(page.getByTestId("page-home")).toBeVisible();
   await expect(page.getByTestId("menu-lanes")).toHaveCount(0);
   await expect(page.getByTestId("menu-recent").filter({ hasText: "Late parcels" })).toBeVisible();
@@ -102,7 +102,7 @@ test("the menu lists every project's lanes in Recent's place while the code mode
   await expect(lists.nth(1)).toHaveAttribute("data-project", ROOT);
   await expect(page.getByTestId("menu-lanes-h")).toHaveText(["gift-shop", "baanmali-preorder"]);
   // the shop's first lane ended while the person was on another one: not looked at (item 167b), so its row says when it finished
-  await expect(lists.nth(1).getByTestId("menu-lane")).toHaveText(["Thai date format, Needs you", /^Add a PromptPay QR to the checkout, Checked(, Not opened yetFinished at \d\d:\d\d\.)?$/]);
+  await expect(lists.nth(1).getByTestId("menu-lane")).toHaveText(["Thai date format, Needs you", /^Add a PromptPay QR to the checkout, Checked: 14 tests passed(, Not opened yetFinished at \d\d:\d\d\.)?$/]);
   await expect(page.getByTestId("menu-recent")).toHaveCount(0);
   // one mark a lane, in its state's colour
   await expect(row(page, a)).toHaveAttribute("data-status", "checked");
@@ -120,7 +120,7 @@ test("the menu lists every project's lanes in Recent's place while the code mode
   await expect(lists).toHaveCount(2);
 
   // Home is Buddy's: Recent comes back, and the lanes go
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   await expect(page.getByTestId("page-home")).toBeVisible();
   await expect(page.getByTestId("menu-lanes")).toHaveCount(0);
   await expect(page.getByTestId("menu-recent").filter({ hasText: "Late parcels" })).toBeVisible();

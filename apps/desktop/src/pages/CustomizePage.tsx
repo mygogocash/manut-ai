@@ -40,6 +40,7 @@ import {
   formAsksFirst,
   formProblem,
   nameLine,
+  nightWindow,
   whenLine,
   nextLine,
   problemText,
@@ -266,6 +267,8 @@ export interface RoutinesPaneProps {
   onSwitch: (row: RoutineRow) => void;
   /** Remove it, in the open question of this routine */
   onRemove: (row: RoutineRow) => void;
+  /** turn the routine's night replies on (only from the open confirm) or off (at once) */
+  onNight: (row: RoutineRow, on: boolean) => void;
   /** Try again, after a read that failed in a way the app did not word for people */
   onRetry?: () => void;
 }
@@ -276,7 +279,9 @@ const WEEK = [1, 2, 3, 4, 5, 6, 0] as const;
 const dayName = (d: number) => weekdayName(new Date(2023, 0, 1 + d));
 const MONTH_DAYS = Array.from({ length: 28 }, (_, i) => i + 1);
 
-function RoutineFormView({ p, f }: { p: RoutinesPaneProps; f: RoutineForm }) {
+/** The New routine form. The job page draws it too, filled in from a job (Do this whenever, src/pages/jobActions.ts), so a
+ *  routine made there is made by the very form and rules Customize uses. */
+export function RoutineFormView({ p, f }: { p: Pick<RoutinesPaneProps, "ui" | "dispatch" | "onAdd">; f: RoutineForm }) {
   const set = (patch: Partial<RoutineForm>) => p.dispatch({ type: "set", patch });
   const busy = p.ui.saving;
   const timeOfDay = f.when === "daily" || f.when === "weekly" || f.when === "monthly";
@@ -390,6 +395,47 @@ function RoutineFormView({ p, f }: { p: RoutinesPaneProps; f: RoutineForm }) {
   );
 }
 
+/** The owner's "night replies" switch on a reply routine that runs across midnight: while it is off the card only says it asks first;
+ *  turning it on opens a confirm that says exactly what goes without asking and when (never one press, since a reply then reaches a
+ *  customer unseen); while it is on, the card says so with a Turn off that acts at once, because that only narrows what goes out. */
+function NightReplies({ row, p, busy }: { row: RoutineRow; p: RoutinesPaneProps; busy: boolean }) {
+  const night = nightWindow(row);
+  if (!night) return null;
+  const words = { from: night.from, to: night.to };
+  if (row.nightReplies)
+    return (
+      <div className="chips" data-testid="routine-night-on">
+        <span className="small">{t("routines.night.isOn", words)}</span>
+        <button type="button" className="lk" disabled={busy} onClick={() => p.onNight(row, false)} data-testid="routine-night-off">
+          {t("routines.night.turnOff")}
+        </button>
+      </div>
+    );
+  if (p.ui.night === row.id)
+    return (
+      <div className="box" role="group" aria-label={t("routines.night.label")} data-testid="routine-night-confirm" onKeyDown={formKeys(() => p.dispatch({ type: "nightKeep" }))}>
+        <p className="small" data-testid="routine-night-says">
+          {t("routines.night.says", words)}
+        </p>
+        <div className="chips">
+          <button type="button" className="btn dark" disabled={busy} onClick={() => p.onNight(row, true)} data-testid="routine-night-yes">
+            {t("routines.night.turnOn")}
+          </button>
+          <button type="button" className="btn" autoFocus disabled={busy} onClick={() => p.dispatch({ type: "nightKeep" })} data-testid="routine-night-cancel">
+            {t("routines.night.cancel")}
+          </button>
+        </div>
+      </div>
+    );
+  return (
+    <div className="chips">
+      <button type="button" className="lk" role="switch" aria-checked={false} disabled={busy} onClick={() => p.dispatch({ type: "nightAsk", routine: row.id })} data-testid="routine-night">
+        {t("routines.night.label")}
+      </button>
+    </div>
+  );
+}
+
 function RoutineLine({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
   const next = nextLine(row, p.nowMs);
   const busy = p.ui.saving || p.ui.switching !== null || p.ui.removing !== null;
@@ -420,6 +466,7 @@ function RoutineLine({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
         <div className="mut small">{whenLine(row, p.nowMs)}</div>
         <div className="strong">{nameLine(row)}</div>
         {!row.enabled ? <div className="mut small">{t("routines.paused")}</div> : next && <div className="mut small">{next}</div>}
+        {row.nightRepliesAllowable && <NightReplies row={row} p={p} busy={busy} />}
       </div>
       {row.removable && (
         <button type="button" className="lk" disabled={busy} onClick={() => p.dispatch({ type: "remove", routine: row.id })} aria-label={`${t("routines.remove")}: ${row.name}`} data-testid="routine-remove">
@@ -785,6 +832,11 @@ export function CustomizePage() {
     onSwitch: (row) => void routine({ what: "switch", row }),
     onRemove: (row) => {
       if (routinesUi.ask === row.id) void routine({ what: "remove", row });
+    },
+    // Turning it on needs the confirm to be open for this routine, so one press on the switch never sends anything; turning it off only narrows.
+    onNight: (row, on) => {
+      if (on && routinesUi.night !== row.id) return;
+      void routine({ what: "night", row, on });
     },
     onRetry: () => {
       const at = viewingRef.current;
