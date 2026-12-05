@@ -2,7 +2,7 @@
 
 | Date | Decision | Why | By | Undo by |
 | --- | --- | --- | --- | --- |
-| 5 Dec 2026 | The skills were written in `skills-staging/` and moved into `.claude/skills/` by the owner's session. | Claude Code refuses edits under `.claude/` in the unattended mode; tests find scripts beside themselves, so they pass in either place. | Claude | Nothing to undo; delete `skills-staging/` once moved. |
+| 5 Dec 2026 | The skills were written in `skills-staging/` and moved into `.claude/skills/` by the owner's session. | Claude Code refuses edits under `.claude/` in the unattended mode; tests find scripts beside themselves, so they pass in either place. | Claude | Nothing to undo. |
 | 5 Dec 2026 | `done-check.sh` reads the worktrees to watch from `mine-worktrees.txt` and is never DONE with no pull requests listed. | The 5 Dec copy had a hard-coded list of item numbers, and an empty `mine.txt` would have printed DONE. | Claude | Edit `done-check.sh`. |
 | 5 Dec 2026 | `done-check.sh` also fixes the pending count (`grep -c ... \|\| echo 0` printed two lines for an empty file) and counts any `claude -p` process, `--resume` ones included. | The empty-file case made "nothing pending" false; the pattern asks only for a `-p` argument. | Claude | Edit `done-check.sh` and `lib.sh`. |
 | 5 Dec 2026 | `heartbeat.sh` lists no held lines when `mine.txt` is empty, and `HEARTBEAT_TICK` sets a minute's length. | An empty list made the grep pattern `::`, matching every held entry; the tick makes the early end testable. | Claude | Edit `heartbeat.sh`. |
@@ -10,4 +10,4 @@
 | 5 Dec 2026 | State lives in `LEAD_STATE` (default `/tmp/lead-cc`) and briefs say `@STATE@`; scripts find lead-merge's by their own place. | `claude-run.sh` adds `/tmp/lead-cc` and checks it is mode 700, so the default must stay; the override is for tests. | Claude | Change `lib.sh`. |
 | 5 Dec 2026 | `codex-review.sh` always runs read-only on the default model, takes any brief and name, and refuses an unrendered `@WORD@`; the `words-` prefix is the caller's. | One script covers the wording review and both audits; a half-rendered brief would send Codex literal placeholders. | Claude | Edit `codex-review.sh`. |
 | 5 Dec 2026 | The audit templates take `SKIP_ROWS`, and a `build-from-audit.md` brief starts with "confirm the gap first". | The 5 Dec audits leaned on stale plan statuses and several claims were false. | Claude | Edit the templates. |
-| 5 Dec 2026 | The new tests are not yet in `.github/scripts/lead-merge.test.mjs`'s imports. | They live in `skills-staging/` until moved; once under `.claude/skills/` three `import` lines add them to the root `pnpm test`. | Claude | Add the imports. |
+| 5 Dec 2026 | The new tests are imported by `.github/scripts/lead-merge.test.mjs`, beside lead-merge's own. | So the root `pnpm test`, CI's Desktop tests job and `gate.sh` run them, as they run `item-pr.test.mjs`. | Claude | Remove the three `import` lines. |
