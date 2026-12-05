@@ -139,7 +139,7 @@ test("walking the lanes from the menu and by the keys opens each, marks it, wrap
   // the lane that asks, from its row: it opens with its card in view and unanswered, marked in the menu, the Code row still current
   await row(page, b).getByTestId("menu-lane").click();
   await expect(page.getByTestId("card-approval")).toBeVisible();
-  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
   await expect(row(page, b).getByTestId("menu-lane")).toHaveAttribute("aria-current", "true");
   await expect(page.locator('[data-testid="menu-lane"][aria-current="true"]')).toHaveCount(1);
   await expect(page.getByTestId("menu-code")).toHaveAttribute("aria-current", "page");
@@ -160,7 +160,7 @@ test("walking the lanes from the menu and by the keys opens each, marks it, wrap
   await expect(page.getByTestId("menu-lanes").nth(0)).toHaveAttribute("data-project", OTHER);
 
   // nothing was sent to any agent and the ask still waits, with its card
-  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
   expect(await inputs(page)).toBe(sent);
   await expect(page.getByTestId("menu-needs-count")).toHaveText("1");
   await expect(row(page, b)).toHaveAttribute("data-status", "needs_you");

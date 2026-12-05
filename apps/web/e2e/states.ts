@@ -106,7 +106,7 @@ async function macPaired(page: Page): Promise<void> {
 async function macChat(page: Page): Promise<void> {
   await macPaired(page);
   await page.getByRole("button", { name: /October launch plan/ }).tap();
-  await page.getByRole("button", { name: "Allow once", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Approve", exact: true }).waitFor();
 }
 
 export const STATES: PageState[] = [
@@ -115,7 +115,7 @@ export const STATES: PageState[] = [
     name: "a reply waits for the owner",
     path: "/approve/demo",
     shows: "Sends a reply to Khun Ploy on LINE.",
-    buttons: ["Approve", "No"],
+    buttons: ["Approve", "Not now"],
   },
   {
     page: "approval",
@@ -144,7 +144,7 @@ export const STATES: PageState[] = [
       await goOffline(page);
     },
     shows: "You're offline. Connect to answer.",
-    buttons: ["Approve", "No"],
+    buttons: ["Approve", "Not now"],
   },
   {
     page: "approval",
@@ -221,7 +221,7 @@ export const STATES: PageState[] = [
     name: "a long Thai message and reply wait for the owner",
     path: "/approve/demo-long-thai",
     shows: "Sends a reply to ศิริพรรณเจริญสุขสวัสดิ์ on LINE.",
-    buttons: ["Approve", "No"],
+    buttons: ["Approve", "Not now"],
   },
   {
     page: "approval",
@@ -245,7 +245,7 @@ export const STATES: PageState[] = [
     name: "a long order id, link and customer name wait for the owner",
     path: "/approve/demo-long-link",
     shows: "Sends a reply to Khun_Wichai_Chaiyaphum_01 on LINE.",
-    buttons: ["Approve", "No"],
+    buttons: ["Approve", "Not now"],
   },
   {
     page: "approval",
@@ -267,7 +267,7 @@ export const STATES: PageState[] = [
     page: "approval",
     name: "a long customer name, after the owner says no",
     path: "/approve/demo-long-link",
-    reach: (page) => tap(page, "No"),
+    reach: (page) => tap(page, "Not now"),
     shows: "You said no. Nothing was sent to Khun_Wichai_Chaiyaphum_01.",
     buttons: [],
     links: ["Open the app"],
@@ -772,7 +772,7 @@ export const STATES: PageState[] = [
     path: "/app/#mac",
     reach: macChat,
     shows: "Send a LINE broadcast",
-    buttons: ["Allow once", "No", "Send answer", "Stop"],
+    buttons: ["Approve", "Not now", "Send answer", "Stop"],
   },
   {
     page: "app",

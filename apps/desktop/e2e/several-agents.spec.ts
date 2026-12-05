@@ -174,7 +174,7 @@ test("SAFETY: an ask answered in a column is decided in Needs you and in the lan
 
   // answer the first lane's ask in its column
   const column = page.getByTestId(`jv-col-${ids[0]}`);
-  await column.getByRole("button", { name: "Allow once" }).click();
+  await column.getByRole("button", { name: "Approve" }).click();
   await expect(column.getByTestId("card-line")).toBeVisible();
   await expect(column.getByTestId("card-approval")).toHaveCount(0);
 

@@ -214,7 +214,7 @@ test("while a turn waits on its card no working ring turns anywhere, and the fac
   expect(await loops(page)).toEqual([]);
 
   // answered, the turn goes on: the ring is back while it works
-  await page.getByTestId("card-approval").getByRole("button", { name: "Allow once" }).click();
+  await page.getByTestId("card-approval").getByRole("button", { name: "Approve" }).click();
   await expect(page.getByTestId("face-waiting")).toHaveCount(0);
 });
 

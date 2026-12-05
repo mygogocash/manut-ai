@@ -7,7 +7,7 @@ export const key = {
   "key.nextAsk": "Next approval or question",
   "key.newSession": "New coding session or terminal (Code page)",
   "key.newChat": "New chat with Manut",
-  "key.cardKeys": "Deny · Allow once · Allow for session (focused card)",
+  "key.cardKeys": "Deny · Approve · Allow for the rest of this chat (focused card)",
   "key.stop": "Stop the running answer",
   "key.stepPane": "Next · previous terminal pane",
   "key.movePane": "Move the terminal pane",

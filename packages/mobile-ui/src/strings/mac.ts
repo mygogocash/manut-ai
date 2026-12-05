@@ -3,7 +3,7 @@
 // so both hosts import it from this package. English for now, as that table is; the rules for its words are that file's.
 
 /// Every word of the Your Mac tab. A phone pairs with the person's Mac by its code, then watches the Mac's chats and
-/// answers their asks. The approval card's own words are the Mac's ("Allow once", "Approval needed", "in {cwd}",
+/// answers their asks. The approval card's own words are the Mac's ("Approve", "Not now", "Approval needed", "in {cwd}",
 /// "Start working on this plan?", apps/desktop/src/i18n/en.ts), so an ask reads the same on both.
 export const machineManagementWords = {
   "machines.manage.details": "Details",
@@ -555,9 +555,9 @@ export const macEn: MacStrings = {
   startPlan: "Start working on this plan?",
   inCwd: (cwd) => `in ${cwd}`,
   askedBy: (who) => `Asked by ${who}`,
-  allowOnce: "Allow once",
-  allowing: "Allowing",
-  no: "No",
+  allowOnce: "Approve",
+  allowing: "Approving",
+  no: "Not now",
   sayingNo: "Saying no",
   confirm: "Confirm",
   answerLabel: "Your answer",

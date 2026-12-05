@@ -269,6 +269,6 @@ test("the asks count follows the approvals and questions waiting", async ({ page
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("session-status")).toHaveText("Needs you");
   await expect.poll(() => page.evaluate(() => (window as unknown as { __manutBadge?: number }).__manutBadge)).toBe(1);
-  await page.getByTestId("card-approval").getByRole("button", { name: "Allow once" }).click();
+  await page.getByTestId("card-approval").getByRole("button", { name: "Approve" }).click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __manutBadge?: number }).__manutBadge)).toBe(0);
 });

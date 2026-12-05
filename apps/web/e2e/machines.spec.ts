@@ -135,7 +135,7 @@ test("switching between two chats brings the first back at once as of a time, it
   await page.clock.install();
   await page.goto("/app/?demo=machines#mac");
   await page.getByRole("complementary", { name: "Paired machines" }).getByRole("button", { name: /Practice Mac mini/ }).click();
-  const allow = page.getByRole("button", { name: "Allow once", exact: true });
+  const allow = page.getByRole("button", { name: "Approve", exact: true });
   const allChats = page.getByRole("button", { name: "All chats", exact: true });
   await page.getByRole("button", { name: /October launch plan/ }).click();
   await expect(allow).toBeVisible();
@@ -150,7 +150,7 @@ test("switching between two chats brings the first back at once as of a time, it
   await expect(line).toHaveText(/^As of .+\. Bringing it up to date\.$/);
   await expect(page.getByText("Send a LINE broadcast", { exact: true })).toBeVisible();
   await expect(allow).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "No", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Not now", exact: true })).toHaveCount(0);
   await expect(page.getByText("Waiting for your Mac", { exact: true })).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

@@ -514,7 +514,7 @@ test.describe("connected to an API", () => {
     const card = page.getByTestId("card-approval");
     await expect(card).toBeVisible();
     await expect(card.locator("pre.card-cmd.whole")).toHaveText(WHOLE, { useInnerText: true });
-    await expect(card.locator("button[data-choice]")).toHaveText(["Deny", "Allow once"]);
+    await expect(card.locator("button[data-choice]")).toHaveText(["Not now", "Approve"]);
     await expect(card.getByTestId("card-outdated")).toHaveCount(0);
     // the block grows with its words: nothing is scrolled out of sight
     const clipped = await card.locator("pre.card-cmd.whole").evaluate((el) => el.scrollHeight > el.clientHeight + 1);

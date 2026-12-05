@@ -87,7 +87,7 @@ describe("what a lane shows a second window", () => {
 
   it("shows an ask as its card does: the title, the command with its keys masked as the card masks them, the plan and the folder, whole", () => {
     const command = "pnpm test && git push origin feat/qr";
-    expect(texts(value(projectLane(identity(), lane([approval({ command })]))))).toEqual([`Run this command\n${command}`]);
+    expect(texts(value(projectLane(identity(), lane([approval({ command })]))))).toEqual([`${t("card.plain.run")}\n${command}\n${t("card.askedAs", { title: "Run this command" })}`]);
     // plan mode's ask is worded as the card words it, and says where it runs
     const planned = approval({ command, plan: "1. test\n2. push", cwd: "/w/lane" });
     expect(texts(value(projectLane(identity(), lane([planned]))))).toEqual([`${t("card.startPlan")}\n${command}\n1. test\n2. push\n${t("card.inCwd", { cwd: "/w/lane" })}`]);
@@ -101,11 +101,11 @@ describe("what a lane shows a second window", () => {
   it("keeps the notes the card puts with a command, and shows what does not show as a mark", () => {
     // a character that does not show is a visible mark, with the card's note that the command holds hidden characters
     const hidden = value(projectLane(identity(), lane([approval({ command: "rm -rf build\u202esrc" })])));
-    expect(texts(hidden)).toEqual([`Run this command\nrm -rf build\u27e8U+202E\u27e9src\n${t("card.cmdHidden")}`]);
+    expect(texts(hidden)).toEqual([`${t("card.plain.run")}\nrm -rf build\u27e8U+202E\u27e9src\n${t("card.cmdHidden")}\n${t("card.askedAs", { title: "Run this command" })}`]);
     // a command that masking could change is shown as it is, with the card's note that it may hold a key
     const held = "echo \u2022\u2022\u2022\u2022 && API_KEY=abc123 pnpm test";
     expect(showCommand(held)).toMatchObject({ text: held, unmasked: true });
-    expect(texts(value(projectLane(identity(), lane([approval({ command: held })]))))).toEqual([`Run this command\n${held}\n${t("card.cmdMayHoldKey")}`]);
+    expect(texts(value(projectLane(identity(), lane([approval({ command: held })]))))).toEqual([`${t("card.plain.run")}\n${held}\n${t("card.cmdMayHoldKey")}\n${t("card.askedAs", { title: "Run this command" })}`]);
     // a browser write's sentence with a hidden character carries the same note
     const sentence = "Post this\u202e";
     expect(texts(value(projectLane(identity(), lane([approval({ command: sentence, whole: true })]))))).toEqual([`Run this command\nPost this\u27e8U+202E\u27e9\n${t("card.cmdHidden")}`]);

@@ -53,7 +53,7 @@ export const kit = {
   "kit.moved.askMore": "and {n} more",
   "kit.moved.ask.one": "{base} changed while you worked on {branch}. Merge {base} into {branch}. This file changed on both sides: {files}. Fix any clash between the two changes, run the tests, and show me the result as a diff. Do not push anything until I say so.",
   "kit.moved.ask.many": "{base} changed while you worked on {branch}. Merge {base} into {branch}. These {n} files changed on both sides: {files}. Fix any clash between the two changes, run the tests, and show me the result as a diff. Do not push anything until I say so.",
-  "kit.ask.no": "No",
+  "kit.ask.no": "Not now",
   "kit.ask.always": "Always allow in this project",
   "kit.ask.key": "This change holds a key ({files}). Move it out before it is saved.",
   "kit.ask.script": "The {name} script runs: {text}",

@@ -15,9 +15,9 @@ export const card = {
   "card.turnedOff": "Turned off",
 
   // chat: cards, model picker, composer, activity, links, media, notices (i18n 0.2.5)
-  "card.deny": "Deny",
-  "card.allowOnce": "Allow once",
-  "card.allowSession": "Allow for session",
+  "card.deny": "Not now",
+  "card.allowOnce": "Approve",
+  "card.allowSession": "Allow for the rest of this chat",
   "card.approvalNeeded": "Approval needed",
   "card.inCwd": "in {cwd}",
   "card.command": "The whole command",
@@ -44,10 +44,10 @@ export const card = {
   "card.subagentAsks": "Subagent {name} asks",
 
   // resolved cards, errors, run prefills, link chip words (i18n 0.2.5)
-  "card.allowedOnce": "Allowed once",
-  "card.allowedSession": "Allowed for session",
+  "card.allowedOnce": "Approved",
+  "card.allowedSession": "Approved for the rest of this chat",
   "card.allowedAlways": "Always allowed",
-  "card.denied": "Denied",
+  "card.denied": "Not approved",
   "card.timedOut": "Timed out",
   "card.answeredElsewhere": "Answered elsewhere",
   "card.notAnswered": "Not answered",
@@ -66,4 +66,20 @@ export const card = {
   "card.passCancel": "Cancel",
   // an ask whose lane is shown in its own window: its buttons are there, not here (item 163e)
   "card.heldElsewhere": "Answer this in the other window",
+  // item 309: an approval card's one plain sentence (chat/cards/plain.ts), and the exact action under Details
+  "card.plain.run": "Run a command on this Mac?",
+  "card.plain.change": "Change the file {file}?",
+  "card.plain.changeN": "Change {n} files?",
+  "card.plain.changeAny": "Change files on this Mac?",
+  "card.plain.delete": "Delete the file {file}?",
+  "card.plain.deleteN": "Delete {n} files?",
+  "card.plain.deleteAny": "Delete files on this Mac?",
+  "card.plain.read": "Read the file {file}?",
+  "card.plain.readN": "Read {n} files?",
+  "card.plain.readAny": "Read files on this Mac?",
+  "card.plain.fetch": "Open a page on the web?",
+  "card.plain.tool": "Use the tool {tool}?",
+  "card.details": "Details",
+  "card.askedAs": "In the agent's words: {title}",
+  "card.files": "Files",
 };

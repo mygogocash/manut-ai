@@ -80,7 +80,7 @@ test("Let Kit merge goes to Kit's lane as a message, and the merge Kit then runs
   const card = page.getByTestId("card-approval");
   await expect(card.locator(".card-cmd")).toHaveText("git merge main");
   await expect(page.getByTestId("card-kit-say")).toHaveText("Changes files in the project.");
-  await expect(card.locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+  await expect(card.locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
 });
 
 test("with no lane running as a chat, Let Kit merge opens a new session with the ask in its box and starts nothing", async ({ page }) => {

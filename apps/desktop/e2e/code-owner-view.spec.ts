@@ -222,7 +222,7 @@ for (const view of ["owner", "developer"] as const) {
     // the card names the exact action and waits: opening a lane answers nothing, and no row has a button that answers
     const card = page.getByTestId("card-approval");
     await expect(card.locator(".card-cmd")).toHaveText("pnpm add qrcode");
-    await expect(card.locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+    await expect(card.locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
     expect(await answers(page)).toEqual([]);
 
     // back on the Code page the lane still asks
