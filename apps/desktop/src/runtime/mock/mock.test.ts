@@ -43,7 +43,7 @@ describe("the in-process runtime", () => {
   it("has none of the optional feature groups but the models it names, and still answers their reads", async () => {
     const { rt } = await open();
     expect(rt.kind).toBe("mock");
-    expect(rt.capabilities).toEqual({ elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: true });
+    expect(rt.capabilities).toEqual({ elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: true, rename: true });
     // it names models for a member, which is what the chat box's model menu lists
     expect((await rt.request("models.options", { bot: "buddy" })).providers.length).toBeGreaterThan(0);
     expect(await rt.request("automations.list", {})).toEqual({ automations: [] });
@@ -55,11 +55,11 @@ describe("the in-process runtime", () => {
     await expect((rt.request.bind(rt) as unknown as (op: string) => Promise<unknown>)("no.such.op")).rejects.toMatchObject({ code: "unknown_op" });
   });
 
-  it("lists Buddy first as the default, then the team, each with a chat that opens", async () => {
+  it("lists Manut first as the default, then the team, each with a chat that opens", async () => {
     const { rt } = await open();
     const { bots } = await rt.request("bots.list", {});
     expect(bots.map((b) => b.name)).toEqual(BOT_SEED.map((b) => b.name));
-    expect(bots[0]).toMatchObject({ name: "buddy", display_name: "Buddy", is_default: true, status: "online", running: false });
+    expect(bots[0]).toMatchObject({ name: "buddy", display_name: "Manut", is_default: true, status: "online", running: false });
     for (const b of bots) {
       const chat = await rt.request("chat.open", { bot: b.name });
       expect(chat).toMatchObject({ session_id: `main-${b.name}`, running: false, model: b.model, provider: b.provider });
@@ -235,7 +235,7 @@ describe("the app's store on the in-process runtime", () => {
     const s = store.getState();
     expect(s.conn).toBe("open");
     expect(s.hello).toMatchObject({ bridge: "mock" });
-    expect(selectSidebarBots(s).map((b) => b.display_name)).toEqual(["Buddy", "Nam", "Pim", "Ton", "Kit"]);
+    expect(selectSidebarBots(s).map((b) => b.display_name)).toEqual(["Manut", "Nam", "Pim", "Ton", "Kit"]);
     expect(s.selectedBot).toBe("buddy");
     expect(s.chats.buddy.items.some((i) => i.kind === "assistant")).toBe(true);
     expect(s.lastError).toBeNull();

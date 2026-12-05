@@ -8,7 +8,7 @@
   width: min(100%, 380px);
   text-align: left;
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .mc .mc-pair {
   display: flex;
@@ -57,7 +57,7 @@
   min-width: 0;
   background: var(--bg);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
   line-height: 1.5;
   --rise-by: 0px;
   animation: var(--anim-arrive);
@@ -74,7 +74,7 @@
   border: 1px solid var(--line);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -120,7 +120,7 @@
   border-radius: var(--rad);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
   width: 100%;
   box-sizing: border-box;
 }
@@ -138,7 +138,7 @@
 .mcs .help,
 .mcn .help {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
 }
 .mcs-head {
@@ -172,12 +172,12 @@
 }
 .mcs-title h1 {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--fs-17);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 .mcs-on {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
 }
 .mcs-tag {
@@ -185,7 +185,7 @@
   padding: 2px 8px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .mcs-tag.working {
   color: var(--aui-muted);
@@ -229,13 +229,13 @@
   margin: 0;
 }
 .mcs-big {
-  font-size: 15px;
+  font-size: var(--fs-15);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 .mcs-from,
 .mcs-cwd {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
   overflow-wrap: anywhere;
 }
@@ -245,7 +245,7 @@
   border-radius: var(--rad);
   background: var(--soft);
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 40vh;
@@ -276,7 +276,7 @@
   min-width: 0;
 }
 .mcs-q {
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -289,7 +289,7 @@
   border-radius: var(--rad);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -302,7 +302,7 @@
   padding: 8px 12px;
   border-radius: var(--rad);
   background: var(--soft);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .mcs-note.warn {
   border: 1px solid var(--aui-border-strong);
@@ -350,7 +350,7 @@
   overflow-wrap: anywhere;
 }
 .mcs-who {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
 }
 .mcs-pic img {
@@ -376,7 +376,7 @@
   background: transparent;
   color: inherit;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -392,7 +392,7 @@
 }
 .mcs-file-path {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   overflow-wrap: anywhere;
 }
 .mcs-file-text {
@@ -401,11 +401,37 @@
   border-radius: var(--rad);
   background: var(--soft);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 60vh;
   overflow-y: auto;
+}
+/* Item 165's editor for a remote lane's file (item 278i): its frame as lanepane.css draws it, which this sheet does not load. */
+.mcs-edit .lf-cm {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+/* One unsaved draft in the list under the files: its path and "Not saved on ..." on one line, apart, then its note and buttons. */
+.mcs-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.mcs-draft-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.mcs-conflict {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+  overflow-wrap: anywhere;
 }
 .mcs-file img {
   display: block;
@@ -439,14 +465,14 @@
   border-radius: var(--rad-xl);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
   box-sizing: border-box;
   --rise-by: 0px;
   animation: var(--anim-arrive);
 }
 .mcn h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--fs-17);
   font-weight: 600;
 }
 .mcn fieldset {
@@ -464,7 +490,7 @@
   gap: 4px;
 }
 .mcn-field label {
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 600;
 }
 .mcn-chip {
@@ -472,7 +498,7 @@
   padding: 6px 10px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  font-size: 13px;
+  font-size: var(--fs-13);
   align-self: flex-start;
 }
 
@@ -506,7 +532,7 @@
 }
 .mrow-h {
   padding: 4px 12px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
 }
 .mrow-list {
@@ -526,7 +552,7 @@
   border: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   text-align: left;
 }
 .mrow-open:hover {
@@ -545,7 +571,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
 }
 
@@ -554,18 +580,18 @@
 /* Move to another machine (item 108i): the list the sheet shows before anything moves. It reuses the New thread sheet's frame. */
 .mcn legend {
   padding: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 600;
 }
 .mv-branch {
   display: block;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .mv-list,
 .mcn .mcs-note ul,
 .mcn .help ul {
   margin: 0;
   padding-left: 18px;
-  font-size: 13px;
+  font-size: var(--fs-13);
   overflow-wrap: anywhere;
 }

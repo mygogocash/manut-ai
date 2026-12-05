@@ -27,6 +27,7 @@ vi.mock("../pages/MenuPage", () => ({ LoadFailed: () => null }));
 vi.mock("../lib/secrets", () => ({ maskSecrets: (text: string) => text }));
 vi.mock("../remote/state", () => ({ resumeRemote: note("resumeRemote") }));
 vi.mock("../machines/client", () => ({ resumeMachines: note("resumeMachines") }));
+vi.mock("../code/codeView", () => ({ codeView: note("codeView") }));
 
 const page = globalThis as unknown as { document?: unknown };
 const dataset: Record<string, string> = {};
@@ -48,6 +49,8 @@ describe("the owner window's start-up", () => {
       "resolveTheme:system",
       "bootTheme",
       "watchPageErrors",
+      // item 251b: the view is decided before the reset and before anything is resumed, so no session of this run can be a fact in it
+      "codeView",
       "reset",
       "learnThisHost",
       "bootResume",
@@ -74,13 +77,22 @@ describe("the owner window's start-up", () => {
     expect(calls.indexOf("reset")).toBeLessThan(calls.indexOf("render"));
   });
 
+  it("decides the code view before the reset and before anything is resumed or drawn (item 251b)", async () => {
+    const { startMain } = await import("./main");
+    startMain();
+    expect(calls.indexOf("codeView")).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf("codeView")).toBeLessThan(calls.indexOf("reset"));
+    expect(calls.indexOf("codeView")).toBeLessThan(calls.indexOf("bootResume"));
+    expect(calls.indexOf("codeView")).toBeLessThan(calls.indexOf("render"));
+  });
+
   it("does nothing the second time it is asked, so the reset and the services run once for the page", async () => {
     const { startMain } = await import("./main");
     startMain();
     startMain();
     startMain();
     await settle();
-    for (const step of ["reset", "bootResume", "startTermLinks", "startTermShare", "startSnapshots", "watchFirstPaint", "resumeRemote", "resumeMachines", "render"]) {
+    for (const step of ["codeView", "reset", "bootResume", "startTermLinks", "startTermShare", "startSnapshots", "watchFirstPaint", "resumeRemote", "resumeMachines", "render"]) {
       expect(calls.filter((c) => c === step), step).toHaveLength(1);
     }
   });

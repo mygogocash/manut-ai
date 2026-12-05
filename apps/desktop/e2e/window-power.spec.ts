@@ -8,7 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openCode, startDone } from "./start";
+import { openCode, startDone, settingsFromMenu } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -60,7 +60,7 @@ async function open(page: Page, theme: "dark" | "light" = "dark") {
 }
 
 async function openGeneral(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-nav-general")).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("set-system")).toBeVisible();
 }

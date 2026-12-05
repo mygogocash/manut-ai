@@ -42,6 +42,7 @@ import { dw } from "./zh/dw";
 import { editor } from "./zh/editor";
 import { ef } from "./zh/ef";
 import { ew } from "./zh/ew";
+import { face } from "./zh/face";
 import { failed } from "./zh/failed";
 import { fb } from "./zh/fb";
 import { files } from "./zh/files";
@@ -104,6 +105,7 @@ import { paste } from "./zh/paste";
 import { pause } from "./zh/pause";
 import { peer } from "./zh/peer";
 import { people } from "./zh/people";
+import { phone } from "./zh/phone";
 import { pl } from "./zh/pl";
 import { plan } from "./zh/plan";
 import { plans } from "./zh/plans";
@@ -122,6 +124,7 @@ import { risk } from "./zh/risk";
 import { rm } from "./zh/rm";
 import { rn } from "./zh/rn";
 import { role } from "./zh/role";
+import { room } from "./zh/room";
 import { routines } from "./zh/routines";
 import { row } from "./zh/row";
 import { rp } from "./zh/rp";
@@ -151,6 +154,7 @@ import { src } from "./zh/src";
 import { ss } from "./zh/ss";
 import { st } from "./zh/st";
 import { stash } from "./zh/stash";
+import { states } from "./zh/states";
 import { sub } from "./zh/sub";
 import { suggest } from "./zh/suggest";
 import { tailscale } from "./zh/tailscale";
@@ -178,6 +182,7 @@ import { vault } from "./zh/vault";
 import { voice } from "./zh/voice";
 import { watch } from "./zh/watch";
 import { wf } from "./zh/wf";
+import { wfform } from "./zh/wfform";
 import { win } from "./zh/win";
 import { worktrees } from "./zh/worktrees";
 import { zone } from "./zh/zone";
@@ -225,6 +230,7 @@ export const zh: Record<Key, string> = {
   ...editor,
   ...ef,
   ...ew,
+  ...face,
   ...failed,
   ...fb,
   ...files,
@@ -287,6 +293,7 @@ export const zh: Record<Key, string> = {
   ...pause,
   ...peer,
   ...people,
+  ...phone,
   ...pl,
   ...plan,
   ...plans,
@@ -305,6 +312,7 @@ export const zh: Record<Key, string> = {
   ...rm,
   ...rn,
   ...role,
+  ...room,
   ...routines,
   ...row,
   ...rp,
@@ -334,6 +342,7 @@ export const zh: Record<Key, string> = {
   ...ss,
   ...st,
   ...stash,
+  ...states,
   ...sub,
   ...suggest,
   ...tailscale,
@@ -361,6 +370,7 @@ export const zh: Record<Key, string> = {
   ...voice,
   ...watch,
   ...wf,
+  ...wfform,
   ...win,
   ...worktrees,
   ...zone,
