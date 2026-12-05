@@ -63,6 +63,7 @@ export const job: Record<keyof typeof en, string> = {
   "job.redo.notRedoable": "このジョブはメモ付きでやり直せません。Tonの帳簿は、その月をもう一度頼んでください。",
   "job.redo.paused": "全員が一時停止中です。",
   "job.redo.memberOff": "このメンバーは今チームにいません。",
+  "job.redo.memberPaused": "このメンバーは一時停止中です。マイチームで再開してから、もう一度頼んでください。",
   "job.redo.blank": "何を変えるか書いてください。",
   "job.redo.long": "メモが長すぎます。{max}文字までです。",
   "job.redo.consent": "お店はまだクラウドでの作業に同意していません。",

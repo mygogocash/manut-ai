@@ -192,19 +192,31 @@ test.describe("See the team", () => {
     await expect(page.getByTestId("team-more-friren")).toBeFocused();
   });
 
-  test("a tile's menu has the flow's order, says why Pause cannot be chosen, and ends with Remove… after a line", async ({ page }) => {
+  test("a tile's menu has the flow's order, pauses one member and resumes it, and ends with Remove… after a line", async ({ page }) => {
     await openTeam(page);
     await page.getByTestId("team-more-friren").click();
     const menu = page.getByTestId("team-menu-friren");
     await expect(menu.getByRole("menuitem")).toHaveText(["Message", "Edit look", "Pause", "Pin to top", "Restart", "Remove…"]);
     await expect(page.getByTestId("team-menu-remove-friren")).toHaveAttribute("aria-haspopup", "dialog");
     await expect(page.getByTestId("team-menu-remove-friren")).toHaveAccessibleName("Remove Friren, opens a confirmation");
-    // Pause for one member is drawn and held: it says why, does nothing, and the menu stays open so the reason is read
-    await expect(page.getByTestId("team-menu-pause-friren")).toHaveAttribute("aria-disabled", "true");
-    await page.getByTestId("team-menu-pause-friren").click({ force: true }); // forced: aria-disabled reads as not enabled, and it is the press that must do nothing
-    await expect(menu).toBeVisible();
-    await expect(page.getByTestId("team-menu-why-pause-friren")).toHaveText("Pausing one member is not built yet. Pause everyone stops the whole team.");
+    // Pause for one member (the redesign's "Pause or remove one member"): Friren alone is held, and says who paused it
+    await expect(page.getByTestId("team-menu-pause-friren")).not.toHaveAttribute("aria-disabled", "true");
+    await page.getByTestId("team-menu-pause-friren").click();
+    await expect(menu).toHaveCount(0);
+    expect((await calls("team.pauseMember")).map((c) => c.params)).toEqual([{ member: "friren" }]);
     expect((await calls("team.pause")).length).toBe(0);
+    await expect(toasts(page).first()).toContainText("Friren is paused.");
+    await expect(page.getByTestId("team-status-friren")).toHaveText("Paused");
+    await expect(page.getByTestId("team-line-friren")).toContainText("Paused by you");
+    await expect(page.getByTestId("team-status-kami")).not.toHaveText("Paused");
+    await expect(page.getByTestId("pause-banner")).toHaveCount(0);
+    await shot(page, "pause-one");
+    // the menu now offers Resume in its place, which puts Friren back to work
+    await page.getByTestId("team-more-friren").click();
+    await expect(menu.getByRole("menuitem")).toHaveText(["Message", "Edit look", "Resume", "Pin to top", "Restart", "Remove…"]);
+    await page.getByTestId("team-menu-resume-friren").click();
+    expect((await calls("team.resumeMember")).map((c) => c.params)).toEqual([{ member: "friren" }]);
+    await expect(page.getByTestId("team-status-friren")).not.toHaveText("Paused");
     // the lead has no Pause and no Remove: it leads, and it cannot be paused alone or taken off
     await page.keyboard.press("Escape");
     await page.getByTestId("team-more-default").click();
