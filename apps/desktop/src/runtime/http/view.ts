@@ -175,7 +175,7 @@ export function taskOpen(task: ShopTask, readAt = Date.now()): ThreadOpenResult 
       text: t("rt.taskAction", { action: actionText(a), state: actionStateText(a.state) }),
       ts: sec(a.proposedAt ?? last),
     })),
-    ...(draft ? [{ id: `${task.id}:draft`, role: "assistant" as const, text: t("rt.taskDraft", { who: memberName(draft.member || memberOf(task)), text: draft.text }), ts: sec(draft.at ?? last) }] : []),
+    ...(draft ? [{ id: `${task.id}:draft`, role: "assistant" as const, text: t("rt.taskDraft", { who: memberName(draft.member || memberOf(task)), text: draft.text }), ts: sec(draft.at ?? last), job: { id: task.id, draft: true } }] : []),
     { id: `${task.id}:now`, role: "assistant", text: t("rt.taskNow", { state: stateText(task.state) }), ts: sec(last) },
   ];
   return { thread: task.id, session_id: task.id, title: titleOf(task), cwd: "", messages, running: false, model: "", provider: "", reasoning: "" };

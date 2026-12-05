@@ -155,6 +155,7 @@ export function jobOf(s: ShopSnapshot, id: string): Job | null {
     costSatang: task.attempts.reduce((n, a) => n + (a.costSatang ?? 0), 0),
     tookSeconds: live || !spans.length || spans.includes(null) ? null : Math.round(spans.reduce<number>((n, x) => n + (x ?? 0), 0) / 1000),
     trace: task.attempts.map((a) => traceStep(a, s.readAt)),
+    ...(task.draft?.text ? { draft: task.draft.text } : {}),
   };
 }
 

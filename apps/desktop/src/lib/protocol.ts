@@ -121,6 +121,14 @@ export interface Msg {
   steer_read?: number;
   /** steered rows: the first line the bot wrote after it in that turn (its note or its answer). */
   steer_reply?: string;
+  /** assistant rows about one of the team's jobs (item 325): the job (a `jobs.list` id), and whether the row is the draft that
+   *  job wrote. The answer then carries a card that opens the draft, or the job's steps, in the canvas beside the chat. */
+  job?: MsgJob;
+}
+
+export interface MsgJob {
+  id: string;
+  draft: boolean;
 }
 
 /** The automation whose delivered result a Bot Chat answer replies to: its name and when it came in (unix s). */

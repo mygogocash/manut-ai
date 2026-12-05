@@ -91,6 +91,10 @@ export interface Job extends JobRow {
   askTo?: string;
   /** the owner may ask for it again with a note (`jobs.redo`): a member's job, not running, at a shop the person owns */
   redo?: boolean;
+  /** the words a member wrote for the owner to read, as they wrote them, when the job drafted something: what the canvas
+   *  beside the chat shows at full size (item 325). Absent when it drafted nothing. A draft is never sent from there: anything
+   *  that goes out asks first, through the approval the member's own work raises. */
+  draft?: string;
 }
 
 /** The kinds the activity log filters by, in the order its chips show them. */
