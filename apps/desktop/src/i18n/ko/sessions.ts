@@ -6,6 +6,7 @@ export const sessions: Record<keyof typeof en, string> = {
   "sessions.recent": "최근",
   "sessions.back": "뒤로",
   "sessions.new": "새 채팅 또는 터미널",
+  "sessions.newBand": "이 목록에 채팅 또는 터미널 추가",
   "sessions.home": "홈",
   "sessions.start": "시작",
   "sessions.agent": "에이전트",
