@@ -8,11 +8,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import type { TeamState } from "../runtime/mission";
 import { PauseBannerView } from "./PauseBanner";
+import { withoutTags } from "../withoutTags";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000 + 5 * 60_000;
 const team = (over: Partial<TeamState> = {}): TeamState => ({ paused: true, since: BOOT, members: ["nam", "pim"], routines: 5, running: [], holds: "team", ...over });
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 const view = (over: Partial<Parameters<typeof PauseBannerView>[0]> = {}) => PauseBannerView({ state: team(), nowMs: NOW, busy: false, error: null, onResume: () => {}, ...over });
 const html = (over: Partial<Parameters<typeof PauseBannerView>[0]> = {}) => {
   setLang("en");

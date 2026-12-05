@@ -9,9 +9,10 @@ import { forgetKeys, KEYS_KEY, setKeys } from "../app/keys";
 import { getStore, selectSidebarBots } from "../state/store";
 import { SideMenu, Sidebar, type Budget, type RecentItem, type SideMenuProps } from "./Sidebar";
 import type { SideRow } from "./menu";
+import { withoutTags } from "../withoutTags";
 
 /** The words drawn, without each chat's "⋯" (its menu button's glyph). */
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/⋯/g, " ").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/⋯/g, " ").replace(/\s+/g, " ");
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const noop = () => {};
 
@@ -178,19 +179,17 @@ describe("the menu on the app's store", () => {
     expect(count(html, 'class="nav"')).toBe(7);
   });
 
-  it("names the person the first-run setup kept as soon as a step's Next keeps them, and the shop at the top", async () => {
+  it("shows the workspace the first run kept at the top as soon as the name's Continue keeps it, and the account row says You, which the setup no longer asks for", async () => {
     setLang("en");
     const store = getStore();
     await store.actions.init();
     const a = store.actions;
     a.openFirstRun();
-    a.firstRunDo({ type: "edit", field: "person", value: "Fon" });
-    a.firstRunDo({ type: "edit", field: "shop", value: "Baan Mali" });
-    a.firstRunDo({ type: "place", channel: "line" });
+    a.firstRunDo({ type: "name", value: "Baan Mali" });
     expect(words(renderToString(<Sidebar />))).not.toContain("Baan Mali");
     a.firstRunDo({ type: "next" });
     const html = renderToString(<Sidebar />);
-    expect(html).toMatch(/<span class="av" aria-hidden="true">F<\/span><span class="acct-n">Fon<\/span>/);
+    expect(html).toMatch(/<span class="av" aria-hidden="true">Y<\/span><span class="acct-n">You<\/span>/);
     expect(html).toMatch(/<span class="sb-ws-n">Baan Mali<\/span>/);
     a.firstRunEnd();
   });
