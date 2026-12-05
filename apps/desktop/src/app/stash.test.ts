@@ -148,6 +148,28 @@ describe("keeping and dropping a draft with its files", () => {
     expect(stashed()).toEqual([]);
   });
 
+  // item 324: the box counts code points, so a text it takes whole must be kept whole here, across a restart too
+  it("keeps whole a text the box takes whole: 12,000 emoji are 24,000 UTF-16 units and one each to the box", async () => {
+    const w = world();
+    const emoji = "\u{1F600}".repeat(12_000);
+    const d = (await stashDraft({ text: emoji, from: "kami" }))!;
+    expect(d.text).toBe(emoji);
+    reloadStash();
+    expect(stashed()[0].text).toBe(emoji);
+    expect(JSON.parse(w.store.get(STASH_KEY)!)[0].text).toBe(emoji);
+  });
+
+  it("cuts at the 20,000th code point, as a chat's draft is cut, and never in the middle of a pair", async () => {
+    world();
+    const emoji = "\u{1F600}";
+    const d = (await stashDraft({ text: emoji.repeat(20_001), from: "kami" }))!;
+    // 20,000 emoji of two units each: the cut falls between two of them, never between the halves of one
+    expect(d.text).toBe(emoji.repeat(20_000));
+    expect(d.text.length).toBe(40_000);
+    // a list saved with more than that is read back cut the same way
+    expect(parseStash(JSON.stringify([{ ...d, text: emoji.repeat(20_001) }]))[0].text).toBe(emoji.repeat(20_000));
+  });
+
   it("a sixth lets the oldest go with an Undo; Undo brings it back, files and all", async () => {
     const w = world();
     const first = (await stashDraft({ text: "oldest", files: [out("a.png", "A")], from: "kami" }, 1))!;
@@ -217,6 +239,25 @@ describe("taking a draft into another chat", () => {
     expect(w.disk.size).toBe(0);
     expect(w.removed).toEqual([d.folder]);
     expect(ops.filter((op) => op.startsWith("chat."))).toEqual([]);
+  });
+
+  it("files come back with the change time they were saved with, so two of one name and size stay two", async () => {
+    world();
+    // two pasted pictures: the same name and size, told apart only by when they were made
+    const d = (await stashDraft({ text: "", files: [{ ...out("a.png", "A"), modified: 1_000 }, { ...out("b.png", "B"), modified: 2_000 }], from: "kami" }))!;
+    expect(d.files.map((f) => f.modified)).toEqual([1_000, 2_000]);
+    // and they survive the list being read back from storage after a restart
+    reloadStash();
+    const { files } = await filesOf(takeDraft(d.id)!);
+    expect(files.map((f) => f.lastModified)).toEqual([1_000, 2_000]);
+  });
+
+  it("a draft kept before the change time was saved gives each file a time of its own", async () => {
+    world();
+    const d = (await stashDraft({ text: "", files: [out("a.png", "A"), out("b.png", "B")], from: "kami" }))!;
+    expect(d.files.every((f) => f.modified === undefined)).toBe(true);
+    const { files } = await filesOf(takeDraft(d.id)!);
+    expect(new Set(files.map((f) => f.lastModified)).size).toBe(2);
   });
 
   it("a file whose saved copy is gone (a restart in a browser) is named, and the rest still come", async () => {

@@ -72,7 +72,9 @@
   color: var(--aui-ink);
   box-shadow: 0 0 0 1px var(--aui-border);
 }
-.ui-mode:disabled {
+/* One choice off on its own (item 324) looks as the whole switch does when off: it stays focusable to say why. */
+.ui-mode:disabled,
+.ui-mode[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }

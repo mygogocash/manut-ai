@@ -106,6 +106,10 @@ describe("the question", () => {
     expect(text).not.toContain("Captions for the pre-order page:");
   });
 
+  it("folds what Pause everyone does not do into the question, now that the panel is gone (item 307)", async () => {
+    expect(words(after(await ask(), "pause-dialog"))).toContain("It does not unsend anything. It does not take your pages offline.");
+  });
+
   it("says that requests in Needs you keep waiting and nothing expires", async () => {
     expect(words(after(await ask(), "pause-dialog"))).toContain("Requests in Needs you keep waiting. Nothing expires while the team is paused.");
   });

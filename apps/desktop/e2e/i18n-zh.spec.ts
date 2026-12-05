@@ -121,10 +121,11 @@ for (const width of [1280, 900]) {
     await page.setViewportSize({ width, height: 820 });
     await openZh(page);
     await settingsFromMenu(page);
-    await expect(page.locator(".head-title")).toHaveText("设置");
-    // Providers (item 74: the coding agents, your own agents and the accounts), the bots, General, Shortcuts (item 99), Computer and
-    // Artifacts (item 83)
-    const pages = ["providers", "code", "bots", "bot-kami", "general", "shortcuts", "computer", "artifacts", "report"];
+    // Settings is a window over the app since item 326: the dialog is named in Chinese, and the chat behind it keeps its own title
+    await expect(page.getByRole("dialog", { name: "设置" })).toBeVisible();
+    // Providers (item 74: the coding agents, your own agents and the accounts), the bots, General, Appearance and Updates (pages of
+    // their own since item 326), Shortcuts (item 99), Computer and Artifacts (item 83)
+    const pages = ["providers", "code", "bots", "bot-kami", "general", "appearance", "shortcuts", "updates", "computer", "artifacts", "report"];
     for (const id of pages) {
       await page.getByTestId(`settings-nav-${id}`).click();
       await expect(page.getByTestId(`settings-page-${id}`)).toBeVisible();
@@ -133,9 +134,12 @@ for (const width of [1280, 900]) {
       await noSideScroll(page);
     }
     await page.getByTestId("settings-nav-general").click();
-    await expect(page.getByTestId("theme-seg")).toContainText("深色");
     await expect(page.getByTestId("settings-nav-general")).toHaveText("通用");
-    await expect(page.getByTestId("set-system")).toContainText("在最新的 nightly-<date> 发布中下载 Alpha 版（抢先体验版）");
+    // the theme is Appearance's and the channel Updates's (item 326), each on a page of its own
+    await page.getByTestId("settings-nav-appearance").click();
+    await expect(page.getByTestId("theme-seg")).toContainText("深色");
+    await page.getByTestId("settings-nav-updates").click();
+    await expect(page.getByTestId("updates-page")).toContainText("在最新的 nightly-<date> 发布中下载 Alpha 版（抢先体验版）");
     await expect(page.getByTestId("update-channel-seg").getByRole("radio")).toHaveCount(1);
     await expect(page.getByTestId("update-channel-seg").getByRole("radio", { name: "稳定版" })).toBeChecked();
     // every shortcut is on its own page (item 99): its rows, the fixed ones with the reason, in Chinese
@@ -183,8 +187,10 @@ test("a first run takes the language from the system; an install that already ra
   await expect(p1.getByTestId("frun-lang-zh")).toHaveAttribute("aria-pressed", "true");
   expect(await p1.evaluate(() => document.documentElement.lang)).toBe("zh-CN");
   expect(await p1.evaluate(() => localStorage.getItem("manut.lang"))).toBe("zh");
-  // past the setup (Skip for now, on its first step) the app speaks it too
+  // past the setup (a name, then Skip on the chips' page) the app speaks it too
   await p1.getByTestId("frun-continue").click();
+  await p1.getByTestId("frun-name").fill("Baan Mali");
+  await p1.getByTestId("frun-next").click();
   await p1.getByTestId("frun-skip").click();
   await homeOpen(p1);
   // the sidebar's New chat says it (the foot's row names the person since item 323, not Settings)
