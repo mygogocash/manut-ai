@@ -45,6 +45,15 @@ describe("the shell's places", () => {
     expect(screen.queryByTestId("shell-back")).toBeNull();
   });
 
+  it("says in one line why Home has no composer yet, in the shell's pill slot", () => {
+    const pretend = practiceBackend();
+    render(
+      <OwnerShell s={s} view="today" signedIn waiting={0} practice={null} body={null} home={{ name: null, waiting: 0, oldest: null, read: true }} mac={{ backend: pretend, practice: pretend }} />,
+    );
+    expect(screen.getByTestId("home-composer-reason").textContent).toBe(s.shell.cannotStart);
+    expect(screen.queryByTestId("home-composer")).toBeNull();
+  });
+
   it("draws Chat as the companion: Manut's face and name floating over one blur, with no bar, and the view's own content", () => {
     draw("chat");
     expect(screen.getByTestId("view-body")).toBeTruthy();
