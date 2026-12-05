@@ -1717,6 +1717,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-manut-api",
  "tauri-plugin-manut-haptics",
+ "tauri-plugin-manut-prefs",
  "tauri-plugin-manut-push",
  "tauri-plugin-manut-scanner",
  "tauri-plugin-manut-vault",
@@ -3105,6 +3106,14 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-manut-haptics"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
+name = "tauri-plugin-manut-prefs"
 version = "0.1.0"
 dependencies = [
  "tauri",
