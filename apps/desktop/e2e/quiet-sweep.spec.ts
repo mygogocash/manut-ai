@@ -182,7 +182,7 @@ test("at 900 wide, Customize's right panel follows the list at its own height, i
     expect(gap, row).toBeLessThanOrEqual(32);
     expect(await page.getByTestId(side).evaluate((e) => [getComputedStyle(e).borderLeftWidth, getComputedStyle(e).borderTopWidth])).toEqual(["0px", "1px"]);
   }
-  // at 1280 they stand side by side again, the panel's edge on its left
+  // at 1280 Customize's list and panel stand side by side again, the panel's edge on its left
   await page.setViewportSize({ width: 1280, height: 820 });
   await expect.poll(() => page.getByTestId("routines").evaluate((e) => getComputedStyle(e).borderLeftWidth)).toBe("1px");
 });
@@ -195,11 +195,13 @@ test("the Voice board's words on everyday pages: team members, Routines, Skills 
   await expect(page.getByTestId("nav-automations").locator(".l1")).toHaveText("All routines");
   await expect(page.getByTestId("nav-plugins").locator(".l1")).toHaveText("Skills and tools");
   expect(await page.getByTestId("page-customize").innerText()).not.toMatch(/Automations|Plugins/);
-  // Settings names the team, never bots, on its everyday side
+  // Settings names the team, never bots, on its everyday side: the team is the Shop group's, "All members" and one entry for each
+  // (the heading read "Team members" before the window's groups, item 326)
   await settingsFromMenu(page);
   const list = page.locator(".st-nav");
-  await expect(list).toContainText("Team members");
-  await expect(list).toContainText("All team members");
+  await expect(page.getByTestId("settings-group-shop")).toContainText("All members");
+  await expect(list).toContainText("Shop");
+  await expect(list).toContainText("All members");
   expect(await list.innerText()).not.toMatch(/\bbots?\b/i);
   await page.locator(".st-nav").getByText("Kami", { exact: true }).click();
   const pic = page.getByTestId("avatar-edit");

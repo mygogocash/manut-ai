@@ -2,6 +2,7 @@
 // else reads it: the field writes it, the list, the banner and every row read it. It is forgotten when Settings is left, so a
 // person who comes back finds every row, not the ones the last search kept.
 import { useSyncExternalStore } from "react";
+import { OWN_FIND } from "../../chat/find/host";
 
 let query = "";
 const listeners = new Set<() => void>();
@@ -51,4 +52,15 @@ export function focusSettingsSearch(): boolean {
   if (!focusField) return false;
   focusField();
   return true;
+}
+
+/** The Settings window, which is a dialog (window/SettingsWindow.tsx draws it with this id). */
+const WINDOW = '[data-testid="settings-window"]';
+
+/** Does the place ⌘F went to inside Settings keep the key for a find of its own? The chat's rule (chat/find/host.ts) keeps ⌘F for
+ *  any dialog, and the window is one, so the window itself does not count: its ⌘F is the search field's. A place nearer than the
+ *  window does: a terminal, a menu or list that is open, a card over the page. */
+export function keepsFindInSettings(target: EventTarget | null): boolean {
+  const near = (target as Element | null)?.closest?.(OWN_FIND);
+  return !!near && !near.matches?.(WINDOW);
 }

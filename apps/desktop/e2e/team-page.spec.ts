@@ -641,6 +641,8 @@ test.describe("Pause everyone", () => {
     expect(await firstInMain()).toBe("pause-banner-resume");
     await settingsFromMenu(page);
     await expect(banner).toBeVisible();
+    // Settings is a window over the page (item 326): the side menu is behind it, so the window is closed before the menu is used
+    await page.getByTestId("settings-close").click();
     await page.getByTestId("menu-team").click();
     await shot(page, "pause-banner-page");
 
