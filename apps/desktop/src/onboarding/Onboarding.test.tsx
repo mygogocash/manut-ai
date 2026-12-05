@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { DICT, LANGS, setLang, type Lang } from "../i18n";
-import { getStore } from "../state/store";
+import { getStore, viewedShopName } from "../state/store";
 import { EMPTY_SHOP, type ShopProfile } from "./shop";
 import type { FlowState, Problem, Screen } from "./flow";
 import { Onboarding, OnboardingView, type TeamIntro } from "./Onboarding";
@@ -264,10 +264,12 @@ describe("the setup on the app's store", () => {
     expect(text).toMatch(/Nam Sales chat Drafts replies to customers on LINE Practice mode Pim Content .* Ton Books/);
     // Buddy and Kit are not part of the practice team
     expect(text).not.toContain("Kit");
-    // Open Manut AI lands on Home, which names the shop under the brand
+    // Open Manut AI lands on Home, the new-chat screen (item 324); the shop's name is at the top of the side menu (item 323),
+    // which reads it as viewedShopName does
     a.firstRunEnd();
     expect(renderToString(<Onboarding />)).toBe("");
     expect(store.getState().ui.view).toBe("home");
-    expect(words(renderToString(<HomePage />))).toContain("For Baan Mali");
+    expect(words(renderToString(<HomePage />))).toContain("What can I help with?");
+    expect(viewedShopName(store.getState())).toBe("Baan Mali");
   });
 });

@@ -12,4 +12,6 @@ export const sq = {
   "sq.unused": "Not used · the answer stopped first",
   "sq.send": "Send",
   "sq.sendTip": "Send it as a new message",
+  // the blue chip on a message that waits for the member to finish (item 324, the flow's "Queued: sends when Mali finishes")
+  "sq.queued": "Queued: sends when {name} finishes",
 };
