@@ -93,7 +93,7 @@ export function initialOf(name: string): string {
   return Array.from(given)[0]?.toUpperCase() ?? "?";
 }
 
-const RESULT: Record<TraceResult, Key> = { pass: "job.result.pass", fail: "job.result.fail", running: "job.result.running" };
+const RESULT: Record<TraceResult, Key> = { pass: "job.result.pass", fail: "job.result.fail", running: "job.result.running", stopped: "job.result.stopped" };
 export const resultWord = (r: TraceResult): Key => RESULT[r];
 
 export interface TraceRowView {
