@@ -10,6 +10,8 @@ const WORD: Record<MemberStatus, Key> = {
   working: "thread.st.running",
   stuck: "team.stuck",
   offline: "bot.offline",
+  // a member still starting up, as the Team page words it (item 483)
+  checking: "team.s.checking",
   idle: "thread.st.idle",
 };
 

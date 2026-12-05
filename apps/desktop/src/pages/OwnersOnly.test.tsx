@@ -64,7 +64,8 @@ describe("at Ran Pa Noi, where the person helps Noi", () => {
     expect(words(html)).toContain("You help at Ran Pa Noi. Its team, what each member is doing and Pause everyone are Noi's. What waits for you there is in Needs you.");
     expect(has(html, "team-buddy")).toBe(true);
     expect(has(html, "owners-needs")).toBe(true);
-    for (const id of ["pause-open", "pause-side", "pause-error", "team-empty"]) expect(has(html, id), id).toBe(false);
+    // no Pause everyone, no Add, and no tile for adding: the team and who may be on it are the owner's
+    for (const id of ["pause-open", "pause-side", "pause-error", "team-empty", "team-add-open", "team-add-tile", "team-suggest", "team-people"]) expect(has(html, id), id).toBe(false);
   });
 
   it("says past work, the activity log and the routines are Noi's, with no list, search, export or form", async () => {
@@ -86,7 +87,9 @@ describe("at Ran Pa Noi, where the person helps Noi", () => {
     await viewing(OWN_SHOP);
     const team = renderToString(<TeamPage />);
     expect(has(team, "owners-team")).toBe(false);
-    expect(has(team, "pause-side")).toBe(true);
+    // the owner's own team: Pause everyone in the top bar (the idle explainer beside the tiles is gone) and Add as the grid's last tile
+    expect(has(team, "pause-open")).toBe(true);
+    expect(has(team, "team-add-tile")).toBe(true);
     expect(has(renderToString(<HistoryPage />), "history-find")).toBe(true);
     expect(has(renderToString(<HistoryPage />), "owners-history")).toBe(false);
     expect(has(renderToString(<AutomationsPage />), "auto-new")).toBe(true);

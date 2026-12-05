@@ -67,8 +67,10 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
   // this page (app/stash.ts), so the next new chat starts from an empty box and nothing typed is lost.
   useEffect(() => {
     const keep = (closing: boolean) => {
-      // A send on its way, checking its files (`checking`) or already handed here (`going`), holds these words: none of them are left.
-      if (going.current || checking.current) return;
+      // A send already handed here (`going`) holds these words: none of them are left. A send still checking its files (`checking`)
+      // holds them only while the person is leaving Home, where it goes on and may go. A page that closes takes the send with it, and
+      // nothing has been given the files yet, so the typed words and the file's words are all that is left of it and go to Drafts.
+      if (going.current || (checking.current && !closing)) return;
       // The app closing with a file made by Attach as file in the box: the file goes with the page, so its words go to Drafts in front
       // of what was typed. Home's draft is not in the restart snapshot, so Drafts is where they come back from. Leaving Home takes none
       // of the kept words: the box's own cleanup has put its files' words in the draft already, and any still kept are a send's.

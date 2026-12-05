@@ -6,6 +6,7 @@ import { acc } from "./en/acc";
 import { acct } from "./en/acct";
 import { acpreg } from "./en/acpreg";
 import { act } from "./en/act";
+import { addm } from "./en/addm";
 import { ag } from "./en/ag";
 import { ans } from "./en/ans";
 import { art } from "./en/art";
@@ -196,6 +197,7 @@ export const en = {
   ...acct,
   ...acpreg,
   ...act,
+  ...addm,
   ...ag,
   ...ans,
   ...art,

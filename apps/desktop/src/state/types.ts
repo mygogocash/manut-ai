@@ -534,6 +534,10 @@ export interface ShopsState {
   dismissed: string[];
   /** whether the list was read once: a change of `current` after that is a switch, and the pages are read again */
   loaded: boolean;
+  /** The shop a switch is on its way to, from the press until a list read after the runtime answered says which shop it shows, or names this
+   *  one. Meanwhile the shop on the screen may not be the runtime's, and the team ops name no shop, so the team is neither read nor changed
+   *  (state/createStore.ts `whileShown`). Null when the app and the runtime show the same shop. */
+  switching: string | null;
 }
 
 export interface AppState {

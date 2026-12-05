@@ -5,6 +5,7 @@ import { acc } from "./ko/acc";
 import { acct } from "./ko/acct";
 import { acpreg } from "./ko/acpreg";
 import { act } from "./ko/act";
+import { addm } from "./ko/addm";
 import { ag } from "./ko/ag";
 import { ans } from "./ko/ans";
 import { art } from "./ko/art";
@@ -195,6 +196,7 @@ export const ko: Record<Key, string> = {
   ...acct,
   ...acpreg,
   ...act,
+  ...addm,
   ...ag,
   ...ans,
   ...art,

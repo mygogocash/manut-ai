@@ -359,6 +359,23 @@ test.describe("Home's box is the chat's own", () => {
     await expect(page.getByTestId("home-drafts")).toHaveCount(0);
   });
 
+  test("a reload while Send is still checking the file keeps the typed words and the file's words in Drafts (item 324)", async ({ page }) => {
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    // a slow disk: the file's first byte is held and never let go, so the page closes with the send still checking
+    await page.evaluate(() => {
+      Blob.prototype.arrayBuffer = () => new Promise<ArrayBuffer>(() => undefined);
+    });
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    await page.reload();
+    await homeOpen(page);
+    // the send went with the page, so what it held is a Drafts row: the file's words in front of what was typed
+    await expect(homeAsk(page)).toHaveValue("");
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue(/^a{19986}\n\nSummarise it$/);
+  });
+
   test("a file made by Attach as file that went with a send leaves none of its words behind as Home's draft, or in Drafts (item 324)", async ({ page }) => {
     await pasteAsFile(page);
     await homeAsk(page).fill("Summarise it");

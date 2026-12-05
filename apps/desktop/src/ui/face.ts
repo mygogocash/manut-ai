@@ -28,6 +28,8 @@ const STATE_OF: Record<MemberStatus, FaceState | null> = {
   idle: "idle",
   stuck: "idle",
   offline: null,
+  // Its state is not known yet, so the face shows none and the word beside it says Checking…
+  checking: null,
 };
 
 export function faceState(status: MemberStatus): FaceState | null {

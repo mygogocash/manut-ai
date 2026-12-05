@@ -162,10 +162,11 @@ test("Code opens on the grey Lanes band and its next step; each coding tool is i
   }
 });
 
-test("at 900 wide, Team's and Customize's right panel follows the list at its own height, its edge on top, with no blank strip", async ({ page }) => {
+// Team's own panel is gone (item 327): what a pause holds is under the tiles while everyone is paused, and e2e/team-page.spec.ts measures it.
+test("at 900 wide, Customize's right panel follows the list at its own height, its edge on top, with no blank strip", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 820 });
   await start(page);
-  for (const [row, list, side] of [["team", ".teamp > .pane", "pause-side"], ["customize", ".brain > .pane", "routines"]] as const) {
+  for (const [row, list, side] of [["customize", ".brain > .pane", "routines"]] as const) {
     await openMenuPage(page, row);
     await expect(page.getByTestId(side)).toBeVisible();
     await motionDone(page);

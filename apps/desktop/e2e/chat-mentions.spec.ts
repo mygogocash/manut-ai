@@ -77,7 +77,7 @@ test("a paused member is greyed with Paused, and picking them offers Resume ever
   await expect(offer).toBeVisible();
   await expect(offer).toContainText("is paused");
   await expect(composer(page)).toHaveValue("ask @");
-  await expect(page.getByTestId("mention-resume")).toHaveText("Resume everyone");
+  await expect(page.getByTestId("mention-resume")).toHaveText("Resume");
   await expect(page.getByTestId("mention-anyway")).toHaveText("Mention anyway");
   await shot(page, "offer");
   // Esc goes back to the list; the box keeps the focus and its words throughout

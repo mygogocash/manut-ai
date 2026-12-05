@@ -107,12 +107,12 @@ describe("the @ list", () => {
 describe("the offer on a paused member", () => {
   const offer = (over: Partial<MentionOffer> = {}): MentionOffer => ({ member: members[1], busy: false, error: null, at: 0, ...over });
 
-  it("takes the list's place and asks first, with Resume everyone and Mention anyway", () => {
+  it("takes the list's place and asks first, with Resume and Mention anyway", () => {
     const html = draw({ offer: offer() });
     expect(html).toContain('data-testid="mention-offer"');
     expect(html).toContain("Ploy is paused");
     expect(html).not.toContain("mention-option");
-    expect(html).toMatch(/<button[^>]*class="mn-btn primary on"[^>]*data-testid="mention-resume"[^>]*>Resume everyone<\/button>/);
+    expect(html).toMatch(/<button[^>]*class="mn-btn primary on"[^>]*data-testid="mention-resume"[^>]*>Resume<\/button>/);
     expect(html).toMatch(/<button[^>]*class="mn-btn"[^>]*data-testid="mention-anyway"[^>]*>Mention anyway<\/button>/);
     expect(html.indexOf("mention-resume")).toBeLessThan(html.indexOf("mention-anyway"));
   });
@@ -137,7 +137,7 @@ describe("the offer on a paused member", () => {
   });
 
   it("speaks ja, ko and zh", () => {
-    for (const [lang, resume, anyway] of [["ja", "全員を再開", "そのままメンションする"], ["ko", "모두 다시 시작", "그래도 멘션"], ["zh", "全员恢复", "仍然提及"]] as const) {
+    for (const [lang, resume, anyway] of [["ja", "再開", "そのままメンションする"], ["ko", "다시 시작", "그래도 멘션"], ["zh", "恢复", "仍然提及"]] as const) {
       setLang(lang);
       const html = draw({ offer: offer() });
       expect(html, lang).toContain(`>${resume}</button>`);
