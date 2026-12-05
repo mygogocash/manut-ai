@@ -5,17 +5,19 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { contrast, mixInSrgb } from "./colour";
+import { parseCss } from "./cssRules";
 import { KIT_DIR, kitColours, read } from "./kit";
 
 const CSS = read("controls.css").replace(/\/\*[\s\S]*?\*\//g, "");
+const RULES = parseCss(CSS);
 const SRC = join(KIT_DIR, "src");
 const sources = readdirSync(SRC)
   .filter((f) => f.endsWith(".tsx"))
   .map((f) => read(`src/${f}`));
 
-/** The selectors of every rule that sets `prop` to `value`. */
+/** The selectors of every rule (including inside @media blocks) that sets `prop` to `value`. */
 const selectorsSetting = (prop: string, value: string) =>
-  [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => new RegExp(`(^|;)\\s*${prop}\\s*:\\s*${value.replace(/[.()]/g, "\\$&")}\\s*(;|$)`).test(m[2]!)).map((m) => m[1]!.trim());
+  RULES.filter((r) => r.decls.some((d) => d.prop === prop && d.value === value)).map((r) => r.selector);
 
 describe("controls.css", () => {
   it("draws every class the components use", () => {

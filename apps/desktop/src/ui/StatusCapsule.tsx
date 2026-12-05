@@ -3,6 +3,7 @@
 // not called Capsule.tsx because a name that differs from capsule.ts only in case is one file on a Mac.
 import "./capsule.css";
 import { CAPSULE_DOT_COUNT, capsuleWord, type CapsuleState } from "./capsule";
+import { usePaced } from "./paced";
 
 const DOTS = Array.from({ length: CAPSULE_DOT_COUNT }, (_, i) => i);
 
@@ -21,17 +22,25 @@ export function CapsuleGlyph({ state, testId }: { state: CapsuleState; testId?: 
 
 /** The pill: the grid, then the state's word with a light passing over it (the Shimmer, plain grey under reduced motion).
  *
- *  It is the one status region of what it shows, so a screen reader hears the state once when it appears and the new word alone each
- *  time it changes (`aria-atomic` off), never on a frame: the dots and the light move in the stylesheet and change nothing in the page.
- *  `lead` is said before the word on first showing only ("Kami is writing"), so the member's name is not lost with the old typing
- *  bubble's label. */
-export function StatusCapsule({ state, lead, testId }: { state: CapsuleState; lead?: string; testId?: string }) {
+ *  What a screen reader hears is a hidden status region of its own (the flow's "an aria-live polite region updated at most every 5s"),
+ *  and the word on the pill is hidden from it, so the word is read once. The pill changes at once, as the work moves; the region says a
+ *  new word at most every five seconds (paced.ts), so a turn that changes step many times a second is not read out step by step. The
+ *  region is told what changed and no more (`aria-atomic` off): the first showing says who works (`lead`, "Kami is writing"), and
+ *  after it only the word. `note` is a sentence added after the word, said once as it comes ("The model is slow right now"). The dots and
+ *  the light move in the stylesheet and change nothing in the page. */
+export function StatusCapsule({ state, lead, note, testId }: { state: CapsuleState; lead?: string; note?: string; testId?: string }) {
+  const word = capsuleWord(state);
+  const said = usePaced(word);
   return (
-    <span className="capsule" role="status" aria-atomic="false" data-state={state} data-testid={testId}>
-      {lead ? <span className="vh">{`${lead}. `}</span> : null}
+    <span className="capsule" data-state={state} data-testid={testId}>
+      <span className="vh" role="status" aria-atomic="false" data-state={state}>
+        {lead ? <span>{`${lead}. `}</span> : null}
+        <span>{said}</span>
+        {note ? <span>{` ${note}`}</span> : null}
+      </span>
       <CapsuleGlyph state={state} />
-      <span className="capsule-w mo-shimmer" data-testid={testId ? `${testId}-word` : undefined}>
-        {capsuleWord(state)}
+      <span className="capsule-w mo-shimmer" aria-hidden="true" data-testid={testId ? `${testId}-word` : undefined}>
+        {word}
       </span>
     </span>
   );

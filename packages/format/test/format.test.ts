@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDate, formatMoney, formatSignedMoney, formatTime, parseMoney, plainBaht, splitVat } from "../src/index";
+import { dayOffset, formatClock, formatDate, formatDayMonth, formatMoney, formatSignedMoney, formatTime, parseMoney, plainBaht, splitVat, whenText, type WhenWords } from "../src/index";
 
 describe("formatMoney", () => {
   it.each([
@@ -180,5 +180,42 @@ describe("plainBaht", () => {
     expect(plainBaht(0)).toBe("0.00");
     expect(plainBaht(-150)).toBe("-1.50");
     expect(() => plainBaht(Number.NaN)).toThrow(RangeError);
+  });
+});
+
+// Moved with the functions from apps/web/src/format.ts (item 335b); apps/web/test/format.test.ts keeps its own copies of
+// these cases, which now read this package through the web app's names.
+describe("the shop's clock and calendar for ISO text", () => {
+  it("writes 24-hour times in the shop's time zone, in every language", () => {
+    expect(formatClock("2026-11-23T12:42:00Z")).toBe("19:42");
+    expect(formatClock("2026-11-22T17:05:00Z")).toBe("00:05");
+    for (const locale of ["en-GB", "th-TH", "th-TH-u-ca-gregory", "ja-JP", "ko-KR", "zh-CN"]) {
+      expect(formatClock("2026-12-04T07:05:00Z", locale), locale).toBe("14:05");
+      expect(formatClock("2026-12-04T17:00:00Z", locale), locale).toBe("00:00");
+    }
+  });
+
+  it("counts days on the shop's calendar, not the device's", () => {
+    const now = Date.parse("2026-11-23T03:00:00Z");
+    expect(dayOffset("2026-11-23T16:59:00Z", now)).toBe(0);
+    expect(dayOffset("2026-11-23T17:00:00Z", now)).toBe(1);
+    expect(dayOffset("2026-11-22T16:59:00Z", now)).toBe(-1);
+  });
+
+  it("writes the day and month in the shop's zone", () => {
+    expect(formatDayMonth("2026-11-23T17:30:00Z")).toBe("24 November");
+  });
+
+  it("says when as today, tomorrow or on a day", () => {
+    const words: WhenWords = {
+      locale: "en-GB",
+      whenToday: (clock) => `${clock} today`,
+      whenTomorrow: (clock) => `${clock} tomorrow`,
+      whenOn: (clock, date) => `${clock} on ${date}`,
+    };
+    const now = Date.parse("2026-11-23T03:00:00Z");
+    expect(whenText(words, "2026-11-23T07:05:00Z", now)).toBe("14:05 today");
+    expect(whenText(words, "2026-11-24T07:05:00Z", now)).toBe("14:05 tomorrow");
+    expect(whenText(words, "2026-11-25T07:05:00Z", now)).toBe("14:05 on 25 November");
   });
 });
