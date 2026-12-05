@@ -1,34 +1,11 @@
 /* The phone's frame (item 330; docs/design/redesign/flows/machines.md, "Chat on the phone" and "Approve on the phone"): the
    top bar, the drawer, the thread and its box, the pages the drawer opens, and an approval's bottom sheet.
 
-   It draws with the web app's variables (the kit's app.css, under `.r`, which index.html puts on <html>) and with the moves
-   of docs/motion.md (the desktop's motion.css, which main.tsx loads), never with a colour or a time of its own. What it
-   adds is the type scale the kit's controls need from a host, the frame's layout, and the safe areas: the page runs under
-   the status bar and the Home indicator, and beside the camera in landscape, so each edge keeps clear of its own.
-   Every control that is touched is at least 44 by 44 points (the flow's last block). */
-
-/* ---- the type scale ------------------------------------------------------------------------------------------------
-   The desktop's (apps/desktop/src/theme/tokens.css, item 303), cut to the steps the kit's controls and this sheet use: each
-   a size at "medium" times --ui-scale, so a text size set on <html> (`data-text`, the desktop's own attribute) moves every
-   control and every rule below at once. Write `var(--fs-13)`, never `13px`; test/frameCss.test.ts fails on a literal size
-   and on a step this block does not define. Headings above 17px and the marks below 12px keep their literal sizes. */
-:root {
-  --ui-scale: 1;
-  --fs-12: calc(12px * var(--ui-scale));
-  --fs-12-5: calc(12.5px * var(--ui-scale));
-  --fs-13: calc(13px * var(--ui-scale));
-  --fs-13-5: calc(13.5px * var(--ui-scale));
-  --fs-14: calc(14px * var(--ui-scale));
-  --fs-15: calc(15px * var(--ui-scale));
-  --fs-16: calc(16px * var(--ui-scale));
-  --fs-17: calc(17px * var(--ui-scale));
-}
-:root[data-text="small"] {
-  --ui-scale: 0.9333;
-}
-:root[data-text="large"] {
-  --ui-scale: 1.1333;
-}
+   It draws with the kit's variables (packages/ui-kit/app.css, under `.r`, which index.html puts on <html>, including the
+   shared --fs-11 to --fs-17 type scale from @manut/ui-kit/type-scale.css) and with the moves of docs/motion.md
+   (@manut/ui-kit/motion.css, which main.tsx loads), never with a colour or a time of its own. What it adds is the
+   frame's layout and the safe areas: the page runs under the status bar and the Home indicator, and beside the camera
+   in landscape, so each edge keeps clear of its own. Every control that is touched is at least 44 by 44 points. */
 
 /* ---- the frame ------------------------------------------------------------------------------------------------------ */
 .pf {
