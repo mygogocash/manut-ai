@@ -46,10 +46,10 @@ describe("the app's floor: Work, never Terminal or Manage", () => {
     const { link, sent } = fakeLink();
     const capped = grantFloorLink(link, ME);
     const above = [...REQUEST_TABLE.keys()].filter((name) => !covers(PHONE_MOST, ruleFor(name, {})!));
-    // The table's requests past the floor: the terminal, saving a file, updates, the masked report, pairing others and
+    // The table's requests past the floor: the terminal, opening an editor on the machine (it needs Terminal), saving a file, updates, the masked report, pairing others and
     // changing another device's level.
     expect(above.toSorted()).toEqual(
-      ["file_save", "pair_allow", "pair_code", "report", "set_level", "term_close", "term_input", "term_open", "term_resize", "update"].toSorted(),
+      ["editor_open", "file_save", "pair_allow", "pair_code", "report", "set_level", "term_close", "term_input", "term_open", "term_resize", "update"].toSorted(),
     );
     for (const name of above) expect(await capped.request({ t: name, device: OTHER })).toEqual({ t: "refused", reason: "level" });
     expect(sent).toEqual([]);

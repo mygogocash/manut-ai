@@ -617,6 +617,26 @@ describe("a shop the person owns", () => {
     if (old.kind === "usable") expect(old.snapshot.shops?.[0].work?.routines[0]).toMatchObject({ allowable: false, allowance: null });
   });
 
+  it("keeps who the owner paused alone, so a restart offline still shows them paused, and reads a file from before as nobody", () => {
+    const on = owned();
+    on.shops![0].work!.team = { paused: false, since: null, members: ["pim", "ton"], pausedMembers: { pim: NOW - 5_000 } };
+    const read = decodeCached(encodeSnapshot(on), NOW);
+    expect(read.kind).toBe("usable");
+    if (read.kind !== "usable") return;
+    expect(read.snapshot.shops?.[0].work?.team).toEqual({ paused: false, since: null, members: ["pim", "ton"], pausedMembers: { pim: NOW - 5_000 } });
+    // A file kept before a member could be paused alone has no such field, and reads as nobody paused alone.
+    const file = JSON.parse(encodeSnapshot(owned()));
+    expect(file.snapshot.shops[0].work.team.pausedMembers).toBeUndefined();
+    const old = decodeCached(JSON.stringify(file), NOW);
+    expect(old.kind === "usable" && old.snapshot.shops?.[0].work?.team.pausedMembers).toBe(undefined);
+    // One that names a member not on the team, or a time that is not one, is a damaged file.
+    for (const bad of [{ nam: NOW }, { pim: "soon" }, ["pim"]]) {
+      const damaged = JSON.parse(encodeSnapshot(on));
+      damaged.snapshot.shops[0].work.team.pausedMembers = bad;
+      expect(decodeCached(JSON.stringify(damaged), NOW).kind, JSON.stringify(bad)).toBe("none");
+    }
+  });
+
   it("ignores the whole file when a shop's work is damaged, or when a shop the person helps at claims any", () => {
     const text = encodeSnapshot(owned());
     const edit = (change: (file: any) => void) => {

@@ -37,7 +37,7 @@ import { t as tr } from "../i18n";
 import type { SessionNote } from "../lib/notify";
 import { ranElsewhere, revealFolder as openFolderGroup, setFolderGone } from "./folders";
 import { errText } from "./sessionErrors";
-import { SAID_MAX, OUT_MARK_MS, utf8, newConversationId, TERM_CONTINUES, CODEX_ID_FIRST_MS, CODEX_ID_EVERY_MS } from "./sessionPure";
+import { SAID_MAX, OUT_MARK_MS, utf8, newConversationId, TERM_CONTINUES, SWITCH_KEEPS, CODEX_ID_FIRST_MS, CODEX_ID_EVERY_MS } from "./sessionPure";
 import type { SessionsState, Term, TermIo } from "./sessionTypes";
 
 export type Xterm = [typeof import("@xterm/xterm"), typeof import("@xterm/addon-fit")];
@@ -382,7 +382,7 @@ export function createTerminals(d: TerminalsDeps) {
     // a TERMINALS oh-my-hermes terminal is told its row's link (MANUT_TERMINAL_LINK): `omh` reopens by itself the
     // session it dropped in this terminal (after manut restarted, or on Restart), and no other program is told it
     const link = !ofChat && r.agent === "omh" && isLinkId(r.linkId) ? r.linkId : undefined;
-    let resume = again ? r.agentSession : r.agentSession && ofChat && r.agent === "claude" ? r.agentSession : undefined;
+    let resume = again ? r.agentSession : r.agentSession && ofChat && SWITCH_KEEPS.includes(r.agent) ? r.agentSession : undefined;
     // any other Claude Code terminal starts a new conversation under an id manut makes, kept (once it started) so a
     // restart continues it
     let sessionId = !ofChat && !resume && r.agent === "claude" ? newConversationId() : undefined;

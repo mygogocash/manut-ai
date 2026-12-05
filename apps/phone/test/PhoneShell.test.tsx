@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { practiceBackend } from "../../web/src/app/mac/practice";
 import { grantFloor } from "../src/grantFloor";
+import { createMemoryPrefsStore } from "@manut/mobile-ui/prefs";
 import { PhoneFrame, type PhoneFrameProps } from "../src/host";
 import { phoneStrings, phoneWords } from "../src/strings";
 
@@ -48,7 +49,7 @@ function recording(backend: MacBackend, sent: Message[]): MacBackend {
 const ANSWERING = new Set(["allow", "reply", "stop", "start", "send"]);
 const answers = (sent: readonly Message[]) => sent.filter((message) => ANSWERING.has(String(message.t)));
 
-function show(extra: Partial<Pick<PhoneFrameProps, "start" | "pinnedTabs">> = {}) {
+function show(extra: Partial<Pick<PhoneFrameProps, "start" | "pinnedTabs" | "prefs">> = {}) {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
   const pretend = practiceBackend({ paired: true });
@@ -87,7 +88,7 @@ describe("the shell around the frame", () => {
     expect(screen.queryByTestId("shell-back")).toBeNull();
   });
 
-  it("goes to Home, with what waits on top, and to More, with the Macs", async () => {
+  it("goes to Home, with what waits on top, and to More, whose Your Mac tile has the Macs", async () => {
     show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("shell-tab-home"));
@@ -103,6 +104,8 @@ describe("the shell around the frame", () => {
     fireEvent.click(screen.getByTestId("shell-tab-more"));
     expect(title()).toBe(f["phone.more"]);
     expect(current()).toBe("more");
+    expect(screen.getByTestId("more-grid")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("more-tile-machines"));
     expect(document.querySelector(".pf-more .machines-layout")).toBeTruthy();
     // and back to the chat under Manut
     fireEvent.click(screen.getByTestId("shell-tab-manut"));
@@ -181,6 +184,99 @@ describe("an ask's sheet", () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
     expect(answers(sent)).toEqual([]);
+  });
+});
+
+describe("More and its pins (item 339)", () => {
+  const toMore = async () => {
+    await dismissSheet();
+    fireEvent.click(screen.getByTestId("shell-tab-more"));
+  };
+  const pin = (id: string) => {
+    fireEvent.click(screen.getByTestId(`more-options-${id}`));
+    fireEvent.click(screen.getByTestId(`more-pin-${id}`));
+  };
+
+  it("holds a tile each for Needs you, with its count, and Your Mac, the hint, and no gear or Search until item 340", async () => {
+    show();
+    await toMore();
+    const grid = screen.getByTestId("more-grid");
+    expect([...grid.querySelectorAll(".mh-title")].map((t) => t.textContent)).toEqual([f["phone.needsYou"], f["phone.yourMac"]]);
+    expect(within(screen.getByTestId("more-tile-needs")).getByText("1")).toBeTruthy();
+    expect(screen.getByTestId("more-hint").textContent).toBe("Tap and hold an item to pin it to the tab bar");
+    expect(screen.queryByTestId("more-settings")).toBeNull();
+    expect(screen.queryByTestId("more-search")).toBeNull();
+    expect(grid.textContent).not.toMatch(/shop/i);
+  });
+
+  it("opens a tile's page on top of More, with Back to More", async () => {
+    show();
+    await toMore();
+    fireEvent.click(screen.getByTestId("more-tile-machines"));
+    expect(title()).toBe(f["phone.yourMac"]);
+    expect(current()).toBe("more");
+    fireEvent.click(screen.getByTestId("shell-back"));
+    expect(title()).toBe(f["phone.more"]);
+    fireEvent.click(screen.getByTestId("more-tile-needs"));
+    expect(title()).toBe(f["phone.needsYou"]);
+    fireEvent.click(screen.getByTestId("shell-back"));
+    expect(title()).toBe(f["phone.more"]);
+  });
+
+  it("pins a tile as a tab of the bar, kept in the store, and the pinned tab is a root with no Back", async () => {
+    const prefs = createMemoryPrefsStore();
+    show({ prefs });
+    await toMore();
+    pin("machines");
+    expect(prefs.get().pinnedTabs).toEqual(["machines"]);
+    const tab = screen.getByTestId("shell-tab-pin:machines");
+    expect(tab.textContent).toBe(f["phone.yourMac"]);
+    fireEvent.click(tab);
+    expect(title()).toBe(f["phone.yourMac"]);
+    expect(current()).toBe("pin:machines");
+    expect(screen.queryByTestId("shell-back")).toBeNull();
+    // and a pinned Needs you carries its count on the bar
+    fireEvent.click(screen.getByTestId("shell-tab-more"));
+    pin("needs");
+    expect(within(screen.getByTestId("shell-tab-pin:needs")).getByText("1")).toBeTruthy();
+    expect(prefs.get().pinnedTabs).toEqual(["machines", "needs"]);
+  });
+
+  it("unpins from the tile's menu, which takes the tab off the bar and keeps the other", async () => {
+    const prefs = createMemoryPrefsStore({ pinnedTabs: ["needs", "machines"] });
+    show({ prefs });
+    await toMore();
+    expect(screen.getByTestId("shell-tab-pin:needs")).toBeTruthy();
+    expect(screen.getByTestId("shell-tab-pin:machines")).toBeTruthy();
+    pin("needs");
+    expect(prefs.get().pinnedTabs).toEqual(["machines"]);
+    expect(screen.queryByTestId("shell-tab-pin:needs")).toBeNull();
+    expect(screen.getByTestId("shell-tab-pin:machines")).toBeTruthy();
+  });
+
+  it("keeps the pins for the next time the app opens", async () => {
+    const prefs = createMemoryPrefsStore({ pinnedTabs: ["machines"] });
+    show({ prefs });
+    await dismissSheet();
+    expect(screen.getByTestId("shell-tab-pin:machines")).toBeTruthy();
+  });
+
+  it("sends nothing to the Mac to pin or open a tile, and answers no ask", async () => {
+    const { sent } = show();
+    await toMore();
+    const before = sent.length;
+    pin("needs");
+    fireEvent.click(screen.getByTestId("more-tile-machines"));
+    expect(answers(sent)).toEqual([]);
+    expect(sent.slice(before).filter((message) => ANSWERING.has(String(message.t)))).toEqual([]);
+  });
+
+  it("writes nothing to localStorage or sessionStorage", async () => {
+    show();
+    await toMore();
+    pin("needs");
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
   });
 });
 

@@ -25,7 +25,8 @@ export const job: Record<keyof typeof en, string> = {
   "job.result.pass": "통과",
   "job.result.fail": "실패",
   "job.result.running": "진행 중",
-  // the job view (src/pages/JobPage.tsx)
+  "job.result.stopped": "중지됨",
+  // the job view, the canvas beside the chat since item 325 (src/canvas/JobCanvas.tsx)
   "job.title": "작업",
   "job.loading": "작업을 불러오는 중…",
   "job.unavailable": "이 작업을 보여 줄 수 없어요",
@@ -62,6 +63,7 @@ export const job: Record<keyof typeof en, string> = {
   "job.redo.notRedoable": "이 작업은 메모로 다시 할 수 없어요. Ton의 장부는 그 달을 다시 부탁해 주세요.",
   "job.redo.paused": "모두 일시 중지 중이에요.",
   "job.redo.memberOff": "이 멤버는 지금 팀에 없어요.",
+  "job.redo.memberPaused": "이 멤버는 일시중지 중이에요. 내 팀에서 다시 시작한 뒤에 요청하세요.",
   "job.redo.blank": "무엇을 바꿀지 적어 주세요.",
   "job.redo.long": "메모가 너무 길어요. 최대 {max}자예요.",
   "job.redo.consent": "가게가 아직 클라우드 작업에 동의하지 않았어요.",
