@@ -1,0 +1,9 @@
+/* A shared chat's page (SharedChatPage.tsx, gap-share-chat): the link card's column, with the chat as a plain list of who said
+   what. Every message is text: lines are kept as written and long words wrap, so a pasted link or order number never widens
+   the page. */
+.sc-meta { margin: 0 0 4px; color: var(--mut); font-size: 13px; }
+.sc-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.sc-msg { display: flex; flex-direction: column; gap: 2px; }
+.sc-who { font-size: 12.5px; font-weight: 600; color: var(--mut); }
+.sc-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sc-file { font-size: 12.5px; color: var(--mut); overflow-wrap: anywhere; }
