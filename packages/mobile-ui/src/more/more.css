@@ -52,27 +52,28 @@
 .mh-cell[data-hue="t2"] {
   --mh-wear: var(--face-t2-wear);
 }
+/* The tile is a card. The button inside it that opens it spreads over the whole card (its ::after), and the tile's own menu
+   button sits above that in the card's foot, so a tap anywhere else opens the tile and a long press anywhere else pins it. */
 .mh-tile {
   position: relative;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   justify-content: space-between;
-  gap: 16px;
-  width: 100%;
+  gap: 12px;
+  min-width: 0;
   min-height: 112px;
-  padding: 14px;
+  padding: 14px 6px 6px 14px;
   border: 1px solid var(--line);
   border-radius: var(--rad-lg);
   background: var(--aui-overlay);
   color: var(--ink);
-  text-align: left;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
   transition: background-color var(--tr-hover);
 }
-.mh-tile:active {
+.mh-tile:has(.mh-open:active) {
   background: var(--hov);
 }
 @media (hover: hover) {
@@ -80,7 +81,27 @@
     background: var(--hov);
   }
 }
-.mh-tile:focus-visible,
+.mh-open {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 8px 0 0;
+  color: inherit;
+  text-align: left;
+}
+.mh-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--rad-lg);
+}
+.mh-open:focus-visible {
+  outline: none;
+}
+.mh-open:focus-visible::after,
 .mh-more:focus-visible,
 .mh-item:focus-visible,
 .mh-choice:focus-visible {
@@ -88,23 +109,14 @@
   outline-offset: -2px;
 }
 .mh-title {
-  /* The corner button's room on the right is the icon's row, not the title's. */
+  min-width: 0;
   overflow-wrap: anywhere;
   font-size: var(--fs-15);
   font-weight: 500;
   line-height: 1.45;
 }
-.mh-tile:has(.mh-badge) .mh-title {
-  padding-right: 32px;
-}
-.mh-icon {
-  display: inline-flex;
-  color: var(--mh-wear);
-}
 .mh-badge {
-  position: absolute;
-  top: 12px;
-  right: 12px;
+  flex: none;
   display: grid;
   place-items: center;
   min-width: 24px;
@@ -117,11 +129,16 @@
   font-weight: 600;
   line-height: 1.45;
 }
-/* The tile's foot: its icon, and beside it a pin when the tile is pinned, in the page's own ink. */
+/* The card's foot: its icon, a pin beside it when the tile is pinned, and its own menu button at the end. */
 .mh-foot {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 44px;
+}
+.mh-icon {
+  display: inline-flex;
+  color: var(--mh-wear);
 }
 .mh-pin {
   display: inline-flex;
@@ -129,14 +146,14 @@
 }
 /* The tile's own menu button: the way to pin without a long press (a screen reader, the keyboard, a mouse). */
 .mh-more {
-  position: absolute;
-  top: calc(100% - 44px);
-  right: 0;
+  position: relative;
+  z-index: 1;
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
   min-height: 44px;
+  margin-left: auto;
   border-radius: var(--rad-lg);
   color: var(--mut);
 }

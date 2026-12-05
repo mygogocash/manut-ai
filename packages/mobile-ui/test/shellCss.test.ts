@@ -302,7 +302,7 @@ const modalSheetSlidesByTrSlide: Check = (sheet) =>
 const modalSheetUsed = sheets.some((s) => s.rules.some((r) => r.selector.includes(".pf-modal-sheet")));
 
 /** The classes that are a button or a link in the markup, so a rule for them is a touch target as much as `button` is. */
-const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".mh-tile", ".mh-more", ".mh-item", ".mh-choice", ".mh-search", ".pf-act", ".pf-act-sr", ".pf-new", ".pf-join-btn"]);
+const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".mh-tile", ".mh-open", ".mh-more", ".mh-item", ".mh-choice", ".mh-search", ".pf-act", ".pf-act-sr", ".pf-new", ".pf-join-btn"]);
 const COMPOSER_CLASSES = [".pf-pill", ".pf-round", ".pf-send", ".pf-box"];
 const TOUCH_TOKEN = /^var\(--touch(?:-[\w-]+)?\)$/;
 
