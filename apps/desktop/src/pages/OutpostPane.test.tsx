@@ -12,6 +12,7 @@ import { MEMORY_START } from "./memory";
 import { actionLabel, outpostRow, registeredError, stepsLine, type OutpostContext } from "./outpost";
 import { OutpostPane, type OutpostPaneProps } from "./OutpostPane";
 import { ROUTINES_START } from "./routines";
+import { withoutTags } from "../withoutTags";
 
 afterEach(() => setLang("en"));
 
@@ -25,8 +26,7 @@ const pane = (context: OutpostContext, over: Partial<OutpostPaneProps> = {}): Ou
   ...over,
 });
 const words = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
+  withoutTags(html)
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")

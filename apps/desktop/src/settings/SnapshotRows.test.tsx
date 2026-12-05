@@ -8,8 +8,9 @@ import { setLang } from "../i18n";
 import type { SnapState } from "../computer/snapshot";
 import { SnapshotRowsView, statusText, type SnapshotRowsProps } from "./SnapshotRows";
 import { ComputerView } from "./ComputerPage";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const OFF: SnapState = { on: false, keys: "Control+Option+Command+M", shown: "⌃⌥⌘M", picture: false, status: "off", suggested: "Control+Option+Command+M", suggestedShown: "⌃⌥⌘M" };
 

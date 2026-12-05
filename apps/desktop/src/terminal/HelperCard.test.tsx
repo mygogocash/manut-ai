@@ -3,11 +3,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { DICT, LANGS, setLang } from "../i18n";
 import { HelperCardView } from "./HelperCard";
 import type { HelperNote, HelperStatus } from "./helper";
+import { withoutTags } from "../withoutTags";
 
 const DEGRADED: HelperStatus = { enabled: true, state: "running", version: "0.1.1", sessions: 3, health: "degraded" };
 const noop = () => undefined;
 const view = (status: HelperStatus, note: HelperNote | null = null, busy = false) => renderToString(<HelperCardView status={status} busy={busy} note={note} onRestart={noop} />);
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
 beforeEach(() => setLang("en"));
 

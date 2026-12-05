@@ -11,8 +11,9 @@ import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
 import type { HookRoad } from "./hooks";
 import type { HookMade } from "./runner";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const NOW = Date.UTC(2026, 10, 24, 12, 0);
 const nightly = { name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: ["Run the tests.", "Fix them."], schedule: { kind: "daily", at: "02:00" }, timeZone: "Asia/Bangkok" };
@@ -81,6 +82,19 @@ afterEach(() => {
 });
 
 describe("Settings › Workflows", () => {
+  it("offers Edit on a workflow that reads, once the page can open the form (item 271b), and on no file that does not read", () => {
+    expect(draw()).not.toContain("workflow-edit");
+    const html = draw({ onEditWorkflow: noop });
+    expect(html.match(/data-testid="workflow-edit"/g)).toHaveLength(1);
+    expect(words(html)).toContain("Edit");
+    expect(html).toContain('aria-label="Edit workflow: Nightly tests"');
+  });
+
+  it("says a saved edit has to be allowed again (item 271b)", () => {
+    expect(words(draw({ savedFile: "nightly.json", savedEdited: true }))).toContain("Saved changes to nightly.json. Read its steps below and allow it to run again.");
+    expect(words(draw({ savedFile: "nightly.json" }))).toContain("Saved as nightly.json.");
+  });
+
   it("starts off, says what turning it on does, and Run now cannot be pressed", () => {
     pinComputerZone("Asia/Bangkok");
     const html = draw();
