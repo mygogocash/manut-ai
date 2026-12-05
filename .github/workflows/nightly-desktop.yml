@@ -54,7 +54,7 @@ env:
 jobs:
   decide:
     name: Did alpha change
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     timeout-minutes: 10
     outputs:
       build: ${{ steps.pick.outputs.build }}
@@ -121,18 +121,19 @@ jobs:
       matrix:
         include:
           - label: Mac (Apple silicon)
-            os: macos-latest
+            os: depot-macos-latest
             target: aarch64-apple-darwin
             args: --target aarch64-apple-darwin
             # an ad hoc identity so an Apple silicon Mac can run it at all, as the unsigned stable build does
             extra: ',"bundle":{"macOS":{"signingIdentity":"-"}}'
           - label: Mac (Intel)
-            os: macos-latest
+            os: depot-macos-latest
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
             extra: ',"bundle":{"macOS":{"signingIdentity":"-"}}'
+          # Ubuntu 22.04 keeps the AppImage's glibc floor compatible with its current users (ticket 490).
           - label: Linux
-            os: ubuntu-22.04
+            os: depot-ubuntu-22.04-4
             target: ""
             args: --bundles appimage,deb
             extra: ""
@@ -210,7 +211,7 @@ jobs:
     name: Publish the nightly feed
     needs: [decide, build]
     if: ${{ needs.build.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write

@@ -47,7 +47,7 @@ jobs:
     name: Promote alpha into main
     # Only a green run of a push to alpha: not a pull request's run, nor one that failed or was cancelled.
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     timeout-minutes: 10
     # PROMOTE_TOKEN lives here, and this environment admits main alone, so no other branch's workflow can read it.
     environment: promote
