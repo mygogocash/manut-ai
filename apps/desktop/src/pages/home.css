@@ -259,7 +259,7 @@
    left, as a quote. A command stays mono above. */
 .home .act.quote {
   font-family: var(--font-read);
-  font-size: 15px;
+  font-size: var(--fs-15);
   line-height: 1.55;
   padding: 8px 12px;
   border-left: 3px solid var(--line-strong);

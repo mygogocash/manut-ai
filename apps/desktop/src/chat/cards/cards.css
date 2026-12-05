@@ -59,7 +59,7 @@
    with a rule at its left, as a quote. A real command, with no `.whole`, stays mono above. */
 .card-cmd.whole {
   font-family: var(--font-read);
-  font-size: 15px;
+  font-size: var(--fs-15);
   line-height: 1.55;
   border-left: 3px solid var(--line-strong);
 }

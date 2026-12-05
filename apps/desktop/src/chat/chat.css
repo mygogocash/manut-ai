@@ -51,13 +51,13 @@
 .greet-role {
   margin: 0;
   max-width: 420px;
-  font-size: 14px;
+  font-size: var(--fs-14);
   line-height: 1.5;
   color: var(--muted);
 }
 .greet-hi {
   margin: 2px 0 0;
-  font-size: 15px;
+  font-size: var(--fs-15);
   color: var(--body);
 }
 .greet-chips {
@@ -74,7 +74,7 @@
   background: var(--aui-surface);
   color: var(--ink);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-14);
   line-height: 1.4;
   cursor: pointer;
   transition: background-color var(--tr-hover);

@@ -66,7 +66,8 @@ describe("the chat's surfaces use one look", () => {
     for (const p of ["../../pages/home.css", "../../pages/needs.css", "../cards/cards.css"]) {
       const quote = /\.[\w. -]*(?:act\.quote|card-cmd\.whole) \{[^}]*\}/.exec(css(p))?.[0] ?? "";
       expect(quote, p).toContain("font-family: var(--font-read)");
-      expect(quote, p).toContain("font-size: 15px");
+      // the scale's 15px step, so it follows the text size setting (typeScale.test.ts bans a literal size)
+      expect(quote, p).toContain("font-size: var(--fs-15)");
     }
     expect(/\n\.card-cmd \{[^}]*\}/.exec(css("../cards/cards.css"))?.[0]).toContain("var(--mono)");
   });

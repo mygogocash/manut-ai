@@ -97,7 +97,7 @@
    quote; a command keeps the mono face above. */
 .mpage .need code.act.quote {
   font-family: var(--font-read);
-  font-size: 15px;
+  font-size: var(--fs-15);
   line-height: 1.55;
   border-left: 3px solid var(--line-strong);
 }
