@@ -502,7 +502,7 @@ describe("the pages the drawer opens", () => {
     fireEvent.click(screen.getByTestId("phone-row-more"));
     expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.more"]);
     const page = document.querySelector(".pf-more")!;
-    // the page's one first-level heading is the bar's; the Your Mac page's own is hidden by frame.css (test/frameCss.test.ts)
+    // the page's one first-level heading is the bar's; the Your Mac page's own is hidden by frame.css (test/shellCss.test.ts)
     expect(screen.getByTestId("phone-title").tagName).toBe("H1");
     expect(page.querySelector(":scope > h1")).toBeTruthy();
     expect(page.querySelector(".machines-layout")).toBeTruthy();
