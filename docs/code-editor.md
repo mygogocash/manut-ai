@@ -3800,6 +3800,11 @@ is there and chose to act on that project, so git runs with their settings and t
   the same conversation in the same lane folder and Ask mode. A record from before item 272, Workflows off, or a lane that
   ended, failed or was closed ends the run as before ("The app closed while it ran", or its own reason). The history says "went
   on after the app opened again" on a run picked up.
+- **Go on from the next step (item 272b).** A run that ended because its step had asked ("resume_asked"), or whose end was not
+  known in a kept lane ("resume_unsure"), shows that button on the newest run of its workflow while Workflows is on, the
+  workflow is allowed and nothing runs. The person chooses; the step left is never sent again. The run goes back to running in
+  the same lane, is checked again as a run picked up after a restart is, and sends the step after the one left. When the left
+  step was the last, there is nothing after it and no button.
 
 **Started by a webhook (item 109).** A workflow whose file names a `webhook` says under Steps and project what starts it ("Starts
 when a pull request opens on GitHub"), so allowing it allows that too. Once it is allowed, and while Settings › Sharing and access
