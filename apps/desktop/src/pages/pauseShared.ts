@@ -35,6 +35,7 @@ const keyOf = (shop: PauseShop): string => shop ?? "";
 
 const teams = new Map<string, TeamState>();
 const answered = new Map<string, number>();
+const memberOps = new Map<string, { issued: number; settled: number }>();
 const listeners = new Set<() => void>();
 const tell = () => listeners.forEach((l) => l());
 
@@ -58,8 +59,25 @@ export const sharedPause = {
     answered.set(keyOf(shop), (answered.get(keyOf(shop)) ?? 0) + 1);
     sharedPause.set(next, shop);
   },
+  /** A member Pause or Resume of `shop` is about to be sent: its place in the order the operations were issued, for `settleMember`. */
+  issueMember(shop: PauseShop): number {
+    const o = memberOps.get(keyOf(shop)) ?? { issued: 0, settled: 0 };
+    o.issued += 1;
+    memberOps.set(keyOf(shop), o);
+    return o.issued;
+  },
+  /** What a member operation found, unless an operation issued after it has already answered: the bridge can answer out of order, and the
+   *  older answer is a team without the newer hold. True when it was kept (CodeRabbit, 5 Dec 2026). */
+  settleMember(next: TeamState, shop: PauseShop, order: number): boolean {
+    const o = memberOps.get(keyOf(shop));
+    if (o && order < o.settled) return false;
+    if (o) o.settled = order;
+    sharedPause.settle(next, shop);
+    return true;
+  },
   /** Forgets every shop's team, as a test starts from nothing. */
   clear(): void {
+    memberOps.clear();
     if (teams.size === 0 && answered.size === 0) return;
     teams.clear();
     answered.clear();

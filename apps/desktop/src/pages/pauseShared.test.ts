@@ -17,6 +17,26 @@ function Shown({ shop }: { shop: string | null }) {
   return createElement("i", null, useSharedPause(shop)?.paused ? "paused" : "none");
 }
 
+describe("overlapping member operations", () => {
+  it("keeps the later-issued answer when the earlier one arrives last", () => {
+    const one = { ...paused, paused: false, pausedMembers: { nam: 1 } } as TeamState;
+    const both = { ...paused, paused: false, pausedMembers: { nam: 1, ton: 2 } } as TeamState;
+    const first = sharedPause.issueMember(A);
+    const second = sharedPause.issueMember(A);
+    expect(sharedPause.settleMember(both, A, second)).toBe(true);
+    expect(sharedPause.settleMember(one, A, first)).toBe(false);
+    expect(sharedPause.get(A)).toBe(both);
+  });
+
+  it("settles answers that arrive in order, and orders each shop on its own", () => {
+    const a = sharedPause.issueMember(A);
+    const b = sharedPause.issueMember(B);
+    expect(sharedPause.settleMember(paused, A, a)).toBe(true);
+    expect(sharedPause.settleMember(paused, B, b)).toBe(true);
+    expect(sharedPause.settleMember(paused, A, sharedPause.issueMember(A))).toBe(true);
+  });
+});
+
 describe("the shared pause state", () => {
   it("is null until somebody reads the team: no banner is drawn for a state nobody has read", () => {
     expect(sharedPause.get(A)).toBeNull();

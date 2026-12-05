@@ -402,6 +402,24 @@ describe("Pause one member (the redesign's team flow)", () => {
     await expect(rt.request("approval.respond", { bot: "nam", request_id: ask.request_id, choice: "once" })).rejects.toMatchObject({ code: "not_found" });
   });
 
+  it("keeps waiting messages in order when Pause and Resume alternate faster than a start is carried out", async () => {
+    const { rt, events } = await open();
+    await rt.request("chat.send", { bot: "pim", text: "first" });
+    await rt.request("chat.send", { bot: "pim", text: "/approve" });
+    await rt.request("chat.send", { bot: "pim", text: "third" });
+    await rt.request("team.pauseMember", { member: "pim" });
+    // Each Resume schedules a start; a Pause lands before its tick, so none may take its message out of line.
+    for (let i = 0; i < 2; i++) {
+      await rt.request("team.resumeMember", { member: "pim" });
+      await rt.request("team.pauseMember", { member: "pim" });
+    }
+    await vi.advanceTimersByTimeAsync(50);
+    await rt.request("team.resumeMember", { member: "pim" });
+    await vi.advanceTimersByTimeAsync(400);
+    // "second" (the /approve message) started first: its ask is out before "third" could have finished.
+    expect(events.some((e) => e.event === "approval.request" && e.bot === "pim")).toBe(true);
+  });
+
   it("pauses once, resumes that member alone, and Resume everyone leaves it paused", async () => {
     let now = T0;
     const host = new MockHost({ now: () => now });

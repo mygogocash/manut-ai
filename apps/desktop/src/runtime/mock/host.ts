@@ -879,12 +879,13 @@ export class MockHost {
   /** The next held message of a chat starts its turn, once the reply to the request that ended the last one is out. */
   private startQueued(key: string): void {
     if (this.turns[key]) return;
-    const next = this.queues[key]?.shift();
-    if (next === undefined) return;
+    if (!this.queues[key]?.length) return;
     this.soon(() => {
-      // A pause that lands before this tick keeps the message queued, at the front, for the next resume.
-      if (this.stoppedByPause(splitKey(key)[0])) (this.queues[key] ??= []).unshift(next);
-      else if (!this.turns[key]) this.startTurn(key, next);
+      // The message leaves the queue only when it starts, so a pause that lands before this tick, or a lane that got
+      // busy, leaves the queue as it was and in order for the next resume.
+      if (this.turns[key] || this.stoppedByPause(splitKey(key)[0])) return;
+      const next = this.queues[key]?.shift();
+      if (next !== undefined) this.startTurn(key, next);
     });
   }
 

@@ -183,6 +183,25 @@ describe("a month of the books, asked, approved once and sent once", () => {
     expect(world.google.appends()).toHaveLength(1);
   });
 
+  it("reports a cancellation, not a failure, when the owner declines the request and then pauses everyone before the report", async () => {
+    const { shop, owner } = await readyShop();
+    const month = lastMonth();
+    await paidIn(shop, month, [{ orderRef: "SP-11", amountSatang: 25_000 }]);
+    let done = false;
+    const flags = async () => {
+      const open = await openApprovals(owner.headers);
+      if (!done && open.length > 0) {
+        expect((await decide(owner.headers, open[0]!.record.request.id, "decline")).status).toBe(200);
+        expect((await sendJson("/v1/team/pause", { method: "POST", headers: owner.headers, body: {} })).status).toBe(200);
+        done = true;
+      }
+      return { officeCloud: true, officeExternalWrites: true };
+    };
+    const run = await runWorker(googleEnv, { tenant: shop.tenant, member: "ton", job: { kind: "books_sheet", month },
+      startedBy: { kind: "operator", email: "ops@manut.test" } }, { flags });
+    expect(run).toMatchObject({ ok: true, outcome: "cancelled", reason: "team_paused" });
+  });
+
   it("keeps Ton's open ask answerable while Ton is paused alone, and starts nothing new for Ton until resumed", async () => {
     // The redesign's "Pause or remove one member": pausing one member holds what it would start, and never answers or
     // cancels what it already asked.

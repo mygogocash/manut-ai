@@ -378,7 +378,9 @@ async function appendBooks(port: WorkerPort, month: string, steps: Steps): Promi
   const closed = await port.report([{ type: "turnCompleted", status: "completed" }]);
   // A pause that lands after the request was stored refuses this report, but the request is the owner's to decide: the
   // ordinary failure cleanup would end the attempt and supersede it, so the attempt goes on to wait for the owner.
-  const pausedWithRequest = !closed.ok && asked.value.outcome !== "draft_only" &&
+  // A refusal that already ended the attempt (the pause cancelled it because the owner had declined the request first)
+  // has nothing left to wait on, and is reported as the cancellation it was.
+  const pausedWithRequest = !closed.ok && !closed.ended && asked.value.outcome !== "draft_only" &&
     (closed.error === "team_paused" || closed.error === "member_paused");
   if (!closed.ok && !pausedWithRequest) return steps.fail(closed.error, closed);
   if (asked.value.outcome === "draft_only") {

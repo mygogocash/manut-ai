@@ -861,8 +861,10 @@ function ShopTeam({ shop }: { shop: string | null }) {
     setError(null);
     setSaved(false);
     try {
+      const order = sharedPause.issueMember(shop);
       const next = await (paused ? s.teamResumeMember(name) : s.teamPauseMember(name));
-      settled(next);
+      // An answer older than one already settled is not drawn: it would put back a team without the newer hold.
+      if (sharedPause.settleMember(next, shop, order)) setState({ kind: "ready", value: next });
       // Resuming one member while Pause everyone is still on does not put it back to work, so the toast must not say it did.
       sayToast(t(paused ? (next.paused ? "team.pauseOne.resumedHeld" : "team.pauseOne.resumed") : "team.pauseOne.paused", { name: displayName }));
     } catch (e) {
