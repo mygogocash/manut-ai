@@ -60,6 +60,9 @@ describe("the Manut tab's conversation", () => {
     // Across the rollover the messages run on, segment 1's last then segment 2's first, with no divider; only what happened
     // between them in time (requests settled then) sits there.
     const messages = shown.filter((key) => key.startsWith("cht-"));
+    // Both ends must be there: a missing one gives -1, and -1 + 1 is 0, the live segment's first message.
+    expect(messages).toContain("cht-practice-1/m8");
+    expect(messages).toContain("cht-practice-2/m1");
     expect(messages.indexOf("cht-practice-1/m8") + 1).toBe(messages.indexOf("cht-practice-2/m1"));
     expect(screen.getByTestId("companion-thread").querySelector("hr, [role=separator]")).toBeNull();
     expect(document.querySelectorAll("article.pc-bubbled").length).toBeGreaterThan(0);

@@ -249,10 +249,16 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         sidebar={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal={false} open close={() => setMenu(false)} id={drawerId} />}
         drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} />}
       >
-        {homeView ?? (view === "chat" && thread ? (
-          // The conversation scrolls in its own scroller, read upwards a page at a time, with the composer at its foot.
-          <ManutThread s={s} {...thread} />
-        ) : (
+        {thread && (
+          // The conversation scrolls in its own scroller, read upwards a page at a time, with the composer at its foot. It stays
+          // mounted when the person opens another tab, only hidden: a message still on its way, or waiting to be sent again,
+          // would otherwise be lost with the thread, and its failure would land on an instance nobody sees. Sign-out and a
+          // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace).
+          <div style={{ display: view === "chat" ? "contents" : "none" }} data-testid="companion-slot">
+            <ManutThread s={s} {...thread} />
+          </div>
+        )}
+        {homeView ?? (view === "chat" && thread ? null : (
           <div className="pf-scroll">
             {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
             <div ref={page} className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>

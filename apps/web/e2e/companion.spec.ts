@@ -27,6 +27,10 @@ async function openManut(page: Page): Promise<void> {
 }
 
 const card = (page: Page, id: string) => page.getByTestId("companion-ask").filter({ has: page.locator(`[data-ask='${id}']`) });
+// An answer makes the page read what waits again, and once that read lands the shop's settled record replaces the card. So a
+// receipt is the card's own words or, if the refresh got there first, that record: never only the card, which may be gone.
+const receipt = (page: Page, id: string, words: string | RegExp) =>
+  card(page, id).getByText(words).or(page.locator(`[data-testid='companion-settled'][data-ask='${id}']`));
 
 test("reads as one conversation across a rollover, with the waiting requests where they were asked", async ({ page }) => {
   await openManut(page);
@@ -72,16 +76,16 @@ test("answers a request only by its own buttons: scrolling and swiping answer no
   expect(decisions).toEqual([]);
 
   await late.getByRole("button", { name: "Approve" }).tap();
-  await expect(late.getByText("Approved and sent.")).toBeVisible();
-  await expect(late.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  await expect(receipt(page, "practice-bm-late", "Approved and sent.")).toBeVisible();
+  await expect(page.locator("[data-ask='practice-bm-late']").getByRole("button", { name: "Approve" })).toHaveCount(0);
 });
 
 test("a request someone else answered first says so, and sends nothing twice", async ({ page }) => {
   await openManut(page);
   const taken = card(page, "practice-ksn-taken");
   await taken.getByRole("button", { name: "Approve" }).tap();
-  await expect(taken.getByText(/Lek already approved this from the LINE link/)).toBeVisible();
-  await expect(taken.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  await expect(receipt(page, "practice-ksn-taken", /Lek already approved this from the LINE link/)).toBeVisible();
+  await expect(page.locator("[data-ask='practice-ksn-taken']").getByRole("button", { name: "Approve" })).toHaveCount(0);
 });
 
 test("a helper passes a request they may not decide on to the owner, with a note", async ({ page }) => {

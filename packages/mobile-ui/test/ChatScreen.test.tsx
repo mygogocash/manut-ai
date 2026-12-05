@@ -264,6 +264,23 @@ describe("a receipt", () => {
     });
   }
 
+  it("does not give a send that never started another send's final refusal, so its Try again stays", async () => {
+    const shown = show(viewOf(openChat("agent:7")), "agent:7", false);
+    typeAndSend("first");
+    await act(async () => shown.answer(null));
+    // A second send is refused for good by the Mac, which leaves its note in the operation.
+    typeAndSend("second");
+    shown.holder.view = viewOf(openChat("agent:7"), { operation: { busy: false, note: "passkey_failed", confirm: null } });
+    await act(async () => shown.answer(null));
+    expect(screen.getAllByRole("button", { name: f["phone.tryAgain"] })).toHaveLength(1);
+    // Trying the first again returns at once, as the client does when it may not send: no operation, so no new note.
+    fireEvent.click(screen.getByRole("button", { name: f["phone.tryAgain"] }));
+    await act(async () => shown.answer(null));
+    const receipts = screen.getAllByTestId("chat-receipt").map((el) => el.textContent);
+    expect(receipts).toEqual([`${f["phone.notSent"]}. ${m.actionUnknown}`, `${f["phone.notSent"]}. ${m.notes.passkey_failed}`]);
+    expect(screen.getAllByRole("button", { name: f["phone.tryAgain"] })).toHaveLength(1);
+  });
+
   it("offers Confirm while the passkey prompt waits for a tap, and nothing else answers it", () => {
     const confirm = vi.fn();
     const shown = show(viewOf(openChat("agent:7")), "agent:7", false);

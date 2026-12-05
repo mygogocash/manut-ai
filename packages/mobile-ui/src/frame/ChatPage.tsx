@@ -205,9 +205,14 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
     const key = again?.key ?? nextKey.current++;
     atEnd.current = true;
     setOutgoing((was) => (again ? withReceipt(was, key, "sending") : [...was, { key, text, receipt: "sending", before: ids }]));
+    const was = remote.view.phase === "paired" ? remote.view.operation : null;
     void remote.sendMessage(text).then((answer) => {
       const after = remote.view;
-      const note = after.phase === "paired" ? after.operation.note : null;
+      // The operation's note belongs to the send that wrote it. A send that came back with no answer and left the operation
+      // as it found it never started one (another was busy, or the grant fell meanwhile), so the note there is an earlier
+      // send's: reading it would hand this send that one's final refusal and take its Try again away.
+      const own = after.phase === "paired" && (answer !== null || after.operation !== was);
+      const note = own && after.phase === "paired" ? after.operation.note : null;
       const receipt = receiptOf(answer);
       const failed = receipt === "failed";
       setWhy((was) => new Map(was).set(key, { text: failed ? whyNot(m, note ?? "no_answer") : null, final: failed && finalRefusal(note) }));
