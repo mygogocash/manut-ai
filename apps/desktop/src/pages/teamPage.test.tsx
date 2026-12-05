@@ -246,7 +246,7 @@ describe("the grid", () => {
 
   it("names whose More button, menu and Remove… each is by the tile's own name, so two members called Nok are told apart (CodeRabbit, 5 Dec 2026)", () => {
     setLang("en");
-    const menu = memberMenu({ own: [{ action: "new", run: noop }], look: noop, pause: true, remove: noop, offline: false });
+    const menu = memberMenu({ own: [{ action: "new", run: noop }], look: noop, pause: { paused: false, run: noop }, remove: noop, offline: false });
     const members = [member({ name: "a", displayName: "Nok", description: "Sales chat", menu }), member({ name: "b", displayName: "Nok", description: "Books", menu })];
     const html = draw(<TeamView members={members} menu="b" onMenu={noop} pause={ready({ members: ["a", "b"] })} />);
     expect(tag(html, "team-more-a")).toContain('aria-label="More for Nok · Sales chat"');
@@ -344,8 +344,8 @@ describe("pause everyone, in the top bar", () => {
 });
 
 describe("a member's menu", () => {
-  const items = (offline: boolean, remove = true) =>
-    memberMenu({ own: [{ action: "new", run: noop }, { action: "pin", run: noop }, { action: "restart", run: noop }], look: noop, pause: true, remove: remove ? noop : null, offline });
+  const items = (offline: boolean, remove = true, pause: { paused: boolean; run: (() => void) | null } = { paused: false, run: noop }) =>
+    memberMenu({ own: [{ action: "new", run: noop }, { action: "pin", run: noop }, { action: "restart", run: noop }], look: noop, pause, remove: remove ? noop : null, offline });
 
   it("lists Message, Edit look, Pause, then Pin and Restart, and Remove… last after a line", () => {
     setLang("en");
@@ -359,13 +359,26 @@ describe("a member's menu", () => {
     expect(tag(html, "team-menu-remove-nam")).toContain("danger");
   });
 
-  it("says beside Pause why it cannot be chosen, and holds it for a screen reader without taking it out of the menu", () => {
+  it("says beside Pause why it cannot be chosen where the runtime cannot pause one member, and holds it for a screen reader without taking it out of the menu", () => {
     setLang("en");
-    const html = draw(<TeamView members={[member({ menu: items(false) })]} menu="nam" onMenu={noop} pause={ready()} />);
+    const html = draw(<TeamView members={[member({ menu: items(false, true, { paused: false, run: null }) })]} menu="nam" onMenu={noop} pause={ready()} />);
     expect(tag(html, "team-menu-pause-nam")).toMatch(/role="menuitem"[^>]*aria-disabled="true"/);
-    expect(after(html, 'data-testid="team-menu-why-pause-nam"')).toContain("Pausing one member is not built yet. Pause everyone stops the whole team.");
+    expect(after(html, 'data-testid="team-menu-why-pause-nam"')).toContain("Pausing one member is not offered here. Pause everyone stops the whole team.");
     // the entries that work carry no reason
     expect(html).not.toContain('data-testid="team-menu-why-new-nam"');
+  });
+
+  it("offers Pause for a member at work and Resume for one the owner paused alone, both live, and holds both offline", () => {
+    setLang("en");
+    const at = draw(<TeamView members={[member({ menu: items(false) })]} menu="nam" onMenu={noop} pause={ready()} />);
+    expect(tag(at, "team-menu-pause-nam")).not.toContain("aria-disabled");
+    expect(at).not.toContain('data-testid="team-menu-why-pause-nam"');
+    const paused = draw(<TeamView members={[member({ status: "paused", menu: items(false, true, { paused: true, run: noop }) })]} menu="nam" onMenu={noop} pause={ready()} />);
+    expect(paused).not.toContain('data-testid="team-menu-pause-nam"');
+    expect(words(after(paused, 'data-testid="team-menu-resume-nam"'))).toMatch(/^Resume/);
+    const off = draw(<TeamView members={[member({ menu: items(true) })]} menu="nam" onMenu={noop} pause={ready()} />);
+    expect(tag(off, "team-menu-pause-nam")).toMatch(/aria-disabled="true"/);
+    expect(after(off, 'data-testid="team-menu-why-pause-nam"')).toContain("You're offline");
   });
 
   it("names the member in Remove…'s own label and says it opens a confirmation", () => {
@@ -476,7 +489,7 @@ describe("in every language", () => {
   it("draws the page in ja, ko and zh without a key showing", () => {
     for (const lang of ["ja", "ko", "zh"] as const) {
       setLang(lang);
-      const html = draw(<TeamView members={[lead, member({ status: "working", menu: memberMenu({ own: [{ action: "new", run: noop }], look: noop, pause: true, remove: noop, offline: false }) })]} menu="nam" onMenu={noop} pause={ready()} add={add} />);
+      const html = draw(<TeamView members={[lead, member({ status: "working", menu: memberMenu({ own: [{ action: "new", run: noop }], look: noop, pause: { paused: false, run: noop }, remove: noop, offline: false }) })]} menu="nam" onMenu={noop} pause={ready()} add={add} />);
       expect(words(html), lang).not.toMatch(/\bteam\.[a-z]+|\bpause\.[a-z]+|\brow\.[a-z]+|\bface\.[a-z]+/);
       expect(tag(html, "team-nam"), lang).toContain("aria-label=");
     }
