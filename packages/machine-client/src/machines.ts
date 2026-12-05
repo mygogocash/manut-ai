@@ -99,6 +99,7 @@ export class Machines {
       const remote = new MacRemote(this.#forVault({ ...vault, load: () => vault.load(mac.hostId), forget: () => vault.forget(mac.hostId) }));
       this.#entries.set(mac.hostId, { id: mac.hostId, remote });
       this.#watch(remote);
+      this.#applyState(remote);
       void remote.start();
     }
     this.#emit();
@@ -115,11 +116,16 @@ export class Machines {
     this.#pairing = remote;
     this.selected = null;
     this.#watch(remote);
+    this.#applyState(remote);
     void remote.start();
     this.#emit();
   }
-  setVisible(visible: boolean): void { for (const r of this.#off.keys()) r.setVisible(visible); }
-  setOnline(online: boolean): void { for (const r of this.#off.keys()) r.setOnline(online); }
+  // Kept so a remote made later (a reload, a new pairing) starts in the state the app is already in.
+  #visible = true;
+  #online = true;
+  #applyState(remote: MacRemote): void { if (!this.#visible) remote.setVisible(false); if (!this.#online) remote.setOnline(false); }
+  setVisible(visible: boolean): void { this.#visible = visible; for (const r of this.#off.keys()) r.setVisible(visible); }
+  setOnline(online: boolean): void { this.#online = online; for (const r of this.#off.keys()) r.setOnline(online); }
   dispose(): void {
     this.#disposed = true;
     for (const remote of [...this.#off.keys()]) this.#drop(remote);
