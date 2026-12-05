@@ -3,7 +3,7 @@ export const tl = {
   "tl.loading": "Loading…",
   "tl.unreachable": "{bot} is not reachable ({error}). Try again in a moment.",
   "tl.noModel": "{bot} has no model yet. Pick one from the model menu at the top right to start.",
-  "tl.jump": "Jump to bottom",
+  "tl.jump": "Jump to latest",
   "tl.jumpNew": "{n} new",
   "tl.pinnedOwn": "Your message: {text}",
   "tl.sayHi": "Say hi to {bot}",

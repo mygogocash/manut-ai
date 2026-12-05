@@ -296,7 +296,7 @@ describe("every surface that can approve it shows its whole text", () => {
     expect(row!.approve).toBeTypeOf("function");
     const noop = () => {};
     const homeHtml = renderToString(
-      <HomeView mode="chat" modes={["chat", "make"]} box={null} onMode={noop} onChip={noop} asks={[row!]} waiting={1} onSeeAll={noop} working={[]} onSeeTeam={noop} />,
+      <HomeView greeting="Morning." mode="chat" modes={["chat", "make"]} box={null} onMode={noop} starters={null} onStarter={noop} asks={[row!]} waiting={1} onSeeAll={noop} working={[]} onSeeTeam={noop} />,
     );
     expect(homeHtml).toContain('data-testid="home-approve"');
     expect(homeHtml).toContain(`<code class="act whole quote">${escaped(EN)}</code>`);

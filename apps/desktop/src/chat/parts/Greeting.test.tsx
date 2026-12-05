@@ -57,7 +57,7 @@ describe("the chat's surfaces use one look", () => {
     expect(job).not.toContain("--aui-shadow-card);\n  display: flex");
   });
 
-  it("fades the thread above the box without masking the Jump to bottom pill", () => {
+  it("fades the thread above the box without masking the Jump to latest pill", () => {
     const chat = css("../chat.css");
     expect(chat).toMatch(/\.thread::after \{[^}]*linear-gradient\(to bottom, transparent, var\(--bg\)\)/);
   });
@@ -66,7 +66,7 @@ describe("the chat's surfaces use one look", () => {
     for (const p of ["../../pages/home.css", "../../pages/needs.css", "../cards/cards.css"]) {
       const quote = /\.[\w. -]*(?:act\.quote|card-cmd\.whole) \{[^}]*\}/.exec(css(p))?.[0] ?? "";
       expect(quote, p).toContain("font-family: var(--font-read)");
-      // the scale's 15px step, so it follows the text size setting (typeScale.test.ts bans a literal size)
+      // 15px on the type scale (theme/tokens.css), which grows with the person's text size as every size from 9 to 17px does
       expect(quote, p).toContain("font-size: var(--fs-15)");
     }
     expect(/\n\.card-cmd \{[^}]*\}/.exec(css("../cards/cards.css"))?.[0]).toContain("var(--mono)");
