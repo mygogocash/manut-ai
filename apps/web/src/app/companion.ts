@@ -153,7 +153,17 @@ export async function readOlder(api: PilotApi, shop: string, pager: Pager, want 
 
 /// Opens the conversation: which segments there are, and the newest page of it.
 export async function openCompanion(api: PilotApi, shop: string, want = COMPANION_PAGE): Promise<Read<Pager>> {
-  const read = await ask(() => api.webCompanion(shop));
+  let read = await ask(() => api.webCompanion(shop));
+  // A person still signed in whose workspace session ended gets it opened again, once, by reading their workspaces (as
+  // needs.ts does), and the read is made again. Otherwise the conversation would stay shut until the tab was left and opened.
+  if (!read.ok && read.why === "session_ended") {
+    try {
+      await api.webShops();
+    } catch {
+      return { ok: false, why: "offline" };
+    }
+    read = await ask(() => api.webCompanion(shop));
+  }
   if (!read.ok) return { ok: false, why: read.why };
   const current = segmentOf(read.value.current);
   const earlier = (Array.isArray(read.value.earlier) ? read.value.earlier : []).map(segmentOf).filter((one): one is Segment => one !== null);

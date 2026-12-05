@@ -75,10 +75,15 @@ export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRe
   };
   if (needs?.ok) {
     for (const ask of needs.asks) add(ask, false);
+    // The shop's own record of a settled request is authoritative: when an answer kept here (one that came back unclear) is
+    // now in the recent list, the record is drawn and the old open card is not, so Approve and Decline never come back.
+    const from = done || messages.length === 0 ? Number.NEGATIVE_INFINITY : messages[0]!.at;
+    for (const ask of needs.recent) {
+      const id = askId(ask.approval);
+      if (ask.approval.record.request.createdAt >= from || answered.has(id)) add(ask, true);
+    }
     // Answered here since the last read: still a card, with what the answer came to.
     for (const one of answered.values()) add(one.ask, false);
-    const from = done || messages.length === 0 ? Number.NEGATIVE_INFINITY : messages[0]!.at;
-    for (const ask of needs.recent) if (ask.approval.record.request.createdAt >= from) add(ask, true);
   }
   return items.toSorted((a, b) => a.at - b.at || Number("ask" in a) - Number("ask" in b));
 }
@@ -86,7 +91,14 @@ export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRe
 /// The owned workspace whose companion this is: the first one the person owns that is open now.
 export const companionShopOf = (shops: readonly WebShop[]): WebShop | null => shops.find((shop) => shop.role === "owner" && shop.ready) ?? null;
 
-export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, now = Date.now() }: ManutThreadProps) {
+/// The conversation of the owned workspace. It is mounted afresh for each workspace, so a message waiting to be sent again, a
+/// read still on its way and the paging of one workspace can never reach another after a session refresh chooses a different
+/// one. Within one workspace a retry stays as it is.
+export function ManutThread(props: ManutThreadProps) {
+  return <Thread key={companionShopOf(props.shops)?.id ?? ""} {...props} />;
+}
+
+function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, now = Date.now() }: ManutThreadProps) {
   const w = s.companion;
   const shop = companionShopOf(shops);
   const [pager, setPager] = useState<Pager | null>(null);
@@ -101,6 +113,10 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
   const anchor = useRef<{ height: number; top: number } | null>(null);
   const nextKey = useRef(0);
   const shopId = shop?.id ?? null;
+  /// Counts the person's tries to open the conversation again after it failed, so a try runs the opening effect once more.
+  const [attempt, setAttempt] = useState(0);
+  /// What Manut last answered, said aloud once. Earlier pages read as the person scrolls up are never announced as new.
+  const [announce, setAnnounce] = useState("");
 
   // Opening the tab reads the conversation once; a workspace changing reads it again.
   useEffect(() => {
@@ -116,20 +132,27 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
     return () => {
       gone = true;
     };
-  }, [api, shopId]);
+  }, [api, shopId, attempt]);
+
+  // An opening that failed for want of a connection is tried again when the connection returns, without the person leaving
+  // the tab and coming back; any other failure waits for the Try again button beside it.
+  useEffect(() => {
+    if (problem !== "offline") return;
+    const back = () => setAttempt((n) => n + 1);
+    window.addEventListener("online", back);
+    return () => window.removeEventListener("online", back);
+  }, [problem]);
 
   const older = useCallback(() => {
     const was = pagerNow.current;
     if (!shopId || !was || was.done || loadingOlder) return;
-    const el = scroller.current;
-    anchor.current = el ? { height: el.scrollHeight, top: el.scrollTop } : null;
     setLoadingOlder(true);
     void readOlder(api, shopId, was).then((read) => {
       setLoadingOlder(false);
-      if (!read.ok) {
-        anchor.current = null;
-        return;
-      }
+      if (!read.ok) return;
+      // The reader's place is taken now, as the page goes in, not when it was asked for: they may have scrolled while it came.
+      const at = scroller.current;
+      anchor.current = at ? { height: at.scrollHeight, top: at.scrollTop } : null;
       // Earlier messages go above whatever is held now, a message sent meanwhile included.
       setPager((current) => {
         if (!current) return read.value;
@@ -152,6 +175,9 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
         return;
       }
       setPending((list) => list.filter((one) => one.key !== key));
+      const before = new Set(was.messages.map((one) => one.key));
+      const answer = read.value.messages.findLast((one) => one.from !== "owner" && !before.has(one.key));
+      if (answer) setAnnounce(answer.text);
       setPager((current) => {
         if (!current) return read.value;
         const held = new Set(current.messages.map((one) => one.key));
@@ -188,7 +214,16 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
 
   let lead: ReactNode = null;
   if (!shop) lead = <p className="hint pf-flat" data-testid="companion-no-owned">{w.noOwned}</p>;
-  else if (problem) lead = <div className="banner warn" role="status" data-testid="companion-problem"><span className="grow">{w.why[problem]}</span></div>;
+  else if (problem) lead = (
+    <div className="banner warn" role="status" data-testid="companion-problem">
+      <span className="grow">{w.why[problem]}</span>
+      {!finalCompanionRefusal(problem) && (
+        <button type="button" className="btn" style={TOUCH} onClick={() => setAttempt((n) => n + 1)} data-testid="companion-retry">
+          {w.tryAgain}
+        </button>
+      )}
+    </div>
+  );
   else if (!pager) lead = <Loading label={w.loading} />;
 
   return (
@@ -244,6 +279,10 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
           ))}
         </div>
       </div>
+      {/* Said once after each answer, apart from the thread, so a screen reader hears Manut's reply without the whole page again. */}
+      <p role="status" aria-live="polite" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" }} data-testid="companion-announce">
+        {announce}
+      </p>
       {shop && pager && (
         <footer className="pf-foot">
           <div className="pf-box">

@@ -34,6 +34,9 @@ test("reads as one conversation across a rollover, with the waiting requests whe
     els.map((el) => el.getAttribute("data-message") ?? `ask:${el.getAttribute("data-ask")}`));
   const messages = keys.filter((key) => key.startsWith("cht-"));
   // Segment 1's last message, then segment 2's first, and nothing drawn between the two segments to mark the rollover.
+  // Both ends of the boundary must be there: a missing one would give -1, and -1 + 1 is 0, the first message.
+  expect(messages).toContain("cht-practice-1/m8");
+  expect(messages).toContain("cht-practice-2/m1");
   expect(messages.indexOf("cht-practice-1/m8") + 1).toBe(messages.indexOf("cht-practice-2/m1"));
   await expect(page.getByTestId("companion-thread").locator("hr, [role=separator]")).toHaveCount(0);
   // Baan Mali's late-parcel reply was asked 25 minutes ago: after the message of 49 minutes ago, before the one of 15.
@@ -104,6 +107,8 @@ test("sends to Manut and goes on across a rollover with nothing to mark it", asy
   // The third message went to a new segment (practice's hold eight messages); it reads on from the second's last.
   await page.locator("[data-message='cht-practice-3/m2']").waitFor();
   const messages = await page.getByTestId("companion-thread").locator("[data-message]").evaluateAll((els) => els.map((el) => el.getAttribute("data-message")));
+  expect(messages).toContain("cht-practice-2/m8");
+  expect(messages).toContain("cht-practice-3/m1");
   expect(messages.indexOf("cht-practice-2/m8") + 1).toBe(messages.indexOf("cht-practice-3/m1"));
   await expect(page.locator("[data-message='cht-practice-3/m1']")).toContainText("ขอบคุณ");
 });

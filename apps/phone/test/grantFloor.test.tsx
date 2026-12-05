@@ -108,6 +108,21 @@ describe("the app's floor: Work, never Terminal or Manage", () => {
     expect(heard).toEqual([status(WORK), status(ANSWER), { t: "event", chat: "c1" }]);
   });
 
+  it("holds a status whose grant this build cannot read as Watch, so a Work grant read before it does not stay standing", async () => {
+    const status = (grant: unknown): Message => ({ t: "status", grant, name: "Mac" });
+    const { link } = fakeLink();
+    const capped = grantFloorLink(link, ME);
+    const heard: Message[] = [];
+    capped.onEvent = (m) => heard.push(m);
+    link.onEvent?.(status(WORK));
+    link.onEvent?.(status({ level: "root", terminal: true, manage: true }));
+    link.onEvent?.(status("nonsense"));
+    expect(heard).toEqual([status(WORK), status(WATCH), status(WATCH)]);
+    // A status with no grant at all says nothing about the level, and passes as it is.
+    link.onEvent?.({ t: "status", name: "Mac" });
+    expect(heard.at(-1)).toEqual({ t: "status", name: "Mac" });
+  });
+
   it("passes the Mac's own refusal of a Work request back as it came, once, and sends it no other way", async () => {
     // A Mac that gave this phone Answer refuses a send for its level; one asking for a passkey the phone cannot give
     // refuses for that. Either way the page gets the Mac's answer, and the floor sent the request exactly once.

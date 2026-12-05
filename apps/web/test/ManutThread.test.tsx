@@ -7,7 +7,9 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { describe, expect, it, vi } from "vitest";
 import type { PilotApi, WebAnswer } from "../src/api";
 import { PRACTICE_SHOPS, practiceOwner } from "../src/api/practiceOwner";
+import { askId } from "../src/app/asks";
 import { ManutThread, timelineOf } from "../src/app/ManutThread";
+import type { Tone } from "../src/app/AskCard";
 import { readNeeds, type Ask, type NeedsRead } from "../src/app/needs";
 import { en as s } from "../src/app/strings";
 import { stubApi } from "./helpers";
@@ -185,6 +187,75 @@ describe("the Manut tab's conversation", () => {
     expect(screen.getByTestId("companion-no-owned").textContent).toBe(s.companion.noOwned);
     expect(screen.queryByRole("textbox", { name: s.companion.messageLabel })).toBeNull();
     expect((await screen.findAllByTestId("companion-ask")).length).toBeGreaterThan(0);
+  });
+});
+
+describe("what review of #520 found", () => {
+  it("keeps the first pass-on note and refuses a second pass, as the API does", async () => {
+    const practice = await practiceOwner(() => NOW);
+    const input = { shop: PRACTICE_SHOPS[1]!.id, requestId: "practice-ksn-books" };
+    expect((await practice.passOn({ ...input, note: "First." })).status).toBe(200);
+    const second = await practice.passOn({ ...input, note: "Second." });
+    expect(second.status).toBe(409);
+    expect((second.body as { error: string }).error).toBe("already_passed");
+  });
+
+  it("draws the shop's record of a request over an answer kept here that came back unclear", async () => {
+    const { needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const settled = needs.recent[0]!;
+    const kept = new Map([[askId(settled.approval), { outcome: { kind: "unclear" } as never, tone: "warn" as Tone, text: "", ask: settled }]]);
+    const items = timelineOf([], needs, kept, true);
+    const mine = items.filter((item) => "ask" in item && item.ask === settled);
+    expect(mine).toHaveLength(1);
+    expect(mine[0] && "settled" in mine[0] && mine[0].settled).toBe(true);
+  });
+
+  it("offers Try again after an opening that failed, and opens the conversation when it is pressed", async () => {
+    let calls = 0;
+    const { api, needs } = await world({
+      webCompanion: async (shop) => {
+        calls += 1;
+        if (calls === 1) throw new Error("offline");
+        return (await practiceOwner(() => NOW)).companion.read(shop);
+      },
+    });
+    show(api, needs);
+    const retry = await screen.findByTestId("companion-retry");
+    expect(screen.queryByRole("textbox", { name: s.companion.messageLabel })).toBeNull();
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(await screen.findByRole("textbox", { name: s.companion.messageLabel })).toBeTruthy();
+    expect(screen.queryByTestId("companion-problem")).toBeNull();
+  });
+
+  it("says Manut's answer aloud once, in a polite status apart from the thread", async () => {
+    const { api, needs } = await world();
+    show(api, needs);
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+    expect(screen.getByTestId("companion-announce").textContent).toBe("");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    await waitFor(() => expect(screen.getByTestId("companion-announce").textContent).not.toBe(""));
+    expect(screen.getByTestId("companion-announce").getAttribute("aria-live")).toBe("polite");
+  });
+
+  it("starts the conversation afresh when the owned workspace changes, so a message waiting in one is never sent to the other", async () => {
+    const other = { ...PRACTICE_SHOPS[0]!, id: "other-shop", name: "Other" };
+    const sent: { shop: string; text: string }[] = [];
+    const { api, needs } = await world({ webCompanionSend: async (input) => (sent.push(input), { status: 503, body: {} }) });
+    const props = { s, api, needs, answered: new Map(), busy: null, live: true, onAnswer: vi.fn(), onPassedOn: vi.fn(), now: NOW };
+    const view = render(<ManutThread {...props} shops={PRACTICE_SHOPS} />);
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "for the first" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    expect(await screen.findByTestId("companion-outgoing")).toBeTruthy();
+    view.rerender(<ManutThread {...props} shops={[other, ...PRACTICE_SHOPS.slice(1)]} />);
+    await waitFor(() => expect(screen.queryByTestId("companion-outgoing")).toBeNull());
+    expect(sent.map((one) => one.shop)).toEqual([PRACTICE_SHOPS[0]!.id]);
   });
 });
 

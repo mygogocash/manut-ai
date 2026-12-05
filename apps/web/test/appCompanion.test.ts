@@ -144,3 +144,29 @@ describe("sending to the companion", () => {
     expect(finalCompanionRefusal("switched_off")).toBe(true);
   });
 });
+
+describe("opening the companion after the workspace session ended", () => {
+  it("opens the session again once by reading the person's workspaces, and reads the conversation again", async () => {
+    const { api } = world();
+    let reads = 0;
+    const shops = vi.fn(async () => ({ signedIn: true, shops: [] }) as never);
+    const flaky: PilotApi = {
+      ...api,
+      webShops: shops,
+      webCompanion: async (shop) => (++reads === 1 ? { status: 401, body: { error: "session_ended" } } : api.webCompanion(shop)),
+    };
+    const read = await openCompanion(flaky, OWNED, 3);
+    expect(read.ok).toBe(true);
+    expect(shops).toHaveBeenCalledTimes(1);
+    expect(reads).toBe(2);
+  });
+
+  it("stops after one more try, and says offline when the workspaces cannot be read", async () => {
+    const { api } = world();
+    const gone: PilotApi = { ...api, webShops: async () => ({ signedIn: true, shops: [] }) as never, webCompanion: async () => ({ status: 401, body: { error: "session_ended" } }) };
+    const read = await openCompanion(gone, OWNED, 3);
+    expect(read).toEqual({ ok: false, why: "session_ended" });
+    const down: PilotApi = { ...gone, webShops: async () => { throw new Error("offline"); } };
+    expect(await openCompanion(down, OWNED, 3)).toEqual({ ok: false, why: "offline" });
+  });
+});
