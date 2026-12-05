@@ -1,7 +1,7 @@
 // The form that writes a workflow (item 271): the file it writes is one the page reads as a workflow, a draft it refuses is
 // refused for the reader's own reason, a file name never meets a file already there, and saving writes through the host only.
 import { describe, expect, it } from "vitest";
-import { checkDraft, draftOf, draftText, saveEdit, emptyDraft, fileNameFor, saveChecked, touched, withDay, withNewStep, withoutStep, withStep, type Draft } from "./form";
+import { checkDraft, draftOf, draftText, formCanEdit, saveEdit, emptyDraft, fileNameFor, saveChecked, settleSave, touched, withDay, withNewStep, withoutStep, withStep, type Draft } from "./form";
 import { readFolder, readWorkflow, STEPS_MAX, type Workflow } from "./file";
 import { standingOf } from "./allow";
 import { MockWorkflowsHost } from "./host";
@@ -12,7 +12,7 @@ describe("the file the form writes", () => {
   it("is read by the page's own reader as the workflow that was typed", () => {
     const text = draftText(good({ schedule: "daily", at: "02:00", timeZone: "Asia/Bangkok" }));
     const read = readWorkflow("nightly-tests.json", text);
-    expect(read).toMatchObject({ workflow: { name: "Nightly tests", agent: "claude", steps: ["Run the tests.", "Fix them."], schedule: { kind: "daily", at: "02:00" }, timeZone: "Asia/Bangkok" } });
+    expect(read).toMatchObject({ workflow: { name: "Nightly tests", agent: "claude", steps: [{ kind: "say", text: "Run the tests." }, { kind: "say", text: "Fix them." }], schedule: { kind: "daily", at: "02:00" }, timeZone: "Asia/Bangkok" } });
     expect(text.endsWith("\n")).toBe(true);
   });
 
@@ -139,6 +139,20 @@ describe("saving", () => {
   });
 });
 
+describe("a save that finishes after the form was closed", () => {
+  it("closes the form it came from, and only reads the folder again for one that was cancelled", () => {
+    const calls: string[] = [];
+    const onSaved = (f: string) => calls.push(`saved ${f}`);
+    const refresh = () => calls.push("refresh");
+    settleSave(true, "a.json", onSaved, refresh);
+    expect(calls).toEqual(["saved a.json"]);
+    calls.length = 0;
+    // the person cancelled and opened a newer form: it must not be told, or it would close and lose its draft
+    settleSave(false, "a.json", onSaved, refresh);
+    expect(calls).toEqual(["refresh"]);
+  });
+});
+
 describe("the webhook field (item 271b)", () => {
   it("writes the event the reader takes, and nothing when there is none", () => {
     const text = draftText(good({ webhook: "github.pull_request.opened" }));
@@ -167,6 +181,19 @@ describe("editing a workflow in the form (item 271b)", () => {
     expect(draftOf(workflowOf(original({ schedule: { kind: "monthly", at: "08:30", day: "last" } })))).toMatchObject({ schedule: "monthly", day: "last" });
   });
 
+
+  it("keeps the lane's level through an edit, and leaves a workflow with richer steps to its file (item 273)", () => {
+    const wf = workflowOf(original({ level: "edits_alone" }));
+    expect(draftOf(wf).level).toBe("edits_alone");
+    expect(JSON.parse(draftText(draftOf(wf))).level).toBe("edits_alone");
+    // no level is written when the file had none, and a level a workflow may not name is never written
+    expect(JSON.parse(draftText(draftOf(workflowOf(original())))).level).toBeUndefined();
+    expect(JSON.parse(draftText({ ...draftOf(wf), level: "full" as never })).level).toBeUndefined();
+    expect(formCanEdit(wf)).toBe(true);
+    const rich = workflowOf(original({ steps: ["Run the tests.", { wait: 5 }, { ask: "Deploy?" }] }));
+    expect(formCanEdit(rich)).toBe(false);
+  });
+
   it("keeps its file name when the name is changed, and is not a second workflow of its own name", () => {
     const existing = readFolder([{ name: "nightly.json", text: original() }, { name: "other.json", text: original({ name: "Other" }) }]);
     const own = checkDraft(good({ name: "Nightly tests" }), existing, "nightly.json");
@@ -186,7 +213,7 @@ describe("editing a workflow in the form (item 271b)", () => {
     if (!c.ok) throw new Error("draft");
     expect(await saveEdit(c, before, h)).toEqual({ ok: true, file: "nightly.json" });
     const after = readFolder((await h.read()).files)[0] as { workflow: Workflow };
-    expect(after.workflow.steps).toEqual(["Run the tests.", "Then deploy."]);
+    expect(after.workflow.steps).toEqual([{ kind: "say", text: "Run the tests." }, { kind: "say", text: "Then deploy." }]);
     expect(after.workflow.digest).not.toBe(before.digest);
     // item 91: an edit is a new text and must be allowed again
     expect(standingOf(after.workflow, allowed)).toBe("changed");

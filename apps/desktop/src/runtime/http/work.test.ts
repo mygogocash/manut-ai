@@ -87,6 +87,12 @@ describe("where a job stands", () => {
     expect(running).toMatchObject({ stage: "working", tookSeconds: null });
     expect(running?.trace[0]).toMatchObject({ result: "running", ms: 10_000 });
   });
+
+  it("says a run a stop ended is stopped, neither passed nor failed, so the canvas never ticks it (item 325)", () => {
+    const job = jobOf(snap([task({ attempts: [attempt({ id: "a0", claimedAt: T - 20_000 }), attempt({ outcome: "cancelled" })] })]), "t1");
+    expect(job?.stage).toBe("cancelled");
+    expect(job?.trace.map((s) => s.result)).toEqual(["pass", "stopped"]);
+  });
 });
 
 describe("the team's state", () => {
@@ -96,7 +102,9 @@ describe("the team's state", () => {
     const state = teamStateOf(snap([], { team: { paused: true, since: T - 60_000, members: ["ton"] }, routines: [routine("r1", false), routine("r2", true)] }));
     expect(state).toEqual({ paused: true, since: (T - 60_000) / 1000, members: ["ton"], routines: 1, running: [], holds: "routines",
       // the members the owner can still add from their templates (item 237e)
-      templates: ["nam", "pim"] });
+      templates: ["nam", "pim"], pausedMembers: {} });
+    // A member the owner paused alone, in seconds as `since` is.
+    expect(teamStateOf(snap([], { team: { paused: false, since: null, members: ["ton"], pausedMembers: { ton: T } } }))?.pausedMembers).toEqual({ ton: T / 1000 });
   });
 });
 
