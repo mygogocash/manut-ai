@@ -156,6 +156,8 @@ export interface Actions {
   /** Show older: the runtime reads the next page of the shop's older work, and the lists above, read again, hold it. Rejects with
    *  the runtime's own error: `offline` while it cannot be reached, `unavailable` for a page it could not read. */
   missionOlder(): Promise<{ older: OlderState }>;
+  /** Do it again with a note (`jobs.redo`): answers once the run ended. Rejects with the runtime's own error, in words. */
+  missionRedo(job: string, note: string): Promise<{ outcome: "drafted" } | { outcome: "failed"; reason: string }>;
   teamState(): Promise<TeamState>;
   /** Stops every member but the lead at the next safe point; unsends nothing. The members' rows learn of it through
    *  `bots.update`. */
@@ -1413,6 +1415,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     missionReplay: (job) => bridge.request("jobs.replay", { job }),
     missionActivity: () => bridge.request("activity.list", {}),
     missionOlder: () => bridge.request("jobs.older", {}),
+    missionRedo: (job, note) => bridge.request("jobs.redo", { job, note }),
     // A read too is the shop's the runtime shows: in the gap of a switch it would be the other shop's team, kept under this one's name.
     teamState: () => whileShown(() => bridge.request("team.state", {}), false),
     teamPause: () => whileShown(() => bridge.request("team.pause", {})),
