@@ -119,7 +119,9 @@ export default function Settings({ page }: SlotProps["settings"]) {
   // Which pages are the person's (window/groups.ts): Permission is the owner's and People is where the runtime has them, and a link to
   // a page that is not theirs opens General, as a page the list does not know always did.
   const who: Viewer = { people: peopleOffered(), consent };
-  const current = bot && mayOpen(`bot:${bot.name}`, who) ? `bot:${bot.name}` : asked === DELETE_PAGE || mayOpen(asked, who) ? asked : "general";
+  // A member's page is kept only while the member is there: a remembered or linked `bot:<name>` of one who was removed has no tab to mark and
+  // no page of its own, so it opens General (mayOpen cannot say, as it does not know the members).
+  const current = bot && mayOpen(`bot:${bot.name}`, who) ? `bot:${bot.name}` : asked.startsWith("bot:") ? "general" : asked === DELETE_PAGE || mayOpen(asked, who) ? asked : "general";
   const [hood, toggleHood] = useHood(current);
   // Delete account is General's own page, reached from its row: General stays marked in the list while it shows.
   const marked = current === DELETE_PAGE ? "general" : current;

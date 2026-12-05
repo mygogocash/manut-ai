@@ -12,6 +12,7 @@ import { onPrefs, readPrefs, savePrefs, SPOKEN, spokenName, type Access, type He
 import { Row } from "./DevRow";
 import { SavedRow } from "./window/SavedRow";
 import { useRowSave } from "./window/rowSave";
+import { kept } from "./window/kept";
 
 export interface VoiceViewProps {
   /** Voice works here (the Mac app). */
@@ -173,9 +174,14 @@ export function VoicePage() {
       prefs={prefs}
       statuses={statuses}
       voices={voicesFor(voices, prefs.lang)}
-      onLang={(lang) => setPrefs(savePrefs({ lang }))}
-      onWhere={(where) => setPrefs(savePrefs({ where }))}
-      onVoice={(id) => setPrefs(savePrefs({ voices: { ...prefs.voices, [prefs.lang]: id || undefined } }))}
+      // savePrefs swallows a storage that refuses, so each choice is read back before the row says Saved (CodeRabbit and Qodo on #478);
+      // the controls follow what is kept, as the Sounds page's do
+      onLang={(lang) => kept(() => savePrefs({ lang }), () => readPrefs().lang, lang, () => setPrefs(readPrefs()))}
+      onWhere={(where) => kept(() => savePrefs({ where }), () => readPrefs().where, where, () => setPrefs(readPrefs()))}
+      onVoice={(id) => {
+        const lang = prefs.lang;
+        kept(() => savePrefs({ voices: { ...prefs.voices, [lang]: id || undefined } }), () => readPrefs().voices[lang] ?? "", id || "", () => setPrefs(readPrefs()));
+      }}
     />
   );
 }

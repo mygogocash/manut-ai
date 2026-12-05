@@ -125,6 +125,19 @@ describe("Settings' list", () => {
     expect(updates).toContain('<h2 class="st-h" data-testid="settings-title">Updates</h2>');
   });
 
+  it("opens General for a link to a member's page when that member is not there, and the member's own page when they are (Qodo on #478)", async () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const { getStore } = await import("../state/store");
+    await getStore().actions.init();
+    const gone = renderToString(<Settings page="bot:removed-long-ago" onClose={noop} />);
+    expect(nav(gone)).toMatch(/aria-selected="true"[^>]*data-testid="settings-nav-general"/);
+    expect(gone).toContain('data-testid="settings-page-general"');
+    const member = getStore().getState().bots[0]?.name;
+    expect(member).toBeTruthy();
+    const here = renderToString(<Settings page={`bot:${member}`} onClose={noop} />);
+    expect(nav(here)).toMatch(new RegExp(`aria-selected="true"[^>]*data-testid="settings-nav-bot-${member}"`));
+  });
+
   it("lists Permission for a shop the person owns, and not for one they help at, where a link to it opens General (item 232)", async () => {
     vi.stubGlobal("localStorage", fakeStorage());
     const { getStore } = await import("../state/store");
