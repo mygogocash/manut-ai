@@ -15,6 +15,7 @@ const { HOLD_MS } = await import("../lib/notify");
 const { notifySessionNote, setSessionKeyLookup } = await import("./store");
 const { holdAsks, resetAskDisplay } = await import("../windows/askDisplay");
 const { displayState } = await import("../windows/displayState");
+const termPlacement = await import("../windows/termPlacement");
 
 const state = { ui: { view: "chat", session: null } } as never;
 const bell = { kind: "bell", name: "web-app · Claude Code", agent: true } as const;
@@ -67,5 +68,24 @@ describe("a session's note while its lane is in the second window", () => {
     notifySessionNote("lane-1", failed, state);
     await vi.advanceTimersByTimeAsync(10);
     expect(shown.notes.map((n) => n.bot)).toEqual(["lane-1"]);
+  });
+});
+
+describe("a session's note while its terminal is in the second window (item 266)", () => {
+  const { setTermPlacement, resetTermPlacement } = termPlacement;
+  afterEach(resetTermPlacement);
+
+  it("is not shown when the person is in that window, and is shown when they are not or it is another session's terminal", async () => {
+    setTermPlacement({ sessionId: "term-1", focused: true });
+    notifySessionNote("term-1", failed, state);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(shown.notes).toEqual([]);
+    notifySessionNote("term-2", failed, state);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(shown.notes.map((n) => n.bot)).toEqual(["term-2"]);
+    setTermPlacement({ sessionId: "term-1", focused: false });
+    notifySessionNote("term-1", failed, state);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(shown.notes.map((n) => n.bot)).toEqual(["term-2", "term-1"]);
   });
 });

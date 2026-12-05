@@ -80,7 +80,8 @@ import { ForkLaneAction } from "./ForkLaneAction";
 import { AgentContinue, ContinueLines, useLaneWait } from "./ContinueMenu";
 import { usePlace } from "../palette/places";
 import { useLaneAway } from "../windows/displayState";
-import { LaneDisplayNote, MovedLane, OpenLaneAction } from "../windows/MovedLane";
+import { useSessionAway } from "../windows/termPlacement";
+import { LaneDisplayNote, MovedLane, MovedTerminal, OpenLaneAction } from "../windows/MovedLane";
 
 const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.running", exited: "ss.ended", failed: "ss.couldNotStart" };
 
@@ -88,7 +89,14 @@ const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.runn
  *  `background_tasks_changed` lists them beside its background commands). OmO counts commands only. */
 const COUNTS_BACKGROUND_SUBAGENTS: readonly AgentId[] = ["claude"];
 
-function TerminalPane({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
+/** A session's terminal. While it is in its own window (item 266) its pane is the placeholder where it was, and no terminal is drawn whose keys
+ *  are refused; the terminal itself is kept, and comes back here when the window gives it back. */
+function TerminalPane(props: { rec: SessionRec; splits?: boolean }) {
+  const away = useSessionAway(props.rec.id);
+  return away ? <MovedTerminal sessionId={props.rec.id} /> : <TerminalPaneBody {...props} />;
+}
+
+function TerminalPaneBody({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
   const s = useStore();
   const box = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);

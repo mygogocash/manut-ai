@@ -415,7 +415,7 @@ The lead's reviews of 163g and 163h left five things to fix before anything open
 without it; `docs/decisions/163o-window-review-fixes.md` has the calls, what was left and the mutants.
 
 **The secondary's grant is narrower than main's.** `capabilities/default.json` is main's alone, with the nine permissions it had, and
-`capabilities/secondary.json` grants `core:event:allow-listen` and nothing else (it also granted `allow-unlisten` until 163p, below). A
+`capabilities/secondary.json` grants nothing at all since item 266 (it granted `core:event:allow-listen` until then, and `allow-unlisten` until 163p, below): the window's hints come on a channel, see "Not done" below. A
 script bug in the second window cannot emit an event: an event does not say who sent it, and main's handler of `threads-mcp-call` took one as
 a real call from a program (it has been a channel since 163p, so no event of that name is heard by anyone). The window's hint to main goes by command (`windows_hint`, a bridge command: the shell names the event, `windows-changed`, and sends
 it to the other window of the pair with no data, and refuses a `to` that is not that window). `lib.rs` pins both files and asks Tauri's own
@@ -634,7 +634,7 @@ the ACL: Tauri lets a listener with target `Any` hear every emit, `emit_to` incl
 and its event permission has no scope by name, so `windows.rs`'s `every_app_event_the_shell_emits_is_known_and_classed` pins every
 app-wide event the shell emits, each classed: a new one fails until it is judged. Four carry data a script bug in the second window's
 page could hear by listening for their names (`session-fg`, `term-link`, `disk-level`, `daemon-quit-ask`); none is read as a command or
-an answer, and the window's page listens for two names only (`secondary.test.ts`). Dictation's words were a fifth (`voice-heard`): since
+an answer, and, since item 266, the window's page listens for no event at all: its two hints come down one channel it gives `windows_hear` (`hearHints.ts`). Dictation's words were a fifth (`voice-heard`): since
 the lead's review of 163n they go, with dictation's end, on a channel main's page makes for each recognition and gives `voice_listen`
 (`voice.rs`, `voice/engine.ts`). The plugins' emits are pinned beside the shell's, each plugin by its locked version and read from its
 source where Cargo has it (`every_plugin_the_app_is_built_with_is_known_with_the_app_events_it_emits`). One emits: the deep-link plugin
@@ -657,11 +657,18 @@ hold no animation or transition and the conversation follows its newest row with
 terminal blinks its cursor only if the person's terminal setting says so, as main's terminals do. VoiceOver, real input methods and
 the system's Reduce Motion are the checklist's (section 4).
 
-**Not done, on purpose.** A TERMINALS terminal shown in the window is still drawn in main with its keys refused (163j's list: no
-placeholder), its row does not bring its window forward, and it is not counted as looked at for notifications: each wants a leaf of the
-mover's placement for the store and the notification code to read, as `displayState.ts` is for a lane. Moving the window's hints to a
-channel would let the second window drop `listen` and hear no app event at all: a protocol change for a later item. The switch is not
-turned on by default here: that is the owner's call once the checks pass.
+**Item 266 (a TERMINALS terminal in the window, and the hints by a channel).** A TERMINALS session's terminal shown in the window leaves a
+placeholder in main's pane for it (`MovedTerminal`, with Show its window and Bring it back) and not a terminal whose keys are refused. It
+follows the mover as the panel's placeholder does (`sessionPlacement.ts`: up only while the terminal is in the window, not while it is
+being copied or coming back), through a leaf the store and the notification code read (`termPlacement.ts`, as `displayState.ts` is for a
+lane). Its row, a notification's click and the store's open of a session bring the window forward and move nothing (`holder.ts`
+`bringTerminalForward`; a window that cannot come forward gives the terminal back first). While the person is in that window, which main
+reads from the shell as it does for a lane, the session counts as looked at: no system notification (`notifySessionNote`) and no unseen mark
+(`sessions.ts` `watching`). The window's hints go by channel: its page gives `windows_hear` a channel (only the registered second window may;
+main's call is refused and main keeps hearing the events), the shell writes "changed" or "menu" down it where it emitted `windows-changed`
+and `menu-close` to that window, and a revoked window's channel is dropped. `capabilities/secondary.json` grants nothing, so the window can
+hear no event of the app (pinned in `lib.rs`, with the one command added to the bridge's list). The switch is not turned on by default
+here: that is the owner's call once the checks pass.
 
 ### Terminal display transfer needs proof first
 

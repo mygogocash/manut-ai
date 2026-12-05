@@ -52,12 +52,17 @@ vi.mock("react-dom/client", () => ({
   }),
 }));
 vi.mock("@tauri-apps/api/core", () => ({
+  // a channel the page makes and gives the shell (item 266): the shell writes its hints down it, so the page listens for no event
+  Channel: class {
+    onmessage: (word: unknown) => void = () => {};
+  },
   invoke: async (command: string) => {
     seen.commands.push(command);
     seen.order.push(command);
     if (command === "windows_bootstrap") return { label: "secondary", role: "secondary", target: { kind: "lane", laneId: "lane-1" }, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
     // main has published nothing yet
     if (command === "windows_snapshot") throw "snapshot_required";
+    if (command === "windows_hear") return undefined;
     throw new Error(`a secondary called ${command}`);
   },
 }));
@@ -91,17 +96,18 @@ describe("a secondary window, started the way the shell starts it", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(seen.evaluated).toEqual([]);
     // it did ask the shell, and it is listening for the shell's hints
-    expect(seen.commands).toEqual(["windows_bootstrap", "windows_snapshot"]);
-    // the shell's hint of a change, and the one event the menu's Close Window sends the window that has the keyboard (item 163l): a hint
-    // asks the shell for this window's own request and changes nothing by itself
-    expect(seen.listened).toEqual(["windows-changed", "menu-close"]);
+    expect(seen.commands).toEqual(["windows_bootstrap", "windows_hear", "windows_snapshot"]);
+    // the shell's hint of a change, and the one the menu's Close Window sends the window that has the keyboard (item 163l), come on the
+    // channel the page gave `windows_hear` and no event is listened for (item 266): a hint asks the shell for this window's own request
+    // and changes nothing by itself
+    expect(seen.listened).toEqual([]);
   });
 
   it("calls only the commands that read its own view, however long it runs and whatever it hears", async () => {
     const { bootstrapDesktop } = await import("./bootstrap");
     await bootstrapDesktop();
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(new Set(seen.commands)).toEqual(new Set(["windows_bootstrap", "windows_snapshot"]));
+    expect(new Set(seen.commands)).toEqual(new Set(["windows_bootstrap", "windows_hear", "windows_snapshot"]));
     // and it keeps asking while main has nothing for it, which is the timer that recovers a lost hint
     expect(seen.commands.filter((c) => c === "windows_snapshot").length).toBeGreaterThan(5);
     expect(seen.evaluated).toEqual([]);
@@ -149,7 +155,7 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     light(null);
     const { bootstrapDesktop } = await import("./bootstrap");
     await bootstrapDesktop();
-    expect(seen.order.slice(0, 3)).toEqual(["windows_bootstrap", "render", "windows_snapshot"]);
+    expect(seen.order.slice(0, 4)).toEqual(["windows_bootstrap", "render", "windows_hear", "windows_snapshot"]);
     expect(seen.rendered).toHaveLength(1);
     const [drawnInto, element] = seen.rendered[0];
     expect(drawnInto).toBe(root);
@@ -243,7 +249,7 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     const { bootstrapDesktop } = await import("./bootstrap");
     await bootstrapDesktop();
     expect(seen.rendered).toEqual([]);
-    expect(seen.commands).toEqual(["windows_bootstrap", "windows_snapshot"]);
+    expect(seen.commands).toEqual(["windows_bootstrap", "windows_hear", "windows_snapshot"]);
   });
 });
 
@@ -351,12 +357,14 @@ describe("what a window's entry can reach", () => {
       "windows/TerminalView.tsx",
       "windows/bridge.ts",
       "windows/codeViewRead.ts",
+      "windows/hearHints.ts",
       "windows/intentRunner.ts",
       "windows/laneActions.ts",
       "windows/menuRequest.ts",
       "windows/paneActions.ts",
       "windows/protocol.ts",
-      // the one place the second window hears an event of the shell, so that its capability grants `listen` and not `unlisten` (item 163p)
+      // the one place a page hears an event of the shell: main's, since item 266 (the second window hears on a channel, hearHints.ts, and its
+      // capability grants nothing), and what the second window falls back to only if the shell gave it no channel
       "windows/quietListen.ts",
       "windows/secondary.ts",
       "windows/secondaryMenu.ts",
@@ -424,7 +432,7 @@ describe("what a window's entry can reach", () => {
   it("is, for the bootstrap before the shell has answered, the shell commands and the question whether this is a shell", () => {
     // `./main` and `./secondary` are loaded only after the answer, so they are where this walk stops
     expect(reach("windows/bootstrap.ts", ["windows/main.tsx", "windows/secondary.ts"])).toEqual({
-      files: ["lib/tauri.ts", "windows/bootstrap.ts", "windows/bridge.ts", "windows/protocol.ts", "windows/quietListen.ts", "windows/types.ts"],
+      files: ["lib/tauri.ts", "windows/bootstrap.ts", "windows/bridge.ts", "windows/hearHints.ts", "windows/protocol.ts", "windows/quietListen.ts", "windows/types.ts"],
       packages: ["@tauri-apps/api/core", "@tauri-apps/api/event"],
       styles: [],
       data: [],

@@ -193,14 +193,24 @@ pub fn menu_close<R: Runtime>(app: &AppHandle<R>) {
         return;
     };
     let Ok(at) = now() else { return };
-    let window = state
+    let (window, channel) = state
         .0
         .lock()
         .ok()
-        .and_then(|mut registry| registry.menu_close(at));
-    // No lock is held while the hint goes: its listener may call back into the registry at once.
-    if let Some(window) = window {
-        let _ = app.emit_to(window, MENU_HINT, ());
+        .map(|mut registry| (registry.menu_close(at), registry.hearing()))
+        .unwrap_or((None, None));
+    // No lock is held while the hint goes: its listener may call back into the registry at once. The second window hears it on the
+    // channel it gave `windows_hear`, and main as the event it always heard (item 266).
+    match window {
+        Some(SECONDARY) => {
+            if let Some(channel) = channel {
+                let _ = channel.send(super::HINT_MENU.to_string());
+            }
+        }
+        Some(window) => {
+            let _ = app.emit_to(window, MENU_HINT, ());
+        }
+        None => {}
     }
 }
 
@@ -671,8 +681,17 @@ mod tests {
     #[test]
     fn the_menu_hint_goes_to_the_focused_window_alone_and_a_hint_a_page_emits_makes_no_request() {
         let (app, main, secondary) = app_with_windows();
-        let (to_main, to_secondary) = (hears(&main, MENU_HINT), hears(&secondary, MENU_HINT));
+        let to_main = hears(&main, MENU_HINT);
         let windows = app.state::<Windows>();
+        // the second window hears the menu's hint on the channel it gave `windows_hear`, not as an event (item 266), and only the word "menu"
+        let to_secondary = Arc::new(AtomicUsize::new(0));
+        let counted = to_secondary.clone();
+        let channel = tauri::ipc::Channel::<String>::new(move |body| {
+            assert!(matches!(&body, tauri::ipc::InvokeResponseBody::Json(json) if json == "\"menu\""));
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        windows.lock().unwrap().set_hear(SECONDARY, channel).unwrap();
         // no window of the app's has the keyboard (another window has it): the menu reaches no window
         windows.lock().unwrap().focus_changed("outpost", true);
         menu_close(app.handle());

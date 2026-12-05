@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DICT, LANGS, setLang, type Key } from "../i18n";
 import { displayState } from "./displayState";
-import { LaneDisplayNote, MovedLane, OpenLaneAction, ReturnLaneAction } from "./MovedLane";
+import { LaneDisplayNote, MovedLane, MovedTerminal, OpenLaneAction, ReturnLaneAction } from "./MovedLane";
 import { forgetSecondWindowSetting, setSecondWindowOn } from "./secondWindowSetting";
 
 const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
@@ -144,5 +144,22 @@ describe("Open in its own window", () => {
 
   it("has its words in all four languages", () => {
     for (const l of LANGS) expect(DICT[l]["second.openHere" as Key], l).toBeTruthy();
+  });
+});
+
+describe("the placeholder where a session's terminal was (item 266)", () => {
+  it("says the terminal is in its own window and nothing was stopped, and offers Show its window and Bring it back, in all four languages", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const markup = renderToStaticMarkup(<MovedTerminal sessionId="7" />);
+      expect(markup).toContain('data-testid="session-terminal-moved"');
+      expect(markup).toContain(escaped(DICT[lang]["second.termAwayTitle" as Key]));
+      expect(markup).toContain(escaped(DICT[lang]["second.termAwayNote" as Key]));
+      expect(markup).toContain(escaped(DICT[lang]["second.showWindow" as Key]));
+      expect(markup).toContain(escaped(DICT[lang]["second.termReturnHere" as Key]));
+      expect(markup.match(/<button/g)).toHaveLength(2);
+      // no terminal and no keys: the placeholder is not a second place to type
+      expect(markup).not.toMatch(/<(textarea|input)\b|term-box/);
+    }
   });
 });

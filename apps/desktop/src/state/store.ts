@@ -24,7 +24,7 @@ import { noteAsk } from "../chat/cards/askNote";
 import { settleApproval } from "../chat/cards/respond";
 import { learnPrompt } from "../chat/box/promptLog";
 import { askDisplay } from "../windows/askDisplay";
-import { bringChatForward, secondaryWatching } from "../windows/holder";
+import { bringChatForward, secondaryWatching, secondaryWatchingTerminal } from "../windows/holder";
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { parseResume, RESUME_KEY } from "../app/resume";
 import type { BridgeEvent, Msg } from "../lib/protocol";
@@ -253,6 +253,8 @@ export function notifySessionNote(id: string, n: SessionNote, state: AppState): 
   if (!notifyEnabled() || !sessionRings(n)) return;
   if (n.told && notifyErrorsEnabled()) return; // the failed turn's own notification said it
   if (windowWatched() && state.ui.view === "session" && state.ui.session === id) return;
+  // the terminal is in the second window and the person is in that window (item 266)
+  if (secondaryWatchingTerminal(id)) return;
   const chat = sessionKeyOf?.(id) ?? null;
   if (chat && secondaryWatching(chat)) return;
   const fire = () => void showNote(sessionNote(id, n), () => singleton?.actions.openSession(id));

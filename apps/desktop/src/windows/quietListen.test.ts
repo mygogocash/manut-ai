@@ -10,6 +10,15 @@ const event = vi.hoisted(() => ({
   unlisten: (): Promise<void> => Promise.reject(new Error("event.unlisten not allowed on window secondary")),
   asked: 0,
 }));
+// the shell refuses `windows_hear` to a page that is not the second window, which is main's answer, so main hears events as before (item 266)
+vi.mock("@tauri-apps/api/core", () => ({
+  Channel: class {
+    onmessage: (word: unknown) => void = () => {};
+  },
+  invoke: async () => {
+    throw "not_available";
+  },
+}));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: async (name: string, handler: (e: unknown) => void) => {
     event.heard.push([name, handler]);
@@ -20,7 +29,6 @@ vi.mock("@tauri-apps/api/event", () => ({
     };
   },
 }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: async () => null }));
 
 let unhandled: unknown[] = [];
 const onUnhandled = (reason: unknown) => void unhandled.push(reason);
@@ -76,7 +84,7 @@ describe("hearing an event of the shell in the second window", () => {
     expect(unhandled).toEqual([]);
   });
 
-  it("is the way the bridge and the menu's request listen, so neither leaves a refusal behind", async () => {
+  it("is the way main's bridge and menu request listen, so neither leaves a refusal behind", async () => {
     const { shellBridge } = await import("./bridge");
     const { shellMenu, MENU_HINT } = await import("./menuRequest");
     const stops = [await shellBridge.listen(() => {}), await shellMenu.listen(() => {})];
