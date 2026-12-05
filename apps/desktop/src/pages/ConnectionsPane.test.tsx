@@ -42,6 +42,7 @@ import { MEMORY_START } from "./memory";
 import { outpostRow } from "./outpost";
 import type { OutpostPaneProps } from "./OutpostPane";
 import { ROUTINES_START } from "./routines";
+import { withoutTags } from "../withoutTags";
 
 /** 24 November 2026, 10:00 on this computer's clock. */
 const NOW = new Date(2026, 10, 24, 10, 0).getTime();
@@ -82,8 +83,7 @@ const props = (over: Partial<ConnectionsProps> = {}): ConnectionsProps => ({
   ...over,
 });
 const words = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
+  withoutTags(html)
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")
@@ -686,10 +686,10 @@ describe("Add a sign-in", () => {
     expect(await said("invalid_username")).toEqual(failed("The account's name is 1 to 256 characters."));
     expect(await said("invalid_password")).toEqual(failed("A password is 1 to 1024 characters."));
     expect(await said("invalid_members")).toEqual(failed("Choose who may use it: one or more of Nam, Pim, Ton and Kit."));
-    expect(await said("vault_not_configured")).toEqual(failed("The vault is not ready yet, so nothing was saved. Ask your operator to set it up."));
+    expect(await said("vault_not_configured")).toEqual(failed("The vault isn't ready yet, so nothing was saved. Try again in a few minutes. If it keeps happening, send a report from Settings › Report a problem."));
     expect(await said("not_saved")).toEqual(failed("runtime words"));
     expect(await said("owner_only")).toEqual(failed("Only the shop's owner sees and changes its sign-ins and outposts."));
-    expect(await said("too_many_sign_ins")).toEqual(failed("Your shop already has 50 sign-ins, the most the vault keeps. Ask your operator to remove one.", true));
+    expect(await said("too_many_sign_ins")).toEqual(failed("You already have 50 sign-ins, the most the vault keeps. Remove one you no longer use, then add this one.", true));
   });
 });
 

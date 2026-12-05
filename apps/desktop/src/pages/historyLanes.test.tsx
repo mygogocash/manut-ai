@@ -12,10 +12,10 @@ import { HistoryView, historyArchive, historyDays, historyLanes, type HistoryDay
 import { threadRowKey, type RowMarks } from "../sidebar/rows";
 import type { PastChat } from "../sessions/host";
 import { rankCommands } from "../palette/rankCommands";
+import { withoutTags } from "../withoutTags";
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")

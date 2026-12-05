@@ -4,10 +4,11 @@
 // string); an edit Codex hands to its subagent opens to its diff (it had none). Streams: src-tauri/tests/fixtures/real
 // claude-14-plan-*.jsonl and codex-15-sub-edit*.jsonl.
 import { expect, test, type Page } from "@playwright/test";
+import { MOCK_PORT } from "./mockPort";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string): Promise<void> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);

@@ -41,6 +41,10 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.r.still3": "ルーティンは実行をスキップします。",
   "pause.r.still4": "ルーティンは AI 予算を使いません。",
   "pause.r.hint": "ボタン1つでチームのルーティンをすべて止めます。何かおかしいと感じて、まず確かめたいときに使ってください。",
+  "pause.j.keeps": "あなたの返事を待っている仕事は、そのまま待ちます。「対応が必要」のリクエストは期限が切れるまで待ち続けます。",
+  "pause.j.banner": "{since}から全員が一時停止中です。新しい仕事は始まらず、実行中の仕事は次の安全なところで止まります。",
+  "pause.j.stopping": "{who}は次の安全なところで止まります。",
+  "pause.j.waits": "{who}は「対応が必要」であなたの返事を待っています。",
   "pause.not1": "送信済みのものを取り消すことはありません。",
   "pause.not2": "ページを非公開にすることはありません。",
   // what a screen reader hears once when the Paused banner arrives on a page (Banner `say`)
