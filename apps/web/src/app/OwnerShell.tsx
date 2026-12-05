@@ -3,23 +3,32 @@
 // styles only the kit's own `k-` and `ui-` classes.
 import "@manut/ui-kit/controls.css";
 import type { MacBackend } from "@manut/machine-client";
-import { MobileHostProvider, type MobileHost, type YourMacProps } from "@manut/mobile-ui";
+import { MobileHostProvider, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps } from "@manut/mobile-ui";
 import {
   ChatTitle,
   HomeIcon,
+  MacIcon,
   MemberFace,
   MobileShell,
+  MoreAction,
+  MoreHub,
   MoreIcon,
   NeedsIcon,
   ShellDrawer,
+  WorkspaceIcon,
+  pinTab,
   useKeyboardInset,
+  usePrefs,
   useWide,
   type DrawerRow,
+  type MoreTile,
   type TabId,
 } from "@manut/mobile-ui/shell";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ManutThread, type ManutThreadProps } from "./ManutThread";
+import type { ApiMode } from "../api";
 import { MacTab } from "./mac/MacTab";
+import { createWebPrefsStore } from "./prefs";
 import type { PracticeBackend } from "./mac/practice";
 import type { AppStrings } from "./strings";
 
@@ -38,8 +47,15 @@ export type ShellView = "today" | "needs" | "chat" | "shops" | "mac" | "more";
 /// The page each view was opened from, for its Back button. A tab's root has none.
 const PARENT: Partial<Record<ShellView, ShellView>> = { needs: "today", shops: "more", mac: "more" };
 
-/// The tab a view belongs to.
-export function tabOfView(view: ShellView): TabId {
+/// The pinned tabs this app can open (item 339), by the store's names, each the view it opens. A pin the person made on another
+/// device or build that is not here is left out of the bar.
+const PINNABLE: Readonly<Record<string, ShellView>> = { needs: "needs", shops: "shops", machines: "mac" };
+const PIN_OF: Partial<Record<ShellView, string>> = { needs: "needs", shops: "shops", mac: "machines" };
+
+/// The tab a view belongs to: a view the person pinned is its own tab on the bar.
+export function tabOfView(view: ShellView, pinned: ReadonlySet<string> = new Set()): TabId {
+  const pin = PIN_OF[view];
+  if (pin && pinned.has(pin)) return pinTab(pin);
   return view === "today" || view === "needs" ? "home" : view === "chat" ? "manut" : "more";
 }
 
@@ -63,25 +79,44 @@ export interface OwnerShellProps {
   /// The Manut tab's conversation and the requests in it (item 342), for a signed-in person; null otherwise, when the
   /// Chat view shows the app's Chat view as before.
   thread?: Omit<ManutThreadProps, "s"> | null;
+  /// Practice mode keeps what a person pins in memory only and writes nothing; the real app keeps it on this device.
+  mode?: ApiMode;
+  /// A store to keep the pins in, for a test; else this app's own (src/app/prefs.ts).
+  prefs?: MobilePrefsStore;
 }
 
-/// The web's MobileHost: its Your Mac tab, with its own words, backend and Practice mode. No pinned tabs yet (item 335c's
-/// store keeps them) and no starting place (the web's pushes open the app on its address).
-function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null): MobileHost {
+/// The web's MobileHost: its Your Mac tab, with its own words, backend and Practice mode, and the store that keeps the pins
+/// (item 335c). No starting place (the web's pushes open the app on its address), and no Search or Settings until item 340.
+function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null, prefs: MobilePrefsStore): MobileHost {
   function YourMac({ machines, chats, now }: YourMacProps) {
     return <MacTab s={s} backend={backend} machines={machines} {...(chats === undefined ? {} : { chats })} practice={practice} now={now} />;
   }
-  return { YourMac };
+  return { YourMac, prefs };
 }
 
-export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, mac, thread = null }: OwnerShellProps) {
+export function OwnerShell(props: OwnerShellProps) {
+  // One store for as long as the mode stays the same, so the pins are read once and Practice's stay in memory.
+  const { mac, mode, prefs: given } = props;
+  const prefs = useMemo(() => given ?? createWebPrefsStore({ mode: mode ?? "live" }), [given, mode]);
+  const host = useMemo(() => webHost(props.s, mac.backend, mac.practice, prefs), [props.s, mac.backend, mac.practice, prefs]);
+  return (
+    <MobileHostProvider host={host}>
+      <Shell {...props} />
+    </MobileHostProvider>
+  );
+}
+
+function Shell({ s, view, signedIn, waiting, practice, notes, body, thread = null }: OwnerShellProps) {
   const w = s.shell;
   const wide = useWide();
   const keyboard = useKeyboardInset();
   const drawerId = useId();
   const [menu, setMenu] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
-  const host = useMemo(() => webHost(s, mac.backend, mac.practice), [s, mac.backend, mac.practice]);
+  const { prefs } = usePrefs();
+  // Where a view was opened from, where that is not its usual parent: Needs you from More's tile goes Back to More.
+  const [via, setVia] = useState<{ view: ShellView; from: ShellView } | null>(null);
+  const pinnedViews = new Set(prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id) && (signedIn || id === "machines")));
   const drawerOpen = !wide && menu;
 
   // A view opened takes the focus on its title, so a screen reader says where it is, and the drawer closes behind it.
@@ -106,8 +141,18 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
     mac: s.tabs.mac,
     more: w.more,
   };
-  const parent = PARENT[view];
-  const onTab = (tab: TabId) => go(tab === "home" ? "today" : tab === "manut" ? "chat" : "more");
+  const tab = tabOfView(view, pinnedViews);
+  // A pinned view is a root of its own: no Back.
+  const parent = tab.startsWith("pin:") ? undefined : via?.view === view ? via.from : PARENT[view];
+  const onTab = (to: TabId) => {
+    setVia(null);
+    go(to === "home" ? "today" : to === "manut" ? "chat" : to === "more" ? "more" : (PINNABLE[to.slice(4)] ?? "more"));
+  };
+  const pinnedTabs: PinnedTab[] = [...pinnedViews].map((id) =>
+    id === "needs"
+      ? { id, label: s.tabs.needs, ...(waiting > 0 ? { badge: waiting } : {}) }
+      : { id, label: id === "shops" ? w.workspaces : s.tabs.mac },
+  );
   const open = (to: ShellView) => () => {
     setMenu(false);
     go(to);
@@ -129,35 +174,55 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
     { id: "chat", label: w.manut, icon: <MemberFace member="manut" size={24} />, current: view === "chat", onClick: open("chat") },
     ...(signedIn ? [{ id: "shops", label: w.workspaces, icon: <MoreIcon />, current: view === "shops", onClick: open("shops") }] : []),
     { id: "mac", label: s.tabs.mac, icon: <MoreIcon />, current: view === "mac", onClick: open("mac") },
+    { id: "more", label: w.more, icon: <MoreIcon />, current: view === "more", onClick: open("more") },
   ];
   const drawerWords = { menu: w.menu, closeMenu: w.closeMenu };
 
-  const content =
-    view === "more" ? (
-      <ul className="pf-cards" data-testid="shell-more">
-        {signedIn && (
-          <li>
-            <button type="button" className="pf-card" onClick={open("shops")} data-testid="shell-more-shops">
-              <span className="pf-card-title">{w.workspaces}</span>
-            </button>
-          </li>
-        )}
-        <li>
-          <button type="button" className="pf-card" onClick={open("mac")} data-testid="shell-more-mac">
-            <span className="pf-card-title">{s.tabs.mac}</span>
-          </button>
-        </li>
-      </ul>
-    ) : (
-      body
-    );
+  // What exists now, and nothing that does not: Needs you and Workspaces once signed in, and Your machines always.
+  const openFromMore = (to: ShellView) => () => {
+    setVia({ view: to, from: "more" });
+    open(to)();
+  };
+  const tiles: MoreTile[] = [
+    ...(signedIn
+      ? ([
+          {
+            id: "needs",
+            title: s.tabs.needs,
+            hue: "arm",
+            icon: <NeedsIcon />,
+            ...(waiting > 0 ? { badge: waiting, name: `${s.tabs.needs}, ${s.needYou(waiting)}` } : {}),
+            open: openFromMore("needs"),
+          },
+          { id: "shops", title: w.workspaces, hue: "nok", icon: <WorkspaceIcon />, open: openFromMore("shops") },
+        ] satisfies MoreTile[])
+      : []),
+    { id: "machines", title: s.tabs.mac, hue: "kit", icon: <MacIcon />, open: openFromMore("mac") },
+  ];
+  const moreWords = {
+    more: w.more,
+    hint: w.moreHint,
+    pin: w.pin,
+    unpin: w.unpin,
+    options: w.options,
+    replaceTitle: w.replaceTitle,
+    replaceWith: w.replaceWith,
+    cancel: w.cancel,
+    pinned: w.pinned,
+    unpinned: w.unpinned,
+    search: w.search,
+    settings: w.settings,
+  };
 
   return (
-    <MobileHostProvider host={host}>
+    <>
       <MobileShell
         words={w}
-        tab={tabOfView(view)}
+        tab={tab}
+        pinned={pinnedTabs}
+        pinnable={(id) => Object.hasOwn(PINNABLE, id)}
         onTab={onTab}
+        action={view === "more" ? <MoreAction words={moreWords} /> : undefined}
         // The Chat view is the web's own chat with Manut, the companion (item 338): Manut's face and name float at the top
         // centre over the one blur, with no bar. For a signed-in person it holds the lifelong conversation with the requests
         // inline (item 342, ManutThread.tsx); before signing in, the app's Chat view as before.
@@ -178,15 +243,17 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         {view === "chat" && thread ? (
           // The conversation scrolls in its own scroller, read upwards a page at a time, with the composer at its foot.
           <ManutThread s={s} {...thread} />
+        ) : view === "more" ? (
+          <MoreHub words={moreWords} tiles={tiles} />
         ) : (
           <div className="pf-scroll">
             {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
             <div className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
-              {content}
+              {body}
             </div>
           </div>
         )}
       </MobileShell>
-    </MobileHostProvider>
+    </>
   );
 }

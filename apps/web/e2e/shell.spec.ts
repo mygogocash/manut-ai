@@ -49,7 +49,7 @@ const PLACES: Place[] = [
     name: "workspaces, opened from more",
     open: async (page) => {
       await page.getByTestId("shell-tab-more").tap();
-      await page.getByTestId("shell-more-shops").tap();
+      await page.getByTestId("more-tile-shops").tap();
     },
     shows: "Your workspaces",
   },

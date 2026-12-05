@@ -1,6 +1,11 @@
-// The drawer (item 330; machines.md, "Chat on the phone", step 2): New chat, Manut, Needs you, then the chats by day, then
-// More. On a phone it slides over the page from the left, from the menu or a swipe from the screen's edge, and a swipe
-// back, a tap outside it, its Close button or Escape closes it; on a tablet it stays open beside the page as a sidebar.
+// The drawer (item 330, redrawn by item 339; machines.md, "Chat on the phone", step 2; the owner's reference 14be3318): Home,
+// Manut, Needs you with its amber count and More; a Pinned section (the chats pinned on this phone, at most twenty, with See
+// all); the chats by day, a blue dot while one is working, an amber one while it waits, and the Mac's name when there is more
+// than one; and at its foot a floating New pill and a joined Search and Account pill. A swipe left on a chat offers Pin. It
+// offers no Remove: a Mac's chat has no remote removal (remote_gate_table.json has none), and `/app/` lists no chats yet.
+// On a phone it slides over the page from the left, from the menu or a swipe from the screen's edge, and a swipe back, a tap
+// outside it, its Close button or Escape closes it; on a tablet it stays open beside the page as a sidebar. Both are
+// translucent and blurred (frame.css), solid when the person asked for less transparency.
 //
 // On a phone it is always in the page and only slides out of the way (`data-open`, frame.css), so it moves on the
 // stylesheet's one panel-sliding transition (`--tr-slide`, docs/motion.md) and with reduced motion simply is or is not
@@ -10,16 +15,19 @@
 // out of their menu, not greyed (the design system's No permission pattern). New chat shows only where a Mac lets this
 // phone start one: Work, which the app allows since item 342 (apps/phone/src/grantFloor.ts) when the Mac gives it.
 import { BrandMark, Button } from "@manut/ui-kit";
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useMobileHost } from "../host";
+import { PINNED_SHOWN, chatPinId, pinnedChatsOf, toggleChat } from "../more/pins";
+import { usePrefs } from "../more/usePrefs";
 import type { MacStrings } from "../strings/mac";
 import { fill, type FrameWords } from "../strings/frame";
 import { keepTab } from "./AskSheet";
 import { MemberFace } from "./Face";
 import { useSwipe } from "./hooks";
-import { CloseIcon, MoreIcon, NeedsIcon, NewChatIcon } from "./icons";
+import { AccountIcon, CloseIcon, HomeIcon, MoreIcon, NeedsIcon, NewChatIcon, PinIcon, SearchIcon } from "./icons";
 import { byDay, samePlace, type ChatPlace, type PhoneChat } from "./model";
 
-export type Page = { readonly kind: "chat"; readonly place: ChatPlace } | { readonly kind: "home" | "manut" | "needs" | "more" | "new" };
+export type Page = { readonly kind: "chat"; readonly place: ChatPlace } | { readonly kind: "home" | "manut" | "needs" | "more" | "mac" | "new" };
 
 export const placeOf = (chat: PhoneChat): ChatPlace => ({ host: chat.host, chat: chat.row.chat });
 
@@ -52,6 +60,103 @@ function Row({ icon, label, name, current, badge, onClick, testId }: {
   );
 }
 
+const keyOf = (chat: PhoneChat): string => `${chat.host}\n${chat.row.chat}`;
+const pinIdOf = (chat: PhoneChat): string | null => chatPinId(chat.host, chat.row.chat);
+
+/** One chat of the drawer: the row that opens it, and under it, a swipe to the left away, what a person may do with it (Pin,
+ *  and only that: see the top of this file). The swipe is the row's own, so it does not close the drawer. A keyboard reaches
+ *  the same with the Left arrow, and a screen reader with the button that names the chat's actions. */
+function ChatItem({ chat, words, m, multi, here, pinned, canPin, open, setOpen, go, pin }: {
+  chat: PhoneChat;
+  words: FrameWords;
+  m: MacStrings;
+  multi: boolean;
+  here: boolean;
+  pinned: boolean;
+  canPin: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  go: () => void;
+  pin: () => void;
+}) {
+  const state = chat.row.state;
+  const swipe = useSwipe((way) => {
+    if (!canPin) return;
+    if (way === "close") setOpen(true);
+    else if (way === "open") setOpen(false);
+  });
+  const act = (e: KeyboardEvent) => {
+    if (!canPin) return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      setOpen(true);
+    } else if (e.key === "ArrowRight" || e.key === "Escape") {
+      if (open) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    }
+  };
+  return (
+    <li className="pf-swipe" data-open={open || undefined} data-testid="phone-chat-item">
+      {canPin && (
+        <div className="pf-swipe-acts" inert={!open || undefined}>
+          <button
+            type="button"
+            className="pf-act"
+            data-testid="phone-chat-pin"
+            onClick={() => {
+              setOpen(false);
+              pin();
+            }}
+          >
+            {pinned ? words["phone.unpinChat"] : words["phone.pinChat"]}
+          </button>
+        </div>
+      )}
+      <div
+        className="pf-swipe-row"
+        // The row's own drag, so the drawer's (a swipe left closes it) does not also hear this finger.
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          swipe.onPointerDown(e);
+        }}
+        onKeyDown={act}
+      >
+        <button
+          type="button"
+          className="pf-row pf-chat"
+          aria-current={here ? "page" : undefined}
+          data-chat={chat.row.chat}
+          data-state={state}
+          data-pinned={pinned || undefined}
+          onClick={() => {
+            if (open) setOpen(false);
+            else go();
+          }}
+        >
+          <span className="pf-row-main">
+            <span className="pf-row-title">{chat.row.title}</span>
+            {multi && chat.machine && <span className="pf-row-sub">{fill(words["phone.onMachine"], { machine: chat.machine })}</span>}
+          </span>
+          {state === "needs_you" && <span className="pf-dot" role="img" aria-label={m.states.needs_you} />}
+          {state === "working" && <span className="pf-dot pf-dot-work" role="img" aria-label={m.states.working} />}
+        </button>
+        {canPin && (
+          <button
+            type="button"
+            className="pf-act-sr k-vh"
+            aria-expanded={open}
+            aria-label={fill(words["phone.chatActions"], { title: chat.row.title })}
+            onClick={() => setOpen(!open)}
+          />
+        )}
+      </div>
+    </li>
+  );
+}
+
 export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
   m: MacStrings;
   words: FrameWords;
@@ -75,6 +180,11 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const base = useId();
+  const { onSearch, onSettings } = useMobileHost();
+  const { prefs, update } = usePrefs();
+  const [swiped, setSwiped] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const [said, setSaid] = useState("");
   const waiting = chats.filter((c) => c.row.state === "needs_you").length;
   const swipe = useSwipe((way) => {
     if (modal && open && way === "close") close();
@@ -82,7 +192,43 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
   // Opened over the page, the drawer takes the focus on its first row, so the next swipe or Tab is in it.
   useEffect(() => {
     if (modal && open) panel.current?.querySelector<HTMLElement>(".pf-row")?.focus();
+    if (!open) setSwiped(null);
   }, [modal, open]);
+  const pinnedChats = pinnedChatsOf(chats, prefs.pinnedIds, pinIdOf);
+  // A pinned chat is listed once, under Pinned, and not again among the days.
+  const pinnedKeys = new Set(pinnedChats.map(keyOf));
+  const others = chats.filter((c) => !pinnedKeys.has(keyOf(c)));
+  const shown = all ? pinnedChats : pinnedChats.slice(0, PINNED_SHOWN);
+  const pinOf = (chat: PhoneChat) => {
+    const pinId = pinIdOf(chat);
+    if (pinId === null) return;
+    const next = toggleChat(prefs.pinnedIds, pinId);
+    if (next.full) setSaid(words["phone.pinsFull"]);
+    else {
+      setSaid("");
+      update({ pinnedIds: next.ids });
+    }
+  };
+  const item = (chat: PhoneChat) => {
+    const key = keyOf(chat);
+    const pinId = pinIdOf(chat);
+    return (
+      <ChatItem
+        key={key}
+        chat={chat}
+        words={words}
+        m={m}
+        multi={multi}
+        here={page?.kind === "chat" && samePlace(page.place, placeOf(chat))}
+        pinned={pinId !== null && prefs.pinnedIds.includes(pinId)}
+        canPin={pinId !== null}
+        open={swiped === key}
+        setOpen={(on) => setSwiped(on ? key : (was) => (was === key ? null : was))}
+        go={() => go({ kind: "chat", place: placeOf(chat) })}
+        pin={() => pinOf(chat)}
+      />
+    );
+  };
   const nav = (
     <nav aria-label={words["phone.menu"]} className="pf-nav">
       <div className="pf-dhead">
@@ -95,11 +241,9 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
         )}
       </div>
       <ul className="pf-rows">
-        {canStart && (
-          <li>
-            <Row icon={<NewChatIcon />} label={words["phone.newChat"]} current={page?.kind === "new"} onClick={() => go({ kind: "new" })} testId="phone-row-new" />
-          </li>
-        )}
+        <li>
+          <Row icon={<HomeIcon />} label={words["phone.home"]} current={page?.kind === "home"} onClick={() => go({ kind: "home" })} testId="phone-row-home" />
+        </li>
         <li>
           <Row icon={<MemberFace member="manut" size={24} />} label={words["phone.manut"]} current={page?.kind === "manut"} onClick={() => go({ kind: "manut" })} testId="phone-row-manut" />
         </li>
@@ -114,42 +258,66 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
             testId="phone-row-needs"
           />
         </li>
-      </ul>
-      {byDay(chats, now).map(({ day, chats: rows }) => (
-        <section key={day} aria-labelledby={`${base}-${day}`}>
-          <h2 id={`${base}-${day}`} className="pf-day">
-            {words[`phone.${day}`]}
-          </h2>
-          <ul className="pf-rows">
-            {rows.map((chat) => {
-              const here = page?.kind === "chat" && samePlace(page.place, placeOf(chat));
-              const needs = chat.row.state === "needs_you";
-              return (
-                <li key={`${chat.host}\n${chat.row.chat}`}>
-                  <button
-                    type="button"
-                    className="pf-row pf-chat"
-                    aria-current={here ? "page" : undefined}
-                    data-chat={chat.row.chat}
-                    onClick={() => go({ kind: "chat", place: placeOf(chat) })}
-                  >
-                    <span className="pf-row-main">
-                      <span className="pf-row-title">{chat.row.title}</span>
-                      {multi && chat.machine && <span className="pf-row-sub">{fill(words["phone.onMachine"], { machine: chat.machine })}</span>}
-                    </span>
-                    {needs && <span className="pf-dot" role="img" aria-label={m.states.needs_you} />}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
-      <ul className="pf-rows pf-rows-end">
         <li>
           <Row icon={<MoreIcon />} label={words["phone.more"]} current={page?.kind === "more"} onClick={() => go({ kind: "more" })} testId="phone-row-more" />
         </li>
       </ul>
+      {pinnedChats.length > 0 && (
+        <section aria-labelledby={`${base}-pinned`} data-testid="phone-pinned">
+          <h2 id={`${base}-pinned`} className="pf-day">
+            <span className="pf-day-icon">
+              <PinIcon />
+            </span>
+            {words["phone.pinned"]}
+          </h2>
+          <ul className="pf-rows">{shown.map(item)}</ul>
+          {pinnedChats.length > PINNED_SHOWN && (
+            <button type="button" className="pf-row pf-seeall" aria-expanded={all} onClick={() => setAll(!all)} data-testid="phone-pinned-all">
+              {all ? words["phone.showLess"] : words["phone.seeAll"]}
+            </button>
+          )}
+        </section>
+      )}
+      {said && (
+        <p className="pf-said" role="status" data-testid="phone-pins-full">
+          {said}
+        </p>
+      )}
+      {others.length > 0 && <h2 className="pf-day pf-chats">{words["phone.chats"]}</h2>}
+      {byDay(others, now).map(({ day, chats: rows }) => (
+        <section key={day} aria-labelledby={`${base}-${day}`}>
+          <h3 id={`${base}-${day}`} className="pf-day pf-day-sub">
+            {words[`phone.${day}`]}
+          </h3>
+          <ul className="pf-rows">{rows.map(item)}</ul>
+        </section>
+      ))}
+      {(canStart || onSearch || onSettings) && (
+        <div className="pf-dfoot">
+          {canStart ? (
+            <button type="button" className="pf-new" onClick={() => go({ kind: "new" })} data-testid="phone-row-new" aria-current={page?.kind === "new" ? "page" : undefined}>
+              <NewChatIcon />
+              <span>{words["phone.newChat"]}</span>
+            </button>
+          ) : (
+            <span />
+          )}
+          {(onSearch || onSettings) && (
+            <div className="pf-join">
+              {onSearch && (
+                <button type="button" className="pf-join-btn" aria-label={words["phone.search"]} onClick={onSearch} data-testid="phone-drawer-search">
+                  <SearchIcon />
+                </button>
+              )}
+              {onSettings && (
+                <button type="button" className="pf-join-btn" aria-label={words["phone.account"]} onClick={onSettings} data-testid="phone-drawer-account">
+                  <AccountIcon />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </nav>
   );
   if (!modal) {

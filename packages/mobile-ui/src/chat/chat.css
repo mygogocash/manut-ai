@@ -131,7 +131,8 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 48px;
-  max-height: 9.5em;
+  /* About six lines at the default size, in px so the touch-target gate (rule 5) can read that it never caps under 48px. */
+  max-height: 144px;
   margin: 0;
   padding: 12px 0;
   border: 0;

@@ -19,6 +19,7 @@ it is named for the device's role, not one platform.
 | `src/host.tsx` | The app's `MobileHost` (item 335b): the shared chat-first frame from `@manut/mobile-ui/frame` (`packages/mobile-ui`, whose README says what each file is), with the web's Your Mac tab as the page it shows before pairing and on More, drawn from this app's words, backend and Practice mode |
 | `src/setup.ts` | The API the build may reach, the name the app pairs by, the live backend and Practice mode's pretend Mac |
 | `src/keychain.ts` | The vault the shared client asks for, over the plugin's one Keychain item, in the desktop's record format |
+| `src/prefs.ts` | Strictly allowlisted non-secret UI preferences over the `manut-prefs` UserDefaults plugin (item 335c), with an in-memory fallback in Practice mode and jsdom |
 | `src/nativePush.ts` | The shared client's `NativePush` over the push plugin: the device token and the Live Activity's tokens for the Mac, and the app's own activity on iOS 17.0 and 17.1 |
 | `src/grantFloor.ts` | Work at most (start a chat, send) where the Mac gives it, never Terminal, Manage or what stays on the machine (item 342, Gate G4), at the one road every request takes |
 | `src/passkeys.ts` | The passkey seam that item 243 fills |
@@ -27,6 +28,7 @@ it is named for the device's role, not one platform.
 | `spike/` | Item 240's spikes: Web Crypto, the secure context, the channel's handshake and Practice mode in the iOS web view |
 | `src-tauri/` | The Tauri shell: `tauri.conf.json` (the content policy, iOS 17), `capabilities/default.json`, and `gen/apple`, the Xcode project, with its `Info.plist`, entitlements and icon set |
 | `src-tauri/vault/` | The Keychain plugin: the crate (`src`, `build.rs`, `permissions`), its Swift plugin (`ios`) and the Keychain logic as a Swift package of its own (`core`), tested on any Mac |
+| `src-tauri/prefs/` | The non-secret UI preferences plugin (item 335c), laid out as the vault is: UserDefaults persistence in its Swift plugin (`ios`) without touching Keychain or Face ID, and PrefsCore (`core`), the allowlist validator and JSON codec, tested on any Mac |
 | `src-tauri/push/` | The push plugin (items 241 and 242), laid out as the vault is: Apple's registration and ActivityKit's tokens in its Swift plugin (`ios`), and PushCore (`core`), the activity's content, words and token forms, which the widget extension links too |
 | `src-tauri/gen/apple/ManutActivity/` | The Live Activity's widget extension (`co.gogocash.gogocode.liveactivity`): its Lock Screen and Dynamic Island layouts |
 | `src-tauri/gen/apple/LiveWords/` | The activity's words in the app's four languages, written from the dictionaries by `test/liveWords.test.ts` (`UPDATE_LIVE_WORDS=1`) |
@@ -39,6 +41,7 @@ it is named for the device's role, not one platform.
 pnpm --filter @manut/phone test                              # vitest, in jsdom
 pnpm --filter @manut/phone typecheck
 (cd apps/phone/src-tauri/vault/core && swift test)          # the Keychain logic, against a stand-in Keychain
+(cd apps/phone/src-tauri/prefs/core && swift test)          # non-secret UI prefs allowlist and codec, against a stand-in store
 (cd apps/phone/src-tauri/push/core && swift test)           # the Live Activity's content, words and token forms
 node apps/phone/scripts/ios-sim.mjs --tour                   # build, run in the iPhone Simulator, screenshot each stop
 node apps/phone/scripts/ios-sim.mjs --tour --no-build --device "iPad Air 11-inch (M4)"

@@ -12,3 +12,6 @@ export { MemberFace } from "../frame/Face";
 // The chat's floating title (item 338), which the web's `/app/` puts over its own chat with Manut, the companion.
 export { ChatTitle } from "../chat/ChatTitle";
 export { Composer, MESSAGE_MAX } from "../chat/Composer";
+export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
+export { moreWordsOf, type MoreWords } from "../strings/frame";
+export { MacIcon, WorkspaceIcon } from "../frame/icons";

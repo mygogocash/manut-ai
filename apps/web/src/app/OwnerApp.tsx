@@ -365,6 +365,7 @@ export function OwnerApp() {
               onAnswer: (ask, effect) => void answer(ask, effect),
               onPassedOn: () => void read(),
             } : null}
+            mode={mode}
           />
         </Suspense>
       </div>
