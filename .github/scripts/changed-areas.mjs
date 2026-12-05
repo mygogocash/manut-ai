@@ -76,9 +76,9 @@ export const integrates = (branch) => branch === "main" || branch === "alpha" ||
 /** The Desktop Rust job's legs, which ci.yml's `rust` job reads from What changed's `rust_matrix`: Linux runs every test
  *  in one job, and macOS runs them in two halves side by side (item 180). */
 export const RUST_LEGS = [
-  { label: "ubuntu-latest", os: "ubuntu-latest", half: "all" },
-  { label: "macos-latest, 1 of 2", os: "macos-latest", half: "named" },
-  { label: "macos-latest, 2 of 2", os: "macos-latest", half: "rest" },
+  { label: "Linux", os: "depot-ubuntu-24.04-8", half: "all" },
+  { label: "macOS, 1 of 2", os: "depot-macos-latest", half: "named" },
+  { label: "macOS, 2 of 2", os: "depot-macos-latest", half: "rest" },
 ];
 
 /** The legs a run checks Rust on (item 201, the owner, 2 Dec 2026). Every leg runs on a push to main, alpha or a pilot
@@ -91,7 +91,7 @@ export const RUST_LEGS = [
 export function rustLegs(run, payload) {
   const everyLeg = (CHECKED.has(run.event) && integrates(run.branch)) ||
     (run.event === "pull_request" && payload?.pull_request?.base?.ref === "main");
-  return everyLeg ? RUST_LEGS : RUST_LEGS.filter((leg) => leg.os === "ubuntu-latest");
+  return everyLeg ? RUST_LEGS : RUST_LEGS.filter((leg) => leg.os === "depot-ubuntu-24.04-8");
 }
 
 /** What one changed file needs, or null for a file no rule names, which needs everything. The first rule that matches
