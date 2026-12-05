@@ -113,4 +113,70 @@ describe("the job canvas, mounted", () => {
     await settle();
     expect(q("canvas-tag")!.textContent).toBe("Stopped");
   });
+
+  it("drops a refresh that a newer poll has overtaken, so a slow old 'working' never replaces the 'done' that came after it", async () => {
+    vi.useFakeTimers();
+    const working = await demoJob("weekend-replies");
+    const done: Job = { ...working, stage: "checked" };
+    let landOld: (j: Job) => void = () => {};
+    // the first read shows the job working; the refresh after a Stop that failed hangs; the poll after it says done
+    const reads = vi
+      .spyOn(getStore().actions, "missionJob")
+      .mockResolvedValueOnce(working)
+      .mockImplementationOnce(() => new Promise<Job>((d) => (landOld = d)))
+      .mockResolvedValue(done);
+    vi.spyOn(getStore().actions, "missionStop").mockRejectedValue(new Error("no answer"));
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+    act(() => q("job-stop")!.click());
+    await settle();
+    expect(reads).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      vi.advanceTimersByTime(5_000);
+    });
+    await settle();
+    expect(q("canvas-tag")!.textContent).toBe("Done");
+    landOld(working);
+    await settle();
+    expect(q("canvas-tag")!.textContent).toBe("Done");
+  });
+
+  it("closes itself when Open the request goes to Needs you from over the page, and stays open beside it", async () => {
+    const job = await demoJob("teaser-post");
+    vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
+    for (const covers of [false, true]) {
+      getStore().actions.openCanvas({ kind: "draft", job: job.id });
+      act(() => root.render(<JobCanvas canvas={{ kind: "draft", job: job.id }} covers={covers} />));
+      await settle();
+      act(() => q("canvas-open-needs")!.click());
+      expect(getStore().getSnapshot().ui.canvas === null).toBe(covers);
+      act(() => root.render(null));
+    }
+  });
+
+  it("starts no second periodic read while one is still on its way, so a slow runtime still updates the canvas", async () => {
+    vi.useFakeTimers();
+    const working = await demoJob("weekend-replies");
+    const done: Job = { ...working, stage: "checked" };
+    let land: (j: Job) => void = () => {};
+    const reads = vi
+      .spyOn(getStore().actions, "missionJob")
+      .mockResolvedValueOnce(working)
+      .mockImplementationOnce(() => new Promise<Job>((d) => (land = d)))
+      .mockResolvedValue(working);
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+    await act(async () => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(reads).toHaveBeenCalledTimes(2);
+    // the next tick comes before the answer: it waits for the read on its way
+    await act(async () => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(reads).toHaveBeenCalledTimes(2);
+    land(done);
+    await settle();
+    expect(q("canvas-tag")!.textContent).toBe("Done");
+  });
 });

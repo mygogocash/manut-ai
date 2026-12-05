@@ -85,6 +85,12 @@ export function CanvasPane({ label, onClose, inert, shows, onOver, children }: C
   useEffect(() => {
     onOver?.(over);
   }, [over, onOver]);
+  // A room that narrows while the focus is on the divider (which goes) or the chat's box (which goes inert) would leave it on
+  // the body, where Esc cannot close the canvas, so the focus moves in when the covering begins (CodeRabbit on #527).
+  useEffect(() => {
+    const el = pane.current;
+    if (over && el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+  }, [over]);
   useEffect(() => () => onOver?.(false), [onOver]);
   const shown = width !== null && measured !== null && !over ? clampCanvas(width, measured) : null;
   const paneW = () => pane.current?.getBoundingClientRect().width ?? 0;

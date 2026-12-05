@@ -57,14 +57,18 @@ export function stepSaid(step: Pick<CanvasStep, "state" | "words">): string {
 
 /** The step the canvas announces politely as it changes: the work under way first, then the newest wait (the owner's yes is
  *  the last row), and only when neither is left the newest step that failed or was cut short. An earlier failed attempt is
- *  history, so a live attempt after it is the one announced. Null when every step is done, so a finished job announces
- *  nothing more. */
+ *  history, so a live attempt after it is the one announced, and so is a retry that finished: the newest step decides, and an
+ *  old failure before a step that is done is not announced over it (CodeRabbit on #527). Null when that newest step is done,
+ *  so a finished job announces nothing more. */
 export function liveStep(steps: readonly CanvasStep[]): CanvasStep | null {
   const newest = (...states: StepState[]) => {
     for (let i = steps.length - 1; i >= 0; i--) if (states.includes(steps[i].state)) return steps[i];
     return null;
   };
-  return newest("current") ?? newest("waiting") ?? newest("failed", "stopped");
+  const live = newest("current") ?? newest("waiting");
+  if (live) return live;
+  const last = newest("failed", "stopped", "done");
+  return last && last.state !== "done" ? last : null;
 }
 
 /** The tag in the canvas's header, in the kit's tones: blue works, amber waits on the owner, green is done, red needs a look. */

@@ -191,6 +191,17 @@ describe("the canvas pane", () => {
     expect(document.activeElement).toBe(q("inner"));
   });
 
+  it("takes the focus when the room narrows and it begins to cover the page while the focus is on the chat's box, so Esc still reaches it", () => {
+    draw("job:a", <p />);
+    q("composer").focus();
+    host.querySelector<HTMLElement>('[data-testid="stage"]')!.getBoundingClientRect = () => ({ width: 600 }) as DOMRect;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(q("canvas").dataset.over).toBe("true");
+    expect(document.activeElement).toBe(q("canvas"));
+  });
+
   it("says when it covers the page in a room too narrow for both, so the page takes no focus, and that it no longer does when it closes", () => {
     const onOver = vi.fn();
     draw("job:a", <p />, onOver);

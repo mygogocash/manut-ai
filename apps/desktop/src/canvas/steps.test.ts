@@ -79,6 +79,8 @@ describe("what a screen reader hears, and what is announced", () => {
     expect(liveStep([failed, { ...done, words: "Waiting for your yes", state: "waiting" }])?.words).toBe("Waiting for your yes");
     expect(liveStep([done, failed])?.words).toBe("budget");
     expect(liveStep([failed, { ...done, words: "cut", state: "stopped" }])?.words).toBe("cut");
+    // a retry that finished is announced as nothing more, not as the failure before it
+    expect(liveStep([failed, { ...done, words: "retry" }])).toBeNull();
   });
 });
 

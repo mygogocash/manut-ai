@@ -707,8 +707,14 @@ export function JobView(p: JobViewProps) {
   );
 }
 
-export function JobCanvas({ canvas }: { canvas: CanvasRef }) {
+export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; covers?: boolean }) {
   const s = useStore();
+  // A page opened from a canvas that covers the page would stay hidden under it, so the canvas closes; beside the page it stays
+  // open (CodeRabbit on #527).
+  const goTo = (page: "needs" | "team") => {
+    s.openPage(page);
+    if (covers) s.closeCanvas();
+  };
   const id = canvas.job;
   const conn = useConnection();
   const [state, setState] = useState<Load<Job>>(LOADING);
@@ -745,10 +751,11 @@ export function JobCanvas({ canvas }: { canvas: CanvasRef }) {
 
   // CanvasHost draws one of these per job (its key), so another job starts afresh, from its loading state, with no panel open.
   useEffect(() => {
-    readGen.current += 1;
+    const gen = ++readGen.current;
     let live = true;
     void load(() => getStore().actions.missionJob(id)).then((r) => {
-      if (live) setState(r);
+      // A poll that started after this read is newer, so a slow answer here never replaces it (CodeRabbit on #527).
+      if (live && readGen.current === gen) setState(r);
     });
     return () => {
       live = false;
@@ -763,11 +770,21 @@ export function JobCanvas({ canvas }: { canvas: CanvasRef }) {
   // keeps what was shown, as the offline state promises ("this view will catch up").
   useEffect(() => {
     if (!going) return;
+    // One periodic read at a time: a tick that finds the last read still on its way waits for the next one, so a runtime that
+    // answers in more than 5 seconds is not starved by every tick moving the generation on before its answer lands (CodeRabbit
+    // on #527). A read ends this guard whether it worked or not.
+    let busy = false;
     const h = setInterval(() => {
+      if (busy) return;
+      busy = true;
       const gen = ++readGen.current;
-      void load(() => getStore().actions.missionJob(id)).then((r) => {
-        if (r.kind === "ready" && shown.current === id && readGen.current === gen) setState(r);
-      });
+      void load(() => getStore().actions.missionJob(id))
+        .then((r) => {
+          if (r.kind === "ready" && shown.current === id && readGen.current === gen) setState(r);
+        })
+        .finally(() => {
+          busy = false;
+        });
     }, REREAD_MS);
     return () => clearInterval(h);
   }, [going, id]);
@@ -918,8 +935,8 @@ export function JobCanvas({ canvas }: { canvas: CanvasRef }) {
       nowMs={Date.now()}
       onClose={() => s.closeCanvas()}
       offline={conn.offline}
-      onNeeds={() => s.openPage("needs")}
-      onPauseAll={() => s.openPage("team")}
+      onNeeds={() => goTo("needs")}
+      onPauseAll={() => goTo("team")}
       openStep={openStep}
       onStep={setOpenStep}
       allSteps={allSteps}
