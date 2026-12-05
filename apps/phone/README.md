@@ -20,6 +20,7 @@ it is named for the device's role, not one platform.
 | `src/setup.ts` | The API the build may reach, the name the app pairs by, the live backend and Practice mode's pretend Mac |
 | `src/keychain.ts` | The vault the shared client asks for, over the plugin's one Keychain item, in the desktop's record format |
 | `src/nativePush.ts` | The shared client's `NativePush` over the push plugin: the device token and the Live Activity's tokens for the Mac, and the app's own activity on iOS 17.0 and 17.1 |
+| `src/voice.ts` | The phone's voice (item 346a): `@manut/voice`'s Ears and Mouth over the voice plugin, which the host hands the views as `MobileHost.voice` |
 | `src/answerOnly.ts` | Watch and Answer only (the design's question 6), at the one road every request takes |
 | `src/passkeys.ts` | The passkey seam that item 243 fills |
 | `src/strings.ts` | The app's words, and the pages' few words about a browser or a tab said for the app |
@@ -28,6 +29,7 @@ it is named for the device's role, not one platform.
 | `src-tauri/` | The Tauri shell: `tauri.conf.json` (the content policy, iOS 17), `capabilities/default.json`, and `gen/apple`, the Xcode project, with its `Info.plist`, entitlements and icon set |
 | `src-tauri/vault/` | The Keychain plugin: the crate (`src`, `build.rs`, `permissions`), its Swift plugin (`ios`) and the Keychain logic as a Swift package of its own (`core`), tested on any Mac |
 | `src-tauri/push/` | The push plugin (items 241 and 242), laid out as the vault is: Apple's registration and ActivityKit's tokens in its Swift plugin (`ios`), and PushCore (`core`), the activity's content, words and token forms, which the widget extension links too |
+| `src-tauri/voice/` | The voice plugin (item 346a), laid out as the vault is: `SFSpeechRecognizer` and `AVSpeechSynthesizer` in its Swift plugin (`ios`), and VoiceCore (`core`), the languages, permissions, route and turns, tested on any Mac (`docs/voice.md`, "The phone and the web") |
 | `src-tauri/gen/apple/ManutActivity/` | The Live Activity's widget extension (`co.gogocash.gogocode.liveactivity`): its Lock Screen and Dynamic Island layouts |
 | `src-tauri/gen/apple/LiveWords/` | The activity's words in the app's four languages, written from the dictionaries by `test/liveWords.test.ts` (`UPDATE_LIVE_WORDS=1`) |
 | `scripts/ios-sim.mjs` | Builds for the Simulator, runs the app, the spikes or the tour there, and keeps screenshots |
@@ -40,6 +42,7 @@ pnpm --filter @manut/phone test                              # vitest, in jsdom
 pnpm --filter @manut/phone typecheck
 (cd apps/phone/src-tauri/vault/core && swift test)          # the Keychain logic, against a stand-in Keychain
 (cd apps/phone/src-tauri/push/core && swift test)           # the Live Activity's content, words and token forms
+(cd apps/phone/src-tauri/voice/core && swift test)          # voice's languages, route, turns, and that it records nothing
 node apps/phone/scripts/ios-sim.mjs --tour                   # build, run in the iPhone Simulator, screenshot each stop
 node apps/phone/scripts/ios-sim.mjs --tour --no-build --device "iPad Air 11-inch (M4)"
 node apps/phone/scripts/ios-sim.mjs --spike                  # the spikes, in the Simulator's web view
