@@ -120,3 +120,24 @@ describe("the drawer's focus", () => {
     expect(document.activeElement).toBe(menu);
   });
 });
+
+describe("the page's heading", () => {
+  const drawWith = (body: React.ReactNode, view: ShellView = "needs") => {
+    const pretend = practiceBackend();
+    return render(<OwnerShell s={s} view={view} signedIn waiting={0} practice={null} body={body} mac={{ backend: pretend, practice: pretend }} />);
+  };
+
+  it("is the one level-one heading a screen reader hears when the page draws its own, the shell's title staying on screen", () => {
+    drawWith(<h1>{s.needsTitle}</h1>);
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([s.needsTitle]);
+    const title = screen.getByTestId("phone-title");
+    expect(title.getAttribute("aria-hidden")).toBe("true");
+    expect(title.textContent).toBe(s.tabs.needs);
+  });
+
+  it("is the shell's title when the page draws none", () => {
+    drawWith(<p>no heading</p>, "more");
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([s.shell.more]);
+    expect(screen.getByTestId("phone-title").getAttribute("aria-hidden")).toBeNull();
+  });
+});

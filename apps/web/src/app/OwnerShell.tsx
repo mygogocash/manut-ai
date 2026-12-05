@@ -23,7 +23,7 @@ import {
   type HomeCard,
   type TabId,
 } from "@manut/mobile-ui/shell";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MacTab } from "./mac/MacTab";
 import type { PracticeBackend } from "./mac/practice";
 import type { AppStrings } from "./strings";
@@ -95,6 +95,17 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
   const drawerId = useId();
   const [menu, setMenu] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  // Whether the page on screen draws its own level-one heading (Needs you, Workspaces, Your machines). If so that is the
+  // heading a screen reader hears, and the shell's title, still visible, is hidden from it so the name is not said twice.
+  const [ownHeading, setOwnHeading] = useState(false);
+  // Run after every render on purpose: what the page draws can change with no prop of this component changing (Your machines
+  // draws its heading only once it has loaded). The setState is guarded, so it settles after one more pass.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    const has = page.current?.querySelector("h1") != null;
+    if (has !== ownHeading) setOwnHeading(has);
+  });
   const host = useMemo(() => webHost(s, mac.backend, mac.practice), [s, mac.backend, mac.practice]);
   const drawerOpen = !wide && menu;
 
@@ -106,7 +117,10 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
       first.current = false;
       return;
     }
-    title.current?.focus();
+    // The page's own heading takes it when there is one (it is only focusable by script once given a tabindex).
+    const own = page.current?.querySelector<HTMLElement>("h1");
+    if (own) own.tabIndex = -1;
+    (own ?? title.current)?.focus();
   }, [view]);
   useEffect(() => {
     if (wide) setMenu(false);
@@ -209,6 +223,7 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         title={view === "chat" ? <ChatTitle companion name={w.manut} title={w.manut} /> : titleOf[view]}
         float={view === "chat"}
         titleRef={title}
+        titleHidden={ownHeading}
         back={parent ? () => go(parent) : null}
         menu={wide ? null : { open: menu, controls: drawerId, onOpen: () => setMenu(true) }}
         practice={practice ? { note: practice } : null}
@@ -226,7 +241,7 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         {homeView ?? (
           <div className="pf-scroll">
             {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
-            <div className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
+            <div ref={page} className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
               {content}
             </div>
           </div>
