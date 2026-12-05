@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { t, type Key } from "../i18n";
 import { Modes } from "./window/controls";
 import { getVoiceEngines, voiceOffered, type MacVoice } from "../voice/engine";
-import { onPrefs, readPrefs, savePrefs, SPOKEN, spokenName, type Access, type HearStatus, type Spoken, type VoicePrefs, type Where } from "../voice/voice";
+import { onPrefs, readPrefs, readStoredPrefs, savePrefs, SPOKEN, spokenName, type Access, type HearStatus, type Spoken, type VoicePrefs, type Where } from "../voice/voice";
 import { Row } from "./DevRow";
 import { SavedRow } from "./window/SavedRow";
 import { useRowSave } from "./window/rowSave";
@@ -176,11 +176,13 @@ export function VoicePage() {
       voices={voicesFor(voices, prefs.lang)}
       // savePrefs swallows a storage that refuses, so each choice is read back before the row says Saved (CodeRabbit and Qodo on #478);
       // the controls follow what is kept, as the Sounds page's do
-      onLang={(lang) => kept(() => savePrefs({ lang }), () => readPrefs().lang, lang, () => setPrefs(readPrefs()))}
-      onWhere={(where) => kept(() => savePrefs({ where }), () => readPrefs().where, where, () => setPrefs(readPrefs()))}
+      // The read-back is of the storage alone: readPrefs answers a refused choice from memory (so the consent lasts the session), which
+      // would read as kept (CodeRabbit on #512).
+      onLang={(lang) => kept(() => savePrefs({ lang }), () => readStoredPrefs().lang, lang, () => setPrefs(readStoredPrefs()))}
+      onWhere={(where) => kept(() => savePrefs({ where }), () => readStoredPrefs().where, where, () => setPrefs(readStoredPrefs()))}
       onVoice={(id) => {
         const lang = prefs.lang;
-        kept(() => savePrefs({ voices: { ...prefs.voices, [lang]: id || undefined } }), () => readPrefs().voices[lang] ?? "", id || "", () => setPrefs(readPrefs()));
+        kept(() => savePrefs({ voices: { ...prefs.voices, [lang]: id || undefined } }), () => readStoredPrefs().voices[lang] ?? "", id || "", () => setPrefs(readStoredPrefs()));
       }}
     />
   );

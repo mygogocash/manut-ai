@@ -1,0 +1,8 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+The phone's camera QR reader: open one full-screen scan for a pairing code, from a person's tap, and close it again.
+The camera is asked for only then, and no frame leaves the reader.
+"""
+permissions = ["allow-scan", "allow-dismiss"]

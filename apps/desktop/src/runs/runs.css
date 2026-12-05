@@ -120,7 +120,7 @@
 }
 .rn-n {
   flex: none;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -132,7 +132,7 @@
   margin: -6px 4px 12px;
   padding: 2px 4px;
   border-radius: var(--r-sm);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .rn-toggle {
@@ -152,7 +152,7 @@
    12px down to the plan */
 .rn > .pn-sec:first-child {
   margin-bottom: 12px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .rn > .pn-sec:first-child .pn-ref {
@@ -180,7 +180,7 @@
   gap: 4px;
   width: 52px;
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
 }
 
 /* ---------------------------------------------------------------- the selected run (panel) */
@@ -874,7 +874,7 @@
   border: 1px solid var(--line);
   border-radius: var(--r);
   background: var(--bv-surface);
-  font: 400 var(--fs-11-5)/1 var(--font);
+  font: 400 var(--fs-12)/1 var(--font);
   color: var(--muted);
   cursor: default;
 }
@@ -942,7 +942,7 @@
   align-items: center;
   gap: 4px 12px;
   margin: 6px 0 0;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .rn-word {
@@ -960,7 +960,7 @@
 }
 .rn-reason {
   margin: 8px 0 0;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   line-height: 1.45;
   color: var(--muted);
 }
@@ -999,7 +999,7 @@
   margin: 8px 0 0;
   padding: 0;
   list-style: none;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .rn-sum,
@@ -1020,15 +1020,15 @@
 }
 .rn-md pre {
   overflow-x: auto;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
 }
 .rn-md code {
   font-family: var(--mono);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
 }
 .rn-none {
   margin: 8px 0 0;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .rn-ask {
@@ -1036,7 +1036,7 @@
   align-items: center;
   gap: 8px;
   margin-top: 12px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .rn-askb {
@@ -1045,7 +1045,7 @@
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--body);
 }
 .rn-askb:hover {
@@ -1057,7 +1057,7 @@
 .act-dag .act-dag-st {
   margin-left: auto;
   padding-left: 12px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .act-dag .act-dag-st.working {
@@ -1068,14 +1068,14 @@
 }
 .act-dag .act-dag-open {
   flex: none;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--link);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .act-dag code {
   font-family: var(--mono);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
 }
 
 /* a run its record still calls running, quiet for a day: no live dot, the row and its time muted */
@@ -1104,7 +1104,7 @@
 }
 .rn-empty code {
   font-family: var(--mono);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
 }
 .rn-empty > :first-child {
   color: var(--body);

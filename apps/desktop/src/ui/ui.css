@@ -245,3 +245,20 @@ button.ui-pill:hover {
   font-weight: 400;
   color: var(--aui-muted);
 }
+/* The job progress bar (Progress.tsx): the same 4px track as the usage meter. The fill grows once on appearing and then
+   glides to its width; the reduced-motion rule in theme/motion.css makes both instant. */
+.ui-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.ui-progress > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--muted);
+  transform-origin: left center;
+  animation: var(--anim-fill);
+  transition: width var(--move-fill) var(--ease-plain);
+}

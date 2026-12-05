@@ -33,6 +33,7 @@ export const home: Record<keyof typeof en, string> = {
   "home.seeHistory": "查看历史记录",
   "home.sendOpens": "发送并打开聊天（{mod}Enter 发送并留在这里）",
   "home.sendStays": "发送并留在这里（{mod}Enter 发送并打开聊天）",
+  "home.sendLane": "在这台 Mac 的 {folder} 中用 {agent} 开始一个泳道并打开",
   "home.started": "已发给 {name}：{words}",
   "home.open": "打开",
   "home.brand": "Manut AI",
