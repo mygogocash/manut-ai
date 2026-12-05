@@ -6,7 +6,7 @@ import type { ApprovalAsk, AskState, MacRemote } from "@manut/machine-client";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AskSheet, keepTab } from "../src/frame/AskSheet";
-import { phoneStrings, phoneWords } from "../src/strings";
+import { phoneStrings, phoneWords } from "./words";
 
 const m = phoneStrings().mac;
 const f = phoneWords.frame;

@@ -1,16 +1,15 @@
 // The pages the drawer opens besides a chat (item 330): Manut's, which is the greeting the app opens on when there is no
 // chat; Needs you, every chat that waits on the person, oldest first; and More, the Your Mac page as it was, with the
 // Macs, pairing another, and each Mac's own controls.
-import type { MacBackend, Machines } from "@manut/machine-client";
-import { Banner, Button, EmptyState, Skeleton, Tag, type TagTone } from "@manut/ui-kit";
+import { whenText } from "@manut/format";
+import type { Machines } from "@manut/machine-client";
+import { Banner, BrokenLinkIcon, Button, CloudOffIcon, EmptyState, Pulse, Skeleton, Tag, type TagTone } from "@manut/ui-kit";
 import type { ReactNode } from "react";
-import { MacTab, Notify } from "../../../web/src/app/mac/MacTab";
-import { NewThread } from "../../../web/src/app/mac/MachineWork";
-import type { PracticeBackend } from "../../../web/src/app/mac/practice";
-import type { AppStrings, MacStrings } from "../../../web/src/app/strings";
-import { BrokenLinkIcon, CloudOffIcon } from "../../../web/src/ui/marks";
-import { Pulse, whenText } from "../../../web/src/ui/owner";
-import { fill, type FrameWords } from "../strings";
+import { useMobileHost } from "../host";
+import { NewThread } from "../mac/MachineWork";
+import { Notify } from "../mac/Notify";
+import { fill, type FrameWords, type MobileStrings } from "../strings/frame";
+import type { MacStrings } from "../strings/mac";
 import type { Page } from "./Drawer";
 import { placeOf } from "./Drawer";
 import { MemberFace } from "./Face";
@@ -19,7 +18,7 @@ import { allClear, greetingAt, suggestions, waitingChats, type PhoneChat } from 
 const TONE: Record<PhoneChat["row"]["state"], TagTone> = { working: "work", needs_you: "wait", done: "ok" };
 
 /** One chat as a card to tap: its title, its state, which Mac when there are several, and when it last changed. */
-function ChatCard({ s, words, chat, multi, now, go }: { s: AppStrings; words: FrameWords; chat: PhoneChat; multi: boolean; now: number; go: () => void }) {
+function ChatCard({ s, words, chat, multi, now, go }: { s: MobileStrings; words: FrameWords; chat: PhoneChat; multi: boolean; now: number; go: () => void }) {
   const m = s.mac;
   const state = chat.row.state;
   return (
@@ -42,7 +41,7 @@ function ChatCard({ s, words, chat, multi, now, go }: { s: AppStrings; words: Fr
  *  no name to give and no chats to show, so each says its one line however many Macs are in that state: without it the page
  *  over such a Mac would be a bare greeting with nothing said. Nothing for a Mac that is connected. Over any of them a page
  *  does not say "all clear" (model.ts `allClear`). */
-export function MacNotes({ s, words, machines, multi, go }: { s: AppStrings; words: FrameWords; machines: Machines; multi: boolean; go: (page: Page) => void }) {
+export function MacNotes({ s, words, machines, multi, go }: { s: MobileStrings; words: FrameWords; machines: Machines; multi: boolean; go: (page: Page) => void }) {
   const m = s.mac;
   const notes: ReactNode[] = [];
   let checking = false, unavailable = false;
@@ -106,7 +105,7 @@ export function MacNotes({ s, words, machines, multi, go }: { s: AppStrings; wor
 }
 
 export function ManutPage({ s, words, machines, chats, multi, settled, now, go }: {
-  s: AppStrings;
+  s: MobileStrings;
   words: FrameWords;
   machines: Machines;
   chats: readonly PhoneChat[];
@@ -160,7 +159,7 @@ export function ManutPage({ s, words, machines, chats, multi, settled, now, go }
 }
 
 export function NeedsPage({ s, words, machines, chats, multi, settled, now, go }: {
-  s: AppStrings;
+  s: MobileStrings;
   words: FrameWords;
   machines: Machines;
   chats: readonly PhoneChat[];
@@ -204,12 +203,13 @@ export function NeedsPage({ s, words, machines, chats, multi, settled, now, go }
 }
 
 /** More: the Your Mac page as it was (the Macs, pairing another, each one's controls), with no chat list of its own, since
- *  the drawer has them. */
-export function MorePage({ s, machines, backend, practice, now }: { s: AppStrings; machines: Machines; backend: MacBackend; practice: PracticeBackend | null; now: () => number }) {
+ *  the drawer has them. The page is the host's (host.tsx `YourMac`). */
+export function MorePage({ machines, now }: { machines: Machines; now: () => number }) {
+  const { YourMac } = useMobileHost();
   return (
     <div className="pf-scroll">
       <div className="pf-page pf-more">
-        <MacTab s={s} backend={backend} machines={machines} chats={false} practice={practice} now={now} />
+        <YourMac machines={machines} chats={false} now={now} />
       </div>
     </div>
   );

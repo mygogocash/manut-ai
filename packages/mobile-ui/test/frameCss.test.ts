@@ -3,9 +3,11 @@
 // keyboard; the moves of docs/motion.md and no move of its own. The screenshots (the report) are what show how it looks; this
 // is what keeps a later edit from breaking what they showed.
 import { describe, expect, it } from "vitest";
-import motionCss from "../../desktop/src/theme/motion.css?raw";
-import tokensCss from "../../desktop/src/theme/tokens.css?raw";
-import controlsCss from "../../../packages/ui-kit/controls.css?raw";
+import appCss from "../../ui-kit/app.css?raw";
+import motionCss from "../../ui-kit/motion.css?raw";
+import typeScaleCss from "../../ui-kit/type-scale.css?raw";
+import tokensCss from "../../../apps/desktop/src/theme/tokens.css?raw";
+import controlsCss from "../../ui-kit/controls.css?raw";
 import frameCss from "../src/frame/frame.css?raw";
 import { FOLD_LINES } from "../src/frame/model";
 
@@ -79,29 +81,29 @@ function rule(sheet: { rules: Rule[] }, selector: string): Record<string, string
 }
 
 describe("the type scale", () => {
-  const defined = [...frameCss.matchAll(/(--fs-\d+(?:-\d)?): (calc\([\d.]+px \* var\(--ui-scale\)\));/g)].map((m) => [m[1]!, m[2]!] as const);
+  const defined = [...typeScaleCss.matchAll(/(--fs-\d+(?:-\d)?): (calc\([\d.]+px \* var\(--ui-scale\)\));/g)].map((m) => [m[1]!, m[2]!] as const);
   const used = (css: string) => new Set([...css.matchAll(/var\((--fs-\d+(?:-\d)?)\)/g)].map((m) => m[1]!));
 
-  it("defines every step the kit's controls and this sheet use", () => {
+  it("defines every step the kit's controls and this sheet use, loaded through @manut/ui-kit/app.css", () => {
+    expect(appCss).toContain('@import "./type-scale.css";');
+    expect(tokensCss).toContain('@import "@manut/ui-kit/type-scale.css";');
     const names = new Set(defined.map(([name]) => name));
+    expect(names.has("--fs-11")).toBe(true);
     for (const name of new Set([...used(controlsCss), ...used(frameCss)])) expect(names.has(name), name).toBe(true);
   });
 
-  it("is the desktop's own scale: each step the same size at medium, times --ui-scale", () => {
-    expect(defined.length).toBeGreaterThanOrEqual(8);
+  it("is the shared ui-kit scale: each step the same size at medium, times --ui-scale", () => {
+    expect(defined.length).toBeGreaterThanOrEqual(10);
     for (const [name, value] of defined) {
       const px = name.slice(5).replace("-", ".");
       expect(value).toBe(`calc(${px}px * var(--ui-scale))`);
-      expect(tokensCss, name).toContain(`${name}: ${value};`);
     }
   });
 
-  it("moves with the text size setting on <html>, at the desktop's small and large steps", () => {
-    expect(frameCss).toMatch(/:root \{\s*--ui-scale: 1;/);
-    expect(frameCss).toMatch(/:root\[data-text="small"\] \{\s*--ui-scale: 0\.9333;/);
-    expect(frameCss).toMatch(/:root\[data-text="large"\] \{\s*--ui-scale: 1\.1333;/);
-    expect(tokensCss).toMatch(/\[data-text="small"\] \{[^}]*--ui-scale: 0\.9333;/);
-    expect(tokensCss).toMatch(/\[data-text="large"\] \{[^}]*--ui-scale: 1\.1333;/);
+  it("moves with the text size setting on <html>, at the small and large steps", () => {
+    expect(typeScaleCss).toMatch(/:root \{\s*--ui-scale: 1;/);
+    expect(typeScaleCss).toMatch(/:root\[data-text="small"\] \{\s*--ui-scale: 0\.9333;/);
+    expect(typeScaleCss).toMatch(/:root\[data-text="large"\] \{\s*--ui-scale: 1\.1333;/);
   });
 
   it("is used for every size between 9px and 17px: no literal, so a larger text size grows every row and nothing is cut", () => {
