@@ -89,8 +89,7 @@ export const RUST_LEGS = [
  *  read its matrix, and a macOS leg whose steps are all skipped still waits for a runner, so the legs themselves are
  *  chosen here. */
 export function rustLegs(run, payload) {
-  // TEMPORARY (#490): prove macOS on Depot; revert before merge
-  const everyLeg = run.branch === "ci/depot-runners" || (CHECKED.has(run.event) && integrates(run.branch)) ||
+  const everyLeg = (CHECKED.has(run.event) && integrates(run.branch)) ||
     (run.event === "pull_request" && payload?.pull_request?.base?.ref === "main");
   return everyLeg ? RUST_LEGS : RUST_LEGS.filter((leg) => leg.os === "depot-ubuntu-24.04-8");
 }
