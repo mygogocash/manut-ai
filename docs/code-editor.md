@@ -141,7 +141,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | Working on your plan: "Costs nothing from the AI budget." | Part (item 252): a working lane says it under its row; the model menu names "Your Claude Code plan" | `code/Lanes.tsx`, `sessions/SessionView.tsx` |
 | Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
 | Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is; a Claude Code or Codex session offers Sign in, which starts the CLI's own login with fixed arguments and hears back only yes or no (item 260b); oh-my-pi, OpenCode, DeepSeek Harness and the ACP agents are marked from what their last chat said, else "sign-in unknown" (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`); Cursor and Antigravity too since item 260, from `sessions/providerSignins.ts`; `sessions/OnePressSignIn.tsx`, `src-tauri/src/agent_signin.rs` |
-| Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm). The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) but handed to no agent until slice b, so its section is off behind a Developer switch | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
+| Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm). The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) and handed to Claude Code, Codex and the generic ACP agents as each session starts (slice b); Grok, OpenCode, oh-my-pi and Codex in a terminal are not handed it | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
 
 ### Watching it run
 
@@ -3085,9 +3085,27 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
 The app's own list (3 Dec 2026; design in `docs/mcp-servers.md`, shell in `src-tauri/src/mcp_servers.rs`, page in
 `src/settings/mcp/AppServers.tsx`). A server is added once on Settings › MCP and Skills, to be handed to the agents: `~/.manut/mcp/servers.json`
 (0600, in a 0700 folder) holds the list and the macOS keychain (service `xyz.manut.desktop.mcp`) every secret value, which the page
-never gets back, only that one is kept. Slice a keeps and shows the list, and its section is hidden behind an off-by-default
-switch in Settings › Under the hood › Developer, since no agent is handed a server yet. Slice b, after item 261, hands the servers
-that are on to Claude Code, Codex and ACP agents when a session starts, and takes the switch out.
+never gets back, only that one is kept. Slice a keeps and shows the list. Slice b hands the servers that are on to each session
+as it starts, reading the list and the keychain again then and checking every entry again (an entry that fails is left out, and
+a list in a folder open to others hands nothing):
+
+- **Claude Code** (every chat, Buddy, a lane's chat, an added account's, and a terminal): in the session's own `--mcp-config`
+  file of item 261, 0600 in a 0700 folder and removed when the session ends, with the values in it. Claude Code fills in
+  `${NAME}` there, but it passes its whole environment to everything it starts (its Bash tool, every server, hooks), so a value
+  kept in its environment would reach every command the agent runs; the file only Claude Code reads.
+- **Codex** (a chat, a lane's chat, an added account's): in the thread's settings (`mcp_servers.<name>`), with each value only in
+  the Codex process's environment under a name of the app's own (`MANUT_MCP_<n>`), blanked for the agent's own shell commands
+  (`shell_environment_policy.set`). A program with variables is started through `/bin/sh`, which sets the server's own names
+  from the app's and unsets those; an address uses `bearer_token_env_var` and `env_http_headers`. Codex in a terminal is handed
+  none: its settings would be on its command line, where `ps` shows them.
+- **ACP agents** (Gemini CLI and the other generic ones, and the agents a person adds): in `mcpServers` beside the approved
+  servers (`acp_mcp.rs`); an address only to an agent that takes HTTP. Grok, OpenCode and oh-my-pi are not handed the list.
+
+Every program of the list runs in `~/.manut/mcp/run` (0700), never in the session's folder, whose files the agent can change
+(`npx` runs a package's own copy there first, `python -m` imports from it): Claude Code and ACP agents start it through
+`/bin/sh -c 'cd "$1" || exit 1; shift; exec "$@"'`, Codex through its `cwd` setting. A name an agent already has in that session
+(its own servers, a plugin's, Codex's and Gemini CLI's project files, an ACP project's approved ones) keeps its server, and the
+list's is not handed to it. Each row on the page says which agents get its server; the Developer switch is gone.
 
 ### What a project's own files cannot do
 
