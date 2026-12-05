@@ -18,8 +18,8 @@ import {
 /// the canvas's Settings board: the export and a `btn danger` side by side, then a dialog in the page that
 /// says what goes and ends in `btn danger solid`, the last step of something that can't be undone.
 ///
-/// A live shop's deletion waits for its owner's yes (`request`): the tab then shows the link to send the owner,
-/// as the messages tab shows an approval link, and afterwards what the owner answered.
+/// A live shop's deletion waits for its owner's yes (`request`): the tab then shows the link to send the owner, and
+/// afterwards what the owner answered.
 export function ShopDataTab({
   shop,
   request,
@@ -255,9 +255,8 @@ function DeleteShopForm({
   );
 }
 
-/// The shop's latest deletion request. While it waits, the link to send the owner, in the same box the messages tab
-/// uses for an approval link. Once answered, what the owner said; and when they said yes but the wipe stopped part
-/// way, the one thing to do: send the request again, which finishes it.
+/// The shop's latest deletion request. While it waits, the link to send the owner. Once answered, what the owner said;
+/// and when they said yes but the wipe stopped part way, the one thing to do: send the request again, which finishes it.
 function DeletionRequestPanel({
   shop,
   request,

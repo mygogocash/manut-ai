@@ -1597,6 +1597,9 @@ export const peopleWords = {
   notePassedBy: (name: string) => `Passed on by ${name}`,
   noteWhen: (at: string) => `${formatDate(at)} at ${formatClock(at)}`,
   noteRequest: (requestId: string) => `request ${requestId}`,
+  /// A note is often about what a customer asked for, so the console does not hold its words (`withoutNoteWords`): who passed it on,
+  /// when and for which kind of request is all it keeps.
+  notesHidden: "The words of a note are not shown in this console.",
   noNotes: (owner: string) =>
     `No notes yet. When a helper cannot approve a request, they can pass it to ${owner} with a note, and it shows here.`,
 
@@ -1689,7 +1692,13 @@ export const memoryWords = {
   nav: "Memory",
   title: "Memory",
   intro: (owner: string) =>
-    `What Manut's team knows about this shop, and where each fact came from. Correct or forget a fact only when ${owner} asks you to. What a customer said is not used until ${owner} says it is true.`,
+    `What Manut's team knows about this shop, and where each fact came from. Correct or forget a fact only when ${owner} asks you to. What a customer said is not used until ${owner} says it is true, and is not shown in this console.`,
+  /// Stands where a fact is when a customer said it. The console does not hold the words or the chat (`withoutCustomerWords`), so the
+  /// row says what it is and has no Correct, Forget or It's true: an operator cannot relay the owner's say over words they cannot read.
+  customerFact: (confirmed: boolean, owner: string) =>
+    confirmed
+      ? `Something a customer said, which ${owner} said is true. Its words are not shown in this console.`
+      : `Something a customer said, waiting for ${owner}. Its words are not shown in this console.`,
   shopLabel: "Shop",
   refresh: "Refresh",
   tryAgain: "Try again",
@@ -1766,8 +1775,9 @@ export function factSourceText(source: FactSource, ownerName: string): string {
       const detail = source.detail.trim();
       return detail ? `From your ${detail} in ${source.name}` : `From ${source.name}`;
     }
+    // The chat is never said: it identifies the customer, and the console does not hold it (`withoutCustomerWords`).
     case "customer":
-      return `A customer said it, in chat ${source.chat}`;
+      return "A customer said it";
     default: {
       const kind: unknown = (source as { kind?: unknown }).kind;
       return typeof kind === "string" && kind ? `From ${kind}` : UNKNOWN_SOURCE;
@@ -1796,14 +1806,14 @@ export function memoryErrorText(error: unknown): string {
 }
 
 /// The Drafts page: what Nam, Pim and Ton did for one shop (docs/pilot-api.md, "Workers' drafts"), newest first. A draft is
-/// only a draft: the page says so on every one, and nothing on it sends anything. A reply goes out only by being proposed
-/// on the Messages tab and approved by its owner, which is the path every reply takes. A code or a member this console does
-/// not know yet is shown as it is, never dropped. Sentences that hold a name or a figure are functions.
+/// only a draft: the page says so on every one, and nothing on it sends anything. A reply goes out only when its owner approves
+/// it. The words of a draft are not shown: the console shows counts, states and times, never message text. A code or a member this
+/// console does not know yet is shown as it is, never dropped. Sentences that hold a name or a figure are functions.
 export const draftsWords = {
   nav: "Drafts",
   title: "Drafts",
   intro:
-    "What Nam, Pim and Ton wrote for this shop, newest first. Every one is only a draft: it has not been sent to anyone, and nothing on this page sends it. A reply goes out only when you propose it as a reply on the Messages tab and its owner approves it.",
+    "What Nam, Pim and Ton did for this shop, newest first: who had each job, how it ended and what it cost. Every draft is only a draft: it has not been sent to anyone, and nothing on this page sends it. A reply goes out only when its owner approves it. The words of a draft are not shown in this console.",
   shopLabel: "Shop",
   refresh: "Refresh",
   tryAgain: "Try again",
@@ -1919,12 +1929,12 @@ export function jobAboutText(about: WorkerDraft["about"]): string | null {
   return parts.length === 0 ? null : parts.join(" · ");
 }
 
-/// What sending a reply would take. Never a way to send it from here: it points at the Messages tab, where an operator
-/// proposes a reply and the owner approves it. Only a reply has such a note.
+/// What sending a reply would take. Never a way to send it from here: the owner approves a reply before anything is sent, and
+/// the console has no button to propose or send one. Only a reply has such a note.
 export function draftSendText(send: WorkerDraft["send"], ownerName: string): string | null {
   if (!send || send.kind !== "reply") return null;
   if (send.answer === "ask") {
-    return `To send it, propose it as a reply on the Messages tab. ${ownerName} approves it before anything is sent.`;
+    return `${ownerName} approves a reply before anything is sent.`;
   }
   if (send.answer === "draft_only") {
     return "The shop's LINE connection is still in practice mode, so a reply can only be drafted for now.";
@@ -2566,7 +2576,7 @@ export const shopsWords = {
   spendOf: (spentSatang: number, capSatang: number) => `${moneyText(spentSatang)} of ${moneyText(capSatang)}`,
   /// The pages a shop's row opens, in the order its links are laid out.
   open: {
-    shop: "Messages", drafts: "Drafts", audit: "Audit", memory: "Memory", people: "People", model: "Model spend",
+    shop: "Shop page", drafts: "Drafts", audit: "Audit", memory: "Memory", people: "People", model: "Model spend",
     connections: "Connections", routines: "Routines",
   },
   openLabel: (page: string, shop: string) => `${page} for ${shop}`,
@@ -2592,7 +2602,7 @@ export const switchesWords = {
     { flag: "officeExternalWrites", name: "Writes that leave the app",
       does: "A reply sent on LINE, a form submitted, a sheet appended: each only after its owner approves it, and only once." },
     { flag: "officeInbound", name: "Messages in",
-      does: "Customers' LINE messages reach each shop's Messages tab. While it is off, LINE's deliveries are refused, and " +
+      does: "Customers' LINE messages reach each shop's team. While it is off, LINE's deliveries are refused, and " +
         "so is the Verify button in LINE's console." },
     { flag: "ownerLine", name: "Owner messages on LINE",
       does: "Manut AI's own LINE account sends each linked owner a card for every reply waiting for them, and a morning " +
@@ -2646,6 +2656,9 @@ export function switchesErrorText(error: unknown, action: "read" | "write"): str
 /// Connecting a shop's LINE account (LineConnect.tsx; `POST /v1/admin/pilot/line-connections`). The owner hands over three
 /// things from LINE Developers Console, and the API asks LINE for the rest with the token.
 export const lineConnectWords = {
+  /// The shop page's first tab, where the connection is made. Customers' messages are not shown in the console, so this is all
+  /// that is left of what the Messages tab was for.
+  tab: "LINE account",
   title: "Connect the shop's LINE account",
   again: "Connect again",
   againNote: "Connecting again replaces this connection: its webhook URL stops receiving, and its secrets are wiped.",
