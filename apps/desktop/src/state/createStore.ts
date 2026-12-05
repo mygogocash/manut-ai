@@ -3,14 +3,15 @@ import { beginMachineInput, clearMachineInputs, machineUpdateHeld } from "../rem
 // (item 125d), which keeps the app's one store and re-exports every name here.
 import { recordError } from "../report/errors";
 import { changes } from "../lib/changes";
+import { memberName } from "../lib/lead";
 import { errText } from "../lib/errText";
 import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
-import type { RuntimeAdapter } from "../runtime";
+import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import type { MemoryFact } from "../runtime/memory";
 import type { ActivityEvent, Job, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineRow } from "../runtime/routines";
-import { promptText } from "../chat/parts/attachFiles";
+import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { getDraft } from "../app/drafts";
@@ -64,7 +65,8 @@ import {
   type AppState,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
-import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState } from "./prefs";
+import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState, FACES_KEY } from "./prefs";
+import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
@@ -78,6 +80,9 @@ import { bringChatForward, bringLaneForward, laneAway, returnBeforeScopeChange }
 /** What an answer to an ask came to at the runtime: taken, or not, with the runtime's own word for why when it gave one. */
 export type AnswerRun = { readonly ok: true } | { readonly ok: false; readonly code?: string };
 
+/** A change to the choices in a chat's box (item 80): the model, the effort and the approval level, each as the agent listed it. */
+export type BoxChange = { model?: string; effort?: string; approval?: string };
+
 export interface Actions {
   init(): Promise<void>;
   /** Revisit a place opened in this run. Only the view moves; no bridge operation or queued message runs. */
@@ -88,8 +93,9 @@ export interface Actions {
    *  says whether it waits for the turn or is steered in (chat/box/keys.ts; absent: Settings' choice). */
   send(text: string, how?: FollowUp): Promise<void>;
   /** Sends to `bot`'s main chat without opening it (Home's Cmd+Enter): the person stays where they are. The chat box's
-   *  "Reply there" chip stays where it is, for that box's own next message. */
-  sendAway(bot: string, text: string): Promise<void>;
+   *  "Reply there" chip stays where it is, for that box's own next message. With `files`, they are attached first, as
+   *  `sendWithFiles` does (a file that cannot be sends nothing and rejects). */
+  sendAway(bot: string, text: string, files?: OutFile[]): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
@@ -190,8 +196,9 @@ export interface Actions {
   /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
   startTaskThread(bot: string, title: string, text: string): Promise<string | null>;
   /** Open `bot`'s main chat and send `text` there (Home's Chat ask, the pages' "say it in words" box, Run now): to `bot`
-   *  even when another member is pressed while the chat loads, and without the chat box's "Reply there" chip. */
-  sendTo(bot: string, text: string): Promise<void>;
+   *  even when another member is pressed while the chat loads, and without the chat box's "Reply there" chip. With
+   *  `files`, they are attached first, as `sendWithFiles` does (Home's box). */
+  sendTo(bot: string, text: string, files?: OutFile[]): Promise<void>;
   /** The bot's own `cron.manage` through the bridge: pause, resume or remove one job, or add one. Rejects with
    *  the bridge's error (Hermes' own text when it refused). */
   automationDo(bot: string, job: string, action: "pause" | "resume" | "remove"): Promise<void>;
@@ -218,7 +225,7 @@ export interface Actions {
   /** Read the chat box's own choices of `bot`'s main chat, or of its thread `thread` (`agent.box`). */
   loadAgentBox(bot: string, thread?: string): Promise<void>;
   /** A choice in that box; resolves to the runtime's reason when it refused, else null (the box then shows it). */
-  setAgentBox(change: { model?: string; effort?: string; approval?: string }, bot: string, thread?: string): Promise<string | null>;
+  setAgentBox(change: BoxChange, bot: string, thread?: string): Promise<string | null>;
   peek(sessionId: string, limit?: number, bot?: string): Promise<void>;
   /** Change the main chat's model (the selected bot's, or `bot`'s). */
   setModel(change: { model?: string; provider?: string; reasoning?: string }, bot?: string): Promise<void>;
@@ -240,6 +247,11 @@ export interface Actions {
   closeSettings(): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
   pinBot(bot: string, on: boolean): void;
+  /** A member's look from the look editor (item 322), or null for its own default look again: every face of the member
+   *  draws it at once. Kept for `team` (runtime/index.ts `teamKey`), since every team has a Nam: the team being viewed
+   *  unless the caller names one, as the editor names the team it opened on, so a shop switched in the meantime never
+   *  takes the look. Saved on this computer (`manut.faces`), but for a shop made in Practice, whose looks last the run. */
+  setFaceLook(bot: string, pick: FacePick | null, team?: string): void;
   /** Put a bot in the roster (the sidebar list) or take it out ("Remove from list"; the profile stays). The last
    *  listed bot is never taken out; taking out the open bot opens the first one left. Saved on this computer. */
   listBot(bot: string, on: boolean): void;
@@ -319,8 +331,10 @@ export interface Actions {
   newThread(bot: string, away?: boolean): Promise<string | null>;
   /** `./thread <text>`: a new thread under `bot`, opened, with `first` sent as its first message (it names the
    *  thread); an empty `first` is the same as newThread. Nothing goes to the bot's main chat. `away`: the thread is not
-   *  opened (Home's Cmd+Enter). */
-  newThreadWith(bot: string, first: string, away?: boolean): Promise<string | null>;
+   *  opened (Home's Cmd+Enter). `files`: attached first, so a file that cannot be sends nothing and makes no thread.
+   *  `choice`: the model, effort and approval level the new thread starts with, set before its first message goes (Home's
+   *  box, where they were picked before the thread existed); one the agent no longer offers is said in the thread. */
+  newThreadWith(bot: string, first: string, away?: boolean, extra?: { files?: OutFile[]; choice?: BoxChange }): Promise<string | null>;
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
   openThread(bot: string, thread: string | null): Promise<void>;
   /** A thread's messages as the runtime keeps them, read and nothing more: no chat opens, nothing in the store changes (item 97,
@@ -527,14 +541,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const to = chatTarget(bot);
       try {
         let wire = p.wire;
+        let files: { files?: string[] } = {};
         if (p.files?.length) {
           const results: AttachResult[] = [];
           for (const f of p.files) results.push(await bridge.request("chat.attach", { bot: to.bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
           wire = toWire(promptText(p.text, results), skillNames.get(bot) ?? []);
+          files = heldFiles(results);
         }
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
-        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true } : { ...to, text: wire, queued: true });
+        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true, ...files } : { ...to, text: wire, queued: true, ...files });
         dispatch({ type: "send.ok", bot, id, now: now() });
         idleLater(bot, id);
       } catch (e) {
@@ -617,6 +633,63 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   };
   const fail = (e: unknown) => dispatch({ type: "error", message: errText(e) });
   const botArg = (bot?: string) => bot ?? state.selectedBot;
+
+  /** Attach each file to `bot`'s next message, in order (`chat.attach`). One that cannot be read or attached rejects, so
+   *  nothing is sent (and, for a new thread, none is made). */
+  const attachAll = async (bot: string, files: OutFile[]): Promise<AttachResult[]> => {
+    const results: AttachResult[] = [];
+    for (const f of files) {
+      try {
+        results.push(await bridge.request("chat.attach", { bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
+      } catch (e) {
+        throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
+      }
+    }
+    return results;
+  };
+  /** A message with files to `bot`'s main chat (the open one, or one Home sends to without opening it). `attached` is what
+   *  attaching them already gave, for a caller that did it first (`sendTo`); without it they are attached here. A message
+   *  that must wait attaches its own files when it goes out, whatever was passed. */
+  const sendFilesIn = async (bot: string, text: string, files: OutFile[], how?: FollowUp, attached?: AttachResult[]): Promise<void> => {
+    if (!files.length) return sendIn(bot, text, how);
+    if (mustHold(state, bot)) {
+      // held with its files: they are attached when it goes out (an attach stages for the very next send)
+      const id = `local-${++localSeq}`;
+      const t = text.trim();
+      const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
+      holdIfBusy(bot, id, { text, wire: toWire(t, skillNames.get(bot) ?? []), files }, { type: "local.user", bot, id, text: t, now: now(), files: shown, skills: tokenNames(t, bot) });
+      return;
+    }
+    const results = attached ?? (await attachAll(bot, files));
+    const sent = toWire(promptText(text, results), skillNames.get(bot) ?? []);
+    const id = `local-${++localSeq}`;
+    const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
+    dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), files: shown, sent, skills: tokenNames(text.trim(), bot) });
+    try {
+      await guardedSend({ bot, text: sent, ...heldFiles(results) });
+      dispatch({ type: "send.ok", bot, id, now: now() });
+    } catch (e) {
+      dispatch({ type: "send.failed", bot, id, error: errText(e) });
+    }
+  };
+  /** The rest of a message with files to a thread, once its files are attached: the bubble, the thread's first words as
+   *  its title, the send. */
+  const sendThreadFiles = async (bot: string, thread: string, text: string, files: OutFile[], results: AttachResult[]): Promise<void> => {
+    const key = threadRoute(bot, thread);
+    const id = `local-${++localSeq}`;
+    const t = text.trim();
+    const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
+    const sent = promptText(text, results);
+    dispatch({ type: "local.user", bot: key, id, text: t, now: now(), files: shown, sent });
+    const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
+    if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(t) || files[0].name), last: now() / 1000 } });
+    try {
+      await guardedSend({ bot, session: thread, text: sent, ...heldFiles(results) });
+      dispatch({ type: "send.ok", bot: key, id, now: now() });
+    } catch (e) {
+      dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
+    }
+  };
 
   const watchSeen = opts.watchSeen ?? localWatchSeen;
   /** The person saw `bot`'s automation answers up to now. */
@@ -718,7 +791,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "agentBox", key, box: null });
     }
   };
-  const setAgentBox = async (change: { model?: string; effort?: string; approval?: string }, bot: string, thread?: string): Promise<string | null> => {
+  const setAgentBox = async (change: BoxChange, bot: string, thread?: string): Promise<string | null> => {
     try {
       const { box } = await bridge.request("agent.set", { ...(thread ? { bot, session: thread } : { bot }), ...change });
       dispatch({ type: "agentBox", key: thread ? folderKey(bot, thread) : bot, box });
@@ -830,6 +903,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  other members' chats and threads, and the lists. */
   const showShop = async (): Promise<void> => {
     dispatch({ type: "shop.switched" });
+    // the lists went with the shop: the sidebar's quiet bars stand in for them until the reads below end, however they end
+    dispatch({ type: "threads.loading", on: true });
+    await readShop().finally(() => dispatch({ type: "threads.loading", on: false }));
+  };
+  const readShop = async (): Promise<void> => {
     try {
       const { bots } = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots });
@@ -842,7 +920,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (first) await selectBot(first).catch(fail);
     await Promise.allSettled([
       ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadChat(b.name)),
-      ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name)),
+      loadOtherThreads(first),
       ...peekUnlisted(),
       loadAutomations(),
     ]);
@@ -855,9 +933,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const key = threadKey(bot, thread);
     threadKeys.add(key);
     setChatRoute(key, {
-      label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${
-        state.bots.find((b) => b.name === bot)?.display_name ?? bot
-      }`,
+      label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${memberName(state.bots, bot)}`,
       open: () => void actions.openThread(bot, thread),
       send: (text) => actions.threadSend(bot, thread, text),
       interrupt: () => actions.threadInterrupt(bot, thread),
@@ -882,6 +958,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       /* an offline bot, or a bridge without threads: the bot row shows none */
     }
   };
+  /** Reads the lists of the online members but `first`, and ends the sidebar's quiet bars (`threadsLoading`) with them, not with the
+   *  slower reads that go beside them (the members' chats, the profiles outside the list): the bars stand in for the lists alone. */
+  const loadOtherThreads = (first: string | undefined) =>
+    Promise.allSettled(selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name))).then(() =>
+      dispatch({ type: "threads.loading", on: false }),
+    );
   const loadThread = async (bot: string, thread: string) => {
     const key = threadRoute(bot, thread);
     const since = now();
@@ -982,6 +1064,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "hello", hello: await bridge.request("hello", {}) });
         const { bots } = await bridge.request("bots.list", {});
         dispatch({ type: "bots", bots });
+        // the members are known: until their lists are read the sidebar draws its quiet bars where the chats will be
+        dispatch({ type: "threads.loading", on: true });
         // pick up where the person left off: the bot, panel and Plans view saved before a restart (a bot that
         // is gone takes them with it)
         const saved = opts.resume?.();
@@ -1020,7 +1104,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
         await Promise.allSettled([
           ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadChat(b.name)),
-          ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name)),
+          loadOtherThreads(first),
           // every bot outside the list, not only `online` ones: bots.list reads offline for any profile the bridge
           // has not attached yet, which is every one of these at start; chat.open attaches on demand, and one that
           // cannot start just fails and is skipped
@@ -1030,6 +1114,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       } catch (e) {
         fail(e);
       }
+      // a start that failed, or had no other member to read, ends the bars too
+      dispatch({ type: "threads.loading", on: false });
       markResumed();
       opts.onSettled?.();
     },
@@ -1039,11 +1125,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (place) dispatch({ type: "ui.navigate", place });
     },
     send: (text, how) => sendIn(state.selectedBot, text, how),
-    async sendAway(bot, text) {
-      if (!text.trim()) return;
+    async sendAway(bot, text, files) {
+      if (!text.trim() && !files?.length) return;
       // the chat is read first when it never was, so its answer lands in a chat that knows its history
       if (!state.chats[bot]?.loaded) await loadChat(bot).catch(fail);
-      await sendIn(bot, text, undefined, false);
+      // without the chat box's chip either way: a message with files never carries one (sendFilesIn)
+      await (files?.length ? sendFilesIn(bot, text, files) : sendIn(bot, text, undefined, false));
     },
     setReplyTo(chip, bot) {
       const b = botArg(bot);
@@ -1052,33 +1139,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async sendWithFiles(text, files, how) {
       const bot = state.selectedBot;
       if (!bot) return;
-      if (!files.length) return actions.send(text, how);
-      if (mustHold(state, bot)) {
-        // held with its files: they are attached when it goes out (an attach stages for the very next send)
-        const id = `local-${++localSeq}`;
-        const t = text.trim();
-        const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
-        holdIfBusy(bot, id, { text, wire: toWire(t, skillNames.get(bot) ?? []), files }, { type: "local.user", bot, id, text: t, now: now(), files: shown, skills: tokenNames(t, bot) });
-        return;
-      }
-      const results: AttachResult[] = [];
-      for (const f of files) {
-        try {
-          results.push(await bridge.request("chat.attach", { bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
-        } catch (e) {
-          throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
-        }
-      }
-      const sent = toWire(promptText(text, results), skillNames.get(bot) ?? []);
-      const id = `local-${++localSeq}`;
-      const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
-      dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), files: shown, sent, skills: tokenNames(text.trim(), bot) });
-      try {
-        await guardedSend({ bot, text: sent });
-        dispatch({ type: "send.ok", bot, id, now: now() });
-      } catch (e) {
-        dispatch({ type: "send.failed", bot, id, error: errText(e) });
-      }
+      return sendFilesIn(bot, text, files, how);
     },
     async queueSendNow(id, which) {
       const bot = botArg(which);
@@ -1155,7 +1216,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
-        if (route) await route.approve(requestId, choice);
+        if (route) await (by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
         dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}) });
@@ -1288,12 +1349,28 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     },
     openPlugins: (bot) => dispatch({ type: "ui.plugins", bot: bot ?? state.ui.pluginsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
-    async sendTo(bot, text) {
-      if (!text.trim()) return;
+    async sendTo(bot, text, files) {
+      if (!text.trim() && !files?.length) return;
+      // The files are attached before the chat opens (item 248): one that cannot be sends nothing and opens nothing, so Home,
+      // which still holds the words and the pictures, says why. The chat is read first when it never was, because whether an
+      // answer runs there decides if the message goes now or waits. One that waits is queued at once, before the chat opens:
+      // opening takes time, and a turn that ended meanwhile would have the files attached after Home has gone, with nowhere
+      // to say that one could not be. Queued, it attaches them when it goes out, and a failure shows on its own row.
+      let attached: AttachResult[] | undefined;
+      let queued = false;
+      if (files?.length) {
+        if (!state.chats[bot]?.loaded) await loadChat(bot).catch(fail);
+        if (mustHold(state, bot)) {
+          // holds it in this same step: sendFilesIn reads the chat's state again before anything is awaited
+          await sendFilesIn(bot, text, files);
+          queued = true;
+        } else attached = await attachAll(bot, files);
+      }
       if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
+      if (queued) return;
       // To `bot` itself, not to whoever is selected once the chat has loaded: the person may press another member while
       // it loads, and the words were meant for this one (Home's Chat ask, a page's box, Run now).
-      await sendIn(bot, text, undefined, false);
+      await (files?.length ? sendFilesIn(bot, text, files, undefined, attached) : sendIn(bot, text, undefined, false));
     },
     async automationDo(bot, job, action) {
       await bridge.request(`automations.${action}` as "automations.pause", { bot, job });
@@ -1399,6 +1476,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     pinBot(bot, on) {
       dispatch({ type: "ui.pin", bot, on });
       saveList("manut.pinned", state.ui.pinned);
+    },
+    setFaceLook(bot, pick, team = teamKey(state.shops.current)) {
+      dispatch({ type: "ui.face", team, bot, pick });
+      try {
+        // Every team's looks but those of a team that lasts this run only (a shop made in Practice: runtime/index.ts
+        // `teamLasts`), which stay in memory and go with it.
+        const lasting = Object.fromEntries(Object.entries(state.ui.faces).filter(([t]) => teamLasts(t)));
+        if (typeof localStorage !== "undefined") localStorage.setItem(FACES_KEY, JSON.stringify(lasting));
+      } catch {
+        /* no storage: the look holds for this run */
+      }
     },
     listBot,
     moveBot(bot, to) {
@@ -1553,9 +1641,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         return null;
       }
     },
-    async newThreadWith(bot, first, away = false) {
+    async newThreadWith(bot, first, away = false, extra) {
+      const files = extra?.files ?? [];
+      const choice = extra?.choice && Object.keys(extra.choice).length ? extra.choice : null;
+      // the files are attached first: one that cannot be sends nothing and makes no thread, so the box that holds them
+      // keeps them and shows why
+      const attached = files.length ? await attachAll(bot, files) : [];
       const thread = await actions.newThread(bot, away);
-      if (thread && first.trim()) await actions.threadSend(bot, thread, first);
+      if (!thread) return null;
+      // what was picked before the thread existed is set before its first message goes, so that message is answered as picked
+      const why = choice ? await setAgentBox(choice, bot, thread) : null;
+      if (files.length) await sendThreadFiles(bot, thread, first, files, attached);
+      else if (first.trim()) await actions.threadSend(bot, thread, first);
+      if (why) dispatch({ type: "system.note", bot: threadRoute(bot, thread), text: tr("box.notChanged", { error: why }), now: now() });
       return thread;
     },
     async readThread(bot, thread) {
@@ -1589,7 +1687,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const to = chatTarget(key);
       if (to.session) threadRoute(to.bot, to.session);
       const id = `local-${++localSeq}`;
-      dispatch({ type: "local.user", bot: key, id, text: shown, now: now() });
+      // posted: the words are another conversation's content or Buddy's own, so the prompt history never keeps them
+      dispatch({ type: "local.user", bot: key, id, text: shown, now: now(), posted: true });
       const row = to.session ? (state.threads[to.bot] ?? []).find((r) => r.thread === to.session) : undefined;
       // a conversation the card started reads its first words at once, as the API names it by them: the words alone, since the mark
       // and the note are fields of their own and never part of the text
@@ -1612,24 +1711,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
       // held with its files while the thread's turn runs: they are attached when it goes out (sendHeld)
       if (holdIfBusy(key, id, { text: t, wire: t, files }, { type: "local.user", bot: key, id, text: t, now: now(), files: shown })) return;
-      const results: AttachResult[] = [];
-      for (const f of files) {
-        try {
-          results.push(await bridge.request("chat.attach", { bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
-        } catch (e) {
-          throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
-        }
-      }
-      const sent = promptText(text, results);
-      dispatch({ type: "local.user", bot: key, id, text: t, now: now(), files: shown, sent });
-      const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
-      if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(t) || files[0].name), last: now() / 1000 } });
-      try {
-        await guardedSend({ bot, session: thread, text: sent });
-        dispatch({ type: "send.ok", bot: key, id, now: now() });
-      } catch (e) {
-        dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
-      }
+      await sendThreadFiles(bot, thread, text, files, await attachAll(bot, files));
     },
     async threadInterrupt(bot, thread) {
       try {

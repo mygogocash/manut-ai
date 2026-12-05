@@ -13,6 +13,7 @@
 // not act on. Pausing never unsends anything and never takes a page offline; the rules and words are pause.ts's.
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { usePlace } from "../palette/places";
+import { memberName } from "../lib/lead";
 import "./mission.css";
 import { t, type Key } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
@@ -29,7 +30,9 @@ import { AskLine } from "../sidebar/Needs";
 import { RestartLine } from "../sidebar/RestartLine";
 import { NewThreadIcon } from "../threads/NewThreadIcon";
 import { Avatar } from "../ui";
+import { BUDDY, faceState } from "../ui/face";
 import { LOADING, load, type Load } from "./load";
+import { LookEditor } from "./LookEditor";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
 import { goneOut, jobsLine, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, routinesLine, sinceText, type PauseUi } from "./pause";
@@ -85,8 +88,9 @@ export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): Team
   const restart = opts.restart ?? ((bot: string) => void getRestarts().press(bot));
   return selectSidebarBots(s).map((b) => {
     const pinned = s.ui.pinned.includes(b.name);
-    // Remove from team is the page's to add, where the runtime lets the owner choose the team (TeamPage, below).
-    const run: Record<Exclude<MemberAction, "remove">, () => void | Promise<unknown>> = {
+    // Edit look and Remove from team are the page's to add (TeamPage, below): the look editor is the page's, and removing is
+    // offered where the runtime lets the owner choose the team.
+    const run: Record<Exclude<MemberAction, "look" | "remove">, () => void | Promise<unknown>> = {
       new: () => s.newThread(b.name),
       pin: () => s.pinBot(b.name, true),
       unpin: () => s.pinBot(b.name, false),
@@ -221,6 +225,8 @@ function itemLabel(action: MemberAction, name: string): string {
       return t("row.restart");
     case "start":
       return t("row.start");
+    case "look":
+      return t("face.edit");
     case "remove":
       return t("team.members.remove");
   }
@@ -325,8 +331,14 @@ export function TeamView({
   helped = null,
   onNeeds,
   roster,
+  joined = null,
+  saved = false,
 }: {
   members: TeamRow[];
+  /** the member just added to the team: its face waves once, while it has nothing else to show (item 322) */
+  joined?: string | null;
+  /** a look was just saved: the flow's toast, Saved */
+  saved?: boolean;
   pause?: TeamPauseProps;
   /** adding members from their templates and removing one, where the runtime lets the owner choose the team */
   roster?: TeamRosterProps;
@@ -368,6 +380,10 @@ export function TeamView({
     <div className="banner err" role="alert" data-testid="team-action-error">
       {error}
     </div>
+  ) : saved ? (
+    <div className="banner ok" role="status" data-testid="team-look-saved">
+      {t("face.saved")}
+    </div>
   ) : roster?.done ? (
     <div className="banner ok" role="status" data-testid="team-members-done">
       {roster.done}
@@ -383,7 +399,8 @@ export function TeamView({
           <li key={m.name} className="tli" data-flip={m.name} data-testid={`team-row-${m.name}`}>
             <div className="rowl trow">
               <button type="button" className="rowmain" onClick={m.open} data-testid={`team-${m.name}`}>
-                <Avatar bot={m.name} size={40} live />
+                {/* the face says the row's own status, the word beside it (a member just added waves while it is at rest) */}
+                <Avatar bot={m.name} size={40} state={(joined === m.name && m.status === "idle" ? "join" : faceState(m.status)) ?? undefined} />
                 <span className="grow">
                   <span className="l1">
                     {m.displayName}
@@ -538,6 +555,11 @@ export function TeamPage() {
   const [removing, setRemoving] = useState<{ name: string; displayName: string; intent: RemovalIntent } | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  // The member just added, whose face waves once (item 322), until the next change of the team.
+  const [joined, setJoined] = useState<string | null>(null);
+  // The look editor (item 322) on the member it was opened for, and its Saved, until the next thing done here.
+  const [editing, setEditing] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   const slot = useRef(new RemovalSlot()).current;
   // Leaving the page settles an open removal no and stops one whose approval is still being decided from being carried out.
   useEffect(() => () => slot.drop(), [slot]);
@@ -545,6 +567,8 @@ export function TeamPage() {
     setBusy(true);
     setError(null);
     setDone(null);
+    setSaved(false);
+    setJoined(null);
     try {
       const next = await change();
       // Nothing changed: the owner pressed Keep while the removal was being approved, so it was never carried out.
@@ -568,9 +592,38 @@ export function TeamPage() {
     slot.hold(intent);
     setRemoving({ name, displayName, intent });
   };
+  // A shop the person only helps at: its team is its owner's, so it is never read here, never paused from here, and no look
+  // in it is changed from here.
+  const helped = helpedShop(s.shops);
+  const openLook = (name: string) => {
+    setError(null);
+    setSaved(false);
+    setEditing(name);
+  };
+  // The editor gives the focus back to what held it as it opened, which was the menu entry that is gone with the menu, so the
+  // member's More button takes it: the keyboard carries on from the row it was on. That waits for the editor to be gone: while
+  // it is open it keeps the focus inside itself, and would take back a focus moved out from here. React runs the editor's
+  // cleanups before this page's effects, so by then nothing holds the focus unless the editor put it back somewhere itself.
+  const lookBack = useRef<string | null>(null);
+  useEffect(() => {
+    const name = lookBack.current;
+    if (editing || !name) return;
+    lookBack.current = null;
+    if (!document.activeElement || document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-testid="team-more-${name}"]`)?.focus();
+  }, [editing]);
+  const closeLook = (didSave: boolean) => {
+    lookBack.current = editing;
+    setEditing(null);
+    setSaved(didSave);
+  };
   const members = teamRows(s, { jobs, pausedSince }).map((r) => {
     const lead = !!s.bots.find((b) => b.name === r.name)?.is_default;
-    const menu = [...(r.menu ?? []).map((item) => ({ ...item, run: () => report(item.run) })),
+    const own = (r.menu ?? []).map((item) => ({ ...item, run: () => report(item.run) }));
+    // Edit look stands where the team flow's menu has it, second after Message (here New thread), or first when the member
+    // offers no new thread; Remove stays last, after the rest.
+    const at = own[0]?.action === "new" ? 1 : 0;
+    const look = r.name !== BUDDY && !helped ? [{ action: "look" as const, run: () => openLook(r.name) }] : [];
+    const menu = [...own.slice(0, at), ...look, ...own.slice(at),
       ...(templates && !lead ? [{ action: "remove" as const, run: () => askRemove(r.name, r.displayName) }] : [])];
     return { ...r, menu };
   });
@@ -578,7 +631,7 @@ export function TeamPage() {
     templates: templates.map((name) => ({ name, displayName: MEMBER_TEMPLATES[name]?.name ?? name,
       description: MEMBER_TEMPLATES[name] ? t(MEMBER_TEMPLATES[name].role) : "" })),
     busy,
-    onAdd: (name) => void changeTeam(() => s.teamAdd(name), t("team.members.added", { name: MEMBER_TEMPLATES[name]?.name ?? name })),
+    onAdd: (name) => void changeTeam(() => s.teamAdd(name), t("team.members.added", { name: MEMBER_TEMPLATES[name]?.name ?? name })).then((ok) => ok && setJoined(name)),
     removing,
     onRemove: () => {
       if (!removing) return;
@@ -601,8 +654,6 @@ export function TeamPage() {
     },
     done,
   };
-  // A shop the person only helps at: its team is its owner's, so it is never read here and never paused from here.
-  const helped = helpedShop(s.shops);
   // The team's state is read when the page opens and again whenever a member is paused or resumed, from anywhere, and when
   // the switcher shows another shop.
   const held = s.bots.map((b) => (b.paused ? b.name : "")).join();
@@ -638,27 +689,32 @@ export function TeamPage() {
   };
 
   return (
-    <TeamView
-      members={members}
-      nowMs={now}
-      menu={menu}
-      onMenu={setMenu}
-      error={error}
-      helped={helped}
-      onNeeds={() => s.openPage("needs")}
-      {...(roster ? { roster } : {})}
-      pause={{
-        state,
-        ui,
-        nowMs: Date.now(),
-        nameOf: (bot) => s.bots.find((b) => b.name === bot)?.display_name ?? bot,
-        // A runtime that cannot say who is working cannot pause them either: its own "not yet" shows instead of a question.
-        onAsk: askPause,
-        onKeep: () => dispatch({ type: "keep" }),
-        onPause: () => void run(false),
-        onResume: () => void run(true),
-        onOpenJob: (id) => s.openJob(id),
-      }}
-    />
+    <>
+      <TeamView
+        members={members}
+        nowMs={now}
+        menu={menu}
+        onMenu={setMenu}
+        error={error}
+        helped={helped}
+        joined={joined}
+        saved={saved}
+        onNeeds={() => s.openPage("needs")}
+        {...(roster ? { roster } : {})}
+        pause={{
+          state,
+          ui,
+          nowMs: Date.now(),
+          nameOf: (bot) => memberName(s.bots, bot),
+          // A runtime that cannot say who is working cannot pause them either: its own "not yet" shows instead of a question.
+          onAsk: askPause,
+          onKeep: () => dispatch({ type: "keep" }),
+          onPause: () => void run(false),
+          onResume: () => void run(true),
+          onOpenJob: (id) => s.openJob(id),
+        }}
+      />
+      {editing && <LookEditor member={editing} onClose={() => closeLook(false)} onSaved={() => closeLook(true)} />}
+    </>
   );
 }

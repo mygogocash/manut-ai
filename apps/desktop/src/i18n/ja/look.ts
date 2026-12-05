@@ -14,7 +14,7 @@ export const look: Record<keyof typeof en, string> = {
   "look.solidHint": "自分のメッセージをアクセントカラーで",
   "look.openHint": "ボットはページに直接書き、自分だけが吹き出しに入ります",
   "look.size": "文字サイズ",
-  "look.sizeHint": "メッセージと入力欄",
+  "look.sizeHint": "アプリ内のすべての文字",
   "look.small": "小",
   "look.medium": "中",
   "look.large": "大",
@@ -75,4 +75,8 @@ export const look: Record<keyof typeof en, string> = {
   "look.widthHint": "会話の列の幅",
   "look.narrow": "狭い",
   "look.wide": "広い",
+  // Faces move (item 322): the switch on Appearance, off while the system asks for less motion
+  "look.faces": "顔を動かす",
+  "look.facesHint": "メンバーが作業中は顔が動き、加わったときに手を振ります",
+  "look.facesReduced": "パソコンで視差効果を減らす設定がオンのため、オフです",
 };

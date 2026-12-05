@@ -36,7 +36,7 @@ const WORKING = new Set(["running", "verifying", "recovering"]);
 const MEMBERS = MEMBER_TEMPLATES;
 
 /** The name a member goes by. */
-export const memberName = (bot: string): string => (bot === TEAM ? "Buddy" : (MEMBERS[bot]?.name ?? bot));
+export const memberName = (bot: string): string => (bot === TEAM ? "Manut" : (MEMBERS[bot]?.name ?? bot));
 
 /** The member a task is: the one whose run has it now, the newest claimed (a job passed on is the member it went to, once
  *  they took it up), when that is one of the team; else Buddy, who leads the rest. */

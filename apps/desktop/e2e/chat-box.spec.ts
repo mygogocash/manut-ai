@@ -108,7 +108,7 @@ test.describe("Kit's chat", () => {
   });
 });
 
-test.describe("Buddy's chat in Practice", () => {
+test.describe("Manut's chat in Practice", () => {
   test.use({
     storageState: {
       cookies: [],
@@ -130,7 +130,7 @@ test.describe("Buddy's chat in Practice", () => {
       (window as any).__manutPickFolder = "/home/you/Shop";
     });
     await page.goto("/");
-    await openChat(page, "buddy", "Buddy");
+    await openChat(page, "buddy", "Manut");
   });
 
   const box = (page: Page) => page.getByTestId("composer-box");
@@ -174,6 +174,36 @@ test.describe("Buddy's chat in Practice", () => {
     expect(sent).toContainEqual({ kind: "model", model: "haiku" });
     expect(sent).toContainEqual({ kind: "effort", effort: "low" });
     expect(sent).toContainEqual({ kind: "mode", mode: "plan" });
+  });
+
+  test("the choices stay past a restart: the model, the effort and the approval come back, and the new agent is set to them before the first message (item 248)", async ({ page }) => {
+    await page.getByTestId("composer").fill("hi");
+    await page.getByTestId("composer").press("Enter");
+    await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: hi");
+    await box(page).getByTestId("model-pill").click();
+    await page.getByTestId("effort-title").click();
+    await page.getByTestId("model-opt").filter({ hasText: "Haiku 5.5" }).click();
+    await page.getByTestId("effort-slider").press("Home");
+    await page.keyboard.press("Escape");
+    await page.getByTestId("box-approval").click();
+    await page.getByTestId("box-approval-opt").filter({ hasText: "Plan" }).click();
+    await expect(page.getByTestId("box-approval")).toHaveText("Plan");
+    await expect(box(page).getByTestId("model-label")).toHaveText("Haiku 5.5");
+    // the app starts anew: the page loads again over the same storage, with an agent that has not started, and Buddy's chat opens
+    await page.reload();
+    await openChat(page, "buddy", "Manut");
+    expect((await calls(page)).filter((c) => c.op === "buddy.input")).toEqual([]);
+    await expect(page.getByTestId("box-approval")).toHaveText("Plan");
+    // the first message starts the agent, which is set to the choices before it goes
+    await page.getByTestId("composer").fill("again");
+    await page.getByTestId("composer").press("Enter");
+    await expect(page.getByTestId("bubble-bot").last()).toContainText("You said: again");
+    await expect(box(page).getByTestId("model-label")).toHaveText("Haiku 5.5");
+    await expect(box(page).getByTestId("reasoning-label")).toHaveText("Low");
+    await expect(page.getByTestId("box-approval")).toHaveText("Plan");
+    const sent = (await calls(page)).filter((c) => c.op === "buddy.input").map((c) => c.input);
+    expect(sent.at(-1)).toMatchObject({ kind: "send", text: expect.stringContaining("again") });
+    expect(sent.slice(0, -1)).toEqual(expect.arrayContaining([{ kind: "mode", mode: "plan" }, { kind: "effort", effort: "low" }, { kind: "model", model: "haiku" }]));
   });
 
   test("Add context: a file's copy and a folder are named in the message, a teammate by @, and the demo's and agent's actions", async ({ page }) => {

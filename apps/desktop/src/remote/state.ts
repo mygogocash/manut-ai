@@ -40,6 +40,7 @@ import { accountGroups } from "../settings/accounts/useAccounts";
 import { ACCOUNT_CLI, accountFor } from "../sessions/sessionPure";
 import type { ProjectIdentity } from "./work";
 import { appHookDesk, localHookSettleStore } from "../workflows/hooks";
+import { HOOKS_ONLY_CONSENT_VERSION, linkMode, readKept } from "./mode";
 
 const REMOTE_KEY = "manut.remote";
 /** The version of the consent sheet's words. Raise it whenever their promise changes. */
@@ -77,6 +78,30 @@ export function writeChoice(choice: RemoteChoice, store: Storage | undefined = b
 /** Whether the person accepted the sheet as it reads now. */
 export function consentCovers(choice: RemoteChoice, version = CONSENT_VERSION): boolean {
   return choice.consent !== null && choice.consent.version >= version;
+}
+
+/** The webhook-only link's own choice (item 274): on or off, and the version of its sheet the person accepted. */
+const HOOKS_ONLY_KEY = "manut.remote.hooksOnly";
+
+export function readHooksOnlyChoice(store: Storage | undefined = browserStore()): RemoteChoice {
+  try {
+    return readKept(store?.getItem(HOOKS_ONLY_KEY));
+  } catch {
+    return { on: false, consent: null };
+  }
+}
+
+function writeHooksOnlyChoice(choice: RemoteChoice, store: Storage | undefined = browserStore()): void {
+  try {
+    store?.setItem(HOOKS_ONLY_KEY, JSON.stringify(choice));
+  } catch {
+    // Not kept: the link reads as off at the next launch, which opens nothing it should not.
+  }
+}
+
+/** The mode the kept choices ask for now (mode.ts). */
+function keptMode() {
+  return linkMode(readChoice(), CONSENT_VERSION, readHooksOnlyChoice());
 }
 
 /** The Tailscale road's own choice (item 78f-2b): on or off, and the version of its consent sheet the person accepted. */
@@ -337,7 +362,22 @@ export function turnOff(): void {
   // The local road goes with the main switch and stays off when the main switch comes back: a door on a shared network is
   // opened again only by the person's own press, never by a switch they turned off a day ago (R9).
   writeLocalChoice({ ...readLocalChoice(), on: false });
-  remote?.turnOff();
+  // Item 274: a person who also turned on the webhook-only link keeps their webhooks, with phones out.
+  if (keptMode() === "hooks") void remoteMac().turnOn("hooks").catch(() => undefined);
+  else remote?.turnOff();
+}
+
+/** Item 274: the person accepted the webhook-only sheet on a workflow's webhook card. The link starts in that mode unless
+ *  the phone switch is on, whose link carries webhooks already. */
+export async function acceptHooksOnlyAndTurnOn(now = Date.now()): Promise<void> {
+  writeHooksOnlyChoice({ on: true, consent: { at: now, version: HOOKS_ONLY_CONSENT_VERSION } });
+  if (keptMode() === "hooks") await remoteMac().turnOn("hooks");
+}
+
+/** Item 274: the webhook-only link turned off. It ends the link only while that is the mode it runs in. */
+export function turnHooksOnlyOff(): void {
+  writeHooksOnlyChoice({ ...readHooksOnlyChoice(), on: false });
+  if (remote?.hooksOnly) remote.turnOff();
 }
 
 /** The person accepted the Tailscale sheet and turned the road on. */
@@ -362,8 +402,13 @@ export function turnTailscaleOff(): void {
 /** At launch: turns the switch back on only for a person who turned it on, under the sheet as it reads now, and then the
  *  Tailscale road, and the local-network road, only for a person who turned each on too, under its own sheet. */
 export function resumeRemote(): void {
-  const choice = readChoice();
-  if (!(choice.on && consentCovers(choice))) return;
+  const mode = keptMode();
+  // Item 274: the webhook-only link comes back alone; no road a phone uses comes back with it.
+  if (mode === "hooks") {
+    void remoteMac().turnOn("hooks").catch(() => undefined);
+    return;
+  }
+  if (mode !== "phones") return;
   const ts = readTailscaleChoice();
   const local = readLocalChoice();
   void remoteMac()

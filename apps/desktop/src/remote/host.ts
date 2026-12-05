@@ -140,9 +140,15 @@ export type LocalRoad = { state: "off" | "starting" | "failed" } | { state: "on"
 /** The Tailscale road, as Settings shows it: off; starting; on under the Mac's tailnet name; or failed, with why. */
 export type TailscaleRoad = { state: "off" } | { state: "starting" } | { state: "on"; name: string; port: number } | { state: "failed"; why: string };
 
+/** Which of the link's two modes is asked for (item 274): the whole one phones reach this Mac by, or webhooks alone. */
+export type RemoteMode = "phones" | "hooks";
+
 /** What the Settings page shows. */
 export interface RemoteSnapshot {
+  /** Whether phones may reach this Mac: false in the webhook-only mode, whose link is up all the same. */
   readonly on: boolean;
+  /** Item 274: the link is up for webhooks alone; absent otherwise. */
+  readonly hooksOnly?: true;
   readonly terminals?: readonly RemoteTerminalRow[];
   /** `no_origin`: the app is not connected to an API the page may open a socket to (Practice, or another host). */
   readonly link: LinkState | "no_origin" | "no_keychain";
@@ -235,6 +241,8 @@ export class RemoteMac {
   /** The next look at the counts, for a change inside the gap or the beat while work goes on. */
   #liveTimer: unknown = null;
   #on = false;
+  /** Item 274: the link is on for webhooks alone, and nothing of a phone's rides it. */
+  #hooksOnly = false;
   #linkState: LinkState | "no_origin" | "no_keychain" = "stopped";
   #pairingView: PairingView = { phase: "idle" };
   /** Bumped by each turn on or off, so work that awaited across one stops there. */
@@ -273,8 +281,14 @@ export class RemoteMac {
     void toldReady().then(() => this.#maybePush());
   }
 
+  /** Whether phones may reach this Mac: the link is up in its whole mode, not the webhook-only one (item 274). */
   get isOn(): boolean {
-    return this.#on;
+    return this.#on && !this.#hooksOnly;
+  }
+
+  /** Whether the link is on for webhooks alone (item 274). */
+  get hooksOnly(): boolean {
+    return this.#on && this.#hooksOnly;
   }
 
   /** For tests: the challenges waiting now. */
@@ -294,7 +308,8 @@ export class RemoteMac {
     const connected = this.#connected();
     const book = this.#pushes.read();
     return {
-      on: this.#on,
+      on: this.isOn,
+      ...(this.hooksOnly ? { hooksOnly: true } : {}),
       terminals: this.#deps.terminals?.list() ?? [],
       link: this.#linkState,
       pairing: this.#pairingView,
@@ -574,10 +589,21 @@ export class RemoteMac {
     this.#changed();
   }
 
-  /** The switch went on, after consent: the relay key is made the first time, and the socket opens. */
-  async turnOn(): Promise<void> {
-    if (this.#on) return;
+  /** The switch went on, after consent: the relay key is made the first time, and the socket opens. `hooks` is the
+   *  webhook-only mode (item 274), after its own consent: the same link, carrying webhook addresses and their deliveries
+   *  and nothing of a phone's. No phone is let in (the relay hears no device, and revokes those it still lists at
+   *  `ready`), the Mac tells it it is off, so it turns every phone away, nothing is pushed, nothing can be paired, no
+   *  other road opens and a stream the relay opens anyway is closed at once. Turning on in the other mode while on ends
+   *  the link and starts it again in that one. */
+  async turnOn(mode: RemoteMode = "phones"): Promise<void> {
+    const hooksOnly = mode === "hooks";
+    if (this.#on && this.#hooksOnly === hooksOnly) return;
+    if (this.#on) {
+      this.turnLocalOff();
+      this.#stop();
+    }
     this.#on = true;
+    this.#hooksOnly = hooksOnly;
     const generation = ++this.#generation;
     // Where the page may not reach the relay (Practice, another host), nothing could connect, so no key is made either.
     if (!this.#deps.origin || relaySocketUrl(this.#deps.origin, "A".repeat(43)) === null) {
@@ -650,6 +676,15 @@ export class RemoteMac {
     this.#relay = relay;
     this.#link = link;
     this.#rpOrigin = rp.origin;
+    if (hooksOnly) {
+      // Item 274: no device is allowed, so the relay's `ready` list of devices is revoked and no phone token opens there;
+      // no push address or token is handed over, no server answers a phone and no pairing door is made. "off" is what the
+      // relay turns a phone away with, and it still hands this socket every delivery.
+      link.setPresence("off", Math.floor(this.#deps.now() / 1000));
+      link.start();
+      this.#changed();
+      return;
+    }
     for (const [id, hash] of vault.tokenHashes()) link.allowDevice(id, hash);
     // Each paired phone's push address or APNs token goes to the relay with its device; that of a phone no longer paired
     // goes.
@@ -748,7 +783,17 @@ export class RemoteMac {
   turnOff(): void {
     this.turnLocalOff();
     if (!this.#on) return;
+    this.#stop();
+    // The shell's switch goes off too: no K, no signature and no new phone until it is turned on again.
+    void this.#deps.keyring.setSwitch(false).catch(() => undefined);
+    this.#changed();
+  }
+
+  /** Everything `turnOff` ends but the shell's switch, which a change of mode (item 274) turns on again at once: turned off
+   *  there, its write could land after the new mode's turn on and leave the shell refusing to sign the hello. */
+  #stop(): void {
     this.#on = false;
+    this.#hooksOnly = false;
     this.#generation += 1;
     if (this.#statusTimer !== null) this.#timers.clear(this.#statusTimer);
     this.#statusTimer = null;
@@ -776,9 +821,6 @@ export class RemoteMac {
     this.#linkState = "stopped";
     this.#tailscale = { state: "off" };
     this.#pairingView = { phase: "idle" };
-    // The shell's switch goes off too: no K, no signature and no new phone until it is turned on again.
-    void this.#deps.keyring.setSwitch(false).catch(() => undefined);
-    this.#changed();
   }
 
   /** The Tailscale road switched on, after its own consent: only while the main switch is on, the shell's door starts
@@ -787,7 +829,7 @@ export class RemoteMac {
     const roads = this.#link;
     const hostId = this.hostId;
     const origin = this.#rpOrigin;
-    if (!this.#on || !roads || !hostId || !origin) return false;
+    if (!this.isOn || !roads || !hostId || !origin) return false;
     if (!this.#deps.door) {
       this.#tailscale = { state: "failed", why: "no door here" };
       this.#changed();
@@ -851,7 +893,7 @@ export class RemoteMac {
    *  each device's level from the channel and never from the road. Until this is asked for, no door is made. */
   async turnLocalOn(): Promise<boolean> {
     const roads = this.#link, hostId = this.hostId, origin = this.#rpOrigin, shell = this.#deps.localDoor;
-    if (!this.#on || !roads || !hostId || !origin) return false;
+    if (!this.isOn || !roads || !hostId || !origin) return false;
     if (!shell) {
       this.#local = { state: "failed" };
       this.#changed();
@@ -1010,7 +1052,7 @@ export class RemoteMac {
   #maybePush(): void {
     const link = this.#link;
     const vault = this.#vault;
-    if (!this.#on || !link || !vault) return;
+    if (!this.isOn || !link || !vault) return;
     const devices = Object.keys(this.#pushes.read()).filter((id) => vault.has(id));
     const canPush = devices.length > 0 && this.#connected().size === 0;
     if (this.#pushPlan.consider(this.#openAsks(), this.#deps.now(), canPush)) link.push(devices);
@@ -1031,7 +1073,7 @@ export class RemoteMac {
     this.#liveTimer = null;
     const link = this.#link;
     const vault = this.#vault;
-    if (!this.#on || !link || !vault) return;
+    if (!this.isOn || !link || !vault) return;
     const wanted = Object.entries(this.#pushes.read())
       .some(([id, target]) => vault.has(id) && typeof target !== "string" && !!(target.start || target.activity));
     if (!wanted) return;
@@ -1111,6 +1153,11 @@ export class RemoteMac {
   }
 
   #onOpen(stream: number, device: string): void {
+    // Item 274: in the webhook-only mode no phone is served, whatever a relay that ignored the revokes opens.
+    if (this.#hooksOnly) {
+      this.#link?.closeStream(stream);
+      return;
+    }
     const door = this.#pairing?.takeStream(stream, device) ?? false;
     this.#streams.set(stream, { state: door ? { kind: "door" } : { kind: "hello" }, claimed: device, reading: Promise.resolve(), sending: Promise.resolve(), beside: 0, waiting: [] });
   }

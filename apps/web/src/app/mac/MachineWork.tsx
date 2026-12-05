@@ -1,11 +1,14 @@
 import { useEffect, useId, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { OWNER_CARD as CARD, OWNER_TAP as TAP } from "../../ui/owner";
 import type { MacStrings } from "../strings";
-import { type Machines, MacRemote, type Operation, projectChoices, startShown, threadOffer } from "@manut/machine-client";
+import { type Machines, MacRemote, type Operation, machineOptions, projectChoices, roleLeftOut, startShown, threadOffer, type RoleView } from "@manut/machine-client";
 
 const H2: CSSProperties = { margin: 0, fontSize: 17, fontWeight: 600 };
 // A text box is a few lines tall, so it needs the room above and below that a one-line input gets from its height.
 const BOX: CSSProperties = { padding: "8px 12px", resize: "vertical" };
+
+/// What a machine is kept for in words (part 14), or null for Anything, which says nothing.
+const roleWords = (m: MacStrings, role: RoleView) => role.kind === "any" ? null : role.kind === "named" ? m.roleNamed : role.names.length > 0 ? m.roleProjects(role.names.join(", ")) : m.roleProjectsNone;
 
 /// A label and its control tied by an id rather than by nesting, so a screen reader and a test both find "Agent" as the
 /// label of the menu: a label that wraps a menu takes the menu's options into its own words.
@@ -93,7 +96,11 @@ export function NewThread({ m, machines, close }: { m: MacStrings; machines: Mac
   const [pendingChip, setPendingChip] = useState("");
   const agents = new Map(machines.entries.flatMap((e) => e.remote.view.phase === "paired" ? e.remote.view.machine?.status.agents.filter((a) => a.ready).map((a) => [a.id, a.name] as const) ?? [] : []));
   const offer = threadOffer(machines, choice, agent, target);
-  const chip = offer ? `${target === "freest" ? m.freestNamed(offer.name) : offer.name}${offer.room <= 0 ? ` ${m.noRoom}` : ""}` : agent === "" ? m.chipAgent : m.noMachine;
+  const leftOut = offer ? [] : roleLeftOut(machines, choice, agent, target);
+  const options = machineOptions(machines, choice);
+  const named = offer ? target === "freest" ? m.freestNamed(offer.name) : offer.name : "";
+  // A machine kept for this project is why it came first, so the chip says it; none fitting names the machines its roles left out.
+  const chip = offer ? `${offer.kept ? m.chipKept(named) : named}${offer.room <= 0 ? ` ${m.noRoom}` : ""}` : agent === "" ? m.chipAgent : leftOut.length > 0 ? m.noMachineRole(leftOut.join(", ")) : m.noMachine;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!offer || !title.trim() || !message.trim() || busy) return;
@@ -101,7 +108,7 @@ export function NewThread({ m, machines, close }: { m: MacStrings; machines: Mac
     setPendingChip(chip);
     const result = await startShown(machines, offer, choice, agent, target, { title, message, ...(model.trim() ? { model: model.trim() } : {}), ...(effort.trim() ? { effort: effort.trim() } : {}) });
     setBusy(false);
-    if (result === "done") close(); else setNote(result === "changed" ? m.pickChanged : m.startFailed);
+    if (result === "done") close(); else setNote(result === "role" ? m.roleChanged(offer.name) : result === "changed" ? m.pickChanged : m.startFailed);
   };
   return <section className="box" style={CARD} aria-label={m.newThread}>
     <h2 style={H2}>{m.newThread}</h2>
@@ -109,7 +116,9 @@ export function NewThread({ m, machines, close }: { m: MacStrings; machines: Mac
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
         <Field label={m.project}>{(id) => <select id={id} className="input" value={choice?.key ?? ""} onChange={(e) => setKey(e.target.value)}><option value="">{m.chooseProject}</option>{choices.map((c) => <option key={c.key} value={c.key}>{c.project.identity || !c.machine ? c.project.name : m.projectOn(c.project.name, c.machine)}</option>)}</select>}</Field>
         <Field label={m.agent}>{(id) => <select id={id} className="input" value={agent} onChange={(e) => setAgent(e.target.value)}><option value="">{m.chooseAgent}</option>{[...agents].map(([agentId, name]) => <option key={agentId} value={agentId}>{name}</option>)}</select>}</Field>
-        <Field label={m.machine}>{(id) => <select id={id} className="input" value={target} onChange={(e) => setTarget(e.target.value)}><option value="freest">{m.freest}</option>{machines.entries.map((e, i) => <option key={e.id} value={e.id}>{e.remote.view.phase === "paired" ? e.remote.view.machine?.status.name ?? m.machineNumber(i + 1) : m.machineNumber(i + 1)}</option>)}</select>}</Field>
+        <Field label={m.machine}>{(id) => <select id={id} className="input" value={target} onChange={(e) => setTarget(e.target.value)}><option value="freest">{m.freest}</option>{options.map((o, i) => { const name = o.name ?? m.machineNumber(i + 1), why = roleWords(m, o.role);
+          // Greyed when kept for other projects, so Start is never offered for a start the machine would refuse.
+          return <option key={o.id} value={o.id} disabled={o.refuses}>{why ? m.roleOption(name, why) : name}</option>; })}</select>}</Field>
         <p role="status" className="tag" data-testid="machine-chip">{busy ? pendingChip : chip}</p>
         <Field label={m.threadTitle}>{(id) => <input id={id} className="input" maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} />}</Field>
         <Field label={m.model}>{(id) => <input id={id} className="input" maxLength={256} value={model} onChange={(e) => setModel(e.target.value)} placeholder={m.machineDefault} />}</Field>
