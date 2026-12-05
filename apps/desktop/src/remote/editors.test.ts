@@ -117,6 +117,20 @@ it("opens a lane's own folder after the passkey, and asks again at the very next
   expect(s.host.openInEditor).toHaveBeenCalledTimes(1);
 });
 
+it("refuses the passkey proof of a successful opening when it is sent again, and opens nothing", async () => {
+  const s = await setup();
+  const challenge = await s.send({ t: "editor_open", chat: LANE, editor: "vscode" });
+  const proof = await s.sign(challenge);
+  expect(await s.send({ t: "editor_open", chat: LANE, editor: "vscode", passkey: proof })).toMatchObject({ t: "done" });
+  expect(s.host.openInEditor).toHaveBeenCalledTimes(1);
+  // A recorded proof is no key: sent again, at once or later, it opens nothing.
+  for (const wait of [0, 1_000]) {
+    s.clock.advance(wait);
+    expect(await s.send({ t: "editor_open", chat: LANE, editor: "vscode", passkey: proof }), `after ${wait} ms`).toMatchObject({ t: "refused" });
+  }
+  expect(s.host.openInEditor).toHaveBeenCalledTimes(1);
+});
+
 it("binds the passkey to the target and the editor, so one answer opens nothing else", async () => {
   const s = await setup();
   const first = await s.send({ t: "editor_open", chat: LANE, editor: "vscode" });
@@ -197,6 +211,22 @@ it("checks again after the sheet: a lane ended, an editor removed or Terminal ta
   u.grants.set(A, { level: "work", terminal: false, manage: false });
   expect(await u.send({ t: "editor_open", chat: LANE, editor: "vscode", passkey: await u.sign(c) })).toMatchObject({ t: "refused", reason: "level" });
   for (const x of [s, t, u]) expect(x.host.openInEditor).not.toHaveBeenCalled();
+});
+
+it("looks the lane up again after the editor list: a lane that ends while the shell is asked opens nothing", async () => {
+  const s = await setup();
+  s.host.editors.mockImplementationOnce(async () => { s.store.records.delete(LANE); return [{ id: "vscode", label: "VS Code" }]; });
+  expect(await s.send({ t: "editor_open", chat: LANE, editor: "vscode" })).toMatchObject({ t: "refused", reason: "no_lane" });
+  expect(s.host.openInEditor).not.toHaveBeenCalled();
+});
+
+it("refuses a request whose channel closed during the preflight, and leaves no Work session behind", async () => {
+  const s = await setup();
+  s.host.editors.mockImplementationOnce(async () => { s.server.endSession(A, "one"); return [{ id: "vscode", label: "VS Code" }]; });
+  expect(await s.send({ t: "editor_open", chat: LANE, editor: "vscode" })).toMatchObject({ t: "refused", reason: "unknown_device" });
+  // an uninterrupted request still asks and opens
+  expect(await s.open({ chat: LANE, editor: "vscode" })).toMatchObject({ t: "done" });
+  expect(s.host.openInEditor).toHaveBeenCalledTimes(1);
 });
 
 it("says only `not_taken` when the launcher fails, never its words", async () => {

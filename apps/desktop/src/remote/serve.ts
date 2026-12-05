@@ -513,8 +513,19 @@ export class Server {
       // What the machine can refuse before the person is asked to touch anything (a chat that is no lane here, a project it does
       // not list, an editor it does not have) is refused here, so such a refusal never costs a touch. `open` checks all of it
       // again after the sheet.
+      // The Work session is taken before the wait and looked for after it: a channel that closed meanwhile has had it ended
+      // (`endSession`), and the request is refused rather than given a new session below, which would let `may` accept a
+      // launch for a phone that has gone.
+      const preKey = JSON.stringify([device, sessionId]);
+      const held = this.#workSessions.get(preKey);
+      const preSession = held ?? { device, last: null, listing: null };
+      if (!held) this.#workSessions.set(preKey, preSession);
       const why = await this.#deps.editors.check(target, request.editor);
-      if (why) return refuse(why);
+      if (this.#workSessions.get(preKey) !== preSession) return refuse("unknown_device");
+      if (why) {
+        if (!held) this.#workSessions.delete(preKey);
+        return refuse(why);
+      }
       payload = chat !== null ? { chat, editor: request.editor } : { project: project!, editor: request.editor };
     } else if (name === "view_open") {
       // Exactly one of a preview's port and a simulator's id: the passkey binds whichever it is, as it bound the port.

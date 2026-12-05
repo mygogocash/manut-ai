@@ -1,0 +1,18 @@
+[package]
+name = "tauri-plugin-manut-scanner"
+version = "0.1.0"
+description = "The iPhone app's camera QR reader (item 347): one full-screen scan for a pairing link, asked for only when the person taps."
+edition = "2021"
+publish = false
+# Tauri's plugin build links the Swift package under this name.
+links = "tauri-plugin-manut-scanner"
+
+[lib]
+name = "tauri_plugin_manut_scanner"
+path = "src/lib.rs"
+
+[dependencies]
+tauri = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

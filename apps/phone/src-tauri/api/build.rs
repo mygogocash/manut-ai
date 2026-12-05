@@ -8,5 +8,11 @@ fn main() {
     // The API's origin is read when the crate is built (src/lib.rs, `BUILT_ORIGIN`), from the same variable the page's
     // build reads, so a build for another API builds this again.
     println!("cargo:rerun-if-env-changed=VITE_API_ORIGIN");
+    // The Swift the plugin links is built from these, so an edit to any of them must build this again or the next
+    // Simulator build would keep the old native rules. `ios/` as a whole is not watched: the build writes `ios/.build`.
+    println!("cargo:rerun-if-changed=core/Sources");
+    println!("cargo:rerun-if-changed=core/Package.swift");
+    println!("cargo:rerun-if-changed=ios/Sources");
+    println!("cargo:rerun-if-changed=ios/Package.swift");
     tauri_plugin::Builder::new(COMMANDS).ios_path("ios").build();
 }

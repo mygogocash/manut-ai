@@ -40,16 +40,20 @@ export function machineEditors(d: EditorsDeps): MachineEditors {
   /** The target's own folder, or the word that refuses it. */
   const admit = async (target: EditorTarget, editor: RemoteEditorId): Promise<{ dir: string } | { why: string }> => {
     if (!d.host.openInEditor || !d.host.editors) return { why: "not_offered" };
-    let dir: string | null | undefined;
-    if ("chat" in target) {
-      dir = laneDir(d.sessions, target.chat);
-      if (!dir) return { why: "no_lane" };
-    } else {
-      dir = await d.folder(target.project);
-      if (!dir) return { why: "no_project" };
-    }
+    const resolve = async (): Promise<{ dir: string } | { why: string }> => {
+      if ("chat" in target) {
+        const dir = laneDir(d.sessions, target.chat);
+        return dir ? { dir } : { why: "no_lane" };
+      }
+      const dir = await d.folder(target.project);
+      return dir ? { dir } : { why: "no_project" };
+    };
+    const first = await resolve();
+    if ("why" in first) return first;
     if (!(await installed()).includes(editor)) return { why: "no_editor" };
-    return { dir };
+    // Looked up again after the editor list, which waits on the shell: the lane may have ended or the project gone from the list
+    // meanwhile, and the folder handed to the launcher is the one found last, immediately before it.
+    return resolve();
   };
   return {
     installed,

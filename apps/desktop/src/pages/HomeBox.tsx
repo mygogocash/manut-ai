@@ -12,6 +12,10 @@
 // with the first message (the store's `newThreadWith` sets them before that message goes). No mode reaches that since Chat
 // went to the main chat (3 Dec 2026), as Kit has no box; the decisions file says why it stays. Words left unsent when the person
 // leaves Home or the app closes go to Drafts, as they always did, so the next new chat starts from an empty box.
+//
+// Make on Connected (item 251f): where the team has no Kit, Make may start a lane on this Mac instead (`route.to === "lane"`).
+// That send is the Code page's own start (`startNextLane`) and reaches nothing of the team's, so the box shows no member's
+// controls, no teammates and no + for it (a lane is started with words alone), and Send's tooltip says where the lane starts.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Composer } from "../chat/parts/Composer";
 import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
@@ -25,6 +29,9 @@ import { boxLimit } from "../chat/parts/length";
 import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
 import { getStore, useStore, type BoxChange, type OutFile } from "../state/store";
+import { folderName } from "../sessions/agents";
+import { getSessions } from "../sessions/sessions";
+import { startNextLane } from "../code/NextStep";
 import { HOME_BOX, liveChoice, modePlaceholder, newChatBox, sendAsk, type AskRoute, type HomeMode, type Sent } from "./home";
 
 export interface HomeBoxProps {
@@ -48,13 +55,16 @@ let mountedBoxes = 0;
 
 export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: HomeBoxProps) {
   const s = useStore();
-  const member = route ? s.bots.find((b) => b.name === route.bot) : undefined;
+  // the member the ask goes to; none for a lane on this Mac, which is no member's chat
+  const team = route && route.to !== "lane" ? route.bot : null;
+  const lane = route?.to === "lane" ? route.mac : null;
+  const member = team ? s.bots.find((b) => b.name === team) : undefined;
   // who takes the ask, by the name the team uses: the box says "Ask Buddy anything" and is read as "Message Buddy". With nobody
-  // to take it yet the box names the app, as the flow's "Ask Manut anything" does.
+  // to take it yet (or a lane on this Mac) the box names the app, as the flow's "Ask Manut anything" does.
   const who = member?.display_name ?? t("home.brand");
   // Buddy's box (the model, its effort and the approval level), read from its main chat; none for a member whose chat answers
   // through no coding agent of the person's (Kit), which shows no controls here as its own chat shows none
-  const box = useAgentBox(route ? route.bot : null);
+  const box = useAgentBox(team);
   // a new thread has no choices of its own yet: its box is what the agent lists with the picks made here
   const fresh = route?.to === "thread";
   const [picks, setPicks] = useState<BoxChange>({});
@@ -134,7 +144,8 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
     try {
       // what was picked for a chat not made yet goes with its first message, checked again against what the agent lists now
       const choice = fresh && box ? liveChoice(box, picks) : undefined;
-      const to = await sendAsk(s, route, sent, stay, { files, choice });
+      // a lane is started the way the Code page's box starts one, and nothing of it goes to the team's runtime
+      const to = await sendAsk(s, route, sent, stay, { files, choice }, (p) => startNextLane(getSessions(), p));
       if (!to) {
         setSendError(store.getState().lastError || t("card.notTaken"));
         return false;
@@ -173,9 +184,14 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
         canSend={!!route}
         // the placeholder names who takes the ask; the field is read as "Message Buddy" (the Composer's own name for it)
         placeholder={modePlaceholder(mode, who)}
-        sendTitle={t(after === "stay" ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })}
+        // a lane opens whichever key sends it, so its tooltip says where it starts and nothing of Cmd+Enter
+        sendTitle={
+          lane
+            ? t("home.sendLane", { folder: folderName(lane.folder), agent: lane.agentWord })
+            : t(after === "stay" ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })
+        }
         onSend={(text, _how, key) => go(text, [], key)}
-        onSendFiles={(text, files, _how, key, taken) => go(text, files, key, taken)}
+        onSendFiles={lane ? undefined : (text, files, _how, key, taken) => go(text, files, key, taken)}
         onSendingFiles={(on) => {
           checking.current = on;
           // after the Composer's own failure handling, which has put a failed send's words back as the draft
@@ -183,9 +199,9 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
         }}
         onStop={() => undefined}
         tools={
-          shown && route ? (
+          shown && team ? (
             <AgentBoxTools
-              bot={route.bot}
+              bot={team}
               box={shown}
               // the box sits high on the page: its menus open below it, where a chat's open above its box
               side="bottom"
@@ -202,7 +218,7 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
           ) : undefined
         }
         onFolder={box ? pickFolder : undefined}
-        mentions={box && route ? teammates(s.bots, route.bot, stateOf(s)) : undefined}
+        mentions={box && team ? teammates(s.bots, team, stateOf(s)) : undefined}
         onAddMember={() => s.openPage("team")}
         onResumeMember={() => resumeTeam(s)}
         // a note or another chat's context made in this shop goes only to this shop's chats (item 97)

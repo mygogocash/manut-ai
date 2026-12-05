@@ -201,8 +201,8 @@ test("the + menu: Chat with Kit, then In a terminal with the Shell first and the
   // no letter glyphs: every CLI row draws a mark image or svg
   for (const a of ["claude", "codex", "grok"]) await expect(menu.getByTestId(`session-agent-${a}`).locator("svg, img").first()).toBeVisible();
   await expect(page.getByTestId("session-way")).toHaveCount(0);
-  // the folder chip: home with no recent folder; Choose folder… picks another
-  await expect(menu.getByTestId("session-folder")).toHaveAttribute("title", "/home/you");
+  // the folder chip: the app's scratch folder with no recent folder; Choose folder… picks another
+  await expect(menu.getByTestId("session-folder")).toHaveAttribute("title", "/home/you/.manut/scratch");
   await menu.getByTestId("session-folder").click();
   await menu.getByTestId("session-choose").click();
   await expect(menu.getByTestId("session-folder")).toContainText("web-app");

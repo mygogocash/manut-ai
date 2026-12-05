@@ -169,6 +169,13 @@ public actor CookieJar {
   /// What a request that is about to start must hand back to `absorb`.
   public func generation() -> Int { cleared }
 
+  /// The header and the generation in one call, with no suspension point between them: read by two calls, a clear
+  /// could land between them and a request would send the cleared session under the new generation, which `absorb`
+  /// would then accept back.
+  public func snapshot(web: Bool) -> (cookie: String?, generation: Int) {
+    (web ? header() : nil, cleared)
+  }
+
   /// The `Cookie` header for a web route: every live cookie, by name, or nil when there is none.
   public func header() -> String? {
     guard let live = current()?.values.filter({ $0.live(at: now()) }), !live.isEmpty else { return nil }

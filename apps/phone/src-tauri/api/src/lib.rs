@@ -33,6 +33,8 @@ pub fn checked_origin(text: Option<&str>) -> Option<String> {
     let text = text?.trim();
     let host = text.strip_prefix("https://")?;
     let host = host.strip_suffix('/').unwrap_or(host).to_ascii_lowercase();
+    // The default port may be spelled out, as the page's `apiOriginOf` allows; any other port stays refused below.
+    let host = host.strip_suffix(":443").unwrap_or(&host);
     if host.is_empty() || host.starts_with('.') || host.starts_with('-') || host.contains("..") {
         return None;
     }
@@ -79,6 +81,7 @@ mod tests {
         assert_eq!(checked_origin(Some("https://dev.manut.xyz")).as_deref(), Some("https://dev.manut.xyz"));
         assert_eq!(checked_origin(Some("https://manut.xyz/")).as_deref(), Some("https://manut.xyz"));
         assert_eq!(checked_origin(Some(" https://DEV.manut.xyz ")).as_deref(), Some("https://dev.manut.xyz"));
+        assert_eq!(checked_origin(Some("https://dev.manut.xyz:443")).as_deref(), Some("https://dev.manut.xyz"));
     }
 
     #[test]
@@ -87,6 +90,7 @@ mod tests {
             "",
             "http://dev.manut.xyz",
             "https://dev.manut.xyz:8443",
+            "https://dev.manut.xyz:4430",
             "https://dev.manut.xyz/v1",
             "https://dev.manut.xyz?x=1",
             "https://user@dev.manut.xyz",
