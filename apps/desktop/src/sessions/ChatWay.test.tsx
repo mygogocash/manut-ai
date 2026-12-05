@@ -87,9 +87,10 @@ describe("the + menu's Chat with Kit", () => {
 });
 
 describe("the + that opens it", () => {
-  it("is named New session, since the menu starts a chat with Kit as well as a terminal", () => {
+  it("is named for both a chat and a terminal, since the menu starts a chat with Kit as well as a terminal", () => {
     const out = renderToString(createElement(SessionsHeader));
-    expect(out).toContain('aria-label="New chat or terminal"');
+    // its own name since QA round 2 (the empty row beside it is already "New chat or terminal"), still naming the chat as well as the terminal
+    expect(out).toContain('aria-label="Add a chat or terminal to this list"');
     expect(out).not.toContain("New terminal");
   });
 });
