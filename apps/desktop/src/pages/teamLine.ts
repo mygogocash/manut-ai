@@ -41,7 +41,7 @@ function reasonOf(error: string | undefined): string {
 }
 
 /** What a member's row says under their name, or null when the status already says all there is (a member the runtime
- *  cannot reach). `turn` is the running turn of the member's main chat, `asks` are the open asks of the member (any order),
+ *  cannot reach, or whose status is not known yet). `turn` is the running turn of the member's main chat, `asks` are the open asks of the member (any order),
  *  `jobs` are the runtime's jobs of this member, `error` is why the last turn stopped and `pausedSince` is when Pause
  *  everyone began, in seconds. */
 export function teamLine(i: {
@@ -54,6 +54,8 @@ export function teamLine(i: {
 }): TeamLine | null {
   switch (i.status) {
     case "offline":
+    // A member whose agent is still starting has no line either: its status is not known, and a line would guess one.
+    case "checking":
       return null;
     case "working": {
       // The placeholder a turn found running on open carries is not words about the work.

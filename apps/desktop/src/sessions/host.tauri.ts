@@ -20,7 +20,7 @@ import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/
 import { readFound } from "../importPast/offer";
 import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
-import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
+import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, JournalRead, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
 
 // ---- Tauri ----------------------------------------------------------------------------------
 
@@ -54,6 +54,14 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   async chatAck(id: number, seq: number) {
     const { invoke } = await this.core();
     await invoke("chat_ack", { id, seq });
+  }
+  async journalRead(session: string, before?: number) {
+    const { invoke } = await this.core();
+    return invoke<JournalRead>("journal_read", { session, ...(before !== undefined ? { before } : {}) });
+  }
+  async journalPrune(keep: string[]) {
+    const { invoke } = await this.core();
+    await invoke("journal_prune", { keep });
   }
   async chatNotice(id: number, seq: number) {
     const { invoke } = await this.core();
@@ -583,6 +591,10 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   async providerSignin(id: string) {
     const { invoke } = await this.core();
     return invoke<SignIn | null>("provider_signin", { id });
+  }
+  async agentSignIn(agent: string, account?: string) {
+    const { invoke } = await this.core();
+    return invoke<boolean>("agent_signin_start", { agent, account: account ?? null });
   }
   async customList() {
     const { invoke } = await this.core();

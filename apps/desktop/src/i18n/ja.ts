@@ -5,6 +5,7 @@ import { acc } from "./ja/acc";
 import { acct } from "./ja/acct";
 import { acpreg } from "./ja/acpreg";
 import { act } from "./ja/act";
+import { addm } from "./ja/addm";
 import { ag } from "./ja/ag";
 import { art } from "./ja/art";
 import { ashare } from "./ja/ashare";
@@ -194,6 +195,7 @@ export const ja: Record<Key, string> = {
   ...acct,
   ...acpreg,
   ...act,
+  ...addm,
   ...ag,
   ...art,
   ...ashare,

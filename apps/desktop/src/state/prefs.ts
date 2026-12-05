@@ -182,7 +182,7 @@ export function initialState(): AppState {
     replyTo: {},
     threads: {},
     threadsLoading: false,
-    shops: { list: [], current: null, left: [], dismissed: [], loaded: false },
+    shops: { list: [], current: null, left: [], dismissed: [], loaded: false, switching: null },
     ui: {
       panelOpen: false,
       panelTab: "details",
