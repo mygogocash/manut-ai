@@ -110,6 +110,8 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
   const [pending, setPending] = useState<readonly Pending[]>([]);
   const pagerNow = useRef<Pager | null>(null);
   pagerNow.current = pager;
+  const visibleNow = useRef(visible);
+  visibleNow.current = visible;
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   /// Where the reader was before earlier messages arrived above them: the scroller's height and position then.
@@ -154,8 +156,10 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
       setLoadingOlder(false);
       if (!read.ok) return;
       // The reader's place is taken now, as the page goes in, not when it was asked for: they may have scrolled while it came.
+      // Hidden, the scroller reports zero height, and an anchor of that would later scroll a reader who comes back to the
+      // very bottom; with none kept, they come back to where they were.
       const at = scroller.current;
-      anchor.current = at ? { height: at.scrollHeight, top: at.scrollTop } : null;
+      anchor.current = at && visibleNow.current ? { height: at.scrollHeight, top: at.scrollTop } : null;
       // Earlier messages go above whatever is held now, a message sent meanwhile included.
       setPager((current) => {
         if (!current) return read.value;

@@ -281,6 +281,48 @@ describe("the thread kept mounted while another tab shows", () => {
   });
 });
 
+describe("an older page that arrives while the thread is hidden", () => {
+  it("does not keep the hidden scroller's zero height as the reader's place, so showing it again never jumps to the bottom", async () => {
+    const segment = Array.from({ length: 40 }, (_, i) => ({ id: `m${i + 1}`, from: i % 2 ? "buddy" : "owner", text: `t ${i + 1}`, at: new Date(NOW - (40 - i) * 60_000).toISOString() }));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let calls = 0;
+    const { api, needs } = await world({
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-b", segment: 1 }, earlier: [] } }),
+      webChatThread: async (_shop, _id, page) => {
+        // Only the second read, the older page, waits, so the reader can hide the tab while it is on its way.
+        if (++calls > 1) await gate;
+        const end = page?.before ? segment.findIndex((one) => one.id === page.before) : segment.length;
+        const start = Math.max(0, end - (page?.limit ?? 50));
+        return { status: 200, body: { messages: segment.slice(start, end), next: start > 0 ? segment[start]!.id : null } };
+      },
+    });
+    const props = { s, api, shops: PRACTICE_SHOPS, needs, answered: new Map(), busy: null, live: true, onAnswer: vi.fn(), onPassedOn: vi.fn(), now: NOW };
+    // jsdom has no layout: a hidden scroller reports zero height, a shown one 5000.
+    let shown = true;
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => (shown ? 5000 : 0));
+    try {
+      const view = render(<ManutThread {...props} visible />);
+      await screen.findAllByTestId("companion-earlier");
+      const scroller = screen.getByTestId("companion-scroll");
+      await act(async () => {
+        fireEvent.scroll(scroller, { target: { scrollTop: 0 } });
+      });
+      shown = false;
+      view.rerender(<ManutThread {...props} visible={false} />);
+      await act(async () => {
+        release();
+      });
+      await screen.findByText("t 1");
+      shown = true;
+      view.rerender(<ManutThread {...props} visible />);
+      expect(scroller.scrollTop).toBe(0);
+    } finally {
+      height.mockRestore();
+    }
+  });
+});
+
 describe("the timeline's order", () => {
   it("keeps a waiting request even older than every message read, and a settled one only within what was read", async () => {
     const { needs } = await world();
