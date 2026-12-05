@@ -1,4 +1,4 @@
-// The timeline's way back: a "Jump to bottom" pill when the view is more than a screen above the bottom (with "· N new"
+// The timeline's way back: a "Jump to latest" pill when the view is more than a screen above the bottom (with "· N new"
 // once messages came in since the person scrolled up), and a one-line header with the person's last message while the
 // answer below it is read (that bubble scrolled off the top). Both sit in the scrolling column on 0-high sticky anchors,
 // so they take no room and never move the messages.

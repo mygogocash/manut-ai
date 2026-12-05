@@ -235,11 +235,37 @@ fn under(url: &str, base: &str) -> bool {
 /// and the window's; the frame's sandbox keeps the window out of its reach, and the app's CSP lets a frame load only
 /// localhost (tauri.conf.json `frame-src`), never the app's own pages.
 pub fn app_window_may_load(url: &str) -> bool {
+    empty_frame(url) || app_page(url) || loopback_path(url).is_some()
+}
+
+/// An empty frame or page, which loads nothing from anywhere: a frame starts on one, and the drawings draw in `srcdoc` ones.
+fn empty_frame(url: &str) -> bool {
     matches!(url.split(['?', '#']).next(), Some("about:blank" | "about:srcdoc"))
-        || under(url, "tauri://localhost")
-        || under(url, "http://tauri.localhost")
-        || under(url, "https://tauri.localhost")
-        || loopback_path(url).is_some()
+}
+
+/// One of the app's own pages as a release build serves them.
+fn app_page(url: &str) -> bool {
+    under(url, "tauri://localhost") || under(url, "http://tauri.localhost") || under(url, "https://tauri.localhost")
+}
+
+/// What the frame hook (`crate::frame_hook`, lib.rs `app_window_guard`) lets the app's window load, now that it knows the
+/// window from its frames (item 269). It stands in front of wry's hook, which still asks [`app_window_may_load`], so it can
+/// only refuse more.
+///
+/// - **The window** (`Navigating::Page`) loads only the app's own pages, `about:blank`, and in a debug build the dev server
+///   that serves them (`dev`, the origin Tauri loads the app from, as `http://localhost:5207`). Never a preview's page or
+///   another loopback address: a link that somehow reached the top would otherwise put a dev server's page where the app
+///   was, with the app's window around it.
+/// - **A frame** (`Navigating::Frame`) loads only empty frames and pages on an address of this computer by
+///   [`loopback_path`]'s rule, which is where the frame beside a lane shows a preview's page. Never the app's own pages,
+///   and never the dev server's origin in a debug build, which is the app to Tauri: so a frame cannot hold the app with
+///   its origin whatever the CSP says, as the page's own rule already keeps it (src/code/previewFrame.ts).
+pub fn app_window_may_load_for(url: &str, navigating: crate::frame_hook::Navigating, dev: Option<&str>) -> bool {
+    let at_dev = dev.is_some_and(|dev| under(url, dev));
+    match navigating {
+        crate::frame_hook::Navigating::Page => url.split(['?', '#']).next() == Some("about:blank") || app_page(url) || at_dev,
+        crate::frame_hook::Navigating::Frame => empty_frame(url) || (loopback_path(url).is_some() && !at_dev),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -797,6 +823,49 @@ mod tests {
         for url in &ok {
             assert!(app_window_may_load(url), "{url}");
             assert!(app_window_may_load(&format!("{url}page?q=1")), "{url}page");
+        }
+    }
+
+    #[test]
+    fn the_frame_hook_holds_the_window_to_the_apps_pages_and_a_frame_to_loopback_ones_and_never_lets_more_through() {
+        use crate::frame_hook::Navigating::{Frame, Page};
+        let dev = Some("http://localhost:5207");
+        // The window: the app's own pages, about:blank, and in a debug build the dev server that serves them.
+        for url in ["tauri://localhost", "tauri://localhost/index.html?x=1#y", "http://tauri.localhost/", "https://tauri.localhost/settings", "about:blank", "about:blank#top"] {
+            assert!(app_window_may_load_for(url, Page, None), "page {url}");
+            assert!(app_window_may_load_for(url, Page, dev), "page {url}");
+        }
+        assert!(app_window_may_load_for("http://localhost:5207/", Page, dev));
+        assert!(app_window_may_load_for("http://localhost:5207/settings?x=1", Page, dev));
+        // ... and never a preview's page or any other address of this computer, nor the dev server in a release build.
+        for url in ["http://localhost:5173/", "http://127.0.0.1:8080/admin", "http://[::1]:5173/about", "https://localhost:3000/", "http://localhost:52070/", "http://127.0.0.1:5207/", "about:srcdoc", "https://example.com/"] {
+            assert!(!app_window_may_load_for(url, Page, dev), "page {url}");
+        }
+        assert!(!app_window_may_load_for("http://localhost:5207/", Page, None));
+        // A frame: empty frames and loopback pages, the preview's own and the dev server's pages in it.
+        for url in ["about:blank", "about:srcdoc", "http://localhost:5173/", "http://localhost:5173/checkout?step=2#pay", "https://localhost:3000/@vite/client", "http://127.0.0.1:8080/admin", "http://[::1]:5173/about"] {
+            assert!(app_window_may_load_for(url, Frame, dev), "frame {url}");
+        }
+        // ... and never the app's own pages, the dev server that serves them in a debug build, or another site.
+        for url in ["tauri://localhost", "tauri://localhost/index.html", "http://tauri.localhost/", "https://tauri.localhost/", "http://localhost:5207/", "http://localhost:5207/settings", "https://example.com/", "http://192.168.110.34:5382/"] {
+            assert!(!app_window_may_load_for(url, Frame, dev), "frame {url}");
+        }
+        assert!(app_window_may_load_for("http://localhost:5207/", Frame, None), "with no dev server, 5207 is only a port");
+        // Widen nothing: whatever either side lets through, wry's hook's one rule lets through too.
+        let (ok, bad) = loopback_table();
+        let mut every: Vec<String> = ok.iter().chain(bad.iter()).cloned().collect();
+        for url in ["tauri://localhost.evil.example/", "tauri://localhost@evil.example/", "ipc://localhost/preview_open", "asset://localhost/etc/passwd",
+            "data:text/html,<p>hi</p>", "blob:tauri://localhost/0f0f", "file:///etc/passwd", "javascript:alert(1)", "about:config", "", "http://localhost:5207@evil.example/"] {
+            every.push(url.to_owned());
+        }
+        for url in &every {
+            for navigating in [Page, Frame] {
+                for dev in [None, dev] {
+                    if app_window_may_load_for(url, navigating, dev) {
+                        assert!(app_window_may_load(url), "{navigating:?} {url} is let through only where wry's hook lets it");
+                    }
+                }
+            }
         }
     }
 
