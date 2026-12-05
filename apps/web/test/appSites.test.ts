@@ -118,7 +118,7 @@ describe("Sites over practice", () => {
   it("checks a change as the vault does: a new account needs the password, the same one is no change", async () => {
     const sites = sitesApi(await practice(), OWNER);
     expect(await sites.change("si-shopee", ["https://seller.shopee.co.th"], "other", null)).toEqual({ ok: false, code: "password_required" });
-    expect(await sites.change("si-shopee", ["https://seller.shopee.co.th"], "baanmali.shop", null)).toEqual({ ok: false, code: "no_change" });
+    expect(await sites.change("si-shopee", ["https://seller.shopee.co.th"], "baanmali.official", null)).toEqual({ ok: false, code: "no_change" });
     const mended = await sites.setPassword("si-lazada", SECRET);
     expect(mended.ok && mended.value.broken).toBe(false);
   });

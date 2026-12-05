@@ -60,7 +60,7 @@ export function practiceSites(now: () => number): PracticeSites {
   const iso = (ms: number) => new Date(ms).toISOString();
   const at = now();
   const signIns: SignIn[] = [
-    { id: "si-shopee", site: "Shopee Seller Centre", origins: ["https://seller.shopee.co.th"], username: "baanmali.shop", members: ["nam", "ton"], state: "working",
+    { id: "si-shopee", site: "Shopee Seller Centre", origins: ["https://seller.shopee.co.th"], username: "baanmali.official", members: ["nam", "ton"], state: "working",
       passwordSetAt: iso(at - 20 * 24 * 60 * MINUTE), brokenAt: null, brokenBy: null, lastUsedAt: iso(at - 3 * 60 * MINUTE), lastUsedBy: "nam", createdAt: iso(at - 20 * 24 * 60 * MINUTE) },
     { id: "si-lazada", site: "Lazada Seller Center", origins: ["https://sellercenter.lazada.co.th"], username: "fon@baanmali.example", members: ["pim"], state: "broken",
       passwordSetAt: iso(at - 60 * 24 * 60 * MINUTE), brokenAt: iso(at - 2 * 24 * 60 * MINUTE), brokenBy: "pim", lastUsedAt: null, lastUsedBy: null, createdAt: iso(at - 60 * 24 * 60 * MINUTE) },
