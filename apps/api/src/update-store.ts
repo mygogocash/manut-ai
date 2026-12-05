@@ -398,6 +398,13 @@ export function pageOf(url: URL): Page | null {
   return { before, limit };
 }
 
+/// What a click opens for this reader. A night reply's routine is the owner's to open (Automations is owner-only), so a helper
+/// who may see the summary is sent to the team's page instead of a button that lands on an owner-only state.
+function forReader(reader: Reader, one: UpdatePost): UpdatePost {
+  if (reader.role === "helper" && "routine" in one.opens) return { ...one, opens: { page: "team" } };
+  return one;
+}
+
 function readPage(kv: SyncKvStorage, tenant: string, reader: Reader, page: Page): { posts: UpdatePost[]; next: string | null } {
   const newestFirst = readPosts(kv, tenant).filter((kept) => mayRead(reader, kept.kind)).reverse();
   let start = 0;
@@ -408,7 +415,7 @@ function readPage(kv: SyncKvStorage, tenant: string, reader: Reader, page: Page)
   }
   const slice = newestFirst.slice(start, start + page.limit);
   const more = start + page.limit < newestFirst.length;
-  return { posts: slice.map(view), next: more && slice.length > 0 ? slice[slice.length - 1]!.id : null };
+  return { posts: slice.map((kept) => forReader(reader, view(kept))), next: more && slice.length > 0 ? slice[slice.length - 1]!.id : null };
 }
 
 /// Part of the TenantObject's tenant wipe: every post and every once-key.

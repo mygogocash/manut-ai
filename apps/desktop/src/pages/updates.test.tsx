@@ -78,6 +78,8 @@ describe("Kit's coding jobs on this Mac", () => {
       ["kit.done", "kit", { lane: "s1" }, NOW - 2 * HOUR],
       ["kit.stopped", "kit", { lane: "s2" }, NOW - 3 * HOUR],
     ]);
+    // A turn that ended in an error while the session lives on is a stop, not a finished job.
+    expect(kitPosts([{ id: "e1", status: "not_run", endedAt: NOW - HOUR, endedInError: true }]).map((p) => p.kind)).toEqual(["kit.stopped"]);
     expect(JSON.stringify(kit)).not.toContain("Khun Nok");
     expect(merged([post({ at: NOW - 90 * 60_000 })], kit).map((p) => p.kind)).toEqual(["job.done", "kit.done", "kit.stopped"]);
   });
@@ -141,11 +143,13 @@ describe("the page's states", () => {
   });
 
   it("is a list of articles named by member and time, each with one button that opens it", () => {
-    const html = draw({ load: { kind: "ready", value: { shop: "pilot:a", posts: [post({ at: new Date(2026, 11, 5, 9, 30).getTime() })], next: null } } });
+    const at = new Date(2026, 11, 5, 9, 30);
+    const html = draw({ load: { kind: "ready", value: { shop: "pilot:a", posts: [post({ at: at.getTime() })], next: null } } });
     expect(html).toMatch(/<ul class="mfeed-list"[^>]*><li class="mfeed-item"><article[^>]*aria-label="Ton, 09:30"/);
     expect(html).toMatch(/<button type="button" class="mfeed-open"[^>]*>Ton finished a job.<\/button>/);
     // React writes the attribute as dateTime; HTML reads attribute names without case.
-    expect(html).toMatch(/<time class="mfeed-when" datetime="2026-12-05T\d\d:30:00\.000Z">09:30<\/time>/i);
+    // The instant is the fixture's own in UTC, whatever zone the test runs in; the 09:30 shown is local.
+    expect(html.toLowerCase()).toContain(`datetime="${at.toISOString().toLowerCase()}">09:30</time>`);
   });
 
   it("tells more than twenty by day, with Show older, which stays focusable while it reads", () => {

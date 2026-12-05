@@ -76,10 +76,12 @@ function sameDay(a: number, b: number): boolean {
  *  that asks, and one taken back say nothing. A job is done only when the lane saw its turn end (`endedAt`): a session's start or
  *  a message's time is no proof that anything finished. A session that ended in an error is itself the proof it stopped, dated by
  *  the end the lane saw, else its last message. Its title is never said: it can hold what the person typed. */
-export function kitPosts(rows: readonly Pick<LaneRow, "id" | "status" | "endedAt" | "lastAt">[]): UpdatePost[] {
+export function kitPosts(rows: readonly (Pick<LaneRow, "id" | "status" | "endedAt" | "lastAt"> & Partial<Pick<LaneRow, "endedInError">>)[]):
+  UpdatePost[] {
   return rows.flatMap((row) => {
     if (row.status === "working" || row.status === "needs_you" || row.status === "reverted") return [];
-    const stopped = row.status === "failed";
+    // A turn that ended in an error is a stop even when the session lives on, and so is a session that failed.
+    const stopped = row.status === "failed" || row.endedInError === true;
     const at = stopped ? (row.endedAt ?? row.lastAt) : row.endedAt;
     if (at === undefined) return [];
     return [{ id: `kit:${row.id}`, kind: stopped ? "kit.stopped" : "kit.done", member: "kit", at, opens: { lane: row.id },
