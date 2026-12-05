@@ -8,6 +8,10 @@
 // until then Run now cannot be pressed and the card says why. The press allows the text the card drew (its digest), never the
 // file as it may be by the time the press lands.
 //
+// Item 235: the shell keeps what was allowed (allow.ts). The page kept it in its web storage before, and drops what it finds
+// there unread, so above the list it says once, until the person presses OK, why the workflows they allowed before are not
+// allowed yet. It names none of them: anything in the page could have written that record.
+//
 // Item 109: a workflow whose file names a `webhook` says what starts it under Steps and project, and once it is allowed its card
 // offers a webhook address (hooks.ts): GitHub's with a secret made here and shown once, Stripe's with the secret Stripe makes,
 // pasted in. The address rides the relay link of Settings › Sharing and access, so the card says when that is off, or when
@@ -19,7 +23,8 @@
 // first) is reverted, so the server goes back to the secret GitHub has.
 //
 // `WorkflowsView` draws a given state so a test can draw each one; `WorkflowsPage` reads the workflows store and acts.
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { WorkflowForm } from "./WorkflowForm";
 import "./workflows.css";
 import { t } from "../i18n";
 import { Toggle } from "../pages/kit";
@@ -34,7 +39,7 @@ import { getHost } from "../sessions/host";
 import { standingOf, type Allowances, type Standing } from "./allow";
 import { getWorkflows, useWorkflows, type HookRefusal, type LiveRun, type RunRefusal, type WorkflowsState, type WorkflowsStore } from "./runner";
 import { bindingOf, hookAddress, hookKind, stripeSecretOk, type HookBinding, type HookBindings, type HookRoad } from "./hooks";
-import { remoteMac, useRemote } from "../remote/state";
+import { acceptHooksOnlyAndTurnOn, remoteMac, turnHooksOnlyOff, useRemote } from "../remote/state";
 import { readRuntimeSetting } from "../runtime/setting";
 import { keptOk, useWorkflowSettings, type WorkflowSettings } from "./settings";
 import { fileWhyWords, hookRefusalWords, hookStartsWords, nextWords, refusedWords, runLine, standingWords, whenWords } from "./words";
@@ -132,12 +137,19 @@ export interface WorkflowsViewProps {
   refused: Record<string, RunRefusal>;
   /** what the person allowed, by file */
   allowed: Allowances;
+  /** item 235: say, until the person presses OK, why the workflows they allowed before wait to be allowed again */
+  askAgain: boolean;
+  onAskedAgain: () => void;
   agents: AgentInfo[] | null;
   now: number;
   onOn: (on: boolean) => void;
   onKeptText: (text: string) => void;
   onKeptSave: () => void;
   onShowFolder: () => void;
+  /** item 271: the form that writes a workflow, when open (`form`), the button that opens it, and the file it last saved */
+  form?: ReactNode;
+  onNewWorkflow?: () => void;
+  savedFile?: string | null;
   onRunNow: (file: string) => void;
   onOpenLane: (session: string) => void;
   onStopAfter: (file: string) => void;
@@ -162,6 +174,13 @@ export interface WorkflowsViewProps {
   onHookNoteDone: (file: string) => void;
   onCopy: (text: string) => void;
   onOpenSharing: () => void;
+  /** item 274: the relay link is on for webhooks alone */
+  hooksOnly: boolean;
+  /** item 274b: phone sharing is on, so the link already carries webhooks and the webhook-only choice would change nothing */
+  phonesOn: boolean;
+  /** item 274: the person accepted the webhook-only sheet */
+  onHooksOnly: () => void;
+  onHooksOnlyOff: () => void;
 }
 
 /** The number "Skipped runs kept" holds, or null when it is not one the page takes. */
@@ -253,6 +272,24 @@ function HookLine({ label, value, testId, onCopy }: { label: string; value: stri
   );
 }
 
+/** Item 274: the webhook-only link's sheet. Its words say what turning it on does and what it never does (no phone gets in),
+ *  and nothing is turned on until Turn on is pressed under them. */
+export function HooksOnlySheet(props: { onAccept: () => void; onCancel: () => void }) {
+  return (
+    <div className="wf-hook-once" data-testid="workflow-hook-only-sheet">
+      <p className="wf-sub">{t("wf.hook.only.consent")}</p>
+      <span className="st-pair">
+        <button type="button" className="st-btn" onClick={props.onAccept} data-testid="workflow-hook-only-accept">
+          {t("wf.hook.only.accept")}
+        </button>
+        <button type="button" className="st-btn" onClick={props.onCancel} data-testid="workflow-hook-only-cancel">
+          {t("wf.hook.only.cancel")}
+        </button>
+      </span>
+    </div>
+  );
+}
+
 /** Item 109: a workflow's webhook address. It is made only for an allowed workflow while the relay link is up and the server
  *  takes addresses; once made it can be stopped whatever else holds. */
 function HookPanel(props: {
@@ -278,9 +315,12 @@ function HookPanel(props: {
   // item 109b: the server keeps the address but cannot open its secret, so a secret given again repairs it
   const unreadable = up && !!hit && !lost && p.unreadableHooks.includes(hit.id);
   const askSecret = kind === "stripe" && !!hit && !other && (!hit.binding.kept || changing || unreadable);
+  // item 274: the webhook-only link's sheet, open after the person pressed Webhooks only
+  const [askingOnly, setAskingOnly] = useState(false);
+  const offerOnly = relay === "down" && !p.hooksOnly && !p.phonesOn && !other;
   let status: string | null = null;
   if (other) status = t("wf.hook.mismatch");
-  else if (relay === "down") status = t("wf.hook.needsLink");
+  else if (relay === "down") status = t(p.hooksOnly ? "wf.hook.only.waiting" : "wf.hook.needsLink");
   else if (relay === null) status = t("wf.hook.serverOff");
   else if (!hit && !allowed) status = t("wf.hook.allowFirst");
   else if (lost) status = t("wf.hook.lost");
@@ -300,11 +340,33 @@ function HookPanel(props: {
       {status && (
         <div className="wf-sub" role="status" data-testid="workflow-hook-status">
           {status}
-          {relay === "down" && (
+          {offerOnly && !askingOnly && (
+            <button type="button" className="st-btn wf-hook-go" onClick={() => setAskingOnly(true)} data-testid="workflow-hook-only">
+              {t("wf.hook.only.ask")}
+            </button>
+          )}
+          {relay === "down" && !p.hooksOnly && (
             <button type="button" className="st-btn wf-hook-go" onClick={p.onOpenSharing} data-testid="workflow-hook-sharing">
               {t("set.remote")}
             </button>
           )}
+        </div>
+      )}
+      {offerOnly && askingOnly && (
+        <HooksOnlySheet
+          onAccept={() => {
+            setAskingOnly(false);
+            p.onHooksOnly();
+          }}
+          onCancel={() => setAskingOnly(false)}
+        />
+      )}
+      {p.hooksOnly && (
+        <div className="wf-sub" data-testid="workflow-hook-only-on">
+          {t("wf.hook.only.on")}
+          <button type="button" className="st-btn wf-hook-go" onClick={p.onHooksOnlyOff} data-testid="workflow-hook-only-off">
+            {t("wf.hook.only.off")}
+          </button>
         </div>
       )}
       {note && "secret" in note && (
@@ -431,6 +493,27 @@ export function WorkflowsView(p: WorkflowsViewProps) {
       </p>
 
       <div className="st-gh">{t("wf.list")}</div>
+      {p.askAgain && (
+        <div className="wf-again" role="status" data-testid="workflows-ask-again">
+          <span>{t("wf.again")}</span>
+          <button type="button" className="st-btn" onClick={p.onAskedAgain} data-testid="workflows-ask-again-ok">
+            {t("wf.again.ok")}
+          </button>
+        </div>
+      )}
+      {p.form}
+      {!p.form && p.onNewWorkflow && (
+        <div className="wf-new">
+          <button type="button" className="st-btn" onClick={p.onNewWorkflow} disabled={p.folder.state === "link"} data-testid="workflows-new">
+            {t("wfform.new")}
+          </button>
+        </div>
+      )}
+      {p.savedFile && (
+        <p className="st-note" role="status" data-testid="workflows-saved">
+          {t("wfform.saved", { file: p.savedFile })}
+        </p>
+      )}
       {readable.length === 0 && bad.length === 0 && (
         <p className="st-note" data-testid="workflows-none">
           {t("wf.none")}
@@ -570,6 +653,9 @@ export function WorkflowsPage() {
   const app = useStore();
   const [keptText, setKeptText] = useState(String(settings.skippedKept));
   const [now, setNow] = useState(() => Date.now());
+  // item 271: the form that writes a workflow, and the file it saved last
+  const [formOpen, setFormOpen] = useState(false);
+  const [savedFile, setSavedFile] = useState<string | null>(null);
   // the folder is read again as the page opens, so a file saved a moment ago is listed
   useEffect(() => {
     void getWorkflows().refresh();
@@ -621,6 +707,8 @@ export function WorkflowsPage() {
       waiting={waiting}
       refused={wf.refused}
       allowed={wf.allowed}
+      askAgain={wf.askAgain}
+      onAskedAgain={() => getWorkflows().askedAgain()}
       agents={ss.agents}
       now={now}
       onOn={(on) => getWorkflows().setOn(on)}
@@ -629,6 +717,26 @@ export function WorkflowsPage() {
         const n = keptOf(keptText);
         if (n !== null) getWorkflows().setSkippedKept(n);
       }}
+      onNewWorkflow={() => {
+        setSavedFile(null);
+        setFormOpen(true);
+      }}
+      savedFile={savedFile}
+      form={
+        formOpen ? (
+          <WorkflowForm
+            agents={ss.agents}
+            files={wf.files}
+            onCancel={() => setFormOpen(false)}
+            onSaved={(file) => {
+              setFormOpen(false);
+              setSavedFile(file);
+              // read the folder again so the new card shows, not yet allowed
+              void getWorkflows().refresh();
+            }}
+          />
+        ) : null
+      }
       onShowFolder={() => {
         void (async () => {
           try {
@@ -646,7 +754,7 @@ export function WorkflowsPage() {
       onOpenLane={(session) => getStore().actions.openSession(session)}
       onStopAfter={(file) => getWorkflows().stopAfterStep(file)}
       onAllow={(file, digest) => void getWorkflows().allow(file, digest)}
-      onDisallow={(file) => getWorkflows().disallow(file)}
+      onDisallow={(file) => void getWorkflows().disallow(file)}
       hooks={wf.hooks}
       relayHooks={relayHooks}
       unreadableHooks={unreadableHooks}
@@ -676,6 +784,10 @@ export function WorkflowsPage() {
       onHookNoteDone={(file) => note(file, null)}
       onCopy={(text) => void navigator.clipboard?.writeText(text).catch(() => undefined)}
       onOpenSharing={() => getStore().actions.openSettings("remote")}
+      hooksOnly={remote.hooksOnly === true}
+      phonesOn={remote.on === true}
+      onHooksOnly={() => void acceptHooksOnlyAndTurnOn().catch(() => undefined)}
+      onHooksOnlyOff={turnHooksOnlyOff}
     />
   );
 }

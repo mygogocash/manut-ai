@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo } from "react";
+import { unlistedName } from "../lib/lead";
 import "../theme/fonts.css";
 import "../theme/tokens.css";
 // after the tokens: more contrast for the people who ask the system for it (item 136)
@@ -106,7 +107,7 @@ export function App() {
     const names = new Map(s.bots.map((b) => [b.name, b.display_name || b.name]));
     return {
       resolve: botResolver(s.bots),
-      nameOf: (b) => names.get(b) ?? b,
+      nameOf: (b) => names.get(b) ?? unlistedName(b),
       current,
       open: (b) => {
         const st = getStore();

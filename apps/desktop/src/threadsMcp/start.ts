@@ -3,6 +3,7 @@
 // drives with stand-ins and so imports none of this.
 import { appReader } from "../chat/box/contextReader";
 import { bringToFront, showNote, windowWatched } from "../lib/notify";
+import { memberName } from "../lib/lead";
 import { getStore, notifyEnabled, asksIn } from "../state/store";
 import { getSessions } from "../sessions/sessions";
 import { getHost } from "../sessions/host";
@@ -57,7 +58,7 @@ provideMcpDeps(() => {
         const r = rec(ref.id);
         return r ? agentLabel(r.agent, getSessions().getState().agents) : "";
       }
-      return getStore().getState().bots.find((b) => b.name === ref.bot)?.display_name ?? ref.bot;
+      return memberName(getStore().getState().bots, ref.bot);
     },
     link: (ref) => (ref.kind === "session" ? rec(ref.id)?.linkId : undefined),
     reader,

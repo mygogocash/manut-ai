@@ -807,10 +807,21 @@ waiting), the page closes it and resumes the conversation with `--resume`, which
 longer reaches back is never closed by itself, since nothing proves it idle. Otherwise it shows "Running without history" with Stop and Resume,
 and nothing ends until the person presses one. An ended lane comes back ended, with its exit.
 
-**Which agents.** Claude Code without computer use and Codex run in the daemon behind its saved switch. Claude Code with
-computer use stays local, since its room in the app cannot survive a replay. oh-my-pi, the ACP agents and custom agents
-stay local until a replay of their construction (pi's start-up queries, ACP's session calls and approved MCP setup) is
-proved; their adapters were read. pi and OmO stay refused by the no-ask rule. Buddy, scripts, remote terminals and
+**Which agents.** Claude Code without computer use, Codex, and since item 268 oh-my-pi, the ACP agents (OpenCode, Grok and
+the generic ACP agents) and custom agents run in the daemon behind its saved switch (`daemon::keepable`). Claude Code with
+computer use stays local, since its room in the app cannot survive a replay. Each of item 268's agents was let in only after
+its replay was proved (`agent_chat/daemon/tests.rs`, `item_268_*`): a live lane is recorded as `spawn_lane` and `receive`
+drive it, two fresh adapters made from the tape alone rebuild every event with the live ordinal, the cards are exactly the
+requests still open (each adapter now names them, `pending_requests`), and the person's next input writes the same bytes
+through the live and the replayed adapter. What each start does before its process exists (oh-my-pi's settings listing and
+overlay, OpenCode's rule probe, Grok's settings check, the MCP approval) is the app's, done once and never replayed; what
+the adapter is made from goes in the seed: for an ACP or custom agent the names its start said of its MCP servers (never
+a server's command, variable or header), and for a custom agent its name and program as they were at the start, so an
+entry edited or removed since cannot change how its process is read. oh-my-pi's reads on the side (its usage after a
+turn, its thinking levels and commands) wait on nothing, as Claude Code's context read does; every ACP automatic write
+answers the agent or opens its conversation, so one unsent at a detach leaves the lane without history, never re-sent.
+oh-my-pi and the ACP agents name their own idle (`safe_idle`) for the Resume fallback. pi and OmO stay refused by the
+no-ask rule, and DeepSeek Harness, one process per turn, has nothing to keep. Buddy, scripts, remote terminals and
 sign-in keep their lifetime.
 
 **Starts.** `chat_start` takes an optional `adoptOnly`. Any start of a page session whose Claude Code or Codex lane still

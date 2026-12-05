@@ -8,7 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -85,7 +85,7 @@ test("Add it now: typed mid-answer it is steered at once (no interrupt), a plain
 
 test("the choice is Settings › General › Chat box › While an answer is running, here on Add it now", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("set-follow-up").getByRole("radio", { checked: true })).toHaveText("Add it now");
   await expect(page.getByTestId("busy-send-seg")).toHaveCount(0);
 });

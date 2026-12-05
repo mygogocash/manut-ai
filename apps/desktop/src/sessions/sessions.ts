@@ -54,9 +54,9 @@ import type { DialVerdict } from "../measures/shell";
 import { chatContinues, chatNotContinuing, chatSpoke } from "../measures/start";
 import { readSaved, SAVED_READ_MS } from "../code/secrets";
 import { laneBranchNames, planLaneBranch, workDir, type LaneBranch, type LaneSource } from "../code/laneBranch";
-import { openFolderInEditor } from "../code/editor";
+import { openFolderInEditor, setFolderRows } from "../code/editor";
 import { startOf, worktreeSettings } from "../lib/worktrees";
-import { forgetLane, keptLanesChanged, noteLaneEvent } from "../code/laneStore";
+import { forgetLane, keptLanesChanged, noteKeptAtClose, noteLaneEvent } from "../code/laneStore";
 import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
 import { forgetPreview } from "../code/previewStore";
@@ -438,12 +438,23 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }
       // the project's own choices where it set them (item 99), every project's elsewhere
       const ws = worktreeSettings(r.cwd);
-      const plan = planLaneBranch({ title: r.title || r.promptTitle || "", current, prefix: ws.prefix });
-      if (plan.kind === "none") return false;
-      // a workflow's lane made with nobody there is the app's own doing (item 114): the shell reads the repository's config first
-      const start = { ...startOf(ws), ...(r.laneSource ? { source: r.laneSource } : {}), ...(unattended.has(id) ? { unattended: true } : {}) };
+      const title = r.title || r.promptTitle || "";
+      const plan = planLaneBranch({ title, current, prefix: ws.prefix });
+      // a workflow's lane is asked of the shell even when no branch could be read (item 235, CodeRabbit on #280): a project
+      // swapped since its run checked it, for a link leading nowhere, has none either, and only the shell's own look tells that
+      // from a folder that is no repository (`swapped`). No answer but a lane starts anything
+      if (plan.kind === "none" && !r.workflow) return false;
+      // a workflow's lane made with nobody there is the app's own doing (item 114): the shell reads the repository's config first.
+      // And every workflow's lane is made only from the folder its run checked (item 235): its cwd is that folder's real path,
+      // which the shell looks at again once git has made the lane's folder
+      const start = {
+        ...startOf(ws),
+        ...(r.laneSource ? { source: r.laneSource } : {}),
+        ...(unattended.has(id) ? { unattended: true } : {}),
+        ...(r.workflow ? { checked: r.cwd } : {}),
+      };
       if (machineStarts.get(id)?.()) return false;
-      const made = await host.laneWorktree(r.cwd, plan.names, start);
+      const made = await host.laneWorktree(r.cwd, plan.kind === "make" ? plan.names : laneBranchNames(title, 9, ws.prefix), start);
       if (!rec(id)) {
         // closed while its folder was made: the folder goes as a close takes it (nothing is in it yet)
         void letLaneGo({ name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree }, r.cwd);
@@ -477,6 +488,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (r.laneSource) patchRec(id, { error: tr("lane.from.failed", { error: code }) });
       // the repository's own config names a program or another address, and nobody is there (item 114): the run says which
       if (unattended.has(id) && code.startsWith("config:")) laneConfig.set(id, code.slice("config:".length));
+      // the project's folder was swapped for a link as the lane was made (item 235): the run says so
+      if (r.workflow && code === "swapped") laneSwapped.add(id);
       const key = keys.get(id);
       if (key && /^root_|^bad_root$/.test(code)) {
         store().dispatch({ type: "system.note", bot: key, text: `${tr("worktrees.root.chat")} ${tr(`worktrees.root.${code}` as Key)}`, now: Date.now() });
@@ -493,7 +506,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!worktreeSettings(project).cleanDeleted) return;
     try {
       // the shell's clean-up also leaves a folder whose branch has commits on no remote; an older shell only knows Remove
-      if (host.laneRelease) await host.laneRelease(lane.worktree);
+      if (host.laneRelease) {
+        const got = await host.laneRelease(lane.worktree);
+        // the folder stays: say so now, since the kept list on the Code page is where it shows later (item 256)
+        if (!got.removed) noteKeptAtClose({ branch: lane.name, kept: got.kept, changed: got.changed, unpushed: got.unpushed });
+      }
       else await host.laneRemove(lane.worktree, { changed: 0, branch: false, ahead: null });
     } catch {
       /* kept: the Code page lists it */
@@ -1621,7 +1638,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * have. `unattended` (item 114): nobody is there, so the shell reads the repository's own config before it makes anything;
    * when that names a program or another address the answer is `{ why: "config", setting }`, with nothing started either.
    * `still` (item 109) is asked after the branch is read and again before the agent starts: once it says no, no folder is
-   * made, or no agent starts in the one made, the session goes, and the answer is `withdrawn`.
+   * made, or no agent starts in the one made, the session goes, and the answer is `withdrawn`. `cwd` is the project's real
+   * path as the run checked it, and the shell makes the lane only from that folder as it still is (item 235): when it was
+   * swapped for a link meanwhile, nothing is made or started and the answer is `swapped`.
    */
   const startWorkflowLane = async (p: {
     agent: AgentId;
@@ -1631,7 +1650,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     unattended?: boolean;
     made?: (id: string) => void;
     still?: () => boolean;
-  }): Promise<"started" | "failed" | "no_lane" | "withdrawn" | { why: "config"; setting: string }> => {
+  }): Promise<"started" | "failed" | "no_lane" | "withdrawn" | "swapped" | { why: "config"; setting: string }> => {
     // an agent that cannot ask before a tool runs has no lane of the app's (item 139); the runner offers none, so this only holds
     if (!asksFirst(p.agent)) return "failed";
     const id = `s${++seq}`;
@@ -1659,11 +1678,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     });
     const setting = laneConfig.get(id);
     laneConfig.delete(id);
+    const swapped = laneSwapped.delete(id);
     if (withdrawn.delete(id)) {
       laneless.delete(id);
       return "withdrawn";
     }
-    if (laneless.delete(id)) return setting !== undefined ? { why: "config", setting } : "no_lane";
+    if (laneless.delete(id)) return setting !== undefined ? { why: "config", setting } : swapped ? "swapped" : "no_lane";
     const key = keys.get(id);
     if (started && key) store().dispatch({ type: "system.note", bot: key, text: tr("wf.lane.note", { name: p.workflow }), now: Date.now() });
     return started ? "started" : "failed";
@@ -2207,6 +2227,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Workflow lanes being made with nobody there (item 114), and, for those the shell refused, the setting it named. */
   const unattended = new Set<string>();
   const laneConfig = new Map<string, string>();
+  /** Item 235: workflow lanes the shell refused because their project's folder was not the one their run checked. */
+  const laneSwapped = new Set<string>();
   /** Item 109: workflow lanes whose run is asked at each wait of its start whether it is still wanted (a webhook's delivery whose
    *  address the person may stop meanwhile), and those it no longer was: they made no lane folder, or started no agent in the one
    *  made, and are gone. A lane with no such question starts as it always did. */
@@ -3446,6 +3468,8 @@ export function getSessions(): SessionsStore {
     // e2e (mock host only): drive a terminal's foreground CLI the way the shell's event will
     if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) (window as unknown as { __manutSessions?: SessionsStore }).__manutSessions = s;
     setSessionKeyLookup((id) => s.chatKey(id));
+    // a folder's project, for an editor chosen for one project (code/editor.ts)
+    setFolderRows(() => s.getState().list);
     // the folder of the session in view opens in the Code page's list, wherever the person is (revealOpen.ts)
     watchOpenFolder(getStore(), s);
     s.setNotify((ev) => notifySessionEvent(ev, getStore().getState()));
