@@ -9,7 +9,7 @@ import { chatOpen, homeOpen } from "./start";
 
 const SHOTS = process.env.SIDEBAR_SHOTS || "test-results";
 const width = (page: Page) => page.getByTestId("sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width));
-/** The mode menu arrives with a short Rise (ui.css `.ui-pop`); a screenshot taken before it lands shows no menu. */
+/** The mode menu arrives with a short Rise (the kit's controls.css `.ui-pop`); a screenshot taken before it lands shows no menu. */
 const landed = (page: Page) => page.locator(".ui-pop").evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
 
 test("the side menu is sized by its edge, hidden and shown again by its buttons and ⌘⇧S, kept after a reload", async ({ page }) => {
@@ -67,10 +67,10 @@ test("Home's mode at the top left: a menu of the modes, with Chat alone while th
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.goto("/");
   await chatOpen(page);
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   const pick = page.getByTestId("home-mode-pick");
   await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
-  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
+  await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
   await pick.click();
   await expect(page.getByRole("menu")).toBeVisible();
   // The mock bridge's team has no Kit, so Make, a conversation with Kit, is not offered (home.ts `offeredModes`)
@@ -103,9 +103,9 @@ test("a pick changes what Home's box asks: Make beside Chat while the team has K
   await page.getByTestId("home-mode-make").click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(page.getByTestId("home-mode-now")).toHaveText("Make");
-  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "What should Manut make?");
+  await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", "What should Manut make?");
   await pick.click();
   await page.getByTestId("home-mode-chat").click();
   await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
-  await expect(page.getByTestId("home-ask")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
+  await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
 });

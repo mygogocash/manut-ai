@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { showsCode, type CodeView } from "../code/viewChoice";
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
 import type { WindowBridge } from "./bridge";
+import { useSavedCodeView } from "./codeViewRead";
 import { createIntentRunner, type IntentRunner } from "./intentRunner";
 import { createLaneActions, MAX_DRAFT_CHARS, type AskNote, type BoxNote, type LaneActions, type LaneState } from "./laneActions";
 import { createPaneActions, type PaneActions } from "./paneActions";
@@ -160,8 +162,12 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
 
 /** One lane in its own window (item 163g): its title and Return, its conversation, and its message box. It draws what main published and
  *  asks main to do the rest through `actions`; it holds no lane, no ask and no draft of its own beyond the words typed in the box, which
- *  are on their way to main as the draft. `waiting` is main not answering for now: the view stays and its buttons wait. */
-export function LaneView({ view, state, waiting, actions, pane, scope = "lane" }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions; pane?: PaneActions | null; scope?: string }) {
+ *  are on their way to main as the draft. `waiting` is main not answering for now: the view stays and its buttons wait. `codeView` is the
+ *  person's choice of what to see of Kit's work (item 251b): the owner's view is the conversation and its box alone, so the pane beside
+ *  the lane is drawn only in the developer's, as the main window draws it. The pane's own state is not touched by it: a switch to the
+ *  developer's view shows the pane at once, from what main already published. */
+export function LaneView({ view, state, waiting, actions, pane, scope = "lane", codeView }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions; pane?: PaneActions | null; scope?: string; codeView: CodeView }) {
+  const withPane = showsCode(codeView) && !!pane && !!view.side;
   return (
     <main className="second lane" data-testid="second-window" data-screen="ready" aria-busy={waiting}>
       <header className="lane-head">
@@ -177,13 +183,13 @@ export function LaneView({ view, state, waiting, actions, pane, scope = "lane" }
           {t("second.noteWaiting")}
         </p>
       )}
-      <div className={pane && view.side ? "lane-body with-pane" : "lane-body"}>
+      <div className={withPane ? "lane-body with-pane" : "lane-body"} data-code-view={codeView}>
         <div className="lane-col">
           <Transcript view={view} state={state} waiting={waiting} actions={actions} />
           <Box state={state} waiting={waiting} actions={actions} />
         </div>
-        {/* the pane beside the lane (item 163h): drawn when main publishes one, from what it published */}
-        {pane && view.side && <PaneView pane={pane} scope={scope} onNote={(words) => actions.append(words)} />}
+        {/* the pane beside the lane (item 163h): drawn when main publishes one, from what it published, and only in the developer's view */}
+        {withPane && pane && <PaneView pane={pane} scope={scope} onNote={(words) => actions.append(words)} />}
       </div>
     </main>
   );
@@ -202,6 +208,8 @@ export interface LaneClient {
  *  that replaces it; it ends, with its timers, when the window is not the lane's any more. */
 export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge: Pick<WindowBridge, "receipt">; stale: boolean }) {
   const held = useSyncExternalStore(client.subscribe, client.getSnapshot, client.getSnapshot);
+  // the person's choice of view, which main keeps; this window follows it (codeViewRead.ts)
+  const codeView = useSavedCodeView();
   // the box and the pane beside it share one runner, so the window's operation ids count up together and its requests go in their turn, and
   // a return waits for an edit of a file that main does not hold yet as well as for the words in the box
   const [kit] = useState<{ actions: LaneActions; pane: PaneActions; runner: IntentRunner } | null>(() => {
@@ -228,7 +236,7 @@ export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge
   const view = held.snapshot?.view;
   // a view that is not a lane's (a terminal's, until item 163j) is an empty landmark, as the ready screen was
   if (!kit || view?.kind !== "lane") return <main className="second" data-testid="second-window" data-screen="ready" />;
-  return <LaneView view={view} state={state} waiting={stale} actions={kit.actions} pane={kit.pane} scope={held.snapshot!.identity.target.kind === "lane" ? held.snapshot!.identity.target.laneId : "lane"} />;
+  return <LaneView view={view} state={state} waiting={stale} actions={kit.actions} pane={kit.pane} scope={held.snapshot!.identity.target.kind === "lane" ? held.snapshot!.identity.target.laneId : "lane"} codeView={codeView} />;
 }
 
 const NO_SUBSCRIPTION = () => () => {};

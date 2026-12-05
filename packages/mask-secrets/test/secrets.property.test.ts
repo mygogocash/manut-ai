@@ -75,6 +75,23 @@ describe("masking properties from the security reads", () => {
     }), propertyOptions);
   });
 
+  it("masks a key block a writer is handed, whatever its line ends, and keeps its shape (205a)", () => {
+    // Before item 205a a block with `\r\n` line ends was shown whole: the mask line's fixed `\n` broke its shape, and a
+    // heredoc's terminator word kept the `\r` the lexer could not read.
+    const line = fc.constantFrom("\n", "\r\n");
+    fc.assert(fc.property(body, line, fc.boolean(), (value, nl, ended) => {
+      const lines = [value.slice(0, 40), value.slice(40)];
+      const block = ["-----BEGIN RSA PRIVATE KEY-----", ...lines, ...(ended ? ["-----END RSA PRIVATE KEY-----"] : [])].join(nl);
+      for (const command of [`echo "${block}${ended ? "" : nl}" > k.pem`, `cat > k.pem <<'EOF'${nl}${block}${nl}EOF${nl}`, `cat > k.pem <<EOF${nl}${block}${nl}EOF`]) {
+        if (!ended && command.startsWith("cat")) continue;
+        const shown = showCommand(command);
+        expect(shown.unmasked).toBe(false);
+        for (const l of lines) expect(shown.text).not.toContain(l);
+        expect(shown.text).toContain(`-----BEGIN RSA PRIVATE KEY-----${nl}${MASK}`);
+      }
+    }), propertyOptions);
+  });
+
   it("keeps ordinary references and prose readable for arbitrary names", () => {
     fc.assert(fc.property(fc.array(fc.constantFrom(...Array.from("abcdefghijklmnopqrstuvwxyz")), { minLength: 1, maxLength: 30 }).map((s) => s.join("")), (name) => {
       const text = `the token is in the vault\npassword: see ${name}\nTOKEN=\${${name.toUpperCase()}_TOKEN}\nsk-css-${name}-styles`;

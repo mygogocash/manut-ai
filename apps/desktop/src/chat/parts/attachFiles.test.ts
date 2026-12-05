@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachKind, badgeFor, limitReason, MAX_BYTES, previewKind, promptText } from "./attachFiles";
+import { attachKind, badgeFor, heldFiles, limitReason, MAX_BYTES, previewKind, promptText } from "./attachFiles";
 
 describe("attachFiles", () => {
   it("routes images, PDFs and everything else to the matching Hermes attach call", () => {
@@ -36,5 +36,14 @@ describe("attachFiles", () => {
     expect(promptText("", [img])).toBe("[User attached image: a.png]");
     expect(promptText("", [img, file])).toBe("@file:attachments/n.txt\n\n[User attached image: a.png]");
     expect(promptText("hi", [])).toBe("hi");
+  });
+});
+
+describe("heldFiles (item 238d)", () => {
+  it("names the ids a runtime answered for the files it holds, and nothing for a runtime that stages them", () => {
+    const staged = { kind: "file" as const, name: "a.txt", text: "", ref_text: "@file:attachments/a.txt" };
+    expect(heldFiles([staged])).toEqual({});
+    expect(heldFiles([])).toEqual({});
+    expect(heldFiles([{ ...staged, ref_text: "", text: "a.txt", id: "file-1" }, { ...staged, id: "" }])).toEqual({ files: ["file-1"] });
   });
 });

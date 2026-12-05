@@ -16,6 +16,10 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
     alias: {
       "@manut/approval-core": workspace("../../packages/approval-core/src/index.ts"),
+      // The team's faces (item 322), for the phone's own screens to come (item 330). Its stylesheet is named before the
+      // package, since a name is matched as the start of an import and the package's would take the stylesheet's too.
+      "@manut/faces/faces.css": workspace("../../packages/faces/src/faces.css"),
+      "@manut/faces": workspace("../../packages/faces/src/index.ts"),
       "@manut/format": workspace("../../packages/format/src/index.ts"),
       "@manut/machine-client": workspace("../../packages/machine-client/src/index.ts"),
       "@manut/people-rules": workspace("../../packages/people-rules/src/index.ts"),

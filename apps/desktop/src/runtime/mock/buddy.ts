@@ -17,7 +17,13 @@
 // settings list the same), never a list of ours; the approval levels are `BUDDY_MODES`. A choice reaches a running
 // process at once, and a process that starts later is set to it before the conversation's next message goes. The shell
 // checks every one of them again (`buddy_chat::check`).
+//
+// Past a restart (item 248): the choices of a conversation that exists again when the app starts anew are kept in this
+// computer's page storage and put back when Buddy is made (`PickKeeping`), checked as `set` checks them: an approval level
+// only from `BUDDY_MODES`, a model or an effort only while the agent lists it. Practice makes its threads afresh at every
+// start, so only Buddy's main chat is such a conversation; a thread's choices last as long as the thread does.
 import type { AgentBox, AskTool, ClarifyAnswers, ClarifyQuestion, TurnUsage } from "../../lib/protocol";
+import { isObj } from "../../lib/guards";
 import { readUsage } from "../../state/usage";
 import { listText, t } from "../../i18n";
 import { agentDef, INSTALL, type AgentId, type AgentInfo, type BuiltinId } from "../../sessions/agents";
@@ -67,6 +73,68 @@ export interface BuddyChoice {
   model?: string;
   effort?: string;
   approval?: string;
+}
+
+/** Where the choices are kept between runs of the app: this page's own storage, on this computer, which also keeps the
+ *  resume snapshot and the unsent text of chats (app/resume.ts). Nothing here reaches the network, the shell or another
+ *  machine, and nothing of a conversation but its three choices is kept. */
+export const PICKS_KEY = "manut.buddy.picks";
+const PICKS_VERSION = 1;
+/** The most conversations whose choices are kept; the one chosen in longest ago goes first. */
+export const PICKS_MAX = 50;
+/** The longest model or effort name kept: the agent's own are short, so a longer one is not one. */
+const NAME_MAX = 100;
+
+/** What a page storage offers: a `Storage`, or a stand-in for one in a test. */
+export type PickStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/** How and for which conversations the choices are kept. `lasts` says whether a conversation exists again when the app
+ *  starts anew: only those are kept, since a choice kept under the key of one that does not would land on whichever
+ *  conversation is given that key next (Practice counts a new thread's id from 1 at every start). */
+export interface PickKeeping {
+  store: PickStore;
+  lasts(key: string): boolean;
+}
+
+/** This page's own storage as the keeper, or none where the page has no storage: the choices then last for the run. */
+export function pageKeeping(lasts: (key: string) => boolean): PickKeeping | undefined {
+  try {
+    return typeof localStorage === "undefined" ? undefined : { store: localStorage, lasts };
+  } catch {
+    return undefined;
+  }
+}
+
+/** One conversation's choices as kept, each field read as `set` would take it. An approval level Buddy does not offer is
+ *  dropped, so one written by hand (`acceptEdits`, a mode that skips the asks) never comes back as a choice. */
+function pickOf(o: Record<string, unknown>): BuddyChoice {
+  const name = (x: unknown) => (typeof x === "string" && x.length > 0 && x.length <= NAME_MAX ? x : undefined);
+  const model = name(o.model);
+  const effort = name(o.effort);
+  const approval = typeof o.approval === "string" && BUDDY_MODES.includes(o.approval) ? o.approval : undefined;
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(approval ? { approval } : {}) };
+}
+
+/** The choices kept in `raw` (what the storage held), oldest chosen first: only for conversations that `lasts`, only fields
+ *  that read as a choice, and never more than `PICKS_MAX` conversations. Anything that cannot be read is left out. */
+export function parsePicks(raw: string | null, lasts: (key: string) => boolean): Map<string, BuddyChoice> {
+  const out = new Map<string, BuddyChoice>();
+  let v: unknown;
+  try {
+    v = JSON.parse(raw ?? "null");
+  } catch {
+    return out;
+  }
+  if (!isObj(v) || v.v !== PICKS_VERSION || !Array.isArray(v.picks)) return out;
+  for (const e of v.picks) {
+    if (!Array.isArray(e) || typeof e[0] !== "string" || !lasts(e[0]) || !isObj(e[1])) continue;
+    const pick = pickOf(e[1]);
+    if (!Object.keys(pick).length) continue;
+    // a conversation named twice keeps its later entry, in the later place
+    out.delete(e[0]);
+    out.set(e[0], pick);
+  }
+  return new Map([...out].slice(-PICKS_MAX));
 }
 
 /** A question the agent asked (Claude Code's AskUserQuestion). `id` is the agent's own request id. */
@@ -177,7 +245,7 @@ export function withBefore(before: readonly BuddyLine[], text: string): string {
   const kept: string[] = [];
   let size = 0;
   for (const l of [...before].reverse()) {
-    const line = `${l.role === "user" ? "Owner" : "Buddy"}: ${l.text}`;
+    const line = `${l.role === "user" ? "Owner" : "Manut"}: ${l.text}`;
     if (size + line.length > BEFORE_CHARS) break;
     kept.unshift(line);
     size += line.length;
@@ -242,14 +310,72 @@ export class AgentBuddy implements BuddyMind {
   /** A reload keeps the shell, and any chat the page before this one started: those stop before the first starts. */
   private cleared: Promise<void> | null = null;
   private tick = 0;
-  /** Each conversation's own choices in its box, kept for it whatever process answers it. */
-  private readonly picks = new Map<string, BuddyChoice>();
+  /** Each conversation's own choices in its box, kept for it whatever process answers it, and, for a conversation that
+   *  exists again when the app starts anew, past a restart (`keeping`). */
+  private readonly picks: Map<string, BuddyChoice>;
   /** What the agent listed last, in any of Buddy's processes: its models, effort levels, commands and skills. */
   private listed: { models: AgentBox["models"]; efforts: string[]; commands: AgentCommand[] } = { models: [], efforts: [], commands: [] };
   private readonly boxListeners = new Set<() => void>();
 
-  constructor(private readonly host: () => BuddyHost) {
+  /** `keeping`: where the choices are kept between runs of the app. Without it they last for this run only. */
+  constructor(
+    private readonly host: () => BuddyHost,
+    private readonly keeping?: PickKeeping,
+  ) {
+    this.picks = this.restored();
     void this.look();
+  }
+
+  /** The choices an earlier run kept, as `parsePicks` reads them; none when there is no keeper or it cannot be read. */
+  private restored(): Map<string, BuddyChoice> {
+    const keeping = this.keeping;
+    if (!keeping) return new Map();
+    try {
+      return parsePicks(keeping.store.getItem(PICKS_KEY), keeping.lasts);
+    } catch {
+      return new Map();
+    }
+  }
+
+  /** The one place a conversation's choices change: held in the map, the one chosen in last going last, and kept for the
+   *  next run of the app. */
+  private choose(key: string, pick: BuddyChoice): void {
+    this.picks.delete(key);
+    this.picks.set(key, pick);
+    this.save();
+  }
+
+  /** Keeps the choices of the conversations that last. A storage that is missing, full or refused changes nothing: the
+   *  choices last for this run, as they did before they were kept. */
+  private save(): void {
+    const keeping = this.keeping;
+    if (!keeping) return;
+    const kept = [...this.picks].filter(([key, pick]) => keeping.lasts(key) && Object.keys(pick).length).slice(-PICKS_MAX);
+    try {
+      if (kept.length) keeping.store.setItem(PICKS_KEY, JSON.stringify({ v: PICKS_VERSION, picks: kept }));
+      else keeping.store.removeItem(PICKS_KEY);
+    } catch {
+      /* the choices last for this run */
+    }
+  }
+
+  /** A model or an effort the agent does not list is let go, as `apply` lets go of one the agent refuses: the box never
+   *  shows one the agent does not run. It matters for the choices an earlier run kept, made against a list the agent may
+   *  have changed since. A list not read yet is not a reason to let anything go. */
+  private prune(): void {
+    const { models, efforts } = this.listed;
+    let dropped = false;
+    for (const [key, pick] of this.picks) {
+      const { model, effort, ...rest } = pick;
+      const keepModel = model !== undefined && (!models.length || models.some((m) => m.id === model));
+      const keepEffort = effort !== undefined && (!efforts.length || efforts.includes(effort));
+      if (keepModel === (model !== undefined) && keepEffort === (effort !== undefined)) continue;
+      // the conversation keeps its place in the order: letting a choice go is not choosing
+      this.picks.set(key, { ...rest, ...(keepModel ? { model } : {}), ...(keepEffort ? { effort } : {}) });
+      dropped = true;
+    }
+    // the caller tells the app the box changed
+    if (dropped) this.save();
   }
 
   who(): BuddyWho {
@@ -305,7 +431,7 @@ export class AgentBuddy implements BuddyMind {
   set(key: string, choice: BuddyChoice): AgentBox {
     const next: BuddyChoice = { ...this.picks.get(key) };
     if (choice.approval !== undefined) {
-      if (!BUDDY_MODES.includes(choice.approval)) throw new Error(`not an approval level Buddy offers: ${choice.approval}`);
+      if (!BUDDY_MODES.includes(choice.approval)) throw new Error(`not an approval level Manut offers: ${choice.approval}`);
       next.approval = choice.approval;
     }
     if (choice.effort !== undefined) {
@@ -316,7 +442,7 @@ export class AgentBuddy implements BuddyMind {
       if (!this.listed.models.some((m) => m.id === choice.model)) throw new Error(`not a model the agent offers: ${choice.model}`);
       next.model = choice.model;
     }
-    this.picks.set(key, next);
+    this.choose(key, next);
     const chat = this.chats.get(key);
     if (chat && !chat.dead) void this.apply(key, chat, choice);
     this.changed();
@@ -351,7 +477,8 @@ export class AgentBuddy implements BuddyMind {
         const pick = this.picks.get(key);
         if (pick && pick[field] === choice[field]) {
           const { [field]: _gone, ...rest } = pick;
-          this.picks.set(key, rest);
+          // a choice the agent or the shell refused is not kept for the next run either
+          this.choose(key, rest);
         }
         if (field === "approval") chat.asked = chat.mode;
         this.changed();
@@ -380,7 +507,8 @@ export class AgentBuddy implements BuddyMind {
     if (!chat.confirmed) return;
     chat.asked = mode;
     const key = [...this.chats.entries()].find(([, c]) => c === chat)?.[0];
-    if (key !== undefined && BUDDY_MODES.includes(mode)) this.picks.set(key, { ...this.picks.get(key), approval: mode });
+    // what the agent went back to is what the next run is set to, not the plan it left
+    if (key !== undefined && BUDDY_MODES.includes(mode)) this.choose(key, { ...this.picks.get(key), approval: mode });
   }
 
   send(turn: BuddyTurn, out: BuddyOut): void {
@@ -479,14 +607,20 @@ export class AgentBuddy implements BuddyMind {
       case "session.models": {
         const models = modelsOf(ev.options);
         chat.offered = models.map((m) => m.id);
-        if (models.length) this.listed = { ...this.listed, models };
+        if (models.length) {
+          this.listed = { ...this.listed, models };
+          this.prune();
+        }
         chat.onListed();
         this.changed();
         return;
       }
       case "session.efforts": {
         const levels = Array.isArray(ev.levels) ? ev.levels.filter((x): x is string => typeof x === "string" && !!x) : [];
-        if (levels.length) this.listed = { ...this.listed, efforts: levels };
+        if (levels.length) {
+          this.listed = { ...this.listed, efforts: levels };
+          this.prune();
+        }
         this.changed();
         return;
       }
