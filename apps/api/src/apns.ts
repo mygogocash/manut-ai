@@ -212,7 +212,7 @@ export function alertRequest(config: ApnsConfig, target: ApnsTarget, bearer: str
 
 /// The workspace's alert (item 349, workspace-push.ts): one fixed title and one of two fixed sentences, with the only
 /// variable part a count, as localization keys the app's `Localizable.strings` turns into the phone's language. Each key
-/// is the English sentence itself, as `LIVE_ALERT_KEYS` are, so a phone without the strings shows English. No name, no
+/// is the English sentence itself, as the Live Activity's start alert keys are (below), so a phone without the strings shows English. No name, no
 /// words of a message, no amount, and nothing an action could be taken from: `manut.open` only says which screen of the
 /// app opens on a tap, the waiting asks (`needs`), where every ask is read whole before anything is decided.
 export const WORKSPACE_ALERT_TITLE = "Manut AI needs you";
