@@ -65,7 +65,10 @@ import { keyPages, sortableId } from "./pilot-store";
 export const MAX_THREADS = 50;
 export const MAX_THREAD_MESSAGES = 1_000;
 /// The most companion segments a shop keeps: 10,000 messages. The arithmetic is in docs/decisions/342a-companion-thread.md;
-/// the binding limit is the tenant export, which holds the whole chat in one Worker's memory.
+/// the binding limit is the tenant export, which holds the whole chat in one Worker's memory. The cap keeps only a typical
+/// companion's export (about 20 MB) inside that memory. It does not bound bytes: ten segments of the longest allowed
+/// messages come to far more than 128 MB, and the export would then fail whole until the owner removes a segment. Streaming
+/// the chat one thread at a time is the real fix and is not built yet, so do not read this cap as making the export safe.
 export const MAX_COMPANION_SEGMENTS = 10;
 /// What a message's `thread` says to go to the shop's companion rather than a task thread.
 export const COMPANION = "companion";
