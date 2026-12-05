@@ -173,6 +173,10 @@ export function MobileShell(props: MobileShellProps) {
   const pinned: PinnedTab[] = pinnedOf(props.pinned ?? pinnedTabs, props.pinnable);
   const kb = tucked(keyboard);
   const float = props.float === true;
+  // Where the sidebar is drawn beside the page it already holds the places the tabs open, so a second way round is not drawn
+  // at all (left out, not hidden: nothing to focus or read). Narrow, where the sidebar goes, the tab bar comes back with it.
+  const sideShown = wide && props.sidebar != null;
+  const practice = props.practice ? <PracticePill words={words} practice={props.practice} /> : null;
   const measured = useTopHeight(float);
   const lead = props.back ? (
     <Button kind="icon" label={words.back} className="ps-round" onClick={props.back} testId="shell-back">
@@ -217,15 +221,17 @@ export function MobileShell(props: MobileShellProps) {
             <h1 ref={props.titleRef} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title" aria-hidden={props.titleHidden || undefined}>
               {props.title}
             </h1>
+            {sideShown && practice ? <div className="ps-slot ps-slot-practice">{practice}</div> : null}
             <div className="ps-slot ps-slot-end">{props.action}</div>
           </div>
-          {props.practice && <PracticePill words={words} practice={props.practice} />}
+          {!sideShown && practice}
           {/* Over a page that runs under the top, the notes float with it, so the page never starts under them. */}
           {float && props.notes ? <div className="ps-notes">{props.notes}</div> : null}
         </header>
         {!float && props.notes}
         <div className="ps-body">{props.children}</div>
         {props.pill && <div className="ps-pill">{props.pill}</div>}
+        {!sideShown && (
         <nav className="ps-tabs" aria-label={words.tabs} hidden={kb || undefined} data-testid="shell-tabs">
           <ul className="ps-tab-list">
             {(["home", "manut", "more"] as const).map((id) => (
@@ -243,6 +249,7 @@ export function MobileShell(props: MobileShellProps) {
             })}
           </ul>
         </nav>
+        )}
       </main>
       {!wide && props.drawer}
       {props.overlay}
