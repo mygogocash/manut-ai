@@ -1,0 +1,47 @@
+# @manut/mobile-ui
+
+The shared mobile views (item 335b, Gate G3 in `docs/decisions/2026-12-05-mobile-redesign.md`): one copy of the screens a
+phone shows, for the iPhone app (`apps/phone`) and the owner's web app at `/app/` (`apps/web/app/index.html`). Item 336
+builds the new shell on top of it. Today it holds what was already shared or about to be, moved without a change to how
+anything looks or acts.
+
+## What lives here
+
+| Path | What it is |
+| --- | --- |
+| `src/frame/` (the `@manut/mobile-ui/frame` entry) | The phone's chat-first frame (item 330, `docs/design/redesign/flows/machines.md`): `PhoneFrame.tsx` (what opens first, the top bar, the pages, the sheet's rules), `ChatPage.tsx` (one chat with its states, asks, working line, Stop and the locked box), `AskSheet.tsx` (an approval as a bottom sheet: closing is never an answer), `Drawer.tsx`, `Pages.tsx` (Manut's greeting, Needs you, the notes on a Mac that is away, More), `model.ts` (the rules without the drawing), `hooks.ts` (the clock, the keyboard's inset, the tablet, one finger's swipe), `Face.tsx` and `icons.tsx`, and `frame.css` (the kit's variables only). Its own entry, so the web's `/app/`, which draws none of it, never takes its stylesheet or the faces |
+| `src/asks/AskCards.tsx` | The ask cards a Mac's chat shows: `ApprovalCard` (Allow once and No), `QuestionCard`, `SettledAsk`, `CommandBox`, `NoteBanner` and `answerOf`. Each answers only through the `MacRemote` it is handed, which the Mac settles through approval-core |
+| `src/mac/` | `useMachines` (the one list of Macs a screen draws from), `Notify` (the notifications switch) and `MachineWork.tsx` (send a message, start a chat, revoke a device, a picture in a reply) |
+| `src/strings/mac.ts` | `MacStrings` and `macEn`, every word of the Mac pages, with the management, preview, simulator and file words |
+| `src/strings/frame.ts` | The frame's word keys (`FrameWords`), `MobileStrings` (what the views read of a host's table) and `fill`. The frame's words themselves stay in the desktop's four dictionaries (`apps/desktop/src/i18n/<lang>/phone.ts`) and the host hands them over |
+| `src/host.tsx` | `MobileHost`, `MobileHostProvider` and `useMobileHost`: what the views need from the platform. Today that is the Your Mac page (`YourMac`), which the iPhone app gives from the web's tab (`apps/phone/src/host.tsx`). Item 335c's preferences store, and later voice and haptics, add their own fields |
+
+The web app imports the cards, forms, words and `useMachines` back under their old names (`apps/web/src/app/mac/MacTab.tsx`,
+`MachineWork.tsx`, `apps/web/src/app/strings.ts`). The generic pieces the moved code drew from went to the packages for
+them: the shop calendar's clock and `whenText` to `@manut/format`, and the brand mark, three icons, `Pulse`, `Notice` and the
+touch sizes to `@manut/ui-kit`, since the web's link pages draw them too.
+
+## The boundary
+
+`test/boundaries.test.ts` reads the files on disk and holds:
+
+- `src/` imports only React and its declared `@manut/*` dependencies (`package.json`): never an app, never a relative path
+  climbing out of the package;
+- nothing here loads a `fonts.css`: each host loads its fonts under its own Content Security Policy;
+- the web's standalone link pages (`/approve/`, `/delete/`, `/join/`) and every module they import never reach this
+  package, so a link opened from LINE stays small;
+- `apps/desktop` imports nothing from it;
+- the iPhone app reaches into the web and desktop apps only at the places `docs/decisions/335b-mobile-ui.md` lists.
+
+A change here runs CI's type check, the packages job, the web job (with the phone's tests) and Web on phones, and none
+of the desktop's jobs (`.github/scripts/changed-areas.mjs`).
+
+## Commands
+
+```sh
+pnpm --filter @manut/mobile-ui test
+pnpm --filter @manut/mobile-ui typecheck
+```
+
+The tests run in jsdom with the web app's setup. The frame's tests read the desktop's English `phone` words and the
+desktop's `tokens.css` as data (`test/words.ts`, `test/frameCss.test.ts`); only `src/` is held to the boundary.

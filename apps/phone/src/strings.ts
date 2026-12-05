@@ -1,24 +1,23 @@
 // The app's words (item 240), English first, as every page's are (docs/ios-design.md, question 11). The pages' own words
-// are the web app's (apps/web/src/app/strings.ts), as they are, except the few that speak of a browser, a tab or a page
-// that reloads, which the app is not: those say the same thing for the app.
+// are the web app's (apps/web/src/app/strings.ts, whose Mac words live in @manut/mobile-ui since item 335b), as they are,
+// except the few that speak of a browser, a tab or a page that reloads, which the app is not: those say the same thing for
+// the app.
 //
 // The chat frame's words (item 330: the top bar, the drawer, its pages and the approval's sheet) are the app's four
 // dictionaries' `phone` area (apps/desktop/src/i18n/<lang>/phone.ts), as the Live Activity's are their `island` area
-// (test/liveWords.test.ts): written once, in English, Japanese, Korean and Chinese. The app shows the English today.
+// (test/liveWords.test.ts): written once, in English, Japanese, Korean and Chinese. The app shows the English today. The
+// frame in @manut/mobile-ui names the keys it reads (`FrameWords`) and may not import the desktop, so this app hands the
+// words over; a dictionary that lost a key fails the type check on `frame` below.
+import { fill, type FrameWords } from "@manut/mobile-ui";
 import { phone as frameEn } from "../../desktop/src/i18n/en/phone";
 import { en, type AppStrings } from "../../web/src/app/strings";
 
-/** The frame's words, by the dictionaries' keys. */
-export type FrameWords = Readonly<Record<keyof typeof frameEn, string>>;
+export { fill, type FrameWords };
 
-/** A word with its `{slot}`s filled, as the desktop's dictionaries write them. A slot with no value stays as written, so a
- *  missing one shows rather than vanishing. */
-export function fill(text: string, slots: Readonly<Record<string, string | number>>): string {
-  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (Object.hasOwn(slots, name) ? String(slots[name]) : whole));
-}
+const frame: FrameWords = frameEn;
 
 export const phoneWords = {
-  frame: frameEn as FrameWords,
+  frame,
   tryWithoutMac: "Try without a Mac",
   tryWithoutMacBody: "See how the app works with a pretend Mac. Nothing leaves this phone, and the pretend Mac is forgotten when you leave practice.",
   leavePractice: "Leave practice",

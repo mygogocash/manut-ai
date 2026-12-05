@@ -1347,6 +1347,9 @@ export class MockHost {
     // Practice's lists hold everything the sample shop has and never say there is more, so no screen asks; if one did, there is
     // nothing older to read.
     "jobs.older": () => ({ older: "end" as const }),
+    // Practice's demo jobs are told, not run by a model, so there is nothing to do again: no job view offers it, and an op sent
+    // anyway is "not yet" (docs/connected-writes.md, 5: Practice's job view asks the member's demo thread instead).
+    "jobs.redo": () => { throw new OpError("not_yet", t("rt.notYet")); },
     "team.state": () => this.teamState(),
     // Pausing is the one op here that acts. Every member but the lead stops at once, except a turn that waits on the
     // owner's answer, which keeps waiting (nothing expires while paused). It touches nothing already done.
