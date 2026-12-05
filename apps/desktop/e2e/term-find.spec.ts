@@ -5,7 +5,7 @@
 // (Ctrl+Shift+F is always find).
 import { expect, test, type Page } from "@playwright/test";
 import { feed, mock, modKey, newTerminal, openApp, platformIsMac, pointAt, settle, typed } from "./term-find-helpers";
-import { openChat, openCode } from "./start";
+import { openChat, openCode, settingsFromMenu } from "./start";
 
 test.use({ colorScheme: "dark" });
 test.beforeEach(async () => {
@@ -252,7 +252,7 @@ test("leaving the terminal with find open takes the highlights with the bar: bac
 
   // to Settings and back
   await search();
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("terminal")).toHaveCount(0);
   await back();
   await expect(bar(page)).toHaveCount(0);

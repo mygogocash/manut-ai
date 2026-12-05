@@ -74,8 +74,10 @@ mod remote_keys;
 mod pty_bench;
 mod pty_open;
 mod running;
+mod session_core;
 mod session_files;
 mod sessions;
+mod seatbelt;
 mod terminal_scripts;
 mod measures;
 mod report_system;
@@ -1466,6 +1468,16 @@ async fn workflows_folder() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || workflows::make(&home).map(|p| p.to_string_lossy().into_owned())).await.map_err(|e| e.to_string())?
 }
 
+/// Settings › Workflows' form (item 271): writes a NEW workflow file in the folder (workflows.rs `write_new`) and answers its path,
+/// or a short code (`name`, `too_big`, `link`, `exists`, `unwritable`). Never replaces a file.
+#[tauri::command]
+async fn workflows_write(name: String, text: String) -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::write_new(&home, &name, &text).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Settings › Workflows (item 91): whether a workflow's project is a folder a run may start in (workflows.rs `project`): its real
 /// path, or a short code (`missing`, `link`, `too_broad`, `app_folder`, `not_repo`, `no_git`). Asked when the person allows a
 /// workflow and again before every run. Only reads, and asks git nothing but where its top folder is.
@@ -1473,6 +1485,31 @@ async fn workflows_folder() -> Result<String, String> {
 async fn workflows_project(project: String) -> Result<String, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || workflows::project(&home, &project).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
+/// Settings › Workflows (item 235): what the person allowed, as the shell keeps it in its own file (workflows.rs `allowances`),
+/// by file name. Refuses `allow_store` when the record cannot be read, which allows nothing.
+#[tauri::command]
+async fn workflows_allowed() -> Result<std::collections::BTreeMap<String, workflows::Allowance>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::allowances(&home).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
+/// "Allow this workflow to run" (item 235): the shell reads `file` again and keeps its allowance only while its exact text has the
+/// digest `digest` the card drew, and only for the real path of `project` that its own check finds (workflows.rs `allow`).
+/// Refuses `changed`, a project's own code, or `allow_store`. The page never writes an allowance itself.
+#[tauri::command]
+async fn workflows_allow(file: String, digest: String, project: String) -> Result<workflows::Allowance, String> {
+    let home = user_home()?;
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    tauri::async_runtime::spawn_blocking(move || workflows::allow(&home, &file, &digest, &project, at).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
+/// "Stop allowing" (item 235): `file`'s allowance goes from the shell's record (workflows.rs `disallow`).
+#[tauri::command]
+async fn workflows_disallow(file: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::disallow(&home, &file).map_err(str::to_string)).await.map_err(|e| e.to_string())?
 }
 
 /// Settings › Worktrees: the folder the person chose for lanes' folders, checked and made (lane.rs `check_lanes_root`): its real
@@ -1611,6 +1648,14 @@ async fn lane_list(cwd: String) -> Result<Vec<lane::Kept>, String> {
     tauri::async_runtime::spawn_blocking(move || lane::list(&home, std::path::Path::new(&cwd))).await.map_err(|e| e.to_string())?
 }
 
+/// What is in one lane's folder, read by itself: the list reads only the newest 20 of a repository, and the page asks for the
+/// rest one at a time (item 256, lane.rs `status`). Only reads.
+#[tauri::command]
+async fn lane_status(worktree: String) -> Result<lane::Kept, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || lane::status(&home, &worktree)).await.map_err(|e| e.to_string())?
+}
+
 /// The developer's folders the app's lanes were made from (lane.rs), so the Code page lists a project whose last session closed
 /// while its lane's folder was kept. Only reads.
 #[tauri::command]
@@ -1740,8 +1785,8 @@ async fn lane_scripts_preview_start(shell: State<'_, Shell>, cwd: String, hash: 
 /// started from, and the files each side changed since. Runs the person's own `git`, read-only (git_moved.rs); null when
 /// there is nothing to say. `show` are the paths whose two diffs are wanted.
 #[tauri::command]
-async fn session_main_moved(cwd: String, base: Option<String>, show: Option<Vec<String>>) -> Result<Option<git_moved::MainMoved>, String> {
-    tauri::async_runtime::spawn_blocking(move || git_moved::main_moved(std::path::Path::new(&cwd), base.as_deref(), &show.unwrap_or_default()))
+async fn session_main_moved(cwd: String, base: Option<String>, branch: Option<String>, show: Option<Vec<String>>) -> Result<Option<git_moved::MainMoved>, String> {
+    tauri::async_runtime::spawn_blocking(move || git_moved::main_moved_for(std::path::Path::new(&cwd), base.as_deref(), branch.as_deref(), &show.unwrap_or_default()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2056,11 +2101,62 @@ async fn buddy_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || buddy.close_all()).await.map_err(|e| e.to_string())
 }
 
-/// Stop every chat (the UI calls this when it loads, like `session_close_all`).
+/// Stop every chat (the UI calls this when it loads, like `session_close_all`), except the ones it names in `keep` by their
+/// SESSIONS id, which it takes up again with `chat_adopt` (item 213). A chat that cannot be taken up stops whatever is named.
 #[tauri::command]
-async fn chat_close_all(shell: State<'_, Shell>) -> Result<(), String> {
+async fn chat_close_all(shell: State<'_, Shell>, keep: Option<Vec<String>>) -> Result<(), String> {
     let chats = shell.chats.clone();
-    tauri::async_runtime::spawn_blocking(move || chats.reset()).await.map_err(|e| e.to_string())
+    let keep = keep.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || chats.reset_keeping(&keep)).await.map_err(|e| e.to_string())
+}
+
+/// The chats a page that loads may take up again (item 213): each one's id, the SESSIONS id it was started for, its agent and
+/// whether it has ended. Nothing the chats said crosses here.
+#[tauri::command]
+fn chat_list(shell: State<'_, Shell>) -> Vec<agent_chat::Listed> {
+    shell.chats.list()
+}
+
+/// Take up chat `id`, started for SESSIONS id `session`, in this page: what it sent comes first on `on_event` as a replay, each ask
+/// its agent still waits on among it, then the chat goes on live there (`agent_chat/adopt.rs`). Nothing is written to the agent.
+#[tauri::command]
+async fn chat_adopt(shell: State<'_, Shell>, id: u32, session: String, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    let chats = shell.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        chats.adopt(id, &session, move |out| {
+            let _ = on_event.send(match out {
+                ChatOut::Event(e) => e,
+                ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),
+            });
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The page handled chat `id`'s turn ends up to the one numbered `seq` (its `chat_seq`), so a page that loads later does not take
+/// them for turn ends no page handled (item 213).
+#[tauri::command]
+fn chat_ack(shell: State<'_, Shell>, id: u32, seq: u64) -> Result<(), String> {
+    shell.chats.ack(id, seq)
+}
+
+/// The notice of chat `id`'s turn end numbered `seq` (item 216b): how it ended and the last thing the agent said, given to the
+/// first page that asks and to none after it, so a turn's notification fires once across reloads. `null` once taken.
+#[tauri::command]
+fn chat_notice(shell: State<'_, Shell>, id: u32, seq: u64) -> Result<Option<agent_chat::Notice>, String> {
+    shell.chats.notice(id, seq)
+}
+
+/// Answer an ask of chat `id` (item 216): `command` names the ask, the option, the revision the surface saw, who decided and a
+/// command id of the page's own. The core decides it once under approval-core's rules and only then delivers it to the agent;
+/// the receipt says `accepted`, `refused` (with approval-core's word and, when someone decided first, who) or `undelivered`
+/// (decided, and never sent again). The same command id gets the same receipt. Every surface's answer comes here through
+/// `respond.ts`, never through `chat_input`.
+#[tauri::command]
+async fn core_answer(shell: State<'_, Shell>, id: u32, command: session_core::agent_asks::Answer) -> Result<session_core::agent_asks::Receipt, String> {
+    let chats = shell.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || chats.answer(id, &command)).await.map_err(|e| e.to_string())?
 }
 
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a
@@ -2406,6 +2502,8 @@ pub fn run() {
         .plugin(app_window_guard())
         // item 212: how often main's page loads again, counted on this computer only (measures.rs)
         .plugin(measures::plugin())
+        // item 213: a chat whose page goes keeps what it sends for the page that takes it up
+        .plugin(chat_pages())
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             // Close Window goes to the window that has the keyboard, as a request of its own that it takes once, and to no other
@@ -2516,6 +2614,8 @@ pub fn run() {
                 buddy: ChatSessions::new(),
                 previews: preview::Previews::new(),
             });
+            // the chats' turns keep the Mac awake from the core, whether or not a page is open (item 216b, session_core/turns.rs)
+            app.state::<Shell>().chats.on_busy(app.state::<power::Power>().chats_edge());
             Ok(())
         })
         .build(context)
@@ -2598,6 +2698,20 @@ fn app_invoke<R: tauri::Runtime>(invoke: tauri::ipc::Invoke<R>, commands: impl F
 fn app_window_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("app-window")
         .on_navigation(|webview, url| !windows::is_app_window(webview.label()) || preview::app_window_may_load(url.as_str()))
+        .build()
+}
+
+/// Item 213: when main's page begins loading another, every chat it started lets go of that page's channel, which nothing would
+/// read again, and keeps what it sends for the page that takes it up (`agent_chat/adopt.rs`). Only main starts chats.
+fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("chat-pages")
+        .on_page_load(|webview, payload| {
+            if webview.label() == MAIN && payload.event() == tauri::webview::PageLoadEvent::Started {
+                if let Some(shell) = webview.try_state::<Shell>() {
+                    shell.chats.detach_pages();
+                }
+            }
+        })
         .build()
 }
 
@@ -2704,6 +2818,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         move_finish,
         move_forget,
         lane_list,
+        lane_status,
         lane_projects,
         lane_remove,
         lane_scripts_read,
@@ -2714,7 +2829,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         lane_root_check,
         workflows_read,
         workflows_folder,
+        workflows_write,
         workflows_project,
+        workflows_allowed,
+        workflows_allow,
+        workflows_disallow,
         agent_config_list,
         skill_bundle_read,
         skill_link_read,
@@ -2753,6 +2872,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         folder_review,
         lane_remote,
         chat_close_all,
+        chat_list,
+        chat_adopt,
+        chat_ack,
+        chat_notice,
+        core_answer,
         buddy_start,
         buddy_input,
         buddy_file_save,

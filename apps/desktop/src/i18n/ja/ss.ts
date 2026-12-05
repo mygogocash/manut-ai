@@ -112,6 +112,7 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.noChatMode": "{agent} がチャットモードで応答しませんでした。古いバージョンかもしれません: {install}",
   "ss.noChatModeUpdate": "{agent} がチャットモードで応答しませんでした。古いバージョンかもしれません。ご自身でアップデートしてから、もう一度チャットを始めてください。",
   "ss.newConversation": "以前の会話が見つからなかったため、ここで新しい会話を始めました。",
+  "ss.turnEndedReloading": "このターンは Manut AI の再読み込み中に終わったため、ほかの後続処理が実行されていない可能性があります。",
   "ss.mcpDiffers": "このレーンでは起動しませんでした: {names}。レーンの .mcp.json の内容が、プロジェクトフォルダで承認したものと異なります。",
   "ss.mcpLaneFiles": "このレーンでは起動しませんでした: {names}。レーン自身のフォルダにあるファイルを実行するためで、そのファイルはレーンのエージェントが変更できます。プロジェクトフォルダのチャットでは起動します。",
   "ss.notes.read": "このプロジェクトの {names} を読みました。",
@@ -148,4 +149,5 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.ompProjectCode": "このフォルダーには独自のコードや変数（{what}）があり、起動した時点で、何も確認されないうちに実行・適用されてしまうため、{agent} は起動しませんでした。それらを使うには、このフォルダーを {agent} のターミナルセッションで開いてください。使わない場合は {what} を削除して（.env なら PI_ か OMP_ で始まる行だけ）、もう一度チャットを始めてください。",
   "ss.projectFiles": "このフォルダーには {agent} 用の独自の設定（{what}）があり、何も確認されないうちにプログラムを実行したりツールを動かしたりできるため、起動しませんでした。それらを使うには、このフォルダーを {agent} のターミナルセッションで開いてください（そこでは独自に確認します）。使わない場合は、必要なものをご自身の {agent} の設定に移して {what} を削除し、もう一度チャットを始めてください。",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
+  "ss.plan": "Your {agent} plan",
 };

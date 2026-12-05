@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { answerSlot, answerSoFar, activityText, chatRoute, createStore, folderKey, setChatRoute, initialState, MENU_PAGES, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
+import { describe, expect, it, vi } from "vitest";
+import { teamKey } from "../runtime";
+import { MADE_SHOP } from "../runtime/mock/shops";
+import { answerSlot, answerSoFar, activityText, chatRoute, createStore, FACES_KEY, folderKey, parseFaces, setChatRoute, initialState, MENU_PAGES, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 import type { ResumeSnap } from "../app/resume";
@@ -689,6 +691,48 @@ describe("store", () => {
     expect(s.selectedBot).toBe("friren");
   });
 
+  it("keeps a member's look for the team being viewed and saves every team's: a shop's Nam never wears Practice's (item 322)", () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k) });
+    try {
+      const store = createStore(fakeBridge().bridge, { now: () => T0 });
+      const cap = { colour: "aqua", accessory: "cap" } as const;
+      const bow = { colour: "rose", accessory: "bowtie" } as const;
+      store.actions.setFaceLook("nam", cap);
+      store.dispatch({ type: "shops", list: [], current: "s1", left: [] });
+      store.actions.setFaceLook("nam", bow);
+      const both = { [teamKey(null)]: { nam: cap }, [teamKey("s1")]: { nam: bow } };
+      expect(store.getState().ui.faces).toEqual(both);
+      expect(parseFaces(saved.get(FACES_KEY) ?? null)).toEqual(both);
+      // the shop's Nam back to its own look: that team has none left, and Practice's is kept
+      store.actions.setFaceLook("nam", null);
+      expect(store.getState().ui.faces).toEqual({ [teamKey(null)]: { nam: cap } });
+      expect(parseFaces(saved.get(FACES_KEY) ?? null)).toEqual({ [teamKey(null)]: { nam: cap } });
+      // a team named by the caller (the look editor names the one it opened on) is kept for, whatever shop is shown
+      store.actions.setFaceLook("nam", bow, teamKey(null));
+      expect(store.getState().ui.faces).toEqual({ [teamKey(null)]: { nam: bow } });
+      expect(store.getState().shops.current).toBe("s1");
+      // a shop made in Practice lasts this run only: its looks are drawn, and never saved for the shop made next in its place
+      store.dispatch({ type: "shops", list: [], current: `${MADE_SHOP}1`, left: [] });
+      store.actions.setFaceLook("nam", cap);
+      expect(store.getState().ui.faces[teamKey(`${MADE_SHOP}1`)]).toEqual({ nam: cap });
+      expect(parseFaces(saved.get(FACES_KEY) ?? null)).toEqual({ [teamKey(null)]: { nam: bow } });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("roster: a member the owner adds from a template is listed at once, not left to a later bots event", async () => {
+    const f = fakeBridge();
+    const resume = { v: 1 as const, at: T0, bot: "friren", view: "chat" as const, session: null, panelOpen: false, panelTab: "details" as const, runsFull: false, runId: null, drafts: {}, sessions: [] };
+    const store = createStore(f.bridge, { now: () => T0, resume: () => resume, hiddenBots: () => [] });
+    await store.actions.init();
+    expect(store.getState().ui.roster).toEqual(["friren"]);
+    await store.actions.teamAdd("kami");
+    expect(f.calls.some((c) => c.op === "team.add" && c.params.member === "kami")).toBe(true);
+    expect(store.getState().ui.roster).toEqual(["friren", "kami"]);
+  });
+
   it("roster: bots hidden before the roster never enter it", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0, hiddenBots: () => ["kami"] });
@@ -782,6 +826,116 @@ describe("store", () => {
     await expect(store.actions.sendWithFiles("x", [file("ok.png", "image"), bad])).rejects.toThrow("Couldn't attach b.png");
     expect(f.calls.slice(before).map((c) => c.op)).toEqual(["chat.attach"]); // no chat.send
     expect(store.getState().chats.kami.items.at(-1)).toBe(row); // no new bubble
+  });
+
+  describe("sendTo with files (Home's Chat send, item 248)", () => {
+    const attachable = (name: string, read: () => Promise<string> = async () => "QUJD") =>
+      ({ name, size: 3, kind: "file" as const, url: null, attach: "image" as const, read });
+    const opsOf = (f: ReturnType<typeof fakeBridge>, from: number) => f.calls.slice(from).map((c) => c.op).filter((o) => o === "chat.attach" || o === "chat.send");
+
+    it("attaches the files while Home still shows, then opens the chat and sends once", async () => {
+      const f = fakeBridge();
+      const store = createStore(f.bridge, { now: () => T0 });
+      await store.actions.init();
+      store.actions.openPage("home");
+      const before = f.calls.length;
+      // where the person is as each file is read, which comes just before it is attached
+      const where: string[] = [];
+      const file = attachable("a.png", async () => {
+        where.push(`${store.getState().ui.view} ${store.getState().selectedBot}`);
+        return "QUJD";
+      });
+      await store.actions.sendTo("friren", " look ", [file]);
+      expect(where).toEqual(["home kami"]);
+      expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
+      expect(opsOf(f, before)).toEqual(["chat.attach", "chat.send"]);
+      expect(store.getState().chats.friren.items.at(-1)).toMatchObject({ kind: "user", text: "look", files: [{ name: "a.png" }] });
+    });
+
+    it("a file that cannot be attached opens no chat and sends nothing, so Home keeps the words and the pictures", async () => {
+      const f = fakeBridge();
+      const store = createStore(f.bridge, { now: () => T0 });
+      await store.actions.init();
+      store.actions.openPage("home");
+      const before = f.calls.length;
+      const bad = attachable("b.png", async () => {
+        throw new Error("unreadable");
+      });
+      await expect(store.actions.sendTo("friren", "x", [attachable("ok.png"), bad])).rejects.toThrow("Couldn't attach b.png");
+      // still on Home, still on the chat it was on: nothing opened, and nothing of the message went
+      expect(store.getState()).toMatchObject({ selectedBot: "kami", ui: { view: "home" } });
+      expect(opsOf(f, before)).toEqual(["chat.attach"]);
+      // the chat was only read (its history row is all it holds): no bubble of this message
+      expect(store.getState().chats.friren.items.map((i) => i.id)).toEqual(["h1"]);
+    });
+
+    it("a message that must wait attaches its files when it goes out, not before: nothing is staged for another message", async () => {
+      const f = fakeBridge();
+      f.setRunning(true);
+      const store = createStore(f.bridge, { now: () => T0 });
+      await store.actions.init();
+      store.actions.openPage("home");
+      const before = f.calls.length;
+      await store.actions.sendTo("friren", "later", [attachable("a.png")]);
+      // an answer is running in that chat: the message waits, with its files, and the bridge has been asked to attach nothing
+      expect(opsOf(f, before)).toEqual([]);
+      expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
+      expect(store.getState().chats.friren.items.at(-1)).toMatchObject({ kind: "user", text: "later", held: true, files: [{ name: "a.png" }] });
+    });
+
+    it("a message that must wait is queued before the chat opens, not after", async () => {
+      const f = fakeBridge();
+      f.setRunning(true);
+      const seen: string[] = [];
+      const store = createStore(f.bridge, {
+        now: () => T0,
+        onAction: (a) => {
+          if (a.type === "select") seen.push(`select ${a.bot}`);
+          if (a.type === "local.user" && a.held) seen.push(`held ${a.text}`);
+        },
+      });
+      await store.actions.init();
+      store.actions.openPage("home");
+      seen.length = 0;
+      await store.actions.sendTo("friren", "later", [attachable("a.png")]);
+      expect(seen).toEqual(["held later", "select friren"]);
+    });
+
+    it("a turn that ends while the chat opens cannot have the files attached after Home has gone: the message is already queued, and a file that cannot be attached shows on its row", async () => {
+      const f = fakeBridge();
+      f.setRunning(true);
+      const store = createStore(f.bridge, { now: () => T0 });
+      await store.actions.init();
+      store.actions.openPage("home");
+      // the chat's reads are slow, as on a slow link: opening it waits for this one
+      let release!: () => void;
+      const slow = new Promise<void>((r) => (release = r));
+      let reached!: () => void;
+      const opening = new Promise<void>((r) => (reached = r));
+      const ask = f.bridge.request as unknown as (op: string, params: Record<string, unknown>) => Promise<unknown>;
+      f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+        if (op === "elsewhere.list") {
+          reached();
+          await slow;
+        }
+        return ask(op, params);
+      }) as BridgeLike["request"];
+      const before = f.calls.length;
+      const bad = attachable("b.png", async () => {
+        throw new Error("unreadable");
+      });
+      const sending = store.actions.sendTo("friren", "later", [bad]);
+      await opening;
+      // the answer that was running there ends while the chat opens
+      f.emit({ event: "turn.end", bot: "friren", outcome: "done" });
+      release();
+      // Home, which is gone by now, is not left to fail with no box to show it in: the send is over
+      await expect(sending).resolves.toBeUndefined();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(opsOf(f, before)).toEqual([]);
+      expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
+      expect(store.getState().chats.friren.items.at(-1)).toMatchObject({ kind: "user", text: "later", files: [{ name: "b.png" }], error: "unreadable" });
+    });
   });
 
   it("reconnect keeps state and re-reads the chat without duplicating it", async () => {

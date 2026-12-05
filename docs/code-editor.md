@@ -17,7 +17,7 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 
 | State | Desktop | Where |
 | --- | --- | --- |
-| Lanes: a band with New lane, a row per lane with its title, "Kit, Careful" and a status tag | Part (this branch): the Kit panel opens with a Lanes band with a quiet New lane link (drawn even while the project has no lane), a row for each coding session that runs as a chat, with its title, "Kit · Claude Code", its branch and a state tag. Terminals stay in their folder groups below. Under the lanes, Kit's folders kept: a lane's folder that outlived its session, with Show folder and Remove. A lane is started from the + menu's Chat with Kit (item 66), or from New lane in the band, which opens that menu (item 68; see [Starting a lane](#starting-a-lane)). No effort word. The board keeps the band over an open lane; since item 167a the side menu lists every project's lanes instead while the code mode is open, each with one state mark and the open one marked, and ⌥⌘↑ and ⌥⌘↓ open the previous and next (see [Lanes in the side menu](#lanes-in-the-side-menu-item-167a)) | `code/Lanes.tsx`, `code/KeptLanes.tsx`, `code/KitPanel.tsx`, `sessions/SessionsSection.tsx` (`ChatWay`), `sidebar/MenuLanes.tsx` |
+| Lanes: a band with New lane, a row per lane with its title, "Kit, Careful" and a status tag | Part (this branch): the Kit panel opens with a Lanes band with a quiet New lane link (drawn even while the project has no lane), a row for each coding session that runs as a chat, with its title, "Kit · Claude Code", its branch and a state tag. Terminals stay in their folder groups below. Under the lanes, Kit's folders kept: a lane's folder that outlived its session, with Show folder and Remove. A lane is started from the + menu's Chat with Kit (item 66), or from New lane in the band, which opens that menu (item 68; see [Starting a lane](#starting-a-lane)). Since item 252 the row names the dial's level beside the agent ("Kit · Claude Code · High"), and a pull request with a failing check offers Ask Kit to fix it with that word. The board keeps the band over an open lane; since item 167a the side menu lists every project's lanes instead while the code mode is open, each with one state mark and the open one marked, and ⌥⌘↑ and ⌥⌘↓ open the previous and next (see [Lanes in the side menu](#lanes-in-the-side-menu-item-167a)) | `code/Lanes.tsx`, `code/KeptLanes.tsx`, `code/KitPanel.tsx`, `sessions/SessionsSection.tsx` (`ChatWay`), `sidebar/MenuLanes.tsx` |
 | The lane's own branch (`kit/promptpay-qr`): "Kit works on a separate branch. Nothing is live." | Has (this branch): a chat session gets a branch of its own as it starts, named from its first message and made from the branch the developer's folder is on, checked out in a folder of its own (a git worktree under `~/.manut/lanes`), where its agent works. Several lanes work at once, none touching another's files or the developer's folder, whose branch, index, stash and HEAD never change because of a lane. The row and the composer's foot show the branch. Nothing is pushed or merged but through the asks of [Source control](#source-control). See [Where a lane works](#where-a-lane-works) | `code/laneBranch.ts`, `src-tauri/src/lane.rs`, `sessions/sessions.ts` (`startLane`) |
 | "Checked: 14 tests passed" | Has (item 250): the lane's one tag says it, "Checked: 14 tests passed" ("Checked: 1 test passed" for one), in the band, the side menu, the palette and the open lane's top bar, all made by `markWords` (`code/laneMark.ts`); a runner that prints no count (`go test` without `-v`) says plain "Checked". It is read from the test run's output (vitest, jest, node's own runner, pytest, `go test`, `cargo test`, mocha, Playwright Test, Python's `unittest`, Cypress, ava, `deno test` and `cargo nextest`). A run that cannot be read is Not confirmed, never Checked | `code/testRun.ts`, `code/lane.ts`, `code/laneMark.ts` |
 | Revert this turn | Has: Rewind, on the line under the box beside the branch, puts back the files and the chat of a kept turn; the newest is picked first. Claude Code and Codex only. The agent's own Edit on the last message still takes back the chat only, and then the lane says the files stay as they are | `sessions/RewindPanel.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs`, `code/lane.ts` |
@@ -138,9 +138,9 @@ reload and skipping through the cards. Browser execution and visual verification
 
 | State | Desktop | Where |
 | --- | --- | --- |
-| Working on your plan: "Costs nothing from the AI budget." | Part: sessions run on the developer's own sign-in; nothing says so | |
+| Working on your plan: "Costs nothing from the AI budget." | Part (item 252): a working lane says it under its row; the model menu names "Your Claude Code plan" | `code/Lanes.tsx`, `sessions/SessionView.tsx` |
 | Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
-| Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`) |
+| Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`); Cursor and Antigravity too since item 260, from `sessions/providerSignins.ts` |
 | Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm). The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) but handed to no agent until slice b, so its section is off behind a Developer switch | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
 
 ### Watching it run
@@ -1145,6 +1145,32 @@ undo toast, the picked time, the Working group and a quiet chat settling, in lig
   is not tried again within the five minutes, and a missing or signed-out `gh` shows no pull request. Nothing is written to GitHub or
   GitLab. `tasks/pulls.ts`.
 
+### The chat-first sidebar (item 323)
+
+The redesign the owner approved on 4 Dec 2026 (`docs/design/redesign/flows/chat.md`, `more.md` and `account.md`). The calls it made,
+and where the flows and the code disagreed, are in `docs/decisions/323-redesign-sidebar.md`; `e2e/sidebar-redesign.spec.ts` presses it.
+
+- **Its order.** The workspace's name at the top opens the switcher. Then five links: New chat, Manut (the lead's own chat), Search
+  (⌘K), Needs you with its count, and My team. Then the chats, and at the foot More, Code and the person's name.
+- **The chats by day.** What the sections above call Recent is now the chats under Pinned and Working, then Today, Yesterday, This
+  week and Earlier (by calendar midnights), 50 at a time; Show more hands the focus to the first chat it draws. The marks, Undo,
+  the select-several and settling by itself are unchanged.
+- **A chat's menu** begins with Rename and Share…, drawn unavailable until the runtime can do them, and ends, after a divider, with
+  Delete… in red, which opens the one removal question (`threads/RemoveConversation.tsx`); ⌘⌫ (Ctrl+Backspace or Delete elsewhere)
+  on a focused row opens the same question. A choice that moves a row into another group draws it anew there, so the focus goes to
+  the same row in its new place, and ⌘Z still reaches it; one that leaves it drawn nowhere (Archive, Snooze, or Done for now past a
+  long list's first page) puts the focus on the row below it, else the one above (`useRowMenu` in `sidebar/RowMenu.tsx`).
+- **Pinned chats in order** (item 258, carried to these rows). A pinned chat is dragged onto another pinned chat and takes its place,
+  or moved one place with Alt+Up and Alt+Down while it has the focus, which it keeps. Only a pinned chat moves and only a pinned
+  chat takes a move; the order is kept with the marks, and a move cannot be undone (`sidebar/pinnedDrag.ts`, `ChatRow` in
+  `sidebar/ChatList.tsx`).
+- **Search (⌘K).** Before anything is typed it opens on the five newest chats (Recent), then Go to and Actions; typed, it finds chats,
+  members, pages, Settings and actions on one score, and with no match its way forward is Ask Manut instead. A chat the person
+  archived is in neither Recent nor what is found: the sidebar leaves it out too, and History's Archive, one Go to › History away, is
+  where it is found. Pinned, snoozed and settled chats stay. `palette/chats.ts` makes the chats from History's rows and the marks.
+- **What moved.** History left the sidebar: ⌘K reaches it, and its days, Archive and select-several are as they were. More holds
+  Artifacts, Customize, Activity, Automations and Machines; the person's name holds Settings, Language, Help and Sign out….
+
 ### Lanes in the side menu (item 167a)
 
 Paradev keeps its workspaces in a sidebar that is always there (`docs/paradev-ux.md`, "Navigation: where a lane is"). The code
@@ -1990,7 +2016,15 @@ another's files or the developer's folder.
 - **An existing branch (item 147).** From a branch and Make again check out the selected local branch itself: commits made
   in the lane land on that branch. A branch already checked out in the developer's folder or any other worktree gets a new
   branch named with the lane's usual prefix and first-message words, made from the selected tip; the lane says which branch
-  it uses and why. A remote branch gets a same-named local branch tracking it. An existing local branch is never reset or
+  it uses and why. A remote branch gets a same-named local branch tracking it, made without its upstream and given it once
+  the lane is made (`lane.rs` `follow`, item 235): a try git refuses has its branch taken back by its ref alone, which would
+  leave an upstream behind for a later branch of that name, and a lane whose upstream cannot be set is taken back as one whose
+  checkout failed. git writes the upstream's settings one at a time and stops at one whose lock another git holds, so a try
+  that fails, or that git does not finish within 20 seconds, puts back each setting that is the try's own as it was before
+  (`put_back_upstream`, CodeRabbit on #280): one that holds just what the try writes, or a `merge` git removed to write it
+  again. git removes the try's value only while the setting still holds it, comparing as it writes under its own lock of the
+  config file, so a value another writer puts there meanwhile is left as it is; a value the setting held before is then given
+  back (`--add`). When git will not write one back, the lane's error says so. An existing local branch is never reset or
   repointed: if it differs from the selected remote or tracks another ref, the start refuses with `branch_exists`. A busy
   local branch can instead be copied from the selected remote tip. Branch names are checked with git's
   `check-ref-format --branch`, with leading `-` and revision shorthand refused. New records use version 2 to accept these
@@ -2139,8 +2173,11 @@ another's files or the developer's folder.
     no session still works in it. The branch
     stays. Each folder it leaves is listed with why (not merged, not in the default branch yet, changes of its own, ...).
   - *For one project: Folders for new lanes* (item 164). Add or remove folders relative to the repository, kept on this Mac
-    with that project's other Worktrees choices. An empty list means the whole checkout. New lanes use git's cone mode:
-    selected folders and their descendants, plus files at the repository's top and along the selected folders' parents.
+    with that project's other Worktrees choices. An empty list means git's own choice: a lane keeps the sparse folders
+    `git worktree add` copies from the worktree it runs in, except a workflow's, which drops them and so is the whole
+    checkout even in a project that is sparse itself (item 235). New lanes use
+    git's cone mode: selected folders and their descendants, plus files at the repository's top and along the selected
+    folders' parents.
     Existing lanes stay as they are. Settings and the shell refuse absolute paths (including drive and network paths), a
     `..` segment, a leading `-`, control characters, more than 50 folders or a folder over 200 UTF-8 bytes, with a reason in
     Settings. The shell validates before running git. Through the same `Git` runner as every lane operation, the new
@@ -3166,8 +3203,13 @@ path both sides changed, with keys masked as every CLI answer in `tasks.rs` is.
   git merges that by itself.
 - **On the lane's row.** Each lane reads git in its own folder, where its branch is checked out, for its own `base`, and shows
   the note under its line. A lane's folder is a worktree of the developer's repository, so the base it reads is the same
-  branch the developer's folder sees. The shell answers for the checked-out branch only, so an answer about another branch is
-  not this lane's and shows nothing: a lane whose folder has left its branch (the row says so) has no note.
+  branch the developer's folder sees. The page names the lane's branch (`branch` beside `base`, item 253): when the folder is
+  on it, the shell reads it with its work tree as above; when the folder has left it (Kit switched it, the row says so), the
+  shell reads that branch from its own commits alone, since the staging area and work tree are another branch's, and counts no
+  file git does not track yet. A branch that is not there is no lane and shows nothing.
+- **The blobs compared (item 253).** A file both sides changed whose content is the same on both sides now (the very same
+  change, or deleted on both) needs neither change, so it is not counted: git diffs the base's tip against the lane's side
+  and the paths it does not list are the answer's `same`. A file git does not track yet has no blob and stays counted.
 - **Under the dial.** The developer's folder keeps the note under Kit's dial for the project, read for the default base, while
   Kit works in it: a session with no folder of its own (not a repository, an older shell, git refusing, a terminal), or no
   session yet. It stands down while every session of the project works in a lane's folder of its own, since Kit then changes
@@ -3522,9 +3564,30 @@ write a workflow, so a file runs only once the person has read it. Each card sho
 in full and in order (kept as written, line breaks included, never cut), the project's whole folder and the agent, with "Allow
 this workflow to run" under them. The panel is open by itself while the workflow is not allowed, and stays in the page, hidden,
 while closed. The press allows the text the card drew: what is kept is the SHA-256 of the file's exact text (`file.ts` `digest`)
-and the project's real path from the shell's check, in `localStorage` `manut.workflows.allowed` beside the other Settings
-choices, never in the workflows folder. When the folder holds anything else for that file by the time the press lands, nothing is
-kept. "Stop allowing" takes it back. A record that cannot be read, or an entry that is not exactly an allowance, allows nothing.
+and the project's real path from the shell's check, never in the workflows folder. When the folder holds anything else for that
+file by the time the press lands, nothing is kept. "Stop allowing" takes it back. A record that cannot be read allows nothing,
+and an entry that is not exactly an allowance allows nothing for its file, while the others still allow.
+
+**Where it is kept (item 235).** In the shell's own file, `~/.manut/workflow-allow.json` (`workflows.rs` `allowances`, `allow`,
+`disallow`; commands `workflows_allowed`, `workflows_allow`, `workflows_disallow`), beside the workflows folder, as item 145
+keeps lane scripts' allowances: written whole (beside it first, then moved over it), readable by this account only, never read or
+written through a link, at most 200 files, the oldest going first. Each change holds a lock on a file beside it
+(`workflow-allow.lock`, `workflows.rs` `allow_turn`), so two of the app's processes on one home never write back an allowance
+the other has just stopped (CodeRabbit on #280); a change that cannot have it within 5 seconds changes nothing and answers
+`allow_store`. Only the shell writes it, and only what it checked itself:
+Allow sends the file's name, the digest of the text the card drew and the project as the file names it, and the shell reads the
+file again, hashes it, checks the project and keeps its real path, so a script in the page can ask for an allowance but cannot
+write one of its own making. A run asks the shell for the record each time, after it holds its place; a record the shell cannot
+read, or does not answer for within 15 seconds (as for its project check, `SHELL_WAIT_MS`), allows nothing, and anything that
+throws after the hold lets the place go, so a workflow never says `running` with no run behind it, as does one that is not a map of allowances (or is too big), which the next Allow writes anew. An entry
+that is not exactly an allowance is left out, and the next change drops it, while the other entries still allow (CodeRabbit
+on #280). Before this item the page kept the
+record in its web storage (`localStorage` `manut.workflows.allowed`), which any script in the page writes as easily as the page
+does. What is found there is dropped unread, as the app starts and at each read of the folder, and every workflow waits to be
+allowed again; when it held an allowance, Settings › Workflows says once, above the list and until OK, why ("Manut AI now keeps
+what you allow where only the app itself can write it ..."), naming no workflow, since anything in the page could have written
+that record. The notice is kept before the record goes, so a notice web storage would not take leaves the record, still allowing
+nothing, for the next start to tell the person from. Allow and Stop allowing say "The app could not save that. Try again." when the shell could not change its record.
 A new file, a renamed one, one that took another workflow's name (`0-x.json` sorting first makes the allowed file a duplicate,
 which runs neither) and one whose text changed in any way, a space included, are not allowed: Run now cannot be pressed, the card
 says "Not allowed to run yet ..." or "This workflow's file changed. Look at it again.", and the palette does not offer it. The
@@ -3538,6 +3601,56 @@ another disk than the one above), a folder that holds the home folder or the app
 or anything inside the app's own folder or a lane's folder. Each refusal is a short code the card says in words (`missing`,
 `link`, `too_broad`, `app_folder`, `not_repo`, `no_git`); no answer, or one the page does not know, is `unchecked` and allows
 nothing. A project whose real path is not the one allowed does not run (`moved`).
+
+The lane is made only from the folder the run checked (item 235, `lane.rs` `Start::checked`): the page sends that real path with
+a workflow's lane, and the shell refuses the lane before git reads anything when the folder is not that one as the run's check
+finds it now (a link leading nowhere is refused as `swapped` too, where a person's own lane there finds no repository), and
+again when git names another top folder. The folder itself, still in its place but no longer a repository, makes no lane, as a
+person's own there makes none (`not_a_repository`, the run's "no lane"). The page asks the shell for a workflow's lane even when
+it read no branch for the project, which a link leading nowhere also gives, so the run tells the two apart (CodeRabbit on
+#280). It adds the lane's folder with nothing checked out and then reads the
+project once more, with one git process started in it: that process must name the project's real path as its top folder, and the
+lane's folder must name the git folder that process names (git writes the real path of the git folder it used into the lane's
+folder, so a link swapped back already is seen too; and one read leaves no moment between two looks for a link to come and go,
+which CodeRabbit found on #280). That process names a main worktree's git folder by its real path (`--absolute-git-dir`), so a
+project whose `.git` is a link to a git folder kept elsewhere gets its lanes, as one whose `.git` is a file naming one always
+did (`project_git_dir`). That git folder must also be the repository the lane's record names, which is read by the
+project's path before git runs: a link there only for that read, gone again before git made the lane, would leave a lane its
+project could neither list nor remove. Otherwise the folder and its branch are taken back from the repository git made them in,
+nothing of that repository is checked out or run in it, and the run is kept as skipped: "Its project folder was replaced by a
+link while its lane was being made, so nothing ran." (`swapped`). A folder git will not let go of there (one locked meanwhile,
+say) stays with its record, which then names the repository git made it in (`record_made_in`). So does a branch git will not
+delete there (another git process holding its lock), the folder gone, as for any lane git could not finish making
+(`undo_make`). Such a lane is out of sight until that repository is open in the app, with a session in its folder: the Code
+page lists lanes by the repository of each project it shows, and that repository is not added to the person's projects,
+since whoever put the link in the project's place chose it, not the person. There, removing the lane takes its folder and
+its branch once the project's path is its folder again: until then a folder that stayed is refused (`not_a_lane`), as Lane
+Scripts read a lane's teardown from its project and refuse a project whose path leads elsewhere (`lane_scripts.rs`
+`context`; CodeRabbit on #280). A lane whose folder is gone is removed either way. A branch git still will not delete, or
+cannot say anything about, keeps the record (`remove`, for any lane), so the lane stays listed to try again. For any lane, a branch is gone only when git says its ref is missing (`branch_missing`,
+with `show-ref --exists`): a ref git cannot read fails `branch -D` and answers `rev-parse` as a missing one does, though it is
+still there (CodeRabbit on #280). A branch is taken back only while it is still at the commit the lane left it on, which git
+checks under its own lock of the ref (`update-ref -d` given that commit), and only while no worktree uses it as git's own
+`branch -D` counts that: checked out, or partway through a rebase or a bisect of it, which leaves that worktree detached
+(`take_back_branch`, `in_use`). The list of worktrees is read again after the rebase's and bisect's files, and only a list
+that is the same both times, and whole (shorter than the most output the app keeps), says no worktree uses it: a rebase that
+ends in between gives its worktree the branch back before its files go. One another git moved meanwhile, or uses, stays, as a
+branch git will not delete does. A
+helper's lane takes its branch back the same way, though it drops its record either way (item 102f). And a folder git refuses as already there, put in the lane's place by another process in the
+moment before git ran, is neither taken as the lane nor taken back, even on the lane's branch: git's own last line says so
+(`refused_as_there`), read from what git wrote rather than from the line shown, which is cut at 200 characters. A folder in
+the lane's place is taken back by force only when git said it made it, its `worktree add` having ended well (`undo_make`):
+after git failed otherwise, or was stopped, the folder stays with its record, listed for the person to see and remove. Nor is
+anything written in it: a lane that starts empty (a workflow's, a sparse one, or one made with nobody there) is checked out only
+once git said it made the folder, since the checkout is a `reset --hard` that writes the branch's files over whatever the folder
+holds, and a worktree another process put there on the lane's branch would lose its changes (CodeRabbit on #280). The lane is
+then not made, and git's own line says why. With `--no-checkout`, git takes back by itself a folder it could not finish making,
+so only a git the app stopped leaves one of its own there (git's `builtin/worktree.c`). And a workflow's lane with no
+sparse folders of its own holds the whole committed tree (any other lane keeps what git copied, as before this item): `git worktree add` copies the sparse folders of the worktree it runs
+in into the new lane's own git folder, `--no-checkout` or not, and for a workflow's lane that can be another worktree of the
+project's repository, at the project's path only while git ran, which every look after git passes. So the lane's own copy
+goes before its checkout (`clear_copied_sparse_folders`, CodeRabbit on #280); `git sparse-checkout disable` there would
+write `extensions.worktreeConfig` into the repository's shared config instead (git 2.54).
 
 **A run.** Run now (or the clock) reads the folder again, and only while that file is exactly the text allowed and its project
 passes the shell's check again does the run start a lane the way a person's own lane starts (`startWorkflowLane` in
@@ -3669,13 +3782,88 @@ through the store, sessions and shell it is handed), `SelectionNote.tsx`, `Bring
 `carry.test.ts`, `threadContext.test.ts` and `sessions/continueWith.test.ts` hold the rules; `e2e/thread-context.spec.ts` walks
 all three on the mock host, by mouse and by keyboard, with pictures in light and dark at 1280 and 900 (`MANUT_SHOTS`).
 
+## Kept folders, the rest (item 256)
+
+Four parts of the kept-folder work, on one panel and one ask.
+
+- **Remove from a lane's own row** (`code/LaneFolderRemove.tsx`, under the row in `LaneBelow`). While the session is listed and its
+  agent is neither working nor waiting for an answer, the row offers Remove this lane's folder. It reads the folder
+  (`lane_status`), opens the kept list's own panel (`RemovePanel`: changed files, ignored files, the branch tick with its commit
+  count) and sends the same `lane_remove` with the numbers the person saw. The session stays listed; its row then says the folder
+  is gone.
+- **Several in one go** (`code/KeptLanes.tsx`). With two or more kept folders, each has a tick; Remove N picked folders opens one
+  panel naming them and the total of changed files. Branches always stay. Each folder is removed with its own count, one after
+  another (`removeAll`); one that changed since, or that git or a teardown refused, is counted as left.
+- **Counts past the newest 20** (`lane.rs` `status`, command `lane_status`). `lane_list` still reads the newest 20 folders of a
+  repository; the page asks for each unread one itself, five at a time and once each, and the row then shows its counts. Only reads.
+- **A note at close** (`sessions.ts` `letLaneGo`, `code/laneStore.ts` `noteKeptAtClose`, `sessions/CloseToasts.tsx`). When the
+  clean-up keeps a closed lane's folder, a toast in the undo corner says it is kept, why, and that the Code page lists it, with
+  Dismiss; it goes after 15 seconds.
+
+Tests: `code/KeptLanes.test.tsx`, `code/LaneFolderRemove.test.tsx`, `code/keptNote.test.ts`, `sessions/laneHost.test.ts`, and
+`lane::tests::reads_the_folder_past_the_newest_twenty...` in Rust. Not built: the diff to apply, a moved repository found again,
+and a closed lane's conversation in the + menu (Left for later).
+
 ## Left for later
 
-- From item 91 (Workflows): the allowance lives in the app's web storage on this computer, which a program of the person's can
-  reach as it can any of their files; the dial must ask before any agent writes under `~/.manut` or the app's own storage (named
-  in item 91's report). Between the run's check of the project and git making the lane, a folder swapped for a link would be read
-  by git as it is then: a link to a folder that is no repository makes no lane, so nothing runs, but a link to another repository
-  would make the lane from that one. On Windows a disk's top is known only as a drive's root (no mount check), untried.
+- From item 91 (Workflows): on Windows a disk's top is known only as a drive's root (no mount check), untried; so is item 235's
+  comparison of a workflow lane's git folder as git writes it, without Windows' verbatim prefix, a drive's or a network share's
+  (`lane.rs` `as_git_writes`; only its text mapping is tested, on every system), and its reading of git's refusal of a lane's
+  folder as git for Windows writes the folder, with slashes (`refused_as_there`, from git 2.54's source; its text is tested on
+  every system). So, by the code's reading, a local project
+  whose `.git` file names a git folder on a share gets its lanes. A project folder on a share (`\\server\share\...`) gets no
+  workflow there: the project check's `plain` strips only a drive's `\\?\`, so a share's real path keeps the `\\?\UNC\` form,
+  which is neither the path written (`link` at Allow) nor the top folder git names (`swapped` as the lane is made). Item 235
+  closed the other two: the allowance is the shell's own file, and a workflow's project is checked again once git has made the
+  lane's folder.
+  What stays (item 235): a program of the person's can write the shell's file as it can any of their files (the dial asks before
+  an agent writes under `~/.manut`), and a script in the page can still ask the shell to allow a file, though only as it is in the
+  folder and only with a project the shell's own check passes. A confirmation the shell asked for itself would not change
+  that: the page can start the person's own shell in the terminal panel and type into it (`shell_start`, `session_write`),
+  which writes that file as easily, and Lane Scripts are allowed the same way (`lane_scripts_allow`; CodeRabbit on #280).
+  Every look at the project is by its path, so what reads it by
+  its path after the last look is not covered: the project's own agent settings copied into the lane (`lane_config.rs`) come
+  from wherever the path leads by then (the lane's files do not: git checks them out through the lane's own git file). And git's
+  steps before the lane's folder is made (reading the commit, a start from the remote's fetch) run wherever the path leads then,
+  as any lane's do, though the lane is then refused. The lane's checkout after the last look (`reset --hard`, the command
+  `git worktree add` runs for its own) is git started in the lane's folder by its path as well, as for every lane made empty
+  first (items 118 and 164): a worktree that a program of the person's put in that folder's place just then would be the one
+  reset. The folder is the app's own, made a moment before, and such a program could reset that worktree itself; a look just
+  before the reset would leave the same moment before git starts (CodeRabbit on #280). Taking a lane's branch back is git runs by that path too (what uses the
+  branch, its deletion, whether it is gone; `take_back_branch`), so a folder swapped between them would split them across two
+  repositories: the deletion still takes only a branch of that name at the commit the lane started from, one with no commit
+  of its own, but a worktree of the other repository could then be on it (CodeRabbit on #280). git takes a repository only
+  by its path, and naming its git folder once would not help, as a swapped project folder leads that path elsewhere too. An
+  upstream setting git wrote for a remote branch's lane that cannot be put back after a failed try (the config's lock held
+  again) stays as the try left it, or with no value when only the one it held before could not be given back; the lane's
+  error says so. That value is given back in a second write, once git has removed the try's, so a value another writer sets
+  between the two gets it beside it: git compares and writes in one step only to remove a value or to replace one, and a
+  replacement that finds nothing to replace adds the value all the same. One another writer set meanwhile to just what the
+  try writes is put back as the try's own, and a remote whose fetch keeps its branches elsewhere than `refs/remotes/<remote>/`
+  has git write other values, which a failed try leaves as another writer's. A refused lane git would not take back from a
+  swapped-in repository is
+  out of sight until that repository is open in the app: showing it with the project its run started from would put git work
+  in a repository the person did not choose behind a list they did open. Its folder, when it stayed, cannot be removed there
+  until the project's path is its folder again (`not_a_lane`): Lane Scripts read its teardown from the project, and removing it
+  without them would leave out the step every removal takes (item 145). And its record is written before git runs and
+  rewritten after (`record_made_in`): an app stopped in between, a folder whose repository git cannot name, or a rewrite
+  that fails, leaves it naming the repository read before git ran (the project's, unless a link was there then), so a folder
+  that stayed is listed there and its removal refused (`not_a_lane`), and a branch that stayed is out of sight once the record
+  goes; a branch of its name in that repository, if there is one, is the one its removal offers to delete, with that branch's
+  own count of commits not on the lane's base. For any lane, a branch git made before it refused a folder that appeared in the lane's place (`already exists`) stays,
+  with no record, when git will not delete it: a record there would name that folder, which is not the lane's, so the page
+  would list someone else's folder as a lane. git's only signs of which folder it made are its refusal and its command ending
+  well. So a folder another process puts in the lane's place in the moment git fails for another reason before it looks at
+  the folder (the branch's lock held, say) is never removed: it stays with its record, listed as the lane. One on the lane's
+  branch is taken as the lane when git checks the lane out itself, as a folder git was stopped while making is; a lane that
+  starts empty is then not made, and nothing is written in the folder. A folder git did make before it failed or
+  was stopped stays the same way, for the person to remove, rather than being taken back. A post-checkout hook whose last
+  line is git's refusal is taken at its word, which leaves the folder git made with no record. A git older than 2.43, without
+  `show-ref --exists`, has a branch missing only when `rev-parse` cannot find it and no loose ref of its name is there; a
+  packed ref it cannot read is the one case it cannot tell (untried). A worktree that starts using a lane's branch between
+  the read of what uses it and its deletion is not seen, as `branch -D` does not see one between its own read and its
+  deletion. A helper's lane whose branch stays (moved meanwhile, in use, or not deleted by git) drops its record and its
+  snapshot all the same: `lane_helper.rs` `take_back` does not read `take_back_branch`'s answer (item 102f).
 - From item 77b (Workflows): a New workflow form that writes a file (today a person writes the file, or asks an agent to); a run
   that goes on after the app restarts (today it ends as "The app closed while it ran"); a run on another project's lane settings
   (the dial is always Asks every time); a workflow's own steps that branch, wait or ask the person (T3 Code's `ask` and `step`):
@@ -3705,14 +3893,12 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
 - Codex in a lane's folder: a worktree keeps its git data in the developer's repository, outside the folder, so a `git
   commit` that Codex runs inside its workspace sandbox may be refused there and ask to run outside it. Not tried with a real
   Codex.
-- A lane's folder from its own row: Remove while the session is listed (today the folder goes, or is kept, when the session
-  closes), and a way to bring a kept folder's changes into the developer's (a diff to apply). A kept folder past the newest
-  20 of its repository shows no counts until Remove reads them.
+- A kept folder's changes brought into the developer's folder as a diff to apply (item 256 built Remove from a lane's row, several
+  at once, counts past the newest 20 and the note at close; see [Kept folders, the rest](#kept-folders-the-rest-item-256)).
 - A kept folder whose repository moved on disk: its record names the old place, so it is no longer listed; it stays under
-  `~/.manut/lanes` until removed by hand.
+  `~/.manut/lanes` until removed by hand. Found again, or pointed to, is not built.
 - A closed lane's conversation: Claude Code and Codex keep it for the folder they ran in, the lane's own, so the + menu's
-  past conversations of the project do not list it. And closing a lane says nothing at that moment about its folder being
-  kept: the kept list on the Code page is where it shows.
+  past conversations of the project do not list it. Not built.
 - What item 250 did not finish, in test results. DeepSeek Harness hands on no command's output, so its test runs are Not
   confirmed, as is the step of an ACP agent that carries neither its command nor its output (OpenCode and Antigravity were
   recorded; another agent's shape was not). The lane's kept output hides a key, never a password a test printed in plain words:
@@ -3730,11 +3916,9 @@ all three on the mock host, by mouse and by keyboard, with pictures in light and
   as a lane's does where the shell cannot read). The chat's events give a file's total as the sum of its edits, not git's net.
 - A lane after a restart keeps its branch and its folder, but what its events showed (its test runs, Reverted) is of the run
   before and starts again.
-- The main-moved note for a lane whose folder has left its branch (Kit switched it): the shell reads only the branch the folder
-  has checked out, so such a lane shows no note, and the row says it works on another branch now. Reading a named branch is
-  Rust (`session_main_moved` would take a `branch` beside `base`).
 - The main branch moving: the merge's result shown by the app as a diff after Kit merges (today Kit is asked to show it, and
-  asked not to push), and a file both sides changed in the very same way is still counted as needing both changes.
+  asked not to push). A lane whose folder Kit switched is read from its branch's commits only (item 253), so its uncommitted
+  work and untracked files are not in that note.
 - What keeps running, inside an open session: the list is on the Code page, for the project Kit's panel shows, and an
   open session does not show its own commands. Also: Windows has no reader, so the page draws nothing there; a command
   that left its parent for good (a daemon) is no longer found; a long-lived `sh -c` that an agent keeps for its own use
@@ -4327,6 +4511,46 @@ Built on 3 Dec 2026, with its calls in `docs/decisions/251a-code-view.md`. `src/
   `settings/search/coverage.test.tsx` (the index holds the row) and `e2e/code-first-visit.spec.ts`. Each guard was removed once and a
   test failed, and the code was put back after each.
 
+### Row 251b, built
+
+Built on 4 Dec 2026, with its calls in `docs/decisions/251b-owner-lane.md`. A lane draws from the choice of view that row 251a keeps
+(`useCodeView()`), in the main window and in the lane's own window. Nothing it hides is removed: the developer's view is the lane as it
+was, with one new line, and a switch changes what is drawn and nothing that is asked.
+
+- **The owner's lane.** The chat takes the whole width of the lane: no pane, no edge to drag it by, and no line under chips that are not
+  there. The header keeps the title, Kit's state (the status word, and the lane's tag once a turn has shown something, which is Kit's),
+  the one button and the request's number and state beside it, and the Details panel's toggle. It drops the agent's mark, the folder, the
+  agent's name, the request's link, the branch tag, Fork, Open in a window, and the pane and terminal toggles. A lane whose session
+  shows its terminal is that terminal's header in either view, so there is always a way back to the chat. The step's panel and the ask's
+  card under the header (`LaneTop`) are drawn in both views.
+- **The developer's lane** is as it was, and the board's last line is a paragraph of its own under the pane's chips: "An owner sees only
+  Kit's note. A developer gets the Diff, the Preview and the Tests.", with a link that opens Settings › Under the hood › Code, where the
+  switch is. The words are the first design's line (`docs/decisions/archive.md:541`) in the app's own terms.
+- **What only the pane had goes with it.** The palette's Show the Diff, Preview and Tests, the same three entries in a lane's More
+  menu, the pane's keys (show or hide, and its three chips) and Quick open are not offered in the owner's view: a press that shows
+  nothing, or a key that sets a chip nobody sees, would be a defect. The keys do nothing there and set nothing the person chose. The
+  More menu's Fork and Open in a window, the palette's window row and the open-window key are left as they were: the row names the
+  header, and whether those go too is the owner's.
+- **A switch changes no ask.** `LaneSplitView` (`src/code/ownerLane.tsx`) keeps `LaneTop` and the chat in slots that are the same in
+  both views, and only the pane and its edge come and go. React keeps a part by its place, its type and its key, so `LaneTop`, whose
+  unmounting is what takes a waiting ask back (`ReviewFlow.drop`), is never unmounted by a switch: its draft, its open step and its ask
+  stay, and approval-core's record of the ask stays `pending` and the shell's `waiting`. Leaving the lane still takes the ask back in
+  either view, as it did.
+- **The lane's own window** follows the same choice but only reads it (`windows/codeViewRead.ts`): when another window writes it (the
+  `storage` event) and when the window is brought to the front (`focus`). It draws the pane, with the same line without the link, in
+  the developer's view only; a value that is absent, unreadable or neither view draws the owner's. It never loads `codeView.ts`, which
+  can write a default, and `windows/secondary.test.ts` pins that. The names both windows use are in the pure `code/viewChoice.ts`.
+- **The view is read when the app starts** (`startMain`), so a lane started before Code was ever opened cannot make a new person a
+  developer. Every spec before this row starts as a developer, through the seed in `playwright.config.ts`.
+- **Tests.** `code/ownerLane.test.tsx` (both views drawn from props, the slots of a switch, and an ask's record in approval-core through
+  every switch and through leaving the lane),
+  `code/LaneStep.test.tsx` (the branch tag left out and the state tag kept), `code/LanePane.test.tsx` (the line and its link),
+  `code/Lanes.test.tsx` (the entries `paneInMain` offers for each view), `app/shortcuts.paneView.test.ts` (the pane's keys in each
+  view), `windows/laneCodeView.test.tsx`, `windows/SecondaryView.test.tsx`, `windows/PaneView.test.tsx`, `windows/secondary.test.ts` and
+  `windows/startMain.test.ts` (the window, and the read at start), and `e2e/lane-owner.spec.ts`: both views of a lane in a browser, a
+  switch with an ask waiting, the window following the choice, every way into the pane absent in the owner's view, and pictures of both
+  views, dark and light, with `MANUT_SHOTS=<dir>`. Each guard was removed once and a test failed, and the code was put back after each.
+
 ### Row 251e, built
 
 Built on 4 Dec 2026, with its calls in `docs/decisions/251e-owner-code-page.md`. `src/code/OwnerWork.tsx` draws the rows, and
@@ -4364,3 +4588,41 @@ Built on 4 Dec 2026, with its calls in `docs/decisions/251e-owner-code-page.md`.
 - **Not built here.** The lane in the owner's view (251b, 251c), the owner's button (251d), asking Kit from Home (251f) and the host's
   read and rule (251g, 251h) are rows of their own. The header comment of `src/code/codeView.ts` still says that nothing reads the view,
   and is left for one edit after the rows beside this one have landed.
+
+## The Code room (item 328)
+
+Built on 4 Dec 2026 for the chat-first redesign (`docs/design/redesign/flows/code.md`), with its calls in
+`docs/decisions/328-redesign-code.md`. The owner's view of row 251e is the room's Simple view and the developer's its Developer view;
+what each may do is as before, and no lane does anything new.
+
+- **The switch.** "Simple" and "Developer" (`src/code/CodeViewSwitch.tsx`), a radio group named View at the right of the top bar once
+  the first visit is over. It sets the same `manut.code.view` that Settings' Show the code and the first visit's fourth card set. It is
+  one Tab stop whose arrows move and choose; a change keeps the focus on it and opens the other view at its top. While New project cannot
+  safely stop (GitHub's ask is opening, or an answer to it is settling: `cannotStop` in `NewProject.tsx`) the page holds the switch, since the
+  Simple view draws no New project: the options are marked unavailable and stay in the tab order, nothing chooses, and the reason is their
+  tooltip and description (`room.view.hold`). The top bar's New project button and GitHub's step's Cancel wait for the same moments, since
+  closing the panel would end the hold (`proj.hold`). A GitHub ask that waits for the person, and the folder made on this Mac, do not hold it.
+- **The cards.** Kit's work as cards (`src/code/OwnerWork.tsx`, `ownerCard.ts`), first in the room: the title, the mark in an owner's
+  words (Building, Needs you, Ready for you, A check failed, Kit stopped, Taken back, Done), one line, the request's state, and one button,
+  Look at it, which is `openLane`. It is the primary button only when the card wants the person. Building carries "2 of 3" and a bar from
+  the agent's own todo list (`planProgress` in `Lanes.tsx`), and nothing when the agent keeps none. A card never shows a path, a branch
+  or a log; a screen reader hears its title, state and progress, and a polite line when a card comes to rest wanting the person, again the second time.
+- **The box** stands under the cards (`NextStep` with `simple`): with no lane it is the empty room, "Nothing is being built", with three
+  starters that fill it and send nothing; under cards it does not take the focus, so the room opens on the work. Its folder chip names
+  the folder and never its path or branch.
+- **The room's states** (`src/code/roomStates.tsx`): two card-shaped skeletons while the agent look-up the box needs has not answered
+  (after 300 ms), "Couldn't load the Code room. Kit keeps working." with Try again if Kit's panel throws, and "You are offline. Kit needs
+  a connection to keep building." while the window is offline (`src/lib/online.ts`).
+- **Tests.** `code/CodeViewSwitch.test.tsx`, `code/ownerCard.test.ts`, `code/OwnerWork.test.tsx`, `code/roomStates.test.tsx`,
+  `lib/online.test.ts`, `code/NextStep.test.tsx`, `code/KitPanel.test.tsx`, `code/Lanes.test.tsx` (`planProgress`), `code/FirstVisit.test.tsx`,
+  `pages/CodePage.test.tsx`, `code/NewProject.test.tsx` (`cannotStop`), `code/KeptLanes.test.tsx`, `e2e/new-project.spec.ts` (the switch held
+  while GitHub's ask is opening and while an answer to it settles, against a mock shell that is held at each point), `e2e/code-owner-view.spec.ts`
+  and `e2e/code-room.spec.ts` (pictures of both views of the same lanes and of each card under `MANUT_SHOTS`).
+- **The Developer view's controls** are item 321's kit (`@manut/ui-kit`): every action button in the room (the first visit, New project,
+  the ask and its Yes and No, Bring it back, Pull and merge, the kept lanes, what runs, the kept terminals, the phone simulators) is its
+  `Button`, and the starters under the box and the lanes band's List and Board pair are its `Chip`. `code/kitControls.test.ts` fails if a component of the room brings the old
+  `btn` class back or a stylesheet of the room copies its look. A button that is working is its busy one (`busy`: it keeps the focus and
+  refuses a second press), the Remove confirms of the kept lanes among them. The links in a sentence (`.lk`), the dial, the selects and the fields stay
+  as they were, and so does the Design panel (`designFrame.tsx`), which the lane's own window draws too and which may not import the kit.
+- **Not built here.** A commit box with a suggested message, Looks good, Put it online and Live (row 293), Thai (item 334) and the
+  phone's room (item 330).
