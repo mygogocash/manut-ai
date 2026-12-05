@@ -667,13 +667,17 @@ describe("the approvals waiting, one row each", () => {
 
   it("names each send by its row for a screen reader, and turns it off while offline with the reason", async () => {
     const retryOwnerCard = vi.fn();
-    const { rerender } = show(reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED)]), retryOwnerCard }), { shop: LINKED });
-    const send = await screen.findByRole("button", { name: "Send the card again" });
-    expect(descriptionsOf(send)).toEqual(["Waiting since 12:00 · link works until 5 December 12:00"]);
+    // Two rows, so a description shared across rows (the first row's text read for every button) is noticed.
+    const failedNewer: OwnerCard = { state: "failed", attempts: 1, lastTriedAt: NEWER, reason: "provider_429" };
+    const { rerender } = show(reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED), waiting(NEWER, failedNewer)]), retryOwnerCard }),
+      { shop: LINKED });
+    const [first, send] = await screen.findAllByRole("button", { name: "Send the card again" });
+    expect(descriptionsOf(first!)).toEqual(["Waiting since 12:00 · link works until 5 December 12:00"]);
+    expect(descriptionsOf(send!)).toEqual(["Waiting since 13:55 · link works until 5 December 13:55"]);
     rerender({ online: false });
-    expect(send.hasAttribute("disabled")).toBe(true);
-    expect(descriptionsOf(send)).toEqual(["Waiting since 12:00 · link works until 5 December 12:00", "Actions are off while you are offline."]);
-    fireEvent.click(send);
+    expect(send!.hasAttribute("disabled")).toBe(true);
+    expect(descriptionsOf(send!)).toEqual(["Waiting since 13:55 · link works until 5 December 13:55", "Actions are off while you are offline."]);
+    fireEvent.click(send!);
     expect(retryOwnerCard).not.toHaveBeenCalled();
   });
 
