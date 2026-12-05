@@ -181,7 +181,7 @@ type DeletionView = {
 | --- | --- | --- |
 | `POST /v1/admin/pilot/shops` | `{ name, ownerName, template? }` | `{ tenant, name, ownerName, template? }`. 400 `{ "error": "unknown_template" }`, making no shop, for a template that is not one ("Shop templates", below). 503 `{ "error": "shop_unavailable" }` when the shop could not be made whole and listed: nothing is listed, and the same request, with the same names and template, finishes that very shop instead of making another ("A make that stops part way", below) |
 | `GET /v1/admin/pilot/shops` | none | `{ shops: Shop[] }` |
-| `POST /v1/admin/pilot/line-connections` | `{ tenant, channelId, botUserId?, channelSecret, channelAccessToken }` | `{ connectionId, webhookUrl }`. Without `botUserId` (1 Dec 2026), the API asks LINE which bot the token is for (`GET https://api.line.me/v2/bot/info`, its `userId`) before it stores anything, since LINE's Developers Console shows a channel's id, secret and token but not the bot's id: 400 `{ "error": "line_token_rejected" }` when LINE refuses the token (401 or 403), 503 `{ "error": "line_unavailable" }` when it cannot say, and nothing is stored for either. A `botUserId` that is given is used as given. The console's Messages tab connects this way (Connect LINE) |
+| `POST /v1/admin/pilot/line-connections` | `{ tenant, channelId, botUserId?, channelSecret, channelAccessToken }` | `{ connectionId, webhookUrl }`. Without `botUserId` (1 Dec 2026), the API asks LINE which bot the token is for (`GET https://api.line.me/v2/bot/info`, its `userId`) before it stores anything, since LINE's Developers Console shows a channel's id, secret and token but not the bot's id: 400 `{ "error": "line_token_rejected" }` when LINE refuses the token (401 or 403), 503 `{ "error": "line_unavailable" }` when it cannot say, and nothing is stored for either. A `botUserId` that is given is used as given. The console's LINE account tab connects this way (Connect LINE) |
 | `GET /v1/admin/pilot/messages` | `?tenant=` | `{ messages: InboundMessage[] }`, newest first |
 | `POST /v1/admin/pilot/replies` | `{ tenant, messageId, text }` | `{ taskId, actionId, approvalUrl, expiresAt }` |
 | `GET /v1/admin/pilot/actions` | `?tenant=` | `{ actions: ReplyAction[] }`, newest first |
@@ -272,10 +272,19 @@ reads them all at once, one request each: `GET /v1/admin/pilot/shops` for the ro
 shop's trial day, whether it has paid and whether it is active, `GET /v1/admin/model/usage` (this Bangkok month) for its
 spend against its cap, and `GET /v1/admin/audit?limit=1` for when its log last changed. A request that fails is said to
 have failed, in its cell and, with the shop's name, in a banner, and every other cell stays; the gate failing as a whole
-says so and leaves the rest. Each row links to the shop's Messages, Drafts, Audit, Memory, People, Model spend,
+says so and leaves the rest. Each row links to the shop's own page, Drafts, Audit, Memory, People, Model spend,
 Connections and Routines pages. A shop its
 owner made in the app (`selfServe`, "Making a shop of your own", below) is marked "Made by its owner" under its name, so an
 operator sees where it came from; the Pilot gate page marks it the same way and says whether it is counted.
+
+The console never shows a customer's name or the text of a message (the owner, 5 Dec 2026: it matches the spec in
+`docs/design/redesign/flows/weblinks.md`, "The operator console"). It opens on the Shops page and has no page of messages, so
+it never reads `GET /v1/admin/pilot/messages` and never proposes a reply. Four reads it still makes answer with words beside
+the figures, and each takes only `tenant`, so the web side cannot ask for less: `GET /v1/admin/pilot/actions` (a reply's text),
+`GET /v1/admin/workers/drafts` (a draft's text), `GET /v1/admin/memory` (what a customer said, and the chat it was said in) and
+`GET /v1/admin/people` (a helper's note). The console drops those words as each answer arrives, in
+`apps/web/src/ops/console/redact.ts`, so no page ever holds them; they still travel until the API offers a read without them,
+which a backend item has to add.
 
 Secrets (`channelSecret`, `channelAccessToken`) go straight into the encrypted credential vault and are never
 returned. `webhookUrl` is `${PUBLIC_API_ORIGIN}/v1/inbound/line/{connectionId}`; `approvalUrl` is
@@ -834,7 +843,8 @@ state, one record per shop in the shop's TenantObject (the facts, the fingerprin
 forget, and the counter for the next id), and `apps/api/src/memory.ts` has the routes. The owner says their word from
 their own shop session once the operator has linked their account ("The owner's own routes", below), and an operator
 relays it through the console's Memory page whenever the owner asks, linked or not: the owner's own fact, "It's true"
-on a waiting fact, Correct and Forget. A worker never does these: it proposes what it learned (below).
+on a waiting fact, Correct and Forget (not on a fact a customer said, whose words the console does not show). A worker
+never does these: it proposes what it learned (below).
 
 The operator's five routes are under the admin gate, each an exact `ADMIN_METHODS` entry (the shop travels in the query
 or the body). A shop is any valid tenant, as in the audit and model routes; a shop that was deleted is not looked up
@@ -994,10 +1004,13 @@ and routines" board, newest fact first in each group:
 
 - "What your team knows", with "Where it came from" on its band and, on each fact, where it came from (`source`) and
   Correct and Forget. Correct opens the words in place and sends `correct`; Forget asks once more in the row, because
-  the words are gone once it is answered.
-- "Waiting for your OK: not used until you confirm", shown only while something waits: each customer's fact tinted
-  and tagged "Not confirmed", with "It's true" (`confirm`) and Forget. It has no Correct: correct a fact once the team
-  knows it.
+  the words are gone once it is answered. A fact a customer said is the exception: the console shows none of a
+  customer's words or chat (5 Dec 2026), so its row says only that a customer said something and the owner said it is
+  true, and offers no Correct or Forget.
+- "Waiting for your OK: not used until you confirm", shown only while something waits: each fact tinted and tagged
+  "Not confirmed", with "It's true" (`confirm`) and Forget. It has no Correct: correct a fact once the team knows it.
+  What a customer said waits here too, as a row with no words and no buttons, so an operator cannot relay the owner's
+  yes or Forget for it from the console.
 - "Tell Buddy something to remember", a box with a "Remember" button that sends `remember`, and a count of the 280
   characters it takes.
 
@@ -1161,7 +1174,8 @@ type WorkerJobEnding =
   shop's index of tasks; a shop record that cannot be read answers 503 `shop_unavailable`. A job is never left out of a
   page in silence.
 - **The console** has a Drafts page in the side menu, beside Audit and Memory: the shop is chosen on the page, each job
-  shows its draft in full under "Not sent", and "Show older jobs" reads the next page. It has no send button.
+  that wrote a draft says so under "Not sent" and shows no word of it (a reply draft can name the customer it answers,
+  and the console shows no message text: 5 Dec 2026), and "Show older jobs" reads the next page. It has no send button.
 
 ## Vault sign-ins and outposts
 
@@ -1887,9 +1901,27 @@ type OwnerCard = {
   - The operator's send works only while the reply still waits (proposed and unexpired). That keeps every push of a
     card inside LINE's 24-hour retry-key window. A card already sent to the owner linked now is answered as it stands,
     and one being pushed holds its claim for 2 minutes (`card_sending`).
-  - The console shows a reply's card only when it was for the owner linked now. A reply waiting for a linked owner
-    with no card for them (its first push never began, or they linked after it) says "No card was sent to {owner} on
-    LINE." and offers "Send the card", the same route as "Send the card again".
+  - In the console, the send is on One shop, under "Approvals waiting" (the owner's choice of 5 Dec 2026). Each reply
+    still waiting is a row, oldest first, that says when it began to wait, when its approval link stops working and
+    where its card stands, and nothing else: no customer's name, no message and no approval link. The link's end is
+    worked out as 24 hours after the reply was proposed, since the list does not answer `expiresAt`. A row offers "Send
+    the card again", or "Send the card" where none was sent, while the card may not have arrived: none was sent, or it
+    is `failed`, `unknown`, or `sending` past its 2-minute claim. A refusal says "Not sent." and why, except 409
+    `card_sending`, which the API also answers after a push whose record lost its claim to a newer push, when LINE may
+    have the card: that one, a send whose answer never came, a 5xx, and a send the console gave up on after 30
+    seconds with no answer (its request is taken back, and the API may have pushed the card all the same) say "Not sure
+    the card was sent." and that sending it again is safe. Of the card a send answered with and the card the row's read
+    of the list shows, the newer speaks for the row, by the card's `attempts`, which only grows for a reply, whichever
+    came in last: a Refresh asked before the send answered, and answered after it, cannot take the answer back, and an
+    answer held up on its way cannot take back a later attempt a read has shown. A read with no card has no attempts to
+    count: the list shows none both before a first push and for an owner link that has moved on, and a push that began
+    for the old link is still recorded as sent if the owner links again before it settles. So such a read speaks for
+    the row, unless the send was pressed on that very read with no other between, as a first send for a reply with no
+    card is. The send pushes
+    the owner's own card, to the owner: it approves nothing and sends nothing to a customer. The list
+    (`GET /v1/admin/pilot/actions`) still carries each reply's words, and the page drops them as they arrive
+    (`docs/decisions/332-redesign-console.md`). The console still shows no reply's words, proposes none and copies no
+    approval link.
 - **The morning brief.**
   - It runs on the API Worker's cron trigger `0,30 1 * * *` (UTC), which fires at 08:00 and 08:30 in Bangkok, set for
     every environment in `apps/api/wrangler.jsonc`. Both runs are one trigger because the Workers Free plan allows five
@@ -2717,6 +2749,33 @@ operator's own included; 409 `not_running` when the task's newest attempt is not
 swept, past its lease or deadline, or waiting for the owner, whose request stays open for the owner to decide in Needs
 you); 503 `shop_unavailable` or `task_unavailable` when an object cannot be read.
 
+## Doing a job again
+
+The owner asks a member to do a job again with a note (item 238g, 4 Dec 2026; `apps/api/src/jobs-redo.ts`; the design is
+`docs/connected-writes.md`, 5).
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/jobs/redo` | exactly `{ taskId, note }` | the run's result, as `POST /v1/admin/workers/run` answers it: `{ taskId, member, outcome: "done", draft }` or `{ ..., outcome: "failed", reason }` |
+
+The API rebuilds the job from its own task (`jobToRedo`, `workers.ts`): the member and kind as the console's job list reads
+them, Pim's topic from the task's objective, Nam's customer message from the message id its drafts kept, and the day of Ton's
+summary from the task's title. It runs the job as `runWorker` runs any, as a new attempt on the same task, with the owner's
+linked account named as starting it, and makes no new task. The note, 1 to 500 characters once trimmed, reaches the model
+only as the owner's words in the member's system prompt (`/agent-prompts`, `ownerNote`), masked by the app's one
+masker and on one line between `<<<owner-note` and `owner-note>>>`, and never in a message, where a customer's words stay
+fenced as a customer's. The note is kept nowhere: not on the task, the draft or the log.
+
+No approval is asked: a run only drafts, and anything that would leave the app still asks through approval-core.
+
+Refusals: 400 `invalid_request` for any other body or any query, 400 `invalid_note` for a note that is blank or longer than
+500 characters; 401 for no session; 403 `owner_only` for a helper's session; 403 `feature_disabled` or `consent_required`
+as any job; 404 `not_found` for a person's own sign-in (no shop), and for no job of this shop (another shop's, and a task the
+runner did not make, included); 409 `running` while its newest attempt runs (stop it first) or waits for the owner (decide the pending request in Needs you); 409
+`not_redoable` for Ton's append, which calls no model, and for a reply whose task kept no draft naming its message; 409
+`team_paused` and `member_off`; 503 `shop_unavailable`, `task_unavailable` or `unavailable` when an object cannot be read.
+Past the cap the attempt ends `budget`, as any job's does.
+
 ## Routines
 
 What Buddy's team does on its own schedule, per shop (`apps/api/src/routines.ts`, `routine-store.ts`,
@@ -3534,12 +3593,14 @@ on 26 Nov 2026). The app's page is Settings › General › Delete account (`doc
 ## The web app's session
 
 The owner's web app (`/app/`, `docs/web-app.md`) signs a person in with a code sent by email and keeps the sign-in after
-the app is closed, in cookies this API sets and the page's script cannot read (`apps/api/src/web-session.ts`). These five
-routes are the only ones in the API that read a cookie. Each hands its request on, with the right bearer from the
-cookies, to the route that does the work: the lifted auth to sign in, refresh and sign out, the person's own routes for
-their shops ("Several shops"), and the shop's approvals with that shop's own session ("Approvals for a session",
-"Deciding from a session"). Every other route keeps taking a bearer and nothing else. Signing in by email is off
-(`email_not_configured`) until the owner turns it on, so the app can sign no one in today.
+the app is closed, in cookies this API sets and the page's script cannot read (`apps/api/src/web-session.ts`). The
+`/v1/web/*` routes are the only ones in the API that read a cookie. Each hands its request on, with the right bearer from
+the cookies, to the route that does the work: the lifted auth to sign in, refresh and sign out; the person's own routes
+for their shops, self-serve shop creation, owner link codes and account deletion ("Several shops", "Making a shop of your
+own", "Deleting your own account"); and the shop's own session for approvals, chat, routines, schedules, team controls,
+first-week questions, memory, budget, vault sign-ins and outposts, Google Sheets, cloud consent and tenant export. Every
+other route keeps taking a bearer and nothing else. Signing in by email is off (`email_not_configured`) until the owner
+turns it on, so the app can sign no one in today.
 
 **The cookies.** Each is `__Host-` (this exact host, every path), `Secure`, `HttpOnly` and `SameSite=Strict`:
 
@@ -3551,43 +3612,110 @@ their shops ("Several shops"), and the shop's approvals with that shop's own ses
 
 **Who may call.** Every route answers 403 `csrf_required` without the header `x-manut-web: 1`, which a page on another
 origin can send only after a CORS preflight the API never answers, and 403 `origin_forbidden` for an `Origin` that is
-not this origin, a `Sec-Fetch-Site` other than `same-origin`, or a `POST` with no `Origin`. These come before the
-method (405 `method_not_allowed`) and the cookies. No answer carries a token, and every answer is
-`cache-control: no-store`. A `/v1/web/` path that is none of the five answers 404 `not_found`.
+not this origin, a `Sec-Fetch-Site` other than `same-origin`, or a `POST` or `PUT` with no `Origin`. These come before
+the method (405 `method_not_allowed`) and the cookies. No answer carries a token, and every answer (including 415 and 429
+from the front-door gates) carries `cache-control: no-store` and no CORS headers. Any unknown `/v1/web/` path answers 404
+`not_found`.
+
+### Signed-in person routes
 
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
 | `POST /v1/web/sign-in` | exactly `{ email, code }` | `{ signedIn: true }` and the sign-in's two cookies. The sessions the browser held before are ended and their cookies cleared first. Refusals as the exchange's: 401 `wrong_code` with `triesLeft`, 401 `code_ended`, 400 `invalid_request` (another field, a `deviceId` above all, or a code that is not six digits), 400 `email_not_configured` |
 | `POST /v1/web/shops` | `{}` or none | `{ shops: WebShop[] }`: the person's shops (`GET /v1/shops`), each with a session ready, one kept from its cookie or opened (`POST /v1/shops/session`) and set. A cookie for a shop no longer listed is cleared. Refreshes the sign-in when the access cookie has gone, or the token is refused. 401 `signed_out` with `emailSignIn` (whether signing in by email is on, so the app can say on opening that it is not) when there is no sign-in or the lifted auth ended it, with every shop cookie and the access cookie cleared (the sign-in cookie is not: another tab's refresh may have set the one that works); 503 `shops_unavailable` |
-| `GET /v1/web/approvals` | `?shop=&state=open\|recent[&limit=]`, nothing else | `GET /v1/approvals`'s answer to that shop's session, as it is, once the sign-in still holds (below) |
-| `POST /v1/web/approvals/{requestId}/decision` | exactly `{ shop, optionId, seenRevision }` | `POST /v1/approvals/{requestId}/decision`'s answer to that shop's session with `{ optionId, seenRevision }`, as it is, once the sign-in still holds (below) |
+| `POST /v1/web/shops/new` | exactly `{ name, ownerName, template }` | Proxies `POST /v1/shops/new` with the person's sign-in (refreshed once on 401). Answers 403 `sign_ups_closed` before waking auth while `SELF_SERVE_SHOPS` is not `"on"`. On 201, stores the newly minted owner session in `__Host-manut-shop-<16 hex>` and strips `session` from the JSON response: `{ shop, role: "owner", account: { id }, you, ready: true, teamWaits? }` |
+| `POST /v1/web/shops/owner-code` | `{}` or none | Proxies `POST /v1/shops/owner-code` with the person's sign-in (refreshed once on 401): `{ code, expiresAt }` |
 | `POST /v1/web/sign-out` | `{}` or none | `{ signedOut: true, shopsEnded }`: every shop session ended (`POST /v1/shops/session/end`) and the sign-in (`DELETE /v1/auth/session`, refreshed first when the access cookie has gone), best effort; every cookie cleared whatever happened |
+| `POST /v1/web/account/deletion` | exactly `{ owned: [{ shop, name }] }` | Proxies `POST /v1/account/deletion` with the person's sign-in (refreshed once on 401). On 200, clears every web cookie (`__Host-manut-sign-in`, `__Host-manut-access` and every `__Host-manut-shop-*` cookie) without emitting any refreshed token cookie. On a refusal or incomplete wipe, keeps the cookies so the person can correct a name or retry. If a retry after `deletion_incomplete` answers 401 `signed_out` (AUTH ended the sign-in late in the wipe), sign in again and resubmit the original `owned` confirmation unchanged: do not rebuild it from the current shop list, since the pending record may still name shops already deleted |
+
+### Shop-scoped proxy routes
+
+Every `GET` route below takes `?shop=<tenant>` (plus only the optional query parameters named for that route, with no
+repeated keys). Every `POST` or `PUT` route below takes no query string and a JSON body containing `shop` plus only the
+inner route's allowed fields, strips `shop`, and forwards the rest with that shop's own session cookie (`mos1.` or
+`mhs1.`). Role checks (`owner_only`, `not_a_helper`, helper `sales` grant on budget) and `packages/approval-core`
+settle-once rules run identically to the desktop.
+
+| Method and path | Body or query | Inner route |
+| --- | --- | --- |
+| `GET /v1/web/approvals` | `?shop=&state=open\|recent[&limit=]` | `GET /v1/approvals` |
+| `POST /v1/web/approvals/{requestId}/decision` | `{ shop, optionId, seenRevision }` | `POST /v1/approvals/{requestId}/decision` |
+| `POST /v1/web/approvals/{requestId}/pass-on` | `{ shop, note }` | `POST /v1/approvals/{requestId}/pass-on` (helper only) |
+| `GET /v1/web/chat/threads` | `?shop=` | `GET /v1/chat/threads` (owner only) |
+| `GET /v1/web/chat/threads/{id}` | `?shop=[&before=&limit=]` | `GET /v1/chat/threads/{id}` (owner only) |
+| `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 192 KB + shop field; preserves `retry-after`) |
+| `POST /v1/web/chat/threads/removal` | `{ shop, id, title }` | `POST /v1/chat/threads/removal` (owner only; approval-core step 1) |
+| `POST /v1/web/chat/threads/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/chat/threads/removal/decision` (owner only; approval-core step 2) |
+| `POST /v1/web/chat/threads/remove` | `{ shop, id, approval }` | `POST /v1/chat/threads/remove` (owner only; approval-core step 3) |
+| `GET /v1/web/routines` | `?shop=` | `GET /v1/routines` (owner only) |
+| `POST /v1/web/routines` | `{ shop, name, action, trigger, timeZone?, asksFirst?, member? }` | `POST /v1/routines` (owner only) |
+| `GET /v1/web/schedules` | `?shop=` | `GET /v1/schedules` (owner only) |
+| `POST /v1/web/routines/pause` | `{ shop, routineId }` | `POST /v1/routines/pause` (owner only) |
+| `POST /v1/web/routines/resume` | `{ shop, routineId }` | `POST /v1/routines/resume` (owner only) |
+| `POST /v1/web/routines/remove` | `{ shop, routineId }` | `POST /v1/routines/remove` (owner only) |
+| `POST /v1/web/routines/allowance` | `{ shop, routineId, scope }` | `POST /v1/routines/allowance` (owner only; approval-core allowance) |
+| `POST /v1/web/routines/allowance/revoke` | `{ shop, routineId }` | `POST /v1/routines/allowance/revoke` (owner only; approval-core revoke) |
+| `POST /v1/web/team/pause` | `{ shop }` | `POST /v1/team/pause` (owner only) |
+| `POST /v1/web/team/resume` | `{ shop }` | `POST /v1/team/resume` (owner only) |
+| `POST /v1/web/team/add` | `{ shop, member }` | `POST /v1/team/add` (owner only) |
+| `POST /v1/web/team/removal` | `{ shop, member }` | `POST /v1/team/removal` (owner only; approval-core step 1) |
+| `POST /v1/web/team/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/team/removal/decision` (owner only; approval-core step 2) |
+| `POST /v1/web/team/remove` | `{ shop, member, approval }` | `POST /v1/team/remove` (owner only; approval-core step 3) |
+| `POST /v1/web/questions/answer` | `{ shop, questionId, text }` | `POST /v1/questions/answer` (owner only) |
+| `GET /v1/web/memory` | `?shop=` | `GET /v1/memory` (owner only) |
+| `POST /v1/web/memory/remember` | `{ shop, text }` | `POST /v1/memory/remember` (owner only) |
+| `POST /v1/web/memory/confirm` | `{ shop, id }` | `POST /v1/memory/confirm` (owner only) |
+| `POST /v1/web/memory/correct` | `{ shop, id, text }` | `POST /v1/memory/correct` (owner only) |
+| `POST /v1/web/memory/removal` | `{ shop, id, text }` | `POST /v1/memory/removal` (owner only; approval-core step 1) |
+| `POST /v1/web/memory/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/memory/removal/decision` (owner only; approval-core step 2) |
+| `POST /v1/web/memory/forget` | `{ shop, id, approval }` | `POST /v1/memory/forget` (owner only; approval-core step 3) |
+| `GET /v1/web/budget` | `?shop=` | `GET /v1/budget` (owner, or helper with `sales` grant; integer satang) |
+| `GET /v1/web/vault/sign-ins` | `?shop=` | `GET /v1/vault/sign-ins` (owner only) |
+| `POST /v1/web/vault/sign-ins` | `{ shop, site, origins, username, password, members }` | `POST /v1/vault/sign-ins` (owner only) |
+| `POST /v1/web/vault/sign-ins/password` | `{ shop, signInId, password }` | `POST /v1/vault/sign-ins/password` (owner only) |
+| `POST /v1/web/vault/sign-ins/members` | `{ shop, signInId, members }` | `POST /v1/vault/sign-ins/members` (owner only) |
+| `POST /v1/web/vault/sign-ins/rename` | `{ shop, signInId, site }` | `POST /v1/vault/sign-ins/rename` (owner only) |
+| `POST /v1/web/vault/sign-ins/change` | `{ shop, signInId, origins, username, password }` | `POST /v1/vault/sign-ins/change` (owner only) |
+| `POST /v1/web/vault/sign-ins/remove` | `{ shop, signInId }` | `POST /v1/vault/sign-ins/remove` (owner only) |
+| `GET /v1/web/vault/outposts` | `?shop=` | `GET /v1/vault/outposts` (owner only; `POST` returns 405) |
+| `POST /v1/web/vault/outposts/rename` | `{ shop, outpostId, name }` | `POST /v1/vault/outposts/rename` (owner only) |
+| `POST /v1/web/vault/outposts/remove` | `{ shop, outpostId }` | `POST /v1/vault/outposts/remove` (owner only) |
+| `GET /v1/web/google` | `?shop=` | `GET /v1/google` (owner only) |
+| `POST /v1/web/google/connect` | `{ shop }` | `POST /v1/google/connect` (owner only) |
+| `POST /v1/web/google/disconnect` | `{ shop }` | `POST /v1/google/disconnect` (owner only) |
+| `POST /v1/web/google/books` | `{ shop, month }` | `POST /v1/google/books` (owner only) |
+| `GET /v1/web/consent/cloud` | `?shop=` | `GET /v1/consent/cloud` (owner only) |
+| `PUT /v1/web/consent/cloud` | `{ shop, enabled }` | `PUT /v1/consent/cloud` (owner only) |
+| `GET /v1/web/tenant/export` | `?shop=` | `GET /v1/tenant/export` (owner only) |
 
 **A shop cookie needs the sign-in.** A shop session's cookie lasts its 30 days, which can outlive the sign-in it was opened
-under: past the lifted auth's 90 days, or once the person's data is wiped. So `GET /v1/web/approvals` and
-`POST /v1/web/approvals/{requestId}/decision` check the sign-in first, as the lifted auth checks every session, refreshing
-it with the sign-in cookie when the access cookie has gone or its token is refused (the refresh's cookies ride on the
-answer). Once it is over they read and decide nothing: 401 `signed_out` with `emailSignIn`, and every shop cookie the
-browser sent is cleared with the access cookie, as `POST /v1/web/shops` answers then. The sign-in cookie is left, since
-another tab's refresh may have set the one that works. A check the API cannot make answers 503 `web_unavailable` and clears
-nothing.
+under: past the lifted auth's 90 days, or once the person's data is wiped. So every shop-scoped route above checks the
+sign-in first, as the lifted auth checks every session, refreshing it with the sign-in cookie when the access cookie has
+gone or its token is refused (the refresh's cookies ride on the answer). Once it is over they read and act on nothing:
+401 `signed_out` with `emailSignIn`, and every shop cookie the browser sent is cleared with the access cookie, as
+`POST /v1/web/shops` answers then. The sign-in cookie is left, since another tab's refresh may have set the one that
+works. A check the API cannot make answers 503 `web_unavailable` and clears nothing.
 
 ```ts
 type WebShop = {
   id: string; name: string; ownerName: string;
   role: "owner" | "helper";
-  you: string | null;   // the id this person's decisions name there: the linked account's (owner-…) or the helper's
+  you: string | null;   // the id this person's decisions name there: the linked account's (owner-...) or the helper's
   ready: boolean;       // false when its session could not be opened now
+  teamWaits?: string;   // set on a self-serve shop while its team waits for an operator to count it in
 };
 ```
 
-- **The two shop routes** answer 401 `session_ended` with `shop` when the browser holds no session for the shop, or the
+- **Shop-scoped routes** answer 401 `session_ended` with `shop` when the browser holds no session for the shop, or the
   shop no longer holds the one it sent, and clear that cookie: reading the person's shops again opens a new one. A
   session removal or unlinking ended keeps its own answer (`removed` with `removedAt`, `unlinked` with `unlinkedAt`), with
-  `shop`, and its cookie is cleared too. A query naming anything but `shop`, `state` and `limit`, or a body naming a
-  `role`, is 400 `invalid_request`, as on the shop routes.
-- **Limits.** `POST /v1/web/sign-in` counts in the exchange's bucket (`AUTH_EXCHANGE_LIMITER`), and `POST /v1/web/shops`
-  and `POST /v1/web/sign-out` in the refresh's (`AUTH_SESSION_LIMITER`), per source address, before anything is read.
+  `shop`, and its cookie is cleared too. Any unexpected query parameter or body field (a `role` or `tenant` above all) is
+  400 `invalid_request`, as on the shop routes.
+- **Limits.** `POST /v1/web/sign-in` counts in the exchange's bucket (`AUTH_EXCHANGE_LIMITER`), `POST /v1/web/shops`,
+  `POST /v1/web/shops/owner-code` and `POST /v1/web/sign-out` in the refresh's (`AUTH_SESSION_LIMITER`), any method on
+  `/v1/web/chat` and `/v1/web/chat/*` in `CHAT_LIMITER`, any method on `/v1/web/account/deletion` in
+  `TENANT_DELETE_LIMITER`, and any method on `/v1/web/shops/new` while sign-ups are open in `SELF_SERVE_SHOP_LIMITER`,
+  per source address, before anything is read.
 - **What the shops see.** Opening a shop session here is opening one anywhere: an owner's writes `owner.session_opened`,
   a helper's is a new device the owner hears of. The app keeps each for its 30 days, so a phone counts as one device.
 

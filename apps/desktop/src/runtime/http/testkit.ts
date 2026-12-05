@@ -23,7 +23,6 @@ export const ORIGIN = "https://dev.manut.xyz";
 export const WRITE_OPS = [
   "chat.send",
   "chat.steer",
-  "chat.interrupt",
   "approval.respond",
   "clarify.respond",
   "chat.set_model",
@@ -54,6 +53,7 @@ export const WRITE_OPS = [
   "accounts.remove",
   "accounts.label",
   "accounts.discard",
+  "jobs.stop",
   "team.pause",
   "team.resume",
   "memory.remember",
@@ -949,6 +949,7 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     // The approval is good for ten minutes however it was decided; a removal after that is 410 and changes nothing.
     if (now() >= held.record.request.expiresAt!) return { status: 410, json: { error: "approval_expired" } };
     if (held.record.status !== "decided" || held.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
+    if ((held.record.request.expiresAt ?? Infinity) <= now()) return { status: 409, json: { error: "approval_expired" } };
     held.consumed = true;
     w.team = { ...w.team, members: w.team.members.filter((m) => m !== body.member) };
     return { status: 200, json: { team: w.team } };

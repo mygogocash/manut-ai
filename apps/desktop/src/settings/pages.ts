@@ -18,6 +18,8 @@ import { ArtifactLinksPage } from "./ArtifactLinksPage";
 import { RemotePage } from "./RemotePage";
 import { MachinesPage } from "./MachinesPage";
 import { VoicePage } from "./VoicePage";
+import { AppearancePage } from "./AppearancePage";
+import { UpdatesPage } from "./UpdatesPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 import { ComputerPage } from "./ComputerPage";
 import { McpSkillsPage } from "./mcp/McpSkillsPage";
@@ -31,8 +33,10 @@ export type PageViewProps = { page: string };
  *  led by an icon; each drawing shows a thing the page is about), the part of the list it sits in, and what draws it.
  *  Everyday pages are the ones a person sees first in Settings' list (item 85h); the hood's live under one entry,
  *  "Under the hood" (the Voice board's words for logs, debug and trace), so an owner who is not technical never meets
- *  them unasked. A page with no `view` is General, drawn by Settings.slot.tsx itself. */
-export type Page = { id: string; label: Key; icon: IconName; where: "everyday" | "hood"; view?: ComponentType<PageViewProps> };
+ *  them unasked. An everyday page is in one of the window's groups (item 326, window/groups.ts): "you" (the person's own),
+ *  "shop" (the shop's, which a helper is not shown) or "app" (this app on this computer). A page with no `view` is General,
+ *  drawn by Settings.slot.tsx itself. */
+export type Page = { id: string; label: Key; icon: IconName; where: "everyday" | "hood"; group?: "you" | "shop" | "app"; view?: ComponentType<PageViewProps> };
 
 /** Providers opens at its accounts when asked for `accounts`, the id of the page it took in with item 74. */
 const ProvidersView = ({ page }: PageViewProps) => createElement(ProvidersPage, { focus: page === "accounts" ? "accounts" : undefined });
@@ -41,16 +45,20 @@ const CodeView = () => createElement(CodePreferences);
 /** Every App page, in the order Settings' list shows each part's pages. */
 export const PAGES: Page[] = [
   // drawn by Settings.slot.tsx itself (GeneralPage), which is also what an id it does not know shows
-  { id: "general", label: "set.general", icon: "gear", where: "everyday" },
+  { id: "general", label: "set.general", icon: "gear", where: "everyday", group: "you" },
+  // light or dark, the bubbles, text size, chat width and colours, with a preview: only how this computer looks (AppearancePage.tsx)
+  { id: "appearance", label: "set.appearance", icon: "eye", where: "everyday", group: "you", view: AppearancePage },
   // every keyboard shortcut by group: set, add, remove and reset a key, kept on this Mac only (item 99, ShortcutsPage.tsx)
-  { id: "shortcuts", label: "set.shortcuts", icon: "keyboard", where: "everyday", view: ShortcutsPage },
+  { id: "shortcuts", label: "set.shortcuts", icon: "keyboard", where: "everyday", group: "you", view: ShortcutsPage },
   // the chat box's microphone and voice mode: the language spoken, this Mac or Apple, the voice (VoicePage.tsx)
-  { id: "voice", label: "set.voice", icon: "mic", where: "everyday", view: VoicePage },
+  { id: "voice", label: "set.voice", icon: "mic", where: "everyday", group: "you", view: VoicePage },
+  // how the app's own update is going and which channel it follows (UpdatesPage.tsx)
+  { id: "updates", label: "set.updates", icon: "rotate-cw", where: "everyday", group: "app", view: UpdatesPage },
   // reaching this Mac from a paired phone: the switch behind a consent sheet, off by default, pairing with the typed code,
   // the paired phones and Unpair (item 78b, RemotePage.tsx). An owner's page, not a developer's, so it is not under the hood.
-  { id: "remote", label: "set.remote", icon: "smartphone", where: "everyday", view: RemotePage },
+  { id: "remote", label: "set.remote", icon: "smartphone", where: "everyday", group: "app", view: RemotePage },
   // the machines this desktop paired with: each one's state, Pair a machine, Forget and Revoke (item 108e, MachinesPage.tsx)
-  { id: "machines", label: "set.machines", icon: "hard-drive", where: "everyday", view: MachinesPage },
+  { id: "machines", label: "set.machines", icon: "hard-drive", where: "everyday", group: "app", view: MachinesPage },
   { id: "terminal", label: "set.terminal", icon: "terminal", where: "hood", view: TerminalPage },
   { id: "code", label: "codevisit.settings", icon: "laptop", where: "hood", view: CodeView },
   // every coding agent: on or off, its program, home, arguments and variables; your own agents; the accounts (item 74)
