@@ -8,7 +8,7 @@
 // (test/liveWords.test.ts): written once, in English, Japanese, Korean and Chinese. The app shows the English today. The
 // frame in @manut/mobile-ui names the keys it reads (`FrameWords`) and may not import the desktop, so this app hands the
 // words over; a dictionary that lost a key fails the type check on `frame` below.
-import { fill, type FrameWords } from "@manut/mobile-ui";
+import { fill, settingsWordsOf, type FrameWords } from "@manut/mobile-ui";
 import { phone as frameEn } from "../../desktop/src/i18n/en/phone";
 import { en, type AppStrings } from "../../web/src/app/strings";
 
@@ -18,6 +18,8 @@ const frame: FrameWords = frameEn;
 
 export const phoneWords = {
   frame,
+  // Settings and Search (item 340), from the same area; a dictionary that lost a key fails the type check here.
+  settings: settingsWordsOf(frameEn),
   tryWithoutMac: "Try without a Mac",
   tryWithoutMacBody: "See how the app works with a pretend Mac. Nothing leaves this phone, and the pretend Mac is forgotten when you leave practice.",
   leavePractice: "Leave practice",

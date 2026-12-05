@@ -5,7 +5,7 @@
 /// on the phone") gives the greeting, "{n} need you", Buddy's morning brief and the tabs; a request's card says what it
 /// does and shows its exact words, as the approval page does. Signing in uses the join page's words (join/strings.ts).
 
-import { macEn, type MacStrings } from "@manut/mobile-ui";
+import { macEn, type MacStrings, type SettingsWords } from "@manut/mobile-ui";
 
 export type AppStrings = {
   locale: string;
@@ -28,7 +28,39 @@ export type AppStrings = {
   needYou: (n: number) => string;
   tabs: { today: string; needs: string; chat: string; shops: string; mac: string };
   sections: string;
-  greeting: (part: "morning" | "afternoon" | "evening", name: string | null) => string;
+  /// The mobile shell's words (item 336), shown only with its switch on (src/app/shellSwitch.ts). They name a workspace,
+  /// never a shop: the audience is anyone who works with AI (the owner, 4 Dec 2026).
+  shell: {
+    home: string;
+    manut: string;
+    more: string;
+    back: string;
+    menu: string;
+    closeMenu: string;
+    tabs: string;
+    practice: string;
+    exitPractice: string;
+    workspaces: string;
+    workspacesTitle: string;
+    youOwnWorkspace: string;
+    workspaceNotReady: string;
+    /// More's grid and its pins (item 339).
+    moreHint: string;
+    pin: string;
+    unpin: string;
+    options: string;
+    replaceTitle: string;
+    replaceWith: string;
+    cancel: string;
+    pinned: string;
+    unpinned: string;
+    search: string;
+    settings: string;
+  };
+  /// The words of Settings and Search in the mobile shell (item 340), under the same keys the phone's dictionaries use
+  /// (apps/desktop/src/i18n/<lang>/phone.ts), so the one screen is drawn with either. Workspace, never shop.
+  settings: SettingsWords;
+  greeting:(part: "morning" | "afternoon" | "evening", name: string | null) => string;
 
   briefTitle: string;
   briefWaits: string;
@@ -195,7 +227,80 @@ export const en: AppStrings = {
   needYou: (n) => `${n} need you`,
   tabs: { today: "Today", needs: "Needs you", chat: "Chat", shops: "Shops", mac: "Your machines" },
   sections: "Sections",
-  greeting: (part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
+  shell: {
+    home: "Home",
+    manut: "Manut",
+    more: "More",
+    back: "Back",
+    menu: "Menu",
+    closeMenu: "Close the menu",
+    tabs: "Sections",
+    practice: "Practice",
+    exitPractice: "Exit",
+    workspaces: "Workspaces",
+    workspacesTitle: "Your workspaces",
+    youOwnWorkspace: "You own this workspace",
+    workspaceNotReady: "Manut AI could not open this workspace just now. Its requests show once it can.",
+    moreHint: "Tap and hold an item to pin it to the tab bar",
+    pin: "Pin to tab bar",
+    unpin: "Unpin from tab bar",
+    options: "Options for {name}",
+    replaceTitle: "The tab bar holds two pinned items. Replace which one?",
+    replaceWith: "Replace {name}",
+    cancel: "Cancel",
+    pinned: "{name} is pinned to the tab bar.",
+    unpinned: "{name} is no longer pinned.",
+    search: "Search",
+    settings: "Settings",
+  },
+  settings: {
+    "phone.set.title": "Settings",
+    "phone.set.close": "Close settings",
+    "phone.set.about": "About this app",
+    "phone.set.version": "Version {version}",
+    "phone.set.you": "You",
+    "phone.set.workspace": "Workspace",
+    "phone.set.switchWorkspace": "Switch workspace",
+    "phone.set.general": "General",
+    "phone.set.theme": "Theme",
+    "phone.set.themeLight": "Light",
+    "phone.set.themeDark": "Dark",
+    "phone.set.themeSystem": "System",
+    "phone.set.oled": "Pure black in dark",
+    "phone.set.textSize": "Text size",
+    "phone.set.textSmall": "Small",
+    "phone.set.textNormal": "Medium",
+    "phone.set.textLarge": "Large",
+    "phone.set.language": "Language",
+    "phone.set.budget": "Budget",
+    "phone.set.budgetUsed": "Used this month",
+    "phone.set.budgetLimit": "Monthly limit",
+    "phone.set.notifications": "Notifications",
+    "phone.set.on": "On",
+    "phone.set.off": "Off",
+    "phone.set.security": "Security and login",
+    "phone.set.pairedMacs": "Paired Macs",
+    "phone.set.noMacs": "No Mac is paired",
+    "phone.set.faceId": "Face ID",
+    "phone.set.faceIdBody": "Face ID guards the keys this phone holds for your paired Macs.",
+    "phone.set.code": "Code and machines",
+    "phone.set.codeLive": "Connected",
+    "phone.set.codeAway": "Away",
+    "phone.set.storage": "Storage",
+    "phone.set.storageBody": "Chats are kept in memory only. They go when you close this page.",
+    "phone.set.signOut": "Sign out",
+    "phone.set.signingOut": "Signing out",
+    "phone.set.exitPractice": "Exit Practice",
+    "phone.find.search": "Search",
+    "phone.find.close": "Close search",
+    "phone.find.empty": "Search what waits for you, your chats and your projects",
+    "phone.find.none": "Nothing found for \u201c{query}\u201d",
+    "phone.find.waiting": "Waiting for you",
+    "phone.find.chats": "Chats",
+    "phone.find.projects": "Projects",
+    "phone.find.results": "{count} results",
+  },
+  greeting:(part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
 
   briefTitle: "Manut's morning brief",
   briefWaits: "Manut writes a brief each morning once the team's AI model is switched on. It isn't on yet.",

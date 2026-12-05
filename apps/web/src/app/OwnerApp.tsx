@@ -1,5 +1,5 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, useApiSetup, type PilotApi, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
 import { joinStrings } from "../join/strings";
@@ -13,6 +13,8 @@ import { askId, type Outcome } from "./asks";
 import { MacTab } from "./mac/MacTab";
 import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
 import { decideAsk, isOver, readNeeds, type Ask, type NeedsRead } from "./needs";
+import type { ShellView } from "./OwnerShell";
+import { MOBILE_SHELL } from "./shellSwitch";
 import { appStrings, type AppStrings } from "./strings";
 
 /// The owner's web app (`/app/`, docs/web-app.md): what a shop owner, or one of their helpers, adds to their phone's home
@@ -50,15 +52,24 @@ export function tabOf(hash: string): Tab {
   return (TABS as readonly string[]).includes(name) ? (name as Tab) : "today";
 }
 
-function useTab(): Tab {
-  const [tab, setTab] = useState(() => tabOf(window.location.hash));
+/// The mobile shell's view the address names (item 336): a tab's view, or `#more`, which only the shell has.
+export function shellViewOf(hash: string): ShellView {
+  return hash.replace(/^#/, "") === "more" ? "more" : tabOf(hash);
+}
+
+/// The address's part after `#`, followed as it changes.
+function useHash(): string {
+  const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
-    const update = () => setTab(tabOf(window.location.hash));
+    const update = () => setHash(window.location.hash);
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
-  return tab;
+  return hash;
 }
+
+/// The shell's code, loaded only with its switch on. With it off this is null in the build, and the import is dropped.
+const OwnerShell = MOBILE_SHELL ? lazy(() => import("./OwnerShell").then((mod) => ({ default: mod.OwnerShell }))) : null;
 
 /// Who is signed in, read from the API once at opening: their shops, or the sign-in, or that signing in is off. A signed-out
 /// answer is read twice before it is believed: two of the person's tabs opening at once refresh one sign-in, and the
@@ -93,7 +104,8 @@ export function OwnerApp() {
   const js = joinStrings("en");
   const scheme = useColorScheme();
   const online = useOnline();
-  const tab = useTab();
+  const hash = useHash();
+  const tab = tabOf(hash);
   const [phase, setPhase] = useState<Phase>({ name: "starting" });
   const [needs, setNeeds] = useState<NeedsRead | null>(null);
   const [readAt, setReadAt] = useState<number | null>(null);
@@ -296,6 +308,60 @@ export function OwnerApp() {
   }
 
   const waiting = phase.name === "in" && needs?.ok ? needs.asks.length : 0;
+  const offlineNote = phase.name === "in" && tab !== "mac" && (!online || offline) && (
+    <div className="banner warn" role="status">
+      <CloudOffIcon />
+      <span className="grow">
+        {readAt === null ? s.offlineBody : `${s.offlineTitle}. ${s.offlineHeld(whenText(s, new Date(readAt).toISOString()))}`}
+      </span>
+    </div>
+  );
+
+  if (OwnerShell) {
+    // The mobile shell (item 336), behind its switch: the same views, in its places. Its Workspaces view is the Shops view
+    // with the words that name a workspace.
+    const view = shellViewOf(hash);
+    const shellBody =
+      phase.name === "in" && view === "shops" ? (
+        <SignedIn
+          s={{ ...s, shopsTitle: s.shell.workspacesTitle, youOwn: s.shell.youOwnWorkspace, shopNotReady: s.shell.workspaceNotReady }}
+          tab="shops"
+          shops={phase.shops}
+          needs={needs}
+          readAt={readAt}
+          live={online && !offline}
+          reading={reading}
+          answered={answered}
+          busy={busy}
+          onAnswer={(ask, effect) => void answer(ask, effect)}
+          signingOut={signingOut}
+          signOutError={signOutError}
+          onSignOut={() => void signOut()}
+        />
+      ) : (
+        body
+      );
+    return (
+      <div className="r" data-t={scheme} style={{ minHeight: "100dvh", background: "var(--main)" }}>
+        <Suspense fallback={<Loading label={s.opening} />}>
+          <OwnerShell
+            s={s}
+            view={view}
+            signedIn={phase.name === "in"}
+            waiting={waiting}
+            practice={mode === "fake" ? (phase.name === "in" ? `${s.practiceMode} ${s.practiceReload}` : s.practiceMode) : null}
+            notes={offlineNote ? <div className="pf-notes">{offlineNote}</div> : null}
+            body={phase.name === "starting" ? <Loading label={s.opening} /> : shellBody}
+            mac={mac}
+            asks={needs?.ok ? needs.asks : []}
+            {...(phase.name === "in" ? { account: shellAccount(phase.shops, online && !offline, signingOut, signOutError, () => void signOut()) } : {})}
+            mode={mode}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
   return (
     <div className="r" data-t={scheme} style={{ minHeight: "100dvh", background: "var(--main)" }}>
       <div
@@ -597,4 +663,16 @@ function Shops({ s, shops, signingOut, signOutError, onSignOut, live }: SignedIn
       )}
     </>
   );
+}
+
+/// What Settings shows of the person in the mobile shell: their name and workspace (the first workspace they own, else the
+/// first they are in), and signing out, which is left out while offline as the Workspaces view disables its button then.
+function shellAccount(shops: WebShop[], live: boolean, busy: boolean, error: string | null, run: () => void) {
+  const shop = shops.find((one) => one.role === "owner") ?? shops[0];
+  return {
+    // `you` is the person's id in the workspace, not a name to show; the owner's name is the one the API sends.
+    ...(shop?.role === "owner" ? { name: shop.ownerName } : {}),
+    ...(shop ? { workspace: shop.name } : {}),
+    ...(live ? { signOut: { run, busy, error } } : {}),
+  };
 }
