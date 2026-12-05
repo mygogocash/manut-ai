@@ -183,7 +183,8 @@ test("a Recent row dragged onto the box adds one chip that opens to show exactly
 test("Bring context from… in the + menu, by keyboard only", async ({ page }) => {
   await withThread(page);
   await page.getByTestId("composer").focus();
-  await page.keyboard.press("Shift+Tab");
+  // the + is under the words since the box went into two rows (item 324), so it is the next stop after them, not the one before
+  await page.keyboard.press("Tab");
   await expect(page.getByTestId("attach")).toBeFocused();
   await page.keyboard.press("Enter");
   await tabTo(page, "attach-bring");
@@ -196,7 +197,7 @@ test("Bring context from… in the + menu, by keyboard only", async ({ page }) =
   await expect(page.getByTestId("carry-chip")).toContainText("Receipt QR plan");
   await expect(page.getByTestId("composer")).toBeFocused();
   // Esc closes the list and brings nothing
-  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await tabTo(page, "attach-bring");
   await page.keyboard.press("Enter");

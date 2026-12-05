@@ -151,7 +151,7 @@ describe("Home's Recent work", () => {
   const home = (over: Partial<HomeViewProps> = {}) => {
     setLang("en");
     return renderToString(
-      <HomeView mode="chat" modes={["chat"]} box={null} onMode={noop} onChip={noop} asks={[]} waiting={0} onSeeAll={noop} working={[]} onSeeTeam={noop} {...over} />,
+      <HomeView greeting="Morning." mode="chat" modes={["chat"]} box={null} onMode={noop} starters={null} onStarter={noop} asks={[]} waiting={0} onSeeAll={noop} working={[]} onSeeTeam={noop} {...over} />,
     );
   };
   const rows: RecentRow[] = [
@@ -160,7 +160,8 @@ describe("Home's Recent work", () => {
   ];
 
   it("lists the jobs under Working now, each opening its page, with a way on to History", () => {
-    const html = home({ recent: rows, onSeeHistory: noop });
+    // Working now shows only while someone works (item 324), so one member is at work here
+    const html = home({ recent: rows, onSeeHistory: noop, working: [{ name: "pim", displayName: "Pim", description: "", status: "", elapsed: null, open: noop }] });
     expect(html).toContain('data-testid="home-recent"');
     const text = words(html.slice(html.indexOf('data-testid="home-recent"')));
     expect(text).toContain("Recent work See history");
@@ -171,8 +172,13 @@ describe("Home's Recent work", () => {
   });
 
   it("does not say nothing is running above a job its own row calls Working (item 307)", () => {
-    expect(home({ recent: rows })).toContain('data-testid="home-idle"');
-    expect(home({ recent: [{ ...rows[0], word: "Working", cls: "tag run" }, rows[1]] })).not.toContain('data-testid="home-idle"');
+    // Item 324's Home draws Working now only while someone works and has no "Nothing is running" line at all, so the
+    // line item 307 hid beside a Working row is never there, with or without one, and the row still says Working.
+    const running = home({ recent: [{ ...rows[0], word: "Working", cls: "tag run" }, rows[1]] });
+    expect(running).not.toContain('data-testid="home-idle"');
+    expect(running).not.toContain('data-testid="home-working"');
+    expect(running).toMatch(/<span class="tag run">Working<\/span>/);
+    expect(home({ recent: rows })).not.toContain('data-testid="home-idle"');
   });
 
   it("is not there when there is no work to show, or the runtime has none to give", () => {

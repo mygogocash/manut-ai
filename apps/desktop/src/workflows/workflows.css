@@ -306,3 +306,25 @@
   display: flex;
   gap: 8px;
 }
+
+/* item 271b: the project field with its folder button beside it */
+.wf-pick {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.wf-pick .dev-in {
+  flex: 1;
+  min-width: 0;
+}
+
+/* the form's fields locked as one while a save is pending: no frame of their own */
+.wf-lock {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}

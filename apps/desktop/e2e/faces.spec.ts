@@ -153,7 +153,8 @@ test.describe("in Practice", () => {
     };
     // Each size is read until it settles: a page that has just opened may still be playing its entrance.
     await expect.poll(() => fit('[data-testid="who"] .ui-av')).toEqual([26, 26, 26, 26, 0, 0]);
-    await expect.poll(() => fit('[data-testid="bubble-bot"] .msg-face')).toEqual([28, 28, 28, 28, 0, 0]);
+    // an answer's face is the kit's md, 32 (item 324, the design system's Message), as Home's is
+    await expect.poll(() => fit('[data-testid="bubble-bot"] .msg-face')).toEqual([32, 32, 32, 32, 0, 0]);
     await page.getByTestId("menu-new").click();
     await expect.poll(() => fit('[data-testid="page-home"] .ui-av[data-face="nam"]')).toEqual([32, 32, 32, 32, 0, 0]);
     await page.getByTestId("menu-team").click();

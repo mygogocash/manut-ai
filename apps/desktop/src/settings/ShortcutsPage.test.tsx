@@ -56,11 +56,12 @@ describe("the page", () => {
     expect(text(html)).toContain("Press Change and then the keys you want. Your shortcuts are kept on this Mac only.");
     expect(html.indexOf("keys-group-go")).toBeLessThan(html.indexOf("keys-group-chat"));
     expect(rowOf(html, "search")).toContain("⌘K");
-    // ⌘N and ⌘T both begin as New chat, each its own key with a mark to remove it
-    const chat = rowOf(html, "new-session");
+    // ⌘N and ⌘⇧O both begin as New chat, each its own key with a mark to remove it; the new session is ⌘⇧N, on the Code page (item 301)
+    const chat = rowOf(html, "new-chat");
     expect(chat).toContain("⌘N");
-    expect(chat).toContain("⌘T");
+    expect(chat).toContain("⇧⌘O");
     expect(chat.match(/data-testid="keys-remove"/g)).toHaveLength(2);
+    expect(rowOf(html, "new-session")).toContain("⇧⌘N");
   });
 
   it("draws the team's nine, the scripts' nine and Stop as rows to set, a family with its note and no Add", () => {
