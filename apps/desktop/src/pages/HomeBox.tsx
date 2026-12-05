@@ -42,6 +42,10 @@ export interface HomeBoxProps {
   onSent: (sent: Sent, words: string, stay: boolean) => void;
 }
 
+/** How many Home boxes are mounted. The shared `HOME_BOX` draft belongs to whichever one is, so a box that was left while its file check
+ *  ran must not stash it when the check ends if a new box has taken it over (CodeRabbit, 5 Dec 2026). */
+let mountedBoxes = 0;
+
 export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: HomeBoxProps) {
   const s = useStore();
   const member = route ? s.bots.find((b) => b.name === route.bot) : undefined;
@@ -89,13 +93,21 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       afterCheck.current = null;
     };
     window.addEventListener("pagehide", closing);
+    mountedBoxes += 1;
     return () => {
+      mountedBoxes -= 1;
       // A person who left Home while a send was still checking its files has kept nothing in Drafts (the send goes on and may go), so
       // nothing owns those words if the app then closes. This box stays their owner past its unmount: its close listener stays until
       // the check ends. A check that fails puts the words back as Home's draft (Composer `releaseFailed`), as it always did, and a
-      // send that went has emptied it, so the end of the check needs nothing more than to let the listener go.
+      // send that went has emptied it. Home's draft is not in the restart snapshot, so while the words a failed check put back are
+      // still the draft and no new box holds it, the close listener stays attached: a close after that keeps them in Drafts instead
+      // of dropping them (CodeRabbit, 5 Dec 2026). They are not moved to Drafts at the end of the check, they stay Home's draft, where
+      // the next Home box finds them. A send that went left nothing, and a new box has its own listener, so those detach.
       if (checking.current) {
-        afterCheck.current = detach;
+        afterCheck.current = () => {
+          if (mountedBoxes === 0 && getDraft(HOME_BOX).trim()) return;
+          detach();
+        };
       } else {
         detach();
       }
@@ -106,12 +118,13 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
 
   /** Send what the box holds where the mode says. A thread that could not be made, or a file that could not be attached, sends
    *  nothing and says false (or throws, for the box to show), so the box keeps the words and the files. */
-  const go = async (text: string, files: OutFile[], key: "enter" | "cmd" = "enter"): Promise<boolean> => {
+  const go = async (text: string, files: OutFile[], key: "enter" | "cmd" = "enter", taken?: string): Promise<boolean> => {
     const sent = text.trim();
     if (!route || going.current || (!sent && !files.length)) return false;
     const stay = staysHome(key, after);
     // what this send takes from the box: the draft as it stands now, to tell it from words typed while the send is on its way
-    const drafted = getDraft(HOME_BOX);
+    // A send with files checks them first, so the draft may have grown by now: the box says what it held when Send was pressed (`taken`).
+    const drafted = taken ?? getDraft(HOME_BOX);
     going.current = true;
     onBegin?.();
     setSendError(null);
@@ -162,7 +175,7 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
         placeholder={modePlaceholder(mode, who)}
         sendTitle={t(after === "stay" ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })}
         onSend={(text, _how, key) => go(text, [], key)}
-        onSendFiles={(text, files, _how, key) => go(text, files, key)}
+        onSendFiles={(text, files, _how, key, taken) => go(text, files, key, taken)}
         onSendingFiles={(on) => {
           checking.current = on;
           // after the Composer's own failure handling, which has put a failed send's words back as the draft

@@ -520,6 +520,12 @@ export class TauriHost implements SessionHost, BuddyHost {
     // one answer for each path asked, a string or null
     return paths.map((_, i) => (Array.isArray(got) && typeof got[i] === "string" ? (got[i] as string) : null));
   }
+  async saveCsv(name: string, text: string) {
+    const { invoke } = await this.core();
+    // the shell opens the save dialog itself; only a suggested name and the text cross, never a path
+    const got = await invoke<unknown>("save_csv_file", { name, text });
+    return got === "saved" ? "saved" : "cancelled";
+  }
   async pastChats(agent: "claude" | "codex", cwds: string[]) {
     const { invoke } = await this.core();
     return invoke<PastChat[]>("past_chats_list", { agent, cwds });
