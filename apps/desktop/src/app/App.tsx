@@ -140,7 +140,12 @@ export function App() {
   // panel folds away and makes inert, so a pause that arrives gives the column back (the panel stays open) and the person is told, with
   // Resume in reach. Only the arrival does it: the panel's own button is the person's, and pressing it while paused is theirs to choose
   // (CodeRabbit, 5 Dec 2026).
-  const teamPaused = useSharedPause(s.shops.current)?.paused === true;
+  const team = useSharedPause(s.shops.current);
+  const teamPaused = team?.paused === true;
+  // What the app knows of the shown shop's team, on the window: paused, working, or nothing while nobody has read it. The banner draws nothing
+  // both for a team that works and for one not read yet, so this is how a spec can tell that the banner has read the shop shown before it
+  // says there is no banner (e2e/team-page.spec.ts, CodeRabbit, 5 Dec 2026).
+  const teamKnown = team ? (team.paused ? "paused" : "working") : undefined;
   useEffect(() => {
     if (teamPaused && getStore().getState().ui.panelMax) getStore().actions.setPanelMax(false);
   }, [teamPaused]);
@@ -152,7 +157,7 @@ export function App() {
   return (
     <MentionContext.Provider value={mentions}>
     <KitWordsProvider words={kitSays}>
-    <div className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`} data-testid="window" lang={s.ui.lang}>
+    <div className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`} data-testid="window" data-team={teamKnown} lang={s.ui.lang}>
       <Sidebar />
       <SideResizer drag={sideDrag} onDrag={setSideDrag} />
       <SideShow />

@@ -944,16 +944,17 @@ describe("store", () => {
     };
     const SHOPS = ["a", "b", "c"].map((id) => ({ id, name: id.toUpperCase(), owner: "Fon", role: "owner" }));
     /** Three shops with `a` in view, each team op answering as the contract has it: the team for the writes and the read, the approval for
-     *  `team.removal`, nothing for its decision, the name for a rename. Each `shops.switch` waits for a gate of its own when `holdSwitches` is
-     *  set (`switches`, in the order they were sent); one for a shop in `io.refuse` is refused, and `shops.list` fails while `io.listFails` is
-     *  set. The ops named in `slow` wait for `slowGate`. */
+     *  `team.removal`, nothing for its decision, the name for a rename. Each `shops.switch` waits for a gate of its own when `holdSwitches`
+     *  or `io.holdSwitch` is set (`switches`, in the order they were sent); one for a shop in `io.refuse` is refused, and `shops.list` fails
+     *  while `io.listFails` is set. The next `shops.list` after `io.listGate` is set answers with the shop shown as it was asked, once that gate
+     *  opens (`io.listWaiting` while it waits): a slow list. `io.shop` is the shop the runtime shows. The ops named in `slow` wait for
+     *  `slowGate`. */
     async function shops(o: { holdSwitches?: boolean; slow?: string[] } = {}) {
       const f = fakeBridge();
       const inner = f.bridge.request as unknown as (op: string, params: Record<string, unknown>) => Promise<unknown>;
-      const io = { listFails: false, refuse: new Set<string>() };
+      const io = { listFails: false, refuse: new Set<string>(), shop: "a", holdSwitch: false, listGate: null as ReturnType<typeof gate> | null, listWaiting: false };
       const switches: ReturnType<typeof gate>[] = [];
       const slowGate = gate();
-      let shop = "a";
       f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
         if (op.startsWith("team.") || op === "bots.rename") {
           f.calls.push({ op, params });
@@ -961,22 +962,30 @@ describe("store", () => {
           if (op === "team.removal") return approval;
           if (op === "team.removalDecision") return {};
           if (op === "bots.rename") return { display_name: String(params.name) };
-          return teamOf(shop);
+          return teamOf(io.shop);
         }
         if (op === "shops.list") {
           f.calls.push({ op, params });
           if (io.listFails) throw { code: "unavailable", message: "No reply from the API." };
-          return { shops: SHOPS, current: shop, left: [] };
+          const answer = { shops: SHOPS, current: io.shop, left: [] };
+          const slowList = io.listGate;
+          if (slowList) {
+            io.listGate = null;
+            io.listWaiting = true;
+            await slowList.wait;
+            io.listWaiting = false;
+          }
+          return answer;
         }
         if (op === "shops.switch") {
           f.calls.push({ op, params });
-          if (o.holdSwitches) {
+          if (o.holdSwitches || io.holdSwitch) {
             const g = gate();
             switches.push(g);
             await g.wait;
           }
           if (io.refuse.has(String(params.shop))) throw { code: "not_found", message: "Could not switch" };
-          shop = String(params.shop);
+          io.shop = String(params.shop);
           return {};
         }
         return inner(op, params);
@@ -1142,6 +1151,58 @@ describe("store", () => {
       await switching;
       const order = f.calls.map((c) => c.op);
       expect(order.indexOf("bots.rename")).toBeLessThan(order.indexOf("shops.switch"));
+    });
+
+    it("does not let a list asked before the switch was answered end its hold, though it names the switch's shop: the runtime may not show it yet", async () => {
+      const { f, store, io, switches } = await shops();
+      const a = store.actions;
+      // A switch to b, answered from b, whose list is slow: it is on its way with b in it.
+      const late = gate();
+      io.listGate = late;
+      const first = a.switchShop("b");
+      while (!io.listWaiting) await tick();
+      // The person goes back to a, which is answered and listed at once, and presses b again: a switch the runtime has not answered yet.
+      await a.switchShop("a");
+      expect(store.getState().shops).toMatchObject({ current: "a", switching: null });
+      io.holdSwitch = true;
+      const again = a.switchShop("b");
+      while (switches.length === 0) await tick();
+      // The slow list answers now, naming b from before the runtime went back to a. The runtime shows a, so the switch on its way keeps its hold.
+      late.open();
+      await first;
+      expect(io.shop).toBe("a");
+      expect(store.getState().shops.switching).toBe("b");
+      await expect(a.teamResume()).rejects.toMatchObject({ code: "shop_switching" });
+      expect(teamCalls(f)).toEqual([]);
+      // Once that switch is answered and listed, the team ops go, and to the shop the runtime shows.
+      switches[0]!.open();
+      await again;
+      expect(store.getState().shops).toMatchObject({ current: "b", switching: null });
+      expect(await a.teamResume()).toEqual(teamOf("b"));
+      expect(teamCalls(f).map((c) => c.op)).toEqual(["team.resume"]);
+    });
+
+    it("does not rename a member just added once the runtime has shown another shop by itself since the add answered: no hold covers that", async () => {
+      const { f, store, io } = await shops();
+      const a = store.actions;
+      expect(await a.teamAdd("kami")).toEqual(teamOf("a"));
+      // the shop in view left, say: the runtime shows b without a press of the switcher, and says so
+      io.shop = "b";
+      f.emit({ event: "shops.update", bot: "buddy" });
+      while (store.getState().shops.current !== "b") await tick();
+      await expect(a.teamRename("kami", "Nok")).rejects.toMatchObject({ code: "shop_moved" });
+      expect(teamCalls(f).map((c) => c.op)).toEqual(["team.add"]);
+    });
+
+    it("renames a member just added while the shop shown is the one it was added in", async () => {
+      const { f, store } = await shops();
+      await store.actions.teamAdd("kami");
+      await store.actions.teamRename("kami", "Nok");
+      expect(teamCalls(f)).toEqual([
+        { op: "team.add", params: { member: "kami" } },
+        { op: "bots.rename", params: { bot: "kami", name: "Nok" } },
+      ]);
+      expect(store.getState().bots.find((b) => b.name === "kami")?.display_name).toBe("Nok");
     });
   });
 

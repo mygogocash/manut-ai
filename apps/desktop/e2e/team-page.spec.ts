@@ -914,16 +914,13 @@ test.describe("two shops of one owner", () => {
     await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: name }).click();
     await expect(page.getByTestId("shop-switch")).toContainText(name);
   }
-  /** Opens My team from where the person is, and waits until it has drawn the team of the shop shown as not paused: Pause everyone is enabled
-   *  (it is disabled while the team is read, and a paused team draws Resume in its place) and the paused details are not there. My team
-   *  publishes the team it read to the place the banner draws from (pages/pauseShared.ts, the publish effect in `ShopTeam`), so from here a
-   *  banner that is absent says the shop shown is not paused, and not only that nobody has read its team yet, when the banner draws nothing
-   *  either. A `team.state` the bridge recorded does not say the app has applied the answer (CodeRabbit, 5 Dec 2026). */
-  async function teamShownNotPaused(page: Page) {
-    await page.getByTestId("menu-team").click();
-    await expect(page.getByTestId("page-team")).toBeVisible();
-    await expect(page.getByTestId("pause-open")).toBeEnabled();
-    await expect(page.getByTestId("pause-side")).toHaveCount(0);
+  /** Waits until the app knows the shown shop's team as `state`, without opening My team: the window says what the shared place holds for the
+   *  shop shown (`data-team`, App.tsx), and with no page of the team open only the banner reads it. The banner draws nothing both for a team
+   *  that works and for one it has not read, so its absence says the shop is not paused only from here. A `team.state` in the bridge's record
+   *  does not say the app applied the answer, and My team would read the team itself, which could stand in for a banner that never read it
+   *  (CodeRabbit, 5 Dec 2026). */
+  async function teamKnownAs(page: Page, state: "paused" | "working") {
+    await expect(page.getByTestId("window")).toHaveAttribute("data-team", state);
   }
   /** The app, started in Baan Mali with its whole start done, so a switch is not racing it. */
   async function openApp(page: Page) {
@@ -947,8 +944,8 @@ test.describe("two shops of one owner", () => {
     const banner = page.getByTestId("pause-banner");
     await expect(banner).toBeVisible();
     await switchTo(page, DOK.name);
-    // Ran Dok's own team is on the page and it is not paused: only now does the banner's absence say so
-    await teamShownNotPaused(page);
+    // the banner has read Ran Dok's own team, which nobody had read before, and it is not paused: only now does the banner's absence say so
+    await teamKnownAs(page, "working");
     await expect(banner).toHaveCount(0);
     await switchTo(page, MALI.name);
     await expect(banner).toBeVisible();
@@ -965,8 +962,10 @@ test.describe("two shops of one owner", () => {
     await switchTo(page, DOK.name);
     await expect(banner).toBeVisible();
     await switchTo(page, MALI.name);
-    // Baan Mali's own team is on the page and it is not paused: only now does the banner's absence say that it was resumed
-    await teamShownNotPaused(page);
+    // The app knows Baan Mali as working from the Resume's own answer, so the window says so at once; the runtime is asked directly that it
+    // still is (the stand-in answers for the shop it shows, Baan Mali again), and only then does the banner's absence say it stayed resumed.
+    await teamKnownAs(page, "working");
+    expect((await mock("team.state")).paused).toBe(false);
     await expect(banner).toHaveCount(0);
     // the one Resume went to the runtime while it showed Baan Mali
     expect(await calls("team.resume")).toHaveLength(1);
@@ -985,6 +984,8 @@ test.describe("two shops of one owner", () => {
     // only then is the absence of the paused details the answer for that shop and not the page still loading
     await expect(page.getByTestId("pause-open")).toBeVisible();
     await expect(page.getByTestId("pause-open")).toBeEnabled();
+    // and not a read that failed, which leaves Pause everyone enabled too: that draws its error in the same render as the button, and there is none
+    await expect(page.getByTestId("team-load-error")).toHaveCount(0);
     await expect(page.getByTestId("pause-side")).toHaveCount(0);
   });
 

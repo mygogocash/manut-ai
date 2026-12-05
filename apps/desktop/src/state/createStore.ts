@@ -888,15 +888,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   };
 
   /** A switch of shops whose end the app has not seen: from the press until a `shops.list` read after the runtime answered the switch says
-   *  which shop it shows, or a list names the shop the switch was for. The runtime shows the new shop as soon as it takes `shops.switch`, and
+   *  which shop it shows. The runtime shows the new shop as soon as it takes `shops.switch`, and
    *  the app only once `shops.list` has said so, and the team ops name no shop (they act on the one the runtime shows), so in that gap a team
    *  write pressed in the shop still on the screen would act on the other one, and a team read would answer with the other one's team. Both are
    *  refused meanwhile (`whileShown`), with the words for it. A list that fails leaves the end unseen, since the shop on the screen may not be
    *  the runtime's: the hold stays, the next refused press asks for the list again, a reconnect reads it, and the switcher can be pressed for
    *  the shop on the screen to put the runtime there (CodeRabbit, 5 Dec 2026).
    *
-   *  Each switch holds a marker of its own, and only a list read after it was answered, or one that names its shop, lets it go: an older switch
-   *  that fails or ends cannot lift the hold of a newer one (CodeRabbit, 5 Dec 2026). The pages see the shop it is for (`shops.switching`) and
+   *  Each switch holds a marker of its own, and only a list read after it was answered lets it go: an older switch that fails or ends cannot lift
+   *  the hold of a newer one. Nor can a list asked before the switch was answered, even one that names the switch's shop: it may be the answer
+   *  of a moment the runtime showed that shop before, from a list that was slow (CodeRabbit, 5 Dec 2026). The pages see the shop it is for (`shops.switching`) and
    *  wait to read the team until the hold is gone. */
   type Switch = { to: string; answered: boolean };
   let switching: Switch | null = null;
@@ -909,6 +910,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  answer is not taken for this one's (`whileShown`, `teamAdd`). A count, not a comparison of shops, so a switch to another shop and back
    *  while the op was out is a move too. */
   let shopMoves = 0;
+  /** The members just added, each with the count of moves (`shopMoves`) its add was answered at: the custom name that follows goes out only
+   *  while the shop shown is still that one (`teamRename`). */
+  const addedAt = new Map<string, number>();
   /** The team writes on their way. A switch waits for them before it sends `shops.switch` (`writesDone`), so each is answered for the shop it
    *  was pressed in, which is the shop its caller keeps the answer for: a Resume pressed and then a switch is the banner's Resume of the shop it
    *  was pressed in, whatever the runtime shows by the time it answers (CodeRabbit, 5 Dec 2026). */
@@ -967,9 +971,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
     const before = state.shops;
     dispatch({ type: "shops", list: Array.isArray(r.shops) ? r.shops : [], current: r.current ?? null, left: Array.isArray(r.left) ? r.left : [] });
-    // The app now shows the shop the runtime shows: a switch to the shop the list names is over, and so is the one the list was read after,
-    // whichever shop it names (the runtime refused it, or kept to where it was). A list read before a newer switch was answered lifts nothing.
-    if (switching !== null && (switching === asked || state.shops.current === switching.to)) holdSwitch(null);
+    // The app now shows the shop the runtime shows, if the list was read after the switch on its way was answered: that switch is over,
+    // whichever shop the list names (the runtime refused it, or kept to where it was). A list asked before then lifts nothing, whatever it names.
+    if (switching !== null && switching === asked) holdSwitch(null);
     if (before.loaded && before.current !== state.shops.current) await showShop();
   };
 
@@ -1413,7 +1417,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026). Not when the
         // shop moved meanwhile: the roster in the store is then another shop's, which has its own member list read for it (`readShop`), and
         // a member made in the shop that was left is not listed in it.
-        if (shopMoves === at) listBot(member, true);
+        if (shopMoves === at) {
+          listBot(member, true);
+          addedAt.set(member, at);
+        }
         return team;
       }).catch((e: unknown) => {
         // An add answered after the shop moved (a switch gave up waiting for it) was made in the shop that was left, and may have made the
@@ -1424,6 +1431,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // switch is on its way, and waited for by one, so a custom name never lands on the member of the same id in another shop. A refused rename
     // leaves the member under its template's name (addMemberRules.ts `addTeamMember`) (CodeRabbit, 5 Dec 2026).
     teamRename: async (member, name) => {
+      // And only in the shop it was added in. A press of the switcher is held for, but the runtime can show another shop by itself between the
+      // add's answer and the rename (the shop in view left, and `shops.update` said so), which no hold covers (CodeRabbit, 5 Dec 2026).
+      const at = addedAt.get(member);
+      addedAt.delete(member);
+      if (at !== undefined && at !== shopMoves) throw teamRefusal("team.shopMoved", "shop_moved");
       const r = await whileShown(() => bridge.request("bots.rename", { bot: member, name }));
       dispatch({ type: "bots", bots: state.bots.map((b) => (b.name === member ? { ...b, display_name: r.display_name } : b)) });
     },
