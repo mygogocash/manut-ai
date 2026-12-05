@@ -144,8 +144,11 @@ export function watchForUpdates(
     try {
       const u = await host.check();
       failures = 0;
+      // An answer that lands while an install runs is dropped (the button must not change under it), so it is not a
+      // good check yet: it is asked again a minute on, once the install has let go, whatever way that ended.
+      if (live && paused() && !askAgain) return plan(PAUSED_RECHECK_MS);
       lastOk = Date.now();
-      if (live && !paused() && !askAgain) found(u);
+      if (live && !askAgain) found(u);
       plan(CHECK_EVERY_MS);
     } catch {
       // offline or the endpoint is down: stay quiet and try again soon

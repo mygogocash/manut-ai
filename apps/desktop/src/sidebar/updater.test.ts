@@ -335,6 +335,21 @@ describe("an app left open keeps looking for a newer release", () => {
     stop();
   });
 
+  it("asks again soon when a check's answer lands during an install, and does not call it a good check", async () => {
+    let installing = false;
+    const stop = open(["hold", "0.2.8"], () => installing);
+    await pass(0);
+    installing = true;
+    release();
+    await pass(0);
+    expect(found).toEqual([]);
+    installing = false;
+    await pass(MIN);
+    expect(askedAt()).toEqual([0, 1]);
+    expect(found).toEqual(["0.2.8"]);
+    stop();
+  });
+
   it("does not check while an install runs, and stops for good when the button is gone", async () => {
     let installing = true;
     const stop = open(["0.2.8"], () => installing);
