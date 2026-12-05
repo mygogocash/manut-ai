@@ -2,7 +2,8 @@
 //! app's Your Mac pages, and the phone channel runs in the page with Web Crypto, as it does in the browser. The shell
 //! adds what a page cannot do on its own: the Keychain item of paired Macs behind Face ID, and the cover that keeps a
 //! chat out of the app switcher's picture (the `vault` plugin); and Apple's push registration and the Live Activity's
-//! tokens, which the page hands the Mac (the `push` plugin, items 241 and 242).
+//! tokens, which the page hands the Mac (the `push` plugin, items 241 and 242); and listening and reading aloud with the
+//! phone's own speech, for the microphone and voice mode (the `voice` plugin, item 346a).
 
 /// The spike page's results (apps/phone/spike), one line at a time, on standard output, which Tauri's iOS entry point
 /// sends to the system log. Only in the spike build (feature `spike`): the app people install has no such command.
@@ -18,8 +19,43 @@ fn spike_report(line: String) {
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_manut_vault::init())
-        .plugin(tauri_plugin_manut_push::init());
+        .plugin(tauri_plugin_manut_push::init())
+        .plugin(tauri_plugin_manut_voice::init());
     #[cfg(feature = "spike")]
     let builder = builder.invoke_handler(tauri::generate_handler![spike_report]);
     builder.run(tauri::generate_context!()).expect("the app could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    use tauri::plugin::Plugin;
+
+    #[test]
+    fn registers_the_voice_plugin_beside_the_others() {
+        assert_eq!(tauri_plugin_manut_voice::init::<tauri::Wry>().name(), "manut-voice");
+        assert!(include_str!("lib.rs").contains(".plugin(tauri_plugin_manut_voice::init())"));
+    }
+
+    #[test]
+    fn the_default_capability_allows_voice_and_ios_is_told_why_it_listens() {
+        let capability = include_str!("../capabilities/default.json");
+        assert!(capability.contains("\"manut-voice:default\""));
+        // iOS refuses to ask for the microphone or speech recognition without these lines, and shows them to the person
+        // the first time voice listens.
+        for plist in [include_str!("../gen/apple/manut-phone_iOS/Info.plist"), include_str!("../gen/apple/project.yml")] {
+            assert!(plist.contains("NSMicrophoneUsageDescription"));
+            assert!(plist.contains("NSSpeechRecognitionUsageDescription"));
+            assert!(plist.contains("Nothing is recorded or kept."));
+            assert!(plist.contains("Manut AI asks you first."));
+        }
+    }
+
+    #[test]
+    fn the_voice_permission_opens_its_six_commands_and_nothing_else() {
+        let default = include_str!("../voice/permissions/default.toml");
+        let allowed: Vec<&str> = default.split('"').filter(|s| s.starts_with("allow-")).collect();
+        assert_eq!(allowed, ["allow-status", "allow-listen", "allow-stop", "allow-voices", "allow-speak", "allow-hush"]);
+        let build = include_str!("../voice/build.rs");
+        assert!(build.contains(r#"&["status", "listen", "stop", "voices", "speak", "hush"]"#));
+    }
 }
