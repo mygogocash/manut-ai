@@ -207,6 +207,10 @@
   box-sizing: border-box;
   max-width: 100%;
   gap: 4px;
+  /* The list may be no wider than the bar and may shrink, so two long pinned labels ellipsize instead of pushing a tab off
+     a 375 point screen. Five tabs at 56 points still fit. */
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   padding: 4px;
   list-style: none;

@@ -470,3 +470,82 @@ describe("review fixes for the store's first write (item 335c, CodeRabbit round 
     expect(state.stored).toBeNull();
   });
 });
+
+describe("review fixes for unsaved mutations (item 339, CodeRabbit on #513)", () => {
+  function flakyBacking(failReads: number, failWrites: number, failRemoves = 0) {
+    let reads = failReads;
+    let writes = failWrites;
+    let removes = failRemoves;
+    const state: { stored: string | null } = { stored: null };
+    const backing: MobilePrefsBacking = {
+      read: async () => {
+        if (reads > 0) {
+          reads -= 1;
+          throw new Error("read failed");
+        }
+        return state.stored;
+      },
+      write: async (document) => {
+        if (writes > 0) {
+          writes -= 1;
+          throw new Error("write failed");
+        }
+        state.stored = document;
+      },
+      remove: async () => {
+        if (removes > 0) {
+          removes -= 1;
+          throw new Error("remove failed");
+        }
+        state.stored = null;
+      },
+    };
+    return { backing, state };
+  }
+
+  it("writes a held-back update once a later load recovers the read", async () => {
+    const { backing, state } = flakyBacking(2, 0);
+    const store = createMobilePrefsStore(backing, { onError: () => {} });
+    await store.update({ theme: "dark" });
+    expect(state.stored).toBeNull();
+    await store.load();
+    expect(store.get().theme).toBe("dark");
+    expect(parseMobilePrefs(state.stored).theme).toBe("dark");
+  });
+
+  it("keeps an update whose write failed through a later load, and saves it on the next success", async () => {
+    const saved = serializeMobilePrefs({ ...DEFAULT_MOBILE_PREFS, tabLabels: true });
+    const { backing, state } = flakyBacking(0, 1);
+    state.stored = saved;
+    const store = createMobilePrefsStore(backing, { onError: () => {} });
+    await store.load();
+    await store.update({ theme: "dark" });
+    expect(state.stored).toBe(saved);
+    await store.load();
+    expect(store.get()).toMatchObject({ theme: "dark", tabLabels: true });
+    expect(parseMobilePrefs(state.stored)).toMatchObject({ theme: "dark", tabLabels: true });
+  });
+
+  it("keeps a reset whose removal failed through a later load", async () => {
+    const saved = serializeMobilePrefs({ ...DEFAULT_MOBILE_PREFS, theme: "dark" });
+    const { backing, state } = flakyBacking(0, 0, 1);
+    state.stored = saved;
+    const store = createMobilePrefsStore(backing, { onError: () => {} });
+    await store.load();
+    await store.reset();
+    await store.load();
+    expect(store.get()).toEqual(DEFAULT_MOBILE_PREFS);
+    expect(state.stored).toBeNull();
+  });
+
+  it("stays read-only on a load with nothing unsaved", async () => {
+    const saved = serializeMobilePrefs({ ...DEFAULT_MOBILE_PREFS, theme: "dark" });
+    const { backing, state } = flakyBacking(1, 0);
+    state.stored = saved;
+    const write = vi.spyOn(backing, "write");
+    const store = createMobilePrefsStore(backing, { onError: () => {} });
+    await store.load();
+    await store.load();
+    expect(write).not.toHaveBeenCalled();
+  });
+});

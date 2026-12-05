@@ -284,7 +284,7 @@ describe("the drawer", () => {
     expect(menu.getAttribute("aria-label")).toBe(f["phone.menu"]);
   });
 
-  it("opens from the menu button on its first row, and lists Manut, Needs you with its count, the chats by day, then More", async () => {
+  it("opens from the menu button on its first row, and lists Home, Manut, Needs you with its count and More, then the chats by day", async () => {
     show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("phone-menu"));
@@ -294,7 +294,7 @@ describe("the drawer", () => {
     await waitFor(() => expect(document.activeElement?.closest("[data-testid=phone-drawer]")).toBe(drawer()));
     const rows = [...drawer().querySelectorAll("[data-testid^=phone-row-]")].map((el) => el.getAttribute("data-testid"));
     // this phone neither starts a chat nor searches nor has a team page, so those rows are left out, not greyed
-    expect(rows).toEqual(["phone-row-manut", "phone-row-needs", "phone-row-more"]);
+    expect(rows).toEqual(["phone-row-home", "phone-row-manut", "phone-row-needs", "phone-row-more"]);
     expect(drawer().textContent).not.toMatch(/Search|My team/);
     const needs = screen.getByTestId("phone-row-needs");
     expect(needs.getAttribute("aria-label")).toBe(fill(f["phone.needsYouCount"], { count: 1 }));
@@ -307,8 +307,8 @@ describe("the drawer", () => {
     expect(chats[1]!.hasAttribute("aria-current")).toBe(false);
     // the chat that needs the person says so with a dot that has a name
     expect(within(chats[0] as HTMLElement).getByRole("img", { name: m.states.needs_you })).toBeTruthy();
-    // More is last, after every chat
-    expect(chats.at(-1)!.compareDocumentPosition(screen.getByTestId("phone-row-more")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // More is in the first group, before every chat (item 339)
+    expect(screen.getByTestId("phone-row-more").compareDocumentPosition(chats[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("closes by its Close button, Escape, a tap outside and a swipe to the left, and the focus returns to the menu button", async () => {
@@ -513,10 +513,13 @@ describe("the pages the drawer opens", () => {
     expect(screen.getByTestId("phone-title").textContent).toBe("October launch plan");
   });
 
-  it("More is the Your Mac page as it was, with no list of chats of its own", async () => {
+  it("More is a grid of tiles, and its Your Mac tile opens the Your Mac page as it was, with no list of chats of its own", async () => {
     await toDrawer();
     fireEvent.click(screen.getByTestId("phone-row-more"));
     expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.more"]);
+    expect(screen.getByTestId("more-grid")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("more-tile-machines"));
+    expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.yourMac"]);
     const page = document.querySelector(".pf-more")!;
     // the page's one first-level heading is the bar's; the Your Mac page's own is hidden by frame.css (test/shellCss.test.ts)
     expect(screen.getByTestId("phone-title").tagName).toBe("H1");

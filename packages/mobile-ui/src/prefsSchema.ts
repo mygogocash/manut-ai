@@ -415,6 +415,10 @@ export function createMobilePrefsStore(
   let ioQueue: Promise<unknown> = Promise.resolve();
   let inFlightLoads = 0;
   let pendingDuringLoad: PendingOp[] = [];
+  // Accepted mutations whose write or removal has not succeeded (storage threw, or the write was held back because the
+  // read failed). Every read replays them over what it found, and the next successful read saves them, so a later load
+  // can neither drop a pin the person still sees nor leave it out of storage. Cleared only by a successful write.
+  let unsaved: PendingOp[] = [];
   let latestMutationId = 0;
   // The newest mutation id that was queued before a load. A mutation at or below it must still run: skipping it because a
   // newer one follows would let that load read storage without it and revert it in memory.
@@ -437,7 +441,7 @@ export function createMobilePrefsStore(
       let next = parseMobilePrefs(raw);
       // Replay any explicit user mutations made before the read succeeded so neither persisted prefs nor the person's
       // tap are lost.
-      for (const op of pendingDuringLoad) {
+      for (const op of [...unsaved, ...pendingDuringLoad]) {
         next = op.kind === "reset" ? DEFAULT_MOBILE_PREFS : applyMobilePrefsPatch(next, op.patch);
       }
       hydrated = true;
@@ -452,6 +456,20 @@ export function createMobilePrefsStore(
     }
   };
 
+  // Saves the current state after a recovery read: a removal when the last unsaved op was a reset that nothing followed,
+  // otherwise the whole document. The ops stay in `unsaved` if this fails too.
+  const persistUnsaved = async (): Promise<void> => {
+    if (!backing) return;
+    try {
+      const last = unsaved[unsaved.length - 1];
+      if (last?.kind === "reset" && mobilePrefsEqual(current, DEFAULT_MOBILE_PREFS)) await backing.remove();
+      else await backing.write(serializeMobilePrefs(current));
+      unsaved = [];
+    } catch (error) {
+      report(error);
+    }
+  };
+
   const load = (): Promise<MobilePrefs> => {
     if (!backing) return Promise.resolve(current);
     hydrationStarted = true;
@@ -459,7 +477,9 @@ export function createMobilePrefsStore(
     inFlightLoads += 1;
     return enqueue(async () => {
       try {
-        await readAndReplay();
+        // A read that recovers after a failed write saves what was left unsaved. A load with nothing unsaved stays
+        // read-only.
+        if ((await readAndReplay()) && unsaved.length > 0) await persistUnsaved();
       } finally {
         inFlightLoads -= 1;
         // Mutations stay recorded until a read has succeeded, so a later retry can still replay them.
@@ -503,11 +523,16 @@ export function createMobilePrefsStore(
           // Coalesce rapid updates: a newer mutation or reset queued right behind this one will write the final state.
           if (opId !== latestMutationId && opId > loadBarrierId) return current;
           // Never write over storage that was not read: retry the read, and hold the write back if it still fails.
-          if (!hydrated && !(await readAndReplay())) return current;
+          if (!hydrated && !(await readAndReplay())) {
+            unsaved.push({ kind: "patch", patch: copyPatch(patch) });
+            return current;
+          }
           try {
             await backing.write(serializeMobilePrefs(current));
+            unsaved = [];
           } catch (error) {
             report(error);
+            unsaved.push({ kind: "patch", patch: copyPatch(patch) });
           }
           return current;
         });
@@ -532,8 +557,10 @@ export function createMobilePrefsStore(
         if (opId !== latestMutationId && opId > loadBarrierId) return current;
         try {
           await backing.remove();
+          unsaved = [];
         } catch (error) {
           report(error);
+          unsaved.push({ kind: "reset" });
         }
         return current;
       });
