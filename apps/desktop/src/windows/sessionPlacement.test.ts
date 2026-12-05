@@ -181,3 +181,49 @@ describe("the places that take the person to a session", () => {
     off();
   });
 });
+
+describe("what the focus watcher does when things go wrong (CodeRabbit on #552)", () => {
+  it("stops counting the terminal as looked at when the shell can no longer be read", async () => {
+    const shell = fakeShell(view({ focused: true }));
+    const { mover, go } = fakeMover();
+    const off = followSession(mover, shell.source);
+    go("secondary", session);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(secondaryWatchingTerminal("7")).toBe(true);
+    shell.source.read = async () => {
+      throw new Error("gone");
+    };
+    await vi.advanceTimersByTimeAsync(FOCUS_WATCH_MS + 10);
+    expect(secondaryWatchingTerminal("7")).toBe(false);
+    off();
+  });
+
+  it("marks the session seen when its window has the keyboard, and not before", async () => {
+    const shell = fakeShell(view({ focused: false }));
+    const { mover, go } = fakeMover();
+    const seen = vi.fn();
+    const off = followSession(mover, shell.source, seen);
+    go("secondary", session);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).not.toHaveBeenCalled();
+    shell.now.value = view({ focused: true });
+    shell.hint();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toHaveBeenCalledWith("7");
+    off();
+  });
+
+  it("gives back only the requested terminal when a late refusal finds the window holding another", async () => {
+    const { mover, back, go } = fakeMover();
+    const off = followSession(mover, fakeShell().source);
+    let refuse: (yes: boolean) => void = () => undefined;
+    setForwarder({ forward: () => new Promise<boolean>((r) => (refuse = r)), main: async () => undefined, held: async () => false, giveBack: async () => undefined });
+    go("secondary", session);
+    const asked = bringTerminalForward("7");
+    go("secondary", { kind: "session-terminal", sessionId: "8" });
+    refuse(false);
+    expect(await asked).toBe(false);
+    expect(back).not.toHaveBeenCalled();
+    off();
+  });
+});

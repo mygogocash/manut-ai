@@ -1734,8 +1734,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // only when the window cannot come forward (item 163l, windows/holder.ts). Any other session opens as it always did, and so does
       // one main opens by itself (`automatic`): that is not a person asking for the lane, and brings no window forward.
       if (id && !options?.automatic && sessionAwayAnywhere(id)) {
+        // the person may open something else while the window is asked, so a late refusal must not replace what they chose since
+        const { view: viewThen, session: sessionThen } = state.ui;
         void bringSessionForward(id).then((forward) => {
-          if (!forward) dispatch({ type: "ui.session", id });
+          if (!forward && state.ui.view === viewThen && state.ui.session === sessionThen) dispatch({ type: "ui.session", id });
         });
         return;
       }

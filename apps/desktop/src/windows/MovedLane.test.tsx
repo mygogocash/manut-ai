@@ -1,7 +1,7 @@
 // What the main window says while a lane is in its own window, and the way back from it (item 163g): the placeholder where the lane's
 // chat and box were, the note when the lane came back by itself, and the More menu entry. Drawn to strings from the display's state, in all
 // four languages; the real browser is e2e/lane-view.spec.ts.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DICT, LANGS, setLang, type Key } from "../i18n";
 import { displayState } from "./displayState";
@@ -161,5 +161,27 @@ describe("the placeholder where a session's terminal was (item 266)", () => {
       // no terminal and no keys: the placeholder is not a second place to type
       expect(markup).not.toMatch(/<(textarea|input)\b|term-box/);
     }
+  });
+});
+
+describe("the terminal placeholder's Show its window", () => {
+  it("asks the holder's own path, so a window that cannot come forward gives the terminal back", async () => {
+    const asked: string[] = [];
+    vi.resetModules();
+    vi.doMock("./holder", async (original) => ({ ...(await original<typeof import("./holder")>()), bringTerminalForward: async (id: string) => (asked.push(id), false) }));
+    const { MovedTerminal: Fresh } = await import("./MovedLane");
+    const find = (node: unknown): { props: { onClick?: () => void } } | null => {
+      const el = node as { props?: { children?: unknown; "data-testid"?: string } } | null;
+      if (!el || typeof el !== "object" || !el.props) return null;
+      if (el.props["data-testid"] === "session-terminal-moved-show") return el as never;
+      for (const child of [el.props.children].flat()) {
+        const hit = find(child);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    find(Fresh({ sessionId: "7" }))?.props.onClick?.();
+    expect(asked).toEqual(["7"]);
+    vi.doUnmock("./holder");
   });
 });

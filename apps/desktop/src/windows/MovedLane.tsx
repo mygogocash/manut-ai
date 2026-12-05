@@ -3,7 +3,7 @@ import { Icon } from "../ui/icons";
 import { MenuIcon } from "../ui/MenuIcon";
 import { getDisplay, returnLaneToMain } from "./display";
 import { useDisplayState, useLaneAway, useLaneNote, type Note } from "./displayState";
-import { bringForward, bringLaneForward } from "./holder";
+import { bringLaneForward, bringTerminalForward } from "./holder";
 import { openLaneInItsWindow } from "./openInWindow";
 import { useSecondWindowOn } from "./secondWindowSetting";
 import { returnSessionTerminal } from "./termPlacement";
@@ -52,7 +52,7 @@ export function MovedTerminal({ sessionId }: { sessionId: string }) {
       <p className="ss-moved-title">{t("second.termAwayTitle")}</p>
       <p className="ss-moved-note">{t("second.termAwayNote")}</p>
       {/* a window that cannot come forward is given back by the holder's own path, which is what the person sees next */}
-      <button type="button" className="ss-restart" onClick={() => void bringForward({ kind: "session-terminal", sessionId })} data-testid="session-terminal-moved-show">
+      <button type="button" className="ss-restart" onClick={() => void bringTerminalForward(sessionId)} data-testid="session-terminal-moved-show">
         {t("second.showWindow")}
       </button>
       <button type="button" className="ss-restart" onClick={() => returnSessionTerminal()} data-testid="session-terminal-moved-return">

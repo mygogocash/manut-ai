@@ -120,7 +120,8 @@ export function secondaryWatching(chat: string): boolean {
 export async function bringTerminalForward(id: string): Promise<boolean> {
   if (!sessionAway(id)) return false;
   if (await bringForward({ kind: "session-terminal", sessionId: id })) return true;
-  returnSessionTerminal();
+  // the failure can arrive late, after the second window took another session's terminal: only the requested one is given back
+  if (sessionAway(id)) returnSessionTerminal();
   return false;
 }
 

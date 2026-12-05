@@ -243,6 +243,6 @@ export function ownerTerminalMover(sessions: SessionsStore = getSessions(), pane
   });
   followPlacement(mover);
   // a session's terminal leaves a placeholder in main and is counted as looked at while the person is in its window (item 266)
-  followSession(mover, { read: () => shellDisplay.read(), listen: (wake) => shellBridge.listen(wake) });
+  followSession(mover, { read: () => shellDisplay.read(), listen: (wake) => shellBridge.listen(wake) }, (id) => sessions.seen(id));
   return mover;
 }

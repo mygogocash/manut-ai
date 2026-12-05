@@ -26,7 +26,7 @@ export interface FocusSource {
 /** Makes the session's placeholder and its being looked at follow `mover`, and the placeholder's Return bring the terminal back through it.
  *  Returns what undoes it all. A shell that cannot be read says nothing, so the terminal is not counted as looked at, which is the safe side:
  *  a notification is shown that was not needed rather than one lost. */
-export function followSession(mover: Pick<TerminalMover, "placement" | "shown" | "subscribe" | "back">, source: FocusSource): () => void {
+export function followSession(mover: Pick<TerminalMover, "placement" | "shown" | "subscribe" | "back">, source: FocusSource, seen: (sessionId: string) => void = () => undefined): () => void {
   let watching: { target: Target; stop: () => void } | null = null;
   const stopWatching = () => {
     watching?.stop();
@@ -46,9 +46,13 @@ export function followSession(mover: Pick<TerminalMover, "placement" | "shown" |
         const shown = await source.read();
         if (stopped) return;
         // only the window that holds exactly this terminal, ready, and with the keyboard, is the person looking at it
-        setTermPlacement({ sessionId, focused: !!shown && shown.lifecycle === "ready" && sameTarget(shown.target, target) && shown.focused });
+        const focused = !!shown && shown.lifecycle === "ready" && sameTarget(shown.target, target) && shown.focused;
+        setTermPlacement({ sessionId, focused });
+        // a bell that rang while both windows were elsewhere is seen now, since opening the session raises this window and never selects it in main
+        if (focused) seen(sessionId);
       } catch {
-        // the shell did not answer this time
+        // the shell could not be read, so focus is not confirmed: a notification shown that was not needed is safer than one lost
+        if (!stopped) setTermPlacement({ sessionId, focused: false });
       } finally {
         checking = false;
       }

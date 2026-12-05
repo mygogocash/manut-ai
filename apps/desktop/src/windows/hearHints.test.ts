@@ -83,3 +83,22 @@ describe("the second window's hints", () => {
     expect(shell.listened).toEqual([]);
   });
 });
+
+describe("a hint that comes while the shell is still answering windows_hear", () => {
+  it("is heard, and a refused channel leaves nothing registered", async () => {
+    const { hearHint } = await import("./hearHints");
+    const wake = vi.fn();
+    const pending = hearHint("menu", wake);
+    // the channel was given in the same turn as the call, before its answer came back
+    shell.channels[0].onmessage("menu");
+    expect(wake).toHaveBeenCalledTimes(1);
+    await pending;
+
+    vi.resetModules();
+    shell.refuse = true;
+    const again = await import("./hearHints");
+    const late = vi.fn();
+    expect(await again.hearHint("menu", late)).toBeNull();
+    expect(shell.calls.length).toBeGreaterThan(0);
+  });
+});

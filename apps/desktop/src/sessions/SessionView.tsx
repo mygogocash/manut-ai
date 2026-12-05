@@ -80,7 +80,7 @@ import { ForkLaneAction } from "./ForkLaneAction";
 import { AgentContinue, ContinueLines, useLaneWait } from "./ContinueMenu";
 import { usePlace } from "../palette/places";
 import { useLaneAway } from "../windows/displayState";
-import { useSessionAway } from "../windows/termPlacement";
+import { sessionAway, useSessionAway } from "../windows/termPlacement";
 import { LaneDisplayNote, MovedLane, MovedTerminal, OpenLaneAction } from "../windows/MovedLane";
 
 const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.running", exited: "ss.ended", failed: "ss.couldNotStart" };
@@ -878,10 +878,12 @@ export function SessionView() {
   // and when the window comes back to it
   const shown = rec?.id ?? null;
   const unseen = shown ? ss.unseen[shown] : undefined;
+  // while the terminal is in the second window main shows a placeholder, which sees nothing; the effect runs again when it comes back
+  const termAway = useSessionAway(shown ?? "");
   useEffect(() => {
     if (!shown) return;
     const see = () => {
-      if (windowWatched()) getSessions().seen(shown);
+      if (windowWatched() && !sessionAway(shown)) getSessions().seen(shown);
     };
     see();
     window.addEventListener("focus", see);
@@ -890,7 +892,7 @@ export function SessionView() {
       window.removeEventListener("focus", see);
       document.removeEventListener("visibilitychange", see);
     };
-  }, [shown, unseen]);
+  }, [shown, unseen, termAway]);
   // The palette's Open this session in <editor>: the session's own folder (a lane's when it has one), through the store's host
   const editable = rec?.cwd ? shown : null;
   const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable), folder: rec?.cwd } : null), [editable, rec?.cwd]);

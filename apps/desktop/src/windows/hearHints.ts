@@ -35,7 +35,11 @@ function give(): Promise<boolean> {
 /** Calls `wake` for each hint of `kind` the shell sends this window. Returns how to stop, or null when the shell gave no channel (this is
  *  not the second window), so the caller hears the event instead. */
 export async function hearHint(kind: Hint, wake: () => void): Promise<(() => void) | null> {
-  if (!(await give())) return null;
+  // registered before the channel is awaited, so a hint the shell writes while `windows_hear` is still answering is not dropped
   wanted[kind].add(wake);
+  if (!(await give())) {
+    wanted[kind].delete(wake);
+    return null;
+  }
   return () => void wanted[kind].delete(wake);
 }

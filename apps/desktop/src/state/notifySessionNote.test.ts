@@ -3,12 +3,12 @@
 // looking at that lane in the window. It asks `secondaryWatching` now, as every chat event does (`watchingChat`).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const shown = vi.hoisted(() => ({ notes: [] as { title: string; bot: string }[] }));
+const shown = vi.hoisted(() => ({ notes: [] as { title: string; bot: string }[], mainWatched: false }));
 vi.mock("../lib/notify", async (original) => ({
   ...(await original<typeof import("../lib/notify")>()),
   showNote: async (note: { title: string; bot: string }) => void shown.notes.push(note),
   // the main window is not the one in front: only the second window's own keyboard can be what the person is looking at
-  windowWatched: () => false,
+  windowWatched: () => shown.mainWatched,
 }));
 
 const { HOLD_MS } = await import("../lib/notify");
@@ -29,6 +29,7 @@ const laneInWindow = (focused: boolean) => {
 beforeEach(() => {
   vi.useFakeTimers();
   shown.notes.length = 0;
+  shown.mainWatched = false;
   setSessionKeyLookup((id) => (id === "lane-1" ? "agent:lane-1" : id === "lane-2" ? "agent:lane-2" : null));
 });
 afterEach(() => {
@@ -87,5 +88,20 @@ describe("a session's note while its terminal is in the second window (item 266)
     notifySessionNote("term-1", failed, state);
     await vi.advanceTimersByTimeAsync(10);
     expect(shown.notes.map((n) => n.bot)).toEqual(["term-2", "term-1"]);
+  });
+});
+
+describe("a session's terminal in the second window while main is on that session (CodeRabbit on #552)", () => {
+  it("still notifies, since main shows only the placeholder and the person sees nothing of it", async () => {
+    shown.mainWatched = true;
+    const inMain = { ui: { view: "session", session: "7" } } as never;
+    notifySessionNote("7", failed, inMain);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(shown.notes).toHaveLength(0);
+    termPlacement.setTermPlacement({ sessionId: "7" });
+    notifySessionNote("7", failed, inMain);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(shown.notes).toHaveLength(1);
+    termPlacement.resetTermPlacement();
   });
 });
