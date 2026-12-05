@@ -383,6 +383,7 @@ export class MockHost {
       case "thread.create":
       case "automations.add":
       case "team.pause":
+      case "jobs.stop":
         throw new OpError("not_yet", HELPED_REFUSAL);
     }
     return undefined;
@@ -1348,6 +1349,9 @@ export class MockHost {
     // Practice's lists hold everything the sample shop has and never say there is more, so no screen asks; if one did, there is
     // nothing older to read.
     "jobs.older": () => ({ older: "end" as const }),
+    // Practice's demo jobs are told, not run by a model, so there is nothing to do again: no job view offers it, and an op sent
+    // anyway is "not yet" (docs/connected-writes.md, 5: Practice's job view asks the member's demo thread instead).
+    "jobs.redo": () => { throw new OpError("not_yet", t("rt.notYet")); },
     "team.state": () => this.teamState(),
     // Pausing is the one op here that acts. Every member but the lead stops at once, except a turn that waits on the
     // owner's answer, which keeps waiting (nothing expires while paused). It touches nothing already done.
@@ -1362,6 +1366,20 @@ export class MockHost {
         this.tellMembers();
       }
       return this.teamState();
+    },
+    // Stop ends one running demo job at once: it reads cancelled from then on, as a stopped job does on the connected runtime. A job
+    // that is not running (done, or held by Pause everyone) answers `already`, as the API's `not_running` does.
+    "jobs.stop": (p) => {
+      const id = this.needText(p.job, "job");
+      const job = this.jobs.find((j) => j.id === id);
+      if (!job) throw new OpError("not_found", `no job ${id}`);
+      if (job.stage !== "working" || this.paused?.stopped.includes(id)) return { job: id, already: true };
+      const at = this.now();
+      job.stage = "cancelled";
+      job.at = at;
+      job.steps.push({ stage: "cancelled", at });
+      job.tookSeconds = Math.max(0, Math.round(at - (job.steps[0]?.at ?? at)));
+      return { job: id, already: false };
     },
     "team.resume": () => {
       if (this.paused) {

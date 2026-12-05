@@ -99,7 +99,8 @@ test("off at first; turned on, Run now starts a lane that takes each step in ord
   await expect(card.getByTestId("workflow-run-now")).toBeDisabled();
   expect(await page.evaluate(() => (window as any).__manutSessions.getState().list.filter((r: { workflow?: string }) => r.workflow).length)).toBe(1);
 
-  // the lane is listed where every lane is
+  // the lane is listed where every lane is (the side menu is behind the Settings window since item 326: the window is closed first)
+  await page.getByTestId("settings-close").click();
   await openCode(page);
   await expect(page.getByTestId(`lane-${lane!.id}`)).toBeVisible();
 });

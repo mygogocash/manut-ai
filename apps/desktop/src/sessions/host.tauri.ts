@@ -12,6 +12,7 @@ import { readLaneFolder, readLaneReview } from "../code/laneFolder";
 import { readLaneRemote } from "../code/laneRemote";
 import { savedKeys } from "../code/secrets";
 import { readView } from "../code/moved";
+import { readGitSettings } from "../code/command";
 import { readCleaned, readKept, readMade, readReleased, readRemoved, type LaneLanded, type LaneRemoveAsk } from "../code/laneBranch";
 import { readAgentConfig } from "../settings/mcp/agentConfig";
 import { readInstallAsk, readInstallDone, readLinkRead, readSkillReads } from "../runtime/skillBundle";
@@ -265,6 +266,10 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   async branch(cwd: string) {
     const { invoke } = await this.core();
     return invoke<string>("session_branch", { cwd });
+  }
+  async gitSettings(cwd: string) {
+    const { invoke } = await this.core();
+    return readGitSettings(await invoke<unknown>("session_git", { cwd }));
   }
   async laneRootCheck(root: string) {
     const { invoke } = await this.core();

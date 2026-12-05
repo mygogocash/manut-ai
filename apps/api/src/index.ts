@@ -40,6 +40,7 @@ import { pilotRoute } from "./pilot";
 import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
 import { jobsStopRoute } from "./jobs-stop";
+import { jobsRedoRoute } from "./jobs-redo";
 import { relayEnabled, relayPath, relayRoute, relaySourceGroup } from "./relay";
 import { webPushKey } from "./web-push";
 import { apnsConfig } from "./apns";
@@ -55,7 +56,7 @@ import { TenantObject } from "./tenant-object";
 import { testWorker } from "./test-origin";
 import { isValidCompanyId, isValidSharedItemId, isValidTenant, GRANTS } from "./companies";
 import { workersAdminRoute } from "./workers";
-import { webSessionRoute } from "./web-session";
+import { fromThisApp, isWebChatPath, WEB_ACCOUNT_DELETION_PATH, webSessionRoute } from "./web-session";
 
 export { ApnsTokenObject, AuthObject, CompanyObject, CredObject, HookIndexObject, HookObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
 
@@ -259,7 +260,9 @@ function jsonBodyRefusal(request: Request, pathname: string): Response | null {
   if (!BODY_METHODS.has(request.method) || pathname.startsWith("/v1/inbound/")) return null;
   if (request.body === null || request.headers.get("content-length") === "0") return null;
   const media = (request.headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
-  return media === "application/json" ? null : json({ error: "json_required" }, 415);
+  if (media === "application/json") return null;
+  return Response.json({ error: "json_required" },
+    { status: 415, headers: pathname.startsWith("/v1/web/") ? { "cache-control": "no-store" } : {} });
 }
 
 /// These unauthenticated routes must be limited before parsing or waking AUTH.
@@ -284,9 +287,10 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   else if ((request.method === "POST" && pathname === "/v1/auth/refresh") ||
            (request.method === "DELETE" && pathname === "/v1/auth/session")) binding = env.AUTH_SESSION_LIMITER;
   // The owner's web app (web-session.ts): signing in with a code counts in the exchange's bucket, and reading the
-  // person's shops and signing out, which may refresh and end the sign-in, in the refresh's.
+  // person's shops, minting an owner link code and signing out, which may refresh and end the sign-in, in the refresh's.
   else if (request.method === "POST" && pathname === "/v1/web/sign-in") binding = env.AUTH_EXCHANGE_LIMITER;
-  else if (request.method === "POST" && (pathname === "/v1/web/shops" || pathname === "/v1/web/sign-out")) {
+  else if (request.method === "POST" && (pathname === "/v1/web/shops" || pathname === "/v1/web/shops/owner-code" ||
+           pathname === "/v1/web/sign-out")) {
     binding = env.AUTH_SESSION_LIMITER;
   }
   else if (request.method === "POST" && pathname === "/v1/inbound/linear") binding = env.LINEAR_INBOUND_LIMITER;
@@ -301,15 +305,14 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   // Keep the retired deletion route in its existing ingress bucket, shared with account deletion below. The route
   // itself returns 410 without reading a session or touching tenant data.
   else if (request.method === "DELETE" && pathname === "/v1/tenant/data") binding = env.TENANT_DELETE_LIMITER;
-  // Deleting one's own account (account-deletion.ts) counts in the same bucket, any method, for the same reasons: it reads
-  // the session and then deletes the person's shops, places and sessions.
-  else if (pathname === ACCOUNT_DELETION_PATH) binding = env.TENANT_DELETE_LIMITER;
-  // Buddy's chat (chat.ts) checks the owner's session before anything else, which wakes the AuthObject or the shop's object for
-  // every call, so every try under /v1/chat/ counts, any method and any path, before the session is read: past the limit
-  // nothing is read, and the gateway is never asked. One bucket for the four routes, per source address. The model's money was
-  // never at stake here (the gateway is asked only after the session, the switch, the consent and the shop's own hour).
-  else if (isChatPath(pathname)) binding = env.CHAT_LIMITER;
-  // Buddy's hosted allowance (buddy-hosted.ts) reads the owner's session, so while it is on every try counts in the chat's
+  // Deleting one's own account (account-deletion.ts, and its web proxy in web-session.ts) counts in the same bucket,
+  // any method, for the same reasons: it reads the session and then deletes the person's shops, places and sessions.
+  else if (pathname === ACCOUNT_DELETION_PATH || pathname === WEB_ACCOUNT_DELETION_PATH) binding = env.TENANT_DELETE_LIMITER;
+  // Buddy's chat (chat.ts, and its web proxy in web-session.ts) checks the owner's session before anything else, which
+  // wakes the AuthObject or the shop's object for every call, so every try under /v1/chat/ or /v1/web/chat/ counts, any
+  // method and any path, before the session is read: past the limit nothing is read, and the gateway is never asked.
+  else if (isChatPath(pathname) || isWebChatPath(pathname)) binding = env.CHAT_LIMITER;
+  // Manut's hosted allowance (buddy-hosted.ts) reads the owner's session, so while it is on every try counts in the chat's
   // bucket; while it is off the routes touch nothing, so nothing is counted either.
   else if ((pathname === BUDDY_HOSTED_PATH || pathname === BUDDY_HOSTED_CHAT_PATH) && buddyHostedSwitchedOn(env)) {
     binding = env.CHAT_LIMITER;
@@ -324,25 +327,33 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   // Google's redirect back to the owner's browser carries no session, only a state: every try counts, any method, before
   // the state is read.
   else if (pathname === "/v1/google/callback") binding = env.GOOGLE_CALLBACK_LIMITER;
-  // Making a shop of one's own wakes AUTH to read the session and then makes a shop, so every try counts, any method, before
-  // anything is read; but only while sign-ups are open: while they are closed the route answers sign_ups_closed and
-  // touches nothing at all (self-serve.ts).
-  else if (pathname === "/v1/shops/new" && signUpsOpen(env)) binding = env.SELF_SERVE_SHOP_LIMITER;
+  // Making a shop of one's own (self-serve.ts, and its web proxy in web-session.ts) wakes AUTH to read the session and
+  // then makes a shop, so every try counts, any method, before anything is read; but only while sign-ups are open: while
+  // they are closed both routes answer sign_ups_closed and touch nothing at all.
+  else if ((pathname === "/v1/shops/new" || pathname === "/v1/web/shops/new") && signUpsOpen(env)) {
+    binding = env.SELF_SERVE_SHOP_LIMITER;
+  }
   // Relay upgrades count per source group like everything above, so rotating addresses inside one prefix gains nothing
   // (RT-1). Any method counts.
   else if (relay) binding = relay.role === "socket" ? env.RELAY_HOST_LIMITER : env.RELAY_PHONE_LIMITER;
   else return null;
 
-  if (!binding || !key) return json({ error: "rate_limit_unavailable" }, 503);
+  // The web contract: every answer under /v1/web/ is no-store, the limiter's own failures included.
+  const noStore = pathname.startsWith("/v1/web/") ? { "cache-control": "no-store" } : {};
+  if (!binding || !key) return Response.json({ error: "rate_limit_unavailable" }, { status: 503, headers: noStore });
   try {
     const { success } = await binding.limit({ key });
     if (success === true) return null;
-    if (success === false) return Response.json({ error: "rate_limited" },
-      { status: 429, headers: { "retry-after": "60" } });
+    if (success === false) {
+      return Response.json({ error: "rate_limited" }, {
+        status: 429,
+        headers: { "retry-after": "60", ...noStore },
+      });
+    }
   } catch {
     // No request data or error text is logged: failure denies work safely.
   }
-  return json({ error: "rate_limit_unavailable" }, 503);
+  return Response.json({ error: "rate_limit_unavailable" }, { status: 503, headers: noStore });
 }
 
 type RequestContext =
@@ -820,6 +831,12 @@ export default {
     // Before the limits, so a request another site makes a browser send never spends that visitor's bucket.
     const typeDenial = jsonBodyRefusal(request, url.pathname);
     if (typeDenial) return typeDenial;
+    // Likewise for the web app's browser checks: a cross-site request with no header must not fill a bucket that the
+    // person's own page shares (webSessionRoute runs the same check again, which is cheap and keeps it self-contained).
+    if (url.pathname.startsWith("/v1/web/")) {
+      const notThisApp = fromThisApp(request, url);
+      if (notThisApp) return notThisApp;
+    }
     const rateDenial = await ingressRateGate(request, url.pathname, env);
     if (rateDenial) return rateDenial;
     const adminDenial = adminGate(request, url.pathname, env, ctx);
@@ -1039,6 +1056,10 @@ export default {
     // approval, since it ends work and sends nothing. Its requests close only by approval-core's own rule.
     const stopped = await jobsStopRoute(request, url, env);
     if (stopped) return stopped;
+    // The owner asking for a member's job again with a note (jobs-redo.ts): a new attempt on the same task, which only drafts, so
+    // no approval is asked; what would leave the app still asks through approval-core.
+    const redone = await jobsRedoRoute(request, url, env, { flags: () => featureFlags(env) });
+    if (redone) return redone;
 
     // Capability flags and kill switches. Operator only: sessions never
     // reach this, so a compromised device cannot re-enable cloud work.

@@ -17,6 +17,11 @@ export const phone = {
   "phone.onMachine": "On {machine}",
   "phone.practice": "Practice",
   "phone.practiceNote": "Practice: a pretend Mac. Nothing leaves this phone.",
+  // the shell (item 336): the tab bar, Back where a page was opened from another, and the Practice pill's way out
+  "phone.home": "Home",
+  "phone.back": "Back",
+  "phone.tabs": "Sections",
+  "phone.exitPractice": "Exit",
   // Manut's page: the greeting by the shop's clock, what waits, and three chats to pick up
   "phone.morning": "Good morning",
   "phone.afternoon": "Good afternoon",
@@ -31,6 +36,11 @@ export const phone = {
   "phone.showAll": "Show all",
   "phone.showLess": "Show less",
   "phone.backOnline": "Back online.",
+  // a message the person sent from the phone (item 338): honest receipts only, never a read mark
+  "phone.sending": "Sending",
+  "phone.queued": "Queued",
+  "phone.notSent": "Didn't send",
+  "phone.tryAgain": "Try again",
   // the approval's sheet: closing it is not an answer
   "phone.answerLater": "Answer later",
 };

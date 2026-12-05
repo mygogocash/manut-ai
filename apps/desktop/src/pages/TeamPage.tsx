@@ -218,6 +218,9 @@ function PauseQuestion({ p, state, offline }: { p: TeamPauseProps; state: TeamSt
           ))}
         </ul>
       )}
+      <p className="mut small">
+        {t("pause.not1")} {t("pause.not2")}
+      </p>
       <p className="mut small">{t(words.keeps)}</p>
       {offline && (
         <p className="mut small" role="status" data-testid="pause-confirm-offline">

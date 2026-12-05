@@ -45,7 +45,10 @@ export function LocalRoadSection({ road, consenting, onSwitch, onAccept, onCance
           aria-labelledby="rm-local-consent-title"
           data-testid="remote-local-consent"
           onKeyDown={(event) => {
-            if (event.key === "Escape") onCancel();
+            if (event.key !== "Escape") return;
+            // the question is closed by this Esc, and the Settings window around it stays (item 326)
+            event.preventDefault();
+            onCancel();
           }}
         >
           <h3 id="rm-local-consent-title">{t("local.consent.title")}</h3>

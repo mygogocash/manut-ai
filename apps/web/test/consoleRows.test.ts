@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { GateShop, ModelUsage, PilotGate, ReplyAction, Routine, RoutineRun, RoutinesView, Shop } from "../src/api";
+import { APPROVAL_LINK_TTL_MS, type GateShop, type ModelUsage, type PilotGate, type ReplyAction, type Routine, type RoutineRun,
+  type RoutinesView, type Shop } from "../src/api";
 import { formatBahtFixed } from "../src/format";
-import { ageText, failedRunsOf, healthOf, waitingOf } from "../src/ops/console/health";
+import { ageText, failedRunsOf, healthOf, linkEndsAt, waitingOf, waitingRepliesOf } from "../src/ops/console/health";
 import {
   buildRows,
   filterRows,
@@ -103,6 +104,37 @@ describe("the replies waiting for their owner, by age", () => {
     expect(waitingOf([], NOW)).toEqual({ count: 0, oldestMs: null });
     expect(waitingOf([action("approved", "2026-12-04T05:00:00.000Z")], NOW)).toEqual({ count: 0, oldestMs: null });
     expect(waitingOf([action("proposed", "2026-12-04T08:00:00.000Z")], NOW)).toEqual({ count: 1, oldestMs: 0 });
+  });
+
+  it("goes by the state the API answered, not by the page's clock, which may be wrong", () => {
+    // Proposed at 07:00 on 3 December, so by NOW's clock its link has just run out. The API tells that by its own clock at the read,
+    // and answered it as proposed: it is counted, and a page whose clock is a day ahead does not hide the ones that wait.
+    const lastDay = action("proposed", "2026-12-03T07:00:00.000Z");
+    expect(waitingOf([lastDay], NOW)).toEqual({ count: 1, oldestMs: 24 * 60 * 60 * 1000 });
+    expect(waitingOf([action("proposed", "2026-12-04T06:00:00.000Z")], NOW + 48 * 60 * 60 * 1000).count).toBe(1);
+    expect(waitingOf([action("expired", "2026-12-03T06:00:00.000Z")], NOW)).toEqual({ count: 0, oldestMs: null });
+  });
+
+  it("lists the replies still waiting, oldest first, the same ones it counts and the very same objects", () => {
+    const newer = action("proposed", "2026-12-04T06:30:00.000Z");
+    const older = action("proposed", "2026-12-04T05:00:00.000Z");
+    const expired = action("expired", "2026-12-03T06:59:00.000Z");
+    const decided = action("approved", "2026-12-04T04:00:00.000Z");
+    const given = [newer, decided, older, expired];
+    const waiting = waitingRepliesOf(given);
+    expect(waiting).toEqual([older, newer]);
+    expect(waiting[0]).toBe(older);
+    expect(waiting[1]).toBe(newer);
+    expect(waitingOf(given, NOW).count).toBe(waiting.length);
+    // The list it was given is left in the API's order.
+    expect(given).toEqual([newer, decided, older, expired]);
+    expect(waitingRepliesOf([])).toEqual([]);
+  });
+
+  it("says a reply's link stops working 24 hours after it was proposed, as the API's links do", () => {
+    expect(APPROVAL_LINK_TTL_MS).toBe(24 * 60 * 60 * 1000);
+    expect(linkEndsAt("2026-12-04T05:00:00.000Z")).toBe("2026-12-05T05:00:00.000Z");
+    expect(linkEndsAt("2026-12-31T23:30:00.000Z")).toBe("2027-01-01T23:30:00.000Z");
   });
 
   it("writes an age the way the canvas does", () => {

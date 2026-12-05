@@ -61,7 +61,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
   const kept = p.kept && p.kept !== "unavailable" ? p.kept : null;
   return (
     <div className="st-page" data-testid="buddy-ai-page">
-      <div className="st-gh st-gh0">{t("bai.page")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("bai.page")}</div>
       <div className="st-note">{t("bai.intro")}</div>
       <div className="st-grp">
         <Row title={t("bai.road")} hint={hint[p.choice.runtime]}>

@@ -20,7 +20,7 @@ vi.mock("../sessions/sessions", () => ({
     savedTaskLane: (id: string) => (f.waiting.has(id) ? { first: "Work on this issue.", title: "#1 Issue", place: 0 } : null), savedPlaceHeld: () => false,
   }),
 }));
-vi.mock("./drafts", () => ({ allDrafts: () => ({}), loadDrafts: f.loadDrafts, onDraftChange: () => () => {} }));
+vi.mock("./drafts", () => ({ allDrafts: () => ({}), allUnsentWords: () => ({}), leftOutKeys: () => [], loadDrafts: f.loadDrafts, onDraftChange: () => () => {} }));
 
 let values: Map<string, string>;
 let storage: { getItem: ReturnType<typeof vi.fn>; setItem: ReturnType<typeof vi.fn>; removeItem: ReturnType<typeof vi.fn> };
@@ -52,7 +52,7 @@ it("consumes a durable update marker by restoring every saved session in manual 
   values.set(boot.MACHINE_UPDATE_HOLD, "1");
   boot.bootResume();
   expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, true, snap.at);
-  expect(f.loadDrafts).toHaveBeenCalledExactlyOnceWith({ kami: "Unsent words" });
+  expect(f.loadDrafts).toHaveBeenCalledExactlyOnceWith({ kami: "Unsent words" }, undefined, undefined);
   // nothing of this boot is saved yet, and the old snapshot still holds the waiting issue lanes' queue (item 259): the marker stays
   expect(values.has(boot.MACHINE_UPDATE_HOLD)).toBe(true);
   expect(f.storeSubscribe).not.toHaveBeenCalled();
