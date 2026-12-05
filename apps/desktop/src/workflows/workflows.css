@@ -152,6 +152,11 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* item 273: an ask, a wait or an if is the run's own doing, not a message to the agent, so it reads quieter */
+.wf-steps li.wf-step-flow {
+  color: var(--muted);
+  font-style: italic;
+}
 .wf-allow {
   display: flex;
   align-items: center;

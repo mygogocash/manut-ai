@@ -37,4 +37,5 @@ export const make: Record<keyof typeof en, string> = {
   "make.fail.rate_limited": "このコンピューターからの試行が多すぎます。1 分待ってからもう一度お試しください。",
   "make.fail.unavailable": "今はワークスペースを作れませんでした。1 分後にもう一度お試しください。",
   "make.failed": "うまくいきませんでした。もう一度お試しください。",
+  "make.fail.too_many_from_here": "Manut AI が今日このネットワークから作れる新しいワークスペースの数に達しました。明日もう一度お試しください。",
 };

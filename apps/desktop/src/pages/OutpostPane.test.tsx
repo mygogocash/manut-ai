@@ -95,7 +95,7 @@ describe("the Outposts box", () => {
   it("says why a registration did not happen", () => {
     expect(registeredError("registered")).toBeNull();
     expect(registeredError("owner_only")).toBe("Only the workspace's owner can add this Mac.");
-    expect(registeredError("too_many")).toBe("Your workspace already has 20 outposts. Ask your operator to remove one.");
+    expect(registeredError("too_many")).toBe("You already have 20 outposts. Remove one you no longer use, then add this Mac.");
     expect(registeredError("offline")).toBe("Offline: the Manut AI API cannot be reached.");
     expect(registeredError("keychain")).toBe("This Mac's key could not be kept in the keychain, so it is not set up. Try again.");
     expect(registeredError("left")).toBe("You no longer have access to this workspace, so this Mac was not added.");

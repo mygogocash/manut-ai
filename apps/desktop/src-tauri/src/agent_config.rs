@@ -394,7 +394,24 @@ fn codex(home: &Path, project: Option<&Path>, env: &dyn Fn(&str) -> Option<Strin
     if let Some(p) = project {
         let root = acp_mcp::repository_root(home, p);
         let on = if codex_trusts(&config, &root) { "on" } else { "ask" };
-        servers.extend(codex_servers(&p.join(".codex").join("config.toml"), "project", on));
+        // Codex layers the `.codex/config.toml` of every folder from the project root down to the session's folder, so a name
+        // the root defines is taken for a session started in a subfolder too. A deeper file's entry of the same name replaces the
+        // shallower one in this list, as it overlays it in Codex. Both are compared by real path (`/var` is `/private/var` on a
+        // Mac); a root that is not above `p` leaves `p` itself.
+        let real = |d: &Path| d.canonicalize().unwrap_or_else(|_| d.to_path_buf());
+        let (real_p, real_root) = (real(p), real(&root));
+        let mut chain: Vec<PathBuf> = if real_p.starts_with(&real_root) {
+            real_p.ancestors().take_while(|a| a.starts_with(&real_root)).map(Path::to_path_buf).collect()
+        } else {
+            vec![p.to_path_buf()]
+        };
+        chain.reverse();
+        for folder in chain {
+            for s in codex_servers(&folder.join(".codex").join("config.toml"), "project", on) {
+                servers.retain(|e| !(e.from == "project" && e.name == s.name));
+                servers.push(s);
+            }
+        }
         skills.extend(skills_in(&p.join(".agents").join("skills"), "project", None));
     }
     for (name, root) in codex_plugins(&dir, &config) {
@@ -798,6 +815,20 @@ pub fn install_root(home: &Path, agent: &str, env: &dyn Fn(&str) -> Option<Strin
 pub fn read(home: &Path, project: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> Vec<AgentConfig> {
     let project = project.filter(|p| p.is_absolute() && p.is_dir());
     vec![claude(home, project, env), codex(home, project, env), gemini(home, project, env), grok(home, project, env)]
+}
+
+/// [`read`] for one agent (`claude`, `codex`, `gemini` or `grok`), for a session about to start in `project`: what it already
+/// has, which the app's own servers are not handed beside under a name of the same (`mcp_servers::taken_for`). `None` for an
+/// agent whose lists are not read here.
+pub fn read_one(agent: &str, home: &Path, project: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> Option<AgentConfig> {
+    let project = project.filter(|p| p.is_absolute() && p.is_dir());
+    match agent {
+        "claude" => Some(claude(home, project, env)),
+        "codex" => Some(codex(home, project, env)),
+        "gemini" => Some(gemini(home, project, env)),
+        "grok" => Some(grok(home, project, env)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1610,6 +1641,29 @@ mod tests {
         let moved = said(elsewhere.to_string_lossy().into_owned());
         assert_eq!(triples(&gemini(&home, Some(&proj), &moved).servers), [("a", "home", "on")]);
         assert_eq!(triples(&gemini(&home, Some(&proj), &no_env).servers), [("a", "home", "ask")]);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// CodeRabbit's finding on #398: Codex layers the config of every folder from the project root down to the session's, so a
+    /// name the root defines is listed (and so taken) for a session started in a subfolder, and a deeper entry replaces it.
+    #[test]
+    fn codex_lists_the_servers_of_every_folder_from_the_project_root_down_to_the_session_folder() {
+        let home = temp_home("codex-ancestors");
+        let repo = home.join("shop");
+        let sub = repo.join("web/admin");
+        fs::create_dir_all(&sub).unwrap();
+        let git = std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().expect("git runs");
+        assert!(git.success());
+        put(&repo, ".codex/config.toml", "[mcp_servers.inventory]\ncommand = \"a\"\n\n[mcp_servers.both]\ncommand = \"a\"\n");
+        let names = |at: &Path| rows(&codex(&home, Some(at), &no_env).servers).into_iter().map(|r| (r.0, r.1)).collect::<Vec<_>>();
+        let expect = |v: &[(&str, &'static str)]| v.iter().map(|(n, f)| (n.to_string(), *f)).collect::<Vec<_>>();
+        // a nested start with no file of its own still names the root's servers
+        assert_eq!(names(&sub), expect(&[("both", "project"), ("inventory", "project")]));
+        // a nested file adds its own, and a name in both is listed once
+        put(&sub, ".codex/config.toml", "[mcp_servers.both]\ncommand = \"b\"\n\n[mcp_servers.local]\ncommand = \"b\"\n");
+        assert_eq!(names(&sub), expect(&[("inventory", "project"), ("both", "project"), ("local", "project")]));
+        // a start at the root does not read the folder below it
+        assert_eq!(names(&repo), expect(&[("both", "project"), ("inventory", "project")]));
         let _ = fs::remove_dir_all(home);
     }
 

@@ -2,7 +2,7 @@
 // test run (src/app/shellSwitch.ts), so OwnerApp.test.tsx keeps checking `/app/` exactly as it is without the shell. Here the
 // app's views sit in the shell's places: Today and Needs you under Home, Chat under Manut, Workspaces and Your machines
 // under More, with Back from a view opened from another, and the words name a workspace, never a shop.
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { practiceBackend } from "../src/app/mac/practice";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
@@ -10,10 +10,10 @@ import { OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
 import { MOBILE_SHELL } from "../src/app/shellSwitch";
 import { en as s } from "../src/app/strings";
 
-function draw(view: ShellView, signedIn = true) {
+function draw(view: ShellView, signedIn = true, mode: "fake" | "live" = "live") {
   const pretend = practiceBackend();
   return render(
-    <OwnerShell s={s} view={view} signedIn={signedIn} waiting={3} practice={null} body={<p data-testid="view-body">the view</p>} mac={{ backend: pretend, practice: pretend }} />,
+    <OwnerShell s={s} view={view} signedIn={signedIn} waiting={3} practice={null} mode={mode} body={<p data-testid="view-body">the view</p>} mac={{ backend: pretend, practice: pretend }} />,
   );
 }
 
@@ -34,7 +34,7 @@ describe("the switch", () => {
 
 describe("the shell's places", () => {
   it("puts Today and Needs you under Home, Chat under Manut, and Workspaces and Your machines under More", () => {
-    expect((["today", "needs", "chat", "shops", "mac", "more"] as const).map(tabOfView)).toEqual(["home", "home", "manut", "more", "more", "more"]);
+    expect((["today", "needs", "chat", "shops", "mac", "more"] as const).map((v) => tabOfView(v))).toEqual(["home", "home", "manut", "more", "more", "more"]);
   });
 
   it("draws the view's own content under the shell's title and tab", () => {
@@ -87,18 +87,18 @@ describe("the shell's places", () => {
     expect(window.location.hash).toBe("#more");
   });
 
-  it("lists Workspaces and Your machines on More, and names no shop", () => {
+  it("lists Needs you, Workspaces and Your machines as tiles on More, and names no shop", () => {
     draw("more");
-    const more = screen.getByTestId("shell-more");
-    expect(within(more).getAllByRole("button").map((b) => b.textContent)).toEqual([s.shell.workspaces, s.tabs.mac]);
-    fireEvent.click(screen.getByTestId("shell-more-shops"));
+    const grid = screen.getByTestId("more-grid");
+    expect([...grid.querySelectorAll(".mh-tile .mh-title")].map((t) => t.textContent)).toEqual([s.tabs.needs, s.shell.workspaces, s.tabs.mac]);
+    fireEvent.click(screen.getByTestId("more-tile-shops"));
     expect(window.location.hash).toBe("#shops");
     expect(document.body.textContent).not.toMatch(/shop/i);
   });
 
   it("offers Workspaces only once signed in, and Your machines always", () => {
     draw("more", false);
-    expect(within(screen.getByTestId("shell-more")).getAllByRole("button").map((b) => b.textContent)).toEqual([s.tabs.mac]);
+    expect([...screen.getByTestId("more-grid").querySelectorAll(".mh-tile .mh-title")].map((t) => t.textContent)).toEqual([s.tabs.mac]);
     expect(screen.queryByTestId("shell-row-shops")).toBeNull();
     expect(screen.getByTestId("shell-row-mac")).toBeTruthy();
   });
@@ -106,8 +106,67 @@ describe("the shell's places", () => {
   it("keeps the drawer's rows, with what waits counted on Needs you", () => {
     draw("today");
     const rows = [...screen.getByTestId("shell-drawer").querySelectorAll("[data-testid^=shell-row-]")].map((el) => el.getAttribute("data-testid"));
-    expect(rows).toEqual(["shell-row-today", "shell-row-needs", "shell-row-chat", "shell-row-shops", "shell-row-mac"]);
+    expect(rows).toEqual(["shell-row-today", "shell-row-needs", "shell-row-chat", "shell-row-shops", "shell-row-mac", "shell-row-more"]);
     expect(within(screen.getByTestId("shell-row-needs")).getByText("3")).toBeTruthy();
+  });
+});
+
+describe("pinning from More (item 339)", () => {
+  const pin = (id: string) => {
+    fireEvent.click(screen.getByTestId(`more-options-${id}`));
+    fireEvent.click(screen.getByTestId(`more-pin-${id}`));
+  };
+
+  it("writes nothing to storage until a person pins, then keeps the pin in its one allowlisted key", async () => {
+    draw("more");
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+    pin("machines");
+    expect(screen.getByTestId("shell-tab-pin:machines")).toBeTruthy();
+    await waitFor(() => expect(localStorage.length).toBe(1));
+    expect(localStorage.key(0)).toBe("manut.mobile.prefs.v1");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("keeps the pins of Practice mode in memory and writes nothing, even after a pin", () => {
+    draw("more", true, "fake");
+    pin("needs");
+    expect(screen.getByTestId("shell-tab-pin:needs")).toBeTruthy();
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("makes a pinned view a tab of its own, with no Back, and the pinned Needs you carries its count", () => {
+    draw("more", true, "fake");
+    pin("needs");
+    expect(within(screen.getByTestId("shell-tab-pin:needs")).getByText("3")).toBeTruthy();
+    expect(tabOfView("needs", new Set(["needs"]))).toBe("pin:needs");
+    expect(tabOfView("shops", new Set(["needs"]))).toBe("more");
+    expect(tabOfView("mac", new Set(["machines"]))).toBe("pin:machines");
+  });
+
+  it("asks which to replace for a third, and Needs you opened from a tile goes Back to More", () => {
+    draw("more", true, "fake");
+    pin("needs");
+    pin("shops");
+    pin("machines");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("more-replace-needs"));
+    expect(screen.queryByTestId("shell-tab-pin:needs")).toBeNull();
+    expect(screen.getByTestId("shell-tab-pin:machines")).toBeTruthy();
+    expect(screen.getByTestId("shell-tab-pin:shops")).toBeTruthy();
+  });
+
+  it("opens a tile's view by its address", () => {
+    draw("more", true, "fake");
+    fireEvent.click(screen.getByTestId("more-tile-needs"));
+    expect(window.location.hash).toBe("#needs");
+  });
+
+  it("leaves Search and Settings out until item 340", () => {
+    draw("more");
+    expect(screen.queryByTestId("more-search")).toBeNull();
+    expect(screen.queryByTestId("more-settings")).toBeNull();
   });
 });
 

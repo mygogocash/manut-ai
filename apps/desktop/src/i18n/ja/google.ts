@@ -69,6 +69,7 @@ export const google: Record<keyof typeof en, string> = {
   "google.err.month": "終わった月を選んでください。",
   "google.err.paused": "チームが一時停止中のため、Ton は新しい作業を始めません。チームを再開してから、もう一度頼んでください。",
   "google.err.memberOff": "このワークスペースでは Ton がオフになっています。",
+  "google.err.memberPaused": "Ton が一時停止中のため、新しい作業は始めません。マイチームで Ton を再開してから、もう一度頼んでください。",
   "google.err.consent": "オーナーが許可するまで、Ton はこのワークスペースのクラウド作業をできません。",
   "google.err.switchedOff": "クラウド作業は今のところオフです。",
   "google.err.failed": "うまくいきませんでした。少し待ってからもう一度お試しください。",

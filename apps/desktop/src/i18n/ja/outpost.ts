@@ -33,4 +33,5 @@ export const outpost: Record<keyof typeof en, string> = {
   "outpost.err.failed": "うまくいきませんでした。もう一度お試しください。",
   "outpost.err.left": "このワークスペースにはもう入れないため、このMacは追加されませんでした。",
   "outpost.err.noShop": "あなたのアカウントにはまだワークスペースが結び付いていないため、このMacが働くワークスペースはありません。",
+  "outpost.err.tooManyOwn": "アウトポストはすでに20件あります。使っていないものを1件削除してから、このMacを追加してください。",
 };

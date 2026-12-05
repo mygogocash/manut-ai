@@ -9,6 +9,7 @@ export { CapsuleGlyph, StatusCapsule } from "./StatusCapsule";
 export { capsuleOf, type CapsuleState } from "./capsule";
 export { LiveRing } from "./Live";
 export { Popover } from "./Popover";
+export { Progress, progressShare } from "./Progress";
 export * from "./icons";
 export { SourceIcon } from "./SourceIcon";
 export { ModelIcon } from "./ModelIcon";
