@@ -14,8 +14,13 @@ import "./mission.css";
 import { t } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
 import type { Job } from "../runtime/mission";
+import { isBridgeError } from "../lib/protocol";
+import { canStopJobs } from "../lib/shops";
+import { runtimeKind } from "../runtime";
 import { getStore, useStore } from "../state/store";
 import { ArrowLeft, IconButton } from "../ui";
+import { Composer } from "../chat/parts/Composer";
+import type { Bot } from "../lib/protocol";
 import { MenuPageFrame } from "./MenuPage";
 import { sendAsk } from "./home";
 import { RoutineFormView } from "./CustomizePage";
@@ -56,19 +61,28 @@ export interface JobViewProps {
   replay: ReplayUi;
   onReplay: () => void;
   onOpenReplay: (job: string) => void;
-  /** the question typed about the job, and why the last one did not go (the box keeps its words) */
-  ask: string;
-  onAsk: (text: string) => void;
-  onSubmitAsk: () => void;
+  /** a question about the job, typed in the chat's box: true once it went (the box then clears), false when it did not (the
+   *  box keeps its words), and why the last one did not go */
+  onAsk: (text: string) => Promise<boolean>;
   askError?: string | null;
-  asking?: boolean;
   onCopy: () => void;
   /** how the last Copy trace went */
   copy: "idle" | "done" | "failed";
+  /** Stop, while the job runs, for the owner of its shop: absent for a helper (the team is its owner's), so no Stop is drawn. */
+  stop?: StopProps;
   /** Do it again with a note, for a job whose view says `redo`: the note box, and how the last ask went */
   redo?: RedoState;
   onRedo?: (change: "open" | "cancel" | "send") => void;
   onRedoNote?: (note: string) => void;
+}
+
+/** What Stop shows. `note` is how the last stop went and stays after the read shows the job cancelled; `error` is the runtime's
+ *  own words when the stop did not go (the job is then still shown as it was read). */
+export interface StopProps {
+  onStop: () => void;
+  stopping: boolean;
+  note: "stopped" | "already" | null;
+  error: string | null;
 }
 
 /** Do it again with a note on the job view: whether the note box is open, its words, and how the last ask went (`going` while the
@@ -94,11 +108,6 @@ export const jobQuestion = (title: string, question: string): string => t("job.a
 function Chevron() {
   return (
     <Icon name="chevron-right" />
-  );
-}
-function SendGlyph() {
-  return (
-    <Icon name="arrow-up" />
   );
 }
 
@@ -268,6 +277,8 @@ export function JobView(p: JobViewProps) {
     );
 
   const j = p.load.value;
+  // The key the box keeps its unsent words under (drafts.ts): this job's, so a half-typed question about one job is not offered on another.
+  const askBot: Bot = { name: `job:${j.id}`, display_name: p.who, is_default: false, model: "", provider: "", description: "", status: "online", running: false };
   const { day, chips } = timeline(j.steps, p.nowMs);
   const rows = traceRows(j.trace);
   const total = traceTotal(j.trace);
@@ -322,7 +333,12 @@ export function JobView(p: JobViewProps) {
                 <span className="mut">{t("job.took")}</span> <span className="v" data-testid="job-took">{tookText(j.tookSeconds)}</span>
               </span>
             )}
-            <button type="button" className="chip first" aria-expanded={p.panel === "wrong"} onClick={() => toggle("wrong")} data-testid="job-wrong">
+            {p.stop && j.stage === "working" && (
+              <button type="button" className="chip first" onClick={p.stop.onStop} disabled={p.stop.stopping} data-testid="job-stop">
+                {p.stop.stopping ? t("job.stopping") : t("job.stop")}
+              </button>
+            )}
+            <button type="button" className={p.stop && j.stage === "working" ? "chip" : "chip first"} aria-expanded={p.panel === "wrong"} onClick={() => toggle("wrong")} data-testid="job-wrong">
               {t("job.wrong")}
             </button>
             {j.again && (
@@ -331,6 +347,16 @@ export function JobView(p: JobViewProps) {
               </button>
             )}
           </div>
+          {p.stop?.note && (
+            <p className="hint" role="status" data-testid="job-stop-note">
+              {t(p.stop.note === "stopped" ? "job.stopped" : "job.stopAlready")}
+            </p>
+          )}
+          {p.stop?.error && (
+            <p className="err" role="alert" data-testid="job-stop-error">
+              {p.stop.error}
+            </p>
+          )}
           {j.redo && p.redo && (
             <RedoBox redo={p.redo} who={p.who || j.bot} onRedo={p.onRedo} onRedoNote={p.onRedoNote} />
           )}
@@ -354,38 +380,30 @@ export function JobView(p: JobViewProps) {
             </p>
           )}
         </div>
-        <form
-          className="ask follow"
-          onKeyDown={holdImeEnter}
-          onSubmit={(e) => {
-            e.preventDefault();
-            p.onSubmitAsk();
-          }}
-        >
-          <label className="vh" htmlFor="job-follow">
-            {t("job.ask")}
-          </label>
-          <input
-            id="job-follow"
-            className="askin"
-            type="text"
-            autoComplete="off"
-            value={p.ask}
+        {/* The chat's own box (item 306), not a second one: the same surface, Send and keys as Home's and every member's. Its
+            words go to the member who did the job, about this job, through the one send path (sendAsk). A send that could not go
+            answers false, so the box keeps what was typed and the reason shows under it. */}
+        <div className="ask follow" data-testid="job-ask-box">
+          <Composer
+            key={j.id}
+            bot={askBot}
+            running={false}
+            offline={false}
+            steers={false}
+            rows
+            autoFocus={false}
             placeholder={t("job.ask")}
-            onChange={(e) => p.onAsk(e.target.value)}
-            data-testid="job-ask"
+            label={t("job.ask")}
+            onSend={(text) => p.onAsk(text)}
+            onSendFiles={undefined}
+            onStop={() => undefined}
           />
-          <div className="askrow">
-            <button type="submit" className="send" aria-label={t("cmp.send")} title={t("cmp.send")} disabled={!p.ask.trim() || p.asking} data-testid="job-ask-send">
-              <SendGlyph />
-            </button>
-          </div>
           {p.askError && (
             <p className="err" role="alert" data-testid="job-ask-error">
               {t("card.notSent", { error: p.askError })}
             </p>
           )}
-        </form>
+        </div>
       </div>
       {p.hood && (
         <aside className="side2" aria-label={t("job.hood")} data-testid="job-hoodpanel">
@@ -460,10 +478,13 @@ export function JobPage() {
   const [routine, routineDispatch] = useReducer(routinesReduce, ROUTINES_START);
   const [routineAdded, setRoutineAdded] = useState(false);
   const [replay, setReplay] = useState<ReplayUi>(REPLAY_START);
-  const [ask, setAsk] = useState("");
-  const [asking, setAsking] = useState(false);
+  const asking = useRef(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
+  const [stopping, setStopping] = useState(false);
+  const [stopNote, setStopNote] = useState<"stopped" | "already" | null>(null);
+  const [stopError, setStopError] = useState<string | null>(null);
+  // A stop has the job read again, whatever the runtime answered, so the page shows what it now holds.
   const [redo, setRedo] = useState<RedoState>(REDO_IDLE);
   // The job the page shows now, for a redo that settles after the person moved to another one.
   const shown = useRef<string | null>(id);
@@ -484,6 +505,9 @@ export function JobPage() {
     routineDispatch({ type: "reset" });
     setReplay(REPLAY_START);
     setCopy("idle");
+    setStopping(false);
+    setStopNote(null);
+    setStopError(null);
     setRedo(REDO_IDLE);
   }, [id, guard]);
   useEffect(() => {
@@ -521,20 +545,39 @@ export function JobPage() {
     setReads((n) => n + 1);
   };
 
-  const submit = async () => {
-    const words = ask.trim();
-    if (!job || !words || asking) return;
-    setAsking(true);
+  const submit = async (text: string): Promise<boolean> => {
+    const words = text.trim();
+    if (!job || !words || asking.current) return false;
+    asking.current = true;
     setAskError(null);
     // The store reports a failed request only through lastError: clear it, then look after the call, as Home does.
     const store = getStore();
     store.dispatch({ type: "error", message: null });
-    // A new conversation with whoever the runtime says takes questions about the job: the member, or Buddy on Connected, where a
-    // member has no conversations.
+    // A new conversation with whoever the runtime says takes questions about the job: the member, or Manut on Connected,
+    // where a member has no conversations (item 238g's `askTo`).
     const sent = await sendAsk(s, { to: "thread", bot: job.askTo ?? job.bot }, jobQuestion(job.title, words));
-    setAsking(false);
-    if (sent) setAsk("");
-    else setAskError(store.getState().lastError || t("card.notTaken"));
+    asking.current = false;
+    if (!sent) setAskError(store.getState().lastError || t("card.notTaken"));
+    return !!sent;
+  };
+
+  // A shop the person only helps at has its jobs' stops with its owner, and a connected person with no shop has no team to stop.
+  const mayStop = canStopJobs(s.shops, runtimeKind() === "http");
+  const stopJob = async () => {
+    if (!job || stopping) return;
+    setStopping(true);
+    const current = guard.ticket();
+    setStopNote(null);
+    setStopError(null);
+    try {
+      const r = await getStore().actions.missionStop(job.id);
+      if (current()) setStopNote(r.already ? "already" : "stopped");
+    } catch (e) {
+      if (current()) setStopError(isBridgeError(e) && typeof e.message === "string" && e.message ? e.message : t("rt.change.noReply"));
+    }
+    if (!current()) return;
+    setStopping(false);
+    setReads((n) => n + 1);
   };
 
   /** Opens one panel and closes the other. Something was wrong starts afresh once its last correction went; Do this whenever
@@ -634,16 +677,11 @@ export function JobPage() {
       replay={replay}
       onReplay={() => void replayJob()}
       onOpenReplay={(to) => s.openJob(to)}
-      ask={ask}
-      onAsk={(words) => {
-        setAsk(words);
-        setAskError(null);
-      }}
-      onSubmitAsk={() => void submit()}
+      onAsk={submit}
       askError={askError}
-      asking={asking}
       onCopy={() => void copyTrace()}
       copy={copy}
+      stop={!mayStop ? undefined : { onStop: () => void stopJob(), stopping, note: stopNote, error: stopError }}
       redo={redo}
       onRedo={(change) => {
         if (change === "open") setRedo({ ...REDO_IDLE, open: true });
