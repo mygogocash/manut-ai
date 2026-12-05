@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TeamState } from "../runtime/mission";
-import { sharedPause, useSharedPause } from "./pauseShared";
+import type { Load } from "./load";
+import { adoptShared, pageRead, sharedPause, useSharedPause } from "./pauseShared";
 
 const paused: TeamState = { paused: true, since: 1_000, members: ["nam"], routines: 0, running: [], holds: "team" };
 /** Two shops of one owner, as `shops.current` names them. */
@@ -151,5 +152,41 @@ describe("an operation outranks the reads that were on their way when it answere
     sharedPause.settle(paused, A);
     expect(heard).toHaveBeenCalledTimes(1);
     off();
+  });
+});
+
+describe("what My team keeps of a read of its own, and of the shared place (CodeRabbit, 5 Dec 2026)", () => {
+  const working: TeamState = { ...paused, paused: false, since: null };
+  const refused: Load<TeamState> = { kind: "unavailable", code: "unavailable", message: "Try again in a moment." };
+  const read = (value: TeamState): Load<TeamState> => ({ kind: "ready", value });
+
+  it("keeps its own answer while no operation answered meanwhile, whatever the shared place holds", () => {
+    expect(pageRead(read(paused), { fresh: true, seen: working, latest: working })).toEqual(read(paused));
+  });
+
+  it("takes the shared team when an operation answered while the read was out, whether the read worked or failed", () => {
+    expect(pageRead(read(working), { fresh: false, seen: working, latest: paused })).toEqual(read(paused));
+    expect(pageRead(refused, { fresh: false, seen: working, latest: paused })).toEqual(read(paused));
+    // with nothing shared to take, an outrun read keeps what the page has
+    expect(pageRead(refused, { fresh: false, seen: null, latest: null })).toBeNull();
+  });
+
+  it("says its own failure over a shared team that was there before the read began: that older team is no answer to it", () => {
+    // the team was read unpaused, then paused elsewhere, and the page's read of it and the banner's were both refused
+    expect(pageRead(refused, { fresh: true, seen: working, latest: working })).toEqual(refused);
+    expect(pageRead(refused, { fresh: true, seen: null, latest: null })).toEqual(refused);
+  });
+
+  it("takes the team another place read while its own read was out and failed, not a \"could not read\" over it", () => {
+    expect(pageRead(refused, { fresh: true, seen: working, latest: paused })).toEqual(read(paused));
+    expect(pageRead(refused, { fresh: true, seen: null, latest: paused })).toEqual(read(paused));
+  });
+
+  it("takes a shared team that changed over an older team or a failed read, and waits while its own first read is out", () => {
+    expect(adoptShared(read(working), paused)).toBe(paused);
+    expect(adoptShared(refused, paused)).toBe(paused);
+    expect(adoptShared({ kind: "loading" }, paused)).toBeNull();
+    expect(adoptShared(read(paused), paused)).toBeNull();
+    expect(adoptShared(refused, null)).toBeNull();
   });
 });

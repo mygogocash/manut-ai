@@ -19,6 +19,7 @@
 // runtime has it.
 import { useSyncExternalStore } from "react";
 import type { TeamState } from "../runtime/mission";
+import type { Load } from "./load";
 
 /** The shop a team is of: the one the switcher shows (`shops.current`), or null where the runtime shows no shops. */
 export type PauseShop = string | null;
@@ -69,6 +70,24 @@ export const sharedPause = {
     return () => void listeners.delete(fn);
   },
 };
+
+/** What My team keeps once a read of its own answers, or null to keep what it has. Its own answer, while it worked and no operation has
+ *  answered for the shop since it began (`fresh`). The shared team, when an operation answered meanwhile, whose answer is the team; or when the
+ *  read failed and another place (the banner) put the shop's team in the shared place while it was out (`seen` is what was there as it began),
+ *  so a "could not read" is not drawn over a team that was just read. Its own failure otherwise: a shared team that was there before the read
+ *  began is no answer to it, and taking it would hide that the read failed behind an older team (CodeRabbit, 5 Dec 2026). */
+export function pageRead(r: Load<TeamState>, i: { fresh: boolean; seen: TeamState | null; latest: TeamState | null }): Load<TeamState> | null {
+  if (i.fresh && r.kind === "ready") return r;
+  if (i.latest && (!i.fresh || i.latest !== i.seen)) return { kind: "ready", value: i.latest };
+  return i.fresh ? r : null;
+}
+
+/** The shared team My team takes in place of its own when the shared place changes, or null to keep its own. A page that could not read takes
+ *  it, as one that holds an older team does; a page still loading waits for its own read, which follows at once (CodeRabbit, 5 Dec 2026). */
+export function adoptShared(state: Load<TeamState>, latest: TeamState | null): TeamState | null {
+  if (!latest || state.kind === "loading") return null;
+  return state.kind === "ready" && state.value === latest ? null : latest;
+}
 
 /** The team's state for the shop a place is drawing, and null for a shop whose team nobody has read, whatever another shop's holds. */
 export function useSharedPause(shop: PauseShop): TeamState | null {

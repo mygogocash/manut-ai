@@ -50,7 +50,7 @@ import { LookEditor } from "./LookEditor";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
 import { goneOut, jobsLine, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, routinesLine, type PauseUi } from "./pause";
-import { sharedPause, useSharedPause } from "./pauseShared";
+import { adoptShared, pageRead, sharedPause, useSharedPause } from "./pauseShared";
 import { useJobs } from "./RecentWork";
 import { asksOf, memberActions, memberStatus, tryAction, type MemberAction, type MemberMenuItem, type MemberStatus } from "./team";
 import { teamLine, type TeamLine } from "./teamLine";
@@ -959,16 +959,13 @@ function ShopTeam({ shop }: { shop: string | null }) {
     if (helped || !online || unsure) return;
     let live = true;
     const at = sharedPause.mark(shop);
+    // The shared team as the read begins: one put there while it is out (the banner's read) stands in for a read of the page's own that fails.
+    const seen = sharedPause.get(shop);
     void load(() => getStore().actions.teamState()).then((r) => {
       if (!live) return;
-      const fresh = sharedPause.since(at);
-      if (fresh && r.kind === "ready") return setState(r);
-      // An operation answered while this read was on its way, whose answer is the team; or this read failed while another place (the banner)
-      // has the same shop's team: the page takes the shared one rather than an older team, or a "could not read" over a team that was read
-      // (CodeRabbit, 5 Dec 2026).
-      const newer = sharedPause.get(shop);
-      if (newer) setState({ kind: "ready", value: newer });
-      else if (fresh) setState(r);
+      // An operation that answered while this read was on its way, or the banner's read, may be newer than what this read says (pauseShared.ts)
+      const next = pageRead(r, { fresh: sharedPause.since(at), seen, latest: sharedPause.get(shop) });
+      if (next) setState(next);
     });
     return () => {
       live = false;
@@ -988,10 +985,9 @@ function ShopTeam({ shop }: { shop: string | null }) {
     // The shared place as it is now, not as this render saw it: when the page's own team has changed too, the effect above has just put it
     // there, and the older team this render saw would be handed back to the page, for that effect to put there again, for ever. Practice's
     // Pause everyone did exactly that, until the page said it did not load.
-    // A read of the page's own that failed is replaced as well: the banner's read of the same shop, or an operation's answer, is the team
-    // (CodeRabbit, 5 Dec 2026). A page still loading waits for its own read, which follows at once.
-    const latest = sharedPause.get(shop);
-    if (latest && state.kind !== "loading" && latest !== (state.kind === "ready" ? state.value : null)) setState({ kind: "ready", value: latest });
+    // A read of the page's own that failed is replaced as well (pauseShared.ts `adoptShared`).
+    const latest = adoptShared(state, sharedPause.get(shop));
+    if (latest) setState({ kind: "ready", value: latest });
     // only when the shared team changes: the page's own state is copied out above, and taking it back on every change of that would loop
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shared]);
