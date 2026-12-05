@@ -1,0 +1,79 @@
+// An add whose reply did not come (teamAdd.ts; item 327, "Add a member"): the team is read again before the add is called refused, where
+// the refusal leaves the member's place open, and a member the read lists is one the add made (CodeRabbit, 5 Dec 2026).
+import { describe, expect, it, vi } from "vitest";
+import type { TeamState } from "../runtime/mission";
+import { AddUnsure, settledAdd } from "./teamAdd";
+
+const team = (members: string[]): TeamState => ({ paused: false, since: null, members, routines: 0, running: [], holds: "team", templates: [] });
+const refusal = (code: string, message = "No reply from the API. Checking whether it changed.") => Object.assign(new Error(message), { code });
+
+describe("an add that was refused", () => {
+  it.each(["internal", "refused", "owner_only", "offline", "signed_out", "approval_required"])("says %s as it is, with no read: the code says nothing was made", async (code) => {
+    const reread = vi.fn(async () => team(["nam"]));
+    const said = refusal(code);
+    await expect(settledAdd("nam", said, reread)).rejects.toBe(said);
+    expect(reread).not.toHaveBeenCalled();
+  });
+
+  it("says a refusal with no code as it is, with no read", async () => {
+    const reread = vi.fn(async () => team(["nam"]));
+    const said = new Error("boom");
+    await expect(settledAdd("nam", said, reread)).rejects.toBe(said);
+    await expect(settledAdd("nam", "plain text", reread)).rejects.toBe("plain text");
+    await expect(settledAdd("nam", null, reread)).rejects.toBeNull();
+    expect(reread).not.toHaveBeenCalled();
+  });
+});
+
+describe("an add that got no reply", () => {
+  it("is an add that went through when the team, read again, lists the member: the team as it now is is the answer", async () => {
+    const now = team(["pim", "nam"]);
+    const reread = vi.fn(async () => now);
+    await expect(settledAdd("nam", refusal("unavailable"), reread)).resolves.toBe(now);
+    expect(reread).toHaveBeenCalledTimes(1);
+  });
+
+  it("is the refusal itself when the team, read again, does not list the member: nothing was made", async () => {
+    const said = refusal("unavailable");
+    await expect(settledAdd("nam", said, async () => team(["pim"]))).rejects.toBe(said);
+  });
+
+  it("is checked the same way when the connection closed while the add was out: the runtime may have taken it (CodeRabbit, 5 Dec 2026)", async () => {
+    const now = team(["nam"]);
+    await expect(settledAdd("nam", refusal("disconnected", "bridge connection closed"), async () => now)).resolves.toBe(now);
+    // with the connection still down the read fails too, and the add is not known, not "nothing was created"
+    const out = settledAdd("nam", refusal("disconnected", "bridge connection closed"), async () => {
+      throw refusal("disconnected", "bridge is not connected");
+    });
+    await expect(out).rejects.toBeInstanceOf(AddUnsure);
+  });
+
+  it("is not known when the team cannot be read either, and says so in the add's own words", async () => {
+    const out = settledAdd("nam", refusal("unavailable", "No reply from the API."), async () => {
+      throw refusal("unavailable");
+    });
+    await expect(out).rejects.toBeInstanceOf(AddUnsure);
+    await expect(out).rejects.toMatchObject({ name: "AddUnsure", message: "No reply from the API." });
+  });
+});
+
+describe("an add of a member that is there already", () => {
+  it.each(["already_on", "not_found"])("is an add that went through when %s and the team lists the member: an earlier try or another device made it", async (code) => {
+    const now = team(["nam"]);
+    await expect(settledAdd("nam", refusal(code, "This member is already on the team."), async () => now)).resolves.toBe(now);
+  });
+
+  it.each(["already_on", "not_found"])("is the refusal itself when %s and the team does not list the member: there is no such member to add", async (code) => {
+    const said = refusal(code);
+    await expect(settledAdd("nam", said, async () => team([]))).rejects.toBe(said);
+  });
+});
+
+describe("AddUnsure", () => {
+  it("is an Error with the add's message, or none when the refusal had none", () => {
+    expect(new AddUnsure({ message: "gone" })).toBeInstanceOf(Error);
+    expect(new AddUnsure({ message: "gone" }).message).toBe("gone");
+    expect(new AddUnsure(null).message).toBe("");
+    expect(new AddUnsure({ message: 3 }).message).toBe("");
+  });
+});

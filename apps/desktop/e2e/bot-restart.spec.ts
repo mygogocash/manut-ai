@@ -2,7 +2,7 @@
 // gateway serves Kami, Friren and Hermes; OMH TUI runs its own, as on the owner's Mac). The member rows of the old
 // sidebar had the Restart menu; it is on the Team page now (a member's ⋯ menu, where the runtime can restart, and the
 // restart line under the row):
-// 1. a member's menu has Restart after Pin to top (Start for an offline member, who has no New thread);
+// 1. a member's menu has Restart after Pin to top (Start for an offline member, who has no Message);
 // 2. an idle bot restarts on the first press with no confirm and no --yes; every member on its gateway reads "Restarting"
 //    on Team, and is normal again once the bridge says the bot is attached;
 // 3. a busy bot: Hermes refuses and names the work; the row shows those lines with Cancel first, then
@@ -87,11 +87,14 @@ test.beforeEach(async () => {
 });
 
 for (const theme of ["dark", "light"] as const) {
-  test(`a member's menu on Team has New thread, Edit look, Pin to top, then Restart; an offline member's has Start (${theme})`, async ({ page }) => {
+  test(`a member's menu on Team has Message, Edit look, Pause, Pin to top, then Restart; an offline member's has Start (${theme})`, async ({ page }) => {
     await setup(page, theme);
     const menu = await menuOf(page, "friren");
-    // Edit look (item 322) second, where the team flow's menu has it, after New thread
-    await expect(menu.getByRole("menuitem")).toHaveText([/^New thread · /, "Edit look", "Pin to top", "Restart"]);
+    // the team flow's order (item 327): Message, Edit look and Pause, then what the rows had before. Pause is drawn and cannot be chosen
+    // (no runtime pauses one member alone), so it says why beside itself; this runtime has no templates, so there is no Remove.
+    await expect(menu.getByRole("menuitem")).toHaveText(["Message", "Edit look", "Pause", "Pin to top", "Restart"]);
+    await expect(menu.getByTestId("team-menu-pause-friren")).toHaveAttribute("aria-disabled", "true");
+    await expect(menu.getByTestId("team-menu-why-pause-friren")).toHaveText("Pausing one member is not built yet. Pause everyone stops the whole team.");
     // the menu stays inside the window
     const box = (await menu.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
@@ -102,7 +105,7 @@ for (const theme of ["dark", "light"] as const) {
     // be changed, and Edit look comes first
     await mock("mock.botStatus", { bot: "friren", status: "offline" });
     await expect(page.getByTestId("team-friren")).toContainText("Not connected");
-    await expect((await menuOf(page, "friren")).getByRole("menuitem")).toHaveText(["Edit look", "Pin to top", "Start"]);
+    await expect((await menuOf(page, "friren")).getByRole("menuitem")).toHaveText(["Edit look", "Pause", "Pin to top", "Start"]);
   });
 
   test(`one press restarts the host gateway: every bot on it reads Restarting together, then back (${theme})`, async ({ page }) => {
@@ -199,8 +202,8 @@ for (const theme of ["dark", "light"] as const) {
       const s = getComputedStyle(el);
       const [c, a] = [...el.querySelectorAll<HTMLElement>(".rs-act")].map((b) => getComputedStyle(b));
       // the line belongs to the member it is about: inside that member's list item, right under the row
-      const item = el.closest(".tli")!.getBoundingClientRect();
-      const row = el.closest(".tli")!.querySelector(".trow")!.getBoundingClientRect();
+      const item = el.closest("li.tt")!.getBoundingClientRect();
+      const row = el.closest("li.tt")!.querySelector(".tt-main")!.getBoundingClientRect();
       const r = el.getBoundingClientRect();
       return {
         size: s.fontSize,
