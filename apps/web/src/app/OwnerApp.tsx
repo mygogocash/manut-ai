@@ -54,7 +54,8 @@ export function tabOf(hash: string): Tab {
 
 /// The mobile shell's view the address names (item 336): a tab's view, or `#more`, which only the shell has.
 export function shellViewOf(hash: string): ShellView {
-  return hash.replace(/^#/, "") === "more" ? "more" : tabOf(hash);
+  const name = hash.replace(/^#/, "");
+  return name === "more" || name === "scheduled" || name === "customize" ? name : tabOf(hash);
 }
 
 /// The address's part after `#`, followed as it changes.
@@ -354,6 +355,7 @@ export function OwnerApp() {
             body={phase.name === "starting" ? <Loading label={s.opening} /> : shellBody}
             mac={mac}
             asks={needs?.ok ? needs.asks : []}
+            {...(phase.name === "in" ? { workspaces: { shops: phase.shops, api } } : {})}
             {...(phase.name === "in" ? { account: shellAccount(phase.shops, online && !offline, signingOut, signOutError, () => void signOut()) } : {})}
             mode={mode}
           />

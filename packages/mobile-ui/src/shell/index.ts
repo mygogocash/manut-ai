@@ -13,4 +13,5 @@ export { MemberFace } from "../frame/Face";
 export * from "../settings";
 export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
 export { moreWordsOf, type MoreWords } from "../strings/frame";
-export { MacIcon, WorkspaceIcon } from "../frame/icons";
+export { CustomizeIcon, MacIcon, ScheduledIcon, WorkspaceIcon } from "../frame/icons";
+export * from "../controls";

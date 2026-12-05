@@ -34,6 +34,9 @@ export interface HostSettings {
   person?: { name?: string; workspace?: string };
   /** The existing way to change workspace, where there is one. */
   switchWorkspace?: () => void;
+  /** The person's workspaces and the one the controls (Scheduled, Customize, Budget) work on now, where the host can switch between
+   *  them (item 344a). Drawn only when there are two or more; choosing one changes the workspace and nothing else, and sends nothing. */
+  workspaces?: { current: string; options: readonly { id: string; name: string }[]; choose: (id: string) => void };
   prefs?: SettingsPrefs;
   /** The language the app is shown in, as the app names it. Read-only: no language is switchable yet. */
   language?: string;

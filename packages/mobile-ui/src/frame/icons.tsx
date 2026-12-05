@@ -133,3 +133,20 @@ export const ChevronIcon = () => (
     <path d="m9 6 6 6-6 6" />
   </Icon>
 );
+
+/** Scheduled, a tile of More on `/app/` (item 344a): a clock. */
+export const ScheduledIcon = () => (
+  <Icon size={26}>
+    <circle cx="12" cy="12" r="8" />
+    <path d="M12 7.5V12l3 2" />
+  </Icon>
+);
+
+/** Customize, a tile of More on `/app/` (item 344a): two sliders. */
+export const CustomizeIcon = () => (
+  <Icon size={26}>
+    <path d="M5 8h14M5 16h14" />
+    <circle cx="9" cy="8" r="2.2" />
+    <circle cx="15" cy="16" r="2.2" />
+  </Icon>
+);
