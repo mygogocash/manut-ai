@@ -57,6 +57,7 @@ const OWN_MOVES: Record<string, { file: string; why: string }> = {
 const NOT_BUTTONS: Record<string, string> = {
   "me-btn": "the sidebar's account row (face and name across the menu's width)",
   "who-btn": "the chat header's name row (face and name)",
+  "mn-plus": "the plus drawn inside the @ list's Add a member row (aria-hidden); the row is what answers a hand",
 };
 
 const MOVE_PROPS = /^(transition|animation)(-(duration|delay|timing-function|name|iteration-count|property))?$/;

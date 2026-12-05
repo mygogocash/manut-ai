@@ -77,10 +77,11 @@ describe("making a workspace from a template", () => {
     fireEvent.click(create);
     const shopButton = await screen.findByRole("button", { name: "Plain Workspace" });
     await waitFor(() => expect(shopButton.getAttribute("aria-current")).toBe("page"));
-    expect(screen.getByRole("tab", { name: "Messages" }).getAttribute("aria-selected")).toBe("true");
+    // With no first week, a new shop opens on its LINE account, which is where it is set up.
+    expect(screen.getByRole("tab", { name: "LINE account" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByRole("tab", { name: "First week" })).toBeNull();
     // Northlight Studio, from before templates, has none either.
-    fireEvent.click(screen.getByRole("button", { name: "Northlight Studio" }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Console" })).getByRole("button", { name: "Northlight Studio" }));
     expect(screen.queryByRole("tab", { name: "First week" })).toBeNull();
   });
 
@@ -106,7 +107,9 @@ describe("a workspace's first week", () => {
     const answer = vi.spyOn(api, "answerQuestion");
     renderWithApi(<OpsConsole />, api);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Northlight Studio Two" }));
+    // The console opens on the Shops table, so the shop's own page is opened from the side menu.
+    const nav = await screen.findByRole("navigation", { name: "Console" });
+    fireEvent.click(await within(nav).findByRole("button", { name: "Northlight Studio Two" }));
     fireEvent.click(await screen.findByRole("tab", { name: "First week" }));
     const list = await screen.findByRole("list", { name: "First-week questions" });
     const first = within(list).getAllByRole("listitem")[0]!;

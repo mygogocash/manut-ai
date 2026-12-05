@@ -306,16 +306,20 @@ describe("the Pilot gate in the console", () => {
     expect((within(form).getByLabelText("Workspace") as HTMLSelectElement).value).not.toBe("shop_baanmali");
   });
 
-  it("shows each workspace's own payments, and a workspace in the side menu goes back to its messages", async () => {
+  it("shows each workspace's own payments, and a workspace in the side menu goes back to its own page", async () => {
     const { nav, form } = await openGate();
     fireEvent.change(within(form).getByLabelText("Workspace"), { target: { value: "shop_sabaitea" } });
     const other = within(form.parentElement!).getByRole("region", { name: "Willow Tutoring's payments to Manut AI" });
     expect(await within(other).findByText("None recorded yet.")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Northlight Studio" }));
-    expect(await screen.findByRole("region", { name: "Customer messages" })).toBeTruthy();
+    const menu = screen.getByRole("navigation", { name: "Console" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Northlight Studio" }));
+    // The shop's own page opens on its LINE account: the console has no page of its customers' messages.
+    expect(await screen.findByRole("heading", { level: 1, name: "Northlight Studio" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "LINE account" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("region", { name: "Customer messages" })).toBeNull();
     expect(nav.getAttribute("aria-current")).toBeNull();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Northlight Studio" }).getAttribute("aria-current")).toBe("page"));
+    await waitFor(() => expect(within(menu).getByRole("button", { name: "Northlight Studio" }).getAttribute("aria-current")).toBe("page"));
   });
 });
 

@@ -271,7 +271,7 @@ export function RemoteView(props: RemoteViewProps) {
   const canPair = snapshot.on && snapshot.link === "ready";
   return (
     <div className="st-page rm" data-testid="remote-page">
-      <div className="st-gh st-gh0">{t("set.remote")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.remote")}</div>
       <div className="st-note">{t("rm.intro")}</div>
       {props.machine}
       <div className="st-grp">

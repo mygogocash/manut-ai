@@ -53,12 +53,15 @@ describe("a key the API refuses", () => {
     expect(container.textContent).not.toMatch(/Northlight Studio|Willow Tutoring|Khun/);
   });
 
-  it("does the same when it is only a shop's own read that is refused", async () => {
+  it("does the same when it is only one shop's own read that is refused", async () => {
     signedIn();
     const api = fakeApi();
-    vi.spyOn(api, "listMessages").mockRejectedValue(new ApiError(401, "unauthorized"));
+    vi.spyOn(api, "listActions").mockRejectedValue(new ApiError(401, "unauthorized"));
     renderWithApi(<OpsConsole />, api);
 
+    // The console opens on the Shops table, and a shop's own page, with its own reads, is opened from a row of it.
+    const table = await screen.findByRole("table", { name: "Every workspace" });
+    fireEvent.click(await within(table).findByRole("button", { name: "Northlight Studio" }));
     expect(await screen.findByRole("heading", { name: NOT_STAFF })).toBeTruthy();
     expect(screen.queryByRole("navigation")).toBeNull();
   });
@@ -198,7 +201,10 @@ describe("while the browser is offline", () => {
   it("says so in one line on every other page, whose own actions it cannot switch off, and drops the line when back", async () => {
     signedIn();
     renderWithApi(<OpsConsole />, fakeApi());
-    await menu();
+    const nav = await menu();
+    // The console opens on Shops, which says its own offline state, so the one line is for the pages after it: here, a shop's own.
+    fireEvent.click(within(nav).getByRole("button", { name: "Northlight Studio" }));
+    await screen.findByRole("tab", { name: "PromptPay" });
 
     setOnline(false);
     expect(
@@ -229,13 +235,16 @@ describe("the side menu", () => {
         .slice(0, 10)
         .map((button) => button.textContent),
     ).toEqual(["Workspaces", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines", "Switches"]);
-    // The console opens on a shop's messages, so that shop is the page. It lands on the first shop in an effect that runs a
-    // render after the list arrives, so this waits for it: read straight after the shop's button appears, a busy machine
-    // (the whole suite at once) reads it between the two renders and finds nothing marked.
-    await waitFor(() => expect(within(nav).getByRole("button", { name: "Northlight Studio" }).getAttribute("aria-current")).toBe("page"));
+    // The console opens on the Shops page, as the spec says, so that page is the one marked and no workspace is.
+    expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav).getByRole("button", { name: "Northlight Studio" }).getAttribute("aria-current")).toBeNull();
     fireEvent.click(within(nav).getByRole("button", { name: "Pilot gate" }));
     expect(within(nav).getByRole("button", { name: "Pilot gate" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getByRole("button", { name: "Northlight Studio" }).getAttribute("aria-current")).toBeNull();
+    expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBeNull();
+    // A shop's own entry is marked only on its own page.
+    fireEvent.click(within(nav).getByRole("button", { name: "Northlight Studio" }));
+    expect(within(nav).getByRole("button", { name: "Northlight Studio" }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav).getByRole("button", { name: "Pilot gate" }).getAttribute("aria-current")).toBeNull();
   });
 
   it("has one main landmark beside the menu, holding the page, so a screen reader can skip the menu", async () => {

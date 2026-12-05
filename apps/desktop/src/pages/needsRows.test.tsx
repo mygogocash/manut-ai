@@ -48,7 +48,7 @@ describe("an ask on Needs you", () => {
     const html = renderToString(<NeedsView rows={[full]} />);
     const text = words(html);
     expect(text).toContain("Send a reply to a client");
-    expect(html).toContain('<code class="act">Reply to Mali by email: &quot;Your logo files will arrive tomorrow morning.&quot;</code>');
+    expect(html).toContain('<code class="act quote">Reply to Mali by email: &quot;Your logo files will arrive tomorrow morning.&quot;</code>');
     expect(text).toContain("Nam · Customer messages · Waiting since 09:14");
     // an ask from one of several shops names its shop beside who asks
     expect(words(renderToString(<NeedsView rows={[{ ...full, who: "Manut", role: undefined, shop: "Noi Photography" }]} />))).toContain("Manut · Noi Photography · Waiting since 09:14");

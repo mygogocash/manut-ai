@@ -148,7 +148,8 @@ test("marks Noi Photography as a shop the person helps at, and each of Noi's pag
 
   await page.getByTestId("menu-new").click();
   await expect(page.getByTestId("home-shop")).toHaveText("Helping Noi at Noi Photography");
-  await expect(page.getByTestId("home-owners")).toHaveText("Only Noi sees who is working at Noi Photography.");
+  // who is working is Noi's to see: a helper's Home has no Working part at all (item 324), where it once drew a line saying so
+  await expect(page.getByTestId("home-working")).toHaveCount(0);
   await expect(page.getByTestId("home-idle")).toHaveCount(0);
 
   await page.getByTestId("menu-team").click();

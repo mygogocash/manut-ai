@@ -58,9 +58,9 @@ function find(node: ReactNode, type: unknown): ReactElement<Record<string, unkno
   return [...(el.type === type ? [el] : []), ...find(el.props.children as ReactNode, type)];
 }
 
-const WELCOME: FlowState = { screen: "welcome", draft: EMPTY_SHOP, problems: [] };
+const WELCOME: FlowState = { screen: "welcome", draft: EMPTY_SHOP, problems: [], making: null };
 const welcome = (connected: boolean) =>
-  renderToString(<OnboardingView flow={WELCOME} lang="en" connected={connected} onEvent={noop} onLang={noop} onEnd={noop} />);
+  renderToString(<OnboardingView flow={WELCOME} lang="en" connected={connected} onEvent={noop} onLang={noop} onMake={noop} />);
 
 const view = (over: Partial<SignInPanelViewProps> = {}): SignInPanelViewProps => ({
   signIn: null,
@@ -176,7 +176,7 @@ describe("the words for a signed-out state", () => {
 describe("Practice and Connected in an owner's words", () => {
   const line = (id: string, html: string) => rowsOf(html).find((r) => r.includes(`data-testid="${id}"`)) ?? "";
 
-  it("says what each means for the person's work in one line, under its name", () => {
+  it("says what each means for a person in one line, under its name", () => {
     const html = renderToString(<RuntimeWords />);
     expect(words(line("signin-practice", html))).toBe("Practice A sample workspace to try the app on this computer. Nothing in it reaches anyone real.");
     expect(words(line("signin-connected", html))).toBe(
@@ -323,7 +323,7 @@ describe("the one sign-in", () => {
 
 describe("on the app's store", () => {
   // Settings loads every one of its pages' modules, which takes a few seconds on a cold run.
-  it("puts the group in General between About you and the account, leaves the pretend sign-in to Developer, and keeps Welcome's Practice card", { timeout: 30_000 }, async () => {
+  it("puts the group in General between Your shop and the account, leaves the pretend sign-in to Developer, and keeps Welcome's Practice card", { timeout: 30_000 }, async () => {
     const { getStore } = await import("../state/store");
     const { default: Settings } = await import("./Settings.slot");
     await getStore().actions.init();

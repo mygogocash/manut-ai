@@ -1,59 +1,46 @@
-// The first-run setup: the design canvas's Welcome.dc.html, then three steps in its Onboarding.dc.html look (1 About you,
-// 2 What Buddy helps with, 3 Your team), then Home. It fills the window on a first run until the person presses Open
-// Manut AI on the last step or Skip for now on any step, and Settings › General opens it again on About you. Its rules
-// are in flow.ts and shop.ts; this file draws them, and the store moves, keeps and ends the setup (store.ts, firstRunDo
-// and firstRunEnd).
+// The first run (item 329, the chat-first redesign; docs/design/redesign/flows/account.md, "Sign up and sign in" and "Name your
+// workspace"): Welcome signs the person in, one page asks what the workspace is called, one page offers two optional rows of
+// chips (what you do, where people write to you), and then Home says hello (pages/firstHello.ts). It fills the window on a first
+// run until the workspace is made, and Settings › General opens it again on the name. Its rules are in flow.ts and shop.ts;
+// this file draws them, and the store moves, keeps and ends the setup (createStore.ts, firstRunDo and firstRunMake).
 //
-// Item 300 (the owner, 4 Dec 2026): the app is for anyone who works with ChatGPT and for small and medium businesses of
-// any kind, so nothing here talks about a shop. The canvas's look stays; its words and the second step changed.
-//
-// Where the canvas draws what the app cannot do yet, the setup says what happens instead rather than show a button that
-// does nothing or a state that is not true:
-// - Welcome's sign-in (item 231): two ways in. Connected is the email sign-in of Settings › Developer and Settings ›
-//   General, the one component (settings/SignInPanel.tsx). It is real only while the app runs a Connected API, and no API
-//   origin is built in, so on a fresh install it says signing in is not set up yet and Practice, on this computer, is the
-//   way in. Where the app does run a Connected API, Practice is not offered, since the button would not take the person
-//   to it. The canvas's LINE and Google buttons stay out: the pilot signs in by a code sent by email
-//   (docs/sign-in-options.md).
-// - Channels: the setup asks for none. Connecting LINE, Facebook and the rest stays in Customize › Connections, for
-//   whoever needs it.
-// - Your team: nobody is added for the person (item 237e). The step offers the members' templates that fit the kinds of
-//   work picked, each added only when the person presses its Add, and the store adds those when the setup ends, where
-//   the runtime lets the person choose the team (createStore.ts, firstRunEnd).
-// - The person's name: the canvas takes it from sign-in, so About you asks for it, and it may stay empty.
+// Where the flow draws what the app does differently, the look is the flow's and the behaviour is the app's:
+// - Welcome's sign-in is a code sent by email (item 305), not the flow's link, and LINE is not offered (docs/sign-in-options.md).
+//   Connected is the one sign-in component (settings/SignInPanel.tsx); it is real only while the app runs a Connected API, and
+//   no API origin is built in, so on a fresh install it says signing in is not set up yet and Practice, on this computer, is
+//   the way in (item 231). Where the app does run a Connected API, Practice is not offered.
+// - The workspace is the profile this computer keeps (`manut.shop`). The runtime has nowhere to create one yet, so "Creating…"
+//   is the write to this computer and the error is a computer that cannot keep it. Offline matters only to a Connected app.
+// - The person's own name is not asked: the flow takes it from sign-in, which gives none here, so Manut greets the workspace.
 // The language choice offers the app's own languages; Thai, which the canvas offers beside English, is not one yet.
 import { useEffect, useRef, type FormEvent } from "react";
+import { Spinner } from "@manut/ui-kit";
 import "./onboarding.css";
 import { LANG_NAMES, LANG_TAG, LANGS, t, type Key, type Lang } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
+import { useOnline } from "../lib/online";
 import { startedOrigin } from "../runtime/link";
-import { MEMBER_TEMPLATES } from "../runtime/mission";
 import { SignInPanel } from "../settings/SignInPanel";
 import { useStore } from "../state/store";
 import { BrandMark } from "../sidebar/menuIcons";
-import { Avatar } from "../ui";
-import { KINDS, SHOP_LIMITS, templatesFor, type Kind, type ShopProfile } from "./shop";
-import { problemsOf, stepMark, STEPS, type FlowEvent, type FlowState, type Problem, type Step, type TextField } from "./flow";
+import { CHANNELS, DOES, initialOf, NAME_LIMIT, type Channel, type Does } from "./shop";
+import { namePlace, problemsOf, type FlowEvent, type FlowState } from "./flow";
 
-const STEP_LABEL: Record<Step, Key> = { about: "onb.step.about", help: "onb.step.help", team: "onb.step.team" };
-const TITLE: Record<Step, Key> = { about: "onb.about.title", help: "onb.help.title", team: "onb.team.title" };
-const LEAD: Record<Step, Key> = { about: "onb.about.lead", help: "onb.help.lead", team: "onb.team.lead" };
-
-/** Each kind of work in the person's words. */
-const KIND_WORDS: Record<Kind, Key> = {
-  writing: "onb.kind.writing",
-  research: "onb.kind.research",
-  documents: "onb.kind.documents",
-  customers: "onb.kind.customers",
-  marketing: "onb.kind.marketing",
-  planning: "onb.kind.planning",
-  coding: "onb.kind.coding",
+const PLACE_WORDS: Record<Channel, Key> = {
+  line: "onb.ch.line",
+  facebook: "onb.ch.facebook",
+  instagram: "onb.ch.instagram",
+  shopee: "onb.ch.shopee",
+  lazada: "onb.ch.lazada",
+  inperson: "onb.ch.inperson",
 };
-
-/** The control a refused Next sends the keyboard to, for each problem, so the person lands on what is missing. */
-function problemTarget(p: Problem): string {
-  return p === "kinds" ? `frun-kind-${KINDS[0]}` : "frun-title";
-}
+const DOES_WORDS: Record<Does, Key> = {
+  products: "onb.does.products",
+  service: "onb.does.service",
+  food: "onb.does.food",
+  content: "onb.does.content",
+  other: "onb.does.other",
+};
 
 export interface OnboardingViewProps {
   flow: FlowState;
@@ -61,28 +48,19 @@ export interface OnboardingViewProps {
   lang: Lang;
   /** the app runs a Connected API, so Practice is not a way in here and Welcome leaves its card out (item 231) */
   connected?: boolean;
+  /** this window has no connection. Only a Connected app needs one, so it is only set for one. */
+  offline?: boolean;
   onEvent: (e: FlowEvent) => void;
   onLang: (l: Lang) => void;
-  /** Skip for now, and Open Manut AI on the last step */
-  onEnd: () => void;
+  /** Continue or Skip on the chips' page: makes the workspace */
+  onMake: () => void;
 }
 
-/** A field's label, with the canvas's quiet "Optional" after it where the field may stay empty. The label is one text
- *  node and a span, so its name reads "Your name Optional" with the space a screen reader needs. */
-function FieldLabel({ id, label, optional }: { id: string; label: Key; optional?: boolean }) {
-  return (
-    <label htmlFor={id}>
-      {optional ? `${t(label)} ` : t(label)}
-      {optional && <span className="mut">{t("onb.optional")}</span>}
-    </label>
-  );
-}
-
-/** Welcome: the brand, then the two ways in, each with its name and what it means in one line (the same words every
- *  place that offers the choice says, src/i18n/en/signin.ts): Connected, the person's real account, which signs in with
- *  the one sign-in the app has (SignInPanel.tsx, as Settings › General and Developer draw it), and Practice, a sample
- *  workspace on this computer, whose button goes on to About you. */
-export function Welcome({ lang, connected, onEvent, onLang }: Pick<OnboardingViewProps, "lang" | "connected" | "onEvent" | "onLang">) {
+/** Welcome: the brand, then the two ways in, each with its name and what it means in one line (the same words every place that
+ *  offers the choice says, src/i18n/en/signin.ts): Connected, which signs in with the one sign-in the app has
+ *  (SignInPanel.tsx, as Settings › General and Developer draw it), and Practice, a sample on this computer, whose button goes
+ *  on to the name. */
+export function Welcome({ lang, connected, offline, onEvent, onLang }: Pick<OnboardingViewProps, "lang" | "connected" | "offline" | "onEvent" | "onLang">) {
   const go = (
     <>
       <button type="button" className="btn dark big" onClick={() => onEvent({ type: "next" })} data-testid="frun-continue">
@@ -102,7 +80,14 @@ export function Welcome({ lang, connected, onEvent, onLang }: Pick<OnboardingVie
         <section className="way" aria-labelledby="frun-way-connected" data-testid="frun-way-connected">
           <h2 id="frun-way-connected">{t("dev.connected")}</h2>
           <p>{t("signin.connected")}</p>
-          <SignInPanel noApi="onb.welcome.noApi" />
+          {/* The flow's Offline, said where the sign-in is: signing in needs the connection, and the form is not offered to type into. */}
+          {connected && offline ? (
+            <p className="help err" role="alert" data-testid="frun-offline">
+              {t("onb.welcome.offline")}
+            </p>
+          ) : (
+            <SignInPanel noApi="onb.welcome.noApi" />
+          )}
           {/* Where the app runs a Connected API, this is the only way in, so the button to go on is here. */}
           {connected && go}
         </section>
@@ -127,137 +112,133 @@ export function Welcome({ lang, connected, onEvent, onLang }: Pick<OnboardingVie
   );
 }
 
-/** One text field of About you: its label, the input and the line of help under it. Every field here may stay empty. */
-function TextRow({ field, d, onEvent, label, help, placeholder, autoComplete }: {
-  field: TextField;
-  d: ShopProfile;
-  onEvent: (e: FlowEvent) => void;
-  label: Key;
-  help: Key;
-  placeholder?: Key;
-  autoComplete?: string;
-}) {
-  const id = `frun-${field}`;
-  return (
-    <div className="field">
-      <FieldLabel id={id} label={label} optional />
-      <input
-        id={id}
-        className="input"
-        type="text"
-        autoComplete={autoComplete ?? "off"}
-        maxLength={SHOP_LIMITS[field]}
-        placeholder={placeholder ? t(placeholder) : undefined}
-        value={d[field]}
-        onChange={(e) => onEvent({ type: "edit", field, value: e.target.value })}
-        aria-describedby={`${id}-help`}
-        data-testid={id}
-      />
-      <span className="help" id={`${id}-help`}>
-        {t(help)}
-      </span>
-    </div>
-  );
-}
-
-function AboutStep({ d, onEvent }: { d: ShopProfile; onEvent: (e: FlowEvent) => void }) {
+/** The flow's one question: the name, with a live preview of the menu's top and the countdown over the last ten characters.
+ *  Continue is off until there is one character, and offline for a Connected app, with the reason beside it. */
+function NameStep({ flow, offline, onEvent }: { flow: FlowState; offline?: boolean; onEvent: (e: FlowEvent) => void }) {
+  const name = flow.draft.shop;
+  const bad = flow.problems.includes("name");
+  const left = namePlace(name);
+  // The counter and the error are one line under the field: the limit when it is reached, the count over the last ten.
+  const note = bad ? t("onb.name.err") : left === null ? t("onb.name.help") : left === 0 ? t("onb.name.max", { n: NAME_LIMIT }) : t("onb.name.left", { n: left });
+  const warn = bad || (left !== null && left <= 0);
   return (
     <>
-      <TextRow field="person" d={d} onEvent={onEvent} label="onb.about.person" help="onb.about.personHelp" autoComplete="name" />
-      <TextRow field="shop" d={d} onEvent={onEvent} label="onb.about.work" help="onb.about.workHelp" placeholder="onb.about.workPh" autoComplete="organization" />
-      <TextRow field="does" d={d} onEvent={onEvent} label="onb.about.does" help="onb.about.doesHelp" placeholder="onb.about.doesPh" />
-      <TextRow field="role" d={d} onEvent={onEvent} label="onb.about.role" help="onb.about.roleHelp" placeholder="onb.about.rolePh" autoComplete="organization-title" />
-    </>
-  );
-}
-
-function HelpStep({ d, bad, onEvent }: { d: ShopProfile; bad: (p: Problem) => boolean; onEvent: (e: FlowEvent) => void }) {
-  return (
-    <div className="field" role="group" aria-labelledby="frun-kinds" aria-describedby="frun-kinds-help">
-      <span className="lab" id="frun-kinds">
-        {t("onb.help.band")}
-      </span>
-      <div className="fchips">
-        {KINDS.map((k) => (
-          <button
-            key={k}
-            type="button"
-            className="fchip"
-            aria-pressed={d.kinds.includes(k)}
-            id={`frun-kind-${k}`}
-            onClick={() => onEvent({ type: "kind", kind: k })}
-            data-testid={`frun-kind-${k}`}
-          >
-            {t(KIND_WORDS[k])}
-          </button>
-        ))}
+      <div className="field">
+        <label htmlFor="frun-name">{t("onb.name.label")}</label>
+        <input
+          id="frun-name"
+          className="input"
+          type="text"
+          autoComplete="organization"
+          autoFocus
+          value={name}
+          onChange={(e) => onEvent({ type: "name", value: e.target.value })}
+          aria-invalid={bad || undefined}
+          aria-describedby="frun-name-help"
+          data-testid="frun-name"
+        />
+        <span className={warn ? "help err" : "help"} id="frun-name-help" aria-live="polite" data-testid="frun-name-help">
+          {note}
+        </span>
       </div>
-      {/* Live, as the canvas's note under the chips is: the error a refused Next puts here is read out where it
-          appears, because the keyboard lands on the first chip, not on this line. */}
-      <span className={bad("kinds") ? "help err" : "help"} id="frun-kinds-help" aria-live="polite">
-        {bad("kinds") ? t("onb.help.err") : t("onb.help.hint")}
-      </span>
-    </div>
-  );
-}
-
-/** Your team: the members' templates that fit the kinds picked, each with its own Add, which the person presses to
- *  choose it. Nobody is on by default (item 237e), and each starts in practice mode. */
-function TeamStep({ d, onEvent }: { d: ShopProfile; onEvent: (e: FlowEvent) => void }) {
-  const offered = templatesFor(d.kinds);
-  const who = d.shop.trim() || d.person.trim() || t("onb.team.you");
-  return (
-    <>
-      <div className="part">
-        <div className="band">
-          <span>{t("onb.team.band", { name: who })}</span>
-          <span>{t("onb.team.drafts")}</span>
+      {/* The top of the menu as it will be: the workspace's initial and its name. A picture of what the field sets, so it is
+          left out of the reading order, where the field already says the same words. */}
+      {name.trim() && (
+        <div className="fprev" aria-hidden="true" data-testid="frun-preview">
+          <span className="fav">{initialOf(name)}</span>
+          <span className="fname">{name.trim()}</span>
         </div>
-        {offered.length ? (
-          <ul className="rows">
-            {offered.map((name) => {
-              const m = MEMBER_TEMPLATES[name];
-              const on = d.members.includes(name);
-              return (
-                <li key={name} className="rowl" data-testid={`frun-team-${name}`}>
-                  {/* The app's own avatars, as the Team page draws them: the canvas's drawn faces are not in the app yet. */}
-                  <Avatar bot={name} size={40} />
-                  <span className="grow">
-                    <span className="l1">{m.name}</span>
-                    <span className="l2">{t(m.role)}</span>
-                  </span>
-                  <span className="tag">{t("onb.team.practice")}</span>
-                  {/* A toggle whose name stays the same pressed or not, so a screen reader says "Add Nam, pressed". */}
-                  <button
-                    type="button"
-                    className="btn"
-                    aria-pressed={on}
-                    aria-label={t("onb.team.addName", { name: m.name })}
-                    onClick={() => onEvent({ type: "member", name })}
-                    data-testid={`frun-add-${name}`}
-                  >
-                    {on ? t("onb.team.added") : t("onb.team.add")}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="none" data-testid="frun-team-none">
-            {t("onb.team.none")}
-          </p>
-        )}
+      )}
+      {offline && (
+        <p className="help err" id="frun-offline" data-testid="frun-offline">
+          {t("onb.makeOffline")}
+        </p>
+      )}
+      <div className="foot" data-testid="frun-foot">
+        <button type="button" className="btn" onClick={() => onEvent({ type: "back" })} data-testid="frun-back">
+          {t("onb.back")}
+        </button>
+        <span className="sp" />
+        <button type="submit" className="btn dark" disabled={!name.trim() || offline} aria-describedby={offline ? "frun-offline" : undefined} data-testid="frun-next">
+          {t("onb.continue")}
+        </button>
       </div>
-      <p className="fnote">{t("onb.team.hint")}</p>
     </>
   );
 }
 
-export function OnboardingView({ flow, lang, connected, onEvent, onLang, onEnd }: OnboardingViewProps) {
-  const { screen, draft: d, problems } = flow;
-  const bad = (p: Problem) => problems.includes(p);
-  // A new screen takes the keyboard to its heading, so a screen reader reads where the person now is and Tab starts
-  // from the top. The first screen keeps the page's own start.
+/** The two rows of chips, each a group of checkboxes, then Continue and Skip: both make the workspace, and skipping leaves the
+ *  questions for Manut to ask once in chat. Pressed again after an error, Continue tries again with what was typed. */
+function AboutStep({ flow, offline, onEvent, onMake }: { flow: FlowState; offline?: boolean; onEvent: (e: FlowEvent) => void; onMake: () => void }) {
+  const skip = () => {
+    onEvent({ type: "skip" });
+    onMake();
+  };
+  const { draft: d, making } = flow;
+  const busy = making === "making";
+  return (
+    <>
+      <div className="field" role="group" aria-labelledby="frun-does-h">
+        <span className="lab" id="frun-does-h">
+          {t("onb.about.does")}
+        </span>
+        <div className="fchips">
+          {DOES.map((k) => (
+            <button key={k} type="button" role="checkbox" className="fchip" aria-checked={d.does.includes(k)} disabled={busy} onClick={() => onEvent({ type: "does", kind: k })} data-testid={`frun-does-${k}`}>
+              {t(DOES_WORDS[k])}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="field" role="group" aria-labelledby="frun-where-h">
+        <span className="lab" id="frun-where-h">
+          {t("onb.about.where")}
+        </span>
+        <div className="fchips">
+          {CHANNELS.map((c) => (
+            <button key={c} type="button" role="checkbox" className="fchip" aria-checked={d.places.includes(c)} disabled={busy} onClick={() => onEvent({ type: "place", channel: c })} data-testid={`frun-place-${c}`}>
+              {t(PLACE_WORDS[c])}
+            </button>
+          ))}
+        </div>
+      </div>
+      {making === "failed" && (
+        <p className="help err" role="alert" data-testid="frun-make-err">
+          {t("onb.makeErr")}
+        </p>
+      )}
+      {offline && (
+        <p className="help err" id="frun-offline" data-testid="frun-offline">
+          {t("onb.makeOffline")}
+        </p>
+      )}
+      <div className="foot" data-testid="frun-foot">
+        <button type="button" className="btn" disabled={busy} onClick={() => onEvent({ type: "back" })} data-testid="frun-back">
+          {t("onb.back")}
+        </button>
+        <span className="sp" />
+        {/* Skip leaves both rows unanswered, whatever was picked, and makes the workspace. */}
+        <button type="button" className="lk" disabled={busy || offline} onClick={skip} data-testid="frun-skip">
+          {t("onb.skip")}
+        </button>
+        <button type="submit" className="btn dark" disabled={busy || offline} aria-busy={busy || undefined} aria-describedby={offline ? "frun-offline" : undefined} data-testid="frun-next">
+          {busy ? (
+            <>
+              <Spinner tone="current" /> {t("onb.making")}
+            </>
+          ) : (
+            t("onb.continue")
+          )}
+        </button>
+      </div>
+    </>
+  );
+}
+
+export function OnboardingView({ flow, lang, connected, offline, onEvent, onLang, onMake }: OnboardingViewProps) {
+  const { screen, draft: d } = flow;
+  // A new screen takes the keyboard to its heading, so a screen reader reads where the person now is. The first screen keeps
+  // the page's own start (the name field is focused on load, as the flow says of the sign-in's field).
   const shown = useRef(screen);
   useEffect(() => {
     if (shown.current === screen) return;
@@ -268,19 +249,21 @@ export function OnboardingView({ flow, lang, connected, onEvent, onLang, onEnd }
   if (screen === "welcome") {
     return (
       <div className="frun welcome" data-testid="first-run" data-screen="welcome" lang={lang}>
-        <Welcome lang={lang} connected={connected} onEvent={onEvent} onLang={onLang} />
+        <Welcome lang={lang} connected={connected} offline={offline} onEvent={onEvent} onLang={onLang} />
       </div>
     );
   }
 
-  const next = (e: FormEvent) => {
+  // Continue and Skip are both the form's submit: Enter in the name is the name's Continue, and on the chips' page either
+  // button makes the workspace. A refused Continue leaves the person in the field, whose error is its description.
+  const submit = (e: FormEvent) => {
     e.preventDefault();
-    const missing = problemsOf(screen, d);
-    onEvent({ type: "next" });
-    // A refused Next leaves the person on what is missing first; its error is that control's description.
-    if (missing.length) document.getElementById(problemTarget(missing[0]))?.focus();
+    if (screen === "name") {
+      const missing = problemsOf("name", d);
+      onEvent({ type: "next" });
+      if (missing.length) document.getElementById("frun-name")?.focus();
+    } else if (!offline) onMake();
   };
-  const at = STEPS.indexOf(screen);
   return (
     <div className="frun" data-testid="first-run" data-screen={screen} lang={lang}>
       <header className="top">
@@ -288,59 +271,15 @@ export function OnboardingView({ flow, lang, connected, onEvent, onLang, onEnd }
           <BrandMark size={28} />
           <span>Manut AI</span>
         </div>
-        <ol className="stepper" aria-label={t("onb.steps")}>
-          {STEPS.map((st, i) => {
-            const mark = stepMark(st, screen);
-            return (
-              <li key={st} className={mark ? `stp ${mark}` : "stp"} aria-current={mark === "now" ? "step" : undefined}>
-                <i>{i + 1}</i>
-                {t(STEP_LABEL[st])}
-              </li>
-            );
-          })}
-        </ol>
-        <div className="acts">
-          <span className="count">{t("onb.stepOf", { n: at + 1, total: STEPS.length })}</span>
-        </div>
       </header>
-      {/* One form per step, so Enter in a field is the step's Next, as the browser does for any form. */}
-      <form className="col" noValidate onKeyDown={holdImeEnter} onSubmit={next}>
+      <form className="col" noValidate onKeyDown={holdImeEnter} onSubmit={submit}>
         <div>
           <h1 id="frun-title" tabIndex={-1}>
-            {t(TITLE[screen])}
+            {t(screen === "name" ? "onb.name.title" : "onb.about.title")}
           </h1>
-          <p className="lead">{t(LEAD[screen])}</p>
+          {screen === "about" && <p className="lead">{t("onb.about.lead")}</p>}
         </div>
-        {screen === "about" ? (
-          <AboutStep d={d} onEvent={onEvent} />
-        ) : screen === "help" ? (
-          <HelpStep d={d} bad={bad} onEvent={onEvent} />
-        ) : (
-          <TeamStep d={d} onEvent={onEvent} />
-        )}
-        {/* The canvas's row: Back on the left, then Skip for now and Next on the right, and Open Manut AI on the last
-            step. Back on About you returns to Welcome. Skip for now ends the setup and lands on Home, keeping what was
-            typed; it is left off the last step, where Open Manut AI does the same. */}
-        <div className="foot" data-testid="frun-foot">
-          <button type="button" className="btn" onClick={() => onEvent({ type: "back" })} data-testid="frun-back">
-            {t("onb.back")}
-          </button>
-          <span className="sp" />
-          {screen === "team" ? (
-            <button type="button" className="btn dark" onClick={onEnd} data-testid="frun-open">
-              {t("onb.open")}
-            </button>
-          ) : (
-            <>
-              <button type="button" className="lk" onClick={onEnd} data-testid="frun-skip">
-                {t("onb.skip")}
-              </button>
-              <button type="submit" className="btn dark" data-testid="frun-next">
-                {t("onb.next")}
-              </button>
-            </>
-          )}
-        </div>
+        {screen === "name" ? <NameStep flow={flow} offline={offline} onEvent={onEvent} /> : <AboutStep flow={flow} offline={offline} onEvent={onEvent} onMake={onMake} />}
       </form>
     </div>
   );
@@ -349,16 +288,19 @@ export function OnboardingView({ flow, lang, connected, onEvent, onLang, onEnd }
 /** The setup on the app's store. App.tsx draws it in place of the window while the store holds a setup. */
 export function Onboarding() {
   const s = useStore();
+  const online = useOnline();
   const flow = s.ui.firstRun;
   if (!flow) return null;
+  const connected = startedOrigin() !== null;
   return (
     <OnboardingView
       flow={flow}
       lang={s.ui.lang}
-      connected={startedOrigin() !== null}
+      connected={connected}
+      offline={connected && !online}
       onEvent={s.firstRunDo}
       onLang={s.setLanguage}
-      onEnd={s.firstRunEnd}
+      onMake={() => void s.firstRunMake()}
     />
   );
 }

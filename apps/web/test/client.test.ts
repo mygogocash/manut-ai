@@ -1130,6 +1130,30 @@ describe("the API client, for a workspace's routines and team", () => {
     await expect(routines).rejects.toMatchObject({ status: 0, code: "network" });
   });
 
+  it("hands the signal of a card sent again to the request, so the console can take back a send it gave up on, and sends none when it is given none", async () => {
+    const card = { state: "sent", attempts: 1, lastTriedAt: "2026-12-04T07:00:00.000Z", sentAt: "2026-12-04T07:00:00.000Z" } as const;
+    const { api, fetch } = harness("op-key-123", () => json({ ownerCard: card }));
+    const controller = new AbortController();
+    expect(await api.retryOwnerCard("t1", "a1", { signal: controller.signal })).toEqual(card);
+    expect(await api.retryOwnerCard("t1", "a1")).toEqual(card);
+    expect(fetch.mock.calls.map(([, init]) => init?.signal)).toEqual([controller.signal, undefined]);
+  });
+
+  it("reports a card sent again that was taken back as a request that got no answer, and not as a refusal or as a card", async () => {
+    const controller = new AbortController();
+    const api = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => "op-key-123",
+      fetch: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+        }),
+    });
+    const sent = api.retryOwnerCard("t1", "a1", { signal: controller.signal });
+    controller.abort();
+    await expect(sent).rejects.toMatchObject({ status: 0, code: "network" });
+  });
+
   it("reports a read that was taken back after its headers came, while its body was still on its way, as a request that got no answer too", async () => {
     const controller = new AbortController();
     const api = createHttpApi({

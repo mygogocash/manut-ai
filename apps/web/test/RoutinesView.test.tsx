@@ -876,12 +876,14 @@ describe("the Routines page in the console, over the practice world", () => {
 
   it("opens from the side menu beside Connections, for the workspace chosen there, and going back to a workspace leaves it", async () => {
     renderWithApi(<OpsConsole />, practice());
-    const nav = await screen.findByRole("button", { name: "Routines" });
-    const names = screen.getAllByRole("navigation", { name: "Console" })[0]!.querySelectorAll("button.nav");
+    // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
+    const menu = await screen.findByRole("navigation", { name: "Console" });
+    const nav = await within(menu).findByRole("button", { name: "Routines" });
+    const names = menu.querySelectorAll("button.nav");
     expect([...names].map((button) => button.textContent).slice(0, 9)).toEqual([
       "Workspaces", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines"]);
-    await screen.findByRole("button", { name: "Northlight Studio" });
-    fireEvent.click(screen.getByRole("button", { name: "Willow Tutoring" }));
+    await within(menu).findByRole("button", { name: "Northlight Studio" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Willow Tutoring" }));
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { level: 1, name: "Routines" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
@@ -890,7 +892,7 @@ describe("the Routines page in the console, over the practice world", () => {
     expect(await screen.findByText(/^No routines yet\./)).toBeTruthy();
     expect(screen.getByText("Nam, Pim and Ton are on.")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Northlight Studio" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "Northlight Studio" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Northlight Studio" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
@@ -962,11 +964,12 @@ describe("the Routines page in the console, over the practice world", () => {
     const api = practice();
     await api.createShop({ name: "Willow Bakery", ownerName: "Dao", template: "food" });
     renderWithApi(<OpsConsole />, api);
-    await screen.findByRole("button", { name: "Northlight Studio" });
-    fireEvent.click(await screen.findByRole("button", { name: "Willow Bakery" }));
-    fireEvent.click(screen.getByRole("button", { name: "Routines" }));
-    await screen.findByRole("list", { name: "Willow Bakery's routines" });
-    const rows = rowsOf("Willow Bakery's routines");
+    const menu = await screen.findByRole("navigation", { name: "Console" });
+    await within(menu).findByRole("button", { name: "Northlight Studio" });
+    fireEvent.click(await within(menu).findByRole("button", { name: "Sabai Snacks" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "Routines" }));
+    await screen.findByRole("list", { name: "Sabai Snacks's routines" });
+    const rows = rowsOf("Sabai Snacks's routines");
     expect(rows).toHaveLength(4);
     await waitFor(() => expect(within(rows[0]!).getByText("Made from the Packaged food and drinks template.")).toBeTruthy());
     for (const row of rows) {

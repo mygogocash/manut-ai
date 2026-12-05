@@ -222,7 +222,9 @@ describe("what a step does", () => {
   it("asks for a command that writes into git's own folder, whatever its letter case", () => {
     for (const line of ["echo x > .git/hooks/pre-commit", "cp hook.sh .GIT/hooks/pre-commit", "tee .git/config < c.txt", "rm -rf .git", "mv x .Git/HEAD", "ln -s ../x .git/hooks/post-merge"])
       expect([line, action(line)]).toEqual([line, "unknown"]);
-    expect(action("cat .git/config")).toBe("read");
+    // git's settings file can hold a key in a remote's address, so reading it asks (item 234b); the rest of the folder reads
+    expect(action("cat .git/config")).toBe("unknown");
+    expect(action("cat .git/HEAD")).toBe("read");
     expect(action("ls .git")).toBe("read");
   });
 

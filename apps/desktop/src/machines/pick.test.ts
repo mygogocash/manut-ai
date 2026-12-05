@@ -25,6 +25,11 @@ it("still picks when all are full, with the signed room so the chip can say it w
   expect(pickMachine([a], project, "claude")).toEqual({ machine: a, room: -1 });
   expect(pickMachine([], project, "claude")).toBeNull();
 });
+it("passes a simulator need to the shared rule and hands back the candidate it chose (item 277b)", () => {
+  const withIos = { ...base, id: "i", name: "Zed", tools: { ios: true, android: false } };
+  expect(pickMachine([base, withIos], project, "claude", "ios")?.machine).toBe(withIos);
+  expect(pickMachine([base], project, "claude", "ios")).toBeNull();
+});
 // What a machine is kept for (item 278f) passes through the desktop's adapter to the shared rule.
 it.each([
   ["kept for other projects", { role: { kind: "projects", projects: [{ ...project, first: "b".repeat(40) }] } }],

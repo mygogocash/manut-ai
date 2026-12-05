@@ -1,13 +1,12 @@
-// The first-run setup, drawn with react-dom/server as smoke.test.tsx draws the first screen: Welcome, then the three
-// steps in the design canvas's look (Onboarding.dc.html), made general by item 300: About you, what Buddy helps with,
-// and Your team. The view draws whatever flow it is given; the last test walks the setup on the app's own store and
-// demo runtime.
-import { afterEach, describe, expect, it } from "vitest";
+// The first run (item 329), drawn with react-dom/server as smoke.test.tsx draws the first screen: Welcome, the name, and the two
+// rows of chips. The view draws whatever flow it is given; the last test walks the setup on the app's own store and demo runtime
+// to Home's hello.
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { DICT, LANGS, setLang, type Lang } from "../i18n";
 import { getStore } from "../state/store";
 import { EMPTY_SHOP, type ShopProfile } from "./shop";
-import type { FlowState, Problem, Screen } from "./flow";
+import type { FlowState, Making, Screen } from "./flow";
 import { Onboarding, OnboardingView } from "./Onboarding";
 import { HomePage } from "../pages/HomePage";
 
@@ -22,31 +21,32 @@ const words = (html: string) =>
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const noop = () => {};
 
-const FON: ShopProfile = { ...EMPTY_SHOP, person: "Fon", shop: "Bright Studio", does: "Brand design", kinds: ["writing", "customers"] };
+const BAAN_MALI: ShopProfile = { ...EMPTY_SHOP, shop: "Baan Mali", does: ["products"], places: ["line", "shopee"] };
 
-function draw(screen: Screen, over: { draft?: ShopProfile; problems?: Problem[]; lang?: Lang; connected?: boolean } = {}) {
+function draw(screen: Screen, over: { draft?: ShopProfile; problems?: "name"[]; making?: Making; lang?: Lang; connected?: boolean; offline?: boolean } = {}) {
   const lang = over.lang ?? "en";
   setLang(lang);
-  const flow: FlowState = { screen, draft: over.draft ?? FON, problems: over.problems ?? [] };
-  return renderToString(<OnboardingView flow={flow} lang={lang} connected={over.connected} onEvent={noop} onLang={noop} onEnd={noop} />);
+  const flow: FlowState = { screen, draft: over.draft ?? BAAN_MALI, problems: over.problems ?? [], making: over.making ?? null };
+  return renderToString(<OnboardingView flow={flow} lang={lang} connected={over.connected} offline={over.offline} onEvent={noop} onLang={noop} onMake={noop} />);
 }
 
-/** The buttons in the row under a step, in order, by their words. */
+/** The buttons in the row under a page, in order, by their words. */
 const footButtons = (html: string) =>
   [...(/data-testid="frun-foot"[^>]*>(.*?)<\/div>/s.exec(html)?.[1] ?? "").matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => words(m[1]).trim());
 
 describe("Welcome", () => {
   afterEach(() => setLang("en"));
 
-  it("offers two ways in, Connected and Practice, each named for anyone's work, and keeps the canvas's promise", () => {
+  it("offers two ways in, Connected and Practice, each named with what it means for a person, and keeps the canvas's promise", () => {
     const html = draw("welcome");
     const text = words(html);
     expect(html).toContain('data-testid="first-run"');
     expect(html).toMatch(/<h1[^>]*>.*Manut AI<\/h1>/s);
-    expect(text).toContain("One desktop app with an AI assistant, an AI team and an AI code editor for your work.");
-    // item 231: the choice between signing in and Practice, each with its one line
+    expect(text).toContain("One app for your work: ask, and your team does it.");
+    // item 231: the choice between signing in and Practice, each with its one line, and no more "comes later"
     expect(html).toMatch(/<section class="way"[^>]*data-testid="frun-way-connected"><h2 id="frun-way-connected">Connected<\/h2><p>Your real account, or your business&#x27;s\. What your team does shows here, and nothing is sent, posted or paid until you approve it\.<\/p>/);
     expect(html).toMatch(/<section class="way"[^>]*data-testid="frun-way-practice"><h2 id="frun-way-practice">Practice<\/h2><p>A sample workspace to try the app on this computer\. Nothing in it reaches anyone real\.<\/p>/);
+    expect(text).not.toContain("Signing in comes later");
     // Practice's button is the one that goes on, inside Practice's own card, with what stays where
     expect(html).toMatch(/data-testid="frun-way-practice">.*<button type="button" class="btn dark big"[^>]*data-testid="frun-continue"[^>]*>Continue on this computer<\/button><p class="fnote">Everything you set up here stays on this computer\.<\/p><\/section>/s);
     expect(count(html, 'data-testid="frun-continue"')).toBe(1);
@@ -57,22 +57,23 @@ describe("Welcome", () => {
     expect(count(html, "<button")).toBe(5);
     expect(html).not.toContain('class="stepper"');
     expect(text).not.toContain("Skip for now");
-    // item 300: the person never reads "shop"
-    expect(text).not.toMatch(/\bshops?\b/i);
   });
 
   it("says that signing in is not set up where the app runs no API, rather than offer a sign-in to nothing", () => {
     // this suite's app starts on Practice and no API address is saved, as a fresh install does
     const html = draw("welcome");
     expect(html).toMatch(/data-testid="signin-noapi"[^>]*>.*Signing in isn&#x27;t set up on this computer yet\. For now, try Practice\./s);
+    // no form: neither Developer's pretend flow nor a real one
     for (const id of ["dev-email", "dev-email-address", "dev-email-send", "dev-sign-out"]) expect(html, id).not.toContain(`data-testid="${id}"`);
+    // and no pretend code is offered as a sign-in
     expect(words(html)).not.toContain("pretend code");
   });
 
   it("leaves Practice out where the app runs a Connected API, and puts the button to go on in the Connected card", () => {
     const html = draw("welcome", { connected: true });
     expect(html).not.toContain('data-testid="frun-way-practice"');
-    expect(words(html)).not.toContain("A sample workspace");
+    expect(words(html)).not.toContain("A sample workspace to try the app");
+    // the one way in has the one button, inside its card
     expect(html).toMatch(/data-testid="frun-way-connected">.*data-testid="frun-continue".*<\/section>/s);
     expect(count(html, 'data-testid="frun-continue"')).toBe(1);
     expect(words(html)).toContain("Your real account");
@@ -85,10 +86,10 @@ describe("Welcome", () => {
         expect(text, `${l} ${k}`).toContain(words(DICT[l][k]).trim());
       }
     }
+    // not English standing in for a language that has its own words
     const ja = words(draw("welcome", { lang: "ja" }));
-    expect(ja).toContain("サンプルのワークスペースです。");
-    expect(ja).not.toContain("お店");
-    expect(ja).not.toContain("A sample workspace");
+    expect(ja).toContain("あなた自身、またはあなたのビジネスの本物のアカウントです。");
+    expect(ja).not.toContain("Your real account");
   });
 
   it("offers the app's own languages, each in its own words, with the one in use pressed", () => {
@@ -98,158 +99,144 @@ describe("Welcome", () => {
     expect(langs).toEqual(["English", "한국어", "日本語", "中文"]);
     expect(html).toMatch(/aria-pressed="true" lang="ja"[^>]*data-testid="frun-lang-ja"/);
     expect(count(html, 'aria-pressed="true"')).toBe(1);
+    // Thai is not one of the app's languages yet
     expect(html).not.toContain("ไทย");
     expect(words(html)).toContain("このコンピューターで続ける");
   });
 });
 
-describe("the steps' frame", () => {
+
+describe("Welcome, offline", () => {
   afterEach(() => setLang("en"));
 
-  it("has the brand, the three steps with the current one marked, and how far along the person is", () => {
-    const html = draw("help");
-    expect(html).toMatch(/<ol class="stepper" aria-label="Setup steps"/);
-    expect(words(html)).toMatch(/1 About you 2 Manut's help 3 Your team/);
-    expect(html).toMatch(/<li class="stp done"><i>1<\/i>About you<\/li>/);
-    expect(html).toMatch(/<li class="stp now" aria-current="step"><i>2<\/i>Manut&#x27;s help<\/li>/);
-    expect(html).toMatch(/<li class="stp"><i>3<\/i>Your team<\/li>/);
-    expect(count(html, 'aria-current="step"')).toBe(1);
-    expect(words(html)).toContain("Step 2 of 3");
+  it("says signing in needs a connection, in the flow's words, and offers no form, for an app that runs a Connected API", () => {
+    const html = draw("welcome", { connected: true, offline: true });
+    expect(html).toMatch(/role="alert"[^>]*data-testid="frun-offline"[^>]*>You&#x27;re offline\. Signing in needs a connection\./);
+    for (const id of ["dev-email", "dev-email-address", "signin-noapi"]) expect(html, id).not.toContain(`data-testid="${id}"`);
   });
 
-  it("places Back, Skip for now and Next as the canvas does, and ends on Open Manut AI", () => {
-    expect(footButtons(draw("about"))).toEqual(["Back", "Skip for now", "Next"]);
-    expect(footButtons(draw("help"))).toEqual(["Back", "Skip for now", "Next"]);
-    expect(footButtons(draw("team"))).toEqual(["Back", "Open Manut AI"]);
-    expect(draw("about")).toMatch(/<button type="button" class="lk"[^>]*>Skip for now<\/button><button type="submit" class="btn dark"[^>]*>Next<\/button>/);
-    expect(draw("team")).toMatch(/<button type="button" class="btn dark"[^>]*data-testid="frun-open"[^>]*>Open Manut AI<\/button>/);
+  it("says nothing of it on Practice, which needs no connection", () => {
+    expect(words(draw("welcome", { offline: true }))).not.toContain("You're offline");
   });
 });
 
-describe("About you", () => {
+describe("the name page", () => {
   afterEach(() => setLang("en"));
 
-  it("asks for the person's name, what they call their work, what they do and their role, all optional, holding what was typed", () => {
+  it("asks the one question, labels the field, focuses it on load and shows the menu's top as it will be", () => {
+    const html = draw("name");
+    expect(html).toMatch(/<h1 id="frun-title" tabindex="-1">What&#x27;s your workspace called\?<\/h1>/);
+    expect(html).toMatch(/<label for="frun-name">Workspace name<\/label>/);
+    expect(html).toMatch(/<input id="frun-name"[^>]*aria-describedby="frun-name-help"[^>]*value="Baan Mali"/);
+    expect(words(html)).toContain("You can change this later.");
+    expect(html).toMatch(/class="fprev" aria-hidden="true" data-testid="frun-preview"><span class="fav">B<\/span><span class="fname">Baan Mali<\/span>/);
+    expect(footButtons(html)).toEqual(["Back", "Continue"]);
+    // one question per page: no steps, no chips yet
+    expect(html).not.toContain('class="stepper"');
+    expect(html).not.toContain('role="checkbox"');
+  });
+
+  it("holds Continue off until there is a character, and draws no preview of nothing", () => {
+    const empty = draw("name", { draft: { ...BAAN_MALI, shop: "" } });
+    expect(empty).toMatch(/<button type="submit" class="btn dark" disabled=""[^>]*data-testid="frun-next"/);
+    expect(empty).not.toContain("frun-preview");
+    expect(draw("name")).not.toMatch(/disabled=""[^>]*data-testid="frun-next"/);
+  });
+
+  it("says what is missing under the field when Continue was refused, and the field is described by it", () => {
+    const html = draw("name", { draft: { ...BAAN_MALI, shop: "" }, problems: ["name"] });
+    expect(html).toMatch(/aria-invalid="true"/);
+    expect(html).toMatch(/class="help err" id="frun-name-help"[^>]*>Type a name for your workspace\./);
+  });
+
+  it("counts down the last ten characters, and says the limit when it is reached", () => {
+    expect(words(draw("name", { draft: { ...BAAN_MALI, shop: "a".repeat(29) } }))).toContain("You can change this later.");
+    expect(words(draw("name", { draft: { ...BAAN_MALI, shop: "a".repeat(35) } }))).toContain("5 characters left");
+    const full = draw("name", { draft: { ...BAAN_MALI, shop: "a".repeat(40) } });
+    expect(full).toMatch(/class="help err" id="frun-name-help"[^>]*>40 characters at most\./);
+  });
+
+  it("turns Continue off offline for a Connected app, with the reason beside it, and leaves Practice alone", () => {
+    const off = draw("name", { connected: true, offline: true });
+    expect(off).toMatch(/disabled=""[^>]*aria-describedby="frun-offline"[^>]*data-testid="frun-next"/);
+    expect(words(off)).toContain("You're offline. Creating a workspace needs a connection.");
+    expect(draw("name")).not.toContain("frun-offline");
+  });
+});
+
+describe("the chips' page", () => {
+  afterEach(() => setLang("en"));
+
+  it("offers what you do and where people write as two groups of checkboxes, with the picks checked", () => {
     const html = draw("about");
-    const text = words(html);
-    expect(html).toMatch(/<h1[^>]*>Tell Manut about you<\/h1>/);
-    expect(text).toContain("Manut uses this to work the way you do. It stays on this computer, and you can change it later in Settings.");
-    expect(html).toMatch(/<label for="frun-person">Your name <span class="mut">Optional<\/span><\/label><input id="frun-person"[^>]*value="Fon"/);
-    expect(html).toMatch(/<label for="frun-shop">What you call your work <span class="mut">Optional<\/span><\/label><input id="frun-shop"[^>]*value="Bright Studio"/);
-    expect(text).toContain("A company, a studio, or just your own name.");
-    expect(html).toMatch(/<label for="frun-does">What you do <span class="mut">Optional<\/span><\/label><input id="frun-does"[^>]*placeholder="For example: a dental clinic, bookkeeping for small firms, or brand design"[^>]*value="Brand design"/);
-    expect(html).toMatch(/<label for="frun-role">Your role <span class="mut">Optional<\/span><\/label><input id="frun-role"[^>]*placeholder="For example: owner, marketing lead or freelancer"/);
-    // nothing on this step is required, so nothing is marked missing and no field is required
-    expect(html).not.toContain("required");
-    expect(html).not.toContain('aria-invalid="true"');
-    // no channel or market is asked for
-    for (const w of ["Shopee", "Lazada", "Where you sell", "What you sell"]) expect(text, w).not.toContain(w);
-  });
-});
-
-describe("What Manut helps with", () => {
-  afterEach(() => setLang("en"));
-
-  it("offers the kinds of work as chips, the picked ones pressed", () => {
-    const html = draw("help");
-    const text = words(html);
-    expect(html).toMatch(/<h1[^>]*>What should Manut help with\?<\/h1>/);
-    expect(html).toMatch(/role="group" aria-labelledby="frun-kinds"/);
-    const chips = [...html.matchAll(/<button type="button" class="fchip" aria-pressed="(true|false)"[^>]*>([^<]*)<\/button>/g)].map((m) => `${m[2]}:${m[1]}`);
-    expect(chips).toEqual([
-      "Writing and email:true",
-      "Research and summaries:false",
-      "Documents and spreadsheets:false",
-      "Customer messages:true",
-      "Social posts and marketing:false",
-      "Planning and admin:false",
-      "Coding:false",
-    ]);
-    expect(text).toContain("You can change this later in Settings.");
-    // no channel is asked for during setup
-    for (const w of ["LINE", "Shopee", "Which channel"]) expect(text, w).not.toContain(w);
+    expect(html).toMatch(/<h1 id="frun-title" tabindex="-1">What do you do, and where do people write to you\?<\/h1>/);
+    expect(count(html, 'role="group"')).toBe(2);
+    expect(count(html, 'role="checkbox"')).toBe(11);
+    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="frun-does-products"/);
+    expect(html).toMatch(/aria-checked="false"[^>]*data-testid="frun-does-food"/);
+    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="frun-place-line"/);
+    expect(html).toMatch(/aria-checked="false"[^>]*data-testid="frun-place-facebook"/);
+    const labels = [...html.matchAll(/role="checkbox"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
+    expect(labels).toEqual(["Sell things", "Offer a service", "Food and drink", "Make content", "Something else", "LINE", "Facebook", "Instagram", "Shopee", "Lazada", "In person"]);
+    expect(footButtons(html)).toEqual(["Back", "Skip", "Continue"]);
   });
 
-  it("says a kind is missing after a refused Next, where the person will hear it", () => {
-    const html = draw("help", { draft: EMPTY_SHOP, problems: ["kinds"] });
-    expect(html).toMatch(/<span class="help err" id="frun-kinds-help" aria-live="polite">Pick at least one kind of work.<\/span>/);
-  });
-});
-
-describe("the setup's classes", () => {
-  it("leave out the chat's global .hint, which would lift a line out of the page as a popover", () => {
-    for (const screen of ["welcome", "about", "help", "team"] as const) expect(draw(screen), screen).not.toMatch(/class="hint"/);
-    expect(draw("team")).toMatch(/<p class="fnote">You switch each one on from the Team screen/);
-  });
-});
-
-describe("Your team", () => {
-  afterEach(() => setLang("en"));
-
-  it("offers only the members that fit the kinds picked, none added until the person presses Add, each in practice mode", () => {
-    const html = draw("team");
-    const text = words(html);
-    expect(html).toMatch(/<h1[^>]*>Your team<\/h1>/);
-    expect(text).toMatch(/Working for Bright Studio Drafts only, changes nothing/);
-    // writing fits Pim and customer messages fit Nam; nothing picked fits Ton
-    expect(html).toContain('data-testid="frun-team-nam"');
-    expect(html).toContain('data-testid="frun-team-pim"');
-    expect(html).not.toContain('data-testid="frun-team-ton"');
-    expect(text).toMatch(/Nam Drafts replies to customers' messages Practice mode Add/);
-    expect(text).toMatch(/Pim Drafts posts and captions Practice mode Add/);
-    expect(count(html, '<span class="tag">Practice mode</span>')).toBe(2);
-    // nobody is added for the person (item 237e)
-    expect(html).toMatch(/<button type="button" class="btn" aria-pressed="false" aria-label="Add Nam"[^>]*data-testid="frun-add-nam">Add<\/button>/);
-    expect(count(html, 'aria-pressed="true"')).toBe(0);
-    expect(text).not.toMatch(/\bshops?\b/i);
+  it("shows a ring and Creating… on Continue while the workspace is made, and holds every other control", () => {
+    const html = draw("about", { making: "making" });
+    expect(html).toMatch(/aria-busy="true"[^>]*data-testid="frun-next"[^>]*><span class="ui-spin[^>]*><\/span> <!-- -->Creating…/);
+    expect(count(html, "disabled=\"\"")).toBe(11 + 3);
   });
 
-  it("shows a chosen member pressed, as Added", () => {
-    const html = draw("team", { draft: { ...FON, members: ["pim"] } });
-    expect(html).toMatch(/aria-pressed="true" aria-label="Add Pim"[^>]*data-testid="frun-add-pim">Added<\/button>/);
-    expect(html).toMatch(/aria-pressed="false" aria-label="Add Nam"/);
+  it("says it could not make the workspace, announced, with the chips and Continue back to try again", () => {
+    const html = draw("about", { making: "failed" });
+    expect(html).toMatch(/role="alert"[^>]*data-testid="frun-make-err"[^>]*>Couldn&#x27;t create the workspace\. Nothing was made\./);
+    expect(html).not.toMatch(/disabled=""/);
   });
 
-  it("says Manut handles the work alone when no member fits, and names the person before the work has a name", () => {
-    const html = draw("team", { draft: { ...EMPTY_SHOP, kinds: ["research", "coding"] } });
-    expect(html).not.toContain('class="tag"');
-    expect(words(html)).toContain("Manut handles this work on its own. You can add members later on the Team screen.");
-    expect(words(html)).toContain("Working for you");
-    expect(words(draw("team", { draft: { ...EMPTY_SHOP, person: "Fon" } }))).toContain("Working for Fon");
+  it("has the same words in each of the app's languages, in that language's own dictionary", () => {
+    for (const l of LANGS) {
+      const text = words(draw("about", { lang: l, making: "failed" }));
+      for (const k of ["onb.about.title", "onb.about.lead", "onb.about.does", "onb.about.where", "onb.does.food", "onb.makeErr", "onb.skip", "onb.continue"] as const) {
+        expect(text, `${l} ${k}`).toContain(words(DICT[l][k]).trim());
+      }
+    }
+    expect(DICT.ja["onb.makeErr"]).not.toBe(DICT.en["onb.makeErr"]);
   });
 });
 
 describe("the setup on the app's store", () => {
-  afterEach(() => setLang("en"));
-
-  it("opens on Welcome on a first run, walks the three steps and lands on Home naming the work", async () => {
+  afterEach(() => {
     setLang("en");
+    vi.unstubAllGlobals();
+  });
+
+  it("opens on Welcome on a first run, walks to the chips, makes the workspace and ends on Home's hello with two cards", async () => {
+    setLang("en");
+    // The test node has no localStorage of its own: the workspace is made on this computer, so one is handed in.
+    const map = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, String(v)), removeItem: (k: string) => void map.delete(k) });
     const store = getStore();
     await store.actions.init();
     const welcome = words(renderToString(<Onboarding />));
     expect(welcome).toContain("Continue on this computer");
-    expect(welcome).toContain("A sample workspace to try the app on this computer.");
     const a = store.actions;
     a.firstRunDo({ type: "next" });
-    a.firstRunDo({ type: "edit", field: "shop", value: "Bright Studio" });
+    a.firstRunDo({ type: "name", value: "Baan Mali" });
     a.firstRunDo({ type: "next" });
-    // a kind of work is needed before Your team
-    a.firstRunDo({ type: "next" });
-    expect(store.getState().ui.firstRun).toMatchObject({ screen: "help", problems: ["kinds"] });
-    a.firstRunDo({ type: "kind", kind: "documents" });
-    a.firstRunDo({ type: "next" });
-    expect(store.getState().ui.firstRun?.screen).toBe("team");
-    const text = words(renderToString(<Onboarding />));
-    expect(text).toMatch(/Working for Bright Studio/);
-    expect(text).toMatch(/Ton Drafts a daily summary of your numbers and flags what needs a look Practice mode Add/);
-    expect(text).not.toContain("Kit");
-    a.firstRunDo({ type: "member", name: "ton" });
-    expect(store.getState().ui.firstRun?.draft.members).toEqual(["ton"]);
-    // Open Manut AI lands on Home, which names the work under the brand
-    a.firstRunEnd();
+    a.firstRunDo({ type: "does", kind: "products" });
+    a.firstRunDo({ type: "place", channel: "line" });
+    expect(store.getState().ui.firstRun?.screen).toBe("about");
+    await a.firstRunMake();
     expect(renderToString(<Onboarding />)).toBe("");
-    expect(store.getState().ui.view).toBe("home");
-    expect(store.getState().ui.shop).toMatchObject({ shop: "Bright Studio", kinds: ["documents"], members: ["ton"] });
-    expect(words(renderToString(<HomePage />))).toContain("Bright Studio");
+    const s = store.getState();
+    expect(s.ui.view).toBe("home");
+    expect(s.ui.hello).toEqual({ asks: false });
+    const home = words(renderToString(<HomePage />));
+    expect(home).toContain("Hi, I'm Manut. Where shall we start with Baan Mali?");
+    expect(home).toContain("Help me answer customers who write to me on LINE");
+    expect(home).toContain("Write a post about something I sell this week");
+    expect(home).not.toContain("What can I help with?");
+    expect(count(renderToString(<HomePage />), 'data-testid="nc-starter"')).toBe(2);
+    expect(count(renderToString(<HomePage />), "nc-hello-asks")).toBe(0);
   });
 });
