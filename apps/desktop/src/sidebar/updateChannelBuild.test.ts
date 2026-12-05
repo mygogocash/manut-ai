@@ -61,7 +61,7 @@ it("marks the page from the nightly workflow's existing Tauri version override",
     vi.resetModules();
     const config = (await import("../../vite.config")).default as { define: Record<string, string> };
     expect(config.define.__MANUT_NIGHTLY__, override).toBe(String(nightly));
-    expect(Object.keys(config.define).sort()).toEqual(["__MANUT_ALPHA_KEY__", "__MANUT_APP_STORE__", "__MANUT_NIGHTLY__"]);
+    expect(Object.keys(config.define).sort()).toEqual(["__MANUT_ALPHA_KEY__", "__MANUT_API_ORIGIN__", "__MANUT_APP_STORE__", "__MANUT_NIGHTLY__"]);
   }
 });
 
