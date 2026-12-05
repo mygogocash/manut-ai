@@ -7,7 +7,7 @@
 // so the keyboard walks the feed post by post. A helper's new sign-in is the flow's quiet card: It was me rests it on this Mac, and
 // Sign it out opens Settings › People, where removing access goes through the route that already does it. Nothing here signs anyone
 // out, sends or changes anything by itself.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./mission.css";
 import "./updates.css";
 import { laneRowsFrom, laneStoresNow, openLane } from "../code/Lanes";
@@ -189,7 +189,10 @@ export function UpdatesPage() {
   const [reading, setReading] = useState(false);
   const [olderFailed, setOlderFailed] = useState(false);
   const [reads, setReads] = useState(0);
-  const [seenTick, setSeenTick] = useState(0);
+  // What the person said was them in this visit, kept here too: a storage that refuses must not undo the press.
+  const [said, setSaid] = useState<{ shop: string; ids: readonly string[] }>({ shop: "", ids: [] });
+  const latest = useRef(state);
+  latest.current = state;
   const shop = s.shops.current ?? "";
   const settled = s.shops.switching === null;
   useEffect(() => {
@@ -212,17 +215,20 @@ export function UpdatesPage() {
   // again with Try again, which is why `reads` is a dependency though the read does not use it.
   // oxlint-disable-next-line react-hooks/exhaustive-deps
   const kit = useMemo(() => kitPosts(laneRowsFrom(laneStoresNow(), () => true)), [reads]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const seen = useMemo(() => itWasMe(shop), [shop, seenTick]);
+  const kept = useMemo(() => itWasMe(shop), [shop]);
+  const seen = useMemo(() => new Set([...kept, ...(said.shop === shop ? said.ids : [])]), [kept, said, shop]);
   const older = useCallback(async () => {
+    if (reading) return;
     const feed = state.load;
-    if (reading || feed.kind !== "ready" || state.shop !== shop || !settled) return;
-    const held = readable(feed.value.posts, feed.value.next !== null, kit).length;
-    // Posts already read and not shown come first; only past them is an older page asked for.
-    if (held > shown || feed.value.next === null) {
-      setShown((n) => n + UPDATES_SHOWN);
+    const cloud = feed.kind === "ready" && state.shop === shop && settled ? feed.value : null;
+    // Posts already read and not shown come first, Kit's from this Mac's lanes too, so they page even when the cloud's feed could
+    // not be read. Only past them is an older page asked for, and that needs a feed that is ready for this shop.
+    const held = readable(cloud?.posts ?? [], cloud?.next != null, kit).length;
+    if (held > shown || cloud?.next == null) {
+      if (held > shown) setShown((n) => n + UPDATES_SHOWN);
       return;
     }
+    if (feed.kind !== "ready") return;
     setReading(true);
     setOlderFailed(false);
     const r = await load(() => getStore().actions.updatesList(feed.value.next ?? undefined));
@@ -230,6 +236,9 @@ export function UpdatesPage() {
     // A page that came back after the shop changed, or that the runtime answered for another shop, is not this feed's.
     const now = shopNow();
     if (now.shop !== shop || !now.settled) return;
+    // The shop can have gone away and come back while the page was read, and its feed been read again since: only the very feed
+    // that asked is extended, never one read later, whose newer posts this answer's copy of the older ones would drop.
+    if (latest.current.load !== feed) return;
     if (r.kind !== "ready" || r.value.shop !== feed.value.shop) {
       setOlderFailed(true);
       return;
@@ -256,7 +265,7 @@ export function UpdatesPage() {
       onBack={() => s.closeSettings()}
       onItWasMe={(post) => {
         rememberItWasMe(shop, post);
-        setSeenTick((n) => n + 1);
+        setSaid((prev) => ({ shop, ids: [...(prev.shop === shop ? prev.ids : []), post] }));
       }}
     />
   );

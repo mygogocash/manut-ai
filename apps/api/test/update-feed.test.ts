@@ -228,6 +228,19 @@ describe("GET /v1/feed", () => {
     expect(await kinds(mint.headers)).toEqual(["budget.near"]);
   });
 
+  it("sends a helper who may see a night reply to the team's page, not to the owner-only routine", async () => {
+    const shop = await setupShop(`Feed shop ${crypto.randomUUID().slice(0, 8)}`);
+    const owner = await linkedOwner(shop);
+    const mint = await joinHelper(shop, "Mint");
+    await post(shop.tenant, { kind: "night.replied", member: "nam", at: Date.now(), opens: { routine: "rt-a" },
+      params: { routineId: "rt-a", count: 2 } });
+    expect((await asSession(owner.headers, "POST", "/v1/people/access", { helperId: mint.id, access: "chats", on: true })).status).toBe(200);
+    const opens = async (headers: { authorization: string }) =>
+      (await feed(headers)).body.posts.filter((one) => one.kind === "night.replied").map((one) => one.opens);
+    expect(await opens(mint.headers)).toEqual([{ page: "team" }]);
+    expect(await opens(owner.headers)).toEqual([{ routine: "rt-a" }]);
+  });
+
   it("refuses another method, a query beyond the page, no session, and a person's own sign-in", async () => {
     const { owner } = await ownedShop();
     for (const query of ["?tenant=x", "?shop=x", "?role=owner", "?limit=0", "?limit=101", "?limit=ten", "?before=a%20b",
