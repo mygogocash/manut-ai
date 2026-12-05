@@ -56,6 +56,24 @@ test("a refused close of the chat keeps the view on the chat, so no terminal res
   expect(s.chatClose).toHaveBeenCalledTimes(2);
 });
 
+test("a second Terminal click while the first close is pending does nothing, so no late close can delete a replacement chat", async () => {
+  const s = await setup("codex");
+  let release: () => void = () => {};
+  s.chatClose.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+  const first = s.ss.setView(s.id, "terminal");
+  await s.ss.setView(s.id, "terminal");
+  // the second click returned at once and did not close a second time
+  expect(s.chatClose).toHaveBeenCalledTimes(1);
+  release();
+  await first;
+  expect(s.row().view).toBe("terminal");
+  s.chatStart.mockClear();
+  await s.ss.setView(s.id, "chat");
+  expect(s.row().view).toBe("chat");
+  expect(s.chatStart).toHaveBeenCalledTimes(1);
+  expect(s.chatClose).toHaveBeenCalledTimes(1);
+});
+
 test("an agent whose CLI was not confirmed to resume keeps its chat running and starts its terminal fresh", async () => {
   const s = await setup("grok");
   s.chatStart.mockClear();

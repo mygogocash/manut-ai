@@ -9,7 +9,8 @@
 //! Hooks cannot run (`core.hooksPath` names a folder that is never made) and no template is copied. A private repository needs git's
 //! own sign-in (`gh auth setup-git`, or a credential helper); git is told never to ask for a password, so one it cannot reach fails
 //! with its own words and does not wait.
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::lane::Git;
@@ -53,11 +54,39 @@ pub fn clone(home: &Path, text: &str, path: &str) -> Result<Made, String> {
     clone_from(home, &address(&owner, &repo), path)
 }
 
+/// The destinations being cloned into right now in this app. A destination is in the set from before its folder is made until the clone
+/// ends, whatever way it ends (`Drop`), so no other request can accept or remove it meanwhile.
+static HELD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+struct Held(PathBuf);
+
+impl Held {
+    /// None when another clone holds `p`.
+    fn take(p: &Path) -> Option<Held> {
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        if held.iter().any(|h| h == p) {
+            return None;
+        }
+        held.push(p.to_path_buf());
+        Some(Held(p.to_path_buf()))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        held.retain(|h| h != &self.0);
+    }
+}
+
 /// The clone itself, from an address the caller already made safe. Separate so a test can clone from a bare repository on this disk
 /// (the address check above is tested on its own).
 pub(crate) fn clone_from(home: &Path, source: &str, path: &str) -> Result<Made, String> {
     let (p, existed) = new_project::check(home, path)?;
     let git = Git::new(home)?;
+    // The destination is held from here to the end of the clone, so a second request for it cannot take a half-made folder for an empty
+    // one, finish first, and then lose its clone to this call's failure cleanup (CodeRabbit on #526). It reads as a folder in use.
+    let _held = Held::take(&p).ok_or_else(|| "not_empty".to_string())?;
     // Only a folder this call makes is this call's to remove. `create_dir` fails when the folder is there, so a folder another clone
     // made after the check above is never taken for ours and never removed by a failure here (CodeRabbit on #526).
     let mut owned = false;
@@ -217,6 +246,27 @@ mod tests {
         assert!(theirs.is_dir());
         assert!(settle(Ok(tasks::Ran { code: Some(0), out: String::new(), err: String::new() }), true, &theirs).is_ok());
         assert!(theirs.is_dir());
+        let _ = fs::remove_dir_all(h);
+    }
+
+    #[test]
+    fn a_destination_being_cloned_into_is_refused_to_a_second_request_and_free_again_after() {
+        if tasks::find("git").is_none() {
+            return;
+        }
+        let h = home("held");
+        let origin = bare(&h);
+        let dest = h.join("code/busy");
+        fs::create_dir_all(&dest).unwrap();
+        let (p, _) = new_project::check(&h, dest.to_str().unwrap()).unwrap();
+        let held = Held::take(&p).unwrap();
+        // a request for the same folder while the first runs is refused and touches nothing
+        assert_eq!(clone_from(&h, origin.to_str().unwrap(), dest.to_str().unwrap()), Err("not_empty".into()));
+        assert!(dest.is_dir() && fs::read_dir(&dest).unwrap().next().is_none());
+        assert!(Held::take(&p).is_none());
+        drop(held);
+        assert!(clone_from(&h, origin.to_str().unwrap(), dest.to_str().unwrap()).is_ok());
+        assert!(dest.join("README.md").is_file());
         let _ = fs::remove_dir_all(h);
     }
 

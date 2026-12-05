@@ -2525,7 +2525,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * same conversation (`--resume`, `codex resume`), and coming back continues it in the chat; every other agent's terminal
    * starts its TUI fresh while its chat stays as it was (item 258).
    */
+  const switching = new Set<string>();
   const setView = async (id: string, view: "chat" | "terminal") => {
+    // One switch per session at a time: a second click while the first still awaits the chat's close would otherwise finish after a
+    // replacement chat was started and delete it, then switch the view back (CodeRabbit on #526).
+    if (switching.has(id)) return;
+    switching.add(id);
+    try {
+      await switchView(id, view);
+    } finally {
+      switching.delete(id);
+    }
+  };
+  const switchView = async (id: string, view: "chat" | "terminal") => {
     if (rec(id)?.forkFrom) return;
     const r = rec(id);
     if (!r || r.view === view || sessionMode(state.agents, r) === "terminal") return;
