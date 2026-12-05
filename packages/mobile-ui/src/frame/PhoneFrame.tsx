@@ -40,7 +40,9 @@ import {
   type ChatPlace,
   type PhoneChat,
 } from "./model";
-import { HomePage, ManutPage, MorePage, NeedsPage, NewPage } from "./Pages";
+import { ManutPage, MorePage, NeedsPage, NewPage } from "./Pages";
+import { HomeComposer, composerState } from "../screens/home";
+import { PhoneHome } from "../screens/home/PhoneHome";
 import "./frame.css";
 
 /** How long the app waits for every Mac's chats before it opens on what it has: a Mac that is slow to answer does not keep a
@@ -210,7 +212,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     const to = refocus.current;
     refocus.current = null;
     if (to === "title") title.current?.focus();
-    else if (to === "menu") frame.current?.querySelector<HTMLElement>("[data-menu]")?.focus();
+    // A page with Back has no menu button, so the focus falls back to Back: shut, the drawer is inert and would drop it.
+    else if (to === "menu") frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]")?.focus();
   });
 
   /** Moves to the stack `next`: the Mac of the chat left goes back to its list, unless the page now on screen is a chat of
@@ -309,7 +312,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       <div className="pf-scroll" />
     );
   } else if (page.kind === "home") {
-    content = <HomePage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
+    content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {
@@ -343,6 +346,9 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
         ) : null
       }
       practice={pill}
+      // Home's composer pill, or its one line saying why there is none, sits in the shell's slot above the tab bar. No other
+      // page has one yet (the chat keeps its own foot until item 338).
+      pill={page?.kind === "home" ? <HomeComposer words={f} state={composerState(canStart)} onStart={() => go({ kind: "new" })} /> : null}
       notes={bar}
       keyboard={keyboard}
       wide={wide}

@@ -37,6 +37,9 @@ export interface MobileHost {
   pinnedTabs?: readonly PinnedTab[];
   /** One starting place, read when the shell first opens (a notification's tap). */
   start?: ShellStart;
+  /** The person's own name, where the host knows it, for Home's greeting (item 337). Never guessed: left out, Home greets
+   *  without a name. The phone app knows none yet (a Mac pairing names the Mac, not the person). */
+  userName?: string;
 }
 
 const HostContext = createContext<MobileHost | null>(null);

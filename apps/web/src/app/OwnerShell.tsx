@@ -7,14 +7,20 @@ import { MobileHostProvider, type MobileHost, type YourMacProps } from "@manut/m
 import {
   ChatTitle,
   HomeIcon,
+  HomeComposer,
+  HomeScreen,
   MemberFace,
   MobileShell,
   MoreIcon,
   NeedsIcon,
   ShellDrawer,
+  composerState,
+  greetName,
+  partOfDay,
   useKeyboardInset,
   useWide,
   type DrawerRow,
+  type HomeCard,
   type TabId,
 } from "@manut/mobile-ui/shell";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
@@ -34,6 +40,15 @@ import type { AppStrings } from "./strings";
 
 /// Where the shell is: a view of the app, or More, which only the shell has.
 export type ShellView = "today" | "needs" | "chat" | "shops" | "mac" | "more";
+
+/// What Home shows of the signed-in person's workspaces (item 337): their name where a workspace holds it, how many requests
+/// wait with the oldest one's line, and whether the first read of them has come back.
+export interface ShellHome {
+  name: string | null;
+  waiting: number;
+  oldest: string | null;
+  read: boolean;
+}
 
 /// The page each view was opened from, for its Back button. A tab's root has none.
 const PARENT: Partial<Record<ShellView, ShellView>> = { needs: "today", shops: "more", mac: "more" };
@@ -57,8 +72,10 @@ export interface OwnerShellProps {
   practice: string | null;
   /// The offline note the app shows over its pages, or nothing.
   notes?: ReactNode;
-  /// The view's own content, as the app draws it without the shell. More is the shell's own.
+  /// The view's own content, as the app draws it without the shell. More and, signed in, Home are the shell's own.
   body: ReactNode;
+  /// What Home draws from (signed in only); the other views read none of it.
+  home?: ShellHome | null;
   mac: { backend: MacBackend; practice: PracticeBackend | null };
 }
 
@@ -71,7 +88,7 @@ function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend |
   return { YourMac };
 }
 
-export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, mac }: OwnerShellProps) {
+export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, home, mac }: OwnerShellProps) {
   const w = s.shell;
   const wide = useWide();
   const keyboard = useKeyboardInset();
@@ -141,6 +158,25 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
   ];
   const drawerWords = { menu: w.menu, closeMenu: w.closeMenu };
 
+  // Home: the greeting, the one Needs you card (which opens the Needs you view, where each request has its own buttons) and the
+  // deck. The morning brief is item 333's, so its card says it is not on yet, as Today did. The cloud has no pill yet: a chat
+  // is started from the Manut tab (item 338).
+  const deck: HomeCard[] = [{ id: "brief", source: "brief", title: s.briefTitle, line: s.briefWaits, go: null }];
+  const homeWords = { "phone.greetNamed": w.greetNamed, "phone.homeAsk": w.homeAsk, "phone.deck": w.deck, "phone.allClear": w.allClear, "phone.needsYouCount": w.needsYouCount };
+  const homeView =
+    view === "today" && signedIn && home ? (
+      <HomeScreen
+        words={homeWords}
+        greeting={s.greeting(partOfDay(Date.now()), null)}
+        name={greetName(home.name)}
+        needs={home.waiting > 0 && home.oldest !== null ? { count: home.waiting, title: home.oldest } : null}
+        clear={home.read && home.waiting === 0}
+        deck={deck}
+        open={() => undefined}
+        openNeeds={() => go("needs")}
+      />
+    ) : null;
+
   const content =
     view === "more" ? (
       <ul className="pf-cards" data-testid="shell-more">
@@ -176,6 +212,9 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         back={parent ? () => go(parent) : null}
         menu={wide ? null : { open: menu, controls: drawerId, onOpen: () => setMenu(true) }}
         practice={practice ? { note: practice } : null}
+        // The cloud cannot start a chat from Home until item 338, so the pill slot says so in the phone's one line, by the same
+        // rule the phone uses, rather than showing nothing.
+        pill={homeView ? <HomeComposer words={{ "phone.askAnything": "", "phone.cannotStart": w.cannotStart }} state={composerState(false)} onStart={() => go("chat")} /> : null}
         notes={notes}
         keyboard={keyboard}
         wide={wide}
@@ -184,12 +223,14 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         sidebar={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal={false} open close={() => setMenu(false)} id={drawerId} />}
         drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} />}
       >
-        <div className="pf-scroll">
-          {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
-          <div className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
-            {content}
+        {homeView ?? (
+          <div className="pf-scroll">
+            {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
+            <div className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
+              {content}
+            </div>
           </div>
-        </div>
+        )}
       </MobileShell>
     </MobileHostProvider>
   );
