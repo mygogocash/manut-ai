@@ -54,6 +54,7 @@ mod past_chats;
 mod zst;
 mod import_past;
 mod new_project;
+mod repo_clone;
 mod project_icon;
 mod project_files;
 mod project_notes;
@@ -1659,6 +1660,15 @@ async fn project_new(path: String) -> Result<new_project::Made, String> {
     tauri::async_runtime::spawn_blocking(move || new_project::make(&home, &path)).await.map_err(|e| e.to_string())?
 }
 
+/// An existing project opened from GitHub (item 258, repo_clone.rs): the repository `url` (a GitHub address or `owner/repo`, read into
+/// an owner and a name, never passed on as typed) cloned into the folder at `path` in the person's home, by the app's own git with a
+/// fixed argument list. Reads the repository and writes only that folder.
+#[tauri::command]
+async fn project_clone(url: String, path: String) -> Result<new_project::Made, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || repo_clone::clone(&home, &url, &path)).await.map_err(|e| e.to_string())?
+}
+
 /// The ask to make the GitHub repository `name` from the new project at `folder`, private unless `public` (review.rs `ask_repo`):
 /// the exact `gh repo create` line, or why it cannot be made. Writes nothing; pushes nothing, ever.
 #[tauri::command]
@@ -3008,6 +3018,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         review_ask_merge_pull,
         review_ask_repo,
         project_new,
+        project_clone,
         review_settle,
         review_withdraw,
         session_main_moved,

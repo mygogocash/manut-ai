@@ -167,6 +167,8 @@ export function taskOpen(task: ShopTask, readAt = Date.now()): ThreadOpenResult 
   const first = task.createdAt ?? last;
   const actions = [...task.actions].sort((a, b) => (a.proposedAt ?? last) - (b.proposedAt ?? last));
   const draft = task.draft;
+  // The draft is the member's who wrote it, while the thread is Manut's, so its job tag names the writer for the draft card.
+  const writer = draft ? memberName(draft.member || memberOf(task)) : "";
   const messages: Msg[] = [
     { id: `${task.id}:task`, role: "assistant", text: t("rt.task", { title: titleOf(task), objective: task.objective }).trim(), ts: sec(first) },
     ...actions.map((a): Msg => ({
@@ -175,7 +177,7 @@ export function taskOpen(task: ShopTask, readAt = Date.now()): ThreadOpenResult 
       text: t("rt.taskAction", { action: actionText(a), state: actionStateText(a.state) }),
       ts: sec(a.proposedAt ?? last),
     })),
-    ...(draft ? [{ id: `${task.id}:draft`, role: "assistant" as const, text: t("rt.taskDraft", { who: memberName(draft.member || memberOf(task)), text: draft.text }), ts: sec(draft.at ?? last) }] : []),
+    ...(draft ? [{ id: `${task.id}:draft`, role: "assistant" as const, text: t("rt.taskDraft", { who: writer, text: draft.text }), ts: sec(draft.at ?? last), job: { id: task.id, draft: true, who: writer } }] : []),
     { id: `${task.id}:now`, role: "assistant", text: t("rt.taskNow", { state: stateText(task.state) }), ts: sec(last) },
   ];
   return { thread: task.id, session_id: task.id, title: titleOf(task), cwd: "", messages, running: false, model: "", provider: "", reasoning: "" };

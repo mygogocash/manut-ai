@@ -59,7 +59,12 @@ export function phoneApi(call: PluginCall = invoke): PhoneApi {
         // Inside the try because `body` is unknown: a bigint or a circular object throws here, and the page is told
         // `failed` as for any other request that could not leave the phone.
         const args: Record<string, unknown> = { method, path };
-        if (body !== undefined) args.body = JSON.stringify(body);
+        if (body !== undefined) {
+          const text: string | undefined = JSON.stringify(body);
+          // A function or a symbol serializes to undefined without throwing; it is no JSON body, so nothing is sent.
+          if (text === undefined) return failed;
+          args.body = text;
+        }
         return resultOf(await call(command("request"), args));
       } catch {
         // No plugin (a browser preview of the app) or a refused call: nothing reached the API.

@@ -22,6 +22,7 @@ import { box } from "./en/box";
 import { brief } from "./en/brief";
 import { bub } from "./en/bub";
 import { buddy } from "./en/buddy";
+import { canvas } from "./en/canvas";
 import { card } from "./en/card";
 import { carry } from "./en/carry";
 import { chat } from "./en/chat";
@@ -214,6 +215,7 @@ export const en = {
   ...brief,
   ...bub,
   ...buddy,
+  ...canvas,
   ...card,
   ...carry,
   ...chat,

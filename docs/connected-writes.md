@@ -196,7 +196,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
 ### 4. Stop a running job (`chat.interrupt`, and a new `jobs.stop`)
 
 - **Where the owner meets it.** Home's Working now, the Team page and History mark a member's job running (`taskRunning`,
-  `src/runtime/http/view.ts:60`), and its job view (`src/pages/JobPage.tsx`) has no Stop. A task's thread never shows a turn
+  `src/runtime/http/view.ts:60`), and its job view (`src/canvas/JobCanvas.tsx`, the canvas beside the chat since item 325) has no Stop. A task's thread never shows a turn
   (`view.ts:166-168`), so `chat.interrupt` is never sent for a job today. In Buddy's chat a message is one whole call,
   shown as a turn only once the API answered (`docs/connected-chat.md`, "What 102l-2 built"), so there is nothing to stop
   there either.
@@ -239,7 +239,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
   `src/state/createStore.ts:1083-1109`), and on Connected none does (4). What an owner wants of a member's job is a better
   draft: shorter, about another product, kinder. A member's job is one model call and a draft, done in seconds
   (`apps/api/src/workers.ts:15-29`), so there is nothing to steer while it runs: the steer is the same job again, with the
-  owner's note. The job view's "Ask about this job" goes to a thread with the member (`JobPage.tsx:284`), and a member has
+  owner's note. The job view's "Ask about this job" goes to a thread with the member (`src/canvas/JobCanvas.tsx`, `submit`), and a member has
   no threads on Connected (`thread.create`, `host.ts:1426`).
 - **The API, new.** `POST /v1/jobs/redo` with exactly `{ taskId, note }`, the note 1 to 500 characters once trimmed, as a
   note passed on is. It runs the job again as a new attempt of its member on the same task: the job read back from its task

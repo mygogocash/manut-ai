@@ -1,0 +1,285 @@
+/* More's bento grid and the pin dialog (item 339, MoreHub.tsx). It sits on frame.css (`.pf-page`, `--pf-l`) and the shell's, and
+   draws only with the kit's variables: the members' `--face-*-wear` hues (item 335a) for the icons, never a colour of its own, and
+   the stylesheet rules of packages/mobile-ui/README.md (test/shellCss.test.ts holds every rule here to them).
+
+   A tile is at least 44 points either way, and grows with the text size: its title may take as many lines as it needs (Thai's
+   tall marks are never cut), and the icon stays at the foot. */
+.mh-page {
+  gap: 16px;
+}
+.mh-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A tablet has room for three columns, and a wide one for four. */
+@media (min-width: 600px) {
+  .mh-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 900px) {
+  .mh-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.mh-cell {
+  position: relative;
+  display: flex;
+  --mh-wear: var(--mut);
+}
+.mh-cell[data-hue="mali"] {
+  --mh-wear: var(--face-mali-wear);
+}
+.mh-cell[data-hue="kit"] {
+  --mh-wear: var(--face-kit-wear);
+}
+.mh-cell[data-hue="nok"] {
+  --mh-wear: var(--face-nok-wear);
+}
+.mh-cell[data-hue="ploy"] {
+  --mh-wear: var(--face-ploy-wear);
+}
+.mh-cell[data-hue="arm"] {
+  --mh-wear: var(--face-arm-wear);
+}
+.mh-cell[data-hue="t1"] {
+  --mh-wear: var(--face-t1-wear);
+}
+.mh-cell[data-hue="t2"] {
+  --mh-wear: var(--face-t2-wear);
+}
+/* The tile is a card. The button inside it that opens it spreads over the whole card (its ::after), and the tile's own menu
+   button sits above that in the card's foot, so a tap anywhere else opens the tile and a long press anywhere else pins it. */
+.mh-tile {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  min-height: 112px;
+  padding: 14px 6px 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-overlay);
+  color: var(--ink);
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: background-color var(--tr-hover);
+}
+.mh-tile:has(.mh-open:active) {
+  background: var(--hov);
+}
+@media (hover: hover) {
+  .mh-tile:hover {
+    background: var(--hov);
+  }
+}
+.mh-open {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 8px 0 0;
+  color: inherit;
+  text-align: left;
+}
+.mh-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--rad-lg);
+}
+.mh-open:focus-visible {
+  outline: none;
+}
+.mh-open:focus-visible::after,
+.mh-more:focus-visible,
+.mh-item:focus-visible,
+.mh-choice:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+}
+.mh-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-15);
+  font-weight: 500;
+  line-height: 1.45;
+}
+.mh-badge {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--rad-pill);
+  background: var(--warnbg);
+  color: var(--aui-warning);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 1.45;
+}
+/* The card's foot: its icon, a pin beside it when the tile is pinned, and its own menu button at the end. */
+.mh-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+.mh-icon {
+  display: inline-flex;
+  color: var(--mh-wear);
+}
+.mh-pin {
+  display: inline-flex;
+  color: var(--mut);
+}
+/* The tile's own menu button: the way to pin without a long press (a screen reader, the keyboard, a mouse). */
+.mh-more {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  margin-left: auto;
+  border-radius: var(--rad-lg);
+  color: var(--mut);
+}
+.mh-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 8px;
+  z-index: 5;
+  min-width: 180px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-overlay);
+  box-shadow: var(--sh);
+}
+.mh-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: var(--rad);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.45;
+  text-align: left;
+}
+.mh-item:active {
+  background: var(--hov);
+}
+.mh-hint {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* ---- the dialog that asks which pin to replace ---------------------------------------------------------------------- */
+/* Over the page and its tab bar, below an approval's sheet (frame.css, z-index 50) and above the drawer's. */
+.mh-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--glass-scrim);
+}
+.mh-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 560px;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 16px max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  border-radius: 16px 16px 0 0;
+  background: var(--aui-overlay);
+  box-shadow: var(--sh);
+}
+.mh-dialog-title {
+  margin: 0;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.mh-choice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.45;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.mh-choice:active {
+  background: var(--hov);
+}
+.mh-cancel {
+  border-color: transparent;
+  color: var(--mut);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mh-tile {
+    transition: none;
+  }
+}
+
+/* ---- the Search pill, at the foot of More, above the tab bar -------------------------------------------------------- */
+.mh-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--rad-pill);
+  background: var(--glass-bg);
+  color: var(--mut);
+  font-size: var(--fs-14);
+  line-height: 1.45;
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+}
+.mh-search:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .mh-search {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--aui-overlay);
+  }
+}
