@@ -16,6 +16,11 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.onMachine": "在 {machine} 上",
   "phone.practice": "练习",
   "phone.practiceNote": "练习中：用的是模拟的 Mac。不会有任何内容离开这部手机。",
+  // the shell (item 336)
+  "phone.home": "主页",
+  "phone.back": "返回",
+  "phone.tabs": "栏目",
+  "phone.exitPractice": "退出",
   // Manut's page
   "phone.morning": "早上好",
   "phone.afternoon": "下午好",
