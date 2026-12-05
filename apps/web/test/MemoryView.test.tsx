@@ -22,9 +22,10 @@ const KNOWN = "What your team knows";
 // The waiting group's name for assistive technology and its list; the band shows the board's two parts, "Waiting for your
 // OK" and "Not used until you confirm".
 const WAITING = "Waiting for your OK: not used until you confirm";
-const TELL = "Tell Buddy something to remember";
+const TELL = "Tell Manut something to remember";
 
-// Baan Mali's sample facts, the board's own: two a customer said, which wait, and two of the five the team knows.
+// Baan Mali's sample facts, the board's own: two a customer said, which wait, and two of the five the team knows. What a customer said
+// is never drawn (the console holds no message text and no customer's name), so these are the words the page must not show.
 const CLOSED = "Closed on Mondays";
 const DISCOUNT = "Customers expect 20% off when they buy 5 sets";
 const JASMINE = "Jasmine is the best seller";
@@ -32,6 +33,9 @@ const WRAPPING = "Gift wrapping is free in December.";
 // A fact's source line is shown whatever the row is doing, so it finds a row while its words are being edited.
 const JASMINE_SOURCE = "From the last 90 days of orders";
 const WRAPPING_SOURCE = "Told to the team by Fon";
+/// What stands in a customer's fact's place, said of a fact that waits for the owner and of one the owner has said is true.
+const WAITING_CUSTOMER = "Something a customer said, waiting for Fon. Its words are not shown in this console.";
+const CONFIRMED_CUSTOMER = "Something a customer said, which Fon said is true. Its words are not shown in this console.";
 
 /// The practice-mode fake as the page uses it: any key is accepted. The console test reads the key it stored instead.
 function fakeApi(operatorKey?: () => string | null) {
@@ -60,9 +64,11 @@ describe("the Memory page", () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     renderWithApi(<OpsConsole />, fakeApi(readOperatorKey));
 
-    const nav = await screen.findByRole("button", { name: "Memory" });
-    expect(screen.getByRole("button", { name: "Audit" })).toBeTruthy();
-    await screen.findByRole("button", { name: "Baan Mali" });
+    // The console opens on the Shops table, which also lists Baan Mali, so the menu is asked for by its landmark.
+    const menu = await screen.findByRole("navigation", { name: "Console" });
+    const nav = within(menu).getByRole("button", { name: "Memory" });
+    expect(within(menu).getByRole("button", { name: "Audit" })).toBeTruthy();
+    await within(menu).findByRole("button", { name: "Baan Mali" });
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { level: 1, name: "Memory" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
@@ -77,16 +83,17 @@ describe("the Memory page", () => {
     expect(known).toHaveLength(5);
     // Newest first: what the sheet taught the team two days ago, down to what Fon said twelve days ago.
     expect(known.map((text) => ["costs ฿118", "best seller", "Reply warmly", "Free shipping", "Gift wrapping"].findIndex((part) => text.includes(part)))).toEqual([0, 1, 2, 3, 4]);
-    expect(texts(WAITING).map((text) => [CLOSED, DISCOUNT].findIndex((words) => text.includes(words)))).toEqual([1, 0]);
+    // The two things customers said wait, and say only that.
+    expect(texts(WAITING)).toEqual([`${WAITING_CUSTOMER}Not confirmed`, `${WAITING_CUSTOMER}Not confirmed`]);
     expect(screen.getByRole("form", { name: TELL })).toBeTruthy();
 
     // Going back to a shop leaves the Memory page.
-    fireEvent.click(screen.getByRole("button", { name: "Sabai Tea" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Sabai Tea" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
 
-  it("says where each fact came from, and puts Correct and Forget on each, and It's true and Forget on the waiting ones", async () => {
+  it("says where each fact came from, and puts Correct and Forget on each", async () => {
     memoryView();
     await screen.findByRole("list", { name: KNOWN });
 
@@ -103,26 +110,44 @@ describe("the Memory page", () => {
       expect(within(row).getByRole("button", { name: "Forget" })).toBeTruthy();
       expect(within(row).queryByRole("button", { name: "It's true" })).toBeNull();
     }
-    for (const row of rowsOf(WAITING)) {
-      expect(within(row).getByRole("button", { name: "It's true" })).toBeTruthy();
-      expect(within(row).getByRole("button", { name: "Forget" })).toBeTruthy();
-      expect(within(row).queryByRole("button", { name: "Correct" })).toBeNull();
-    }
-    expect(rowWith(WAITING, CLOSED).textContent).toContain("A customer said it, in chat line:Ujoy");
-    for (const row of rowsOf(WAITING)) expect(within(row).getByText("Not confirmed")).toBeTruthy();
     expect(screen.getByText(/Correct or forget a fact only when Fon asks you to\./)).toBeTruthy();
   });
 
+  it("draws nothing of what a customer said: no words, no chat, and nothing to do with it, whether it waits or the owner confirmed it", async () => {
+    const memory: Memory = {
+      tenant: "t1",
+      forgottenCount: 0,
+      facts: [
+        fact("f1", "Waiting words from a customer", { status: "waiting", source: { kind: "customer", chat: "line:Usomchai" } }),
+        fact("f2", "Confirmed words from a customer", { source: { kind: "customer", chat: "line:Unok" } }),
+        fact("f3", "What the owner said"),
+      ],
+    };
+    memoryView(stubApi({ getMemory: async () => memory }), [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }], "t1");
+    await screen.findByRole("list", { name: KNOWN });
+
+    expect(texts(WAITING)).toEqual([`${WAITING_CUSTOMER}Not confirmed`]);
+    expect(texts(KNOWN).filter((text) => text.includes(CONFIRMED_CUSTOMER))).toEqual([CONFIRMED_CUSTOMER]);
+    // The owner's own fact is the shop's knowledge, and keeps its words and its buttons.
+    expect(within(rowWith(KNOWN, "What the owner said")).getByRole("button", { name: "Correct" })).toBeTruthy();
+    // The customer's rows have no button at all: an operator cannot relay the owner's say over words they cannot read.
+    for (const row of [...rowsOf(WAITING), rowWith(KNOWN, CONFIRMED_CUSTOMER)]) expect(within(row).queryAllByRole("button")).toEqual([]);
+    for (const hidden of ["Waiting words from a customer", "Confirmed words from a customer", "Usomchai", "Unok", "A customer said it"]) {
+      expect(document.body.innerHTML, hidden).not.toContain(hidden);
+    }
+  });
+
+
   it("has nothing waiting, and no waiting group, for a shop whose team knows nothing yet", async () => {
     memoryView(fakeApi(), SHOPS, "shop_sabaitea");
-    expect(await screen.findByText("Nothing yet. Tell Buddy something to remember below.")).toBeTruthy();
+    expect(await screen.findByText("Nothing yet. Tell Manut something to remember below.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: KNOWN })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Waiting for your OK" })).toBeNull();
     expect(screen.getByRole("form", { name: TELL })).toBeTruthy();
   });
 });
 
-describe("telling Buddy something to remember", () => {
+describe("telling Manut something to remember", () => {
   it("counts the characters, saves the owner's fact, clears the box and lists it first", async () => {
     const api = memoryView();
     const remember = vi.spyOn(api, "rememberFact");
@@ -169,7 +194,7 @@ describe("telling Buddy something to remember", () => {
     expect(texts(KNOWN)).toHaveLength(5);
   });
 
-  it("confirms a waiting fact when the owner says the same words, instead of listing them twice", async () => {
+  it("confirms a waiting fact when the owner says the same words, instead of listing them twice, and still does not draw them", async () => {
     memoryView();
     await screen.findByRole("list", { name: KNOWN });
     const form = screen.getByRole("form", { name: TELL });
@@ -177,33 +202,45 @@ describe("telling Buddy something to remember", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Remember" }));
     await waitFor(() => expect(texts(KNOWN)).toHaveLength(6));
     expect(texts(WAITING)).toHaveLength(1);
-    expect(rowWith(KNOWN, DISCOUNT).textContent).toContain("A customer said it, in chat line:Ufah");
+    // The fact that was waiting is now the owner's to rely on, and the row says that and nothing a customer said.
+    expect(texts(KNOWN).filter((text) => text.includes(CONFIRMED_CUSTOMER))).toEqual([CONFIRMED_CUSTOMER]);
+    expect(document.body.textContent?.toLowerCase()).not.toContain(DISCOUNT.toLowerCase());
   });
 });
 
+// A waiting fact whose words the console may draw: the page hides only what a customer said. The memory package makes a fact wait only
+// when a customer said it, so this is the page's rule for any other fact that waits, which no source makes today.
+const WAITING_OWN = (id: string): Fact => fact(id, "Waiting words", { status: "waiting", source: { kind: "document", name: "your price list", date: NOW } });
+
 describe("It's true", () => {
-  it("moves a waiting fact into what the team knows, and the group goes when nothing is waiting", async () => {
-    const api = memoryView();
-    const confirm = vi.spyOn(api, "confirmFact");
+  it("is not offered on what a customer said, whose words are not shown", async () => {
+    memoryView();
+    await screen.findByRole("list", { name: WAITING });
+    expect(within(screen.getByRole("list", { name: WAITING })).queryAllByRole("button")).toEqual([]);
+    expect(screen.queryByRole("button", { name: "It's true" })).toBeNull();
+  });
+
+  it("moves a waiting fact whose words may be shown into what the team knows, and the group goes when nothing is waiting", async () => {
+    let memory: Memory = { tenant: "t1", facts: [WAITING_OWN("f1")], forgottenCount: 0 };
+    const confirmFact = vi.fn(async () => {
+      memory = { ...memory, facts: [fact("f1", "Waiting words", { source: { kind: "document", name: "your price list", date: NOW } })] };
+      return memory.facts[0]!;
+    });
+    memoryView(stubApi({ getMemory: async () => memory, confirmFact }), [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }], "t1");
     await screen.findByRole("list", { name: WAITING });
 
-    fireEvent.click(within(rowWith(WAITING, CLOSED)).getByRole("button", { name: "It's true" }));
+    fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "It's true" }));
     expect((await screen.findByRole("status")).textContent).toBe("Confirmed.");
-    expect(confirm).toHaveBeenCalledWith({ tenant: "shop_baanmali", id: "f6" });
-    await waitFor(() => expect(texts(WAITING)).toHaveLength(1));
-    expect(texts(KNOWN)).toHaveLength(6);
-    expect(rowWith(KNOWN, CLOSED)).toBeTruthy();
-
-    fireEvent.click(within(rowWith(WAITING, DISCOUNT)).getByRole("button", { name: "It's true" }));
+    expect(confirmFact).toHaveBeenCalledWith({ tenant: "t1", id: "f1" });
     await waitFor(() => expect(screen.queryByRole("list", { name: WAITING })).toBeNull());
     expect(screen.queryByRole("heading", { name: "Waiting for your OK" })).toBeNull();
-    expect(texts(KNOWN)).toHaveLength(7);
+    expect(rowWith(KNOWN, "Waiting words")).toBeTruthy();
   });
 
   it("sends one request however often the button is pressed while it waits", async () => {
     const pending = deferred<Fact>();
     const confirmFact = vi.fn(() => pending.promise);
-    const memory: Memory = { tenant: "t1", facts: [fact("f1", "Waiting words", { status: "waiting", source: { kind: "customer", chat: "line:U1" } })], forgottenCount: 0 };
+    const memory: Memory = { tenant: "t1", facts: [WAITING_OWN("f1")], forgottenCount: 0 };
     memoryView(stubApi({ getMemory: async () => memory, confirmFact }), [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }], "t1");
     const button = (await screen.findByRole("button", { name: "It's true" })) as HTMLButtonElement;
     fireEvent.click(button);
@@ -238,6 +275,8 @@ describe("Correct", () => {
   });
 
   it("leaves the fact alone when cancelled, and gives a waiting fact no Correct of its own", async () => {
+    // A waiting fact has "It's true" or Forget, never Correct: its words are corrected once the team knows it. (The two the sample
+    // holds are a customer's, which have no button at all, so this is read of a fact the console may show.)
     const api = memoryView();
     const correct = vi.spyOn(api, "correctFact");
     await screen.findByRole("list", { name: KNOWN });
@@ -248,8 +287,17 @@ describe("Correct", () => {
     expect(rowWith(KNOWN, WRAPPING_SOURCE).textContent).toContain(WRAPPING);
     expect(correct).not.toHaveBeenCalled();
 
-    // A waiting fact has "It's true" or Forget. Its words are corrected once the team knows it.
-    expect(within(rowWith(WAITING, DISCOUNT)).queryByRole("button", { name: "Correct" })).toBeNull();
+    for (const row of rowsOf(WAITING)) expect(within(row).queryByRole("button", { name: "Correct" })).toBeNull();
+  });
+
+  it("gives a waiting fact whose words may be shown It's true and Forget, and no Correct", async () => {
+    const memory: Memory = { tenant: "t1", facts: [WAITING_OWN("f1")], forgottenCount: 0 };
+    memoryView(stubApi({ getMemory: async () => memory }), [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }], "t1");
+    await screen.findByRole("list", { name: WAITING });
+    const row = rowWith(WAITING, "Waiting words");
+    expect(within(row).getByRole("button", { name: "It's true" })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Forget" })).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: "Correct" })).toBeNull();
   });
 
   it("says why when the new words are another fact's, or not 1 to 280 characters, and keeps them open to fix", async () => {
@@ -295,14 +343,19 @@ describe("Forget", () => {
     expect(screen.getByText("1 text was forgotten. Only a fingerprint of it is kept, so the team does not learn it again.")).toBeTruthy();
   });
 
-  it("forgets a waiting fact the same way", async () => {
-    memoryView();
+  it("forgets a waiting fact whose words may be shown the same way", async () => {
+    let memory: Memory = { tenant: "t1", facts: [WAITING_OWN("f1")], forgottenCount: 0 };
+    const forgetFact = vi.fn(async () => {
+      memory = { ...memory, facts: [], forgottenCount: 1 };
+      return { id: "f1" };
+    });
+    memoryView(stubApi({ getMemory: async () => memory, forgetFact }), [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }], "t1");
     await screen.findByRole("list", { name: WAITING });
-    fireEvent.click(within(rowWith(WAITING, DISCOUNT)).getByRole("button", { name: "Forget" }));
-    fireEvent.click(within(rowWith(WAITING, DISCOUNT)).getByRole("button", { name: "Yes, forget it" }));
-    await waitFor(() => expect(texts(WAITING)).toHaveLength(1));
-    expect(texts(KNOWN)).toHaveLength(5);
-    expect(document.body.textContent).not.toContain(DISCOUNT);
+    fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Forget" }));
+    fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Yes, forget it" }));
+    await waitFor(() => expect(screen.queryByRole("list", { name: WAITING })).toBeNull());
+    expect(forgetFact).toHaveBeenCalledWith({ tenant: "t1", id: "f1" });
+    expect(document.body.textContent).not.toContain("Waiting words");
   });
 });
 
@@ -310,7 +363,7 @@ describe("what goes wrong", () => {
   const owner = [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }];
 
   it("says so, and refreshes, when a fact was already gone", async () => {
-    const getMemory = vi.fn(async (): Promise<Memory> => ({ tenant: "t1", facts: [fact("f1", "Waiting words", { status: "waiting", source: { kind: "customer", chat: "line:U1" } })], forgottenCount: 0 }));
+    const getMemory = vi.fn(async (): Promise<Memory> => ({ tenant: "t1", facts: [WAITING_OWN("f1")], forgottenCount: 0 }));
     const confirmFact = vi.fn(async () => { throw new ApiError(404, "not_found"); });
     memoryView(stubApi({ getMemory, confirmFact }), owner, "t1");
     fireEvent.click(await screen.findByRole("button", { name: "It's true" }));
@@ -349,7 +402,7 @@ describe("what goes wrong", () => {
     await waitFor(() => expect(texts(KNOWN)).toHaveLength(6));
 
     fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "shop_sabaitea" } });
-    expect(await screen.findByText("Nothing yet. Tell Buddy something to remember below.")).toBeTruthy();
+    expect(await screen.findByText("Nothing yet. Tell Manut something to remember below.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: WAITING })).toBeNull();
   });
 

@@ -90,6 +90,8 @@ type Request = {
   /// The answer holds a secret the page shows once, so the request asks the browser to keep no copy of it. The API says the
   /// same in the answer's `cache-control`; this is the other half.
   noStore?: boolean;
+  /// Takes the request back when it is aborted (`ReadOptions`): the browser stops waiting for it and the call rejects as `network`.
+  signal?: AbortSignal;
 };
 
 /// A trigger as its own kind takes it, field by field. The console's form holds a time for every kind, so a field that belongs to another
@@ -146,6 +148,7 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     };
     if (body !== undefined) init.body = body;
     if (req.noStore) init.cache = "no-store";
+    if (req.signal) init.signal = req.signal;
 
     try {
       return await doFetch(`${origin}${req.path}${query}`, init);
@@ -156,12 +159,14 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
 
   async function request<T>(req: Request): Promise<T> {
     const response = await send(req);
-    if (!response.ok) throw await errorOf(response);
+    if (!response.ok) throw await errorOf(response, req.signal);
     if (req.empty) return undefined as T;
     try {
       return (await response.json()) as T;
     } catch {
-      throw new ApiError(response.status, "bad_response");
+      // A read that is taken back while its body is still on its way fails here, with the status of the answer whose headers had come. It
+      // got no answer, as one taken back before its headers did (`send`), and it is not the API sending something that is not JSON.
+      throw req.signal?.aborted ? new ApiError(0, "network") : new ApiError(response.status, "bad_response");
     }
   }
 
@@ -349,12 +354,13 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
       request<UnlinkedOwner>({ method: "POST", path: "/v1/admin/shops/owner/unlink", body: { tenant: input.tenant }, admin: true }),
 
     // The month goes in the query only when asked for: the API's own current Bangkok month decides otherwise.
-    getModelUsage: (tenant, month) =>
+    getModelUsage: (tenant, month, options) =>
       request<ModelUsage>({
         method: "GET",
         path: "/v1/admin/model/usage",
         query: { tenant, ...(month !== undefined ? { month } : {}) },
         admin: true,
+        ...(options?.signal ? { signal: options.signal } : {}),
       }),
     // Built field by field so `capSatang` is always in the body, null included: the API refuses a body without it,
     // so clearing a cap is said and never implied by leaving it out.
@@ -410,8 +416,14 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     // The shop's routines. A change is built field by field, as its route takes exactly these fields, so nothing a caller adds
     // ever travels. A make, a pause or a resume answers the routine as it now stands, and a team change answers the team, each
     // unwrapped from its route's object; a removal answers the id it removed.
-    getRoutines: (tenant) =>
-      request<RoutinesView>({ method: "GET", path: "/v1/admin/routines", query: { tenant }, admin: true }),
+    getRoutines: (tenant, options) =>
+      request<RoutinesView>({
+        method: "GET",
+        path: "/v1/admin/routines",
+        query: { tenant },
+        admin: true,
+        ...(options?.signal ? { signal: options.signal } : {}),
+      }),
     // A new routine goes with the fields its route takes. Each optional one goes only when the caller gave it, so the API's own
     // defaults decide the rest, and the trigger is built from its kind's own fields (`triggerBody`).
     createRoutine: async (input: NewRoutine) =>
@@ -553,13 +565,14 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     unlinkOwnerLine: (tenant) =>
       request<{ unlinked: boolean }>({ method: "POST", path: "/v1/admin/pilot/owner-line/unlink", body: { tenant },
         admin: true }),
-    retryOwnerCard: async (tenant, actionId) =>
+    retryOwnerCard: async (tenant, actionId, options) =>
       (
         await request<{ ownerCard: OwnerCard }>({
           method: "POST",
           path: "/v1/admin/pilot/owner-line/cards",
           body: { tenant, actionId },
           admin: true,
+          ...(options?.signal ? { signal: options.signal } : {}),
         })
       ).ownerCard,
     deliverOwnerLineWebhook: (rawBody, signature) =>
@@ -635,6 +648,7 @@ function joinAnswerOf(body: unknown): JoinAnswer | null {
       return { answer: "wrong_account", shop: { name: shop.name, ownerName: shop.ownerName }, invitedOn };
     }
     case "already_used":
+    case "helper_limit":
     case "expired":
     case "revoked":
     case "unknown":
@@ -649,11 +663,16 @@ function identityBody(identity: Identity): Identity {
   return identity.kind === "line" ? { kind: "line", id: identity.id } : { kind: "email", address: identity.address };
 }
 
-async function errorOf(response: Response): Promise<ApiError> {
+/// The error of an answer that was not OK. A read that was taken back while that answer's body was still on its way got no answer, as one
+/// taken back before its headers came (`send`) and as `request` says of a good answer's body: the status of the headers that had come
+/// is not the API's word on the read, and a 401 or 403 read off them would be taken for the operator key being refused. A body that
+/// arrived whole keeps its status and its code, whether or not the read was taken back after.
+async function errorOf(response: Response, signal?: AbortSignal): Promise<ApiError> {
   let parsed: unknown;
   try {
     parsed = await response.json();
   } catch {
+    if (signal?.aborted) return new ApiError(0, "network");
     parsed = undefined;
   }
   return errorFrom(response, parsed);

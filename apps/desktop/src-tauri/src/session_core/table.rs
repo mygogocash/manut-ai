@@ -90,6 +90,9 @@ struct State {
 pub struct Table {
     /// None keeps memory only (tests, and a computer with no home folder).
     path: Option<PathBuf>,
+    /// A list with no file because the computer has no home folder. It is kept in memory, but a save says it is not durable,
+    /// so the page keeps the list in its own snapshot too and a restart does not lose it.
+    volatile: bool,
     inner: Mutex<State>,
 }
 
@@ -155,12 +158,17 @@ impl Table {
             Some((at, list)) => (true, at, list),
             None => (false, 0, Vec::new()),
         };
-        Table { path: Some(path), inner: Mutex::new(State { saved, at, list, last: None }) }
+        Table { path: Some(path), volatile: false, inner: Mutex::new(State { saved, at, list, last: None }) }
     }
 
     /// A list kept in memory only.
     pub fn memory() -> Table {
-        Table { path: None, inner: Mutex::new(State { saved: false, at: 0, list: Vec::new(), last: None }) }
+        Table { path: None, volatile: false, inner: Mutex::new(State { saved: false, at: 0, list: Vec::new(), last: None }) }
+    }
+
+    /// The list of a computer with no home folder: in memory, and every save says it was not written.
+    pub fn without_home() -> Table {
+        Table { volatile: true, ..Table::memory() }
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -197,11 +205,17 @@ impl Table {
             return Err("too_large".into());
         }
         let mut s = self.state();
+        if s.saved && at < s.at {
+            // Saves run on separate threads and can arrive out of order; an older list must not replace the newer one (its
+            // sender already has the newer list's answer, so this is not an error).
+            return Ok(());
+        }
         s.saved = true;
         s.at = at;
         s.list = list;
         if s.last.as_deref() == Some(text.as_str()) {
-            return Ok(());
+            // A table with no home still has nowhere to keep the list, so an identical retry says so again.
+            return if self.volatile { Err("memory_only".into()) } else { Ok(()) };
         }
         if let Some(path) = &self.path {
             if let Some(dir) = path.parent() {
@@ -210,6 +224,9 @@ impl Table {
             write_private(&path.with_extension("json.tmp"), path, text.as_bytes())?;
         }
         s.last = Some(text);
+        if self.volatile {
+            return Err("memory_only".into());
+        }
         Ok(())
     }
 
@@ -361,6 +378,24 @@ mod tests {
         t.save(2, vec![row("s1")]).unwrap();
         assert!(Table::open(path).read().saved);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_list_with_no_home_folder_says_its_save_is_not_durable() {
+        let t = Table::without_home();
+        assert_eq!(t.save(3, vec![row("s1")]), Err("memory_only".to_string()));
+        assert_eq!(t.save(3, vec![row("s1")]), Err("memory_only".to_string()), "an identical retry is still not kept");
+        assert_eq!(t.read().at, 3, "it is still kept for this run");
+    }
+
+    #[test]
+    fn an_older_save_arriving_late_does_not_replace_a_newer_list() {
+        let t = Table::memory();
+        t.save(20, vec![row("s2")]).unwrap();
+        t.save(10, vec![row("s1")]).unwrap();
+        let got = t.read();
+        assert_eq!(got.at, 20);
+        assert_eq!(got.list[0]["id"], "s2");
     }
 
     #[test]

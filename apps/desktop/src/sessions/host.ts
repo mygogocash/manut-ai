@@ -105,6 +105,8 @@ export interface CoreAnswer {
   answer?: string | ClarifyAnswers;
   /** an agent's ask is never revised, so every surface saw revision 1 */
   seen_revision: number;
+  /** The core's stamp on the ask the surface showed, when it was shown one: a press on an ask the core has since replaced is refused. */
+  ask_gen?: number;
   /** "local:owner" for a press on this Mac, or a paired phone's device id once its passkey answer checked out */
   by: string;
 }
@@ -174,6 +176,9 @@ export interface SessionHost extends HistoryHost {
   journalRead?(session: string, before?: number): Promise<JournalRead>;
   /** Forget the journal of every row but those in `keep` (item 217). */
   journalPrune?(keep: string[]): Promise<void>;
+  /** The notice of chat `id`'s turn end whose `chat_seq` is `seq` (item 216b, `chat_notice`): given to the first page that asks and
+   *  to none after it, null once taken. A host without it sends no `chat_seq`, and its chats notify as they always did. */
+  chatNotice?(id: number, seq: number): Promise<import("./turnNotice").TurnNotice | null>;
   /** Answer an ask of chat `id` in the core (item 216, `core_answer`): decided there once under approval-core's rules and only
    *  then delivered to the agent. Only a chat of the app's own process keeps its asks there; a host without it (the browser
    *  specs' mock) answers through `chatInput`. */
@@ -326,6 +331,9 @@ export interface SessionHost extends HistoryHost {
   laneCleanMerged?(cwd: string, held: string[]): Promise<LaneCleaned>;
   /** The lanes' working folders the app made for the repository `cwd` is in, newest first (only reads). */
   laneList?(cwd: string): Promise<KeptLane[]>;
+  /** What is in one lane folder the app made, read by itself: the list reads only the newest 20 of a repository (item 256). Only reads;
+   *  rejects `not_a_lane` for anything the app did not make. */
+  laneStatus?(worktree: string): Promise<KeptLane>;
   /** The developer's folders the app's lanes were made from, so the Code page lists a project whose last session closed while
    *  its lane's folder was kept (only reads). */
   laneProjects?(): Promise<string[]>;
@@ -336,8 +344,9 @@ export interface SessionHost extends HistoryHost {
   /** The main branch moving while Kit worked (src/code/moved.ts): what the person's own `git` says of `cwd`, read-only
    *  (src-tauri/src/git_moved.rs): its branch, the branch it started from, and the files each side changed since. `show`
    *  are the paths whose two diffs are wanted; `base` names the branch it started from (none: `origin/HEAD`'s, else
-   *  `main`, else `master`). null when there is nothing to say: not a repository, a detached HEAD, no git, the base itself. */
-  mainMoved(cwd: string, o?: { base?: string | null; show?: string[] }): Promise<GitView | null>;
+   *  `main`, else `master`); `branch` names the lane's branch (none: the one the folder has checked out), read from its own commits
+   *  when the folder is on another. null when there is nothing to say: not a repository, a detached HEAD, no git, the base itself. */
+  mainMoved(cwd: string, o?: { base?: string | null; branch?: string | null; show?: string[] }): Promise<GitView | null>;
   /** What really changed in the lane's own folder `worktree` since the lane started, from git (the Diff beside the lane): each file
    *  with its state and text, bounded. null when this host cannot read a folder; rejects for a folder the app did not make. */
   laneDiff(worktree: string): Promise<LaneFolder | null>;
@@ -424,6 +433,10 @@ export interface SessionHost extends HistoryHost {
   /** Agent `id`'s sign-in as its own status command says it (Cursor, Antigravity: `signinAgent`), or null when it says
    *  nothing. Never a token: whether it is signed in, and an email at most. */
   providerSignin?(id: string): Promise<SignIn | null>;
+  /** A session's one-press sign-in (item 260b): Claude Code's or Codex's own login for `account` (the one the session ran
+   *  as; absent: the one new sessions use), started by the shell with fixed arguments and its output never read. Resolves
+   *  to whether the agent is now signed in, and nothing else. */
+  agentSignIn?(agent: string, account?: string): Promise<boolean>;
   /** Settings › Agents: the person's own agents, read and checked by the shell from manut's own file, and the broken
    *  entries. */
   customList(): Promise<CustomList>;

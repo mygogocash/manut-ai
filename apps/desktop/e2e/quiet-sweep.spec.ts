@@ -4,6 +4,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { motionDone } from "./motion";
+import { openMenuPage, openMore, settingsFromMenu } from "./start";
 
 const SHOTS = process.env.QUIET_SHOTS;
 
@@ -18,13 +19,15 @@ async function start(page: Page, theme: "light" | "dark" = "light") {
   await expect(page.getByTestId("page-home")).toBeVisible();
 }
 
-test("the side menu is the canvas's 196px, and its foot names the person with their shop; the coding tools' use is on Code, one click away", async ({ page }) => {
+test("the side menu is the canvas's 196px, its top names the shop and its foot the person; the coding tools' use is on Code, one click away", async ({ page }) => {
   for (const width of [1280, 900]) {
     await page.setViewportSize({ width, height: 820 });
     await start(page);
     const side = page.getByTestId("sidebar");
     expect(Math.round((await side.boundingBox())!.width), `at ${width}`).toBe(196);
-    await expect(side.locator(".acct-n")).toHaveText("Fon, Baan Mali");
+    // the workspace's name opens the switcher at the top, and the person's name the account menu at the foot (item 323)
+    await expect(side.getByTestId("shop-switch")).toContainText("Baan Mali");
+    await expect(side.locator(".acct-n")).toHaveText("Fon");
     await expect(side.getByTestId("usage")).toHaveCount(0);
     // the account row is the last thing in the menu, as on the board
     const [acct, box] = await Promise.all([page.getByTestId("nav-settings").boundingBox(), side.boundingBox()]);
@@ -42,7 +45,7 @@ const PAGES = ["new", "needs", "team", "code", "artifacts", "customize", "histor
 async function offSetIcons(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const out: string[] = [];
-    const notIcon = ".face, .sb-mark, [data-agent], .usage-ring, .src-ic, .tk-mark, .th-g, .ss-st, .agent-ic, .model-ic";
+    const notIcon = ".face, .mf, .sb-mark, [data-agent], .usage-ring, .src-ic, .tk-mark, .th-g, .ss-st, .agent-ic, .model-ic";
     for (const svg of Array.from(document.querySelectorAll("svg"))) {
       const r = svg.getBoundingClientRect();
       if (r.width === 0 || r.height === 0 || svg.closest(notIcon) || svg.matches(notIcon)) continue;
@@ -62,11 +65,11 @@ test("one icon set: every icon on the menu's pages and in Settings is the brand'
   test.setTimeout(90_000);
   await start(page);
   for (const row of PAGES) {
-    await page.getByTestId(`menu-${row}`).click();
+    await openMenuPage(page, row);
     await expect(page.getByTestId(row === "new" ? "page-home" : `page-${row}`)).toBeVisible();
     expect(await offSetIcons(page), row).toEqual([]);
   }
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   for (const id of ["general", "voice", "terminal", "providers", "worktrees", "source", "artifacts", "mcp", "workflows", "developer"]) {
     await page.getByTestId(`settings-nav-${id}`).click();
     await expect(page.getByTestId(`settings-page-${id}`)).toBeVisible();
@@ -113,7 +116,7 @@ test("Team's Pause everyone is the quiet button, and Customize says it did not l
   expect(b).not.toBe(danger);
 
   // the stand-in runtime has no memory or routines to read: a failure the app did not word for people
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   const failed = page.getByTestId("memory-failed");
   await expect(failed.locator(".banner")).toHaveText("This page did not load. Nothing was changed.Try again");
   await expect(page.getByTestId("memory-failed-details")).toBeHidden();
@@ -158,11 +161,12 @@ test("Code opens on the grey Lanes band and its next step; each coding tool is i
   }
 });
 
-test("at 900 wide, Team's and Customize's right panel follows the list at its own height, its edge on top, with no blank strip", async ({ page }) => {
+// Team's own panel is gone (item 327): what a pause holds is under the tiles while everyone is paused, and e2e/team-page.spec.ts measures it.
+test("at 900 wide, Customize's right panel follows the list at its own height, its edge on top, with no blank strip", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 820 });
   await start(page);
-  for (const [row, list, side] of [["team", ".teamp > .pane", "pause-side"], ["customize", ".brain > .pane", "routines"]] as const) {
-    await page.getByTestId(`menu-${row}`).click();
+  for (const [row, list, side] of [["customize", ".brain > .pane", "routines"]] as const) {
+    await openMenuPage(page, row);
     await expect(page.getByTestId(side)).toBeVisible();
     await motionDone(page);
     const pane = page.getByTestId(`page-${row}`).locator(list);
@@ -187,12 +191,12 @@ test("the Voice board's words on everyday pages: team members, Routines, Skills 
   await start(page);
   // Home's button and Customize's entry name the routines with the one word
   await expect(page.getByTestId("page-home").getByRole("button", { name: /^Routines/ })).toBeVisible();
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   await expect(page.getByTestId("nav-automations").locator(".l1")).toHaveText("All routines");
   await expect(page.getByTestId("nav-plugins").locator(".l1")).toHaveText("Skills and tools");
   expect(await page.getByTestId("page-customize").innerText()).not.toMatch(/Automations|Plugins/);
   // Settings names the team, never bots, on its everyday side
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   const list = page.locator(".st-nav");
   await expect(list).toContainText("Team members");
   await expect(list).toContainText("All team members");
@@ -213,12 +217,12 @@ test("pictures of every menu page and Settings, at 1280 and 900, light and dark"
       await page.setViewportSize({ width, height: 820 });
       await start(page, theme);
       for (const row of PAGES) {
-        await page.getByTestId(`menu-${row}`).click();
+        await openMenuPage(page, row);
         await page.waitForTimeout(600);
         await motionDone(page);
         await page.screenshot({ path: join(SHOTS!, `${row}-${width}-${theme}.png`), animations: "disabled" });
       }
-      await page.getByTestId("nav-settings").click();
+      await settingsFromMenu(page);
       await page.waitForTimeout(600);
       await page.screenshot({ path: join(SHOTS!, `settings-${width}-${theme}.png`), animations: "disabled" });
     }

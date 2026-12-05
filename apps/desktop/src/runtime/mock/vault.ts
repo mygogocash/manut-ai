@@ -138,6 +138,17 @@ export class PracticeVault {
     return { ok: true, value: copyOf(changed) };
   }
 
+  /** A new name for a sign-in's site, by the vault's rule for a name. Nothing else about it changes. */
+  renameSignIn(signIn: unknown, site: unknown): VaultResult<VaultSignIn> {
+    const name = siteOf(site);
+    if (name === null) return refused("invalid_site", REFUSED.invalid_site!);
+    const at = this.signIns.findIndex((s) => s.id === signIn);
+    if (at < 0) return refused("sign_in_not_found", GONE);
+    const changed: VaultSignIn = { ...this.signIns[at]!, site: name };
+    this.signIns[at] = changed;
+    return { ok: true, value: copyOf(changed) };
+  }
+
   /** A sign-in's account and addresses from now on, at `now`, by the vault's rule for a change: the values first, as adding
    *  checks them, then the sign-in, then that a change which could send the password somewhere new has it typed again. A
    *  password typed again mends a broken sign-in, as a new password does, and is then dropped; addresses only taken away

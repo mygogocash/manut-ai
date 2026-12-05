@@ -65,9 +65,12 @@ const HOUR_MS = 60 * 60_000;
 /// (item 109a).
 export const SEEN_MS = 4 * DAY_MS;
 /// GitHub signs no time. A pull request's `created_at` is inside the signed body and is when it opened, which for
-/// `opened` is seconds before the delivery: one more than a day old is a replay (or a redelivery after the hold). GitHub
-/// never retries by itself, so nothing is gained by a longer window.
-export const GITHUB_FRESH_MS = DAY_MS;
+/// `opened` is seconds before the first delivery. GitHub never retries by itself, but the person may press Redeliver on
+/// the webhook's Recent Deliveries, which sends the same body again, for deliveries of the last three days: after a Mac
+/// away longer than the relay holds a delivery (a day), that is how a missed pull request still starts its run (item
+/// 274). So the window is Stripe's, three days and an hour, still inside SEEN_MS, so a copy that passes it meets the
+/// record of the first unless the relay let the first go untaken (`unseen`). Item 109 held it to one day.
+export const GITHUB_FRESH_MS = 3 * DAY_MS + HOUR_MS;
 /// Stripe signs each attempt afresh, its own resends included (from its Dashboard up to 15 days after the event, from its
 /// CLI up to 30), so the signature's time says nothing of the event's age. The event's `created`, inside the signed body,
 /// does (item 109a). Stripe retries an event by itself for up to three days, and only after this side failed to take it
@@ -299,9 +302,9 @@ export class HookObject extends DurableObject {
     return this.env as unknown as HookEnv;
   }
 
-  /// Six internal routes, which only this Worker's own code can reach (a Durable Object has no public address): the relay
-  /// object's claim, confirmation, revert (item 109c) and release, the Worker's delivery, and the operator's re-seal
-  /// (hooks-reseal.ts).
+  /// Seven internal routes, which only this Worker's own code can reach (a Durable Object has no public address): the relay
+  /// object's claim, confirmation, revert (item 109c), release and letting go of a delivery the Mac never took (item
+  /// 274), the Worker's delivery, and the operator's re-seal (hooks-reseal.ts).
   override async fetch(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname === "/claim" && request.method === "PUT") return this.claim(request);
@@ -310,6 +313,7 @@ export class HookObject extends DurableObject {
     if (pathname === "/revert" && request.method === "POST") return this.revert(request);
     if (pathname === "/delivery" && request.method === "POST") return this.deliver(request);
     if (pathname === "/reseal" && request.method === "POST") return this.resealNow(request);
+    if (pathname === "/unseen" && request.method === "POST") return this.unseen(request);
     return empty(404);
   }
 
@@ -653,6 +657,32 @@ export class HookObject extends DurableObject {
     const held = await this.ctx.storage.get<StoredClaim>("claim");
     if (held && held.host !== body.host) return empty(409);
     await this.forget();
+    return empty(200);
+  }
+
+  /// Item 274: the Mac's relay object let go a delivery the Mac never took (`letGoUntaken` in relay-object.ts), handed
+  /// over at `at` (seconds). Its id is forgotten, with its place in the count of ids (not in the hour's allowance, which it
+  /// used), so a redelivery inside the freshness window is taken and reaches the Mac. Only the record that hand-over
+  /// wrote is forgotten: one written in another second is a later copy's, taken since, and one whose delivery is being
+  /// handed over now is that copy's. Asked by any but the claim's own Mac's relay object, it forgets nothing (409).
+  private async unseen(request: Request): Promise<Response> {
+    const body = (await request.json().catch(() => null)) as { host?: unknown; id?: unknown; at?: unknown } | null;
+    if (typeof body?.host !== "string" || !RELAY_DIGEST.test(body.host) || typeof body.id !== "string" ||
+        !DELIVERY_ID.test(body.id) || typeof body.at !== "number" || !Number.isSafeInteger(body.at)) {
+      return empty(400);
+    }
+    const claim = await this.ctx.storage.get<StoredClaim>("claim");
+    if (!claim || claim.host !== body.host) return empty(409);
+    // Only GitHub's: its Redeliver, pressed by hand days later, is what this is for. A Stripe event resent from its
+    // Dashboard (a payment that succeeded, say) keeps meeting its record, so a Mac whose own record of it is gone does
+    // not run its workflow a second time (the review of #387, 4 Dec 2026).
+    if (claim.kind !== "github") return empty(200);
+    const seen = `seen:${body.id}`;
+    if (this.holders.has(seen)) return empty(200);
+    const until = await this.ctx.storage.get<number>(seen);
+    if (typeof until !== "number" || Math.floor((until - SEEN_MS) / 1000) !== body.at) return empty(200);
+    const count = (await this.ctx.storage.get<number>(SEEN_COUNT)) ?? 1;
+    await Promise.all([this.ctx.storage.delete(seen), this.ctx.storage.put(SEEN_COUNT, Math.max(0, count - 1))]);
     return empty(200);
   }
 

@@ -42,7 +42,12 @@ started: string,
 /**
  * The newest cursor given so far (0 before the first entry).
  */
-cursor: number, };
+cursor: number, 
+/**
+ * The page's token for [`Journal::subscribe`]: it changes each time the window starts loading a page, so only the page that
+ * asked for this greeting can subscribe with it.
+ */
+page: number, };
 
 export type Subscribed = { subscription: number, 
 /**

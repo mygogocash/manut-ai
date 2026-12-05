@@ -134,7 +134,8 @@ describe("invites", () => {
     expect(await accept(mint, token)).toMatchObject({ status: 409, body: { answer: "already_used" } });
     const listed = await people(shop);
     expect(listed.helpers).toEqual([{ id: body.helper.id, name: "Mint",
-      identity: { kind: "email", address: "mint@baanmali.example" }, joinedAt: expect.any(String), devices: 1 }]);
+      identity: { kind: "email", address: "mint@baanmali.example" }, joinedAt: expect.any(String), devices: 1,
+      sees: { sales: false, chats: false } }]);
     expect(listed.invites[0]).toMatchObject({ status: "used" });
     expect(listed.invites[0]).not.toHaveProperty("inviteUrl");
     // Only the token's hash is kept.

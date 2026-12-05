@@ -69,9 +69,8 @@ export function toCaseJson(value: unknown): unknown {
   if (typeof value === "number") return Number.isFinite(value) ? value : { $number: String(value) };
   if (Array.isArray(value)) return value.map((item) => (item === undefined ? null : toCaseJson(item)));
   if (typeof value === "object" && value !== null) {
-    const out: Record<string, unknown> = {};
-    for (const [key, inner] of Object.entries(value)) if (inner !== undefined) out[key] = toCaseJson(inner);
-    return out;
+    // Own data properties, so a detail's own `__proto__` key is kept and not taken for the copy's prototype.
+    return Object.fromEntries(Object.entries(value).filter(([, inner]) => inner !== undefined).map(([key, inner]) => [key, toCaseJson(inner)]));
   }
   return value;
 }
@@ -171,6 +170,8 @@ export function modelClass(world: World, op: Op, code: Step): string {
         ? `invalid:${code.result.problem}`
         : code.result.refused;
   const head = [op.op, record?.status ?? "empty", answer];
+  // A second withdrawal keeps the first one's time, so whether now has moved on from it is part of the class.
+  if (op.op === "withdraw" && record?.status === "withdrawn") head.push(world.now === record.withdrawnAt ? "same-time" : "later");
   if (record !== undefined && record.status !== "pending") return head.join("|");
   const presence = (value: unknown): string => (value === undefined ? "missing" : value === null ? "null" : typeof value === "number" && !Number.isFinite(value) ? "nonfinite" : "given");
   const asked = (body: RequestRevision): string[] => [

@@ -1,0 +1,465 @@
+<title>Manut chat-first redesign</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design proposal the owner signs off, calm and exact
+   IDEA the Manut app itself, drawn in its own tokens, with the five decisions pinned to it
+   PICTURE a full desktop window mock in three states (conversation, empty, with canvas)
+   COLOUR Manut's own tokens: warm off-white / near-black, ink, Buddy blue for live marks, amber for the approval card
+   TYPE Geist + IBM Plex Sans Thai (the app's own fonts)
+   LAYOUT title and ask across the top, the mock full width beneath; decisions as wide bands; a confirm form at the end */
+:root{color-scheme:light dark;
+--bg:light-dark(#fbfaf7,#171716);--side:light-dark(#f3f2ee,#111110);--card:light-dark(#ffffff,#1f1f1d);--soft:light-dark(#f4f3ef,#252523);--hov:light-dark(#eceae4,#2b2b28);
+--line:light-dark(#e7e5df,#30302d);--ink:light-dark(#111110,#f3f2ee);--muted:light-dark(#6a6964,#a3a29c);--prim:light-dark(#1a1a19,#f3f2ee);--onprim:light-dark(#fff,#111110);
+--blue:#4da3ff;--info:light-dark(#1764c0,#8cc4ff);--bluebg:light-dark(#e8f2fe,#13283f);--warn:light-dark(#7d5e0e,#e0b43a);--warnbg:light-dark(#f6efd3,#3a3318);--ok:light-dark(#177a3b,#5fd68a);--okbg:light-dark(#e4f5ea,#12301e);
+--shadow:0 1px 2px rgba(0,0,0,.06),0 18px 40px -22px rgba(0,0,0,.35)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Geist","IBM Plex Sans Thai",system-ui,sans-serif;overflow-x:clip}
+.th{font-family:"IBM Plex Sans Thai","Geist",sans-serif;line-height:1.7}
+a{color:var(--info)}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,50px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;font-weight:700}
+h2{font-size:clamp(24px,2.6vw,32px);line-height:1.15;letter-spacing:-.015em;margin:0 0 6px}
+h3{font-size:17px;margin:0 0 8px}
+p{margin:0 0 12px}
+.lede{font-size:18px;max-width:62ch;color:var(--ink)}
+.meta{color:var(--muted);font-size:14px}
+.top{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:32px;align-items:end}
+.picks{display:grid;gap:6px;font-size:15px}
+.picks div{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:10px;padding:8px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+
+/* the mock */
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:22px 0 12px}
+.tabs button{font:inherit;font-size:14px;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;min-height:40px}
+.tabs button[aria-pressed=true]{background:var(--prim);color:var(--onprim);border-color:var(--prim)}
+.win{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--bg);box-shadow:var(--shadow);display:grid;grid-template-columns:248px minmax(0,1fr) 0;grid-template-rows:minmax(0,1fr);height:640px;transition:grid-template-columns .25s}
+.win.canvas{grid-template-columns:248px minmax(0,1fr) minmax(0,.95fr)}
+.sb{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:12px 10px;gap:2px;font-size:14px}
+.lights{display:flex;gap:6px;padding:2px 4px 12px}.lights i{width:11px;height:11px;border-radius:50%;background:var(--line)}
+.shop{display:flex;align-items:center;gap:8px;padding:8px;border-radius:10px;font-weight:600}
+.shop .av{width:26px;height:26px;border-radius:7px;background:#e8836b;color:#fff;display:grid;place-items:center;font-size:13px}
+.row{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:8px;color:var(--ink);position:relative}
+.row svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8}
+.row .n{margin-left:auto;background:var(--warnbg);color:var(--warn);border-radius:999px;padding:0 7px;font-size:12px;font-weight:600}
+.grp{color:var(--muted);font-size:12px;padding:12px 8px 4px}
+.t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row.on{background:var(--hov)}
+.row .more{margin-left:auto;opacity:0;color:var(--muted);letter-spacing:1px}
+.row.on .more,.row:hover .more{opacity:1}
+.live{width:7px;height:7px;border-radius:50%;background:var(--blue);flex:none;animation:pulse 1.4s ease-in-out infinite}
+.menu{position:absolute;right:-6px;top:34px;z-index:3;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:5px;width:170px;font-size:13px}
+.menu div{padding:6px 9px;border-radius:6px}.menu div:first-child{background:var(--hov)}
+.sbfoot{margin-top:auto;border-top:1px solid var(--line);padding-top:8px}
+.me{display:flex;align-items:center;gap:8px;padding:8px}.me i{width:26px;height:26px;border-radius:50%;background:var(--hov);display:grid;place-items:center;font-style:normal;font-size:12px}
+.main{display:flex;flex-direction:column;min-height:0}
+.bar{display:flex;align-items:center;gap:8px;padding:12px 16px;font-size:15px}
+.who{display:flex;align-items:center;gap:6px;font-weight:600;padding:5px 9px;border-radius:8px;background:transparent}
+.who small{color:var(--muted);font-weight:500}
+.bar .sp{margin-left:auto;display:flex;gap:6px}
+.ic{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--muted)}
+.ic svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.8}
+.conv{flex:1;overflow:hidden;padding:4px 20px 0;display:flex;flex-direction:column}
+.col{max-width:680px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:16px;font-size:15px}
+.you{align-self:flex-end;background:var(--soft);border-radius:18px;padding:9px 14px;max-width:78%}
+.ans p{margin:0 0 8px}.ans ul{margin:0 0 8px;padding-left:20px}
+.tag{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);margin-bottom:4px}
+.face{width:22px;height:22px;border-radius:6px;flex:none;display:block}
+.appr{border:1px solid var(--line);background:var(--card);border-radius:14px;padding:12px 14px;display:grid;gap:8px}
+.appr .h{display:flex;gap:8px;align-items:center;font-weight:600;font-size:14px}
+.appr .h span{background:var(--warnbg);color:var(--warn);border-radius:999px;padding:1px 8px;font-size:12px;font-weight:600}
+.appr .btns{display:flex;gap:8px;flex-wrap:wrap}
+.b{font-size:13px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card)}
+.b.p{background:var(--prim);color:var(--onprim);border-color:var(--prim)}
+.working{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:14px}
+.box{max-width:720px;width:calc(100% - 40px);margin:10px auto 6px;border:1px solid var(--line);background:var(--card);border-radius:22px;padding:10px 12px 8px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.box .ph{color:var(--muted);padding:2px 4px 10px;font-size:15px}
+.box .tools{display:flex;align-items:center;gap:6px}
+.chip{font-size:12.5px;border:1px solid var(--line);border-radius:999px;padding:3px 9px;color:var(--muted);display:flex;gap:5px;align-items:center}
+.send{margin-left:auto;width:32px;height:32px;border-radius:50%;background:var(--prim);color:var(--onprim);display:grid;place-items:center}
+.send svg,.mic svg,.plus svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2}
+.plus,.mic{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:var(--muted)}
+.foot{text-align:center;color:var(--muted);font-size:12px;padding:0 16px 12px}
+.empty{flex:1;display:none;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:0 20px 40px}
+.empty h4{font-size:26px;margin:0;font-weight:600;letter-spacing:-.01em}
+.empty .box{margin:0}
+.ctx{max-width:720px;width:100%;display:flex;gap:16px;font-size:13px;padding:8px 14px;background:var(--soft);border:1px solid var(--line);border-bottom:0;border-radius:16px 16px 0 0;margin-bottom:-14px}
+.ctx .m{color:var(--muted)}.seg2{display:flex;gap:2px;background:var(--card);border-radius:7px;padding:1px}.seg2>*{padding:1px 8px;border-radius:6px;font-weight:500}.seg2 b{background:var(--hov)}
+.model{font-size:13px;font-weight:600;padding:4px 8px;border-radius:8px;white-space:nowrap}.model small{color:var(--muted);font-weight:500}
+.pop{position:absolute;right:-80px;bottom:calc(100% - 6px);width:240px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:6px;font-size:13.5px;z-index:3;text-align:left}
+.pop .k2{color:var(--muted);font-size:12px;padding:6px 8px 2px}
+.pop .mi{display:flex;flex-wrap:wrap;gap:0 6px;align-items:baseline;padding:6px 8px;border-radius:7px}.pop .mi small{color:var(--muted);flex-basis:100%}.pop .mi{position:relative}.pop .mi b{position:absolute;right:10px;top:7px}.pop .mi.on{background:var(--hov)}
+.seg{display:flex;gap:2px;background:var(--soft);border-radius:8px;padding:2px;margin:4px 6px 6px}.seg span{flex:1;text-align:center;padding:4px 0;border-radius:6px;font-size:12.5px}.seg .on{background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.1);font-weight:600}
+.empty{padding-top:150px}
+.sugg{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:720px}
+.sugg span{font-size:13.5px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;background:var(--card)}
+.win.blank .conv,.win.blank .boxwrap{display:none}.win.blank .empty{display:flex}
+.cv{border-left:1px solid var(--line);background:var(--card);display:flex;flex-direction:column;overflow:hidden}
+.feed{display:none;flex:1;flex-direction:column;min-height:0}
+.feed .col{flex:1;min-height:0;overflow:hidden;gap:10px;padding:0 20px}
+.fhead{display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 0 6px}
+.fhead b{font-size:16px}
+.when{text-align:center;color:var(--muted);font-size:12.5px;margin-top:6px}
+.up{background:var(--soft);border-radius:18px;padding:11px 16px;font-size:14.5px}
+.up u{color:var(--info);text-decoration:underline}
+.ubtn{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.win.manut .conv,.win.manut .boxwrap,.win.manut .empty{display:none}.win.manut .feed{display:flex}
+.win.manut .row.on{background:none}.win.manut #rowmenu{display:none}.win.manut .row.mrow{background:var(--hov)}
+.win.manut .bar .who,.win.blank .bar .who{visibility:hidden}
+.cv .bar{border-bottom:1px solid var(--line)}
+.win:not(.canvas) .cv{display:none}
+.post{margin:16px;border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:14px}
+.post .img{height:150px;background:linear-gradient(135deg,#f6c28b,#e8836b 60%,#b6534a);display:grid;place-items:center;color:#fff;font-weight:700;font-size:22px}
+.post .tx{padding:12px 14px}
+.cvact{display:flex;gap:8px;padding:0 16px;flex-wrap:wrap}
+.pin{display:inline-grid;flex:none;vertical-align:middle;margin:0 6px;width:22px;height:22px;font-size:12px!important;border-radius:50%;background:var(--prim);color:var(--onprim);font-weight:700;place-items:center;font-family:Geist,sans-serif}
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(13em,1fr));gap:8px 18px;margin-top:14px;font-size:14px;color:var(--muted)}
+.legend b{color:var(--ink)}
+/* decisions */
+.dec{border-top:1px solid var(--line)}
+.dhead{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:start;margin-bottom:18px}
+.rec{background:var(--okbg);color:var(--ok);border-radius:999px;padding:4px 12px;font-size:14px;font-weight:600;white-space:nowrap}
+.grid3{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1.6fr);gap:20px}
+.k{font-size:13px;color:var(--muted);font-weight:600;margin-bottom:8px}
+.now{background:var(--soft);border-radius:12px;padding:14px 16px;font-size:15px}
+.now code{font-size:12.5px;overflow-wrap:anywhere}
+.refs{list-style:none;margin:0;padding:0;display:grid;gap:10px;font-size:15px}
+.refs li{border-left:2px solid var(--line);padding-left:12px}
+.opts{display:grid;gap:10px}
+.opt{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--card);font-size:15px}
+.opt.r{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok) inset}
+.opt b{display:block;margin-bottom:2px}
+.opt .why{color:var(--muted);font-size:14px;margin-top:4px}
+.thai{margin-top:16px;background:var(--bluebg);border-radius:12px;padding:12px 16px;font-size:15px}
+.thai b{color:var(--info)}
+/* confirm */
+.confirm{background:var(--side);border-top:1px solid var(--line)}
+.q{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr);gap:12px 20px;padding:14px 0;border-bottom:1px solid var(--line);align-items:center}
+.q .ch{display:flex;gap:8px;flex-wrap:wrap}
+.q label{display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 13px;font-size:14px;cursor:pointer;min-height:40px}
+.q input{accent-color:var(--prim)}
+.q label:has(input:checked){border-color:var(--prim);box-shadow:0 0 0 1px var(--prim) inset}
+textarea{width:100%;font:15px/1.5 "Geist","IBM Plex Sans Thai",sans-serif;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card);color:var(--ink);min-height:120px}
+.copy{font:inherit;font-size:15px;padding:10px 18px;border-radius:10px;border:0;background:var(--prim);color:var(--onprim);cursor:pointer;min-height:44px}
+.map{width:100%;border-collapse:collapse;font-size:14.5px}
+.map th{text-align:left;font-size:13px;color:var(--muted);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line)}
+.map td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}
+.map td:first-child{width:24%}.map td:nth-child(4){width:9em}
+.fit{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.fit.fits{background:var(--okbg);color:var(--ok)}.fit.moves{background:var(--bluebg);color:var(--info)}.fit.new-choice{background:var(--warnbg);color:var(--warn)}.fit.new-build{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+.tally{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}.tally .fit{font-size:14px;padding:4px 12px}
+.calls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22em),1fr));gap:10px}
+.scroll{overflow-x:auto}
+@media(max-width:700px){.map{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:block;border:0;padding:4px 0;width:auto!important}.stack td::before{content:attr(data-l);display:block;font-size:12px;color:var(--muted)}}
+.src{font-size:14px;color:var(--muted)}.src li{margin-bottom:4px}
+@keyframes pulse{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){.live{animation:none}.win{transition:none}}
+@media(max-width:980px){.grid3{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.grid3 .opts-c{grid-column:1/-1}.win.canvas{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.win.canvas .sb{display:none}}
+@media(max-width:760px){.pop{right:0}.top{grid-template-columns:minmax(0,1fr)}.win,.win.canvas{grid-template-columns:minmax(0,1fr);height:600px}.win .sb{display:none}.win.canvas .main{display:none}.grid3{grid-template-columns:minmax(0,1fr)}.q{grid-template-columns:minmax(0,1fr)}.dhead{grid-template-columns:minmax(0,1fr)}}
+</style>
+
+<section class="band"><div class="wrap">
+  <div class="top">
+    <div>
+      <h1>A chat-first Manut AI, in the ChatGPT pattern</h1>
+      <p class="lede">Six style choices decide the restyle, and a map further down places every feature alpha has today. Each one below shows what the desktop app does today, how three or four chat apps handle it, and the option I recommend. Nothing is built yet. Confirm or change each choice at the bottom, and the work goes to Paradev after that.</p>
+      <p class="meta" style="margin-top:8px">New: every other screen (first run, settings, team, Code, phone, web links, operator console) is on the second page, <a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr">Manut platform screens</a>. Its form carries all the answers from this page too. Manut’s personality and voice (warm, like a best friend with a PhD) are on that page too, under <a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#voice">Voice</a>. Also: <a href="https://claude.ai/artifact/PJTTnvjCs8UyQq9AApE2qr">every feature, every state</a> and the <a href="https://claude.ai/artifact/HhsqzZB5VLyzJpXABa2jD4">design system</a> · <a href="https://claude.ai/artifact/XD6bGFx4QCvzYT7Up1mHJP">every flow, step by step</a>.</p>
+      <p class="meta">Proposal for Fronk · 4 Dec 2026, v4: the assistant is Manut everywhere, and every feature on alpha is placed below · read against the <code>alpha</code> branch</p>
+    </div>
+    <div class="picks" aria-label="Recommendations at a glance">
+      <div><b>Message box</b><span>+ for files, approval chip, model and effort picker, microphone and Send, all in the box</span></div>
+      <div><b>Manut’s face</b><span>No bubble for answers. Face only on the empty screen, while working, and when a teammate speaks</span></div>
+      <div><b>Row menus</b><span>Whole row opens the chat. “…” on hover for Pin, Rename, Snooze, Archive</span></div>
+      <div><b>Side panels</b><span>No standing right panel. A canvas opens only when there is a draft to look at</span></div>
+      <div><b>Manut page</b><span>A feed of dated work updates from the AI team, face on top, simple box below</span></div>
+      <div><b>Layout</b><span>Sidebar + centred 680px column + bottom box. Code keeps its own full-width workspace</span></div>
+    </div>
+  </div>
+
+  <div class="tabs" role="group" aria-label="Mock state">
+    <button type="button" data-s="conv" aria-pressed="true">Conversation</button>
+    <button type="button" data-s="blank" aria-pressed="false">New chat</button>
+    <button type="button" data-s="canvas" aria-pressed="false">With a draft open</button>
+    <button type="button" data-s="manut" aria-pressed="false">Manut page</button>
+  </div>
+
+  <div class="stage">
+  <div class="win th" id="win">
+    <aside class="sb">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="shop"><span class="av">บ</span><span class="t">บ้านขนมแดง</span><span style="margin-left:auto;color:var(--muted)">⌄</span></div>
+      <div class="row"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>แชทใหม่</div>
+      <div class="row mrow"><svg viewBox="0 0 512 512" style="stroke:none;width:18px;height:18px"><rect width="512" height="512" rx="115" fill="#E3E1DB"/><path fill="#1F2022" d="M186 168C180 196 176 208 170 226C162 244 146 256 138 270C134 278 142 284 160 286C164 292 158 298 158 304C158 310 168 310 168 314C168 320 158 322 160 330C162 338 170 338 170 346C172 366 178 386 204 392C222 396 240 392 252 388C258 410 256 430 246 444C216 456 150 468 122 512L512 512L512 372C470 366 428 356 404 330C438 334 462 306 446 280C478 268 482 222 452 208C476 184 462 140 428 138C432 104 392 76 362 92C342 64 296 62 280 86C252 70 212 84 208 116C188 124 180 148 186 168Z"/></svg>Manut</div>
+      <div class="row"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4-4"/></svg>ค้นหา</div>
+      <div class="row"><svg viewBox="0 0 24 24"><path d="M12 8v5M12 16h.01"/><circle cx="12" cy="12" r="9"/></svg>รอคุณตอบ<span class="n">2</span></div>
+      <div class="row"><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3"/><circle cx="17" cy="10" r="2.5"/><path d="M3 19c1-3 3.5-4.5 6-4.5s5 1.5 6 4.5M15 15c2 0 4.5 1 5.5 3.5"/></svg>ทีมของฉัน</div>
+      <div class="grp">วันนี้</div>
+      <div class="row on"><span class="t">โปรโมชันขนมชั้นปีใหม่</span><span class="more">···</span><span class="pin" style="margin:0 0 0 4px">3</span>
+        <div class="menu" id="rowmenu"><div>ปักหมุด</div><div>เปลี่ยนชื่อ</div><div>เลื่อนไว้ก่อน</div><div>เก็บเข้าคลัง</div></div>
+      </div>
+      <div class="row"><span class="live"></span><span class="t">ตอบลูกค้า LINE ที่ถามราคาส่ง</span></div>
+      <div class="row"><span class="t">สรุปยอดขายสัปดาห์นี้</span></div>
+      <div class="grp">7 วันที่ผ่านมา</div>
+      <div class="row"><span class="t">ใบเสร็จเดือนพฤศจิกายน</span></div>
+      <div class="row"><span class="t">รูปสินค้าใหม่ ทองหยิบ</span></div>
+      <div class="sbfoot">
+        <div class="row"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>เพิ่มเติม<span class="pin" style="margin:0 0 0 auto">7</span></div>
+        <div class="row"><svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4"/></svg>โค้ด</div>
+        <div class="me"><i>ด</i><span class="t">แดง · ตั้งค่า</span></div>
+      </div>
+    </aside>
+    <main class="main">
+      <div class="bar">
+        <span class="who">โปรโมชันขนมชั้นปีใหม่</span>
+        <span class="sp"><span class="ic" title="Share"><svg viewBox="0 0 24 24"><path d="M12 4v11M8 8l4-4 4 4M5 14v5h14v-5"/></svg></span><span class="ic" title="More"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></span><span class="pin" style="align-self:center">4</span></span>
+      </div>
+      <div class="conv"><div class="col">
+        <div class="you">ช่วยทำโพสต์โปรขนมชั้นปีใหม่ ลด 15% ให้หน่อย แล้วส่งให้ลูกค้าประจำใน LINE</div>
+        <div class="ans">
+          <p>ได้เลย ร่างโพสต์ไว้ให้แล้ว ใช้รูปขนมชั้นชุดล่าสุด</p>
+          <ul><li>ราคาปกติ 120 บาท เหลือ 102 บาท ถึง 5 ม.ค.</li><li>ส่งถึงลูกค้าประจำ 32 คน ที่ซื้อในรอบ 60 วัน</li></ul>
+        </div>
+        <div>
+          <div class="tag"><svg class="face" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="115" fill="#d7e8fb"/><circle cx="256" cy="210" r="86" fill="#1764c0"/><path d="M110 470c20-90 80-140 146-140s126 50 146 140" fill="#1764c0"/></svg>ฝ่ายคอนเทนต์ เข้ามาช่วย<span class="pin">2</span></div>
+          <div class="appr">
+            <div class="h"><span>ขออนุมัติ</span>ส่งข้อความ LINE ถึงลูกค้า 32 คน</div>
+            <div style="font-size:14px;color:var(--muted)">“ขนมชั้นปีใหม่ ลด 15% เหลือ 102 บาท ถึง 5 ม.ค. นี้เท่านั้น…” · ไม่มีค่าใช้จ่าย</div>
+            <div class="btns"><span class="b p">อนุมัติและส่ง</span><span class="b">ดูร่างก่อน</span><span class="b">ไม่ส่ง</span></div>
+          </div>
+        </div>
+        <div class="working"><span class="live"></span>Manut กำลังเตรียมรูปเวอร์ชันสี่เหลี่ยม…</div>
+      </div></div>
+      <div class="boxwrap">
+        <div class="box">
+          <div class="ph">ถาม Manut ได้เลย…</div>
+          <div class="tools"><span class="plus" title="เพิ่มไฟล์"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span class="chip">ถามก่อนทำ ⌄</span><span class="model" style="margin-left:auto">Sonnet 5.5 <small>medium</small> ⌄</span><span class="pin">1</span><span class="mic"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><span class="send" style="margin-left:0"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span></div>
+        </div>
+        <div class="foot"><span class="pin">5</span>Manut จะถามคุณก่อนทุกครั้งที่จะโพสต์ จ่ายเงิน หรือส่งข้อความถึงลูกค้า</div>
+      </div>
+      <div class="empty">
+        <svg viewBox="0 0 512 512" width="44" height="44" aria-hidden="true"><rect width="512" height="512" rx="115" fill="#E3E1DB"/><path fill="#1F2022" d="M186 168C180 196 176 208 170 226C162 244 146 256 138 270C134 278 142 284 160 286C164 292 158 298 158 304C158 310 168 310 168 314C168 320 158 322 160 330C162 338 170 338 170 346C172 366 178 386 204 392C222 396 240 392 252 388C258 410 256 430 246 444C216 456 150 468 122 512L512 512L512 372C470 366 428 356 404 330C438 334 462 306 446 280C478 268 482 222 452 208C476 184 462 140 428 138C432 104 392 76 362 92C342 64 296 62 280 86C252 70 212 84 208 116C188 124 180 148 186 168Z"/><path fill="none" stroke="#E3E1DB" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" d="M192 232 206 246 232 216"/></svg>
+        <h4>บ่ายนี้เป็นไงบ้าง Fronk มีอะไรให้ช่วยไหม</h4>
+        <div class="ctx"><span class="seg2"><b>แชท</b><span>สร้างกับ Kit</span></span><span class="m">🗂 บ้านขนมแดง</span><span class="m">💻 เครื่องนี้</span></div><div class="box" style="position:relative;border-top-left-radius:0;border-top-right-radius:0">
+          <div class="pop"><div class="k2">โมเดล</div><div class="mi on">Sonnet 5.5 <small>สมดุล ใช้ทุกวัน</small><b>✓</b></div><div class="mi">Opus 5.5 <small>คิดลึก ช้ากว่า</small></div><div class="mi">Haiku 5.5 <small>เร็ว ประหยัด</small></div><div class="k2">ความพยายาม</div><div class="seg"><span>low</span><span class="on">medium</span><span>high</span><span>xhigh</span></div></div>
+          <div class="ph">ถาม Manut ได้เลย…</div><div class="tools"><span class="plus" title="เพิ่มไฟล์"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span class="chip">ถามก่อนทำ ⌄</span><span class="model" style="margin-left:auto">Sonnet 5.5 <small>medium</small> ⌄</span><span class="mic"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><span class="send" style="margin-left:0"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span></div></div>
+        <div class="sugg"><span>ตอบแชทลูกค้าที่ค้างอยู่</span><span>ทำโพสต์โปรสุดสัปดาห์</span><span>สรุปยอดขายเมื่อวาน</span><span>ออกใบเสร็จให้ลูกค้า</span></div>
+      </div>
+      <div class="feed">
+        <div class="col">
+          <div class="fhead"><svg viewBox="0 0 512 512" width="40" height="40" aria-hidden="true"><rect width="512" height="512" rx="115" fill="#E3E1DB"/><path fill="#1F2022" d="M186 168C180 196 176 208 170 226C162 244 146 256 138 270C134 278 142 284 160 286C164 292 158 298 158 304C158 310 168 310 168 314C168 320 158 322 160 330C162 338 170 338 170 346C172 366 178 386 204 392C222 396 240 392 252 388C258 410 256 430 246 444C216 456 150 468 122 512L512 512L512 372C470 366 428 356 404 330C438 334 462 306 446 280C478 268 482 222 452 208C476 184 462 140 428 138C432 104 392 76 362 92C342 64 296 62 280 86C252 70 212 84 208 116C188 124 180 148 186 168Z"/><path fill="none" stroke="#E3E1DB" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" d="M192 232 206 246 232 216"/></svg><b>Manut</b><span class="meta">อัปเดตงานจากทีม AI ของคุณ <span class="pin">6</span></span></div>
+          <div class="when">3 ธ.ค. 16:42</div>
+          <div class="up">ทองหยิบขายดีมากเลย เหลือ 6 กล่อง ปกติขายวันละ 8 กล่อง น่าจะหมดพรุ่งนี้เช้า จะให้เตือนตอนสั่งวัตถุดิบไหม<div class="ubtn"><span class="b">เตือนฉัน</span><span class="b">ไม่ต้อง</span></div></div>
+          <div class="when">เมื่อวาน 20:15</div>
+          <div class="up">มีลูกค้า 3 คนทักใน LINE ถามราคาส่ง ยังไม่ได้ตอบเกิน 2 ชั่วโมง ร่างคำตอบไว้แล้ว รออนุมัติก่อนส่ง<div class="ubtn"><span class="b p">ดูร่าง 3 ข้อความ</span></div></div>
+          <div class="when">วันนี้ 08:30</div>
+          <div class="up">โอนเงินเข้า 2 รายการ รวม 1,240 บาท ตรงกับออเดอร์ #1082 และ #1085 ออกใบเสร็จได้เลยไหม<div class="ubtn"><span class="b">ออกใบเสร็จ</span></div></div>
+        </div>
+        <div class="box"><div class="tools"><span class="plus"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span class="ph" style="padding:0 4px">ส่งข้อความถึง Manut…</span><span class="mic" style="margin-left:auto"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><span class="send" style="margin-left:0"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span></div></div>
+      </div>
+    </main>
+    <aside class="cv">
+      <div class="bar"><b style="font-size:14px">ร่างโพสต์ · ขนมชั้นปีใหม่</b><span class="sp"><span class="ic">✕</span></span></div>
+      <div class="post"><div class="img">ขนมชั้น −15%</div><div class="tx">ขนมชั้นปีใหม่ ลด 15% เหลือ 102 บาท ถึง 5 ม.ค. นี้เท่านั้น สั่งได้ทาง LINE บ้านขนมแดง 🎉</div></div>
+      <div class="cvact"><span class="b">แก้ข้อความ</span><span class="b">เปลี่ยนรูป</span><span class="b p">ขออนุมัติส่ง</span></div>
+    </aside>
+  </div>
+  </div>
+  <div class="legend">
+    <span><b>1 Message box.</b> + for files, approval, model and effort, mic and Send in one box. Open “New chat” to see the model menu.</span>
+    <span><b>2 Manut’s face.</b> Answers read as plain text. A face appears only when a teammate steps in.</span>
+    <span><b>3 Row menu.</b> The row opens the chat; “···” holds the rest.</span>
+    <span><b>4 Side panel.</b> Nothing on the right until a draft exists. Try “With a draft open”.</span>
+    <span><b>6 Manut page.</b> Open “Manut page”: a feed of dated work updates, each with one next step.</span>
+    <span><b>7 More.</b> Artifacts, Customize, Activity and Automations live one click down (see the map).</span>
+    <span><b>5 Chat-centred.</b> One 680px column; the box sits at the foot, or in the middle on a new chat.</span>
+  </div>
+  <p class="meta" style="margin-top:10px">The workspace (a bakery, one of the pivot’s sample businesses), threads and prices are sample content. The approval card follows the app’s rule that every send names the exact action.</p>
+</div></section>
+
+<section class="band dec"><div class="wrap">
+  <div class="dhead"><div><h2>1 · Everything you send with lives in the box: files, approval, model, effort and voice</h2><p class="meta">Message box and model picker · updated after your feedback</p></div><span class="rec">Recommend A</span></div>
+  <div class="grid3">
+    <div><div class="k">Now</div><div class="now">The box carries a lot: + for files, folders, teammates and actions, <code>$</code> skills, <code>./thread</code>, voice, and the model, effort and approval menus inside it (<code>chat/box/ModelMenu.tsx</code>, <code>ApprovalMenu.tsx</code>, <code>EffortCard.tsx</code>). Home already moved its mode to a “Manut AI Team ⌄” picker at the top left, after the ChatGPT pattern (decision 137).</div></div>
+    <div><div class="k">References</div><ul class="refs">
+      <li><b>ChatGPT</b> keeps the picker at the top left of the chat and now names tiers by what they do (Instant, Thinking, Pro) instead of version numbers. <a href="https://www.techradar.com/ai-platforms-assistants/chatgpt/chatgpt-just-made-it-easier-to-pick-the-right-model-just-like-gemini-does-heres-when-to-use-instant-thinking-or-pro">TechRadar</a></li>
+      <li><a href="https://mobbin.com/screens/a3f8b130-cfc5-4ddc-8fd9-b95a4a6927bf?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Gumloop</a> puts “Recommended / Smartest / Fastest” first and the vendor list under them.</li>
+      <li><a href="https://mobbin.com/screens/04c07da3-e4a6-46f8-894f-e974e402ee38?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Plane</a> keeps the picker as a chip inside the box, beside + and the mic.</li>
+      <li><a href="https://mobbin.com/screens/71e6c260-cd10-4c10-a1c3-b26ca23abd82?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Fabric</a> opens a long searchable model list from the header.</li>
+    </ul></div>
+    <div class="opts-c"><div class="k">Options</div><div class="opts">
+      <div class="opt r"><b>A. One full box (recommended, your call)</b>Left: + to add files and photos, then the approval chip (“ถามก่อนทำ ⌄”). Right: the model and effort picker (“Sonnet 5.5 medium ⌄”), the microphone, Send. The picker opens one menu: models, each with a one-line Thai hint, and the effort levels as a segmented row under them. A strip on top of a new chat’s box names the shop and lets you pick the job it belongs to.<div class="why">What you asked for, and the same arrangement as the Codex desktop app you sent. It also keeps today’s ModelMenu, ApprovalMenu and Voice parts, so it is a restyle, not a rebuild.</div></div>
+      <div class="opt"><b>B. Picker at the top left, plain box</b>Model and effort in the header; the box is text, + and Send only.<div class="why">Calmer, but the choices sit far from where you type, and it hides effort.</div></div>
+      <div class="opt"><b>C. No picker at all</b>Manut chooses; model lives in Settings.<div class="why">Simplest, but hides cost and speed from someone paying for it.</div></div>
+    </div></div>
+  </div>
+  <div class="thai th"><b>Thai copy.</b> Model names and the effort levels (low, medium, high, xhigh) stay in English, as the app already rules, with a short Thai hint under each model: “สมดุล ใช้ทุกวัน”, “คิดลึก ช้ากว่า”, “เร็ว ประหยัด”. Placeholder “ถาม Manut ได้เลย…”. The + menu: “รูปภาพ”, “ไฟล์”, “สินค้าในร้าน”, “แชท LINE”. The mic’s tooltip: “พูดแทนพิมพ์”.</div>
+</div></section>
+
+<section class="band dec"><div class="wrap">
+  <div class="dhead"><div><h2>2 · Manut speaks as plain text, and a face appears only when it tells you something</h2><p class="meta">The assistant’s face</p></div><span class="rec">Recommend B</span></div>
+  <div class="grid3">
+    <div><div class="k">Now</div><div class="now">Messenger bubbles, filled on both sides (<code>chat/parts/Bubble.tsx</code>). A ringed face sits beside the live row and beside each bot bubble (<code>liveFace.ts</code>), and the header shows the avatar and name.</div></div>
+    <div><div class="k">References</div><ul class="refs">
+      <li><b>ChatGPT</b> gives the answer no bubble and no avatar; only your message is a grey bubble on the right.</li>
+      <li><a href="https://mobbin.com/screens/6a2582b0-f7a9-426e-9bac-3baaeb497430?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Pi</a> does the same, with a soft serif for the answer.</li>
+      <li><a href="https://mobbin.com/screens/ab3fe9dd-edd5-4a03-93a3-3d1a5092a449?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Fabric</a> puts a small mark and name above every message, which suits several speakers.</li>
+      <li><a href="https://mobbin.com/screens/a5b98330-1e31-498e-ac0e-2cb98d92de5b?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Upwork’s Uma</a> shows a large face only on the empty screen.</li>
+    </ul></div>
+    <div class="opts-c"><div class="k">Options</div><div class="opts">
+      <div class="opt"><b>A. Pure ChatGPT: no face in the thread</b>Face on the empty screen only.<div class="why">Cleanest, but loses who did what once the sales or books teammate joins.</div></div>
+      <div class="opt r"><b>B. Faces only where they say something (recommended)</b>Manut’s answers are plain text with no avatar. Manut’s mark shows on the new-chat screen and as the pulsing blue dot while working. A teammate gets a small face and name tag when they step in (“ฝ่ายคอนเทนต์ เข้ามาช่วย”).<div class="why">Keeps the ChatGPT calm and still makes the AI team visible, which is Manut’s point of difference.</div></div>
+      <div class="opt"><b>C. Keep messenger bubbles and faces</b>Restyle only.<div class="why">Feels like LINE, which sellers know, but it is the opposite of the look you asked for.</div></div>
+    </div></div>
+  </div>
+  <div class="thai th"><b>Thai copy.</b> Manut’s voice needs one decision: polite particles (ค่ะ or ครับ) or none. I suggest none by default (“ได้เลย ร่างไว้ให้แล้ว”), with ค่ะ/ครับ as a setting, since a shop owner may want the AI to sound like their own staff.</div>
+</div></section>
+
+<section class="band dec"><div class="wrap">
+  <div class="dhead"><div><h2>3 · The row opens the chat, and everything else lives behind “···”</h2><p class="meta">Row menus versus links</p></div><span class="rec">Recommend A</span></div>
+  <div class="grid3">
+    <div><div class="k">Now</div><div class="now">Rows already have a quiet “more” button and right-click with Pin, Snooze, Done for now and Archive (<code>sidebar/RowMenu.tsx</code>). The side menu above them has eight links: Search, New, Needs you, Team, Code, Artifacts, Customize, History, then three Recent threads.</div></div>
+    <div><div class="k">References</div><ul class="refs">
+      <li><b>ChatGPT</b>: the row is the link; “…” appears on hover with Share, Rename, Archive, Delete. A few links at the top, then a long history list.</li>
+      <li><a href="https://mobbin.com/screens/6f4f6f48-d72c-482a-9541-fe8cc3cc9236?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Fabric</a>: ⋮ on hover with Pin, Rename, Delete; pinned chats rise to their own group.</li>
+      <li><a href="https://mobbin.com/screens/8395f271-f5d9-46a4-9a4a-aeb20685e1b0?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Canva</a>: “…” opens rename, a colour, and Delete.</li>
+      <li><a href="https://mobbin.com/screens/53ef10d3-607c-4950-9e71-96019298ddbb?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Remote</a>: Delete always goes through a confirm that says it cannot be undone.</li>
+    </ul></div>
+    <div class="opts-c"><div class="k">Options</div><div class="opts">
+      <div class="opt r"><b>A. Row is a link, “···” on hover and focus (recommended)</b>Menu: Pin, Rename, Snooze, Archive; right-click opens the same menu. Five links at the top (New chat, Manut, Search, Needs you, My team; “Manut” opens your main chat with the AI team, where Codex has “Dot”), threads grouped Today / 7 days / older, More, Code and Settings at the foot.<div class="why">Keeps today’s menu logic, adds Rename, and cuts the top of the sidebar from eight links to five.</div></div>
+      <div class="opt"><b>B. Inline icons on every row</b>Pin and archive always visible.<div class="why">Faster for power users, noisy for everyone else.</div></div>
+      <div class="opt"><b>C. Right-click only</b><div class="why">Invisible to people who never right-click, which is most sellers.</div></div>
+    </div></div>
+  </div>
+  <div class="thai th"><b>Thai copy.</b> “ปักหมุด”, “เปลี่ยนชื่อ”, “เลื่อนไว้ก่อน”, “เก็บเข้าคลัง”. No Delete in the menu: Archive is reversible, and a real delete should go through the app’s approval rule.</div>
+</div></section>
+
+<section class="band dec"><div class="wrap">
+  <div class="dhead"><div><h2>4 · No standing side panel; a canvas opens when there is something to look at</h2><p class="meta">Side panels</p></div><span class="rec">Recommend A</span></div>
+  <div class="grid3">
+    <div><div class="k">Now</div><div class="now">A resizable right panel opens from the header (<code>chat/parts/PanelButton.tsx</code>) on Plans, with the count of working subagents and Details. The left menu hides with ⌘⇧S.</div></div>
+    <div><div class="k">References</div><ul class="refs">
+      <li><b>ChatGPT</b> has no right panel until a canvas opens for a document or code; the chat then narrows beside it.</li>
+      <li><a href="https://mobbin.com/screens/bf8c8070-f93f-4f01-a8e2-a7a0d6f842fe?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Canva</a> and <a href="https://mobbin.com/screens/b93eb401-9e49-4924-bba6-07cf7ffe702c?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Retool</a>: chat on one side, the thing being made on the other.</li>
+      <li><a href="https://mobbin.com/screens/b507f8e6-f01e-48be-8b47-48bfd0169105?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Productboard</a>: the document is the page and the chat is the side panel.</li>
+    </ul></div>
+    <div class="opts-c"><div class="k">Options</div><div class="opts">
+      <div class="opt r"><b>A. Canvas on demand (recommended)</b>The right side is empty by default. A draft post, an order, a receipt or a plan opens as a canvas beside the chat, with its own approve button, and closes when done. Plans and approvals also show as cards in the thread; Details opens from the name in the header.<div class="why">The look you asked for, and it gives sellers a big preview of exactly what will be posted before they approve.</div></div>
+      <div class="opt"><b>B. Keep the tabbed right panel</b><div class="why">Good for watching subagents, but it is a developer view and halves the chat on a laptop.</div></div>
+      <div class="opt"><b>C. Overlay sheet</b>Slides over the chat.<div class="why">Saves width but hides the conversation while you check the draft.</div></div>
+    </div></div>
+  </div>
+  <div class="thai th"><b>Thai copy.</b> Canvas buttons as verbs: “แก้ข้อความ”, “เปลี่ยนรูป”, “ขออนุมัติส่ง”. The approve button on a canvas names the action and the count, as the card does.</div>
+</div></section>
+
+<section class="band dec"><div class="wrap">
+  <div class="dhead"><div><h2>5 · Everything starts as a chat; the code editor keeps its own room</h2><p class="meta">Chat-centred layout</p></div><span class="rec">Recommend A</span></div>
+  <div class="grid3">
+    <div><div class="k">Now</div><div class="now">The side menu leads to pages (Team, Code, Artifacts, Customize, History), and a chat is one page among them. Home is a page with its own box (<code>pages/HomeBox.tsx</code>, now the same Composer as a chat).</div></div>
+    <div><div class="k">References</div><ul class="refs">
+      <li><b>ChatGPT</b>: a new chat is a greeting with the box in the middle; once you send, the box drops to the foot and the column stays about 750px wide.</li>
+      <li><a href="https://mobbin.com/screens/3c52e51f-eec0-4d3a-9e97-9e7609b18238?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Contra</a>: “What should we work on?”, centred box, suggestion chips under it.</li>
+      <li><a href="https://mobbin.com/screens/0bcf6705-7614-4e61-a3ca-40acb5cd7e3a?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Remote</a>: greeting, box, then a short list of jobs it can do.</li>
+      <li><a href="https://mobbin.com/screens/046dea58-53f6-49d7-ac6d-867d230c95de?utm_source=claude&utm_medium=ai-assistant&utm_source_platform=mcp">Intercom</a>: threads by day in the sidebar, box at the foot.</li>
+    </ul></div>
+    <div class="opts-c"><div class="k">Options</div><div class="opts">
+      <div class="opt r"><b>A. Chat-centred, with Code as its own workspace (recommended)</b>Workspace switcher at the top of the sidebar, then New chat, Search, Needs you, My team and the threads. The conversation is one 680px column with the box at the foot. Code opens full width from the sidebar foot, since an editor cannot live in a 680px column.<div class="why">The ChatGPT layout for sellers, without squeezing the editor.</div></div>
+      <div class="opt"><b>B. Full ChatGPT, code inside chat</b>Code becomes a canvas too.<div class="why">One pattern everywhere, but editing files in a side canvas is cramped.</div></div>
+      <div class="opt"><b>C. Restyle Home only</b>Keep the page-per-section menu.<div class="why">Least work, but the app still feels like a dashboard, not a chat.</div></div>
+    </div></div>
+  </div>
+  <div class="thai th"><b>Thai copy.</b> The repo has no Thai dictionary yet (<code>apps/desktop/src/i18n/README.md</code>: “No Thai yet”), so this restyle should ship with one. Thai needs a taller line (about 1.7) for stacked vowels and tone marks, and its line breaks should be checked in the Mac webview, since Thai writes no spaces between words.</div>
+</div></section>
+
+<section class="band dec"><div class="wrap">
+  <div class="dhead"><div><h2>6 · “Manut” is a page where the team tells you what changed in your work</h2><p class="meta">The Manut page (Codex calls its version “Dot”) · added after your feedback</p></div><span class="rec">Recommend A</span></div>
+  <div class="grid3">
+    <div><div class="k">Now</div><div class="now">Nothing like it yet. Asks that wait on you sit under Needs you, and Manut speaks only when you write first.</div></div>
+    <div><div class="k">The pattern you sent</div><ul class="refs">
+      <li>A face and name at the top, then dated update cards, newest at the bottom, and a simple box (+, mic, Send) to answer.</li>
+      <li>Each card says one thing that changed, why it matters, and where to look, and says plainly what it could not check.</li>
+    </ul></div>
+    <div class="opts-c"><div class="k">Options</div><div class="opts">
+      <div class="opt r"><b>A. Work update feed (recommended)</b>Manut posts when something in the workspace changes: sales for the week, stock running out, LINE customers waiting, payments that match an order. A card may carry one button; any button that sends, posts or pays opens the usual approval first. Replying in the box continues as a normal chat.<div class="why">Turns the AI team from something you have to ask into something that keeps watch, which is what a busy seller needs.</div></div>
+      <div class="opt"><b>B. Daily digest only</b>One morning summary card a day.<div class="why">Quieter, but stock and waiting customers can’t wait until tomorrow.</div></div>
+    </div></div>
+  </div>
+  <div class="thai th"><b>Thai copy.</b> Dates the Thai way, “2 ธ.ค. 09:10”, “เมื่อวาน”, “วันนี้”; money as “18,450 บาท”. Cards end with a question the owner can answer in one tap (“ออกใบเสร็จได้เลยไหม”). Open question for you: how often Manut may post, for example at most 5 cards a day.</div>
+</div></section>
+
+<section class="band dec" id="map"><div class="wrap">
+  <div class="dhead"><div><h2>Every feature on alpha has a place: 16 fit as they are, 8 move, 3 need your call, 2 are new work</h2><p class="meta">Read against <code>alpha</code> and today’s 105 pull requests (37 merged, 68 open drafts). Draft work is placed too, so nothing lands without a home.</p></div></div>
+  <div class="tally"><span class="fit fits">16 fit</span><span class="fit moves">8 move</span><span class="fit new-choice">3 new choice</span><span class="fit new-build">2 new build</span></div>
+  <div class="scroll"><table class="map stack"><thead><tr><th>Feature</th><th>Today</th><th>In the new design</th><th>Fit</th></tr></thead><tbody><tr><td data-l="Feature"><b>Message box: files, folder, teammate (@), skills ($), actions (/), ./thread, voice, model, effort, approval, drafts (⌘S), prompt history (↑), queue while an answer runs, Stop</b><br><span class="meta">Chat</span></td><td data-l="Today">The Composer, same in a chat and on Home since #291</td><td data-l="In the new design">The one full box of choice 1. + holds Files, Folder, Teammate, Skills and Actions; the typed tokens stay as they are</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#291, #443, #394</span></td></tr><tr><td data-l="Feature"><b>Regenerate the last answer</b><br><span class="meta">Chat</span></td><td data-l="Today">Under Manut’s last answer (#437, draft)</td><td data-l="In the new design">A small row under each answer: Copy, Regenerate, cost of the turn</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#437, #382</span></td></tr><tr><td data-l="Feature"><b>Plans, subagent count and Details in the right panel</b><br><span class="meta">Chat</span></td><td data-l="Today">PanelButton in the chat header</td><td data-l="In the new design">Plans and approvals as cards in the thread; the working line counts helpers; Details from the chat’s title</td><td data-l="Fit"><span class="fit moves">moves</span><br><span class=meta>item 167, #423</span></td></tr><tr><td data-l="Feature"><b>Threads of a member, “Reply there”</b><br><span class="meta">Chat</span></td><td data-l="Today">Thread picker and a chip above the box</td><td data-l="In the new design">Threads are rows in the sidebar list; “Reply there” stays a chip above the box</td><td data-l="Fit"><span class="fit fits">fits</span></td></tr><tr><td data-l="Feature"><b>Approval and question cards, settled once</b><br><span class="meta">Chat</span></td><td data-l="Today">Cards in the chat; Needs you page</td><td data-l="In the new design">Unchanged cards in the column; Needs you in the sidebar with its count</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>approval-core</span></td></tr><tr><td data-l="Feature"><b>Find in chat, command palette, keyboard sheet, ⌘N new chat, ⌘⇧S hide sidebar</b><br><span class="meta">Chat</span></td><td data-l="Today">app/keys.ts, palette, keysheet</td><td data-l="In the new design">Unchanged. ⌘K opens Search, as ChatGPT does</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#438</span></td></tr><tr><td data-l="Feature"><b>Home with Chat and Make (Kit) modes, Recent work, Drafts</b><br><span class="meta">Home</span></td><td data-l="Today">HomePage with the mode picker top left</td><td data-l="In the new design">New chat screen: greeting, the box, a strip above it to pick Chat or “Make with Kit”, then Drafts and Recent work under the suggestions</td><td data-l="Fit"><span class="fit new-choice">new choice</span><br><span class=meta>#312, #360</span></td></tr><tr><td data-l="Feature"><b>Manut’s first-week questions</b><br><span class="meta">Home</span></td><td data-l="Today">Cards in the chat (#318)</td><td data-l="In the new design">The first cards on the Manut page</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#318</span></td></tr><tr><td data-l="Feature"><b>AI team members: add from templates, remove through approval, name and face</b><br><span class="meta">Team</span></td><td data-l="Today">Team page</td><td data-l="In the new design">My team, a full-width page from the sidebar. Each member’s chats show in the one thread list with their face</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#420, #381</span></td></tr><tr><td data-l="Feature"><b>Helpers (people): invite, what each may see, usual hours, Security</b><br><span class="meta">Team</span></td><td data-l="Today">Team › People, Settings</td><td data-l="In the new design">My team › People; Security in Settings</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#424, #425</span></td></tr><tr><td data-l="Feature"><b>Pause everyone</b><br><span class="meta">Team</span></td><td data-l="Today">Team page</td><td data-l="In the new design">Team page header, and in the account menu so it is always one click away</td><td data-l="Fit"><span class="fit moves">moves</span><br><span class=meta>#384</span></td></tr><tr><td data-l="Feature"><b>A member’s job: Stop, Do it again with a note, Something was wrong, Replay</b><br><span class="meta">Team</span></td><td data-l="Today">Job page, full width</td><td data-l="In the new design">Opens as a canvas beside the chat it came from (choice 4)</td><td data-l="Fit"><span class="fit new-choice">new choice</span><br><span class=meta>#401, #397, #400</span></td></tr><tr><td data-l="Feature"><b>Needs you</b><br><span class="meta">Pages</span></td><td data-l="Today">Menu row with count</td><td data-l="In the new design">Sidebar link with count, unchanged</td><td data-l="Fit"><span class="fit fits">fits</span></td></tr><tr><td data-l="Feature"><b>History, full-text</b><br><span class="meta">Pages</span></td><td data-l="Today">Menu row, History page</td><td data-l="In the new design">Folds into Search: one box finds chats by every word (#437)</td><td data-l="Fit"><span class="fit moves">moves</span><br><span class=meta>#437</span></td></tr><tr><td data-l="Feature"><b>Artifacts</b><br><span class="meta">Pages</span></td><td data-l="Today">Menu row</td><td data-l="In the new design">Under More</td><td data-l="Fit"><span class="fit moves">moves</span><br><span class=meta>#445</span></td></tr><tr><td data-l="Feature"><b>Customize: Memory and routines, Connections (vault, site names)</b><br><span class="meta">Pages</span></td><td data-l="Today">Menu row, two tabs</td><td data-l="In the new design">Under More, same two tabs</td><td data-l="Fit"><span class="fit moves">moves</span><br><span class=meta>#374</span></td></tr><tr><td data-l="Feature"><b>Activity log with CSV download</b><br><span class="meta">Pages</span></td><td data-l="Today">Page</td><td data-l="In the new design">Under More</td><td data-l="Fit"><span class="fit moves">moves</span><br><span class=meta>#403</span></td></tr><tr><td data-l="Feature"><b>Automations, routines and workflows (form, edit, steps that ask, resume a stopped run), night-reply allowance</b><br><span class="meta">Pages</span></td><td data-l="Today">Automations page, Settings › Workflows</td><td data-l="In the new design">Under More › Automations; writing a workflow stays in Settings; an allowance to grant shows as a card on the Manut page</td><td data-l="Fit"><span class="fit moves">moves</span><br><span class=meta>#368, #405, #407, #421</span></td></tr><tr><td data-l="Feature"><b>Code page: lanes, editor tree and save, Diff, terminals, preview, test results, commit suggestion</b><br><span class="meta">Code</span></td><td data-l="Today">Menu row, own panes</td><td data-l="In the new design">Sidebar foot › Code: its own full-width room, as now, with its lane list in place of the thread list</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#317, #287, #320, #372</span></td></tr><tr><td data-l="Feature"><b>Owner’s view vs developer’s view, Kit’s one button, Ask Kit to fix it</b><br><span class="meta">Code</span></td><td data-l="Today">Code page (#346, #354, #404)</td><td data-l="In the new design">Unchanged inside Code. New users start in the owner’s view</td><td data-l="Fit"><span class="fit new-choice">new choice</span><br><span class=meta>#346, #404</span></td></tr><tr><td data-l="Feature"><b>Lane windows, remote lanes, open in an editor on another Mac</b><br><span class="meta">Code</span></td><td data-l="Today">Second window, Code page</td><td data-l="In the new design">Unchanged</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#428, #379</span></td></tr><tr><td data-l="Feature"><b>Other machines, roles, phone simulators, remote files</b><br><span class="meta">Machines</span></td><td data-l="Today">Settings › Machines, Code page</td><td data-l="In the new design">Settings › Machines. A new chat’s strip names the machine (“เครื่องนี้ ⌄”), which picks by role (#366)</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#352, #366, #376</span></td></tr><tr><td data-l="Feature"><b>Workspaces: switcher, sign up on your own, one per person</b><br><span class="meta">Account</span></td><td data-l="Today">ShopSwitcher at the account row</td><td data-l="In the new design">Workspace name at the top of the sidebar, a switcher only for people in more than one</td><td data-l="Fit"><span class="fit moves">moves</span><br><span class=meta>#440</span></td></tr><tr><td data-l="Feature"><b>Settings: General, Appearance and Text size, Accounts, How Manut answers (keys), Agents, MCP, Voice, Shortcuts, Sounds, Updates (Alpha channel), Sharing, Developer, Worktrees, Source control, Editor</b><br><span class="meta">Account</span></td><td data-l="Today">Settings page with its own list</td><td data-l="In the new design">Account row › Settings, the same list restyled</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#435, #441, #432, #406</span></td></tr><tr><td data-l="Feature"><b>Budget pill and token cost per turn</b><br><span class="meta">Account</span></td><td data-l="Today">Sidebar foot; turn rows</td><td data-l="In the new design">Budget next to the account row; cost in the answer’s small row</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#382</span></td></tr><tr><td data-l="Feature"><b>Pairing, phone web app, Live Activity, webhooks</b><br><span class="meta">Phone</span></td><td data-l="Today">Settings › Remote, phone app</td><td data-l="In the new design">Not part of the desktop layout; Settings › Remote is restyled only</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#310, #387</span></td></tr><tr><td data-l="Feature"><b>No “shop” on screen, “workspace” instead</b><br><span class="meta">Words</span></td><td data-l="Today">Drafts #439, #442, #444</td><td data-l="In the new design">The mock now uses a workspace, and no Thai copy says ร้าน. Thai for workspace: “พื้นที่ทำงาน”</td><td data-l="Fit"><span class="fit fits">fits</span><br><span class=meta>#439, #442, #444</span></td></tr><tr><td data-l="Feature"><b>Thai dictionary</b><br><span class="meta">Words</span></td><td data-l="Today">None yet (i18n README)</td><td data-l="In the new design">Needed for this design; an item of its own</td><td data-l="Fit"><span class="fit new-build">new build</span></td></tr><tr><td data-l="Feature"><b>Manut page: a feed of updates the team posts on its own</b><br><span class="meta">Manut</span></td><td data-l="Today">Nothing posts without being asked; Needs and first-week cards exist</td><td data-l="In the new design">Needs a source of updates in the runtime. This is new work, not a restyle</td><td data-l="Fit"><span class="fit new-build">new build</span></td></tr></tbody></table></div>
+  <h3 style="margin-top:28px">What doesn’t fit on its own, and my call on each</h3>
+  <div class="calls">
+    <div class="opt r"><b>Shop becomes workspace</b>Today’s pivot drafts (#439, #442, #444) take “shop” off every screen. I followed them: the mock is a workspace (a bakery is one of the pivot’s sample businesses) and the Manut page talks about work, not a shop. Nothing to decide unless you want the shop wording back.</div>
+    <div class="opt r"><b>Five pages lose their top link</b>History folds into Search, which now reads every word. Artifacts, Customize, Activity and Automations go under one “More” row at the foot of the sidebar. The top keeps New chat, Manut, Search, Needs you and My team.</div>
+    <div class="opt r"><b>Chat or Make with Kit</b>Home’s mode picker goes. A new chat’s box gets a strip above it, as in the Codex app you sent: Chat or Make with Kit, then the workspace and the machine.</div>
+    <div class="opt r"><b>A job opens beside the chat</b>A member’s job page (Stop, Do it again, Something was wrong, Replay) opens as a canvas next to the chat it came from, not as a page of its own.</div>
+    <div class="opt r"><b>Code starts in the owner’s view</b>The Code room keeps both views. New users start in the owner’s view, which is already a chat and one button; developers switch once and it stays.</div>
+    <div class="opt"><b>Two pieces are new work</b>The Manut page needs the team to post updates on its own, and the design needs a Thai dictionary. I’d make both their own items after the restyle, so the restyle can ship first.</div>
+  </div>
+</div></section>
+
+<section class="band confirm"><div class="wrap">
+  <h2>Your call on each choice</h2>
+  <p class="meta">The recommended option is selected. Change any of them, add a note, then copy the text and paste it into the thread.</p>
+  <form id="f">
+    <div class="q"><b>1 · Message box and picker</b><div class="ch"><label><input type="radio" name="q1" value="A" checked>A · Full box</label><label><input type="radio" name="q1" value="B">B · Top-left picker</label><label><input type="radio" name="q1" value="C">C · No picker</label></div></div>
+    <div class="q"><b>2 · Manut’s face</b><div class="ch"><label><input type="radio" name="q2" value="A">A · No face</label><label><input type="radio" name="q2" value="B" checked>B · Face when it matters</label><label><input type="radio" name="q2" value="C">C · Keep bubbles</label></div></div>
+    <div class="q"><b>3 · Row menus</b><div class="ch"><label><input type="radio" name="q3" value="A" checked>A · Row link + “···”</label><label><input type="radio" name="q3" value="B">B · Inline icons</label><label><input type="radio" name="q3" value="C">C · Right-click only</label></div></div>
+    <div class="q"><b>4 · Side panels</b><div class="ch"><label><input type="radio" name="q4" value="A" checked>A · Canvas on demand</label><label><input type="radio" name="q4" value="B">B · Tabbed panel</label><label><input type="radio" name="q4" value="C">C · Overlay sheet</label></div></div>
+    <div class="q"><b>5 · Layout</b><div class="ch"><label><input type="radio" name="q5" value="A" checked>A · Chat-centred, Code apart</label><label><input type="radio" name="q5" value="B">B · Code in chat</label><label><input type="radio" name="q5" value="C">C · Home only</label></div></div>
+    <div class="q"><b>6 · Manut page</b><div class="ch"><label><input type="radio" name="q7" value="A" checked>A · Work update feed</label><label><input type="radio" name="q7" value="B">B · Daily digest</label></div></div>
+    <div class="q"><b>Pages under “More”</b><div class="ch"><label><input type="radio" name="q8" value="A" checked>A · History in Search, rest under More</label><label><input type="radio" name="q8" value="B">B · Keep all as top links</label></div></div>
+    <div class="q"><b>Chat or Make with Kit</b><div class="ch"><label><input type="radio" name="q9" value="A" checked>A · Strip above the box</label><label><input type="radio" name="q9" value="B">B · Keep the mode picker</label></div></div>
+    <div class="q"><b>A member’s job</b><div class="ch"><label><input type="radio" name="q10" value="A" checked>A · Canvas beside the chat</label><label><input type="radio" name="q10" value="B">B · Its own page</label></div></div>
+    <div class="q"><b>Code room for new users</b><div class="ch"><label><input type="radio" name="q11" value="A" checked>A · Owner’s view first</label><label><input type="radio" name="q11" value="B">B · Developer’s view first</label></div></div>
+    <div class="q"><b>Manut’s Thai voice</b><div class="ch"><label><input type="radio" name="q6" value="none" checked>No particle by default</label><label><input type="radio" name="q6" value="ka">Always ค่ะ</label><label><input type="radio" name="q6" value="krub">Always ครับ</label></div></div>
+    <div style="padding-top:16px;display:grid;gap:10px">
+      <label for="note" class="meta">Anything to change (optional)</label>
+      <textarea id="note" placeholder="e.g. keep the model names visible for me"></textarea>
+      <label for="out" class="meta">Your answer, ready to paste</label>
+      <textarea id="out" readonly></textarea>
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button type="button" class="copy" id="cp">Copy answer</button><span class="meta" id="cpmsg"></span></div>
+    </div>
+  </form>
+  <h3 style="margin-top:36px">Sources</h3>
+  <ul class="src">
+    <li><a href="https://claude.ai/artifact/1Kb5gr7GzA97NW9ifQqkmM">Today’s work, 4 Dec</a> (105 pull requests in 9 areas). Repo, <code>alpha</code> at 012f107c: <code>apps/desktop/src/chat</code>, <code>sidebar</code>, <code>theme/tokens.css</code>, decisions 137 and 248.</li>
+    <li>Mobbin reference screens linked in each section (web, curated by Mobbin).</li>
+    <li><a href="https://www.techradar.com/ai-platforms-assistants/chatgpt/chatgpt-just-made-it-easier-to-pick-the-right-model-just-like-gemini-does-heres-when-to-use-instant-thinking-or-pro">TechRadar on ChatGPT’s Instant / Thinking / Pro picker</a> · <a href="https://techcrunch.com/2024/10/03/openai-launches-new-canvas-chatgpt-interface-tailored-to-writing-and-coding-projects">TechCrunch on ChatGPT canvas</a> · <a href="https://help.openai.com/en-us/articles/6825453-chatgpt-release-notes">ChatGPT release notes</a></li>
+    <li>All mocks are Manut’s own tokens, fonts and mark. No OpenAI logo, name or visuals are used in the design.</li>
+  </ul>
+</div></section>
+
+<script>{
+const win=document.getElementById('win');
+const btns=[...document.querySelectorAll('.tabs button')];
+btns.forEach(b=>b.addEventListener('click',()=>{
+  btns.forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));
+  win.classList.toggle('blank',b.dataset.s==='blank');
+  win.classList.toggle('canvas',b.dataset.s==='canvas');
+  win.classList.toggle('manut',b.dataset.s==='manut');
+}));
+const names={q1:'Message box and picker',q2:'Manut face',q3:'Row menus',q4:'Side panels',q5:'Layout',q7:'Manut page',q8:'Pages under More',q9:'Chat or Make with Kit',q10:'A member job',q11:'Code room for new users'};
+const labels={q1:{A:'full box: files, approval, model and effort, mic',B:'top-left picker, plain box',C:'no picker'},q2:{A:'no face in thread',B:'face only when it matters',C:'keep messenger bubbles'},q3:{A:'row is a link, menu behind ···',B:'inline icons',C:'right-click only'},q4:{A:'canvas on demand',B:'keep tabbed right panel',C:'overlay sheet'},q5:{A:'chat-centred, Code as its own workspace',B:'code inside chat',C:'restyle Home only'},q7:{A:'work update feed',B:'daily digest only'},q8:{A:'History in Search, the rest under More',B:'keep all as top links'},q9:{A:'strip above the box',B:'keep the mode picker'},q10:{A:'canvas beside the chat',B:'its own page'},q11:{A:'owner view first',B:'developer view first'}};
+const voice={none:'no particle by default (ค่ะ/ครับ as a setting)',ka:'always ค่ะ',krub:'always ครับ'};
+const f=document.getElementById('f'),out=document.getElementById('out'),note=document.getElementById('note');
+function build(){
+  const d=new FormData(f);
+  const lines=Object.keys(names).map((k,i)=>`${i+1}. ${names[k]}: ${d.get(k)} (${labels[k][d.get(k)]})`);
+  lines.push(`Manut's Thai voice: ${voice[d.get('q6')]}`);
+  const n=note.value.trim();
+  out.value='UX choices confirmed:\n'+lines.join('\n')+(n?'\nNotes: '+n:'');
+}
+f.addEventListener('input',build);build();
+document.getElementById('cp').addEventListener('click',async()=>{
+  const m=document.getElementById('cpmsg');
+  try{await navigator.clipboard.writeText(out.value);m.textContent='Copied. Paste it into the thread.';}
+  catch(e){out.select();m.textContent='Select the text above and copy it.';}
+});
+}</script>

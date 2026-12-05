@@ -6,8 +6,12 @@ import { ApprovePage } from "./approve/ApprovePage";
 import { DeletePage } from "./delete/DeletePage";
 import { loadBrandFonts } from "./fonts";
 import { JoinPage } from "./join/JoinPage";
+import { DEMO_OPEN_TOKENS } from "./open/demo";
+import { OpenPage } from "./open/OpenPage";
 import { OpsConsole } from "./ops/OpsConsole";
 import { PaidPage } from "./paid/PaidPage";
+import { DEMO_RECEIPT_TOKENS } from "./receipt/demo";
+import { ReceiptPage } from "./receipt/ReceiptPage";
 import { Link, matchRoute, usePathname } from "./router";
 import { BrandMark, useColorScheme } from "./ui/marks";
 
@@ -33,8 +37,14 @@ export function App({ setup }: { setup?: ApiSetup }) {
         <OwnerApp />
       ) : route.name === "paid" ? (
         <PaidPage />
+      ) : route.name === "receipt" && api.mode === "fake" ? (
+        // The receipt and the hand-off to the app are previews of the drawn pages, with sample data only: no live link opens
+        // them, and a live environment answers their paths as any other that does not exist (receipt/demo.ts, open/OpenPage.tsx).
+        <ReceiptPage key={route.token} token={route.token} />
+      ) : route.name === "open" && api.mode === "fake" ? (
+        <OpenPage key={route.token} token={route.token} />
       ) : (
-        <Home setup={api} notFound={route.name === "notFound"} />
+        <Home setup={api} notFound={route.name !== "home"} />
       )}
     </ApiProvider>
   );
@@ -68,6 +78,18 @@ const DEMO_LINKS: { href: string; label: string }[] = [
   { href: `/join/${DEMO_JOIN_TOKENS.revoked}`, label: "Join a shop: invite cancelled" },
   { href: "/join/not-a-real-invite", label: "Join a shop: invite link that does not work" },
   { href: `/join/${DEMO_JOIN_TOKENS.signInOff}`, label: "Join a shop: signing in by email is off" },
+  { href: `/join/${DEMO_JOIN_TOKENS.checking}`, label: "Join a shop: checking the link, which never answers" },
+  { href: `/join/${DEMO_JOIN_TOKENS.offline}`, label: "Join a shop: no connection, the invite cannot be checked" },
+  { href: "/paid", label: "The page Stripe sends an owner to after paying" },
+  { href: `/receipt/${DEMO_RECEIPT_TOKENS.paid}`, label: "A payment's receipt: paid" },
+  { href: `/receipt/${DEMO_RECEIPT_TOKENS.pending}`, label: "A payment's receipt: still settling, no PDF yet" },
+  { href: `/receipt/${DEMO_RECEIPT_TOKENS.refunded}`, label: "A payment's receipt: refunded" },
+  { href: `/receipt/${DEMO_RECEIPT_TOKENS.signedOut}`, label: "A payment's receipt: signed out, so only a sign-in" },
+  { href: `/receipt/${DEMO_RECEIPT_TOKENS.error}`, label: "A payment's receipt: no connection, it cannot be loaded" },
+  { href: `/receipt/${DEMO_RECEIPT_TOKENS.loading}`, label: "A payment's receipt: loading, which never answers" },
+  { href: `/open/${DEMO_OPEN_TOKENS.chat}`, label: "A link to a chat: opening Manut AI" },
+  { href: `/open/${DEMO_OPEN_TOKENS.missing}`, label: "A link to a chat: it does not exist or is not yours" },
+  { href: `/open/${DEMO_OPEN_TOKENS.mac}`, label: "A link to a terminal: open on your Mac" },
 ];
 
 /// The codes an owner's app might show, for linking an owner's account on a shop's People page in practice mode: what each one does.

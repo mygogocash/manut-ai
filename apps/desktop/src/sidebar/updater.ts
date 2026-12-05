@@ -2,7 +2,7 @@
 // build signed with the key whose public half is pinned there. Outside Tauri (browser dev, e2e) there is no updater,
 // unless the page sets `window.__manutUpdateHost`, the e2e stand-in.
 //
-// Which feed a check reads is the person's channel, Stable or Nightly (updateChannel.ts).
+// Which feed a check reads, and which key it trusts, is the person's channel, Stable or Alpha (updateChannel.ts).
 //
 // The updater is on (`UPDATER_ENABLED`) with Manut AI's own key: tauri.conf.json pins the public half and names a
 // `latest.json` under GitHub's releases/latest, which skips drafts, so it moves only when the owner publishes a
@@ -52,18 +52,15 @@ export const UPDATER_ENABLED = true;
 export function tauriHost(): UpdateHost {
   return {
     async check() {
-      const { check, Update } = await import("@tauri-apps/plugin-updater");
+      const { Update } = await import("@tauri-apps/plugin-updater");
+      const { invoke } = await import("@tauri-apps/api/core");
       const channel = updateChannel();
-      // Stable is the plugin's own check, which reads tauri.conf.json's endpoint. The plugin's JS `check` cannot name
-      // another endpoint, so Nightly asks the shell (update_channel.rs), which returns the same metadata, and the page
-      // makes the plugin's own `Update` from it: download and install are then the plugin's, unchanged.
-      let u;
-      if (channel === "stable") u = await check({ timeout: CHECK_TIMEOUT_MS });
-      else {
-        const { invoke } = await import("@tauri-apps/api/core");
-        const meta = await invoke<ConstructorParameters<typeof Update>[0] | null>("check_update_channel", { channel, timeout: CHECK_TIMEOUT_MS });
-        u = meta ? new Update(meta) : null;
-      }
+      // Every check asks the shell (update_channel.rs), which reads the channel's feed and verifies against that channel's
+      // key only. The plugin's JS `check` can name neither, and in an Alpha build tauri.conf.json names Alpha's feed and
+      // key, so it would read Alpha even with Stable chosen (item 111f). The shell returns the plugin's own metadata, and
+      // the page makes the plugin's own `Update` from it: download and install are then the plugin's, unchanged.
+      const meta = await invoke<ConstructorParameters<typeof Update>[0] | null>("check_update_channel", { channel, timeout: CHECK_TIMEOUT_MS });
+      const u = meta ? new Update(meta) : null;
       if (!u) return null;
       return {
         version: u.version,

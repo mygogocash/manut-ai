@@ -499,6 +499,8 @@ export type JoinAnswer =
   }
   | { answer: "wrong_account"; shop: { name: string; ownerName: string }; invitedOn: "line" | "email" }
   | { answer: "already_used" }
+  // The shop already has its three helpers; the invite stays as it was (item 237i).
+  | { answer: "helper_limit" }
   | { answer: "expired" }
   | { answer: "revoked" }
   | { answer: "unknown" };
@@ -832,6 +834,11 @@ export type WorkerJobsQuery = { before?: string; limit?: number };
 /// The reply text the broker accepts: 1 to 5,000 characters.
 export const REPLY_MAX_LENGTH = 5000;
 
+/// How long a reply's approval link works: 24 hours from when the reply was proposed, as the API's `APPROVAL_LINK_TTL_MS`
+/// (`apps/api/src/approval-link.ts`, and docs/pilot-api.md, "Security rules"). The list of a shop's replies does not answer when
+/// each link runs out, so the console works it out from this. The two apps share no code, so a change there is made here too.
+export const APPROVAL_LINK_TTL_MS = 24 * 60 * 60 * 1000;
+
 /// States in which the send has begun but not settled. The owner's page polls while a view is in one.
 export function isSending(state: ApprovalState): boolean {
   return state === "approved" || state === "dispatching";
@@ -849,6 +856,12 @@ export function isAwaitingOwner(answer: DeletedShop | AwaitingOwner): answer is 
 
 /// Every route in the contract. The real client and the in-memory fake both implement it, so every screen
 /// runs, and is tested, the same way against either.
+/// What a page may add to a read besides what it asks for. `signal` takes the request back: a page that gives up on a read (a deadline
+/// passed, a newer read begun, the page left) aborts it, so the browser does not keep a connection for an answer nobody will use. The
+/// read then rejects as any request that got no answer does (`ApiError` 0 `network`). It is for the reads that say so below, and for the
+/// one send that does (`retryOwnerCard`, which the console gives up on when the API goes quiet, and then does not know whether it landed).
+export type ReadOptions = { signal?: AbortSignal };
+
 export interface PilotApi {
   /// `POST /v1/inbound/line/{connectionId}`. Called by LINE, not by these pages; here so local tools and
   /// tests can deliver a signed webhook. Resolves on 200, rejects with 401 or 404.
@@ -955,7 +968,7 @@ export interface PilotApi {
   /// `GET /v1/admin/model/usage`: a shop's model spend, cap and calls for one Bangkok month (`YYYY-MM`), the current
   /// one when none is given. Rejects with 400 `tenant_required`, 400 `invalid_request` for a month that is not one, 503
   /// `not_configured` naming the setting it could not read (`ApiError.setting`), and 503 `meter_unavailable`.
-  getModelUsage(tenant: string, month?: string): Promise<ModelUsage>;
+  getModelUsage(tenant: string, month?: string, options?: ReadOptions): Promise<ModelUsage>;
   /// `PUT /v1/admin/model/cap`: sets a shop's monthly cap, or clears its override with `capSatang: null`. A new cap
   /// applies from the next call; calls already holding budget keep it. Rejects with 400 `tenant_required`, 400
   /// `invalid_request` for a cap that is missing, not whole or out of range, 503 `not_configured` naming the setting,
@@ -993,7 +1006,7 @@ export interface PilotApi {
   /// change with 404 `shop_not_found` for a tenant that is no pilot shop and 503 `shop_unavailable`. A routine change also rejects
   /// with 400 `invalid_request` for an id that is not a routine's.
   /// `GET /v1/admin/routines?tenant=`: the team and every routine, each with its next run and its latest run.
-  getRoutines(tenant: string): Promise<RoutinesView>;
+  getRoutines(tenant: string, options?: ReadOptions): Promise<RoutinesView>;
   /// `POST /v1/admin/routines`: the routine as the API made it, switched on, with its own id, its words (`when`) and its next run.
   /// Rejects with 400 for what is wrong with a field (`invalid_name`, `invalid_action`, `invalid_time_zone`, `invalid_trigger`,
   /// `invalid_time`, `invalid_weekdays`, `invalid_day`, `invalid_window`, `invalid_threshold`, `must_ask_first`, `unknown_member`,
@@ -1066,8 +1079,10 @@ export interface PilotApi {
   /// `unlinked` is false when nobody was linked. Not `unlinkOwner`, which unlinks the owner's signed-in account.
   unlinkOwnerLine(tenant: string): Promise<{ unlinked: boolean }>;
   /// Pushes the owner's card for a reply that still waits again, under the same retry key. Rejects with 409
-  /// `reply_not_waiting`, `owner_not_linked` or `card_sending`, and 404 `reply_not_found`.
-  retryOwnerCard(tenant: string, actionId: string): Promise<OwnerCard>;
+  /// `reply_not_waiting`, `owner_not_linked` or `card_sending`, and 404 `reply_not_found`. A call that is taken back through
+  /// `options.signal` rejects as a request that got no answer (`ApiError` 0 `network`), and the card may have been pushed all the same:
+  /// the API is not told to stop, so the caller says it is not sure, never that nothing was sent.
+  retryOwnerCard(tenant: string, actionId: string, options?: ReadOptions): Promise<OwnerCard>;
   /// `POST /v1/inbound/owner-line`. Called by LINE, not by these pages; here so local tools and tests can deliver a
   /// signed webhook to Manut AI's account. Resolves on 200, rejects with 401 or 404.
   deliverOwnerLineWebhook(rawBody: string, signature: string): Promise<void>;

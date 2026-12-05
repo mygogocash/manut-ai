@@ -3,7 +3,7 @@
 # Every night it looks at alpha, the early-access branch (item 195; pilot/week-1 before 2 Dec 2026). If the branch has
 # not moved since the last nightly it stops. Otherwise it builds Apple silicon, Intel, Linux and Windows into one
 # published PRERELEASE tagged nightly-<date>, and only when all four built it writes the update feed, nightly.json, into
-# one fixed prerelease tagged `nightly`. The app, when its Settings > General > Updates > Channel is Nightly, reads that
+# one fixed prerelease tagged `nightly`. The app, when its Settings > General > Updates > Channel is Alpha, reads that
 # feed (src-tauri/src/update_channel.rs). GitHub has no "latest prerelease" address, which is why the feed lives in a
 # release of its own whose tag never changes.
 #
@@ -54,6 +54,8 @@ env:
 jobs:
   decide:
     name: Did alpha change
+    # The decision gates the whole night, so like the feed it stays on GitHub: a Depot outage must not silently skip a
+    # nightly build (#490, 5 Dec 2026).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -131,6 +133,7 @@ jobs:
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
             extra: ',"bundle":{"macOS":{"signingIdentity":"-"}}'
+          # Ubuntu 22.04 keeps the AppImage's glibc floor compatible with its current users (ticket 490).
           - label: Linux
             os: ubuntu-22.04
             target: ""
@@ -141,6 +144,8 @@ jobs:
             target: ""
             args: --bundles nsis
             extra: ""
+    # Secrets plus cache restores stay on GitHub's branch-scoped cache, as release-desktop.yml does.
+    # Depot Cache is repository-wide, so any branch could poison this signing build's cache (#490, 5 Dec 2026).
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     # The nightly key is a secret of this environment, which only runs of `main` may use, so a branch pushed with its own
@@ -191,6 +196,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.NIGHTLY_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.NIGHTLY_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # The public half again, for the shell and the page to bake in as the Alpha channel's key (item 111f): since
+          # then every check names its key itself, so the config's key above is not what an Alpha check reads.
+          NIGHTLY_UPDATER_PUBKEY: ${{ needs.decide.outputs.pubkey }}
         with:
           projectPath: apps/desktop
           tagName: ${{ needs.decide.outputs.tag }}
@@ -207,6 +215,8 @@ jobs:
     name: Publish the nightly feed
     needs: [decide, build]
     if: ${{ needs.build.result == 'success' }}
+    # The feed must publish whenever the GitHub-hosted builds have published, so a Depot outage cannot leave a prerelease
+    # without its updater feed (#490, 5 Dec 2026).
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

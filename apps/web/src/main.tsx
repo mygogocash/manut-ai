@@ -1,5 +1,6 @@
 import "@manut/ui-kit/app.css";
 import "./app.css";
+import "./ui/link.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
