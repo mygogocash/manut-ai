@@ -396,3 +396,10 @@ describe("how long the log keeps an event", () => {
     expect(words(html)).not.toContain("deleted for good");
   });
 });
+
+describe("the Date filter (item 307)", () => {
+  it("keeps the label and its chips in one group, so a narrow window moves them together", async () => {
+    const html = draw({ load: { kind: "ready", value: await demoLog() } });
+    expect(html).toMatch(/<div class="datel-group"><span class="lab datel" id="act-date-l">Date<\/span><div role="group" aria-labelledby="act-date-l" class="fgroup">/);
+  });
+});

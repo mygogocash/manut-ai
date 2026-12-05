@@ -306,16 +306,20 @@ describe("the Pilot gate in the console", () => {
     expect((within(form).getByLabelText("Shop") as HTMLSelectElement).value).not.toBe("shop_baanmali");
   });
 
-  it("shows each shop's own payments, and a shop in the side menu goes back to its messages", async () => {
+  it("shows each shop's own payments, and a shop in the side menu goes back to its own page", async () => {
     const { nav, form } = await openGate();
     fireEvent.change(within(form).getByLabelText("Shop"), { target: { value: "shop_sabaitea" } });
     const other = within(form.parentElement!).getByRole("region", { name: "Sabai Tea's payments to Manut AI" });
     expect(await within(other).findByText("None recorded yet.")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Baan Mali" }));
-    expect(await screen.findByRole("region", { name: "Customer messages" })).toBeTruthy();
+    const menu = screen.getByRole("navigation", { name: "Console" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Baan Mali" }));
+    // The shop's own page opens on its LINE account: the console has no page of its customers' messages.
+    expect(await screen.findByRole("heading", { level: 1, name: "Baan Mali" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "LINE account" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("region", { name: "Customer messages" })).toBeNull();
     expect(nav.getAttribute("aria-current")).toBeNull();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBe("page"));
+    await waitFor(() => expect(within(menu).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBe("page"));
   });
 });
 

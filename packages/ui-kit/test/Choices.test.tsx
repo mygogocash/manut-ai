@@ -125,6 +125,38 @@ describe("Segmented", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("keeps one choice off on its own, reachable and saying why, and never chooses it", () => {
+    const onChange = vi.fn();
+    const options = [
+      { value: "chat", label: "Chat" },
+      { value: "make", label: "Make with Kit", disabled: true, why: "Needs a connection" },
+      { value: "plan", label: "Plan" },
+    ];
+    render(<Segmented label="What this chat is for" testId="nc-strip" value="chat" options={options} onChange={onChange} />);
+    const make = screen.getByRole("radio", { name: /Make with Kit/ });
+    // aria-disabled, not native disabled, so Tab still reaches it and the reason is read with it
+    expect(make.hasAttribute("disabled")).toBe(false);
+    expect(make.getAttribute("aria-disabled")).toBe("true");
+    expect(make.getAttribute("title")).toBe("Needs a connection");
+    expect(document.getElementById(make.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Needs a connection");
+    fireEvent.click(make);
+    expect(onChange).not.toHaveBeenCalled();
+    // the arrows step over it, both ways, and End goes to the last choice that can be taken
+    const chat = screen.getByRole("radio", { name: "Chat" });
+    chat.focus();
+    fireEvent.keyDown(chat, { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith("plan");
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Plan" }));
+    // back from Plan it lands on Chat (the value here stays "chat", so no change is called for it)
+    fireEvent.keyDown(screen.getByRole("radio", { name: "Plan" }), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(chat);
+    fireEvent.keyDown(chat, { key: "End" });
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Plan" }));
+    expect(onChange).not.toHaveBeenCalledWith("make");
+    // the others are not marked off
+    expect(chat.hasAttribute("aria-disabled")).toBe(false);
+  });
+
   // Settings draws Modes for switches that set a policy (the machine role, Remote), where choosing must not follow focus.
   it("keeps the keys off on the pages' own Modes, so moving focus there chooses nothing, and a click still chooses", () => {
     const onChange = vi.fn();

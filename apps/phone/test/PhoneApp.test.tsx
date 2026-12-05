@@ -1,4 +1,4 @@
-// The app's one screen (src/PhoneApp.tsx): the chat-first frame (src/frame/PhoneFrame.tsx) over the web app's Your Mac
+// The app's one screen (src/PhoneApp.tsx): the chat-first frame (@manut/mobile-ui/frame) over the web app's Your Mac
 // pages, the pairing screen with "Try without a Mac" when no Mac is paired, Practice mode and back, a build with no API that
 // is practice only, Face ID closed and asked again, and the iPad's one column in the More page.
 import type { PhoneSocket } from "@manut/machine-client";
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import machinesCss from "../../web/src/app/mac/machines.css?raw";
 import { PRACTICE_DIGITS } from "../../web/src/app/mac/practice";
 import { memoryKeychain, type KeptDocument } from "../src/keychain";
-import frameCss from "../src/frame/frame.css?raw";
+import frameCss from "../../../packages/mobile-ui/src/frame/frame.css?raw";
 import { PhoneApp } from "../src/PhoneApp";
 import { phoneSetup, VaultWatch } from "../src/setup";
 import { phoneStrings, phoneWords as w } from "../src/strings";
