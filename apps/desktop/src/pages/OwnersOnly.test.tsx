@@ -16,9 +16,10 @@ import { HomePage } from "./HomePage";
 import { TeamPage, TeamView } from "./TeamPage";
 import { LOADING } from "./load";
 import { PAUSE_START } from "./pause";
+import { withoutTags } from "../withoutTags";
 
 /** The text a person would read. */
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 const has = (html: string, testid: string) => html.includes(`data-testid="${testid}"`);
 const noop = () => {};
 const NOI = { name: "Ran Pa Noi", owner: "Noi" };

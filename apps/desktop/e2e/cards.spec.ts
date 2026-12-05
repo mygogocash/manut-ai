@@ -3,8 +3,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { chatOpen, openNeed } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 // Screenshots stay out of the repo (CARDS_SHOTS dir, else Playwright's ignored test-results).
 const SHOTS = process.env.CARDS_SHOTS || "test-results";
 

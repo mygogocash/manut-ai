@@ -1,0 +1,225 @@
+// Settings › Buddy's AI (item 304, docs/buddy-ai.md): where Buddy's answers come from, and the person's own AI key.
+//
+// The road: Automatic, your own key, or a coding agent on this computer; Manut AI's free allowance is shown as coming soon
+// until the backend says it is on (`hostedOn`). The keys: one row per provider, with a password field to paste a key, Save,
+// Test and Remove. A pasted key goes to the shell once (`ownKeySave`), which keeps it in the keychain, and the field is
+// emptied: the page never holds it after that and is never handed it back, only whether one is kept.
+//
+// `BuddyAiView` draws a given state so a test can draw it; `BuddyAiPage` reads and changes it through the host.
+import { useEffect, useState } from "react";
+import { t } from "../i18n";
+import { openExternal } from "../lib/openExternal";
+import { Modes } from "../ui/Modes";
+import { getHost } from "../sessions/host";
+import {
+  aiChoice,
+  failureSaid,
+  KEY_PAGE,
+  keysChanged,
+  onAiChoice,
+  PROVIDER_NAME,
+  PROVIDERS,
+  setAiChoice,
+  type AiChoice,
+  type KeyTest,
+  type OwnKeyHost,
+  type Provider,
+  type Runtime,
+} from "../runtime/ownKey";
+import { Row } from "./DevRow";
+
+const PREFIX: Record<Provider, string> = { openai: "sk-", anthropic: "sk-ant-" };
+
+/** What a provider's row says under its buttons after the last thing done there. */
+export type KeyNote = { kind: "ok" | "error"; text: string } | null;
+
+export interface BuddyAiViewProps {
+  choice: AiChoice;
+  hostedOn: boolean;
+  /** which providers have a key kept; null while it is read, "unavailable" where this computer keeps none */
+  kept: Record<Provider, boolean> | null | "unavailable";
+  drafts: Record<Provider, string>;
+  notes: Record<Provider, KeyNote>;
+  busy: Provider | null;
+  onRuntime: (runtime: Runtime) => void;
+  onProvider: (provider: Provider) => void;
+  onDraft: (provider: Provider, value: string) => void;
+  onSave: (provider: Provider) => void;
+  onTest: (provider: Provider) => void;
+  onRemove: (provider: Provider) => void;
+  onGetKey: (provider: Provider) => void;
+}
+
+export function BuddyAiView(p: BuddyAiViewProps) {
+  const roads: { value: Runtime; label: string }[] = [
+    { value: "auto", label: t("bai.auto") },
+    ...(p.hostedOn ? [{ value: "hosted" as const, label: t("bai.hosted") }] : []),
+    { value: "own", label: t("bai.own") },
+    { value: "agent", label: t("bai.agent") },
+  ];
+  const hint: Record<Runtime, string> = { auto: t("bai.autoHint"), hosted: t("bai.hostedHint"), own: t("bai.ownHint"), agent: t("bai.agentHint") };
+  const kept = p.kept && p.kept !== "unavailable" ? p.kept : null;
+  return (
+    <div className="st-page" data-testid="buddy-ai-page">
+      <div className="st-gh st-gh0 st-gh-title">{t("bai.page")}</div>
+      <div className="st-note">{t("bai.intro")}</div>
+      <div className="st-grp">
+        <Row title={t("bai.road")} hint={hint[p.choice.runtime]}>
+          <Modes label={t("bai.road")} value={p.choice.runtime} onChange={(v) => p.onRuntime(v as Runtime)} options={roads} testId="bai-road" />
+        </Row>
+        {!p.hostedOn && (
+          <Row title={t("bai.hosted")} hint={t("bai.hostedHint")} testId="bai-hosted">
+            <span className="st-tag" data-testid="bai-hosted-soon">
+              {t("bai.soon")}
+            </span>
+          </Row>
+        )}
+        <Row title={t("bai.provider")}>
+          <Modes
+            label={t("bai.provider")}
+            value={p.choice.provider}
+            onChange={(v) => p.onProvider(v as Provider)}
+            options={PROVIDERS.map((x) => ({ value: x, label: PROVIDER_NAME[x] }))}
+            testId="bai-provider"
+          />
+        </Row>
+      </div>
+      <div className="st-gh">{t("bai.keys")}</div>
+      {p.kept === "unavailable" ? (
+        <div className="st-note" data-testid="bai-unavailable">
+          {t("bai.unavailable")}
+        </div>
+      ) : (
+        <div className="st-grp">
+          {PROVIDERS.map((x) => {
+            const name = PROVIDER_NAME[x];
+            const has = !!kept?.[x];
+            const note = p.notes[x];
+            return (
+              <div key={x} data-testid={`bai-key-${x}`} data-kept={String(has)}>
+                {/* The provider's name heads its part, not a row: a name is no setting to search for (search/entries.ts). */}
+                <div className="st-row">
+                  <div className="st-k">
+                    <b>{name}</b>
+                    <span>{t("bai.keyHint", { prefix: PREFIX[x], provider: name })}</span>
+                  </div>
+                  <span className="st-tag" style={{ whiteSpace: "nowrap" }} data-testid={`bai-kept-${x}`}>
+                    {kept === null ? "" : has ? t("bai.kept") : t("bai.notKept")}
+                  </span>
+                </div>
+                <div className="st-row">
+                  {/* A password field: the key is not on the screen, and it is emptied once the shell has it. */}
+                  <input
+                    type="password"
+                    className="dev-in"
+                    value={p.drafts[x]}
+                    placeholder={t("bai.paste", { provider: name })}
+                    aria-label={t("bai.paste", { provider: name })}
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={512}
+                    onChange={(e) => p.onDraft(x, e.target.value)}
+                    data-testid={`bai-draft-${x}`}
+                  />
+                  <button type="button" className="st-btn" disabled={!p.drafts[x].trim() || p.busy !== null} onClick={() => p.onSave(x)} data-testid={`bai-save-${x}`}>
+                    {t("bai.save")}
+                  </button>
+                  <button type="button" className="st-btn" disabled={!has || p.busy !== null} onClick={() => p.onTest(x)} data-testid={`bai-test-${x}`}>
+                    {t("bai.test")}
+                  </button>
+                  <button type="button" className="st-btn" disabled={!has || p.busy !== null} onClick={() => p.onRemove(x)} data-testid={`bai-remove-${x}`}>
+                    {t("bai.remove")}
+                  </button>
+                  <button type="button" className="st-btn" onClick={() => p.onGetKey(x)} data-testid={`bai-get-${x}`}>
+                    {t("bai.getKey", { provider: name })}
+                  </button>
+                </div>
+                {(p.busy === x || note) && (
+                  <div className="st-note" role="status" data-testid={`bai-note-${x}`} data-kind={p.busy === x ? "busy" : note?.kind}>
+                    {p.busy === x ? t("bai.testing") : note?.text}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const none: Record<Provider, string> = { openai: "", anthropic: "" };
+const noNotes: Record<Provider, KeyNote> = { openai: null, anthropic: null };
+
+/** The words for what the shell answered a Save, a Test or a Remove with. */
+export function noteOf(provider: Provider, found: KeyTest | "saved" | "removed" | "refused"): KeyNote {
+  if (found === "ok") return { kind: "ok", text: t("bai.ok", { provider: PROVIDER_NAME[provider] }) };
+  if (found === "saved") return { kind: "ok", text: t("bai.saved") };
+  if (found === "removed") return { kind: "ok", text: t("bai.removed") };
+  return { kind: "error", text: failureSaid(found, provider) };
+}
+
+/** The page, over `host` (the shell in the app, the stand-in in a browser). */
+export function BuddyAiPage({ host = getHost(), hostedOn = false }: { host?: OwnKeyHost; hostedOn?: boolean }) {
+  const [choice, setChoice] = useState<AiChoice>(() => aiChoice());
+  const [kept, setKept] = useState<Record<Provider, boolean> | null | "unavailable">(null);
+  const [drafts, setDrafts] = useState(none);
+  const [notes, setNotes] = useState(noNotes);
+  const [busy, setBusy] = useState<Provider | null>(null);
+  useEffect(() => onAiChoice(() => setChoice(aiChoice())), []);
+  const read = () =>
+    host.ownKeyStatus().then(setKept, (e: unknown) => setKept(String(e instanceof Error ? e.message : e) === "unavailable" ? "unavailable" : { openai: false, anthropic: false }));
+  useEffect(() => {
+    void read();
+    // read once when the page opens
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const note = (x: Provider, n: KeyNote) => setNotes((all) => ({ ...all, [x]: n }));
+  const run = async (x: Provider, work: () => Promise<KeyTest | "saved" | "removed">) => {
+    setBusy(x);
+    note(x, null);
+    try {
+      note(x, noteOf(x, await work()));
+    } catch (e) {
+      const word = String(e instanceof Error ? e.message : e);
+      // a keychain this computer lacks shows as the keys' own note once `read` below finds it
+      note(x, noteOf(x, word === "refused" ? "refused" : "failed"));
+    } finally {
+      setBusy(null);
+      await read();
+      keysChanged();
+    }
+  };
+  return (
+    <BuddyAiView
+      choice={choice}
+      hostedOn={hostedOn}
+      kept={kept}
+      drafts={drafts}
+      notes={notes}
+      busy={busy}
+      onRuntime={(runtime) => setAiChoice({ ...choice, runtime })}
+      onProvider={(provider) => setAiChoice({ ...choice, provider })}
+      onDraft={(x, value) => setDrafts((all) => ({ ...all, [x]: value }))}
+      onSave={(x) => {
+        const key = drafts[x].trim();
+        // the field is emptied at once: the page keeps no copy of the key once it is on its way to the keychain
+        setDrafts((all) => ({ ...all, [x]: "" }));
+        void run(x, async () => {
+          await host.ownKeySave(x, key);
+          // a saved key is tested at once, so a wrong one is found here and not at Buddy's next answer
+          const found = await host.ownKeyTest(x);
+          return found === "ok" ? "saved" : found;
+        });
+      }}
+      onTest={(x) => void run(x, () => host.ownKeyTest(x))}
+      onRemove={(x) =>
+        void run(x, async () => {
+          await host.ownKeyClear(x);
+          return "removed";
+        })
+      }
+      onGetKey={(x) => void openExternal(KEY_PAGE[x])}
+    />
+  );
+}

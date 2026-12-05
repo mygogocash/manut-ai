@@ -356,6 +356,8 @@ export type MacStrings = {
     | "no_lane"
     | "path_refused"
     | "unread"
+    | "no_editor"
+    | "no_project"
     | "role"
     | "not_editable"
     | "too_large"
@@ -598,6 +600,8 @@ export const macEn: MacStrings = {
     no_lane: "That lane is no longer on your Mac.",
     path_refused: "Your Mac doesn't show that file from here. List the files again and try once more.",
     unread: "Your Mac could not read that. Try again.",
+    no_editor: "Your Mac does not have that editor now.",
+    no_project: "That project is not on your Mac's list now.",
     role: "That machine is kept for other projects now. Pick another machine and press Start again.",
     not_editable: "Your Mac does not save that file from here: it shows it masked, cut short or as not text. Nothing was written.",
     too_large: "That text is over the 256 KiB a save carries. Nothing was written.",
