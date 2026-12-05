@@ -105,7 +105,7 @@ describe("the Your Mac tab", () => {
     expect(screen.getByText(m.live)).toBeTruthy();
     const groups = ["needs_you", "working", "done"] as const;
     for (const state of groups) expect(screen.getByRole("heading", { name: m.states[state] })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Shop launch plan/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /October launch plan/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: m.forget })).toBeTruthy();
   });
 
@@ -119,7 +119,7 @@ describe("the Your Mac tab", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
-    expect(screen.queryByRole("button", { name: /Shop launch plan/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /October launch plan/ })).toBeNull();
     for (const state of ["needs_you", "working", "done"] as const) expect(screen.queryByRole("heading", { name: m.states[state] })).toBeNull();
   });
 
@@ -141,13 +141,13 @@ describe("the Your Mac tab", () => {
   it("lists a paired Mac's chats by default, which the web app and the desktop's pages rely on", async () => {
     const practice = practiceBackend({ paired: true, timers: quick });
     render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
-    expect(await screen.findByRole("button", { name: /Shop launch plan/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /October launch plan/ })).toBeTruthy();
   });
 
   it("shows a chat's asks whole and offers Allow once, No, an answer and Stop, and nothing else", async () => {
     const practice = show();
     await pairInPractice(practice);
-    fireEvent.click(screen.getByRole("button", { name: /Shop launch plan/ }));
+    fireEvent.click(screen.getByRole("button", { name: /October launch plan/ }));
     const card = await waitFor(() => {
       const found = document.querySelector('[data-ask="broadcast"]');
       if (!found) throw new Error("no card");
@@ -157,7 +157,7 @@ describe("the Your Mac tab", () => {
     expect(within(card).getByTestId("mac-command").textContent).toBe(
       'line broadcast --to all-customers --text "October sale: 20% off everything, Friday to Sunday. Show this message at the till."',
     );
-    expect(within(card).getByText("in /Users/fon/shop")).toBeTruthy();
+    expect(within(card).getByText("in /Users/fon/website")).toBeTruthy();
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual([m.allowOnce, m.no]);
     // Nothing else: no Always allow, no message to send, no dial.
     expect(screen.queryByRole("button", { name: /always/i })).toBeNull();
@@ -183,7 +183,7 @@ describe("the Your Mac tab", () => {
   it("greys what it shows when the Mac is out of reach, with nothing to press, and says until when it holds", async () => {
     const practice = show();
     await pairInPractice(practice);
-    fireEvent.click(screen.getByRole("button", { name: /Shop launch plan/ }));
+    fireEvent.click(screen.getByRole("button", { name: /October launch plan/ }));
     await screen.findByRole("button", { name: m.allowOnce });
     act(() => {
       window.dispatchEvent(new Event("offline"));
@@ -209,7 +209,7 @@ describe("the Your Mac tab", () => {
     await waitFor(() => expect(screen.getByRole("switch", { name: m.notifyTitle }).getAttribute("aria-checked")).toBe("false"));
     expect(await practice.push!.current()).toBeNull();
     // Not inside a chat: it belongs to the Mac, not to one of its chats.
-    fireEvent.click(screen.getByRole("button", { name: /Shop launch plan/ }));
+    fireEvent.click(screen.getByRole("button", { name: /October launch plan/ }));
     await screen.findByRole("button", { name: m.allowOnce });
     expect(screen.queryByRole("switch", { name: m.notifyTitle })).toBeNull();
   });
@@ -218,7 +218,7 @@ describe("the Your Mac tab", () => {
     window.history.replaceState(null, "", "/app/#mac");
     const practice = show();
     await pairInPractice(practice);
-    fireEvent.click(screen.getByRole("button", { name: /Shop launch plan/ }));
+    fireEvent.click(screen.getByRole("button", { name: /October launch plan/ }));
     await screen.findByRole("button", { name: m.allowOnce });
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
@@ -250,7 +250,7 @@ describe("Your machines with Work", () => {
     await within(list).findByRole("button", { name: /Practice Mac mini/ });
     expect(within(list).getAllByRole("button", { name: /Online/ })).toHaveLength(2);
     fireEvent.click(within(list).getByRole("button", { name: /Practice Mac mini/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /Shop launch plan/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /October launch plan/ }));
     await screen.findByRole("button", { name: m.allowOnce });
     expect(screen.getAllByRole("button", { name: m.forget })).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: m.pairMachine }));
@@ -279,7 +279,7 @@ describe("Your machines with Work", () => {
     Object.assign(URL, { createObjectURL: (blob: Blob) => { created.push(blob); return `blob:stand-in-${created.length}`; }, revokeObjectURL: (url: string) => { revoked.push(url); } });
     const practice = practiceBackend({ paired: true, timers: quick });
     render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
-    fireEvent.click(await screen.findByRole("button", { name: /Tidy the shop's website/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Tidy the website/ }));
     expect(screen.queryByRole("img", { name: "website.png" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: m.showPicture("website.png") }));
     expect((await screen.findByRole("img", { name: "website.png" })).getAttribute("src")).toBe("blob:stand-in-1");
@@ -293,7 +293,7 @@ describe("Your machines with Work", () => {
   it("Watch keeps No and Stop, shows whole asks, and hides Allow and question answers", async () => {
     const practice = practiceBackend({ paired: true, grant: { level: "watch", terminal: false, manage: false }, timers: quick });
     render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
-    fireEvent.click(await screen.findByRole("button", { name: /Shop launch plan/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /October launch plan/ }));
     await screen.findByRole("button", { name: m.no });
     expect(screen.getByRole("button", { name: m.stop })).toBeTruthy();
     expect(screen.queryByRole("button", { name: m.allowOnce })).toBeNull();
@@ -348,14 +348,14 @@ describe("chats kept for going back to (item 278c)", () => {
 
   it("shows a chat come back to at once as of a time, its asks waiting for the Mac and without buttons, then up to date", async () => {
     const mac = showHolding();
-    fireEvent.click(await screen.findByRole("button", { name: /Shop launch plan/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /October launch plan/ }));
     await screen.findByRole("button", { name: m.allowOnce });
     fireEvent.click(screen.getByRole("button", { name: m.allChats }));
-    fireEvent.click(await screen.findByRole("button", { name: /Tidy the shop's website/ }));
-    await screen.findByRole("heading", { name: "Tidy the shop's website" });
+    fireEvent.click(await screen.findByRole("button", { name: /Tidy the website/ }));
+    await screen.findByRole("heading", { name: "Tidy the website" });
     fireEvent.click(screen.getByRole("button", { name: m.allChats }));
     mac.hold();
-    fireEvent.click(await screen.findByRole("button", { name: /Shop launch plan/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /October launch plan/ }));
     // At once: the chat's words and its asks as they were left, under the line that says as of when.
     const line = await screen.findByTestId("mac-catching-up");
     expect(line.textContent).toMatch(/^As of .+\. Bringing it up to date\.$/);
@@ -377,23 +377,23 @@ describe("chats kept for going back to (item 278c)", () => {
 
   it("says a chat nothing of is held is loading while the Mac is asked, and not loaded while it is away, never an empty chat", async () => {
     const mac = showHolding();
-    await screen.findByRole("button", { name: /Shop launch plan/ });
+    await screen.findByRole("button", { name: /October launch plan/ });
     mac.hold();
-    fireEvent.click(screen.getByRole("button", { name: /Tidy the shop's website/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Tidy the website/ }));
     expect((await screen.findByTestId("mac-chat-not-loaded")).textContent).toBe(m.chatLoading);
-    expect(screen.getByRole("heading", { name: "Tidy the shop's website" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Tidy the website" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: m.messagesTitle })).toBeNull();
     mac.release();
     await screen.findByRole("heading", { name: m.messagesTitle });
     expect(screen.queryByTestId("mac-chat-not-loaded")).toBeNull();
     // Away, and another chat nothing of is held.
     fireEvent.click(screen.getByRole("button", { name: m.allChats }));
-    await screen.findByRole("button", { name: /Shop launch plan/ });
+    await screen.findByRole("button", { name: /October launch plan/ });
     act(() => {
       window.dispatchEvent(new Event("offline"));
     });
     await screen.findByText(/You're offline/);
-    fireEvent.click(screen.getByRole("button", { name: /Shop launch plan/ }));
+    fireEvent.click(screen.getByRole("button", { name: /October launch plan/ }));
     expect((await screen.findByTestId("mac-chat-not-loaded")).textContent).toBe(m.chatNotLoaded);
     expect(screen.queryByRole("heading", { name: m.messagesTitle })).toBeNull();
     expect(screen.queryByRole("button", { name: m.allowOnce })).toBeNull();
@@ -409,20 +409,20 @@ describe("chats kept for going back to (item 278c)", () => {
     const at = (minute: number) => new Date(2026, 11, 4, 10, minute, 0).getTime();
     vi.setSystemTime(at(0));
     showHolding();
-    fireEvent.click(await screen.findByRole("button", { name: /Shop launch plan/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /October launch plan/ }));
     await screen.findByRole("button", { name: m.allowOnce });
     fireEvent.click(screen.getByRole("button", { name: m.allChats }));
     // The Mac says something of another chat five minutes later: that is its last word, and not one about the first chat.
     vi.setSystemTime(at(5));
-    fireEvent.click(await screen.findByRole("button", { name: /Tidy the shop's website/ }));
-    await screen.findByRole("heading", { name: "Tidy the shop's website" });
+    fireEvent.click(await screen.findByRole("button", { name: /Tidy the website/ }));
+    await screen.findByRole("heading", { name: "Tidy the website" });
     fireEvent.click(screen.getByRole("button", { name: m.allChats }));
     vi.setSystemTime(at(10));
     act(() => {
       window.dispatchEvent(new Event("offline"));
     });
     await screen.findByText(/You're offline/);
-    fireEvent.click(screen.getByRole("button", { name: /Shop launch plan/ }));
+    fireEvent.click(screen.getByRole("button", { name: /October launch plan/ }));
     await screen.findByText("Send a LINE broadcast");
     const said = (minute: number) => m.greyed(whenText(s, new Date(at(minute)).toISOString(), at(10)));
     expect(screen.getByText((content) => content.includes(said(0)))).toBeTruthy();
@@ -432,13 +432,13 @@ describe("chats kept for going back to (item 278c)", () => {
 
   it("puts the person back at the list, told that a chat is no longer on the Mac, and takes the words away on the next chat", async () => {
     const mac = showHolding();
-    const row = await screen.findByRole("button", { name: /Shop launch plan/ });
+    const row = await screen.findByRole("button", { name: /October launch plan/ });
     mac.gone.add(row.getAttribute("data-chat")!);
     fireEvent.click(row);
     expect((await screen.findByTestId("mac-chat-gone")).textContent).toContain(m.chatGone);
-    expect(screen.queryByRole("heading", { name: "Shop launch plan" })).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: /Tidy the shop's website/ }));
-    await screen.findByRole("heading", { name: "Tidy the shop's website" });
+    expect(screen.queryByRole("heading", { name: "October launch plan" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /Tidy the website/ }));
+    await screen.findByRole("heading", { name: "Tidy the website" });
     expect(screen.queryByTestId("mac-chat-gone")).toBeNull();
   });
 });

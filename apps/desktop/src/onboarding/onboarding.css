@@ -301,9 +301,11 @@
   font-size: var(--fs-13);
   color: var(--aui-muted);
 }
-.frun .fchip[aria-pressed="true"] {
-  background: var(--aui-subtle);
-  color: var(--ink);
+.frun .fchip[aria-pressed="true"],
+.frun .fchip[aria-checked="true"] {
+  border-color: var(--aui-primary);
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
   font-weight: 500;
 }
 
@@ -481,4 +483,36 @@
 }
 .frun .fchip::after {
   inset: -8px 0;
+}
+
+/* the name page's preview of the menu's top (item 329): the workspace's initial in a round mark, then its name */
+.frun .fprev {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.frun .fprev .fav {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: #fff;
+  background: var(--aui-orange, #d97757);
+}
+.frun .fprev .fname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-13);
+}
+.frun .btn:disabled,
+.frun .lk:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
