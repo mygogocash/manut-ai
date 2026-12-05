@@ -11,6 +11,7 @@ import { BuddyMayReach } from "../jobs/MayReach";
 import { AgentBoxTools, pickFolder, teammates, useAgentBox } from "./box/AgentBox";
 import { slots } from "../features";
 import { chatScope } from "./box/scope";
+import { useStuck } from "./useStuck";
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding
  *  agent (Buddy in Practice) has the chat box's own choices (item 80): the model and its effort and the approval level
@@ -20,6 +21,7 @@ export function Chat() {
   const s = useStore();
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
   const box = useAgentBox(bot && !s.ui.thread ? bot.name : null);
+  const stuck = useStuck(!bot && s.conn !== "open");
   if (!bot) {
     // no team member at all: one line that says so
     const none = s.conn === "open" && s.bots.length === 0;
@@ -29,6 +31,14 @@ export function Chat() {
           <span>{t("chat.noBotsHint")}</span>
         ) : s.conn === "open" ? (
           t("chat.pick")
+        ) : stuck ? (
+          // After about 8 seconds the wait is a plain banner with Try again (docs/design-audit.md, system states), never a forever spinner.
+          <div className="chat-stuck" role="alert" data-testid="chat-stuck">
+            <span>{t("chat.stuck")}</span>
+            <button type="button" className="chat-stuck-act" onClick={() => window.location.reload()} data-testid="chat-stuck-retry">
+              {t("failed.retry")}
+            </button>
+          </div>
         ) : (
           t("chat.connecting")
         )}
