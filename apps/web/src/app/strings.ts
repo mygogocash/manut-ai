@@ -93,6 +93,7 @@ export type AppStrings = {
     unavailable: string;
     denied: string;
     failed: string;
+    retry: string;
     on: string;
     off: string;
     pushTitle: string;
@@ -308,6 +309,7 @@ export const en: AppStrings = {
     unavailable: "Notifications are not switched on for Manut AI yet.",
     denied: "Notifications are blocked for Manut AI in this browser's settings.",
     failed: "That did not work. Try again.",
+    retry: "Try again",
     on: "On",
     off: "Off",
     pushTitle: "Manut AI needs you",

@@ -177,6 +177,10 @@ export class TenantObject extends DurableObject {
       return;
     }
     const at = Math.max(soonest, nowMs + ALARM_FLOOR_MS);
+    // An alarm already set for a coming moment before `at` stays: the floor spaces a fresh alarm from now, and moving an
+    // earlier one later on every event would let a steady trickle of events postpone a burst's push for ever. When it
+    // goes off the jobs are checked and the alarm set again, so keeping it early costs nothing.
+    if (current !== null && current > nowMs && current < at) return;
     if (current !== at) await this.ctx.storage.setAlarm(at);
   }
 

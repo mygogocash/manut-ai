@@ -43,8 +43,8 @@ function fakeApi(state: State, fail: Partial<Record<"read" | "prefs" | "device",
   return { api, calls };
 }
 
-function subscriber(result: Awaited<ReturnType<Subscriber["subscribe"]>> = { ok: true, web: WEB }, supported = true) {
-  return { supported: () => supported, subscribe: vi.fn(async () => result) } satisfies Subscriber;
+function subscriber(result: Awaited<ReturnType<Subscriber["subscribe"]>> = { ok: true, web: WEB }, supported = true, held = true) {
+  return { supported: () => supported, held: vi.fn(async () => held), subscribe: vi.fn(async () => result) } satisfies Subscriber;
 }
 
 function show(api: PilotApi, sub: Subscriber) {
@@ -120,5 +120,38 @@ describe("the workspace notifications row", () => {
     show(fakeApi({ on: true, web: false, webPush: KEY }, { read: true }).api, subscriber());
     await screen.findByText(s.notify.failed);
     expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("offers a retry when the first read fails, and shows the switch once it works", async () => {
+    const state = { on: true, web: false, webPush: KEY };
+    const { api } = fakeApi(state);
+    const read = vi.mocked(api.webNotify);
+    read.mockResolvedValueOnce({ status: 503, body: { error: "notify_unavailable" } } as never);
+    show(api, subscriber());
+    await screen.findByText(s.notify.failed);
+    expect(screen.queryByRole("switch")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: s.notify.retry }));
+    await screen.findByText(s.notify.quiet("22:00", "08:00"));
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByText(s.notify.failed)).toBeNull();
+  });
+
+  it("keeps a registration that worked when the switch write after it fails, and reads the settings again", async () => {
+    const state = { on: true, web: false, webPush: KEY };
+    const { api, calls } = fakeApi(state, { prefs: true });
+    show(api, subscriber());
+    await screen.findByText(s.notify.quiet("22:00", "08:00"));
+    fireEvent.click(toggle());
+    await screen.findByText(s.notify.failed);
+    // The device is registered and the person's switch was already on, so pushes flow: the row must not say Off.
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(calls.filter((c) => c.startsWith("read"))).toHaveLength(2);
+  });
+
+  it("reads as Off when the browser's subscription was removed elsewhere, so it can be turned on again", async () => {
+    const { api } = fakeApi({ on: true, web: true, webPush: KEY });
+    show(api, subscriber({ ok: true, web: WEB }, true, false));
+    await screen.findByText(s.notify.quiet("22:00", "08:00"));
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
   });
 });

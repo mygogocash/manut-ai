@@ -19,6 +19,9 @@ import type { AppStrings } from "./strings";
 /// keys for `key`. The real one is `browserSubscriber` below; tests pass their own.
 export type Subscriber = {
   supported(): boolean;
+  /// Whether the browser still holds a push subscription at all. The Your Mac tab's switch removes it when turned off,
+  /// and the workspace's registration of its address then goes quiet without the server being told.
+  held(): Promise<boolean>;
   subscribe(key: string): Promise<{ ok: true; web: WebPushSubscription } | { ok: false; why: "denied" | "failed" }>;
 };
 
@@ -45,6 +48,9 @@ export function WorkspaceNotify({ s, api, shop, subscriber }: { s: AppStrings; a
   const [read, setRead] = useState<Read | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
+  // Bumped by the retry action: the read depends on nothing else that changes when a connection comes back.
+  const [attempt, setAttempt] = useState(0);
+  const [held, setHeld] = useState(true);
 
   useEffect(() => {
     let gone = false;
@@ -52,22 +58,32 @@ export function WorkspaceNotify({ s, api, shop, subscriber }: { s: AppStrings; a
       (answer) => {
         if (gone) return;
         const settings = answer.status === 200 ? readOf(answer.body) : null;
-        if (settings) setRead(settings);
-        else setNote("failed");
+        if (settings) {
+          setRead(settings);
+          setNote(null);
+        } else setNote("failed");
       },
       () => {
         if (!gone) setNote("failed");
       },
     );
+    subscriber.held().then(
+      (yes) => {
+        if (!gone) setHeld(yes);
+      },
+      () => undefined,
+    );
     return () => {
       gone = true;
     };
-  }, [api, shop]);
+  }, [api, shop, subscriber, attempt]);
 
   const supported = subscriber.supported();
   const key = read?.available.webPush ?? null;
-  // On here means the person's switch is on and this browser is registered: either alone tells this browser nothing.
-  const on = read !== null && read.on && read.device.web;
+  // On here means the person's switch is on, this browser is registered and it still holds its subscription: any one alone
+  // tells this browser nothing. A subscription the Your Mac tab removed reads as Off here, so the person can turn it on
+  // again instead of waiting for pushes that cannot come.
+  const on = read !== null && read.on && read.device.web && held;
   const shownNote: Note = note ?? (read && !supported ? "unsupported" : read && key === null ? "unavailable" : null);
   const usable = read !== null && supported && (key !== null || on);
 
@@ -90,15 +106,38 @@ export function WorkspaceNotify({ s, api, shop, subscriber }: { s: AppStrings; a
           setNote("failed");
           return;
         }
+        // Kept at once: with the person's switch already on, registering is what starts the pushes, so the row must say
+        // so even if the write that follows fails.
+        setRead(after);
+        setHeld(true);
       }
-      const changed = await api.webNotifyPrefs(shop, next);
-      const after = changed.status === 200 ? readOf(changed.body) : null;
-      if (after) setRead(after);
-      else setNote("failed");
+      try {
+        const changed = await api.webNotifyPrefs(shop, next);
+        const after = changed.status === 200 ? readOf(changed.body) : null;
+        if (after) setRead(after);
+        else {
+          setNote("failed");
+          await reconcile();
+        }
+      } catch {
+        setNote("failed");
+        await reconcile();
+      }
     } catch {
       setNote("failed");
     } finally {
       setBusy(false);
+    }
+  }
+
+  /// Reads the settings again after a write whose result is not known, so the row shows what the server holds.
+  async function reconcile(): Promise<void> {
+    try {
+      const answer = await api.webNotify(shop);
+      const settings = answer.status === 200 ? readOf(answer.body) : null;
+      if (settings) setRead(settings);
+    } catch {
+      // Still unknown: the row keeps what it showed, with its note.
     }
   }
 
@@ -148,6 +187,15 @@ export function WorkspaceNotify({ s, api, shop, subscriber }: { s: AppStrings; a
           {noteText}
         </p>
       )}
+      {read === null && note === "failed" && (
+        <button type="button" className="btn" style={{ minHeight: 44, alignSelf: "flex-start" }}
+          onClick={() => {
+            setNote(null);
+            setAttempt((n) => n + 1);
+          }}>
+          {s.notify.retry}
+        </button>
+      )}
     </div>
   );
 }
@@ -160,6 +208,10 @@ export function browserSubscriber(): Subscriber {
   return {
     supported: () => typeof window !== "undefined" && typeof navigator !== "undefined" && "serviceWorker" in navigator &&
       "PushManager" in window && "Notification" in window,
+    held: async () => {
+      const found = await navigator.serviceWorker.getRegistration(WORKER.scope);
+      return (await found?.pushManager.getSubscription()) != null;
+    },
     subscribe: async (key) => {
       // First, before any await, so Safari takes it as coming from the tap.
       const permission = Notification.requestPermission();

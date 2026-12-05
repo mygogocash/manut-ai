@@ -179,13 +179,26 @@ export function wipeNotifyTenant(storage: DurableObjectStorage, tenant: string):
 
 export type PushEnv = WebPushEnv & ApnsBindings;
 
+/// Whether a registration may be sent to right now: it is still kept, its shop session still works, and its person has
+/// notifications on and is outside their quiet hours at `nowMs`.
+function mayHear(kv: SyncKvStorage, tenant: string, key: string, person: string, nowMs: number): boolean {
+  const kept = kv.get<Registration>(key);
+  if (!kept || !shopSessionWorks(kv, tenant, key.slice(key.lastIndexOf(":") + 1), nowMs)) return false;
+  const prefs = readPrefs(kv, tenant, person);
+  return prefs.on && !inQuietHours(nowMs, { quietHours: prefs.quietHours, timeZone: DEFAULT_TIME_ZONE });
+}
+
 /// Sends every burst that is due. Each burst's count is taken first, so a send that fails is never retried in a loop and
 /// never sent twice: push is a nudge, and what it nudges about waits in the app whatever becomes of it. For each
 /// registration whose session still works, of a person who has them on and is outside their quiet hours, it sends the
 /// count that person may hear of, to the device's browser while Web Push is configured and to its phone while APNs is.
 /// A push service that says an address or a token is gone has it forgotten, if the registration still holds it.
+///
+/// `nowMs` picks which bursts are due and nothing more. Each outbound request waits on the network, so before each one the
+/// registration, its session and the person's settings are read again against `clock`: a helper the owner removed or a
+/// quiet hour that began while an earlier device was being sent to is honoured, not sent through on a stale snapshot.
 export async function sendPending(storage: DurableObjectStorage, env: PushEnv, nowMs: number,
-  fetchImpl: typeof fetch = fetch): Promise<void> {
+  fetchImpl: typeof fetch = fetch, clock: () => number = Date.now): Promise<void> {
   const kv = storage.kv;
   const due: { tenant: string; kinds: Pending["kinds"] }[] = [];
   storage.transactionSync(() => {
@@ -204,10 +217,8 @@ export async function sendPending(storage: DurableObjectStorage, env: PushEnv, n
   for (const { tenant, kinds } of due) {
     // Read whole first: a gone address is written back below, and a live listing could meet that entry again.
     for (const [key, registration] of [...kv.list<Registration>({ prefix: keys.registrations(tenant) })]) {
-      const prefs = readPrefs(kv, tenant, registration.person);
-      if (!prefs.on || inQuietHours(nowMs, { quietHours: prefs.quietHours, timeZone: DEFAULT_TIME_ZONE })) continue;
       const count = countFor(registration.role, kinds);
-      if (count === 0) continue;
+      if (count === 0 || !mayHear(kv, tenant, key, registration.person, clock())) continue;
       let webGone = false;
       let apnsGone = false;
       if (web !== null && registration.web) {
@@ -216,7 +227,8 @@ export async function sendPending(storage: DurableObjectStorage, env: PushEnv, n
           webGone = (await sendWebPush(web, registration.web.endpoint, fetchImpl, { topic: WORKSPACE_TOPIC, sealed })) === "gone";
         }
       }
-      if (apns !== null && registration.apns) {
+      // The web request may have taken a while: ask again before the phone's.
+      if (apns !== null && registration.apns && mayHear(kv, tenant, key, registration.person, clock())) {
         if (bearer === undefined) bearer = await providerToken(env, apns.keyId);
         if (bearer !== null) {
           const outcome = await sendApns(workspaceAlertRequest(apns, registration.apns, bearer, nowSeconds, count), fetchImpl);

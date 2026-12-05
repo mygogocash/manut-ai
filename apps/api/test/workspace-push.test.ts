@@ -4,7 +4,7 @@ import { WORKSPACE_ALERT_MANY, WORKSPACE_ALERT_ONE, WORKSPACE_ALERT_TITLE } from
 import { tenantStub } from "../src/tenant-data";
 import { trustedTaskPut } from "./authenticated-fixtures";
 import { contentKeys, ecdh, encryptPayload } from "../src/web-push-payload";
-import { pushTiming, WORKSPACE_KINDS, type WorkspaceKind } from "../src/workspace-push";
+import { pushTiming, sendPending, WORKSPACE_KINDS, type WorkspaceKind } from "../src/workspace-push";
 import {
   admin,
   asSession,
@@ -378,6 +378,67 @@ describe("the person's settings and quiet hours", () => {
     await alarm(shop);
     expect(sent.map((s) => s.url)).toEqual([GOOGLE]);
     expect(await storedKeys(shop, "wpush:pending:")).toHaveLength(0);
+  });
+});
+
+describe("a burst that is gathering", () => {
+  it("keeps its alarm when more events arrive, so a steady trickle never postpones the push", async () => {
+    const { shop } = await workspace();
+    const alarmAt = () => runInDurableObject(tenantStub(bindings, shop.tenant), (_i, state) => state.storage.getAlarm());
+    await event(shop, "approval");
+    const first = await alarmAt();
+    expect(first).not.toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await event(shop, "question");
+    expect(await alarmAt()).toBe(first);
+  });
+});
+
+describe("a send that waits on the network", () => {
+  /// `sendPending` run on the workspace's own storage with `fetchImpl` and `clock`, as the alarm runs it.
+  function sendWith(shop: Shop, fetchImpl: typeof fetch, clock: () => number): Promise<void> {
+    return runInDurableObject(tenantStub(bindings, shop.tenant), async (instance, state) => {
+      const env = (instance as unknown as { env: Parameters<typeof sendPending>[1] }).env;
+      await sendPending(state.storage, env, Date.now(), fetchImpl, clock);
+    });
+  }
+
+  it("does not send to a device whose registration went while an earlier one was being sent to", async () => {
+    const { shop } = await workspace();
+    await event(shop, "approval");
+    const urls: string[] = [];
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (instance, state) => {
+      const env = (instance as unknown as { env: Parameters<typeof sendPending>[1] }).env;
+      const fetchImpl = (async (input: RequestInfo | URL) => {
+        urls.push(new Request(input).url);
+        // The owner removes the other person's device while this request is out.
+        for (const [key, registration] of [...state.storage.kv.list<{ web?: { endpoint: string } }>({ prefix: "wpush:dev:" })]) {
+          if (registration.web?.endpoint !== urls[0]) state.storage.kv.delete(key);
+        }
+        return new Response(null, { status: 201 });
+      }) as typeof fetch;
+      await sendPending(state.storage, env, Date.now(), fetchImpl);
+    });
+    expect(urls).toHaveLength(1);
+  });
+
+  it("checks quiet hours at the moment of each send, not at the moment the alarm began", async () => {
+    const { shop, owner, helper } = await workspace();
+    const quiet = { start: "22:00", end: "08:00" };
+    await prefs(owner.headers, { on: true, quietHours: quiet });
+    await prefs(helper.headers, { on: true, quietHours: quiet });
+    await event(shop, "approval");
+    // Bangkok is UTC+7: noon is outside quiet hours and 23:00 inside, on the same day.
+    const dayStart = Math.floor((Date.now() + 7 * 3_600_000) / 86_400_000) * 86_400_000 - 7 * 3_600_000;
+    const times = [dayStart + 12 * 3_600_000, dayStart + 23 * 3_600_000];
+    let asked = 0;
+    const urls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      urls.push(new Request(input).url);
+      return new Response(null, { status: 201 });
+    }) as typeof fetch;
+    await sendWith(shop, fetchImpl, () => times[Math.min(asked++, 1)]!);
+    expect(urls).toHaveLength(1);
   });
 });
 
