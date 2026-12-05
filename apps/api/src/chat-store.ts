@@ -48,6 +48,7 @@ import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { keyPages, sortableId } from "./pilot-store";
+import { foldQuery, MAX_QUERY_CHARS, snippetOf } from "./search-match";
 
 /// The most threads a shop keeps, and messages a thread keeps, the owner's and Buddy's both counted.
 export const MAX_THREADS = 50;
@@ -248,6 +249,15 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
   });
   let answer: { status: number; body: unknown; headers?: Record<string, string> };
   switch (url.pathname) {
+    case "/chat/search": {
+      // A read, but a POST with the Worker's header, so the words asked for travel in a body and never in a URL.
+      const limit = body.limit;
+      if (typeof body.q !== "string" || foldQuery(body.q) === "" || [...body.q].length > MAX_QUERY_CHARS ||
+          typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > SEARCH_MAX_HITS) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      return json(searchChat(storage.kv, tenant, foldQuery(body.q), limit, Date.now));
+    }
     case "/chat/admit": {
       if (!isTime(body.nowMs) || (body.withFile !== undefined && body.withFile !== true)) return json({ error: "invalid_request" }, 400);
       const nowMs = body.nowMs;
@@ -441,6 +451,89 @@ function exportChat(kv: SyncKvStorage, tenant: string): { threads: (ThreadView &
         exportedMessage(message)),
     })),
   };
+}
+
+/// The bounds of one search of the chat (item 348a; docs/decisions/348a-search-api.md has the arithmetic). Messages are one
+/// key each, so a search reads newest first and stops at the first of: SEARCH_MAX_KEYS message keys read, SEARCH_MAX_CHARS
+/// characters of message text compared, or SEARCH_MAX_MS by the object's clock (which workerd moves only between I/O, so in
+/// practice the two counts are what bind). Stopping at a bound with history left unread answers `partial: true`.
+export const SEARCH_MAX_KEYS = 1_000;
+export const SEARCH_MAX_CHARS = 500_000;
+const SEARCH_MAX_MS = 200;
+/// The most hits one search answers, of every kind together; the Worker asks for at most this many.
+export const SEARCH_MAX_HITS = 50;
+/// Message keys read from one thread at a time.
+const SEARCH_PAGE = 25;
+
+/// What the chat's search answers for one hit: a thread whose title matched, or one message. Only a snippet travels, never a
+/// whole message.
+export type ChatSearchHit =
+  | { kind: "thread"; threadId: string; at: number; snippet: string }
+  | { kind: "message"; threadId: string; messageId: string; from: "owner" | "buddy"; at: number; snippet: string };
+
+/// One thread's place in the scan: the messages read from it and not yet compared, the key the next page ends before, and
+/// the newest time any message still unread there can have (its newest message's at first, then the last one compared).
+type Cursor = { thread: ThreadRecord; buffered: MessageRecord[]; end: string | null; done: boolean; bound: number };
+
+/// The chat's part of a search: thread titles (one key, read whole), then messages newest first across every thread, merged
+/// by time, until `limit` messages matched or a bound was reached. Read only, so it needs no transaction: a message written
+/// while the scan runs is simply not found this time.
+function searchChat(kv: SyncKvStorage, tenant: string, needle: string, limit: number, now: () => number):
+  { hits: ChatSearchHit[]; partial: boolean; keysRead: number } {
+  const started = now();
+  const threads = readThreads(kv, tenant);
+  const hits: ChatSearchHit[] = [];
+  for (const thread of threads) {
+    const snippet = snippetOf(thread.title, needle);
+    if (snippet !== null) hits.push({ kind: "thread", threadId: thread.id, at: thread.updatedAt, snippet });
+  }
+  const cursors: Cursor[] = threads.map((thread) => ({ thread, buffered: [], end: null, done: thread.count === 0,
+    bound: thread.updatedAt }));
+  let keysRead = 0;
+  let chars = 0;
+  let found = 0;
+  const unread = () => cursors.some((cursor) => cursor.buffered.length > 0 || !cursor.done);
+  while (found < limit) {
+    // The thread whose next unread message may be the newest of all. A thread's bound never rises, so taking the highest
+    // bound each time reads every thread's messages in one order, newest first, without reading ahead.
+    let next: Cursor | null = null;
+    for (const cursor of cursors) {
+      if (cursor.buffered.length === 0 && cursor.done) continue;
+      if (!next || cursor.bound > next.bound) next = cursor;
+    }
+    if (!next) break;
+    if (next.buffered.length === 0) {
+      if (keysRead >= SEARCH_MAX_KEYS || chars >= SEARCH_MAX_CHARS || now() - started > SEARCH_MAX_MS) {
+        return { hits, partial: true, keysRead };
+      }
+      const want = Math.min(SEARCH_PAGE, SEARCH_MAX_KEYS - keysRead);
+      const page = [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, next.thread.id), reverse: true,
+        limit: want, ...(next.end !== null ? { end: next.end } : {}) })];
+      keysRead += page.length;
+      if (page.length === 0) {
+        next.done = true;
+        continue;
+      }
+      next.end = page[page.length - 1]![0];
+      next.buffered = page.map(([, message]) => message);
+      // A short page is the thread's first message reached.
+      if (page.length < want) next.done = true;
+      next.bound = next.buffered[0]!.at;
+      continue;
+    }
+    const message = next.buffered.shift()!;
+    next.bound = next.buffered[0]?.at ?? message.at;
+    const text = message.file ? `${message.text}\n${message.file.name}` : message.text;
+    chars += text.length;
+    const snippet = snippetOf(text, needle);
+    if (snippet !== null) {
+      hits.push({ kind: "message", threadId: next.thread.id, messageId: message.id, from: message.from, at: message.at,
+        snippet });
+      found++;
+    }
+    if (chars >= SEARCH_MAX_CHARS && found < limit) return { hits, partial: unread(), keysRead };
+  }
+  return { hits, partial: false, keysRead };
 }
 
 /// Part of the TenantObject's tenant wipe: every thread, message, removal approval and the hour's count, a page at a time.
