@@ -147,16 +147,29 @@ const STEP_ICON: Record<CanvasStep["state"], "check" | "circle-alert" | "circle-
   stopped: "minus",
 };
 
+/** Gives the focus to the header's button that opened a form, once the form closes: its field goes with it, which would leave
+ *  the focus on the page's body, where a second Esc reaches the app's own Esc (which stops a streaming answer) instead of the
+ *  canvas. With the button gone, the canvas itself takes the focus. Called by the close and cancel actions themselves, never by
+ *  an effect, which would also run on mount. */
+function focusInCanvas(testId: string) {
+  const canvas = document.querySelector<HTMLElement>('[data-testid="canvas"]');
+  (canvas?.querySelector<HTMLElement>(`[data-testid="${testId}"]`) ?? canvas)?.focus();
+}
+
 /** Do it again with a note: the note box with Ask again and Cancel, and how the last ask went. The button that opens it is in
  *  the header. While the member works the box cannot be sent again, since a second ask would start a second run. */
 function RedoBox(p: { redo: RedoState; who: string; onRedo?: JobViewProps["onRedo"]; onRedoNote?: JobViewProps["onRedoNote"] }) {
   const going = p.redo.state === "going";
+  const cancel = () => {
+    p.onRedo?.("cancel");
+    focusInCanvas("job-redo");
+  };
   return (
     <div className="redo" data-testid="job-redo-box">
       {p.redo.open && (
         <form
           className="ask follow"
-          onKeyDown={formKeys(going ? undefined : () => p.onRedo?.("cancel"))}
+          onKeyDown={formKeys(going ? undefined : cancel)}
           onSubmit={(e) => {
             e.preventDefault();
             if (!going) p.onRedo?.("send");
@@ -179,7 +192,7 @@ function RedoBox(p: { redo: RedoState; who: string; onRedo?: JobViewProps["onRed
             data-testid="job-redo-note"
           />
           <div className="askrow">
-            <Button kind="quiet" disabled={going} onClick={() => p.onRedo?.("cancel")} testId="job-redo-cancel">
+            <Button kind="quiet" disabled={going} onClick={cancel} testId="job-redo-cancel">
               {t("job.redo.cancel")}
             </Button>
             <Button kind="primary" type="submit" disabled={going || !p.redo.note.trim()} testId="job-redo-send">
@@ -211,7 +224,10 @@ function RedoBox(p: { redo: RedoState; who: string; onRedo?: JobViewProps["onRed
  *  team knows. The offer is the owner's to accept, in words they can change first; Not now keeps nothing. */
 function WrongPanel({ p, who }: { p: JobViewProps; who: string }) {
   const w = p.wrong;
-  const close = () => p.onPanel(null);
+  const close = () => {
+    p.onPanel(null);
+    focusInCanvas("job-wrong");
+  };
   return (
     <div className="jobfix brain" data-testid="job-wrong-panel">
       {w.sent === null ? (
@@ -349,7 +365,8 @@ function Steps({ p, j }: { p: JobViewProps; j: Job }) {
                     {[s.time && t("canvas.stepTook", { time: s.time }), s.cost && t("canvas.stepCost", { cost: s.cost })].filter(Boolean).join(" · ")}
                   </p>
                 )}
-                {s.state === "waiting" && <NeedsLink onNeeds={p.onNeeds} />}
+                {/* the way to the request sits once, on the owner's wait, which is the last row; a run that waits with it has none */}
+                {s.state === "waiting" && i === steps.length - 1 && <NeedsLink onNeeds={p.onNeeds} />}
               </li>
             );
           })}
@@ -717,8 +734,13 @@ export function JobCanvas({ canvas }: { canvas: CanvasRef }) {
   // Pausing or resuming the team moves a running job to paused and back, so the canvas reads the job again.
   const paused = s.bots.some((b) => b.paused);
 
+  // Every read of the job moves this on, so a re-read still on its way when a newer read starts (the one Stop or a redo asks
+  // for) is dropped when it lands: an old "working" never replaces the "stopped" that came after it (CodeRabbit on #527).
+  const readGen = useRef(0);
+
   // CanvasHost draws one of these per job (its key), so another job starts afresh, from its loading state, with no panel open.
   useEffect(() => {
+    readGen.current += 1;
     let live = true;
     void load(() => getStore().actions.missionJob(id)).then((r) => {
       if (live) setState(r);
@@ -737,8 +759,9 @@ export function JobCanvas({ canvas }: { canvas: CanvasRef }) {
   useEffect(() => {
     if (!going) return;
     const h = setInterval(() => {
+      const gen = ++readGen.current;
       void load(() => getStore().actions.missionJob(id)).then((r) => {
-        if (r.kind === "ready" && shown.current === id) setState(r);
+        if (r.kind === "ready" && shown.current === id && readGen.current === gen) setState(r);
       });
     }, REREAD_MS);
     return () => clearInterval(h);
@@ -782,6 +805,8 @@ export function JobCanvas({ canvas }: { canvas: CanvasRef }) {
   const stopJob = async () => {
     if (!job || stopping) return;
     setStopping(true);
+    // a re-read already on its way saw the job before the stop, so it is dropped when it lands; the read after the stop shows it
+    readGen.current += 1;
     const current = guard.ticket();
     setStopNote(null);
     setStopError(null);

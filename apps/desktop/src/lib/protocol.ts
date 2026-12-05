@@ -129,6 +129,9 @@ export interface Msg {
 export interface MsgJob {
   id: string;
   draft: boolean;
+  /** the member who wrote the draft, by name, when it is not whoever the chat is with: on Connected every task's thread is
+   *  Manut's while its draft is Nam's or Pim's, so the card says whose draft it is rather than the chat's name */
+  who?: string;
 }
 
 /** The automation whose delivered result a Bot Chat answer replies to: its name and when it came in (unix s). */

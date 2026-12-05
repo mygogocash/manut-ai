@@ -40,8 +40,10 @@ export const jobEnded = (stage: JobStage): boolean => !GOING.has(stage);
 
 export function canvasSteps(job: Pick<Job, "stage" | "trace">): CanvasStep[] {
   const steps = job.trace.map((s): CanvasStep => {
-    const state: StepState =
-      s.result === "fail" ? "failed" : s.result === "running" ? (CUT.has(job.stage) ? "stopped" : jobEnded(job.stage) ? "done" : "current") : "done";
+    // A run still marked running on a job that waits for the owner is waiting with it, not working: it wrote the request and
+    // holds its place until the answer, so it is never announced as the current work (CodeRabbit on #527).
+    const running: StepState = CUT.has(job.stage) ? "stopped" : job.stage === "proposed" ? "waiting" : jobEnded(job.stage) ? "done" : "current";
+    const state: StepState = s.result === "fail" ? "failed" : s.result === "stopped" ? "stopped" : s.result === "running" ? running : "done";
     return { words: s.found, state, time: stepTime(s.ms), cost: s.costSatang === null ? null : satangText(s.costSatang), slow: state === "current" && s.ms >= SLOW_MS };
   });
   if (job.stage === "proposed") steps.push({ words: t("canvas.askStep"), state: "waiting", time: null, cost: null, slow: false });
@@ -53,10 +55,16 @@ export function stepSaid(step: Pick<CanvasStep, "state" | "words">): string {
   return t(`canvas.st.${step.state}` as Key, { words: step.words });
 }
 
-/** The step the canvas announces politely as it changes: the current one, or the one that waits, failed or was cut short.
- *  Null while nothing is under way, so a finished job announces nothing more. */
+/** The step the canvas announces politely as it changes: the work under way first, then the newest wait (the owner's yes is
+ *  the last row), and only when neither is left the newest step that failed or was cut short. An earlier failed attempt is
+ *  history, so a live attempt after it is the one announced. Null when every step is done, so a finished job announces
+ *  nothing more. */
 export function liveStep(steps: readonly CanvasStep[]): CanvasStep | null {
-  return steps.find((s) => s.state !== "done") ?? null;
+  const newest = (...states: StepState[]) => {
+    for (let i = steps.length - 1; i >= 0; i--) if (states.includes(steps[i].state)) return steps[i];
+    return null;
+  };
+  return newest("current") ?? newest("waiting") ?? newest("failed", "stopped");
 }
 
 /** The tag in the canvas's header, in the kit's tones: blue works, amber waits on the owner, green is done, red needs a look. */

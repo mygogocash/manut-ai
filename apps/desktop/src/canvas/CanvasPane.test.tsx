@@ -161,4 +161,57 @@ describe("the canvas pane", () => {
     expect(readCanvasWidth()).toBeNull();
     expect(q("canvas").style.flexBasis).toBe("");
   });
+
+  /** The canvas showing `shows`, with what is inside it, beside the chat. */
+  const draw = (shows: string, inside: React.ReactNode, onOver?: (over: boolean) => void) =>
+    act(() =>
+      root.render(
+        <div data-testid="stage">
+          <textarea data-testid="composer" />
+          <CanvasPane label="Job, beside the chat" onClose={vi.fn()} shows={shows} onOver={onOver}>
+            {inside}
+          </CanvasPane>
+        </div>,
+      ),
+    );
+
+  it("takes the focus back when another job replaces the one whose button had it (Replay's Open), so Esc still reaches it", () => {
+    draw("job:a", <button data-testid="replay-open">Open</button>);
+    q("replay-open").focus();
+    draw("job:b", <p>the other job</p>);
+    expect(document.activeElement).toBe(q("canvas"));
+  });
+
+  it("leaves the focus where it is inside the canvas when the job shown changes, and on a re-read of the same job", () => {
+    draw("job:a", <input data-testid="inner" />);
+    q("inner").focus();
+    draw("job:a", <input data-testid="inner" />);
+    expect(document.activeElement).toBe(q("inner"));
+    draw("draft:a", <input data-testid="inner" />);
+    expect(document.activeElement).toBe(q("inner"));
+  });
+
+  it("says when it covers the page in a room too narrow for both, so the page takes no focus, and that it no longer does when it closes", () => {
+    const onOver = vi.fn();
+    draw("job:a", <p />, onOver);
+    host.querySelector<HTMLElement>('[data-testid="stage"]')!.getBoundingClientRect = () => ({ width: 600 }) as DOMRect;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(q("canvas").dataset.over).toBe("true");
+    expect(onOver).toHaveBeenLastCalledWith(true);
+    host.querySelector<HTMLElement>('[data-testid="stage"]')!.getBoundingClientRect = () => ({ width: 1200 }) as DOMRect;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(onOver).toHaveBeenLastCalledWith(false);
+    draw("job:a", <p />, onOver);
+    host.querySelector<HTMLElement>('[data-testid="stage"]')!.getBoundingClientRect = () => ({ width: 600 }) as DOMRect;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(onOver).toHaveBeenLastCalledWith(true);
+    close();
+    expect(onOver).toHaveBeenLastCalledWith(false);
+  });
 });

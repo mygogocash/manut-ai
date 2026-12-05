@@ -21,6 +21,10 @@ export interface CanvasPaneProps {
   onClose: () => void;
   /** the Settings window is over the app: the canvas stays drawn behind it and takes no keys */
   inert?: boolean;
+  /** what the canvas shows (its kind and job): when it changes in place (Replay's Open), the focus comes back into the canvas */
+  shows?: string;
+  /** told whether the canvas covers the page (a room too narrow for both), so the page behind it can take no focus */
+  onOver?: (over: boolean) => void;
   children: ReactNode;
 }
 
@@ -31,7 +35,7 @@ function giveBack(to: Element | null) {
   back?.focus();
 }
 
-export function CanvasPane({ label, onClose, inert, children }: CanvasPaneProps) {
+export function CanvasPane({ label, onClose, inert, shows, onOver, children }: CanvasPaneProps) {
   const pane = useRef<HTMLElement>(null);
   const [width, setWidth] = useState<number | null>(readCanvasWidth);
   const [roomW, setRoomW] = useState<number | null>(null);
@@ -45,6 +49,17 @@ export function CanvasPane({ label, onClose, inert, children }: CanvasPaneProps)
     const from = opener.current;
     return () => giveBack(from);
   }, []);
+
+  // Another job shown in the same canvas replaces what had the focus (Replay's Open drops its own button), which would leave the
+  // focus on the page's body, out of reach of Esc: it comes back to the canvas. The first showing is the mount's, above, and a
+  // focus still inside the canvas stays where it is.
+  const firstShows = useRef(shows);
+  useEffect(() => {
+    if (shows === firstShows.current) return;
+    firstShows.current = shows;
+    const el = pane.current;
+    if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+  }, [shows]);
 
   // The room the chat and the canvas share is the stage around them: its width says how wide the canvas may be, and whether
   // both fit at all.
@@ -65,6 +80,12 @@ export function CanvasPane({ label, onClose, inert, children }: CanvasPaneProps)
   // A room of no width is one not laid out yet (or hidden), not a narrow one: it shows the canvas beside, as the stylesheet does.
   const measured = roomW !== null && roomW > 0 ? roomW : null;
   const over = measured !== null && canvasOver(measured);
+  // The page behind a canvas over it is out of sight, so it takes no focus while covered; beside it, both take the keys. The
+  // page is told it is free again when the canvas closes.
+  useEffect(() => {
+    onOver?.(over);
+  }, [over, onOver]);
+  useEffect(() => () => onOver?.(false), [onOver]);
   const shown = width !== null && measured !== null && !over ? clampCanvas(width, measured) : null;
   const paneW = () => pane.current?.getBoundingClientRect().width ?? 0;
   const fit = (w: number) => (measured === null ? Math.round(w) : clampCanvas(w, measured));

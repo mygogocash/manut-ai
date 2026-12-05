@@ -159,6 +159,10 @@ test("a finished job is Done, and Something was wrong opens its form in the canv
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("job-wrong-panel")).toHaveCount(0);
   await expect(page.getByTestId("canvas")).toBeVisible();
+  // the focus is back on the button that opened the form, inside the canvas, so that next Esc is the canvas's
+  await expect(page.getByTestId("job-wrong")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("canvas")).toHaveCount(0);
 });
 
 test("a job that waits on the owner ends with that wait and points to the request in Needs you", async ({ page }) => {
@@ -178,8 +182,12 @@ test("a narrow window shows the canvas over the chat, full width, closed by its 
   await page.getByTestId("draft-card").click();
   await expect(page.getByTestId("canvas")).toHaveAttribute("data-over", "true");
   await expect(page.getByTestId("canvas-divider")).toHaveCount(0);
+  // the chat under it is out of sight, so it takes no focus until the canvas closes
+  const covered = page.getByTestId("stage").locator(".stage-page");
+  await expect(covered).toHaveAttribute("inert", "");
   await shot(page, "draft-narrow");
   await page.getByTestId("canvas-close").click();
   await expect(page.getByTestId("canvas")).toHaveCount(0);
+  await expect(covered).not.toHaveAttribute("inert", "");
   await expect(page.getByTestId("draft-card")).toBeFocused();
 });

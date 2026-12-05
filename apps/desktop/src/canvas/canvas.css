@@ -277,6 +277,11 @@
   background: var(--aui-surface);
   overflow-wrap: anywhere;
 }
+/* A blank line parts the draft's paragraphs (JobCanvas.tsx); a single line break inside one stays a line break, so the draft
+   reads as it was written and as Copy gives it. */
+.cv-draft p {
+  white-space: pre-wrap;
+}
 .cv-switch {
   align-self: flex-start;
 }

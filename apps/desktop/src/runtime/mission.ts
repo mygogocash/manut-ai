@@ -54,8 +54,9 @@ export interface JobRecipient {
   status: RecipientStatus;
 }
 
-/** How a step of the trace ended; null while the step has no verdict (most steps just run). */
-export type TraceResult = "pass" | "fail" | "running";
+/** How a step of the trace ended; null while the step has no verdict (most steps just run). `stopped` is a step a stop ended
+ *  before it finished (Connected's `cancelled` outcome), which the canvas strikes through rather than ticks (item 325). */
+export type TraceResult = "pass" | "fail" | "running" | "stopped";
 
 /** One tool call or model call of a job, for the developers' view. */
 export interface TraceStep {

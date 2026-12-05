@@ -125,7 +125,8 @@ describe("what an owner's shop session reads", () => {
     expect(draft.text).toBe(t("rt.taskDraft", { who: "Nam", text: "Thank you! Your parcel left this morning." }));
     expect(draft.text).toContain("Nothing was sent");
     // the draft's row names its job, so the answer carries the card that opens it in the canvas beside the chat (item 325)
-    expect(draft.job).toEqual({ id: "worker-task-nam", draft: true });
+    // and names Nam as the writer, since the thread itself is Manut's
+    expect(draft.job).toEqual({ id: "worker-task-nam", draft: true, who: "Nam" });
     expect(opened_.messages.filter((m: { job?: unknown }) => m.job)).toHaveLength(1);
     // a member has no threads of their own: every task is Buddy's, once
     expect((await req("thread.list", { bot: "nam" })).threads).toEqual([]);

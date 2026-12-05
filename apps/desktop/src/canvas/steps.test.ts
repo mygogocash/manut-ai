@@ -36,6 +36,18 @@ describe("a job's steps on the canvas", () => {
     expect(canvasSteps({ stage: "failed", trace: [step("read"), step("budget", { result: "fail" })] }).map((s) => s.state)).toEqual(["done", "failed"]);
   });
 
+  it("strikes a step a stop ended on Connected, which the trace says is stopped, rather than ticking it", () => {
+    expect(canvasSteps({ stage: "cancelled", trace: [step("read", { result: "pass" }), step("cancelled", { result: "stopped" })] }).map((s) => s.state)).toEqual(["done", "stopped"]);
+  });
+
+  it("shows a run still marked running on a job that waits for the owner as waiting with it, never as the work under way", () => {
+    const steps = canvasSteps({ stage: "proposed", trace: [step("read"), step("asked the owner", { result: "running" })] });
+    expect(steps.map((s) => s.state)).toEqual(["done", "waiting", "waiting"]);
+    expect(steps.some((s) => s.state === "current")).toBe(false);
+    // what is announced is the owner's wait, the last row
+    expect(liveStep(steps)?.words).toBe("Waiting for your yes");
+  });
+
   it("counts a step still marked running on a finished job as done, since the job ended well", () => {
     expect(canvasSteps({ stage: "checked", trace: [step("sent", { result: "running" })] })[0].state).toBe("done");
   });
@@ -54,10 +66,19 @@ describe("what a screen reader hears, and what is announced", () => {
     expect(stepSaid({ state: "failed", words: "x" })).toBe("失敗: x");
   });
 
-  it("announces the first step that is not finished, and nothing once every step is", () => {
+  it("announces the step under way, and nothing once every step is", () => {
     const done: CanvasStep = { words: "a", state: "done", time: null, cost: null, slow: false };
     expect(liveStep([done, { ...done, words: "b", state: "current" }])?.words).toBe("b");
     expect(liveStep([done, done])).toBeNull();
+  });
+
+  it("announces a live attempt over an earlier failed one, and a failure or a stop only when nothing goes on", () => {
+    const done: CanvasStep = { words: "a", state: "done", time: null, cost: null, slow: false };
+    const failed = { ...done, words: "budget", state: "failed" as const };
+    expect(liveStep([failed, { ...done, words: "trying again", state: "current" }])?.words).toBe("trying again");
+    expect(liveStep([failed, { ...done, words: "Waiting for your yes", state: "waiting" }])?.words).toBe("Waiting for your yes");
+    expect(liveStep([done, failed])?.words).toBe("budget");
+    expect(liveStep([failed, { ...done, words: "cut", state: "stopped" }])?.words).toBe("cut");
   });
 });
 

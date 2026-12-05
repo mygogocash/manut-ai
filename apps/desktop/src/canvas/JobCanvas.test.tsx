@@ -1,6 +1,7 @@
 // The job canvas (item 325; it was the job page until the redesign), drawn with react-dom/server as smoke.test.tsx draws the
 // first screen. The view is drawn from the job the runtime gives it, and the jobs here are the demo runtime's own, started at 10:00 so the canvas's timeline ("Proposed
 // 09:10 · You approved 09:14 · Sent 09:14 · Checked 09:20") comes out of its real data.
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
@@ -559,6 +560,15 @@ describe("a draft on the canvas", () => {
     const none = draw({ load: { kind: "ready", value: await demoJob("late-parcels") }, kind: "draft" });
     expect(words(after(none, "canvas-no-draft"))).toMatch(/^This job has no draft\./);
     expect(none).not.toContain('data-testid="canvas-copy-draft"');
+  });
+
+  it("keeps a single line break inside a paragraph, as Copy gives it, and parts paragraphs at a blank line", async () => {
+    const value = { ...(await demoJob("teaser-post")), draft: "Sale today\nfrom 10:00\n\nSee you" };
+    const html = after(draw({ load: { kind: "ready", value }, kind: "draft" }), "canvas-draft");
+    expect(html).toMatch(/^<p>Sale today\nfrom 10:00<\/p><p>See you<\/p>/);
+    // the stylesheet draws that break as a break, not as a space
+    const css = readFileSync(new URL("./canvas.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.cv-draft p \{\s*white-space: pre-wrap;/);
   });
 
   it("offers Read the draft on the steps of a job that wrote one, and not on one that did not", async () => {

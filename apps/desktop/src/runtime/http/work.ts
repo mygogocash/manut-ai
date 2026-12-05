@@ -133,7 +133,8 @@ function traceStep(a: ShopAttempt, nowMs: number): TraceStep {
     ms: a.claimedAt !== null && end !== null && end >= a.claimedAt ? end - a.claimedAt : -1,
     costSatang: a.costSatang,
     tokens: a.tokens,
-    result: live ? "running" : a.outcome === "done" ? "pass" : a.outcome === "failed" || a.status === "active" ? "fail" : null,
+    // A run a stop ended is neither a pass nor a fail, and is said as such, so the canvas never ticks it as done.
+    result: live ? "running" : a.outcome === "done" ? "pass" : a.outcome === "failed" || a.status === "active" ? "fail" : a.outcome === "cancelled" ? "stopped" : null,
   };
 }
 

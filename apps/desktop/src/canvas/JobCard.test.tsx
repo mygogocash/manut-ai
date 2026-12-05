@@ -3,6 +3,8 @@
 // chat, or See the steps, which opens the job's steps there. Opening is all either does.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Bubble } from "../chat/parts/Bubble";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { getStore } from "../state/store";
@@ -42,6 +44,21 @@ describe("the card under an answer about a job", () => {
     expect(q("draft-card")).toBeNull();
     act(() => q("answer-see-steps")!.click());
     expect(getStore().getState().ui.canvas).toEqual({ kind: "job", job: "weekend-replies" });
+  });
+});
+
+describe("the card under an answer, as the chat draws it", () => {
+  const answer = { kind: "assistant" as const, text: "Nam drafted a reply." };
+  it("names the draft's writer when the job says who it is, not the member the chat is with (Connected: Nam's draft in Manut's thread)", () => {
+    setLang("en");
+    const out = renderToStaticMarkup(<Bubble item={{ ...answer, job: { id: "worker-task-nam", draft: true, who: "Nam" } }} bot="buddy" who="Manut" />);
+    expect(out).toContain('aria-label="Open Nam&#x27;s draft beside the chat"');
+    expect(out).not.toContain("Manut&#x27;s draft");
+  });
+
+  it("names the chat's member when the job does not say", () => {
+    const out = renderToStaticMarkup(<Bubble item={{ ...answer, job: { id: "teaser-post", draft: true } }} bot="pim" who="Pim" />);
+    expect(out).toContain('aria-label="Open Pim&#x27;s draft beside the chat"');
   });
 });
 

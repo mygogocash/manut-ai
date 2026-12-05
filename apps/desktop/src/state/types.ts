@@ -29,6 +29,7 @@ import type {
   PassedOnNote,
   ShopLeft,
   ShopRow,
+  MsgJob,
 } from "../lib/protocol";
 import type { ThreadRow } from "../threads/types";
 import type { HelpersAsk } from "../jobs/helperAsks";
@@ -142,7 +143,7 @@ export type MessageItem = {
   watch?: { name: string; ts: number };
   /** assistant rows only: the team's job the answer is about (item 325), whose card under it opens the job's steps, or with
    *  `draft` the draft it wrote, in the canvas beside the chat. */
-  job?: { id: string; draft: boolean };
+  job?: MsgJob;
   /** assistant rows only: the words that were written when the turn was stopped (`stopped`) or failed (`failed`) before the answer was
    *  whole. They stay in the chat as they were shown, marked so (the flow's "Stopped answers keep what was written", item 324), and the
    *  answer's row offers Try again in Regenerate's place. A finished answer has none. Kept for this run only: a history read back from

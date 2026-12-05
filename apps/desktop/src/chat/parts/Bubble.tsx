@@ -286,7 +286,8 @@ export const Bubble = memo(function Bubble({
         {/* an `manut-agent` draft in a finished reply: its Add agent chip (main and folder chats only; `bot` is the chat) */}
         {bot && !streaming && <AgentChips chatKey={bot} text={text} />}
         {/* an answer about one of the team's jobs: its draft as a card, or See the steps, each opening the canvas beside the chat (item 325) */}
-        {item.job && !streaming && <JobCard job={item.job} who={who ?? ""} />}
+        {/* the card names the draft's writer when the job says who it is (Connected: Nam's draft in Manut's thread), else the chat's member */}
+        {item.job && !streaming && <JobCard job={item.job} who={item.job.who ?? who ?? ""} />}
         {/* the words kept from a turn the person stopped: marked, so they are never taken for a whole answer */}
         {item.partial === "stopped" && !streaming && (
           <div className="msg-stopped" data-testid="answer-stopped">
