@@ -1892,10 +1892,17 @@ type OwnerCard = {
   - The operator's send works only while the reply still waits (proposed and unexpired). That keeps every push of a
     card inside LINE's 24-hour retry-key window. A card already sent to the owner linked now is answered as it stands,
     and one being pushed holds its claim for 2 minutes (`card_sending`).
-  - The console no longer shows a reply or its card, and so offers neither "Send the card" nor "Send the card again"
-    (5 Dec 2026: it shows no message text, and the page of replies went with the Messages tab). The routes are as they
-    were. A reply waiting for a linked owner whose card never arrived has no way to be sent again from the console, and
-    where an operator does that is for the owner to say (`docs/decisions/332-redesign-console.md`).
+  - In the console, the send is on One shop, under "Approvals waiting" (the owner's choice of 5 Dec 2026). Each reply
+    still waiting is a row, oldest first, that says when it began to wait, when its approval link stops working and
+    where its card stands, and nothing else: no customer's name, no message and no approval link. The link's end is
+    worked out as 24 hours after the reply was proposed, since the list does not answer `expiresAt`. A row offers "Send
+    the card again", or "Send the card" where none was sent, while the card may not have arrived: none was sent, or it
+    is `failed`, `unknown`, or `sending` past its 2-minute claim. A refusal says "Not sent." and why; a send whose
+    answer never came, or a 5xx, says "Not sure the card was sent." and that sending it again is safe. The send pushes
+    the owner's own card, to the owner: it approves nothing and sends nothing to a customer. The list
+    (`GET /v1/admin/pilot/actions`) still carries each reply's words, and the page drops them as they arrive
+    (`docs/decisions/332-redesign-console.md`). The console still shows no reply's words, proposes none and copies no
+    approval link.
 - **The morning brief.**
   - It runs on the API Worker's cron trigger `0,30 1 * * *` (UTC), which fires at 08:00 and 08:30 in Bangkok, set for
     every environment in `apps/api/wrangler.jsonc`. Both runs are one trigger because the Workers Free plan allows five
