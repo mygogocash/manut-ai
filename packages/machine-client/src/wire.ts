@@ -21,6 +21,13 @@ export interface MessageView {
   readonly text: string;
   readonly ts: number;
   readonly pictures?: readonly { index: number; name: string }[];
+  /// A text file that went with the person's message (item 343b), by name: its words stay on the machine.
+  readonly files?: readonly { name: string }[];
+  /// The person's message only: the agent's session took it, at this time (ms), because its turn started with it or the agent
+  /// said it took it from its queue (item 343b). The one read acknowledgement a machine gives; never set on a timer.
+  readonly seenAt?: number;
+  /// The person's message only: the agent has it waiting behind its running turn and has not taken it yet (item 343b).
+  readonly queued?: true;
 }
 
 /// What a phone may answer an approval with (project.ts `PhoneOption`).
@@ -144,7 +151,15 @@ export function readMessage(value: unknown): MessageView | null {
     const ref = obj(p);
     return ref && typeof ref.index === "number" && Number.isSafeInteger(ref.index) && ref.index >= 0 && typeof ref.name === "string" ? [{ index: ref.index, name: ref.name }] : [];
   }) : [];
-  return { id, role, text, ts, ...(pictures.length ? { pictures } : {}) };
+  const files = Array.isArray(o.files) ? o.files.flatMap((f) => {
+    const ref = obj(f);
+    return ref && typeof ref.name === "string" ? [{ name: ref.name }] : [];
+  }) : [];
+  // Seen and Queued are the person's own messages' alone, and one message is never both: a machine that said both is read as
+  // saying neither, so a receipt is never shown from a message whose state is unclear.
+  const seenAt = role === "user" && typeof o.seenAt === "number" && Number.isSafeInteger(o.seenAt) && o.seenAt > 0 ? o.seenAt : null;
+  const queued = role === "user" && o.queued === true;
+  return { id, role, text, ts, ...(pictures.length ? { pictures } : {}), ...(files.length ? { files } : {}), ...(seenAt !== null && !queued ? { seenAt } : {}), ...(queued && seenAt === null ? { queued: true as const } : {}) };
 }
 
 function optional<K extends string, V>(key: K, value: V | null | undefined): { [P in K]?: V } {
