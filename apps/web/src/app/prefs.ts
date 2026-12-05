@@ -13,9 +13,9 @@ import {
   type MobilePrefsBacking,
   type MobilePrefsStore,
   type MobilePrefsStoreOptions,
-} from "./prefsSchema";
+} from "@manut/mobile-ui/prefs";
 
-export * from "./prefsSchema";
+export * from "@manut/mobile-ui/prefs";
 
 /** Single allowlisted localStorage key written only on explicit live-mode preference mutations. */
 export const WEB_PREFS_STORAGE_KEY = "manut.mobile.prefs.v1";

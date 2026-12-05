@@ -37,6 +37,7 @@ import {
 import type { GoogleEnv } from "./google";
 import { callModel, type ModelGatewayEnv } from "./model-gateway";
 import { readRoutines } from "./routine-setup";
+import { pauseHold } from "./routine-store";
 import type { UsageState } from "./model-meter";
 import { bangkokMonth, effectiveCap, floorSatang, gatewaySettings, MILLISATANG_PER_SATANG } from "./model-price";
 import type { ChatRequest, ChatUsage, ModelProvider } from "./model-provider";
@@ -83,6 +84,8 @@ export type Job = {
   tenant: string;
   taskId: string;
   attemptId: string;
+  /// The member the attempt was started for (the attempt's executor), which a pause of that member alone holds.
+  executorId: string;
   /// Fences every later step: only the holder of this attempt can report, ask or finish in it.
   fence: string;
   /// The task's objective.
@@ -234,18 +237,21 @@ export async function workGate(env: Pick<TenantDataEnv, "TENANT">, tenant: strin
   return null;
 }
 
-/// Whether the shop's team is paused (Pause everyone, routine-store.ts): undefined when its routines cannot be read, which
-/// starts and continues nothing, as a team the operator's start cannot read starts nothing (workers.ts).
-async function teamPaused(env: Pick<TenantDataEnv, "TENANT">, tenant: string): Promise<boolean | undefined> {
+/// The pause that holds `member` (routine-store.ts `pauseHold`): Pause everyone (`team_paused`), the owner's pause of that
+/// member alone (`member_paused`), or null. Undefined when the shop's routines cannot be read, which starts and continues
+/// nothing, as a team the operator's start cannot read starts nothing (workers.ts).
+async function teamHold(env: Pick<TenantDataEnv, "TENANT">, tenant: string, member: string):
+  Promise<"team_paused" | "member_paused" | null | undefined> {
   const routines = await readRoutines(env, tenant);
-  return routines ? routines.team.paused : undefined;
+  return routines ? pauseHold(routines.team, member) : undefined;
 }
 
 /// What a missing team read or a paused team means for one step of a running attempt (item 239): the step goes on (null),
 /// or the worker is told to stop.
 ///
-/// While the team is paused, the step is the attempt's next safe point: the control plane ends the attempt as cancelled
-/// with the reason `team_paused`, and the worker learns it has ended, so it drafts, asks and calls nothing more. A model
+/// While the team is paused, or the attempt's member is paused alone (the redesign's "Pause or remove one member", which
+/// is this same hold for one member, `member_paused`), the step is the attempt's next safe point: the control plane ends
+/// the attempt as cancelled with the reason `team_paused` (or `member_paused`), and the worker learns it has ended, so it drafts, asks and calls nothing more. A model
 /// call already on its way when the owner paused finishes and is billed; what the worker does with it next is refused.
 /// The exceptions are an attempt with a request still waiting for the owner, and one whose request the owner approved
 /// and whose action has not begun yet. Ending the first would supersede its request (`attempt_ended`), and a pause must
@@ -262,14 +268,14 @@ type PauseStep = "read" | "act" | "carry";
 const HELD = new Set(["waiting_for_owner", "approved_not_begun"]);
 async function pausedStop(env: JobFlowEnv, job: Job, step: PauseStep):
   Promise<{ ok: false; error: string; ended?: true } | null> {
-  const paused = await teamPaused(env, job.tenant);
-  if (paused === undefined) return { ok: false, error: "team_unavailable" };
-  if (!paused) return null;
+  const held = await teamHold(env, job.tenant, job.executorId);
+  if (held === undefined) return { ok: false, error: "team_unavailable" };
+  if (!held) return null;
   const ended = await endAndRecord(env, job.tenant, job.taskId, job.attemptId,
-    { outcome: "cancelled", reason: "team_paused", unlessWaiting: true }, { kind: "system" });
-  if (ended.ok) return { ok: false, error: "team_paused", ended: true };
+    { outcome: "cancelled", reason: held, unlessWaiting: true }, { kind: "system" });
+  if (ended.ok) return { ok: false, error: held, ended: true };
   const error = await errorOf(ended.response, "unavailable");
-  if (HELD.has(error)) return step === "act" ? { ok: false, error: "team_paused" } : null;
+  if (HELD.has(error)) return step === "act" ? { ok: false, error: held } : null;
   return ENDED.has(error) ? { ok: false, error, ended: true } : { ok: false, error };
 }
 
@@ -302,9 +308,9 @@ export async function startAttempt(
   // Pause everyone starts nothing (item 239): not a routine's run, not the operator's, and not the next member a job is
   // passed on to, so a pass-on is a safe point where the job stops. Nothing is queued to start on resume either: a job a
   // pause stopped stays stopped, and one waiting for the owner waits on its own request, as it would without a pause.
-  const team = await teamPaused(env, tenant);
+  const team = await teamHold(env, tenant, input.executorId);
   if (team === undefined) return { ok: false, status: 503, error: "team_unavailable" };
-  if (team) return { ok: false, status: 409, error: "team_paused" };
+  if (team) return { ok: false, status: 409, error: team };
   const read = await taskCall(env, tenant, taskId, "/");
   if (read.status === 404) return { ok: false, status: 404, error: "not_found" };
   if (!read.ok) return { ok: false, status: 503, error: "task_unavailable" };
@@ -324,6 +330,7 @@ export async function startAttempt(
     tenant,
     taskId,
     attemptId: attempt.id,
+    executorId: input.executorId,
     fence: String(attempt.fence),
     goal: doc.objective,
     capSatang,

@@ -183,7 +183,7 @@ body.side-resizing * {
   font-weight: 400;
 }
 .ss-h {
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.07em;
@@ -278,12 +278,12 @@ body.side-resizing * {
 }
 .ss-as {
   /* which account the session will use: muted, read-only */
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   line-height: 14px;
   color: var(--muted);
 }
 .ss-cmd {
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   background: none;
   padding: 0;
@@ -300,12 +300,12 @@ body.side-resizing * {
   color: var(--ink);
 }
 .ss-missing {
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   flex: none;
 }
 .ss-path {
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   font-family: var(--mono);
   max-width: 96px;
@@ -352,7 +352,7 @@ body.side-resizing * {
 }
 .ss-as.ss-install {
   font-family: var(--mono);
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   white-space: normal;
   overflow-wrap: anywhere;
   overflow: visible;
@@ -564,7 +564,7 @@ body.side-resizing * {
   border-radius: var(--r-sm);
   background: var(--raise2);
   color: var(--ink);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   flex: none;
 }
 .ss-btn:hover {
@@ -588,7 +588,7 @@ body.side-resizing * {
 }
 .ss-head-path {
   flex: 0 1000000000 auto;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -610,7 +610,7 @@ body.side-resizing * {
 
 .ss-head-st {
   margin-left: 4px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   flex: none;
   display: flex;
@@ -721,7 +721,7 @@ body.side-resizing * {
   bottom: 8px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
   background: var(--panel, var(--bg));
   border: 1px solid var(--line-soft);
@@ -803,7 +803,7 @@ body.side-resizing * {
 .ss-pane-mi-k {
   flex: none;
   font-family: inherit;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 /* a drag onto the open terminal (splitDrag.ts): the half of the pane the drop would fill */
@@ -907,7 +907,7 @@ body.split-dragging .xterm {
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   transition: background-color var(--tr-hover), border-color var(--tr-hover);
 }
 .ss-map-box:hover .ss-map-in {
@@ -996,7 +996,7 @@ body.split-dragging .xterm {
 .ss-own {
   width: min(var(--thread-w), calc(100% - 56px));
   margin: 0 auto 6px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
   text-align: center;
   flex: none;
@@ -1004,7 +1004,7 @@ body.split-dragging .xterm {
 .ss-ended {
   width: min(var(--thread-w), calc(100% - 56px));
   margin: 0 auto 8px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   flex: none;
   display: flex;
@@ -1021,7 +1021,7 @@ body.split-dragging .xterm {
 }
 /* the command to run, as inline code the way an answer shows one */
 .ss-ended-t code {
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   background: color-mix(in srgb, var(--ink) 9%, transparent);
 }
 .ss-restart {
@@ -1252,7 +1252,7 @@ body.split-dragging .xterm {
 }
 .cmp-held {
   padding: 6px 1px 0;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .ss-ctx {
@@ -1261,7 +1261,7 @@ body.split-dragging .xterm {
   gap: 10px;
   min-width: 0;
   padding: 8px 1px 0;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .ss-chip {
@@ -1273,7 +1273,7 @@ body.split-dragging .xterm {
   padding: 0 6px;
   border-radius: var(--r-sm);
   color: var(--muted);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   white-space: nowrap;
 }
 .ss-chip > svg {
@@ -1312,7 +1312,7 @@ body.split-dragging .xterm {
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--mono);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
 }
 .ss-usage {
   margin-left: auto;
@@ -1376,7 +1376,7 @@ body.split-dragging .xterm {
   flex: 1;
 }
 .ss-mode-d {
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   white-space: normal;
 }
@@ -1437,7 +1437,7 @@ body.split-dragging .xterm {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 /* its Stop: a quiet word after the label, set apart by colour and an underline, never a boxed button */
@@ -1447,7 +1447,7 @@ body.split-dragging .xterm {
   margin-left: -4px;
   border: 0;
   background: none;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   font-weight: 500;
   color: var(--body);
   text-decoration: underline;
@@ -1604,7 +1604,7 @@ body.split-dragging .xterm {
   align-items: center;
   gap: 5px;
   font-family: var(--mono);
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .side-sec > .bot-list[data-more="above"],
@@ -1657,7 +1657,7 @@ body.split-dragging .xterm {
   grid-column: 3 / 5;
   grid-row: 2;
   font-family: var(--mono);
-  font-size: var(--fs-10);
+  font-size: var(--fs-12);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -1667,7 +1667,7 @@ body.split-dragging .xterm {
 .tg-empty {
   /* under the folder's name and branch: the header's inset, then its chevron and glyph columns with their gaps */
   padding: 1px 8px 1px calc(var(--side-x) + 30px);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   line-height: 16px;
   color: var(--muted);
   white-space: nowrap;
@@ -1754,7 +1754,7 @@ body.split-dragging .xterm {
 .tr-age {
   grid-column: 4;
   font-family: var(--mono);
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -1767,7 +1767,7 @@ body.split-dragging .xterm {
   align-items: baseline;
   gap: 5px;
   min-width: 0;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   line-height: 15px;
   color: var(--muted);
   white-space: nowrap;
@@ -1776,7 +1776,7 @@ body.split-dragging .xterm {
 .tr-cli {
   flex: none;
   font-family: var(--mono);
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
 }
 .tr-dot {
   flex: none;
@@ -1873,7 +1873,7 @@ body.split-dragging .xterm {
   background: none;
   color: var(--muted);
   font: inherit;
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   cursor: default;
 }
 .ss-more-cue:hover {
@@ -1890,7 +1890,7 @@ body.split-dragging .xterm {
 .ss-at .ss-path,
 .ss-folders .ss-path {
   margin-left: auto;
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2059,7 +2059,7 @@ body.split-dragging .xterm {
 /* The desktop's own (item 76): a pinned terminal's small mark and a terminal set aside as done for now, small and quiet. */
 .tr-pin {
   margin-right: 5px;
-  font-size: 8px;
+  font-size: var(--fs-12);
   color: var(--muted);
   vertical-align: 1px;
 }
@@ -2121,7 +2121,7 @@ body.split-dragging .xterm {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 

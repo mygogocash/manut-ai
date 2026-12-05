@@ -297,6 +297,30 @@ export const lane: Record<keyof typeof en, string> = {
   // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
   "lane.pane.viewHint": "店主只会看到 Kit 的说明。开发者还能看到 Diff、预览和测试。",
   "lane.pane.viewLink": "在设置中更改显示内容",
+  // 所有者的按钮、它的一行和“再检查一次”，以及确认卡片上方的一行 (item 251d)
+  "lane.owner.review": "送去审查",
+  "lane.owner.merge": "采用这个改动",
+  "lane.owner.ready": "可以采用",
+  "lane.owner.checkAgain": "再检查一次",
+  "lane.owner.checked": "上次检查 {time}。",
+  "lane.owner.wait.reading": "正在检查是否可以采用",
+  "lane.owner.wait.failed": "无法检查是否可以采用",
+  "lane.owner.wait.stale": "最近没有检查",
+  "lane.owner.wait.changed": "检查之后它变了。正在等待新的检查。",
+  "lane.owner.wait.closed": "这个改动已不再打开",
+  "lane.owner.wait.draft": "仍是草稿",
+  "lane.owner.wait.conflict": "它与主版本冲突。请让 Kit 修复。",
+  "lane.owner.wait.checksFailedOne": "{n} 项检查失败。请让 Kit 修复。",
+  "lane.owner.wait.checksFailedMany": "{n} 项检查失败。请让 Kit 修复。",
+  "lane.owner.wait.changes": "审查者要求修改。请让 Kit 去改。",
+  "lane.owner.wait.checks": "正在等待它的检查",
+  "lane.owner.wait.newHead": "正在等待它的检查开始",
+  "lane.owner.wait.review": "正在等待审查",
+  "lane.owner.wait.behind": "主版本已经前进。请让 Kit 更新到最新。",
+  "lane.owner.wait.blocked": "正在等待项目要求的内容",
+  "lane.owner.wait.unknown": "正在等待托管方说明已就绪",
+  "lane.owner.whoOpen": "能看到这个仓库的每个人都会看到这个请求。",
+  "lane.owner.whoMerge": "能看到这个仓库的每个人都会看到它。改动会并入 {base}，并可能从那里部署。",
   // The owner's one line for a running preview, and its Stop (item 251b)
   "lane.owner.previewStarting": "预览正在启动",
   "lane.owner.previewRunning": "预览正在运行",
@@ -304,5 +328,5 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.fix": "请 Kit 修复",
   "lane.fixTip": "给 Kit 发消息，让它看看失败的检查。之后它推送的任何内容都会先问你。",
   "lane.fixAsk": "拉取请求 #{n} 的检查失败了。请看看哪里失败了，修好它，然后告诉我你改了什么。",
-  "lane.free": "不占用 AI 预算。"
+  "lane.free": "不占用 AI 预算。",
 };

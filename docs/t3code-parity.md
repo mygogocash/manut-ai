@@ -47,7 +47,7 @@ keeps them:
 | The ACP registry, and any ACP agent by hand | has (item 101c): any ACP agent by hand, and the registry's agents on Settings, Providers, From the ACP registry, with a search, from a pinned release compiled in and never fetched (`v2026.11.26-3667256`, 46 agents: 23 offered, 14 already in Providers, the rest not offered with the reason). Add… opens the same confirm card, drafted as a bot's draft is, with the line to install it or the archive to download, which the app never runs or fetches. A registry agent is held exactly as one added by hand, to the mode its conversation opened in, and one that opens in a mode named as skipping asks is sent nothing (item 263). Not done: agents that need an environment variable, which wait on where secrets live (row 293) | 101, 263 |
 | Reuses installed agents and their sign-ins | has | |
 | Several accounts of one provider | part: Claude Code, Codex and Grok (item 101d; pi's went with item 170, since the app starts pi nowhere); Grok signs in with `grok login`; Grok shows no usage or limit; not oh-my-pi or Gemini CLI; off on Windows | 101 |
-| Pick the model that writes titles, commit messages and PR words | part: chat titles and PR words by Claude Code only, off by default; no commit messages | 96 |
+| Pick the model that writes titles, commit messages and PR words | part: chat titles, PR words and commit messages (a proposal to copy, item 262) by Claude Code only, off by default | 96 |
 
 ## Orchestration
 
