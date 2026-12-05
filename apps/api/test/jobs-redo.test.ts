@@ -1,3 +1,4 @@
+import { runInDurableObject } from "cloudflare:test";
 import { MASK } from "@manut/mask-secrets";
 import { OWNER_NOTE_CLOSE, OWNER_NOTE_OPEN } from "@manut/agent-prompts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -5,7 +6,8 @@ import { startAttempt, type JobFlags } from "../src/job-flow";
 import { JOBS_REDO_PATH, jobsRedoRoute } from "../src/jobs-redo";
 import { standInProvider, type ChatRequest, type ModelProvider } from "../src/model-provider";
 import type { AttemptJSON, DraftJSON } from "../src/task-object";
-import { tenantCall } from "../src/tenant-data";
+import { routineStateKey } from "../src/routine-store";
+import { tenantCall, tenantStub } from "../src/tenant-data";
 import { runWorker, type WorkerJob, type WorkerMember } from "../src/workers";
 import {
   asSession,
@@ -206,8 +208,12 @@ describe("what is not done again", () => {
     expect(await redo(o.owner.headers, { taskId, note: "Shorter" }, { flags: off }))
       .toEqual({ status: 403, body: { error: "feature_disabled", feature: "officeCloud" } });
 
-    expect((await routines(o, "/routines/template", { template: "chat-only", members: ["nam"], routines: [],
-      questions: [] })).status).toBe(200);
+    // Members are the owner's to add and remove (item 237e) and a template no longer sets them, so the record is written
+    // here as the owner's removal of Pim would leave it.
+    await runInDurableObject(tenantStub(bindings, o.shop.tenant), async (_instance, state) => {
+      await state.storage.put(routineStateKey(o.shop.tenant), { team: { paused: false, since: null, members: ["nam"] },
+        routines: [], questions: [] });
+    });
     expect(await redo(o.owner.headers, { taskId, note: "Shorter" })).toEqual({ status: 409, body: { error: "member_off" } });
     expect((await taskExport(o, taskId)).attempts).toHaveLength(1);
   });
