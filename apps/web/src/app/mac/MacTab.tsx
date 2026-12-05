@@ -206,6 +206,8 @@ function CodeForm({ m, remote, opened, scanner: given }: { m: MacStrings; remote
     stop.current = null;
     setScanning(false);
     if (read === "refused") return setScanNote(m.cameraRefused);
+    // The phone's reader has already had the link read and refused; the browser's is judged by the check below.
+    if (read === "unreadable") return setScanNote(m.scanNotCode);
     if (read === null) return;
     if (!/#pair=|^[A-Za-z0-9_-]{100,}$/.test(read.trim())) return setScanNote(m.scanNotCode);
     void remote.pair(read);

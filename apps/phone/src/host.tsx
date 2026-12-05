@@ -9,31 +9,48 @@ import type { MacBackend } from "@manut/machine-client";
 import { MobileHostProvider, type MobileHost, type YourMacProps } from "@manut/mobile-ui";
 import { PhoneFrame as SharedFrame, type FrameProps } from "@manut/mobile-ui/frame";
 import { useMemo } from "react";
+import { haptics as deviceHaptics } from "./haptics";
+import { pairingScanner, type PairingScanner } from "./scanner";
 import { MacTab } from "../../web/src/app/mac/MacTab";
 import type { PracticeBackend } from "../../web/src/app/mac/practice";
 import type { AppStrings } from "../../web/src/app/strings";
 
 export { BareFrame, SETTLE_MS } from "@manut/mobile-ui/frame";
 
-/** This app's host: the Your Mac page drawn from the app's own words, backend and Practice mode. */
-export function phoneHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null): MobileHost {
+/** What this phone has that the web does not (item 347b): the camera reader for the pairing screen and the haptics. A test gives stand-ins. */
+export interface PhoneDevice {
+  scanner: PairingScanner;
+  haptics: MobileHost["haptics"];
+}
+
+let device: PhoneDevice | null = null;
+/** The real ones, made once: outside the app's web view the reader says it is not available and the haptics call nothing. */
+function realDevice(): PhoneDevice {
+  return (device ??= { scanner: pairingScanner(), haptics: deviceHaptics() });
+}
+
+/** This app's host: the Your Mac page drawn from the app's own words, backend and Practice mode, with this phone's reader and haptics. */
+export function phoneHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null, phone: PhoneDevice = realDevice()): MobileHost {
   function YourMac({ machines, chats, now }: YourMacProps) {
-    return <MacTab s={s} backend={backend} machines={machines} {...(chats === undefined ? {} : { chats })} practice={practice} now={now} />;
+    // The reader is the host's, handed to the page as a prop, so apps/web never imports the phone's module.
+    return <MacTab s={s} backend={backend} machines={machines} {...(chats === undefined ? {} : { chats })} practice={practice} scanner={phone.scanner} now={now} />;
   }
-  return { YourMac };
+  return { YourMac, ...(phone.haptics ? { haptics: phone.haptics } : {}) };
 }
 
 export interface PhoneFrameProps extends Omit<FrameProps, "s" | "practice"> {
   s: AppStrings;
   /** Set while this is Practice mode: the pretend Mac, for the pages that say so. */
   practice: PracticeBackend | null;
+  /** The reader and haptics; the device's own unless a test gives others. */
+  device?: PhoneDevice;
 }
 
 /** The shared frame inside this app's host. */
-export function PhoneFrame({ s, backend, practice, ...rest }: PhoneFrameProps) {
+export function PhoneFrame({ s, backend, practice, device: given, ...rest }: PhoneFrameProps) {
   // One host for as long as the words, the backend and Practice mode stay the same, so the Your Mac page is not drawn anew
   // on every render of the frame.
-  const host = useMemo(() => phoneHost(s, backend, practice), [s, backend, practice]);
+  const host = useMemo(() => phoneHost(s, backend, practice, given), [s, backend, practice, given]);
   return (
     <MobileHostProvider host={host}>
       <SharedFrame s={s} backend={backend} practice={practice !== null} {...rest} />

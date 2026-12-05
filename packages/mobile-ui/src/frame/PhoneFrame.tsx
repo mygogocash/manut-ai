@@ -16,6 +16,7 @@ import { useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
 import type { MobileStrings, MobileWords } from "../strings/frame";
 import { AskSheet } from "./AskSheet";
+import { useAskHaptics } from "./askHaptics";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
 import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
@@ -77,7 +78,7 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
   const m = s.mac;
   const f = words.frame;
   const machines = useMachines(backend);
-  const { YourMac } = useMobileHost();
+  const { YourMac, haptics } = useMobileHost();
   const wide = useWide();
   const keyboard = useKeyboardInset();
   const now = useNow(clock);
@@ -105,6 +106,8 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
   const modal = !wide;
 
   useBackOnline(machines, () => toasts.say(f["phone.backOnline"]));
+  // The chat on screen is where an answer is pressed, on its card or on its sheet: a haptic once the Mac settles or refuses it.
+  useAskHaptics(haptics, place ? `${place.host}\n${place.chat}` : null, view?.phase === "paired" && view.open ? view.open.asks : null);
 
   // The app opens on the last chat that needs the person, else the newest, else Manut's greeting, once every Mac has said
   // what it has (or the wait has gone on long enough).
@@ -167,6 +170,9 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
   });
 
   const go = (next: Page, again = false) => {
+    // A tick for reaching another page; pressing the page already shown (a chat opened again for its sheet) moves nothing.
+    const moved = page === null || page.kind !== next.kind || (page.kind === "chat" && next.kind === "chat" && !samePlace(page.place, next.place));
+    if (moved) haptics?.selection();
     // The Mac of the chat left goes back to its list, unless the next page is a chat of the same Mac, which takes over.
     if (page?.kind === "chat" && !(next.kind === "chat" && next.place.host === page.place.host)) {
       entries.find((e) => e.id === page.place.host)?.remote.closeChat();

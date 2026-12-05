@@ -10,7 +10,8 @@
 export interface Scanner {
   readonly available: boolean;
   /// Reads one QR code from the camera into `video`, or resolves null when stopped. The text "refused" means the camera
-  /// was refused, which the tab shows its own note for, so it is never read as a code.
+  /// was refused, which the tab shows its own note for, so it is never read as a code. "unreadable" is a reader that read a
+  /// code and found it is not a pairing link (the phone's, which judges it with `readPairingLink`); the tab says so.
   scan(video: HTMLVideoElement, signal: AbortSignal): Promise<string | null>;
 }
 

@@ -20,8 +20,8 @@ it is named for the device's role, not one platform.
 | `src/setup.ts` | The API the build may reach, the name the app pairs by, the live backend and Practice mode's pretend Mac |
 | `src/keychain.ts` | The vault the shared client asks for, over the plugin's one Keychain item, in the desktop's record format |
 | `src/nativePush.ts` | The shared client's `NativePush` over the push plugin: the device token and the Live Activity's tokens for the Mac, and the app's own activity on iOS 17.0 and 17.1 |
-| `src/haptics.ts` | The haptics the shell's screens will call (item 347): `impact`, `notification`, `selection`, none under reduced motion or while busy, never throwing and never awaited. A haptic follows what happened and never stands in for it |
-| `src/scanner.ts` | The camera QR reader (item 347): `nativeScanner()` (`available`, `scan(signal)`) and `pairingFromScan`, the one place a scanned text is read, by `readPairingLink`. Wired into no screen yet (items 336 and 339) |
+| `src/haptics.ts` | The haptics the shell's screens will call (item 347): `impact`, `notification`, `selection`, none under reduced motion or while busy, never throwing and never awaited. A haptic follows what happened and never stands in for it. The phone's host gives it to the frame (item 347b): success or warning when the Mac settles or refuses an answered ask, a tick on a page change |
+| `src/scanner.ts` | The camera QR reader (item 347): `nativeScanner()` (`available`, `scan(signal)`) and `pairingFromScan`, the one place a scanned text is read, by `readPairingLink`. `pairingScanner` adapts it to the pairing screen's `Scanner` (item 347b), and the phone's host gives it to the Your Mac page |
 | `src/answerOnly.ts` | Watch and Answer only (the design's question 6), at the one road every request takes |
 | `src/passkeys.ts` | The passkey seam that item 243 fills |
 | `src/strings.ts` | The app's words, and the pages' few words about a browser or a tab said for the app |

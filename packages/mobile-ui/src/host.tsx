@@ -17,12 +17,23 @@ export interface YourMacProps {
   now: () => number;
 }
 
+/** The haptics a host may give (item 347b): the three the frame calls. The phone's `haptics()` fits it as it is; it already stays quiet under
+ *  reduced motion and never throws or waits, so the views call it plainly and never check either. */
+export interface HostHaptics {
+  impact(style: "light" | "medium" | "heavy"): void;
+  notification(kind: "success" | "warning" | "error"): void;
+  selection(): void;
+}
+
 export interface MobileHost {
   /** The Your Mac page: pairing with a Mac, the Macs paired, and each one's controls. It is the web app's own tab
    *  (apps/web/src/app/mac/MacTab.tsx), which the host draws with its own words, backend and Practice mode, since its
    *  pairing, passkeys, camera and terminal are each the platform's. The frame shows it before any Mac is paired and on
    *  its More page. */
   YourMac: ComponentType<YourMacProps>;
+  /** Haptics, where the platform has them (the iPhone app); the web's host gives none and the views then play nothing. A haptic
+   *  follows what the screen already shows in words: the frame calls it after an ask is settled or a page is reached, never instead. */
+  haptics?: HostHaptics;
 }
 
 const HostContext = createContext<MobileHost | null>(null);
