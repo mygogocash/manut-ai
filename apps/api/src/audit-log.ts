@@ -89,6 +89,10 @@ export const AUDIT_ACTIONS = [
   "away.set",
   "away.cleared",
   "request.passed_on",
+  // The owner letting one helper see more than the requests that wait, or taking it back (item 237i, people-store.ts):
+  // one entry for each switch that changed, naming the helper by their id and the switch (`access`: `sales` or `chats`).
+  "helper.access_granted",
+  "helper.access_revoked",
   // Several shops (shops.ts, people-store.ts): the operator links or unlinks the account the shop's owner signs in with,
   // and that account opens the shop. Each names the link by its id, never the account itself or the code. A device's
   // sign-out ends its own shop session, an owner's or a helper's, and names the account or the helper by its id too.
@@ -124,6 +128,8 @@ export const AUDIT_ACTIONS = [
   // The owner changing a sign-in's account or its addresses, from Customize › Connections: `changed` with its password typed
   // again in the same change, as anything that could send the password somewhere new must be; `narrowed` with addresses
   // only taken away and the password kept. The subject is the sign-in's id only: never the account or an address.
+  // The owner renaming a sign-in's site, from Customize › Connections. Its subject is the sign-in's id only: never the name.
+  "signin.renamed",
   "signin.changed",
   "signin.narrowed",
   // The shop's vault sealed again under the current key after a rotation (vault-reseal.ts). It names no id: it is the
@@ -171,6 +177,13 @@ export const AUDIT_ACTIONS = [
   // Stripe's id, never the link or anything about who paid.
   "subscription_checkout.created",
   "subscription_payment.refused",
+  // The owner's standing allowance for night order-status replies (item 237j, routine-store.ts, approval-core's
+  // allowance.ts): turned on and off from the owner's own session, and each reply it settled and sent, by the system. Each
+  // names the routine and the allowance by their ids, and a sent reply its task, action and message: the reply's exact
+  // text is on the action and its approval record, which these ids name, never in the log.
+  "allowance.granted",
+  "allowance.revoked",
+  "reply.allowed",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -227,6 +240,10 @@ export const AUDIT_SUBJECT_KEYS = [
   "checkoutId",
   // A member of the AI team, by its roster id (`nam`, `pim`, `ton`, routine-store.ts), added or removed by the owner.
   "memberId",
+  // Which of a helper's two switches the owner turned on or off (`sales`, `chats`; `HELPER_ACCESS` in @manut/people-rules).
+  "access",
+  // A standing allowance's id (`alw-…`, routine-store.ts), which a decision it settled names as `allowance:<id>`.
+  "allowanceId",
 ] as const;
 export type AuditSubject = Partial<Record<(typeof AUDIT_SUBJECT_KEYS)[number], string>>;
 

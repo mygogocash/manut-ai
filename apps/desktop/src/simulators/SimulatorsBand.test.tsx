@@ -98,6 +98,16 @@ describe("open", () => {
     expect(draw({ asking: PIXEL_OFF.id })).toContain(tx("sims.eraseAskAndroid", { name: PIXEL_OFF.name }));
   });
 
+  it("draws its buttons as the kit's: an erase's confirm is the danger button and the way back the quiet one (item 328)", () => {
+    const html = draw({ asking: IPHONE_OFF.id });
+    const at = row(html, IPHONE_OFF);
+    expect(at.match(/<button[^>]*data-testid="sims-erase-yes"[^>]*>/)![0]).toMatch(/class="k-btn k-danger"/);
+    expect(at).toMatch(new RegExp(`<button[^>]*class="k-btn k-quiet"[^>]*>${tx("sims.cancel")}</button>`));
+    // the toggle that opens the band says whether the list is shown, and nothing in the band is the old canvas's button
+    expect(draw({ open: false, listing: null })).toMatch(/<button[^>]*aria-expanded="false"[^>]*data-testid="sims-open"[^>]*class="k-btn"/);
+    expect(html).not.toContain('class="btn"');
+  });
+
   it("never asks to erase a device that is not off", () => {
     expect(row(draw({ asking: IPAD_ON.id }), IPAD_ON)).not.toContain("sims-erase-yes");
   });

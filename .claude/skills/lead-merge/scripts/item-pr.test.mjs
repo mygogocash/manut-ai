@@ -67,6 +67,9 @@ describe("open-pr.sh", () => {
     return { env, home, work, head, gh, body, open, calls: () => ghCalls(gh) };
   }
   const LIST = `repos/${REPO}/pulls?head=mygogocash:feat/x&state=open&per_page=100`;
+  /** The read of CI's runs of feat/x at <head>, and the request that starts one (item 299b). */
+  const RUNS = (head) => `repos/${REPO}/actions/workflows/ci.yml/runs?branch=feat/x&head_sha=${head}&per_page=20`;
+  const DISPATCH = ["api", "-X", "POST", `repos/${REPO}/actions/workflows/ci.yml/dispatches`, "-f", "ref=feat/x", "--silent"];
 
   it("refuses main, alpha and a pilot branch as the branch, by any name, before asking GitHub anything", () => {
     const w = world("open-main");
@@ -121,8 +124,11 @@ describe("open-pr.sh", () => {
     assert.equal(status, 0, out);
     assert.match(out, /feat\/x already has an open pull request, so none was opened/);
     assert.match(out, /#12 https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/12 \(into alpha, a draft\)/);
-    // The list, then the one pull request's description, to see it closes #34.
-    assert.deepEqual(w.calls().map((c) => c.slice(0, 2)), [["api", LIST], ["api", `repos/${REPO}/pulls/12`]]);
+    // The list, then the one pull request's description, to see it closes #34, then CI's runs of its head, and with none,
+    // the one run it starts (item 299b).
+    assert.deepEqual(w.calls().map((c) => c.slice(0, 2)), [["api", LIST], ["api", `repos/${REPO}/pulls/12`], ["api", RUNS(w.head)], ["api", "-X"]]);
+    assert.deepEqual(w.calls()[3], DISPATCH);
+    assert.match(out, /started CI on [0-9a-f]{8}: \.claude\/skills\/lead-merge\/scripts\/ci-wait\.sh feat\/x waits for it\n/);
     // One into another base is printed too, and named as one finish-item.sh will not merge through: main, which takes
     // alpha only through the owner's release pull request, and pilot/week-1, frozen since 2 Dec 2026.
     for (const base of ["main", "pilot/week-1"]) {
@@ -156,7 +162,39 @@ describe("open-pr.sh", () => {
     // With - there is no issue to compare, so the description is not read.
     const before = w.calls().length;
     assert.equal(said("Closes #35", "-").status, 0);
-    assert.deepEqual(w.calls().slice(before).map((c) => c[1]), [LIST]);
+    assert.deepEqual(w.calls().slice(before).map((c) => c[1]), [LIST, RUNS(w.head), "-X"]);
+  });
+
+  // Item 299b: a helper's push starts no CI run, so this starts the one run of its head, once.
+  it("starts CI once on the branch's head, and not again while a run of it that was not cancelled is there", () => {
+    const w = world("open-ci");
+    setOpen(w.gh, [pullRequest({ number: 12, sha: w.head, draft: true })]);
+    setPull(w.gh, 12, { body: "Closes #34" });
+    const runs = (list) => writeFileSync(join(w.gh, "ci-runs.json"), JSON.stringify({ workflow_runs: list }));
+    // a push's or a hand-started run that is going or ended: none is started
+    for (const run of [{ event: "workflow_dispatch", conclusion: null }, { event: "push", conclusion: "failure" }]) {
+      runs([run]);
+      const before = w.calls().length;
+      const { status, out } = w.open("feat/x", "34", "[71] Lane diff", w.body);
+      assert.equal(status, 0, out);
+      assert.match(out, /CI already has a run on [0-9a-f]{8}\n$/);
+      assert.ok(!w.calls().slice(before).some((c) => c[3]?.endsWith("/dispatches")), JSON.stringify(run));
+    }
+    // only a pull request's run, or a cancelled one: one is started
+    for (const run of [{ event: "pull_request", conclusion: "success" }, { event: "workflow_dispatch", conclusion: "cancelled" }]) {
+      runs([run]);
+      const before = w.calls().length;
+      assert.equal(w.open("feat/x", "34", "[71] Lane diff", w.body).status, 0);
+      assert.deepEqual(w.calls().slice(before).at(-1), DISPATCH, JSON.stringify(run));
+    }
+  });
+
+  it("says how to start CI by hand when GitHub would not start it, and exits 1", () => {
+    const w = world("open-ci-refused");
+    writeFileSync(join(w.gh, "dispatch.fail"), "");
+    const { status, out } = w.open("feat/x", "34", "[71] Lane diff", w.body);
+    assert.equal(status, 1);
+    assert.match(out, /GitHub would not start CI; start it by hand: gh workflow run ci\.yml --repo mygogocash\/manut-ai --ref feat\/x\n#41 /);
   });
 
   it("opens a draft into alpha through REST, with the body and its Closes line, then asks CodeRabbit", () => {
@@ -164,7 +202,8 @@ describe("open-pr.sh", () => {
     const { status, out } = w.open("feat/x", "34", "[71] Lane diff", w.body);
     assert.equal(status, 0, out);
     const calls = w.calls();
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 5);
+    assert.deepEqual(calls.slice(3), [["api", RUNS(w.head), "--jq", calls[3][3]], DISPATCH]);
     assert.deepEqual(calls[0].slice(0, 2), ["api", LIST]);
     assert.deepEqual(calls[1].slice(0, 4), ["api", "-X", "POST", `repos/${REPO}/pulls`]);
     assert.deepEqual(fields(calls[1]), {
@@ -175,7 +214,7 @@ describe("open-pr.sh", () => {
     // REST only: never gh pr create, never GraphQL.
     assert.ok(!calls.some((c) => c[0] === "pr" || c.includes("graphql")));
     assert.match(out, /opened #41, a draft from feat\/x into alpha for #34\n/);
-    assert.match(out, /asked CodeRabbit to review it\n#41 https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/41\n$/);
+    assert.match(out, /asked CodeRabbit to review it\nstarted CI on [0-9a-f]{8}: [^\n]+\n#41 https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/41\n$/);
   });
 
   it("leaves the Closes line out for -", () => {

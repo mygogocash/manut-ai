@@ -73,9 +73,16 @@ export const MAX_FROM_CHARS = 120;
 /// character (every line break among them, and the C1 controls), a line or paragraph separator, and the double quote that
 /// would end the mark's own.
 const FROM_REFUSED = /[\p{Cc}\p{Zl}\p{Zp}"]/u;
-/// The owner's text as the Worker sends it, masked, is at most 8,000 characters, and Buddy's at most MAX_ANSWER_CHARS:
-/// JSON can write a character as six bytes, so this is room for both with the rest of the body.
-const MAX_BODY_BYTES = 256 * 1024;
+/// The longest text file the owner may attach to one message, in characters (code points), and the longest name of one
+/// (item 238d, docs/connected-writes.md, 3). A file is material for Manut to read, kept with the owner's message.
+export const MAX_FILE_CHARS = 20_000;
+export const MAX_FILE_NAME_CHARS = 120;
+/// The most files one conversation keeps. The eleventh is refused (409 `files_full`): the owner starts a new conversation.
+export const MAX_THREAD_FILES = 10;
+/// The owner's text as the Worker sends it, masked, is at most 8,000 characters, a file's name 120 and its words 20,000, and
+/// Manut's answer at most MAX_ANSWER_CHARS: JSON can write a character as six bytes, so the four come to 360,720 bytes, and
+/// this is room for them with the rest of the body. Only the Worker reaches these paths.
+const MAX_BODY_BYTES = 384 * 1024;
 /// Durable Object storage takes at most 128 keys per delete call.
 const STORAGE_BATCH = 128;
 const STOP_REASON = /^[a-z_]{1,32}$/;
@@ -85,7 +92,11 @@ export const THREAD_ID = /^cht-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
 /// A message's id within its thread: `m` and its number.
 export const MESSAGE_ID = /^m([1-9][0-9]{0,5})$/;
 
-export type ThreadRecord = { id: string; title: string; createdAt: number; updatedAt: number; count: number; next: number };
+/// `files` is how many of the thread's messages came with a file, left out while there are none.
+export type ThreadRecord = { id: string; title: string; createdAt: number; updatedAt: number; count: number; next: number;
+  files?: number };
+/// A text file kept with the owner's message: its name and its words, both masked by the Worker.
+export type KeptFile = { name: string; text: string };
 type MessageRecord = {
   id: string;
   from: "owner" | "buddy";
@@ -96,9 +107,12 @@ type MessageRecord = {
   sentOnFrom?: string;
   /// An owner's message only: it went with Manut AI's note to Buddy (the note itself is not kept).
   noted?: true;
+  /// An owner's message only: the text file the owner attached to it (item 238d).
+  file?: KeptFile;
 };
 
-/// What a route answers for a thread and a message: ISO times, as the rest of the API answers them.
+/// What a route answers for a thread and a message: ISO times, as the rest of the API answers them. A message read back names
+/// its file and how many characters it has, not its words, so a page of a thread stays small; the export carries the words.
 export type ThreadView = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number };
 export type MessageView = {
   id: string;
@@ -108,7 +122,10 @@ export type MessageView = {
   stopReason?: string;
   sentOnFrom?: string;
   noted?: true;
+  file?: { name: string; chars: number };
 };
+/// A message as the tenant export carries it: as it is read back, but with its file's words.
+export type ExportedMessage = Omit<MessageView, "file"> & { file?: KeptFile };
 
 const enc = encodeURIComponent;
 const keys = {
@@ -144,7 +161,13 @@ function messageView(message: MessageRecord): MessageView {
   return { id: message.id, from: message.from, text: message.text, at: iso(message.at),
     ...(message.stopReason !== undefined ? { stopReason: message.stopReason } : {}),
     ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}),
-    ...(message.noted === true ? { noted: true as const } : {}) };
+    ...(message.noted === true ? { noted: true as const } : {}),
+    ...(message.file !== undefined ? { file: { name: message.file.name, chars: [...message.file.text].length } } : {}) };
+}
+
+function exportedMessage(message: MessageRecord): ExportedMessage {
+  const { file: _file, ...view } = messageView(message);
+  return { ...view, ...(message.file !== undefined ? { file: { name: message.file.name, text: message.file.text } } : {}) };
 }
 
 /// Whether `title` can be kept as the conversation a message was sent on from: text of 1 to MAX_FROM_CHARS characters with
@@ -153,6 +176,19 @@ export function isSentOnFrom(title: unknown): title is string {
   if (typeof title !== "string" || title !== title.trim()) return false;
   const length = [...title].length;
   return length >= 1 && length <= MAX_FROM_CHARS && !FROM_REFUSED.test(title);
+}
+
+/// Whether `name` can be kept as a file's name: the same shape as a title (MAX_FILE_NAME_CHARS is MAX_FROM_CHARS), since the
+/// model's fence names it on one line between double quotes.
+export function isFileName(name: unknown): name is string {
+  return isSentOnFrom(name);
+}
+
+/// Whether `file` can be kept with a message: exactly `{ name, text }`, a name `isFileName` takes and words of 1 to
+/// MAX_FILE_CHARS characters with something in them.
+export function isKeptFile(file: unknown): file is KeptFile {
+  if (!isRecord(file) || Object.keys(file).length !== 2 || !isFileName(file.name) || typeof file.text !== "string") return false;
+  return file.text.trim() !== "" && [...file.text].length <= MAX_FILE_CHARS;
 }
 
 /// A thread's title: the first words of the owner's first message, on one line, cut at TITLE_CHARS characters.
@@ -213,9 +249,10 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
   let answer: { status: number; body: unknown; headers?: Record<string, string> };
   switch (url.pathname) {
     case "/chat/admit": {
-      if (!isTime(body.nowMs)) return json({ error: "invalid_request" }, 400);
+      if (!isTime(body.nowMs) || (body.withFile !== undefined && body.withFile !== true)) return json({ error: "invalid_request" }, 400);
       const nowMs = body.nowMs;
-      answer = storage.transactionSync(() => admit(storage.kv, tenant, thread, nowMs));
+      const withFile = body.withFile === true;
+      answer = storage.transactionSync(() => admit(storage.kv, tenant, thread, nowMs, withFile));
       break;
     }
     case "/chat/commit": {
@@ -260,13 +297,18 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
 /// counted in it. Answers the thread's newest messages, for the model's context. A message refused here never reaches
 /// the gateway and is not counted. An owner's message that was sent on from another conversation comes back with its title
 /// (`sentOnFrom`), so every later request gives the model the mark after those words; no note ever comes back, because none is kept.
-function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: number):
+/// A message that comes with a file (`withFile`) needs the thread to have room for one more (MAX_THREAD_FILES), and a kept file
+/// comes back with its message, so the model reads it again in every later turn the budget holds.
+function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: number, withFile: boolean):
   { status: number; body: unknown; headers?: Record<string, string> } {
   const threads = readThreads(kv, tenant);
   const thread = id === null ? null : threads.find((one) => one.id === id) ?? null;
   if (id !== null && !thread) return { status: 404, body: { error: "thread_not_found" } };
   if (thread && thread.count + 2 > MAX_THREAD_MESSAGES) {
     return { status: 409, body: { error: "thread_full", maxMessages: MAX_THREAD_MESSAGES } };
+  }
+  if (withFile && thread && (thread.files ?? 0) >= MAX_THREAD_FILES) {
+    return { status: 409, body: { error: "files_full", maxFiles: MAX_THREAD_FILES } };
   }
   if (!thread && threads.length >= MAX_THREADS) return { status: 409, body: { error: "threads_full", maxThreads: MAX_THREADS } };
   const hour = hourOf(kv, tenant, nowMs);
@@ -279,13 +321,15 @@ function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: numb
   kv.put(keys.hour(tenant), [...hour, nowMs]);
   const history = thread ? lastMessages(kv, tenant, thread.id, HISTORY_READ) : [];
   return { status: 200, body: { history: history.map((message) => ({ from: message.from, text: message.text,
-    ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}) })) } };
+    ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}),
+    ...(message.file !== undefined ? { file: message.file } : {}) })) } };
 }
 
 type Exchange = {
   owner: string;
   sentOnFrom?: string;
   noted?: true;
+  file?: KeptFile;
   sentAtMs: number;
   answer: string;
   stopReason: string;
@@ -295,17 +339,18 @@ type Exchange = {
 /// The exchange a commit keeps, checked: the owner's words (1 to MAX_TEXT_CHARS characters), the title of the conversation
 /// they were sent on from if they were (`isSentOnFrom`), whether the message went with a note (only `true`, never the note),
 /// Buddy's words (empty for a refusal that said nothing, up to MAX_ANSWER_CHARS), the stop reason as a code, and the two
-/// times. Null for anything else.
+/// times, and a file if the owner attached one (`isKeptFile`). Null for anything else.
 function keptExchange(body: Record<string, unknown>): Exchange | null {
-  const { owner, sentOnFrom, noted, sentAtMs, answer, stopReason, nowMs } = body;
+  const { owner, sentOnFrom, noted, file, sentAtMs, answer, stopReason, nowMs } = body;
   if (typeof owner !== "string" || owner.trim() === "" || [...owner].length > MAX_TEXT_CHARS) return null;
   if (sentOnFrom !== undefined && !isSentOnFrom(sentOnFrom)) return null;
   if (noted !== undefined && noted !== true) return null;
+  if (file !== undefined && !isKeptFile(file)) return null;
   if (typeof answer !== "string" || [...answer].length > MAX_ANSWER_CHARS) return null;
   if (typeof stopReason !== "string" || !STOP_REASON.test(stopReason)) return null;
   if (!isTime(sentAtMs) || !isTime(nowMs) || sentAtMs > nowMs) return null;
-  return { owner, ...(sentOnFrom !== undefined ? { sentOnFrom } : {}), ...(noted === true ? { noted } : {}), sentAtMs, answer,
-    stopReason, nowMs };
+  return { owner, ...(sentOnFrom !== undefined ? { sentOnFrom } : {}), ...(noted === true ? { noted } : {}),
+    ...(file !== undefined ? { file: { name: file.name, text: file.text } } : {}), sentAtMs, answer, stopReason, nowMs };
 }
 
 /// Keeps one exchange: the owner's message and Buddy's answer, in the thread named or a new one, with the thread's record
@@ -319,18 +364,24 @@ function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exch
   if (thread && thread.count + 2 > MAX_THREAD_MESSAGES) {
     return { status: 409, body: { error: "thread_full", maxMessages: MAX_THREAD_MESSAGES } };
   }
+  if (kept.file && thread && (thread.files ?? 0) >= MAX_THREAD_FILES) {
+    return { status: 409, body: { error: "files_full", maxFiles: MAX_THREAD_FILES } };
+  }
   if (!thread) {
     if (threads.length >= MAX_THREADS) return { status: 409, body: { error: "threads_full", maxThreads: MAX_THREADS } };
     thread = { id: sortableId("cht", kept.sentAtMs, 0), title: titleOf(kept.owner), createdAt: kept.sentAtMs,
       updatedAt: kept.sentAtMs, count: 0, next: 1 };
   }
   const mine: MessageRecord = { id: `m${thread.next}`, from: "owner", text: kept.owner, at: kept.sentAtMs,
-    ...(kept.sentOnFrom !== undefined ? { sentOnFrom: kept.sentOnFrom } : {}), ...(kept.noted ? { noted: true as const } : {}) };
+    ...(kept.sentOnFrom !== undefined ? { sentOnFrom: kept.sentOnFrom } : {}), ...(kept.noted ? { noted: true as const } : {}),
+    ...(kept.file ? { file: kept.file } : {}) };
   const buddys: MessageRecord = { id: `m${thread.next + 1}`, from: "buddy", text: kept.answer, at: kept.nowMs,
     stopReason: kept.stopReason };
   kv.put(keys.message(tenant, thread.id, thread.next), mine);
   kv.put(keys.message(tenant, thread.id, thread.next + 1), buddys);
-  const updated: ThreadRecord = { ...thread, count: thread.count + 2, next: thread.next + 2, updatedAt: kept.nowMs };
+  const files = (thread.files ?? 0) + (kept.file ? 1 : 0);
+  const updated: ThreadRecord = { ...thread, count: thread.count + 2, next: thread.next + 2, updatedAt: kept.nowMs,
+    ...(files > 0 ? { files } : {}) };
   kv.put(keys.threads(tenant), [updated, ...threads.filter((one) => one.id !== updated.id)]);
   auditPutSync(kv, tenant, actor ? { actor, action: "chat.message_sent",
     subject: { threadId: updated.id, messageId: mine.id }, outcome: "ok" } : null, "chat.message_sent");
@@ -380,13 +431,14 @@ function readThread(kv: SyncKvStorage, tenant: string, url: URL): Response {
   return json({ thread: threadView(thread), messages: shown.map(messageView), next: more ? shown[0]!.id : null });
 }
 
-/// Every thread, newest first, each with every message, oldest first: what the tenant export carries as `chat`.
-function exportChat(kv: SyncKvStorage, tenant: string): { threads: (ThreadView & { messages: MessageView[] })[] } {
+/// Every thread, newest first, each with every message, oldest first: what the tenant export carries as `chat`. A message's
+/// file goes with it, name and words, since the export promises everything the owner gave the chat.
+function exportChat(kv: SyncKvStorage, tenant: string): { threads: (ThreadView & { messages: ExportedMessage[] })[] } {
   return {
     threads: readThreads(kv, tenant).map((thread) => ({
       ...threadView(thread),
       messages: [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, thread.id) })].map(([, message]) =>
-        messageView(message)),
+        exportedMessage(message)),
     })),
   };
 }

@@ -25,6 +25,7 @@
 /// Only the Worker reaches these paths, and writes also need its `x-routines` header, the same defence in depth as
 /// `x-memory` and `x-pilot`.
 
+import { grantAllowance, revokeAllowance, type StandingAllowance } from "@manut/approval-core";
 import { checkRoutine, type ActionKind, type Trigger } from "@manut/routine-rules";
 import type { Fact } from "@manut/shop-memory";
 import { actorOr, auditPutSync, type AuditActor, type AuditRecord } from "./audit-log";
@@ -69,7 +70,18 @@ export type StoredRoutine = {
   createdAt: string;
   /// The shop template it came from, when it did.
   template?: string;
+  /// The owner's standing allowance on this routine (approval-core's allowance.ts, item 237j): night replies about an
+  /// order's status may go out without asking, under approval-core's rules. Absent until the owner turns it on, so every
+  /// routine, a template's included, starts without one. A revoked one stays here with its `revokedAt` until the owner
+  /// turns it on again, so the routine's own record says when it stopped; the audit log keeps every change. It goes with
+  /// the routine when the routine is removed.
+  allowance?: StandingAllowance;
 };
+
+/// The allowance on a routine that still holds: one the owner granted and has not taken back. Null otherwise.
+export function activeAllowance(routine: StoredRoutine): StandingAllowance | null {
+  return routine.allowance !== undefined && routine.allowance.revokedAt === undefined ? routine.allowance : null;
+}
 
 export type Team = {
   paused: boolean;
@@ -238,6 +250,14 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
       if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);
       return json({ runs: [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })].map(([, run]) => run) });
     }
+    // The allowance on one routine that holds at this instant, or null (item 237j). The task object reads it here inside
+    // a night reply's settle, so an owner's Turn off that this object has written stops any settle that reads after it.
+    if (route === "GET /routines/allowance") {
+      const routineId = url.searchParams.get("routineId") ?? "";
+      if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);
+      const routine = readState(kv, tenant).routines.find((candidate) => candidate.id === routineId);
+      return json({ allowance: routine ? activeAllowance(routine) : null });
+    }
     if (route === "GET /routines/export") {
       return json({ ...readState(kv, tenant), runs: [...kv.list<RoutineRun>({ prefix: keys.allRuns(tenant) })].map(([, run]) => run) });
     }
@@ -320,6 +340,53 @@ const WRITES: Readonly<Record<string, Write>> = {
 
   "POST /routines/pause": changeRoutine("routine.paused", (routine) => routine.paused ? routine : { ...routine, paused: true }),
   "POST /routines/resume": changeRoutine("routine.resumed", (routine) => routine.paused ? { ...routine, paused: false } : routine),
+
+  /// `{ routineId, role, grantedBy, nowMs }`: the owner turns on night order-status replies without asking on one reply
+  /// routine (item 237j). approval-core's `grantAllowance` decides it, so a helper (`role`), a routine that does not reply
+  /// and a window that does not cross midnight are refused here too, whatever the Worker checked. One already on answers
+  /// the routine as it is, so a second press writes and logs nothing.
+  "POST /routines/allowance/grant": (kv, tenant, body, actor) => {
+    const { routineId, role, grantedBy, nowMs } = body;
+    if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || (role !== "owner" && role !== "helper") ||
+        typeof grantedBy !== "string" || !isTime(nowMs)) {
+      return refuse(400, "invalid_request");
+    }
+    const state = readState(kv, tenant);
+    const index = state.routines.findIndex((routine) => routine.id === routineId);
+    const before = state.routines[index];
+    if (!before) return refuse(404, "not_found");
+    if (activeAllowance(before)) return changed(kv, tenant, state, before);
+    const granted = grantAllowance({ id: `alw-${crypto.randomUUID()}`, routine: before, role, grantedBy, now: nowMs });
+    if (!granted.ok) {
+      return granted.refused === "not_permitted" ? refuse(403, "owner_only")
+        : granted.refused === "invalid" ? refuse(400, "invalid_request") : refuse(409, granted.refused);
+    }
+    const after: StoredRoutine = { ...before, allowance: granted.allowance };
+    state.routines[index] = after;
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "allowance.granted",
+      subject: { routineId, allowanceId: granted.allowance.id }, outcome: "ok" });
+    return changed(kv, tenant, state, after);
+  },
+
+  /// `{ routineId, nowMs }`: the owner turns it off. It stops at that instant (approval-core's `revokeAllowance`); a routine
+  /// with none on answers as it is, and nothing is written or logged.
+  "POST /routines/allowance/revoke": (kv, tenant, body, actor) => {
+    const { routineId, nowMs } = body;
+    if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || !isTime(nowMs)) return refuse(400, "invalid_request");
+    const state = readState(kv, tenant);
+    const index = state.routines.findIndex((routine) => routine.id === routineId);
+    const before = state.routines[index];
+    if (!before) return refuse(404, "not_found");
+    const allowance = activeAllowance(before);
+    if (!allowance) return changed(kv, tenant, state, before);
+    const after: StoredRoutine = { ...before, allowance: revokeAllowance(allowance, nowMs) };
+    state.routines[index] = after;
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "allowance.revoked", subject: { routineId, allowanceId: allowance.id },
+      outcome: "ok" });
+    return changed(kv, tenant, state, after);
+  },
 
   /// `{ routineId }`: the routine and its runs go. The audit log keeps how each run ended.
   "POST /routines/remove": (kv, tenant, body, actor) => {

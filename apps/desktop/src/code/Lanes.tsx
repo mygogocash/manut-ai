@@ -5,8 +5,8 @@
 // `LanesView` takes the rows and the time as props and reads only the row marks (sidebar/rows.ts, item 76: pinned on top, settled below,
 // snoozed and archived put away behind one line), so a test can draw it; `useLaneRows` reads the stores.
 //
-// A row's state is one mark (item 167b, laneMark.ts): the kit's tag here, where there is room for its words, and the kit's status dot in
-// the side menu, the palette and the open lane's header, all from the same `LaneMark`. A lane whose turn ended while its chat was off
+// A row's state is one mark (item 167b, laneMark.ts): a tag here, where there is room for its words (the UI kit's, LaneTag.tsx, item 328), and
+// the status dot in the side menu, the palette and the open lane's header, all from the same `LaneMark`. A lane whose turn ended while its chat was off
 // screen has its title in weight 600 and its line saying when it finished, until the person opens it.
 //
 // The canvas's New lane is the band's quiet link (item 68). It is not a second way to start a lane: it opens the + menu on its
@@ -27,6 +27,7 @@ import { portSource } from "../running/portSources";
 import type { LanePort } from "../running/portTypes";
 import { dragRef } from "../chat/box/threadContext";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Chip } from "@manut/ui-kit";
 import { elapsed, hhmm } from "../app/time";
 import { t, type Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
@@ -43,10 +44,12 @@ import { askText, getStore, selectAsks, useStore, type AppState } from "../state
 import { failedNames, laneFactsOf, laneLine, laneStatus, passedOf, testState, type LaneRecord, type LaneStatus } from "./lane";
 import { changedFiles } from "./changes";
 import { finishedWords, laneMarkOf, markWords } from "./laneMark";
+import { LaneTag } from "./LaneTag";
 import { isLaneChat, laneOf, useLanesVersion } from "./laneStore";
 import { LOOK_ICON, LOOK_VIEWS, setPaneView, type LookView } from "./paneState";
 import { useLaneAway } from "../windows/displayState";
 import type { Say } from "./command";
+import type { PlanItem } from "../lib/protocol";
 import { useLanePulls, usePullsVersion, type LanePull } from "../tasks/pulls";
 import { asLanePull, chatPullOf, useChatPullsVersion } from "./chatPull";
 import { MoreButton, settledWhy, useRowMenu } from "../sidebar/RowMenu";
@@ -60,6 +63,8 @@ import { arrange, sessionRowKey, settleDue, settleRows, untilWord, useRowMarks, 
 import { useInbox } from "../sidebar/inbox";
 import { boardColumns, boardNeighbor } from "./laneBoard";
 import type { LaneView } from "./laneView";
+import { useCodeView } from "./codeView";
+import { showsCode, type CodeView } from "./viewChoice";
 
 /** A lane's row key for its marks. */
 export const laneKey = (row: Pick<LaneRow, "id" | "rowKey">): string => row.rowKey ?? sessionRowKey({ id: row.id });
@@ -103,6 +108,9 @@ export interface LaneRow {
   since: number | null;
   /** The turn is running the tests. */
   testing: boolean;
+  /** How far a running turn has got through the agent's own todo list (item 328): what the owner's card says as "Building · 3 of 5"
+   *  and draws as its bar. Only while the lane is working and its agent keeps such a list, so a bar never moves without a real step. */
+  progress?: Progress;
   /** The session's own words for how it ended in an error. */
   error: string;
   /** The open pull request made from the lane's branch, when the app has read one (tasks/pulls.ts); set by `useLaneRows`. */
@@ -140,8 +148,8 @@ export interface LaneRowInput {
   /** How many files the lane's chat changed (`changedFiles`), which the line of a Checked lane says ("Edited 3 files and ran 14 tests").
    *  Read only for a lane whose last run passed; none counts as no file. */
   files?: number;
-  /** The chat's running turn, if one runs. */
-  turn: { status: string; startedAt: number } | null;
+  /** The chat's running turn, if one runs, with the agent's own todo list as it last stood (`Turn.plan`), when it keeps one. */
+  turn: { status: string; startedAt: number; plan?: readonly Pick<PlanItem, "status">[] | undefined } | null;
   /** The words of each ask that waits, oldest first. */
   asks: string[];
   /** The shell keeps the files as they were just before the session's last rewind (the turn book's `backs`). */
@@ -152,12 +160,33 @@ export interface LaneRowInput {
   unseen?: boolean;
 }
 
+/** How many of a todo list's items are done, out of all of them. */
+export interface Progress {
+  done: number;
+  total: number;
+}
+
+/** A running turn's progress through the agent's own todo list (`Turn.plan`): null with no list, or an empty one, since nothing else
+ *  says how far a turn has got and a count made up of anything else would be a guess. */
+export function planProgress(plan: readonly Pick<PlanItem, "status">[] | undefined): Progress | null {
+  if (!plan?.length) return null;
+  return { done: plan.filter((p) => p.status === "completed").length, total: plan.length };
+}
+
 /** The branch a lane works on and the branch it was made from (`lane.base`), while its folder is on that branch: what the lane's
  *  main-moved note reads (MainMoved.tsx), in the lane's own folder. None for a lane with no branch of its own, and for one whose
  *  folder has left its branch, since the shell answers for the checked-out branch and has nothing to say about this lane's. */
 export function laneBase(row: Pick<LaneRow, "branch">): { branch: string; base: string } | null {
   const b = row.branch;
   return b && b.kind === "own" ? { branch: b.name, base: b.base } : null;
+}
+
+/** The branch a lane's main-moved note reads, and the one it was made from: laneBase's, and also for a lane whose folder Kit
+ *  switched to another branch, since the shell reads a named branch from its own commits (item 253). */
+export function laneNoteBase(row: Pick<LaneRow, "branch">): { branch: string; base: string } | null {
+  const b = row.branch;
+  if (b && b.kind === "moved") return { branch: b.lane, base: b.base };
+  return laneBase(row);
 }
 
 /** The row of one lane. `time` writes a time of day. */
@@ -173,6 +202,8 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
   const status = laneStatus(laneFactsOf(rec, lane, !!turn, i.asks.length));
   // the count the Checked tag says; only a lane that is Checked has one
   const passed = status === "checked" ? passedOf(lane) : undefined;
+  // how far the turn has got, only while it is the lane's state: a lane that asks mid-turn says Needs you and no count
+  const progress = status === "working" ? planProgress(turn?.plan) : null;
   const notLooked = laneMarkOf(status, i.unseen === true).notLooked;
   const lastAt = rec.startedAt !== undefined || i.lastMessage !== undefined ? Math.max(rec.startedAt ?? 0, i.lastMessage ?? 0) : undefined;
   // when the turn ended, as the lane saw it; else the last message's time, which an end the lane never saw (a program that ended) is near
@@ -201,6 +232,7 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     step: turn?.status ?? "",
     since: turn?.startedAt ?? null,
     testing: testState(lane) === "running",
+    ...(progress ? { progress } : {}),
     error,
     // only a rewind that put the files back has files to bring back: the agent's own rewind of the last message left them
     canBringBack: status === "reverted" && lane.revertedFiles === true && i.canBringBack === true,
@@ -264,7 +296,7 @@ export function laneRowsFrom({ ss, app, backs, chatKey }: LaneStores, keep: (rec
         lane,
         // the files the chat changed, which only the line of a lane whose last run passed says: the others do not walk the chat for it
         ...(testState(lane) === "passed" ? { files: changedFiles(app.chats[key]).length } : {}),
-        turn: turn ? { status: turn.status, startedAt: turn.startedAt } : null,
+        turn: turn ? { status: turn.status, startedAt: turn.startedAt, plan: turn.plan } : null,
         // the ask as plain words: its command sits between backticks for a place that draws markdown
         asks: asks.filter((a) => a.bot === key).map((a) => maskSecrets(askText(a.item)).replaceAll("`", "")),
         canBringBack: backs[rec.id] !== undefined,
@@ -468,7 +500,7 @@ function JobItem({ group, now, open, onToggle, onView, lane }: { group: JobGroup
               return (
                 <span key={l.id} className="job-one" data-testid={`lane-job-agent-${l.id}`} data-status={l.status}>
                   {l.agentId && <AgentMark agent={l.agentId} size={16} />}
-                  <span className={`tag ${mark.tone}`.trim()}>
+                  <LaneTag tone={mark.tone}>
                     {l.status === "working" ? (
                       <>
                         {l.testing ? t("lane.testing") : l.step || markWords(mark)}
@@ -477,7 +509,7 @@ function JobItem({ group, now, open, onToggle, onView, lane }: { group: JobGroup
                     ) : (
                       markWords(mark)
                     )}
-                  </span>
+                  </LaneTag>
                 </span>
               );
             })}
@@ -504,6 +536,16 @@ export function branchTitle(b: LaneBranchTag): string {
     case "folder":
       return t("lane.noBranch");
   }
+}
+
+/** A lane's branch as the board draws it (item 328): quiet code text beside the title. It is a name and not a state, so it wears no dot
+ *  and no pill (those are the tag's, and say a state), and it gives way with an ellipsis before the state does. */
+export function BranchName({ branch, testId }: { branch: LaneBranchTag; testId: string }) {
+  return (
+    <span className="lane-branch" title={branchTitle(branch)} data-testid={testId} data-kind={branch.kind}>
+      {branch.name}
+    </span>
+  );
 }
 
 function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, place, mark, board = false }: { row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; onFix?: LanesProps["onFix"]; place: RowPlace; mark: RowMark | undefined; board?: boolean } & Pick<LanesProps, "onBack" | "below"> & { backOpen: boolean }) {
@@ -542,12 +584,8 @@ function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, pl
             </span>
           )}
         </span>
-        {row.branch && (
-          <span className="tag mono" title={branchTitle(row.branch)} data-testid="lane-branch" data-kind={row.branch.kind}>
-            {row.branch.name}
-          </span>
-        )}
-        <span className={`tag ${lm.tone}`.trim()} data-testid="lane-state" data-tone={lm.tone || "plain"}>
+        {row.branch && <BranchName branch={row.branch} testId="lane-branch" />}
+        <LaneTag tone={lm.tone} testId="lane-state">
           {row.status === "working" ? (
             <>
               {row.testing ? t("lane.testing") : row.step || markWords(lm)}
@@ -556,7 +594,7 @@ function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, pl
           ) : (
             markWords(lm)
           )}
-        </span>
+        </LaneTag>
       </button>
       {row.sparseError && <p className="mut lline" data-testid="lane-sparse-fallback">{t("lane.sparseFallback", { error: row.sparseError })}</p>}
       <LanePorts ports={row.ports} />
@@ -637,9 +675,10 @@ function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, pl
 }
 
 /** Whether the lane whose session is `rec` has its pane beside its chat in the main column: the session shows its chat and not its
- *  terminal (the keys for the pane's chips leave a terminal alone too, app/shortcuts.ts), and the lane is not in its own window, whose
- *  pane is drawn there (`away`). A press that shows a chip is offered only then, since it would show nothing otherwise. */
-export const paneInMain = (rec: Pick<SessionRec, "view"> | undefined, away: boolean): boolean => !!rec && rec.view !== "terminal" && !away;
+ *  terminal (the keys for the pane's chips leave a terminal alone too, app/shortcuts.ts), the lane is not in its own window, whose
+ *  pane is drawn there (`away`), and the view is the developer's, since the owner's view draws no pane (item 251b). A press that shows
+ *  a chip is offered only then, since it would show nothing otherwise. */
+export const paneInMain = (rec: Pick<SessionRec, "view"> | undefined, away: boolean, view: CodeView): boolean => !!rec && rec.view !== "terminal" && !away && showsCode(view);
 
 /** The More menu entries that open the lane's pane on Diff, Preview or Tests (item 249), in the pane's own order, each pressing `show` with
  *  its look after the menu has closed. A function of its props, so a test can draw it. */
@@ -667,11 +706,13 @@ export function LaneLooksView({ show, done }: { show: (view: LookView) => void; 
 }
 
 /** Those entries for one lane, which may not be in view: the same press as the chip's. A lane in its own window, or whose session shows
- *  its terminal, has no pane to show them on, and offers none (a lane in its window offers Return instead, windows/MovedLane.tsx). */
+ *  its terminal, or that is drawn in the owner's view, has no pane to show them on, and offers none (a lane in its window offers Return
+ *  instead, windows/MovedLane.tsx). */
 function LaneLookActions({ row, done }: { row: Pick<LaneRow, "id">; done: () => void }) {
   const away = useLaneAway(row.id);
+  const view = useCodeView();
   const rec = useSessions().list.find((r) => r.id === row.id);
-  if (!paneInMain(rec, away)) return null;
+  if (!paneInMain(rec, away, view)) return null;
   return <LaneLooksView done={done} show={(view) => openLaneView(row.id, view)} />;
 }
 
@@ -680,9 +721,9 @@ function LaneLookActions({ row, done }: { row: Pick<LaneRow, "id">; done: () => 
  *  is the button's: the band's `lane-more`, or the side menu's `rec-more` for a lane listed there (item 167a). */
 export function LaneMore({ row, mark, className = "lane-more" }: { row: LaneRow; mark: RowMark | undefined; className?: string }) {
   // Open in <editor>, for the lane's own folder (never the developer's), only while an editor is installed here (code/editor.ts)
-  const editor = useEditorChoice(getHost());
-  const [why, setWhy] = useState("");
   const folder = row.folder ?? row.dir;
+  const editor = useEditorChoice(getHost(), folder);
+  const [why, setWhy] = useState("");
   const menu = useRowMenu({
     rowKey: laneKey(row),
     kind: "lane",
@@ -790,7 +831,8 @@ export function LanesView({ rows, now, onOpen, onPull, onFix, onNew, newKey = nu
       <div className="band" data-testid="lanes-band">
         <span>{t("lane.title")}</span>
         <span className="lane-views" role="group" aria-label={t("lane.view")}>
-          {(["list", "board"] as const).map(v => <button type="button" key={v} className="lk" aria-pressed={view === v} onClick={() => onView?.(v)} data-testid={`lane-view-${v}`}>{t(`lane.view.${v}`)}</button>)}
+          {/* the kit's chips (item 328): a choice says whether it is on with aria-pressed and is filled when it is, so the view in use is never told by colour alone */}
+          {(["list", "board"] as const).map(v => <Chip key={v} on={view === v} onClick={() => onView?.(v)} testId={`lane-view-${v}`}>{t(`lane.view.${v}`)}</Chip>)}
         </span>
         {onNew && (
           <span className="lk-w">

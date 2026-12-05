@@ -102,7 +102,7 @@ export const TAIL = 200;
 /** How many of them the view shows when it ended or printed no address. */
 export const SHOWN = 6;
 
-type PreviewPhase =
+export type PreviewPhase =
   /** Nothing runs. */
   | "idle"
   /** Start was pressed: the shell is starting it, or it runs and has not printed its address yet. */

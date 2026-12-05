@@ -82,6 +82,28 @@ class MockSetup {
   }
 }
 
+describe("a lane's folder read by itself, past the list's newest twenty (item 256)", () => {
+  const wt = "/Users/fon/.manut/lanes/web-app/qr";
+
+  it("TauriHost asks the shell for one folder and reads the answer as the list's row, or refuses what is no row", async () => {
+    const row = { worktree: wt, dir: wt, branch: "kit/qr", base: "main", made: 5, exists: true, changed: 4, ahead: 1, unpushed: 0, ignored: [], submodules: false };
+    const h = new Host(() => row);
+    expect(await h.laneStatus(wt)).toEqual({ worktree: wt, dir: wt, branch: "kit/qr", base: "main", made: 5, exists: true, changed: 4, ahead: 1, unpushed: 0 });
+    expect(h.sent).toEqual([{ cmd: "lane_status", args: { worktree: wt } }]);
+    // an answer that is no lane is an error, not an empty folder
+    await expect(new Host(() => ({ nothing: true })).laneStatus(wt)).rejects.toThrow("unread");
+  });
+
+  it("MockHost reads the one folder it made and rejects any other", async () => {
+    const g = { __manutBranches: { "/home/you/code/web-app": "main" }, __manutMockTaken: [] as string[], __manutSessionCalls: [] as MockCall[] } as Record<string, unknown>;
+    const h = new MockHost(g as never);
+    const a = await h.laneWorktree("/home/you/code/web-app", ["kit/a"]);
+    g.__manutLaneChanged = { [a.worktree]: 3 };
+    expect(await h.laneStatus(a.worktree)).toMatchObject({ worktree: a.worktree, branch: "kit/a", exists: true, changed: 3, ahead: 0 });
+    await expect(h.laneStatus("/nowhere")).rejects.toThrow("not_a_lane");
+  });
+});
+
 describe("MockHost: a lane's folder, as the shell makes it", () => {
   const DEV = "/home/you/code/web-app";
   const host = (g: Record<string, unknown> = {}) => {
