@@ -165,6 +165,7 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `clarify.respond` | the owner's answer to one of Buddy's first-week questions (item 238a), `POST /v1/questions/answer` with exactly `{ questionId, text }` and the owner session of the shop the card's id names (Buddy's first-week questions, below). No other question reaches Connected, so an id that names none of the person's shops or questions is `not_found` |
 | `routine.list` | the shop's team routines, then its other schedules as routines, for the shop the switcher shows, with the shop they were read for (`shop`). A shop the person only helps at is refused `owner_only` (Customize › Memory and routines, below) |
 | `team.add`, `team.removal`, `team.removalDecision`, `team.remove` | for a shop the person owns (item 237e): `team.add` adds a member from its template through `POST /v1/team/add` with exactly `{ member }`; removing one opens the shared removal approval for that member, settles it once and is consumed by `POST /v1/team/remove`, the request held live and never kept offline. `team.state` lists the members still to add as `templates`. Practice answers "not yet": its sample team is fixed |
+| `team.pauseMember`, `team.resumeMember` | for a shop the person owns (the redesign's "Pause or remove one member", 5 Dec 2026): Pause everyone's hold for one member on the team, never Buddy, through `POST /v1/team/member/pause` or `/resume` with exactly `{ member }` and the shop's own owner session. The member's routines skip (`member_paused`), nothing new starts for it and a job of its already running stops at its next safe point, as under Pause everyone; its requests stay in Needs you, answerable. `team.state` says who is paused alone as `pausedMembers` (seconds), and `bots.list` flags each one `paused`, kept offline in the sealed read. Practice does the same for its sample team, stopping the member's turns at once as its Pause everyone does, but leaving its asks answerable |
 | `routine.create`, `routine.remove`, `routine.pause`, `routine.resume`, `team.pause`, `team.resume`, and `automations.pause` and `.resume` of a team routine | for a shop the person owns, through apps/api's routines routes with that shop's session (A shop the person owns, and Customize › Memory and routines, below). Every `routine.*` change names the shop its list was read for |
 | `memory.list` | what the team knows, `GET /v1/memory`, for the shop the switcher shows, read live when the page asks and kept nowhere (Customize › Memory and routines, below) |
 | `memory.remember`, `memory.confirm`, `memory.correct` | the owner's say over a fact, to `POST /v1/memory/remember`, `/confirm` or `/correct`, with the shop its list was read for |
@@ -533,7 +534,8 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
   LINE id. The activity log is each draft a member wrote (`drafted`, a new status; a reply's words private), each action
   waiting for the owner (`needs_you`) and each one that went out (`sent`, with who approved it), newest first, and it
   claims no span (`keptMonths: null`), since the tasks are kept until the shop deletes them. `team.state` is the team, the
-  routines a pause would hold and the jobs running now, with `holds: "routines"`; for a shop the person helps at it is
+  routines a pause would hold and the jobs running now (each one whose request waits in Needs you marked `waiting`), with
+  `holds: "jobs"` when the team's read says `jobs: "safe_point"` and `holds: "routines"` otherwise; for a shop the person helps at it is
   refused, "Only Noi can see and change the team at Ran Pa Noi.", and for the signed-in tenant it is still "not yet".
 - **The owner's writes.** Pausing and resuming one of the team's routines (Customize's routines, and the Automations
   page's pause for a team routine) is `POST /v1/routines/pause` or `/resume` with exactly `{ routineId }`; Pause everyone
@@ -548,11 +550,19 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
   these sends, posts, pays or deletes anything, and approvals still settle only through the decide route. Making and removing
   a routine and the owner's say over what the team knows are Customize › Memory and routines, below. Buddy's chat is Buddy's
   chat on Connected, below. A schedule of the shop's own and every other write stay "not yet".
-- **Pause everyone's words.** apps/api's pause holds the team's routines and nothing else: a job already running finishes
-  and a request keeps its own expiry. The page's canvas words ("stop at the next safe point", "Nothing expires while the
-  team is paused") would promise the owner what the API does not do, so `TeamState.holds` says which pause it is and the
-  page says "Nam, Pim and Ton run no routines until you resume.", "Jobs already running are not stopped." and "Requests in
-  Needs you keep waiting until they expire." for the API's (`pause.ts` `pauseWords`). Practice keeps the canvas's.
+- **Pause everyone's words.** Since item 239 apps/api's pause holds the team's routines and stops each running job at its
+  next safe point: the worker's next call to its port ends its attempt (`cancelled`, `team_paused`), and no attempt starts
+  while paused, a pass-on to another member included. A job whose request waits for the owner is not stopped while it
+  waits, since ending it would supersede the request and a pause never cancels or answers an ask, nor while an action the
+  owner approved has not begun; held, it may only read and carry out that approved action (once, through the begin gate),
+  and every other step answers `team_paused`. Its next step once nothing holds it is its safe point. Resuming starts nothing. A request keeps its own expiry, so the canvas's "Nothing
+  expires while the team is paused" is still not said. The team's read says `jobs: "safe_point"`, and with it
+  `TeamState.holds` is `jobs`: the page says the canvas's "{names} stop at the next safe point.", "What has already gone
+  out stays out." and its hint, and the API's own "A job waiting for your answer keeps waiting. Requests in Needs you keep
+  waiting until they expire."; each job still running says it stops at the next safe point or waits for the owner's answer
+  (`pause.ts` `pauseWords`, `pausedJobLine`). An API without `jobs`, and an offline copy kept before, read as
+  `holds: "routines"`, whose words promise only the routines ("Nam, Pim and Ton run no routines until you resume.", "Jobs
+  already running are not stopped."). Practice keeps the canvas's.
 - **Offline.** Each shop's record in the kept read holds that shop's own read under its id: its asks, and for a shop the
   person owns its tasks (with each run and the newest draft), schedules, attention items, team and routines, copied field
   by field (since version 5 of the file, from the task list: a task no longer keeps how many entries its log holds, which

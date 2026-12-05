@@ -30,6 +30,7 @@ import type {
   ShopLeft,
   ShopRow,
   TurnUsage,
+  MsgJob,
 } from "../lib/protocol";
 import type { ChatSpent } from "./usage";
 import type { ThreadRow } from "../threads/types";
@@ -144,6 +145,9 @@ export type MessageItem = {
   text: string;
   /** assistant rows only: the answer to an automation's delivered result, drawn under a "Watch · <name>" line. */
   watch?: { name: string; ts: number };
+  /** assistant rows only: the team's job the answer is about (item 325), whose card under it opens the job's steps, or with
+   *  `draft` the draft it wrote, in the canvas beside the chat. */
+  job?: MsgJob;
   /** assistant rows only: the words that were written when the turn was stopped (`stopped`) or failed (`failed`) before the answer was
    *  whole. They stay in the chat as they were shown, marked so (the flow's "Stopped answers keep what was written", item 324), and the
    *  answer's row offers Try again in Regenerate's place. A finished answer has none. Kept for this run only: a history read back from
@@ -469,6 +473,13 @@ export const MENU_PAGES = ["home", "needs", "team", "code", "artifacts", "custom
 export type MenuPage = (typeof MENU_PAGES)[number];
 export const isMenuPage = (view: string): view is MenuPage => (MENU_PAGES as readonly string[]).includes(view);
 
+/** What the canvas beside the chat shows (item 325). Both read the same job: `job` leads with its steps and controls, `draft`
+ *  with the words a member wrote, for reading at full size. */
+export interface CanvasRef {
+  kind: "job" | "draft";
+  job: string;
+}
+
 export interface Ui {
   panelOpen: boolean;
   panelTab: PanelTabId;
@@ -482,10 +493,10 @@ export interface Ui {
   theme: Theme;
   look: Look;
   /** "session" = a terminal session (listed on the Code page) fills the main column; `session` names it.
-   *  "automations" and "plugins" are entries of the Customize page; "job" is one job's page (`job` names it) and
-   *  "activity" the shop's activity log, both opened from History, Home or a member's page and returning to where they
-   *  were opened from; the menu's own pages are `MenuPage`. */
-  view: "chat" | "settings" | "session" | "automations" | "plugins" | "tasks" | "job" | "activity" | MenuPage;
+   *  "automations" and "plugins" are entries of the Customize page; "activity" is the shop's activity log, opened from
+   *  History, Home or a member's page and returning to where it was opened from; the menu's own pages are `MenuPage`. A
+   *  job is not a place: it opens as the canvas beside whichever of these shows (`canvas`, item 325). */
+  view: "chat" | "settings" | "session" | "automations" | "plugins" | "tasks" | "activity" | MenuPage;
   /** Where a page's back arrow (and Settings' ×) returns: the chat, the session or the menu page it was opened from. */
   back: "chat" | "session" | MenuPage;
   /** Bumped by the command palette's "Search History for ..." row: the History page's search box takes the focus on each new value. */
@@ -494,8 +505,9 @@ export interface Ui {
   findQuery: string;
   /** Automations: the job the detail panel shows (`<bot>:<id>`); Plugins: the bot whose plugins the page shows. */
   automation: string | null;
-  /** The job view: the job it shows (a `jobs.list` id). */
-  job: string | null;
+  /** The canvas beside the place shown (item 325): a member's job with its steps, or the draft a job wrote, by its
+   *  `jobs.list` id. Null while none is open. It is not a place of its own, so going back and forth never reopens one. */
+  canvas: CanvasRef | null;
   pluginsBot: string | null;
   /** The UI language (Settings › General › Language), saved as `manut.lang`. */
   lang: Lang;

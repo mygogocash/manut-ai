@@ -1,0 +1,7 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+The pipe to the one API this build reaches: a request to the owner's /v1/web/* routes and the sign-in's open steps, with the session's cookies kept on the phone's side, emptying that jar, and whether it holds a sign-in.
+"""
+permissions = ["allow-request", "allow-clear", "allow-signed-in"]

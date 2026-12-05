@@ -8,9 +8,10 @@ import { LANGS, setLang } from "../i18n";
 import { reloadThemes } from "../theme/library";
 import { fullColors, ROLE_TOKEN, ROLES, type UserTheme } from "../theme/themes";
 import type { Store } from "../state/store";
+import { withoutTags } from "../withoutTags";
 
 // `&amp;` is read last: the text `&quot;` is drawn as `&amp;quot;`, and read first it would come out as `"` (item 203).
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
 const harbor: UserTheme = { id: "mine-harbor01", name: "Harbor Night", from: "vscode", dark: { "--main": "#1b2330", "--aui-ink": "#d8dee9", "--side": "#161d28" } };
 

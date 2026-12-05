@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type WebAnswer, type WebDecision } from "../src/api";
 import { decodeApprovals } from "../src/app/asks";
-import { decideAsk, mayAnswer, readNeeds, whoDecided, type Ask } from "../src/app/needs";
+import { decideAsk, mayAnswer, readInFull, readNeeds, whoDecided, type Ask } from "../src/app/needs";
 import { approvalJson, decided, HELPED, listing, OWNED, T0 } from "./appKit";
 import { stubApi } from "./helpers";
 
@@ -127,5 +127,26 @@ describe("who may answer, and who did", () => {
     // An owner's decision from another of their surfaces is their own.
     expect(whoDecided({ ...decided(), decidedBy: "owner-link", role: "owner" } as never, OWNED)).toEqual({ kind: "you", link: true });
     expect(whoDecided({ ...decided(), role: { unknown: true, raw: "manager" } } as never, OWNED)).toEqual({ kind: "someone" });
+  });
+});
+
+describe("whether a read covered every source", () => {
+  const read = (webApprovals: (shop: string, state: string) => Promise<WebAnswer>) => readNeeds(stubApi({ webApprovals }), [OWNED, HELPED]);
+
+  it("is whole only when every shop was read and every entry could be read", async () => {
+    expect(readInFull(await read(async (_shop, state) => listing(state === "recent" ? "recent" : "open")))).toBe(true);
+  });
+
+  it("is not whole when one shop could not be read, so Home never says nothing needs the owner over it", async () => {
+    const partial = await read(async (shop, state) => (shop === HELPED.id ? { status: 503, body: {} } : listing(state === "recent" ? "recent" : "open")));
+    expect(partial.ok).toBe(true);
+    expect(readInFull(partial)).toBe(false);
+  });
+
+  it("is not whole when an entry could not be read, and not when nothing was read", async () => {
+    const odd = await read(async (_shop, state) => ({ status: 200, body: { approvals: state === "recent" ? [] : [{ nonsense: true }] } }));
+    expect(readInFull(odd)).toBe(false);
+    expect(readInFull(null)).toBe(false);
+    expect(readInFull({ ok: false, why: "offline" })).toBe(false);
   });
 });

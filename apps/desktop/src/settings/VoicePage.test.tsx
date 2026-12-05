@@ -5,8 +5,9 @@ import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../i18n";
 import { DEFAULT_PREFS, type HearStatus } from "../voice/voice";
 import { voicesFor, VoiceView, worksLine, type VoiceViewProps } from "./VoicePage";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const thai: HearStatus = { lang: "th-TH", supported: true, available: true, onDevice: false, speech: "notAsked", mic: "notAsked" };
 const english: HearStatus = { ...thai, lang: "en-US", onDevice: true };

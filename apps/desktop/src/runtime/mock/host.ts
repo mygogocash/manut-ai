@@ -57,6 +57,7 @@ import {
   ROUTINE_SEED,
   SKILL_SEED,
   type BotSeed,
+  type HistorySeed,
 } from "./seed";
 import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
 import { PracticePeople, type PeopleResult } from "./people";
@@ -66,6 +67,7 @@ import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
 import { PracticeVault, type VaultResult } from "./vault";
 import { AgentBuddy, fileLine, NO_AGENTS, pageKeeping, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
+import { aiChoice, ChoosingBuddy, KeyBuddy, onAiChoice } from "../ownKey";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t } from "../../i18n";
@@ -220,6 +222,9 @@ export class MockHost {
   private jobs: Job[] = [];
   private activity: ActivityEvent[] = [];
   private paused: { since: number; stopped: string[] } | null = null;
+  /** The members the owner paused one at a time (the redesign's "Pause or remove one member"), each held exactly as Pause
+   *  everyone holds the whole team, with when it began and the jobs of theirs that were running then. */
+  private pausedAlone = new Map<string, { since: number; stopped: string[] }>();
   /** What the team knows about the shop, in `@manut/shop-memory`'s own state: the package decides every change to it. */
   private memory: MemoryState = emptyState();
   private removalAsks = new Map<string, ApprovalRecord>();
@@ -278,9 +283,9 @@ export class MockHost {
     const boot = this.now();
     this.bots = Object.fromEntries(BOT_SEED.map((b) => [b.name, { ...b, running: false }]));
     // Buddy's welcome is said in the person's language, and says how Buddy answers
-    const seeded = (name: string): readonly (readonly ["user" | "assistant", string, number])[] => (name === "buddy" ? [["assistant", t("buddy.hello"), 3600]] : (HISTORY_SEED[name] ?? []));
+    const seeded = (name: string): readonly HistorySeed[] => (name === "buddy" ? [["assistant", t("buddy.hello"), 3600]] : (HISTORY_SEED[name] ?? []));
     this.history = Object.fromEntries(
-      BOT_SEED.map((b) => [b.name, seeded(b.name).map(([role, text, ago], i) => ({ id: `seed-${b.name}-${i}`, role, text, ts: boot - ago }))]),
+      BOT_SEED.map((b) => [b.name, seeded(b.name).map(([role, text, ago, job], i) => ({ id: `seed-${b.name}-${i}`, role, text, ts: boot - ago, ...(job ? { job: { ...job } } : {}) }))]),
     );
     // Buddy's model is whatever answers it, the person's own coding agent; it has no reasoning level of the demo's
     this.models = Object.fromEntries(
@@ -295,6 +300,7 @@ export class MockHost {
     this.threadHistory = new Map();
     this.seq = 0;
     this.paused = null;
+    this.pausedAlone = new Map();
     this.jobs = JOB_SEED.map((j) => {
       const steps = j.steps.map(([stage, ago]) => ({ stage, at: boot - ago }));
       const last = steps[steps.length - 1];
@@ -312,6 +318,7 @@ export class MockHost {
         costSatang: j.costSatang,
         tookSeconds: j.tookSeconds,
         trace: j.trace.map((t) => ({ ...t })),
+        ...(j.draft ? { draft: j.draft } : {}),
       };
     });
     this.activity = ACTIVITY_SEED.map(({ ago, ...e }) => ({ ...e, text: e.text ? { ...e.text } : null, at: boot - ago }));
@@ -383,6 +390,8 @@ export class MockHost {
       case "thread.create":
       case "automations.add":
       case "team.pause":
+      case "team.pauseMember":
+      case "team.resumeMember":
       case "jobs.stop":
         throw new OpError("not_yet", HELPED_REFUSAL);
     }
@@ -518,19 +527,50 @@ export class MockHost {
 
   // ---- Mission Control -------------------------------------------------------------------------------------------
 
-  /** Pause everyone stops every member but the lead, who keeps answering so the owner can ask why it is paused. */
+  /** Pause everyone stops every member but the lead, who keeps answering so the owner can ask why it is paused; a member the
+   *  owner paused alone is stopped the same way. */
   private stoppedByPause(bot: string): boolean {
-    return !!this.paused && !!this.bots[bot] && !this.bots[bot].is_default;
+    return (!!this.paused || this.pausedAlone.has(bot)) && !!this.bots[bot] && !this.bots[bot].is_default;
   }
 
-  private refusePaused(bot: string): void {
-    if (this.stoppedByPause(bot)) throw new OpError("paused", PAUSED);
+  /** When a job was held, if it was: by Pause everyone, or by its member's own pause. */
+  private heldSince(j: Job): number | null {
+    if (this.paused?.stopped.includes(j.id)) return this.paused.since;
+    const alone = this.pausedAlone.get(j.bot);
+    return alone?.stopped.includes(j.id) ? alone.since : null;
+  }
+
+  /** Stops `bot`'s turns at once, as Pause everyone does for every member, except one that waits on the owner's answer, which
+   *  keeps waiting: a pause answers and cancels nothing the member asked. */
+  private stopTurnsOf(bot: string | null): void {
+    for (const key of Object.keys(this.turns)) {
+      const who = splitKey(key)[0];
+      if ((bot !== null && who !== bot) || !this.stoppedByPause(who)) continue;
+      if ([...this.pending.values()].some((w) => w.key === key)) continue;
+      this.endTurn(key, "interrupted");
+    }
+  }
+
+  /** The member a one-member pause names: a member of the team, never the lead, who is paused only with everyone. */
+  private memberToPause(member: unknown): string {
+    const name = this.needText(member, "member");
+    // An own-property check: "constructor" and the like are on every object but are no member.
+    if (!Object.hasOwn(this.bots, name) || this.bots[name].is_default) throw new OpError("not_found", t("team.members.notOn"));
+    return name;
+  }
+
+  /** Refuses what a pause holds. An answer to what a member asked (`answering`) is held by Pause everyone only, as the canvas
+   *  draws it: a member paused alone keeps its asks answerable, since pausing one member answers and cancels nothing. */
+  private refusePaused(bot: string, answering = false): void {
+    if (!this.stoppedByPause(bot)) return;
+    if (this.paused) throw new OpError("paused", PAUSED);
+    if (!answering) throw new OpError("paused", t("team.pauseOne.refused", { name: this.bots[bot]?.display_name ?? bot }));
   }
 
   /** A job as the runtime reports it now: one that Pause everyone stopped reads "paused" from the moment of the pause. */
   private jobView(j: Job): Job {
-    if (!this.paused || !this.paused.stopped.includes(j.id)) return copy(j);
-    const since = this.paused.since;
+    const since = this.heldSince(j);
+    if (since === null) return copy(j);
     return copy({ ...j, stage: "paused" as const, at: since, steps: [...j.steps, { stage: "paused" as const, at: since }] });
   }
 
@@ -585,6 +625,7 @@ export class MockHost {
       members: Object.values(this.bots).filter((b) => !b.is_default).map((b) => b.name),
       routines: this.routines.filter((r) => r.enabled).length,
       running,
+      pausedMembers: Object.fromEntries([...this.pausedAlone].map(([bot, held]) => [bot, held.since])),
     };
   }
 
@@ -844,8 +885,14 @@ export class MockHost {
   /** The next held message of a chat starts its turn, once the reply to the request that ended the last one is out. */
   private startQueued(key: string): void {
     if (this.turns[key]) return;
-    const next = this.queues[key]?.shift();
-    if (next !== undefined) this.soon(() => !this.turns[key] && this.startTurn(key, next));
+    if (!this.queues[key]?.length) return;
+    this.soon(() => {
+      // The message leaves the queue only when it starts, so a pause that lands before this tick, or a lane that got
+      // busy, leaves the queue as it was and in order for the next resume.
+      if (this.turns[key] || this.stoppedByPause(splitKey(key)[0])) return;
+      const next = this.queues[key]?.shift();
+      if (next !== undefined) this.startTurn(key, next);
+    });
   }
 
   private scriptNormal(key: string): void {
@@ -1026,7 +1073,7 @@ export class MockHost {
     "approval.respond": (p) => {
       if (typeof p.request_id === "string" && this.shopAsks.has(p.request_id)) return this.answerShopAsk(p.request_id, p.choice);
       const key = this.target(p);
-      this.refusePaused(splitKey(key)[0]);
+      this.refusePaused(splitKey(key)[0], true);
       const id = this.needText(p.request_id, "request_id");
       if (!CHOICES.includes(p.choice)) throw new OpError("bad_request", "bad choice");
       const wait = this.pending.get(id);
@@ -1049,7 +1096,7 @@ export class MockHost {
     "shops.ownerCode": () => this.ownerCode(),
     "clarify.respond": (p) => {
       const key = this.target(p);
-      this.refusePaused(splitKey(key)[0]);
+      this.refusePaused(splitKey(key)[0], true);
       const id = this.needText(p.request_id, "request_id");
       const answers = p.answers;
       if (answers !== undefined) {
@@ -1359,11 +1406,7 @@ export class MockHost {
     "team.pause": () => {
       if (!this.paused) {
         this.paused = { since: this.now(), stopped: this.runningJobs().map((j) => j.id) };
-        for (const key of Object.keys(this.turns)) {
-          if (!this.stoppedByPause(splitKey(key)[0])) continue;
-          if ([...this.pending.values()].some((w) => w.key === key)) continue;
-          this.endTurn(key, "interrupted");
-        }
+        this.stopTurnsOf(null);
         this.tellMembers();
       }
       return this.teamState();
@@ -1374,7 +1417,7 @@ export class MockHost {
       const id = this.needText(p.job, "job");
       const job = this.jobs.find((j) => j.id === id);
       if (!job) throw new OpError("not_found", `no job ${id}`);
-      if (job.stage !== "working" || this.paused?.stopped.includes(id)) return { job: id, already: true };
+      if (job.stage !== "working" || this.heldSince(job) !== null) return { job: id, already: true };
       const at = this.now();
       job.stage = "cancelled";
       job.at = at;
@@ -1386,7 +1429,28 @@ export class MockHost {
       if (this.paused) {
         this.paused = null;
         this.tellMembers();
-        for (const key of Object.keys(this.queues)) this.startQueued(key);
+        // A member the owner paused alone stays paused, and its waiting messages keep waiting for its own Resume.
+        for (const key of Object.keys(this.queues)) if (!this.stoppedByPause(splitKey(key)[0])) this.startQueued(key);
+      }
+      return this.teamState();
+    },
+    // One member paused alone (the redesign's "Pause or remove one member"): Pause everyone's hold, for that member only.
+    // Its turns stop at once but one that waits on the owner's answer, and its running jobs read paused. Pausing it again
+    // changes nothing and keeps when it began.
+    "team.pauseMember": (p) => {
+      const bot = this.memberToPause(p.member);
+      if (!this.pausedAlone.has(bot)) {
+        this.pausedAlone.set(bot, { since: this.now(), stopped: this.jobs.filter((j) => j.bot === bot && j.stage === "working").map((j) => j.id) });
+        this.stopTurnsOf(bot);
+        this.broadcast({ event: "bots.update", bot });
+      }
+      return this.teamState();
+    },
+    "team.resumeMember": (p) => {
+      const bot = this.memberToPause(p.member);
+      if (this.pausedAlone.delete(bot)) {
+        this.broadcast({ event: "bots.update", bot });
+        if (!this.stoppedByPause(bot)) for (const key of Object.keys(this.queues)) if (splitKey(key)[0] === bot) this.startQueued(key);
       }
       return this.teamState();
     },
@@ -1667,5 +1731,15 @@ export function sharedHost(): MockHost {
   // Buddy answers through the coding agent on this computer: the shell's Buddy chat in the app, the stand-in agent in a
   // plain browser (src/sessions/host.ts). Its box's choices are kept past a restart in this page's storage (item 248), for
   // the chats that exist again at the next start (`lastsAcrossRuns`).
-  return (shared ??= new MockHost({ buddy: new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)) }));
+  // Item 304: which road answers is the person's choice in Settings › Buddy's AI (ownKey.ts): their own key, kept in the
+  // keychain by the shell, or the coding agent; Manut AI's hosted allowance stays "coming soon" here, since Practice has
+  // no backend to ask whether it is on.
+  if (shared) return shared;
+  const chooser = new ChoosingBuddy(new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)), new KeyBuddy(() => getHost()), {
+    choice: aiChoice,
+    keys: () => getHost().ownKeyStatus(),
+    hosted: async () => false,
+  });
+  onAiChoice(() => void chooser.pick());
+  return (shared = new MockHost({ buddy: chooser }));
 }

@@ -1,5 +1,6 @@
 // Pick up where the person left off after manut restarts (an update, a quit and reopen, a crash): one snapshot
-// under `manut.resume` in this computer's storage, with a version and a time. It holds the selected bot, and the
+// under `manut.resume` in this computer's storage, with a version and a time. In the desktop app the SESSIONS list part of it is
+// held by the app's process since item 218 (`coreSessions.ts`, `joinResume`), and the page's storage keeps the view alone. It holds the selected bot, and the
 // session or Home when one of them filled the main column, the right panel, the Plans full view, the composers' unsent text, and the SESSIONS list (agent,
 // folder, account, view, the agent's own conversation id, whether it was running, and the last messages of its
 // chat, which manut draws itself). These functions are pure; resumeBoot.ts reads, writes and applies them.
@@ -12,6 +13,7 @@ import { isObj } from "../lib/guards";
 import { boundWords, cutDraft } from "./draftCut";
 import { parseSavedRounds, type SavedRounds } from "../jobs/helperRestore";
 import { isDaemonId } from "../sessions/term/daemon";
+import { isWorkflowLevel, type WorkflowLevel } from "../workflows/level";
 
 export const RESUME_KEY = "manut.resume";
 export const RESUME_VERSION = 1;
@@ -124,6 +126,8 @@ export interface SavedSession {
   lane?: SavedLane;
   /** A lane a workflow started: the workflow's name (SessionRec `workflow`), so it keeps asking before every change. */
   workflow?: string;
+  /** Item 273: its workflow's level (SessionRec `workflowLevel`). */
+  workflowLevel?: WorkflowLevel;
   /** Helpers is on in the lane's box (SessionRec `helpers`, item 102e). */
   helpers?: true;
   /** The "Kit may reach" list under the chat's box (SessionRec `reach`, item 102k). */
@@ -273,6 +277,8 @@ function parseSession(v: unknown): SavedSession | null {
     const s = str(v[k], 200);
     if (s) out[k] = s;
   }
+  // item 273: a workflow's lane's level, only one a workflow may name; anything else leaves it asking every time
+  if (out.workflow && isWorkflowLevel(v.workflowLevel)) out.workflowLevel = v.workflowLevel;
   const shell = cleanShellId(v.shell);
   if (shell) out.shell = shell;
   const lane = parseLane(v.lane);
@@ -312,7 +318,10 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
   const drafts: Record<string, string> = {};
   for (const [k, d] of Object.entries(v.drafts)) if (k && typeof d === "string" && d) drafts[k] = cutDraft(d);
   const leftOut = shortOf(v.leftOut, drafts);
-  const session = typeof v.session === "string" && sessions.some((s) => s.id === v.session) ? v.session : null;
+  // A snapshot whose sessions the core holds (item 218) names the session shown without listing it: the store reads the view from
+  // here alone, and the core's list was saved with it in the same write.
+  const inCore = v.sessionsIn === SESSIONS_IN_CORE && sessions.length === 0;
+  const session = typeof v.session === "string" && (sessions.some((s) => s.id === v.session) || (inCore && SESSION_ID.test(v.session))) ? v.session : null;
   return {
     v: RESUME_VERSION,
     at: v.at,
@@ -329,6 +338,53 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
     sessions: sessions.map((s, n) => (n < MAX_CHATS ? s : withoutMessages(s))),
   };
 }
+
+/** The core's session list (item 218, `session_core/table.rs`) as `core_sessions` answers it. */
+export interface CoreList {
+  saved: boolean;
+  at: number;
+  list: unknown[];
+}
+
+/**
+ * The snapshot to restore when the core holds the session list (item 218): the view from the page's own storage (`raw`), and the
+ * sessions from the core, each read by the same `parseSession` as before. A snapshot that holds the list itself (one written
+ * before item 218, or after a save to the core failed, which carries no `sessionsIn`) wins when it is newer than the core's * list or the core has none yet, which is how the list first moves there. With no view saved, the core's sessions come back
+ * with an empty view.
+ */
+export function joinResume(raw: string | null | undefined, core: CoreList | null): ResumeSnap | null {
+  const own = parseResume(raw);
+  if (!core?.saved || !Number.isFinite(core.at) || !Array.isArray(core.list)) return own;
+  let view: Record<string, unknown> = { v: RESUME_VERSION, at: core.at, bot: null, drafts: {} };
+  if (own) {
+    try {
+      view = JSON.parse(raw!) as Record<string, unknown>;
+    } catch {
+      /* parseResume read it, so it parses */
+    }
+    if (view.sessionsIn !== SESSIONS_IN_CORE && own.at >= core.at) return own;
+  }
+  // the view joined with the core's list is checked against that list, as a snapshot that held its own always was
+  const { sessionsIn: _, ...rest } = view;
+  return parseResume(JSON.stringify({ ...rest, at: Math.max(own?.at ?? 0, core.at), sessions: core.list }));
+}
+
+/** Whether `raw` is a snapshot that leaves its sessions to the core (item 218): with the core unread it holds no list at all, which is
+ *  not the same as an empty one. */
+export function leavesListToCore(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    return (JSON.parse(raw) as { sessionsIn?: unknown } | null)?.sessionsIn === SESSIONS_IN_CORE;
+  } catch {
+    return false;
+  }
+}
+
+/** What a snapshot whose sessions the core holds says in `sessionsIn` (item 218); its own `sessions` are then empty. */
+export const SESSIONS_IN_CORE = "core";
+
+/** The snapshot as the page's storage keeps it once the core holds the list: the view alone (item 218). */
+export const viewOnly = (snap: ResumeSnap): ResumeSnap & { sessionsIn: typeof SESSIONS_IN_CORE } => ({ ...snap, sessions: [], sessionsIn: SESSIONS_IN_CORE });
 
 /** What the store restores once the bot list is known: a bot that is gone takes its panel, Plans view and
  *  draft with it (the app then opens the first bot as on a fresh start). */

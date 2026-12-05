@@ -2,10 +2,11 @@
 // OpenCode run): the + menu row with its mark, the Not installed line, a chat turn with the model, and the
 // approval card that offers only Deny and Allow once (OpenCode's "always" is a saved project rule, never shown).
 import { expect, test, type Page } from "@playwright/test";
+import { MOCK_PORT } from "./mockPort";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string): Promise<void> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);

@@ -14,12 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::Url;
 
-/// What a navigation is for: the page itself (its main frame, or a new window), or one of the page's frames.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Navigating {
-    Page,
-    Frame,
-}
+/// What a navigation is for, from the frame hook the outpost shares with the app's own windows.
+pub use crate::frame_hook::Navigating;
 
 /// What the guard refused since it was last asked: nothing, only frames of the page, or the page itself, which outweighs
 /// any frame.
