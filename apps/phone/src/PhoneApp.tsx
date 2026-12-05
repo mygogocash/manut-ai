@@ -64,6 +64,7 @@ export function PhoneApp({ s, words, setup, watch, clock }: { s: AppStrings; wor
         practice={null}
         cloud={setup.cloud}
         prefs={livePrefs}
+        offline={setup.offline}
         unpaired={
           vault.machines === 0 ? (
             <section className="pf-card-box" aria-labelledby="phone-try-title" data-testid="phone-try">

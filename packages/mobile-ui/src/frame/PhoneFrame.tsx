@@ -15,6 +15,7 @@ import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-ki
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ChatTitle } from "../chat/ChatTitle";
 import { CloudAccount } from "../cloud/CloudAccount";
+import { OfflineStorage } from "../offline/OfflineStorage";
 import { isCompanion } from "../chat/model";
 import { useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
@@ -291,6 +292,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
         <YourMac machines={machines} now={clock} />
         <CloudAccount />
+        <OfflineStorage />
         {unpaired}
       </BareFrame>
     );

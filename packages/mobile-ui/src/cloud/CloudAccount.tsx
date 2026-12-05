@@ -5,7 +5,8 @@
 //
 // What it keeps, it keeps in memory: the address being typed, the code until it has signed someone in, and the workspaces
 // as the API named them. The session itself is the transport's (the web's cookies, the phone's Keychain jar) and never
-// reaches this card. Apple sign-in waits for item 243.
+// reaches this card. Apple sign-in waits for item 243. Once the device holds no session (a sign-out, or the API's word that
+// it ended), the phone's sealed offline copy is deleted and its key wiped (item 345, `MobileHost.offline`).
 import { Banner, Button, Field } from "@manut/ui-kit";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useMobileHost } from "../host";
@@ -76,7 +77,16 @@ function codeWords(w: CloudWords, r: CloudRefusal): CodeError {
 }
 
 /** The card's state and what each press does, apart from the drawing, so a test can read it whole. */
-export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () => number = Date.now) {
+export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () => number = Date.now, forgetCopy?: () => Promise<unknown>) {
+  /** Deletes the phone's offline copy and wipes its key (item 345) once the device holds no session: after a sign-out, and
+   *  when the API says the session has ended. The copy was read under that session and is nobody's to read after it. */
+  async function signedOut(): Promise<void> {
+    try {
+      await forgetCopy?.();
+    } catch {
+      // The store answers every call; a throw is a store that is not there, which keeps nothing.
+    }
+  }
   const [phase, setPhase] = useState<CloudPhase>({ name: "checking" });
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -122,7 +132,11 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     if (!live.current || mine !== seq.current) return;
     if (!result.ok) setPhase({ name: "unreachable", offline: offline(result.refusal) });
     else if (result.value.signedIn) setPhase({ name: "in", workspaces: result.value.workspaces });
-    else setPhase(result.value.emailSignIn ? { name: "out" } : { name: "off" });
+    else {
+      // Signed out on the API's word (a session it ended, or none on this device): no copy outlives it.
+      void signedOut();
+      setPhase(result.value.emailSignIn ? { name: "out" } : { name: "off" });
+    }
   }
 
   // Reads who is signed in once, when the card first shows.
@@ -277,12 +291,15 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     return once("signOut", async () => {
       setSignOutError(null);
       const result = await client.signOut();
+      // The copy goes with the session, whether or not the card is still on the screen to say so.
+      if (result.ok) await signedOut();
       if (!live.current) return;
       if (!result.ok) {
         // A connection that dropped after the server's answer can have emptied the jar already, so the card is made to match
         // the jar and not left offering Sign out for a session that is gone.
-        if (offline(result.refusal) && (await client.jarEmpty()) && live.current) {
-          setPhase({ name: "out" });
+        if (offline(result.refusal) && (await client.jarEmpty())) {
+          await signedOut();
+          if (live.current) setPhase({ name: "out" });
           return;
         }
         setSignOutError(offline(result.refusal) ? w.signOutOffline : w.signOutFailed);
@@ -303,12 +320,13 @@ export type CloudAccountState = ReturnType<typeof useCloudAccount>;
 
 /** The card, drawn from the host's cloud transport, or nothing when the host has none. */
 export function CloudAccount({ words = cloudEn, clock }: { words?: CloudWords; clock?: () => number }) {
-  const { cloud } = useMobileHost();
+  const { cloud, offline: copy } = useMobileHost();
   // One client for as long as the host keeps its transport.
   const client = useMemo(() => (cloud ? cloudClient(cloud) : null), [cloud]);
   // Keyed by the client, so a host that changes its transport gets a card that checks again from the start.
   if (!client) return null;
-  return <AccountCard key={keyOf(client)} client={client} w={words} {...(clock ? { clock } : {})} />;
+  const forgetCopy = copy ? () => copy.clear() : undefined;
+  return <AccountCard key={keyOf(client)} client={client} w={words} {...(clock ? { clock } : {})} {...(forgetCopy ? { forgetCopy } : {})} />;
 }
 
 const keys = new WeakMap<CloudClient, number>();
@@ -324,8 +342,8 @@ function keyOf(client: CloudClient): number {
   return key;
 }
 
-function AccountCard({ client, w, clock }: { client: CloudClient; w: CloudWords; clock?: () => number }) {
-  const a = useCloudAccount(client, w, clock);
+function AccountCard({ client, w, clock, forgetCopy }: { client: CloudClient; w: CloudWords; clock?: () => number; forgetCopy?: () => Promise<unknown> }) {
+  const a = useCloudAccount(client, w, clock, forgetCopy);
   const { phase, busy } = a;
   const submitEmail = (event: FormEvent) => {
     event.preventDefault();
