@@ -10,8 +10,8 @@ export const team: Record<keyof typeof en, string> = {
   "team.line.working": "いま作業中",
   "team.line.pausedSince": "{since}から一時停止中。新しい作業は始めません。",
   "team.line.paused": "一時停止中。新しい作業は始めません。",
-  "team.line.pausedByYou": "あなたが一時停止中。新しい作業は始めません。",
-  "team.line.pausedByYouSince": "{since}からあなたが一時停止中。新しい作業は始めません。",
+  "team.line.pausedByYou": "あなたが一時停止にしています。新しい作業は始めません。",
+  "team.line.pausedByYouSince": "{since}からあなたが一時停止にしています。新しい作業は始めません。",
   "team.line.stuck": "前回の仕事が途中で止まりました。",
   "team.line.idleLast": "いまはやることがありません。最後の仕事：{when}。",
   "team.line.idle": "いまはやることがありません。",
@@ -72,6 +72,7 @@ export const team: Record<keyof typeof en, string> = {
   // pausing one member from its menu, or resuming it (the redesign's "Pause or remove one member")
   "team.pauseOne.paused": "{name}を一時停止しました。{name}は次の安全なところで止まり、再開するまで新しい作業を始めません。{name}がすでに頼んだことは「対応が必要」で答えられます。",
   "team.pauseOne.resumed": "{name}が仕事に戻りました。",
+  "team.pauseOne.resumedHeld": "{name}の一時停止を解除しましたが、全員の一時停止はまだ続いています。全員を再開すると{name}も作業を始めます。",
   "team.pauseOne.failed": "{name}を一時停止できませんでした。{why}",
   "team.pauseOne.resumeFailed": "{name}を再開できませんでした。{why}",
   "team.pauseOne.refused": "{name}は一時停止中です。先に{name}を再開してください。",

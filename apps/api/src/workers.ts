@@ -153,7 +153,7 @@ export type WorkerRun =
   /// Pause everyone stopped the job once it had started (item 239): at a step of its attempt, or at the pass-on to the
   /// next member, which starts nothing while paused. Nothing went wrong, so it is not a failure.
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "cancelled";
-    reason: "team_paused" }
+    reason: "team_paused" | "member_paused" }
   /// The member asked the owner for an approval and stopped: the request's id and kind. Approving it sends the write.
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "asked"; requestId: string;
     kind: string }
@@ -195,15 +195,15 @@ export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options:
       // The job's first attempt is refused as the run is. Once one member has passed the job on, the run did start,
       // so the refusal is how it ended: a pause cancelled it, anything else failed it.
       if (passedFrom === undefined) return started;
-      if (started.error === "team_paused") {
-        return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: "team_paused" };
+      if (started.error === "team_paused" || started.error === "member_paused") {
+        return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: started.error };
       }
       return { ok: true, taskId, member, ...by, outcome: "failed", reason: started.error };
     }
     const worked = await work(env, workerPort(env, started.job, options), member, job, inputs, passedFrom !== undefined);
     if (worked.outcome === "done") return { ok: true, taskId, member, ...by, outcome: "done", draft: worked.draft };
-    if (worked.outcome === "failed" && worked.reason === "team_paused") {
-      return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: "team_paused" };
+    if (worked.outcome === "failed" && (worked.reason === "team_paused" || worked.reason === "member_paused")) {
+      return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: worked.reason };
     }
     if (worked.outcome === "failed") return { ok: true, taskId, member, ...by, outcome: "failed", reason: worked.reason };
     if (worked.outcome === "asked") {
@@ -376,7 +376,11 @@ async function appendBooks(port: WorkerPort, month: string, steps: Steps): Promi
     return steps.fail(asked.error, asked);
   }
   const closed = await port.report([{ type: "turnCompleted", status: "completed" }]);
-  if (!closed.ok) return steps.fail(closed.error, closed);
+  // A pause that lands after the request was stored refuses this report, but the request is the owner's to decide: the
+  // ordinary failure cleanup would end the attempt and supersede it, so the attempt goes on to wait for the owner.
+  const pausedWithRequest = !closed.ok && asked.value.outcome !== "draft_only" &&
+    (closed.error === "team_paused" || closed.error === "member_paused");
+  if (!closed.ok && !pausedWithRequest) return steps.fail(closed.error, closed);
   if (asked.value.outcome === "draft_only") {
     const finished = await port.finish("done");
     if (!finished.ok) return { outcome: "failed", reason: finished.error };

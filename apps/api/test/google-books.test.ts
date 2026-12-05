@@ -8,6 +8,7 @@ import { dispatchAction } from "../src/broker-actions";
 import { dispatchApproved } from "../src/job-flow";
 import { bangkokMonth } from "../src/model-price";
 import { type Payment } from "../src/pilot-store";
+import { runWorker } from "../src/workers";
 import type { ActionProposalJSON } from "../src/task-object";
 import { CLIENT_ID } from "./google-fake";
 import {
@@ -155,6 +156,31 @@ describe("a month of the books, asked, approved once and sent once", () => {
     expect(entries.filter((entry) => entry.action === "google.sheet_created")).toHaveLength(1);
     holdsNoToken(JSON.stringify(entries));
     holdsNoToken(world.logged.join("\n"));
+  });
+
+  it("leaves the request answerable when Ton is paused alone between asking and reporting", async () => {
+    const { shop, owner } = await readyShop();
+    const month = lastMonth();
+    await paidIn(shop, month, [{ orderRef: "SP-10", amountSatang: 25_000 }]);
+    // The owner pauses Ton the moment its request is stored, before Ton reports the turn complete.
+    let paused = false;
+    const flags = async () => {
+      if (!paused && (await openApprovals(owner.headers)).length > 0) {
+        expect((await sendJson("/v1/team/member/pause", { method: "POST", headers: owner.headers,
+          body: { member: "ton" } })).status).toBe(200);
+        paused = true;
+      }
+      return { officeCloud: true, officeExternalWrites: true };
+    };
+    const run = await runWorker(googleEnv, { tenant: shop.tenant, member: "ton", job: { kind: "books_sheet", month },
+      startedBy: { kind: "operator", email: "ops@manut.test" } }, { flags });
+    expect(run).toMatchObject({ ok: true, member: "ton", outcome: "asked", requestId: expect.any(String) });
+    // The attempt waits for the owner, so the request was not superseded and the owner's yes still sends it once.
+    const [listed] = await openApprovals(owner.headers);
+    expect(listed?.record).toMatchObject({ status: "pending" });
+    expect(await decide(owner.headers, listed!.record.request.id)).toMatchObject({ status: 200,
+      body: { result: { ok: true }, action: "confirmed" } });
+    expect(world.google.appends()).toHaveLength(1);
   });
 
   it("keeps Ton's open ask answerable while Ton is paused alone, and starts nothing new for Ton until resumed", async () => {

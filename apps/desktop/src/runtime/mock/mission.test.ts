@@ -433,6 +433,24 @@ describe("Pause one member (the redesign's team flow)", () => {
     expect(starts()).toBe(2);
   });
 
+  it("keeps a queued message when its member is paused again before the deferred start runs", async () => {
+    const { rt, events } = await open();
+    const starts = () => events.filter((e) => e.event === "turn.start" && e.bot === "pim").length;
+    await rt.request("chat.send", { bot: "pim", text: "first" });
+    await vi.advanceTimersByTimeAsync(200);
+    await rt.request("chat.send", { bot: "pim", text: "second" });
+    await rt.request("team.pauseMember", { member: "pim" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    // Resume schedules the queued start for a later tick, and the owner pauses again in the same breath, before it runs.
+    await rt.request("team.resumeMember", { member: "pim" });
+    await rt.request("team.pauseMember", { member: "pim" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(starts()).toBe(1);
+    await rt.request("team.resumeMember", { member: "pim" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(starts()).toBe(2);
+  });
+
   it("never pauses Buddy alone, nor a member it does not have", async () => {
     const { rt } = await open();
     for (const member of ["buddy", "nobody"]) {

@@ -1024,6 +1024,8 @@ function teamRemove(member, approval) {
   }
   team.kept.set(member, { display_name: bots[member].display_name, description: bots[member].description, bot: { ...bots[member] } });
   delete bots[member];
+  // Removal clears the member's own pause, as the API's removal does, so adding it again brings it back working.
+  aloneNow().delete(member);
   broadcast({ event: "bots.update", bot: member });
   return teamState();
 }

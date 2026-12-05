@@ -880,7 +880,12 @@ export class MockHost {
   private startQueued(key: string): void {
     if (this.turns[key]) return;
     const next = this.queues[key]?.shift();
-    if (next !== undefined) this.soon(() => !this.turns[key] && this.startTurn(key, next));
+    if (next === undefined) return;
+    this.soon(() => {
+      // A pause that lands before this tick keeps the message queued, at the front, for the next resume.
+      if (this.stoppedByPause(splitKey(key)[0])) (this.queues[key] ??= []).unshift(next);
+      else if (!this.turns[key]) this.startTurn(key, next);
+    });
   }
 
   private scriptNormal(key: string): void {

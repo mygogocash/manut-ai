@@ -402,6 +402,24 @@ describe("a job that is not the member's", () => {
       outcome: "done" })]);
   });
 
+  it("is cancelled, not failed, when the owner pauses the next member alone at the pass-on", async () => {
+    const s = await shop();
+    // The owner pauses Ton alone the moment Nam's attempt has ended, before Ton's would start.
+    let paused = false;
+    const flags: JobFlags = async () => {
+      if (!paused && (await jobAudit(s)).some((entry) => entry.action === "attempt.ended")) {
+        const written = await tenantCall(bindings, s.tenant, "/routines/team/member", { method: "POST",
+          headers: { "content-type": "application/json", "x-routines": "1" },
+          body: JSON.stringify({ tenant: s.tenant, member: "ton", paused: true, nowMs: Date.now(), actor: OPS }) });
+        expect(written.status).toBe(200);
+        paused = true;
+      }
+      return { officeCloud: true, officeExternalWrites: true };
+    };
+    expect(await run(s, "nam", { kind: "daily_summary" }, { flags })).toEqual({ ok: true, taskId: expect.any(String),
+      member: "ton", passedFrom: "nam", outcome: "cancelled", reason: "member_paused" });
+  });
+
   it("goes to Nam when a reply is asked of Pim", async () => {
     const s = await shop();
     const messageId = await customerWrites(s, "Are you open today?");

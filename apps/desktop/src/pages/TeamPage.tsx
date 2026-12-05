@@ -861,8 +861,10 @@ function ShopTeam({ shop }: { shop: string | null }) {
     setError(null);
     setSaved(false);
     try {
-      settled(await (paused ? s.teamResumeMember(name) : s.teamPauseMember(name)));
-      sayToast(t(paused ? "team.pauseOne.resumed" : "team.pauseOne.paused", { name: displayName }));
+      const next = await (paused ? s.teamResumeMember(name) : s.teamPauseMember(name));
+      settled(next);
+      // Resuming one member while Pause everyone is still on does not put it back to work, so the toast must not say it did.
+      sayToast(t(paused ? (next.paused ? "team.pauseOne.resumedHeld" : "team.pauseOne.resumed") : "team.pauseOne.paused", { name: displayName }));
     } catch (e) {
       const why = e instanceof Error ? e.message : String((e as { message?: unknown })?.message ?? e);
       setError(t(paused ? "team.pauseOne.resumeFailed" : "team.pauseOne.failed", { name: displayName, why }));
