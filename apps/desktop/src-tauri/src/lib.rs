@@ -15,6 +15,7 @@ mod buddy_chat;
 mod claude_usage;
 mod terminal_status;
 mod credits;
+mod csv_save;
 mod computer;
 mod custom_agents;
 mod disk;
@@ -49,10 +50,12 @@ mod mcp_servers;
 mod move_project;
 mod omp_asks;
 mod outside_use;
+mod own_key;
 mod past_chats;
 mod zst;
 mod import_past;
 mod new_project;
+mod repo_clone;
 mod project_icon;
 mod project_files;
 mod project_notes;
@@ -131,6 +134,8 @@ struct Shell {
     /// Buddy's chats through the person's own coding agent (buddy_chat.rs), kept apart from the coding sessions' so a
     /// coding session's reset never stops one and the page can send them only what a conversation needs.
     buddy: Arc<ChatSessions>,
+    /// Buddy's answers through the person's own AI key (own_key.rs), so Stop can end one.
+    own_key: Arc<own_key::Chats>,
     /// The lanes' previews (preview.rs): each a project's dev server, started by the page in a lane's own folder.
     previews: Arc<preview::Previews>,
     /// Every event of each SESSIONS chat, kept with its place and a cursor, in memory and on disk (item 217,
@@ -1658,6 +1663,15 @@ async fn project_new(path: String) -> Result<new_project::Made, String> {
     tauri::async_runtime::spawn_blocking(move || new_project::make(&home, &path)).await.map_err(|e| e.to_string())?
 }
 
+/// An existing project opened from GitHub (item 258, repo_clone.rs): the repository `url` (a GitHub address or `owner/repo`, read into
+/// an owner and a name, never passed on as typed) cloned into the folder at `path` in the person's home, by the app's own git with a
+/// fixed argument list. Reads the repository and writes only that folder.
+#[tauri::command]
+async fn project_clone(url: String, path: String) -> Result<new_project::Made, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || repo_clone::clone(&home, &url, &path)).await.map_err(|e| e.to_string())?
+}
+
 /// The ask to make the GitHub repository `name` from the new project at `folder`, private unless `public` (review.rs `ask_repo`):
 /// the exact `gh repo create` line, or why it cannot be made. Writes nothing; pushes nothing, ever.
 #[tauri::command]
@@ -2134,11 +2148,61 @@ async fn buddy_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether a key is kept for each provider Buddy can answer through (own_key.rs): `{openai, anthropic}` as booleans.
+/// The keys never come back to the page.
+#[tauri::command]
+async fn own_key_status() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(own_key::status).await.map_err(|e| e.to_string())?
+}
+
+/// Keep the key the person pasted for `provider` in the keychain, replacing one kept before. Not a key of that
+/// provider's shape: `refused`.
+#[tauri::command]
+async fn own_key_save(provider: String, key: String) -> Result<(), String> {
+    // wiped when this command is done with it
+    let key = Zeroizing::new(key);
+    tauri::async_runtime::spawn_blocking(move || own_key::save(&provider, &key)).await.map_err(|e| e.to_string())?
+}
+
+/// Remove the key kept for `provider`.
+#[tauri::command]
+async fn own_key_clear(provider: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || own_key::clear(&provider)).await.map_err(|e| e.to_string())?
+}
+
+/// Ask `provider` whether the key kept for it is good, with a request that costs nothing: `ok`, `none` or a reason
+/// (`bad_key`, `no_credit`, `busy`, `model`, `offline`, `failed`).
+#[tauri::command]
+async fn own_key_test(provider: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || own_key::test(&provider).map(String::from)).await.map_err(|e| e.to_string())?
+}
+
+/// Stream Buddy's answer to `lines` through the key kept for `provider`, with Buddy's instructions `system`. Events come
+/// on `on_event`: `{event:"delta", text}` and then one `{event:"done"}` or `{event:"error", kind}`.
+#[tauri::command]
+async fn own_key_chat(shell: State<'_, Shell>, provider: String, system: String, lines: Vec<own_key::Line>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    let chats = shell.own_key.clone();
+    tauri::async_runtime::spawn_blocking(move || own_key::chat(&chats, &provider, &system, &lines, move |out| {
+        let _ = on_event.send(out.wire());
+    }))
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Stop the answer `id` streaming through a key.
+#[tauri::command]
+async fn own_key_stop(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
+    shell.own_key.stop(id);
+    Ok(())
+}
+
 /// Stop every one of Buddy's chats: the page calls it before its first, since a reload keeps the shell and any chat
 /// the page before it started.
 #[tauri::command]
 async fn buddy_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let buddy = shell.buddy.clone();
+    // a reload leaves a reply that used the person's own key running, and no page would receive it
+    shell.own_key.stop_all();
     tauri::async_runtime::spawn_blocking(move || buddy.close_all()).await.map_err(|e| e.to_string())
 }
 
@@ -2264,6 +2328,21 @@ async fn session_reveal(cwd: String) -> Result<(), String> {
 #[tauri::command]
 async fn session_open_terminal(cwd: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || folder_open::open_terminal(&cwd)).await.map_err(|e| e.to_string())?
+}
+
+/// The activity log's "Download CSV" (item 237b): open the system's save dialog with a suggested file name and write `text` only to
+/// the path the person picked there. The page sends no path and holds no save permission; "cancelled" is the person closing
+/// the dialog. The dialog blocks, so it runs off the async runtime's threads.
+#[tauri::command]
+async fn save_csv_file(app: AppHandle, name: String, text: String) -> Result<csv_save::Saved, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        csv_save::save_with(&name, &text, |suggested| {
+            app.dialog().file().set_file_name(suggested).add_filter("CSV", &["csv"]).blocking_save_file().and_then(|p| p.into_path().ok())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The editors found on this computer, as (id, label), so the page offers only those (item 107).
@@ -2712,6 +2791,7 @@ pub fn run() {
                 sessions: Sessions::for_app(user_home().unwrap_or_default()),
                 chats,
                 buddy: ChatSessions::new(),
+                own_key: own_key::Chats::new(),
                 previews: preview::Previews::new(),
                 journal,
             });
@@ -2758,6 +2838,8 @@ pub fn run() {
                     shell.chats.close_all();
                 }
                 shell.buddy.close_all();
+                // a provider request outlives its page unless it is killed, and it spends the person's own key
+                shell.own_key.stop_all();
                 shell.previews.close_all();
                 shell.logins.cancel_all();
             }
@@ -2992,6 +3074,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         review_ask_merge_pull,
         review_ask_repo,
         project_new,
+        project_clone,
         review_settle,
         review_withdraw,
         session_main_moved,
@@ -3023,11 +3106,18 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         buddy_file_save,
         buddy_close,
         buddy_close_all,
+        own_key_status,
+        own_key_save,
+        own_key_clear,
+        own_key_test,
+        own_key_chat,
+        own_key_stop,
         session_reveal,
         session_open_terminal,
         editors_installed,
         session_open_in_editor,
         session_files_in_folder,
+        save_csv_file,
         past_chats_list,
         past_chats_recent,
         import_past_scan,

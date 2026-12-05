@@ -56,6 +56,7 @@ import {
   ROUTINE_SEED,
   SKILL_SEED,
   type BotSeed,
+  type HistorySeed,
 } from "./seed";
 import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
 import { PracticePeople, type PeopleResult } from "./people";
@@ -65,6 +66,7 @@ import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
 import { PracticeVault, type VaultResult } from "./vault";
 import { AgentBuddy, fileLine, NO_AGENTS, pageKeeping, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
+import { aiChoice, ChoosingBuddy, KeyBuddy, onAiChoice } from "../ownKey";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t } from "../../i18n";
@@ -277,9 +279,9 @@ export class MockHost {
     const boot = this.now();
     this.bots = Object.fromEntries(BOT_SEED.map((b) => [b.name, { ...b, running: false }]));
     // Buddy's welcome is said in the person's language, and says how Buddy answers
-    const seeded = (name: string): readonly (readonly ["user" | "assistant", string, number])[] => (name === "buddy" ? [["assistant", t("buddy.hello"), 3600]] : (HISTORY_SEED[name] ?? []));
+    const seeded = (name: string): readonly HistorySeed[] => (name === "buddy" ? [["assistant", t("buddy.hello"), 3600]] : (HISTORY_SEED[name] ?? []));
     this.history = Object.fromEntries(
-      BOT_SEED.map((b) => [b.name, seeded(b.name).map(([role, text, ago], i) => ({ id: `seed-${b.name}-${i}`, role, text, ts: boot - ago }))]),
+      BOT_SEED.map((b) => [b.name, seeded(b.name).map(([role, text, ago, job], i) => ({ id: `seed-${b.name}-${i}`, role, text, ts: boot - ago, ...(job ? { job: { ...job } } : {}) }))]),
     );
     // Buddy's model is whatever answers it, the person's own coding agent; it has no reasoning level of the demo's
     this.models = Object.fromEntries(
@@ -311,6 +313,7 @@ export class MockHost {
         costSatang: j.costSatang,
         tookSeconds: j.tookSeconds,
         trace: j.trace.map((t) => ({ ...t })),
+        ...(j.draft ? { draft: j.draft } : {}),
       };
     });
     this.activity = ACTIVITY_SEED.map(({ ago, ...e }) => ({ ...e, text: e.text ? { ...e.text } : null, at: boot - ago }));
@@ -1665,5 +1668,15 @@ export function sharedHost(): MockHost {
   // Buddy answers through the coding agent on this computer: the shell's Buddy chat in the app, the stand-in agent in a
   // plain browser (src/sessions/host.ts). Its box's choices are kept past a restart in this page's storage (item 248), for
   // the chats that exist again at the next start (`lastsAcrossRuns`).
-  return (shared ??= new MockHost({ buddy: new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)) }));
+  // Item 304: which road answers is the person's choice in Settings › Buddy's AI (ownKey.ts): their own key, kept in the
+  // keychain by the shell, or the coding agent; Manut AI's hosted allowance stays "coming soon" here, since Practice has
+  // no backend to ask whether it is on.
+  if (shared) return shared;
+  const chooser = new ChoosingBuddy(new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)), new KeyBuddy(() => getHost()), {
+    choice: aiChoice,
+    keys: () => getHost().ownKeyStatus(),
+    hosted: async () => false,
+  });
+  onAiChoice(() => void chooser.pick());
+  return (shared = new MockHost({ buddy: chooser }));
 }

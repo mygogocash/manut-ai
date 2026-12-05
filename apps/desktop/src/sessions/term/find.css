@@ -67,7 +67,7 @@
 /* Aa and .*: the letters themselves are the icon; on, they take the segmented control's fill */
 .tfind-opt {
   width: 24px;
-  font: 600 var(--fs-11) var(--mono);
+  font: 600 var(--fs-12) var(--mono);
   letter-spacing: -0.02em;
 }
 /* on: a fill and a hairline that show on the popover in both themes (the segmented fill is the popover's own white

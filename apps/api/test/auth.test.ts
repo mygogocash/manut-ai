@@ -481,7 +481,7 @@ describe("device sessions", () => {
     })).status).toBe(401);
   });
 
-  it("expires the refresh record together with its verified access record", async () => {
+  it("removes only the access record of an expired access token, so its refresh grant still renews", async () => {
     const response = await exchange(await mintIdentity(await validClaims({ sub: `expiry-${freshID()}` })));
     expect(response.status).toBe(200);
     const session = await response.json() as { accessToken: string; refreshToken: string };
@@ -496,7 +496,10 @@ describe("device sessions", () => {
     expect((await SELF.fetch("https://test/v1/tasks/expired-fixture", {
       headers: { authorization: `Bearer ${session.accessToken}` },
     })).status).toBe(401);
-    expect(await runInDurableObject(auth, (_instance, state) => state.storage.get(`srt:${refreshHash}`))).toBeUndefined();
+    expect(await runInDurableObject(auth, (_instance, state) => state.storage.get(`sat:${accessHash}`))).toBeUndefined();
+    expect(await runInDurableObject(auth, (_instance, state) => state.storage.get(`srt:${refreshHash}`))).toBeDefined();
+    expect((await SELF.fetch("https://test/v1/auth/refresh", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refreshToken: session.refreshToken, deviceId: "device-1" }) })).status).toBe(200);
   });
 
   it("denies older records after a wipe and permits a fresh sign-in without affecting another tenant", async () => {

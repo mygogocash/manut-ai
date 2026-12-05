@@ -8,8 +8,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
 import { chatOpen, homeAsk, openHistory } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
   await new Promise<void>((res, rej) => {
@@ -167,6 +168,8 @@ test("pinned chats are put in order with Alt+Down and Alt+Up on the focused row,
   await page.keyboard.press("Alt+ArrowDown");
   await expect.poll(pinned).toEqual([TITLES[1], TITLES[0], TITLES[2]]);
   await expect(first).toBeFocused();
+  // the move is said aloud: the chat, its new place and how many are pinned
+  await expect(page.getByTestId("pin-move-live")).toHaveText(`${TITLES[0]} moved to place 2 of 3 among the pinned chats`);
   await page.keyboard.press("Alt+ArrowDown");
   await expect.poll(pinned).toEqual([TITLES[1], TITLES[2], TITLES[0]]);
   await expect(first).toBeFocused();
