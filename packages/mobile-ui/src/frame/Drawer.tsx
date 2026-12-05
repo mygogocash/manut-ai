@@ -9,11 +9,10 @@
 // The design's Search and My team rows are left out: the phone has neither page, and a page a person cannot use is left
 // out of their menu, not greyed (the design system's No permission pattern). New chat shows only where a Mac lets this
 // phone start one, which the app's Answer level never does (answerOnly.ts).
-import { Button } from "@manut/ui-kit";
+import { BrandMark, Button } from "@manut/ui-kit";
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import type { MacStrings } from "../../../web/src/app/strings";
-import { BrandMark } from "../../../web/src/ui/marks";
-import { fill, type FrameWords } from "../strings";
+import type { MacStrings } from "../strings/mac";
+import { fill, type FrameWords } from "../strings/frame";
 import { keepTab } from "./AskSheet";
 import { MemberFace } from "./Face";
 import { useSwipe } from "./hooks";

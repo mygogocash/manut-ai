@@ -4,10 +4,10 @@
 import type { ChatRow, ChatState, MacRemote, MacView, Machines } from "@manut/machine-client";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { whenText } from "../../web/src/ui/owner";
+import { whenText } from "@manut/format";
 import { MacNotes, ManutPage, NeedsPage } from "../src/frame/Pages";
 import { chatsOf, type PhoneChat } from "../src/frame/model";
-import { fill, phoneStrings, phoneWords } from "../src/strings";
+import { fill, phoneStrings, phoneWords } from "./words";
 
 const s = phoneStrings();
 const m = s.mac;

@@ -8,14 +8,13 @@
 // person is: which page, whether the drawer is out, and which sheet, if any, is up.
 //
 // Before a Mac is paired there is no chat to open: the bare frame holds the Your Mac page's pairing screen, as before.
+// The Your Mac page itself (pairing, the Macs and their controls) is the host's (host.tsx `YourMac`).
 import type { MacBackend } from "@manut/machine-client";
-import { Button, Skeleton, Tag, ToastShelf, useToasts } from "@manut/ui-kit";
+import { BrandMark, Button, Skeleton, Tag, ToastShelf, useToasts } from "@manut/ui-kit";
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { MacTab, useMachines } from "../../../web/src/app/mac/MacTab";
-import type { PracticeBackend } from "../../../web/src/app/mac/practice";
-import type { AppStrings } from "../../../web/src/app/strings";
-import { BrandMark } from "../../../web/src/ui/marks";
-import type { PhoneWords } from "../strings";
+import { useMobileHost } from "../host";
+import { useMachines } from "../mac/useMachines";
+import type { MobileStrings, MobileWords } from "../strings/frame";
 import { AskSheet } from "./AskSheet";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
@@ -43,12 +42,12 @@ import "./frame.css";
 export const SETTLE_MS = 4000;
 
 export interface FrameProps {
-  s: AppStrings;
-  words: PhoneWords;
+  s: MobileStrings;
+  words: MobileWords;
   /** The live backend, or Practice mode's pretend Mac. */
   backend: MacBackend;
-  /** Set while this is Practice mode: the pretend Mac, for the pages that say so. */
-  practice: PracticeBackend | null;
+  /** Whether this is Practice mode, for the tag that says so. The host's Your Mac page knows the pretend Mac itself. */
+  practice: boolean;
   /** The clock, in milliseconds. `Date.now` in the app; a test hands its own. */
   clock?: () => number;
   /** A note under the top bar for as long as it is shown (Practice mode's, with the way out of it). */
@@ -78,6 +77,7 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
   const m = s.mac;
   const f = words.frame;
   const machines = useMachines(backend);
+  const { YourMac } = useMobileHost();
   const wide = useWide();
   const keyboard = useKeyboardInset();
   const now = useNow(clock);
@@ -200,7 +200,7 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
   if (entries.length === 0) {
     return (
       <BareFrame {...(bar ? { bar } : {})}>
-        <MacTab s={s} backend={backend} machines={machines} practice={practice} now={clock} />
+        <YourMac machines={machines} now={clock} />
         {unpaired}
       </BareFrame>
     );
@@ -237,7 +237,7 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {
-    content = <MorePage s={s} machines={machines} backend={backend} practice={practice} now={clock} />;
+    content = <MorePage machines={machines} now={clock} />;
   } else if (page.kind === "new") {
     content = <NewPage m={m} machines={machines} done={() => go({ kind: "manut" })} />;
   } else {

@@ -3,11 +3,11 @@
 // keyboard; the moves of docs/motion.md and no move of its own. The screenshots (the report) are what show how it looks; this
 // is what keeps a later edit from breaking what they showed.
 import { describe, expect, it } from "vitest";
-import appCss from "../../../packages/ui-kit/app.css?raw";
-import motionCss from "../../../packages/ui-kit/motion.css?raw";
-import typeScaleCss from "../../../packages/ui-kit/type-scale.css?raw";
-import tokensCss from "../../desktop/src/theme/tokens.css?raw";
-import controlsCss from "../../../packages/ui-kit/controls.css?raw";
+import appCss from "../../ui-kit/app.css?raw";
+import motionCss from "../../ui-kit/motion.css?raw";
+import typeScaleCss from "../../ui-kit/type-scale.css?raw";
+import tokensCss from "../../../apps/desktop/src/theme/tokens.css?raw";
+import controlsCss from "../../ui-kit/controls.css?raw";
 import frameCss from "../src/frame/frame.css?raw";
 import { FOLD_LINES } from "../src/frame/model";
 
