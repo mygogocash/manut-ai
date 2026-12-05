@@ -20,7 +20,7 @@ import { scriptText } from "./previewRun";
 import { noteReads, resetPreview } from "./preview";
 import { kitProjects, noteBlocked, projectOf, updateKitProjects, type KitProject } from "./project";
 import { keyFiles, keysAfter, type SavedKeys } from "./secrets";
-import { DEFAULT_KIT_LEVEL, type KitLevel } from "@manut/member-grants";
+import { DEFAULT_KIT_LEVEL, KIT_LEVELS, type KitLevel } from "@manut/member-grants";
 import { changes } from "../lib/changes";
 
 /** Where a session's ask is asked: its chat, the folder the dial reads as inside (`root`: where the session works, a lane's own
@@ -39,15 +39,27 @@ export interface AskContext {
   /** A lane a workflow started (src/workflows/), which nobody may be watching: the dial reads its asks at the most careful level,
    *  Asks every time, with no kept rule, whatever the project's dial says. */
   careful?: boolean;
+  /** Item 273: a careful lane's own level, as its workflow's file names it; none: Asks every time. Read under the project's
+   *  dial (`workflowLevel`), never above it. */
+  level?: KitLevel;
 }
+
+/** The level a workflow's lane reads its asks at (item 273): the lower of the level its file names (none: Asks every time) and
+ *  the project's own dial, so a workflow never lets Kit do alone what the person would not let it do by hand there. */
+export const workflowLevel = (own: KitLevel | undefined, project: KitLevel): KitLevel => {
+  const at = (l: KitLevel) => KIT_LEVELS.indexOf(l);
+  const mine = own ?? DEFAULT_KIT_LEVEL;
+  return at(mine) <= at(project) ? mine : project;
+};
 
 /** The project's folder: where its settings are kept, which is also the folder Kit's panel names. */
 const projectRoot = (ctx: AskContext): string => ctx.project ?? ctx.root;
 
-/** The project's settings as the dial reads them for this ask: a careful lane's at the lowest level and with no kept rule. */
+/** The project's settings as the dial reads them for this ask: a careful lane's at its workflow's level under the project's
+ *  (item 273; none: the lowest) and with no kept rule. */
 const projectFor = (ctx: AskContext): KitProject => {
   const p = projectOf(kitProjects(), projectRoot(ctx));
-  return ctx.careful ? { ...p, level: DEFAULT_KIT_LEVEL, rules: [] } : p;
+  return ctx.careful ? { ...p, level: workflowLevel(ctx.level, p.level), rules: [] } : p;
 };
 
 /** How Kit's dial settled an ask by itself, for its card's settled line. */

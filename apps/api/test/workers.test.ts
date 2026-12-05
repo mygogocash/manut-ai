@@ -402,6 +402,24 @@ describe("a job that is not the member's", () => {
       outcome: "done" })]);
   });
 
+  it("is cancelled, not failed, when the owner pauses the next member alone at the pass-on", async () => {
+    const s = await shop();
+    // The owner pauses Ton alone the moment Nam's attempt has ended, before Ton's would start.
+    let paused = false;
+    const flags: JobFlags = async () => {
+      if (!paused && (await jobAudit(s)).some((entry) => entry.action === "attempt.ended")) {
+        const written = await tenantCall(bindings, s.tenant, "/routines/team/member", { method: "POST",
+          headers: { "content-type": "application/json", "x-routines": "1" },
+          body: JSON.stringify({ tenant: s.tenant, member: "ton", paused: true, nowMs: Date.now(), actor: OPS }) });
+        expect(written.status).toBe(200);
+        paused = true;
+      }
+      return { officeCloud: true, officeExternalWrites: true };
+    };
+    expect(await run(s, "nam", { kind: "daily_summary" }, { flags })).toEqual({ ok: true, taskId: expect.any(String),
+      member: "ton", passedFrom: "nam", outcome: "cancelled", reason: "member_paused" });
+  });
+
   it("goes to Nam when a reply is asked of Pim", async () => {
     const s = await shop();
     const messageId = await customerWrites(s, "Are you open today?");
@@ -483,6 +501,16 @@ describe("POST /v1/admin/workers/run", () => {
     expect((await routines(paused, "/routines/team", { paused: false, nowMs: Date.now() })).status).toBe(200);
     expect((await admin("POST", "/v1/admin/workers/run", { tenant: paused.tenant, member: "pim", job: post })).status)
       .toBe(200);
+
+    // A member the owner paused alone starts nothing new, and the others still do.
+    const one = await shop();
+    expect((await routines(one, "/routines/team/member", { member: "pim", paused: true, nowMs: Date.now() })).status)
+      .toBe(200);
+    expect(await admin("POST", "/v1/admin/workers/run", { tenant: one.tenant, member: "pim", job: post }))
+      .toEqual({ status: 409, body: { error: "member_paused" } });
+    expect(await indexed(one)).toEqual([]);
+    expect((await admin("POST", "/v1/admin/workers/run", { tenant: one.tenant, member: "ton",
+      job: { kind: "daily_summary" } })).status).toBe(200);
 
     // A shop with Nam alone on its team takes no job from Pim. Members are the owner's to add and remove (item 237e), so the
     // record is written here as the owner's removals would leave it.

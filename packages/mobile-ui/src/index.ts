@@ -16,3 +16,4 @@ export {
 } from "./cloud/client";
 export { CloudAccount, codeFrom, normalizeEmail, useCloudAccount, type CloudPhase } from "./cloud/CloudAccount";
 export { cloudEn, type CloudWords } from "./strings/cloud";
+export type { MobilePrefsStore } from "./prefsSchema";

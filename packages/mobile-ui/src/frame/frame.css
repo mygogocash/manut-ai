@@ -430,8 +430,12 @@
 
 /* ---- the drawer ----------------------------------------------------------------------------------------------------- */
 .pf-drawer {
-  background: var(--side);
+  /* Translucent and blurred, as the shell's other floating surfaces are (item 339); solid again below, for a person who asked for
+     less transparency. */
+  background: var(--glass-bg);
   color: var(--ink);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
 }
 /* On a tablet it stays open beside the page. */
 .pf-drawer.side {
@@ -606,6 +610,123 @@
   border-radius: 50%;
   background: var(--aui-warning);
 }
+/* Blue means Working and nothing else (Gate G1): a chat that is working, still, as a dot of its own state. */
+.pf-dot-work {
+  background: var(--bluei);
+}
+.pf-day-icon {
+  display: inline-flex;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.pf-day-sub {
+  padding-top: 8px;
+  font-size: var(--fs-11);
+}
+.pf-chats {
+  padding-top: 16px;
+}
+.pf-seeall {
+  color: var(--mut);
+}
+.pf-said {
+  margin: 0;
+  padding: 4px 12px;
+  color: var(--mut);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+}
+
+/* A chat the drawer can swipe: its row slides left over what it offers (Pin), on the stylesheet's one panel move. Closed, what
+   it offers is inert, so no Tab or screen reader finds it. The ask sheet never moves (`.pf-sheet`); this is the drawer's own. */
+.pf-swipe {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--rad);
+}
+.pf-swipe-acts {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  width: 84px;
+}
+.pf-act {
+  flex: 1 1 auto;
+  min-height: 44px;
+  border-radius: var(--rad);
+  background: var(--hov);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.45;
+}
+.pf-act:focus-visible,
+.pf-new:focus-visible,
+.pf-join-btn:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+}
+.pf-swipe-row {
+  position: relative;
+  background: transparent;
+  transition: transform var(--tr-slide);
+}
+.pf-swipe[data-open] .pf-swipe-row {
+  background: var(--side);
+  transform: translateX(-84px);
+}
+.pf-act-sr {
+  position: absolute;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* The foot: a New pill and a joined Search and Account pill, floating over the list at the bottom of the drawer. */
+.pf-dfoot {
+  position: sticky;
+  bottom: var(--pf-kb, 0px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding: 8px 0 0;
+}
+.pf-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: var(--rad-pill);
+  background: var(--pri);
+  color: var(--onpri);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: 1.45;
+  box-shadow: var(--sh);
+}
+.pf-join {
+  display: inline-flex;
+  margin-left: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--rad-pill);
+  background: var(--glass-bg);
+  box-shadow: var(--sh);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+}
+.pf-join-btn {
+  display: grid;
+  place-items: center;
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: var(--rad-pill);
+  color: var(--ink);
+}
+
 
 /* ---- an approval's sheet -------------------------------------------------------------------------------------------- */
 /* It arrives with the kit's fade in place (motion.css `.mo-fade`, set in the markup): approvals appear and stay still, and
@@ -707,4 +828,19 @@
   line-height: 1.45;
   white-space: normal;
   text-align: center;
+}
+
+/* ---- what the person asked of their phone (item 339) ----------------------------------------------------------------- */
+/* Less transparency: the drawer and the joined pill are solid, and nothing blurs. */
+@media (prefers-reduced-transparency: reduce) {
+  .pf-drawer {
+    background: var(--side);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .pf-join {
+    background: var(--aui-overlay);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
