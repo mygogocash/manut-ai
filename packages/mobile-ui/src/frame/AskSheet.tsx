@@ -15,9 +15,9 @@
 import type { ApprovalAsk, AskState, MacRemote } from "@manut/machine-client";
 import { Button } from "@manut/ui-kit";
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
-import { CommandBox, NoteBanner } from "../../../web/src/app/mac/MacTab";
-import type { MacStrings } from "../../../web/src/app/strings";
-import type { FrameWords } from "../strings";
+import { CommandBox, NoteBanner } from "../asks/AskCards";
+import type { MacStrings } from "../strings/mac";
+import type { FrameWords } from "../strings/frame";
 import { useSwipe } from "./hooks";
 import { approvalOffer } from "./model";
 

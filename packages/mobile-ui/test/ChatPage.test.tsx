@@ -6,9 +6,9 @@ import type { ApprovalAsk, AskNote, AskState, AskView, ChatState, MacRemote, Mac
 import { SKELETON_SAY_MS } from "@manut/ui-kit";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { whenText } from "../../web/src/ui/owner";
+import { whenText } from "@manut/format";
 import { ChatPage, LinkBanner, threadOf } from "../src/frame/ChatPage";
-import { phoneStrings, phoneWords } from "../src/strings";
+import { phoneStrings, phoneWords } from "./words";
 
 const s = phoneStrings();
 const m = s.mac;

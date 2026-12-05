@@ -7,7 +7,7 @@
 // settles through the same entry its own card uses (apps/desktop/src/remote/fromStore.ts, approval-core's rule that an ask
 // settles once). Closing a sheet, however it is closed, changes nothing but what is on the phone's screen.
 import type { ApprovalAsk, AskState, ChatRow, MacRemote, MacView, Machines } from "@manut/machine-client";
-import { dayOffset, formatClock } from "../../../web/src/format";
+import { dayOffset, formatClock } from "@manut/format";
 
 type Paired = Extract<MacView, { phase: "paired" }>;
 
