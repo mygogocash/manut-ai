@@ -108,6 +108,9 @@ export type ConsoleStrings = {
     /// A send whose answer did not come back, or that the API failed part way, or that it answered `card_sending`, so it may have
     /// gone. LINE takes every push of one card under one retry key, so another press is safe.
     cardUnsure: (why: string) => string;
+    /// `why`, for a send the console gave up on after `READ_TIMEOUT_MS` with no answer: the API may have pushed the card before it went
+    /// quiet, which is why this is said inside `cardUnsure` and never `cardNotSent`.
+    cardTimedOut: string;
     spend: string;
     pages: string;
     couldntRead: string;
@@ -226,6 +229,7 @@ export const consoleStrings: ConsoleStrings = {
     waitingRow: (since, until) => `Waiting since ${since} · link works until ${until}`,
     cardNotSent: (why) => `Not sent. ${why}`,
     cardUnsure: (why) => `Not sure the card was sent. ${why} LINE never shows it twice, so sending it again is safe.`,
+    cardTimedOut: "The API did not answer in time.",
     spend: "Spend this month",
     pages: "Open",
     couldntRead: "Could not be read",

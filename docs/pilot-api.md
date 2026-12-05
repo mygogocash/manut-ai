@@ -1908,11 +1908,14 @@ type OwnerCard = {
     the card again", or "Send the card" where none was sent, while the card may not have arrived: none was sent, or it
     is `failed`, `unknown`, or `sending` past its 2-minute claim. A refusal says "Not sent." and why, except 409
     `card_sending`, which the API also answers after a push whose record lost its claim to a newer push, when LINE may
-    have the card: that one, a send whose answer never came, and a 5xx say "Not sure the card was sent." and that
-    sending it again is safe. A card a send answered with stays on its row against a read of the list that shows an
-    older card, by the card's `attempts`, which only grows for a reply: a Refresh asked before the send answered, and
-    answered after it, cannot take the answer back. A read with no card is taken as the newer, since the list shows
-    none both before a first push and for an owner link that has moved on. The send pushes
+    have the card: that one, a send whose answer never came, a 5xx, and a send the console gave up on after 30
+    seconds with no answer (its request is taken back, and the API may have pushed the card all the same) say "Not sure
+    the card was sent." and that sending it again is safe. Of the card a send answered with and the card the row's read
+    of the list shows, the newer speaks for the row, by the card's `attempts`, which only grows for a reply, whichever
+    came in last: a Refresh asked before the send answered, and answered after it, cannot take the answer back, and an
+    answer held up on its way cannot take back a later attempt a read has shown. A read with no card has no attempts to
+    count, and the list shows none both before a first push and for an owner link that has moved on, so such a read
+    speaks for the row when it came in after the answer. The send pushes
     the owner's own card, to the owner: it approves nothing and sends nothing to a customer. The list
     (`GET /v1/admin/pilot/actions`) still carries each reply's words, and the page drops them as they arrive
     (`docs/decisions/332-redesign-console.md`). The console still shows no reply's words, proposes none and copies no

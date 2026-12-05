@@ -3,6 +3,7 @@ import { ApiError, useApi, type OwnerCard, type Shop } from "../../api";
 import { isOlderCard } from "../../api/ownerLine";
 import { formatStamp } from "../../format";
 import { canRetryCard, cardRetryErrorText, cardText, isAuthError, ownerLineWords } from "../words";
+import { ReadTimedOut, withDeadline } from "./deadline";
 import { linkEndsAt } from "./health";
 import type { HeldReply } from "./redact";
 import { consoleStrings } from "./strings";
@@ -15,16 +16,25 @@ const W = consoleStrings;
 /// keeps that card for as long as it does.
 type Outcome = { on: HeldReply; card: OwnerCard | null; error: string | null };
 
-/// The card a send answered with, where it still stands for `reply`, the read of the list the row is drawn from now, and null where a
-/// read speaks for the card instead. It stands for the read it was kept against. It stands for a newer read only while that read shows
-/// an older card (`isOlderCard`, by the API's own count of the card's attempts): Refresh asks the list again, and a read asked before
-/// the send answered can come back after it, carrying the card as it was before, which would take the answer back and offer the send
-/// again for a card that went. A newer read that shows a card no older than the answer, or none (`isOlderCard` says why), speaks for the
-/// card from then on. What this leaves is a first send's answer that a slow read from before it replaces, for the read that shows no
-/// card cannot be told from one for an owner link that has moved on; the next read or press says where the card stands.
+/// The card a send answered with, where it still stands for `reply`, the read of the list the row is drawn from now, and null where the
+/// read speaks for the card instead. Two cards can claim the row, the answer and the one the read shows, and the API's own count of a
+/// card's attempts says which is the newer (`isOlderCard`): the answer stands unless the read shows a card newer than it. That holds
+/// whichever of the two came in last, since Refresh asks the list again while a send is on its way and the two answers can cross. A
+/// read asked before the send answered can come back after it, showing the card as it was before; and a send's answer that was held up
+/// can come in after a read asked later, which shows a later attempt than the answer does. Either would take the newer card back for the
+/// older one, and offer the send again for a card that went.
+///
+/// A read that shows no card cannot be told by its attempts. The list shows none both before a first push and for an owner link that has
+/// moved on (`cardOf` in `listActions`, apps/api/src/pilot.ts), and the read cannot say which. So the answer stands over such a read
+/// only when it was kept against that very read, which was then already on the row (a first send's answer, for a reply with no card
+/// yet), and a read of no card that comes in after the answer speaks for the card, since saying a card was sent to an owner who is gone
+/// is the worse mistake. What this leaves is a first send's answer that a slow read from before it replaces, until the next read or
+/// press says where the card stands.
 function answerStands(outcome: Outcome | null, reply: HeldReply): OwnerCard | null {
   if (outcome === null || outcome.card === null) return null;
-  return outcome.on === reply || isOlderCard(reply.ownerCard, outcome.card) ? outcome.card : null;
+  const read = reply.ownerCard;
+  if (read === undefined) return outcome.on === reply ? outcome.card : null;
+  return isOlderCard(outcome.card, read) ? null : outcome.card;
 }
 
 /// The approvals waiting on One shop, one row each, oldest first, under their count. A row says when the reply began to wait, when its
@@ -61,9 +71,11 @@ export function WaitingReplies({ replies, shop, online, now, onCardAnswered, onR
 /// What a send that did not go through says. A refusal (a 4xx) is an answer, and nothing went, but for 409 `card_sending`: the API
 /// answers it while another push holds the claim, and also when this push lost its claim to a newer one after LINE had been asked
 /// (`settle`, apps/api/src/owner-line.ts), so LINE may already have the card. Anything else may have come after the push too (an
-/// answer lost on its way back, or the API failing once LINE had it). For those the words say it may have gone and that another press
-/// is safe, since every push of one card to one owner carries one retry key and LINE shows it once.
+/// answer lost on its way back, the API failing once LINE had it, or no answer within the deadline, which is not told from either). For
+/// those the words say it may have gone and that another press is safe, since every push of one card to one owner carries one retry key
+/// and LINE shows it once.
 function notSentText(error: unknown, owner: string): string {
+  if (error instanceof ReadTimedOut) return W.oneShop.cardUnsure(W.oneShop.cardTimedOut);
   const why = cardRetryErrorText(error, owner);
   const refused = error instanceof ApiError && error.status >= 400 && error.status < 500 && error.code !== "card_sending";
   return refused ? W.oneShop.cardNotSent(why) : W.oneShop.cardUnsure(why);
@@ -139,7 +151,10 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
     // the row does not fall back to an older read while it waits.
     setOutcome((before) => (before === null || before.error === null ? before : { ...before, error: null }));
     try {
-      const answered = await api.retryOwnerCard(shop.tenant, reply.actionId);
+      // Given up on after the same time as a read is (`withDeadline`). Without it a send the API never answers would keep the row on
+      // "Sending", with its button off and `inFlight` refusing every press, until the page was loaded afresh. The request is taken
+      // back, but the API is not told to stop, so a timed-out send says it is not sure the card went (`notSentText`).
+      const answered = await withDeadline((options) => api.retryOwnerCard(shop.tenant, reply.actionId, options));
       if (!live.current) return;
       if (focusWasHere()) focusTo.current = "card";
       const on = latest.current;

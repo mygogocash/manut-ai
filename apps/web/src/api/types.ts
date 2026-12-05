@@ -858,7 +858,8 @@ export function isAwaitingOwner(answer: DeletedShop | AwaitingOwner): answer is 
 /// runs, and is tested, the same way against either.
 /// What a page may add to a read besides what it asks for. `signal` takes the request back: a page that gives up on a read (a deadline
 /// passed, a newer read begun, the page left) aborts it, so the browser does not keep a connection for an answer nobody will use. The
-/// read then rejects as any request that got no answer does (`ApiError` 0 `network`). It is for the reads that say so below.
+/// read then rejects as any request that got no answer does (`ApiError` 0 `network`). It is for the reads that say so below, and for the
+/// one send that does (`retryOwnerCard`, which the console gives up on when the API goes quiet, and then does not know whether it landed).
 export type ReadOptions = { signal?: AbortSignal };
 
 export interface PilotApi {
@@ -1078,8 +1079,10 @@ export interface PilotApi {
   /// `unlinked` is false when nobody was linked. Not `unlinkOwner`, which unlinks the owner's signed-in account.
   unlinkOwnerLine(tenant: string): Promise<{ unlinked: boolean }>;
   /// Pushes the owner's card for a reply that still waits again, under the same retry key. Rejects with 409
-  /// `reply_not_waiting`, `owner_not_linked` or `card_sending`, and 404 `reply_not_found`.
-  retryOwnerCard(tenant: string, actionId: string): Promise<OwnerCard>;
+  /// `reply_not_waiting`, `owner_not_linked` or `card_sending`, and 404 `reply_not_found`. A call that is taken back through
+  /// `options.signal` rejects as a request that got no answer (`ApiError` 0 `network`), and the card may have been pushed all the same:
+  /// the API is not told to stop, so the caller says it is not sure, never that nothing was sent.
+  retryOwnerCard(tenant: string, actionId: string, options?: ReadOptions): Promise<OwnerCard>;
   /// `POST /v1/inbound/owner-line`. Called by LINE, not by these pages; here so local tools and tests can deliver a
   /// signed webhook to Manut AI's account. Resolves on 200, rejects with 401 or 404.
   deliverOwnerLineWebhook(rawBody: string, signature: string): Promise<void>;
