@@ -55,4 +55,5 @@ export const row: Record<keyof typeof en, string> = {
   "row.share": "共享…",
   "row.soon": "暂不可用",
   "row.needsConnection": "需要连接网络",
+  "row.movedTo": "已将 {name} 移到置顶聊天的第 {n} 位（共 {total} 个）",
 };

@@ -311,6 +311,11 @@ export interface SessionHost extends HistoryHost {
    *  is not there, with git started in it by the app's own git (no hook, no template). Writes only on this Mac. Rejects with a code
    *  (`bad_path`, `outside_home`, `not_empty`, `not_a_folder`, `link`, `git_missing`, `init_failed:<line>`, ...). */
   projectNew?(path: string): Promise<NewProjectMade>;
+  /** Open an existing project from GitHub (item 258, src-tauri/src/repo_clone.rs): the repository `url` (a GitHub address or
+   *  `owner/repo`), cloned into `path` inside the person's home by the app's own git with a fixed argument list. Rejects with a code
+   *  (`not_github`, the folder's own as `projectNew`'s, `clone_failed:<line>`, `git_missing`). Reads the repository; writes only that
+   *  folder. */
+  projectClone?(url: string, path: string): Promise<NewProjectMade>;
   /** The ask to make the GitHub repository `name` from the new project at `folder`, private unless `isPublic` (review.rs `ask_repo`):
    *  the exact `gh repo create` line. Writes nothing and pushes nothing; a Yes goes through `reviewSettle` like every ask. */
   repoAsk?(folder: string, name: string, isPublic: boolean): Promise<RepoAsk>;
