@@ -141,6 +141,31 @@ test.describe("the Shops page at phone width", () => {
     await expect(page.getByRole("button", { name: "Pause this shop's team…", exact: true })).toBeFocused();
   });
 
+  test("lists one shop's approvals waiting a row each, with no customer's name, fitting the screen, and sends the owner's card again", async ({ page }) => {
+    await openShops(page);
+    await page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
+    await page.getByRole("heading", { name: "Baan Mali", exact: true }).waitFor();
+    await settled(page);
+    // The practice world's three replies waiting for Fon, the oldest first: two cards that may not have arrived, each offered again,
+    // and one that did. Each row is times and the card's state, never what the reply says or who it is to.
+    const rows = page.getByRole("list", { name: "Approvals waiting, oldest first" }).getByRole("listitem");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.first()).toContainText(/^Waiting since .+ · link works until .+/);
+    await expect(page.getByText(CUSTOMERS)).toHaveCount(0);
+    const sends = page.getByRole("button", { name: "Send the card again", exact: true });
+    await expect(sends).toHaveCount(2);
+    for (const scale of TEXT_SCALES) {
+      await setTextScale(page, scale);
+      expect(await layoutProblems(page), `at text size ${percent(scale)}`).toEqual([]);
+    }
+
+    await sends.first().tap();
+    // The card went this time: its row says so and offers no send, and the other row still does.
+    await expect(rows.first()).toContainText(/Card sent to Fon on LINE at \d\d:\d\d\./);
+    await expect(sends).toHaveCount(1);
+    await expect(page.getByText(CUSTOMERS)).toHaveCount(0);
+  });
+
   test("opens a shop from the keyboard on its card's name, and comes back with focus on that card", async ({ page }) => {
     // The unit tests cannot press a key (jsdom turns no Enter or Space into a click); a browser does, so the keys are pressed here.
     await openShops(page);
