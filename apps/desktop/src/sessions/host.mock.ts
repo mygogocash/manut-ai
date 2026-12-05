@@ -42,6 +42,7 @@ export interface MockCall {
     | "chat.input"
     | "chat.close"
     | "file.save"
+    | "saveCsv"
     | "file.remove"
     | "file.prune"
     | "history.save"
@@ -367,6 +368,8 @@ export type MockGlobals = MockTurnGlobals & {
   __manutEditors?: { id: string; label: string }[];
   /** e2e: the text the mock shell refuses an Open in editor with */
   __manutEditorFails?: string;
+  /** e2e: what the mock shell's save dialog does (csv_save.rs): "cancelled", or a word to fail the write with (none = saved) */
+  __manutSaveCsv?: string;
   /** e2e: the files, from the folder, that exist in every session's folder (the default is `MOCK_FILES`). */
   __manutFiles?: string[];
   /** e2e: the conversations Claude Code and Codex keep (none = the built-in ones) */
@@ -1634,6 +1637,15 @@ export class MockHost implements SessionHost, BuddyHost {
     // a spec makes the shell refuse, with the shell's own words
     const refuse = this.g.__manutEditorFails;
     if (refuse) throw new Error(refuse);
+  }
+  /** As the shell (csv_save.rs): the save dialog answers `__manutSaveCsv` ("cancelled", or any other word to make the write fail
+   *  with it; none = the person saved). The file's name and text are kept in the call log for a spec to read. */
+  async saveCsv(name: string, text: string) {
+    this.log({ op: "saveCsv", name, data: text });
+    const answer = this.g.__manutSaveCsv;
+    if (answer === "cancelled") return "cancelled" as const;
+    if (answer && answer !== "saved") throw new Error(answer);
+    return "saved" as const;
   }
   /** As the shell (folder_open.rs `files_in_folder`): the paths a spec says are files in the folder (`__manutFiles`, from the
    *  folder, default a few), kept only when they sit inside it once `.` and `..` are read; the others answer null. */

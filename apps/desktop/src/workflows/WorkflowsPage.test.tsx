@@ -49,6 +49,8 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       onRunNow={noop}
       onOpenLane={noop}
       onStopAfter={noop}
+      onGoOn={noop}
+      isBarred={over.isBarred}
       onAllow={noop}
       onDisallow={noop}
       hooks={{}}
@@ -79,6 +81,19 @@ afterEach(() => {
 });
 
 describe("Settings › Workflows", () => {
+  it("offers Edit on a workflow that reads, once the page can open the form (item 271b), and on no file that does not read", () => {
+    expect(draw()).not.toContain("workflow-edit");
+    const html = draw({ onEditWorkflow: noop });
+    expect(html.match(/data-testid="workflow-edit"/g)).toHaveLength(1);
+    expect(words(html)).toContain("Edit");
+    expect(html).toContain('aria-label="Edit workflow: Nightly tests"');
+  });
+
+  it("says a saved edit has to be allowed again (item 271b)", () => {
+    expect(words(draw({ savedFile: "nightly.json", savedEdited: true }))).toContain("Saved changes to nightly.json. Read its steps below and allow it to run again.");
+    expect(words(draw({ savedFile: "nightly.json" }))).toContain("Saved as nightly.json.");
+  });
+
   it("starts off, says what turning it on does, and Run now cannot be pressed", () => {
     pinComputerZone("Asia/Bangkok");
     const html = draw();
@@ -127,6 +142,23 @@ describe("Settings › Workflows", () => {
     expect(text).toContain("24 Nov, 02:00 · Skipped · The app was not open.");
     expect(text).toContain("Failed · step 1 of 2 · A step failed. 2 tests failed");
     expect(text).toContain("Done · step 2 of 2");
+  });
+
+  it("offers Go on from the next step on the newest run that stopped because its step had asked, in every language (item 272b)", () => {
+    const asked = run({ id: "r5", state: "stopped", why: "resume_asked", steps: 3, reached: 2, session: "s1", digest: shown, done: 1 });
+    const on = { ...WORKFLOW_DEFAULTS, on: true };
+    expect(draw({ settings: on, runs: [asked], allowed })).toContain('data-testid="workflow-go-on"');
+    // not on an older run, not while Workflows is off, not for another ending
+    expect(draw({ settings: on, runs: [run({ id: "r6" }), asked], allowed })).not.toContain('data-testid="workflow-go-on"');
+    expect(draw({ runs: [asked], allowed })).not.toContain('data-testid="workflow-go-on"');
+    expect(draw({ settings: on, runs: [{ ...asked, why: "person" }], allowed })).not.toContain('data-testid="workflow-go-on"');
+    // not for a run of other text than the one allowed now, nor for a run the runner will refuse (barred)
+    expect(draw({ settings: on, runs: [{ ...asked, digest: "b".repeat(64) }], allowed })).not.toContain('data-testid="workflow-go-on"');
+    expect(draw({ settings: on, runs: [asked], allowed, isBarred: (id) => id === "r5" })).not.toContain('data-testid="workflow-go-on"');
+    for (const l of LANGS) {
+      setLang(l);
+      expect(words(draw({ settings: on, runs: [asked], allowed })), l).toContain(words(t("wf.goOn")));
+    }
   });
 
   it("says why Run now did not start, and what the folder is when it is not there", () => {

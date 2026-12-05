@@ -40,6 +40,7 @@ const PNG = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 0);
 function simShell(): SimulatorShell {
   return {
     found: async () => ({ ios: true, android: true }),
+    versions: async () => undefined,
     list: async () => ({ ios: "ready", android: "ready", devices: [
       { id: IPHONE, name: "iPhone", platform: "ios", system: "iOS 27.2", state: "on" },
       { id: PIXEL, name: "Pixel", platform: "android", system: "Android", state: "on" },
