@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use super::records::{SessionRecord, SessionState};
 use super::settings::{self, Quit, Status};
-#[cfg(target_os = "macos")]
+// Not macOS-only: `adopt_local` takes it on every platform.
 use crate::sessions::Sessions;
 
 /// What the page may know of a program the helper keeps. Nothing of the helper itself: no pid, path, key or descriptor.
