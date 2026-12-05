@@ -112,6 +112,7 @@ export const ss = {
   "ss.noChatMode": "{agent} did not answer in chat mode; it may be an old version: {install}",
   "ss.noChatModeUpdate": "{agent} did not answer in chat mode; it may be an old version. Update it yourself, then start the chat again.",
   "ss.newConversation": "The earlier conversation was not found, so a new one started here.",
+  "ss.turnEndedReloading": "This turn ended while Manut AI reloaded, so its other follow-ups may not have run.",
   "ss.mcpDiffers": "Not started in this lane: {names}. The lane's .mcp.json entry differs from the one you approved in your project folder.",
   "ss.mcpLaneFiles": "Not started in this lane: {names}. It runs files from the lane's own folder, which the lane's agent can change. It starts in a chat in your project folder.",
   "ss.notes.read": "Read this project's {names}.",
@@ -149,4 +150,5 @@ export const ss = {
   // Qwen Code or Cursor in a folder holding their own settings files, which no switch leaves out (item 233)
   "ss.projectFiles": "{agent} did not start because this folder holds its own settings for it ({what}), which could run a program or let a tool run before anything asks you. To use them, open this folder in a terminal session of {agent}, which asks its own questions; otherwise move what you need into your own {agent} settings, remove {what}, then start the chat again.",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
+  "ss.plan": "Your {agent} plan",
 };

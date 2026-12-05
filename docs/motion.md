@@ -14,7 +14,8 @@ and every other stylesheet only names it.
 From the board, word for word:
 
 - Nothing moves for decoration. If a move does not say what changed, remove it.
-- Only work in progress may loop, and a team face that is waiting for you. Everything else plays once and stops.
+- Only work in progress may loop. Everything else plays once and stops. (The redesign's words, `docs/design/redesign/design-system/README.md`;
+  the board before it also let a team face that waits for you loop, and since item 322 nothing that waits moves.)
 - Keep it under a second. A person should never wait for an animation.
 - Money, approvals and errors do not bounce. They appear and stay still.
 - With reduced motion turned on, every move is switched off and the shimmer becomes plain grey text.
@@ -86,7 +87,8 @@ no dash on a run's edges). A held button still shows its 97%, as the kit's does,
 
 ## The rule the tests keep
 
-`src/theme/motionRule.test.ts` reads every stylesheet under `apps/desktop/src` but motion.css and fails on:
+`src/theme/motionRule.test.ts` reads every stylesheet under `apps/desktop/src` but motion.css, and the kit's controls
+(`packages/ui-kit/controls.css`, item 321), whose buttons `.k-btn` and `.k-send` are in the Press list. It fails on:
 
 - a `cubic-bezier(` or `steps(` typed by hand;
 - a time (`0.2s`, `80ms`) or a timing word (`ease`, `linear`, `ease-out`...) in a transition or an animation;
@@ -101,24 +103,31 @@ no dash on a run's edges). A held button still shows its 97%, as the kit's does,
 
 Its own short list of exceptions, each with why: `ui-ring-turn` (the live ring's period is also `Live.tsx`'s
 `ringDelay`), `bv-flow` (a dash on an SVG edge, the Shimmer's idea where a background shimmer cannot paint),
-and the team faces' own moves as the kit draws them.
+and the team faces' own moves as `@manut/faces` draws them (`packages/faces/src/faces.css`).
 
 ## Team faces
 
-A team member's face (`src/ui/Avatar.tsx`, `face.ts`, `face.css`; the canvas's KitFaces and States: team faces boards)
-moves by the kit's own keyframes, under the kit's names and numbers (`fblink`, `ftrace`, `fbreath`, `flean`...), which
-the rule test reads from the kit. A face shows a state only where the status word is written beside it (Team, Home's
-Working now and Needs you, the Needs you page and list), so these are the faces that move: Idle blinks every 6 s,
-Working runs a blue line round the frame, and Needs you leans in once, then its amber frame breathes, the one loop for
-something that waits for the person. Could not finish and Paused appear and stay still. With reduced motion every face
-stands on its still frame: the frame's colour, the badge and the word still say the state. `e2e/faces.spec.ts` checks
-that, and with `FACES_SHOTS` pictures every state beside the board.
+Every face is the logo's figure drawn by `@manut/faces` (item 322: `packages/faces`, and in the app `src/ui/Avatar.tsx`
+and `face.ts`; the redesign's Face component), and it moves by that package's own keyframes (`mf-type`, `mf-cheer-l`,
+`mf-cheer-r`, `mf-wave`), which the rule test reads from `packages/faces/src/faces.css`, so the phone moves them the same.
+Only work loops: a member at work types, on a 1 s loop. Done raises both hands once and join waves once, each in 0.6 s
+(the redesign's bundle says 0.9 s; why 0.6 is in `docs/decisions/322-redesign-faces.md`). Ask holds a hand up, still;
+paused closes the eyes and greys the face, still; idle does not move. A face shows a state only where the status word is
+written beside it (Team, Home's Working now and Needs you, the Needs you page and list), and below 24px, or over a
+member's own picture, the state's dot says it too: amber for ask, blue for work, green for done, each still.
 
-A turn that waits on its card is no work in progress (item 167b): in the chat the live face wears the same Needs you look in the
-working ring's place (`WaitingFace` in `src/ui/Avatar.tsx`, from `turnWaits` in `src/chat/parts/liveFace.ts`), so the amber frame
-that breathes is the one loop that runs, and no ring turns, no spinner spins and no line shimmers until the card is answered.
-The menu's, the band's, the palette's and the header's mark of a lane that waits is a still amber dot or tag; only the working
-mark pulses. `e2e/lane-mark.spec.ts` lists the animations that loop on the page while a card waits and fails on any but the breath.
+The person can stand every face still in Settings › Appearance (Faces move, which sets `data-faces="still"` on the page).
+With reduced motion every face stands still whatever that switch says, and the switch shows off, cannot be changed and
+says why, keeping the person's own choice for when reduced motion goes. `e2e/faces.spec.ts` checks both, and with
+`FACES_SHOTS` it pictures every state at 18, 34 and 56px, still and mid-move, in light and dark.
+
+A turn that waits on its card is no work in progress (item 167b): in the chat the live face asks in the working ring's
+place (`WaitingFace` in `src/ui/Avatar.tsx`, from `turnWaits` in `src/chat/parts/liveFace.ts`), its hand up and still under
+the still amber dot (an agent's mark, which has no hand, wears the dot alone), so nothing loops: no ring turns, no spinner
+spins and no line shimmers until the card is answered. Before item 322 its amber frame breathed, the one loop then allowed
+for something that waits. The menu's, the band's, the palette's and the header's mark of a lane that waits is a still amber
+dot or tag; only the working mark pulses. `e2e/lane-mark.spec.ts` lists the animations that loop on the page while a card
+waits and fails on any.
 
 `e2e/motion-shots.spec.ts` shows the moves as a person sees them: a button's Hover and Press, the switch, the + menu,
 the model popover and the palette, held still at the start, the middle and the end of each move, in light and dark,

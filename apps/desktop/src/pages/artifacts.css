@@ -11,7 +11,7 @@
   border-radius: var(--rad);
   background: var(--aui-subtle);
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 
 /* The ask: what will be published and the yes or no, framed so it reads as a question waiting for the person. */
@@ -29,7 +29,7 @@
   grid-template-columns: max-content 1fr;
   gap: 2px 12px;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .mpage .art-ask dt {
   color: var(--aui-muted);
@@ -39,7 +39,7 @@
 }
 .mpage .art-warn {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .mpage .art-btns {
   display: flex;
@@ -49,7 +49,7 @@
 
 .mpage .art-msg {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .mpage .art-msg.err {
   color: var(--aui-danger);
@@ -61,6 +61,6 @@
 /* A link is long and unbroken: it wraps anywhere rather than push the row's buttons off the page. */
 .mpage .art-url {
   font-family: var(--mono, ui-monospace, monospace);
-  font-size: 12px;
+  font-size: var(--fs-12);
   overflow-wrap: anywhere;
 }

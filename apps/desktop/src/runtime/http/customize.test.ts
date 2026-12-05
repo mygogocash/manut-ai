@@ -95,6 +95,9 @@ describe("the team's routines on the connected runtime", () => {
         timeZone: "Asia/Bangkok",
         // no session may change a schedule, so it cannot be removed either
         removable: false,
+        nightReplies: null,
+        nightRepliesAllowable: false,
+        nightWindow: null,
       },
     ]);
   });

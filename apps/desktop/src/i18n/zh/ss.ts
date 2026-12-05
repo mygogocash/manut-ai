@@ -112,6 +112,7 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.noChatMode": "{agent} 没有以聊天模式响应，可能是旧版本：{install}",
   "ss.noChatModeUpdate": "{agent} 没有以聊天模式响应，可能是旧版本。请自行更新后重新开始聊天。",
   "ss.newConversation": "没有找到之前的对话，已在这里开始新对话。",
+  "ss.turnEndedReloading": "这一轮在 Manut AI 重新加载时结束，因此它的其他后续步骤可能没有运行。",
   "ss.mcpDiffers": "未在此泳道中启动：{names}。泳道的 .mcp.json 条目与你在项目文件夹中批准的不同。",
   "ss.mcpLaneFiles": "未在此泳道中启动：{names}。它会运行泳道自己文件夹中的文件，而泳道的智能体可以修改这些文件。在你项目文件夹的聊天中它会启动。",
   "ss.notes.read": "已读取此项目的 {names}。",
@@ -148,4 +149,5 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.ompProjectCode": "这个文件夹里有它自己的代码或变量（{what}），它们会在一启动、还没有询问你之前就运行或生效，因此没有启动 {agent}。要使用它们，请在 {agent} 的终端会话中打开这个文件夹；否则请删除 {what}（如果是 .env，只删除以 PI_ 或 OMP_ 开头的行），然后重新开始聊天。",
   "ss.projectFiles": "这个文件夹里有 {agent} 自己的设置（{what}），它们可能在还没有询问你之前就运行程序或让工具运行，因此没有启动。要使用它们，请在 {agent} 的终端会话中打开这个文件夹（在那里它会自己询问）；否则请把需要的内容移到你自己的 {agent} 设置中，删除 {what}，然后重新开始聊天。",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
+  "ss.plan": "Your {agent} plan",
 };
