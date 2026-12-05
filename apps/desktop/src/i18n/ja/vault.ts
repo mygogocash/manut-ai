@@ -51,4 +51,5 @@ export const vault: Record<keyof typeof en, string> = {
   "vault.narrowSaved": "保存しました。外したアドレスでは、保管庫はもう {site} のパスワードを入力しません。",
   "vault.removeAsk": "{account} の {site} のサインインを削除しますか？チームはもうそこにサインインできません。元に戻せません。もう一度使うには、パスワードと一緒に追加し直してください。",
   "vault.removedNotice": "{site} を削除しました。チームはもうそこにサインインできません。",
+  "vault.renamed": "名前を {site} に変更しました。",
 };

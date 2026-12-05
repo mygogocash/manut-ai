@@ -10,7 +10,7 @@
   padding: 6px 12px;
   border-radius: var(--rad);
   background: var(--aui-subtle);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 600;
 }
 .skl-list {
@@ -29,16 +29,16 @@
   flex: 1;
   min-width: 0;
   font-family: var(--mono, ui-monospace, monospace);
-  font-size: 13px;
+  font-size: var(--fs-13);
   overflow-wrap: anywhere;
 }
 .skl-tag {
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
 }
 .skl-size {
   color: var(--aui-muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
   white-space: nowrap;
 }
 .skl-text {
@@ -49,7 +49,7 @@
   border-radius: var(--rad);
   background: var(--aui-subtle);
   font-family: var(--mono, ui-monospace, monospace);
-  font-size: 12px;
+  font-size: var(--fs-12);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -57,12 +57,12 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .skl-wait {
   margin: 0;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 /* The skills to choose from on the Artifacts page, one 44px row each, and why the chosen ones cannot be shared. */
 .skl-pick-row {

@@ -1,6 +1,7 @@
 // A lane's files drawn as a tree (item 255): folders that open and shut, and git's mark beside each changed file. What is open, which
 // mark a folder wears and what a key does are decided in fileTree.ts and fileStore.ts; this draws them and carries the keys to them,
 // as the WAI-ARIA tree pattern has it (one row in the tab order, the arrows to move, Right and Left to open and shut).
+import { Button } from "@manut/ui-kit";
 import { useMemo, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
 import { ChevronDown, ChevronRight } from "../ui";
@@ -29,7 +30,7 @@ export interface FolderTreeProps {
 /** The Show more button, a plain function so its test can press it. */
 export function MoreRows({ shown, total, onMore }: { shown: number; total: number; onMore(limit: number): void }) {
   if (total <= shown) return null;
-  return <button type="button" className="st-btn" onClick={() => onMore(nextLimit(shown))} data-testid="lane-files-more">{t("files.moreRows", { n: total - shown })}</button>;
+  return <Button onClick={() => onMore(nextLimit(shown))} testId="lane-files-more">{t("files.moreRows", { n: total - shown })}</Button>;
 }
 
 function Row({ row, selected, stop, at, rows, actions, onFocus, hold }: {
