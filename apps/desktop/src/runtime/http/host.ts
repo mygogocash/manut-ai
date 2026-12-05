@@ -1206,7 +1206,8 @@ export class HttpHost {
   }
 
   /** Pause everyone, or Resume everyone: `POST /v1/team/pause` or `/v1/team/resume` with exactly `{}`, for the shop viewed.
-   *  apps/api's pause holds the team's routines and nothing else, and its answer is the team as it now stands, shown at once. */
+   *  apps/api's pause holds the team's routines and, since item 239, stops each running job at its next safe point unless a
+   *  request of it waits for the owner (`jobs: "safe_point"`). Its answer is the team as it now stands, shown at once. */
   private async pauseTeam(paused: boolean): Promise<TeamState> {
     const { shop } = this.ownedTeam(this.snapshot?.viewing);
     const answered = decodeTeam(await this.change(shop, paused ? "/v1/team/pause" : "/v1/team/resume", {}));
