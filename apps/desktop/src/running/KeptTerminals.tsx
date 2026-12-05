@@ -3,6 +3,7 @@
 // again as a terminal with its screen as it stands, and Stop, which is a press on that one program. Nothing here stops anything
 // by itself, and a program the page does have a row for is never listed.
 import { useEffect, useState } from "react";
+import { Button } from "@manut/ui-kit";
 import { t } from "../i18n";
 import { agentLabel, folderName, type AgentId } from "../sessions/agents";
 import { pathKey } from "../sessions/folders";
@@ -50,12 +51,14 @@ export function KeptTerminalsView({ items, onOpen, onStop }: { items: KeptItem[]
                 </span>
               )}
             </span>
-            <button type="button" className="btn" aria-label={t("daemon.known.openAria", { name: it.name })} aria-disabled={it.stopping || undefined} onClick={() => !it.stopping && onOpen(it.held)} data-testid="kept-open">
+            {/* the kit's buttons (item 328): while one program is being stopped, its Stop is the kit's busy button (it keeps the focus and
+                refuses a second press) and its Open waits, as the other button of a busy group does */}
+            <Button aria-label={t("daemon.known.openAria", { name: it.name })} disabled={it.stopping} onClick={() => onOpen(it.held)} testId="kept-open">
               {t("daemon.known.open")}
-            </button>
-            <button type="button" className="btn" aria-label={t("daemon.known.stopAria", { name: it.name })} aria-busy={it.stopping} aria-disabled={it.stopping || undefined} onClick={() => !it.stopping && onStop(it.held)} data-testid="kept-stop">
+            </Button>
+            <Button aria-label={t("daemon.known.stopAria", { name: it.name })} busy={it.stopping} onClick={() => onStop(it.held)} testId="kept-stop">
               {it.stopping ? t("daemon.known.stopping") : t("daemon.known.stop")}
-            </button>
+            </Button>
           </li>
         ))}
       </ul>

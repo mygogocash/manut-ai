@@ -5,6 +5,7 @@
 // command, and nothing where the shell cannot say what runs. `SessionRunningView` takes its rows as props and uses no
 // hooks, so a test can draw it.
 import "./running.css";
+import { Button } from "@manut/ui-kit";
 import { useEffect, useSyncExternalStore } from "react";
 import { useNow } from "../elsewhere/useNow";
 import { t } from "../i18n";
@@ -48,19 +49,18 @@ export function SessionRunningView({ items, onStop }: { items: RunningItem[]; on
                   </span>
                 )}
               </span>
-              <button
-                type="button"
-                className="btn"
+              {/* the kit's button (item 328): busy says it is stopping and a second press does nothing, as the old one did by hand */}
+              <Button
                 aria-label={t("run.stopAria", { command: label })}
-                aria-busy={it.stopping}
-                aria-disabled={it.stopping || undefined}
+                busy={it.stopping}
+                busyLabel={t("run.stopping")}
                 onClick={() => {
                   if (!it.stopping) onStop(it.row);
                 }}
-                data-testid="session-running-stop"
+                testId="session-running-stop"
               >
-                {it.stopping ? t("run.stopping") : t("run.stop")}
-              </button>
+                {t("run.stop")}
+              </Button>
             </li>
           );
         })}

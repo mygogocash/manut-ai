@@ -2,8 +2,19 @@
 
 An owner answers a reply, or a request to delete their shop's data, from a link in a LINE message, on a phone. The link
 opens the approval page (`/approve/<token>`) or the deletion page (`/delete/<token>`) of `apps/web`, often inside LINE's
-own browser. This page says what CI checks about them at phone sizes, what it cannot check, and the ten-minute check the
+own browser. A helper opens an invite (`/join/<token>`), and Stripe sends an owner back to `/paid`. Two more pages are
+previews drawn in practice mode only: a payment's receipt (`/receipt/<token>`) and the hand-off to the app
+(`/open/<token>`). Since item 331 (4 Dec 2026, the chat-first redesign) every one of them is one centred card with one job,
+from the same shell (`apps/web/src/ui/link.tsx`): the Manut mark, one heading, the facts, one primary button, and a page for
+each ending. This page says what CI checks about them at phone sizes, what it cannot check, and the ten-minute check the
 owner makes on a real phone. It is December item 35 in `docs/plan.md`.
+
+The pages are written in the browser's language (Thai, Japanese, Korean, Simplified Chinese, else English: `ui/locale.ts`).
+The state specs run in English, because a state is found by its words and a step presses a button by its English name.
+`link-languages.spec.ts` opens every page a link opens as a finished card (no step) in Thai, Japanese, Korean and Chinese on
+each phone, in light, at the same three text sizes and by the same checks, and fails if the page did not take the language.
+The Thai pages were also looked at in screenshots at 390 and 1280 pixels, light and dark, with the long Thai names, and the
+words are a draft for the owner's native read (item 334).
 
 ## What the CI pass covers
 
@@ -21,18 +32,26 @@ fake and need no backend) and opens the pages in real browser engines on four sc
 
 Each has touch input, its own pixel density and its own user agent, taken from Playwright's device list.
 
-**Every state, 46 of them.** Each demo link on the practice home page (`/`), and the states an owner only reaches by
+**Every state, 77 of them.** Each demo link on the practice home page (`/`), and the states an owner only reaches by
 pressing a button, reached by pressing it. The page an invite link opens and the owner's web app (`docs/web-app.md`) were
 added after the first pass, with signing in reached by typing the practice code.
 
 - Approval page: a reply waits; the one-time permission step; a send under way; a send that failed; a send nobody can
   confirm; already sent; already declined; nobody answered in time; a link that expired; a link that does not work; a
-  request that cannot be loaded. Also a long Thai message and reply, and a long order id and link in a customer's
-  one-word name, each on the waiting card, the permission step and a send under way.
-- Deletion page: waiting; being deleted; deleted; kept; nobody answered in time; a link that expired; a link that does
-  not work; a request that cannot be loaded; a shop with a long Thai name and counts in the millions.
+  request that cannot be loaded; the phone offline, on the ask and on the permission step, where both answers wait with
+  the reason beside them. Also a long Thai message and reply, and a long order id and link in a customer's one-word name,
+  each on the waiting card, the permission step and a send under way.
+- Deletion page: waiting; the shop's name typed, which turns Delete forever on; the phone offline; being deleted; deleted;
+  kept; nobody answered in time; a link that expired; a link that does not work; a request that cannot be loaded; a shop
+  with a long Thai name and counts in the millions, and that name typed in full.
 - Join page: an invite asks the person to sign in; a wrong code; joined; the invite is for another email, or for a LINE
-  account; expired; already used; cancelled; a link that does not work; signing in by email is off.
+  account; expired; already used; cancelled; a link that does not work; signing in by email is off; checking the link,
+  which has not answered; the link cannot be checked for want of a connection.
+- Paid page: the thanks after paying on Stripe.
+- Receipt page (practice only): paid; Download PDF, where practice makes no file; still settling; refunded; a visitor with no
+  right to it, who sees only a sign-in; the receipt cannot be loaded; loading.
+- Hand-off page (practice only): opening Manut AI, with the browser to use instead; the chat does not exist or is not the
+  visitor's; a terminal, which opens on the Mac.
 - The owner's web app (`/app/`): signing in; a wrong code; Today with Buddy's brief and the oldest requests; Needs you
   across a shop the person owns and one they help at, with a request only the owner may answer; answers sent, refused
   by LINE and answered first from the LINE link; offline, with nothing answerable; Chat; the person's shops; signing in
@@ -51,8 +70,9 @@ names the state, the screen and the text size, and says what it found:
   would press.
 
 **Tapping.** Buttons are pressed with touch events (`taps.spec.ts`): Approve; the permission step (Not now goes back,
-Allow sends); No; Keep my data; Delete everything; Try again; in the owner's app, Approve, Decline and Sign out, with a
-helper's request for the owner offering nothing; on the join page, Switch account. Each ends on the words it promises.
+Allow sends); No; Keep it; Delete forever, which waits for the shop's name to be typed; Try again; in the owner's app,
+Approve, Decline and Sign out, with a helper's request for the owner offering nothing; on the join page, Switch account,
+Continue in the browser and Try again. Each ends on the words it promises.
 
 **On its side, with a notch.** `landscape.spec.ts` turns the two Chromium phones on their side and gives them a notch's
 insets (60px at each side, through the DevTools protocol). The waiting reply, the long Thai reply and the deletion
@@ -74,6 +94,18 @@ built that way would have passed whatever the layout did. The helper stops the t
 **The checks check themselves.** `harness.spec.ts` puts a known defect on a real page (a box wider than the screen, a long
 word, a button wider than its card, clipped text, overlapping lines, a short button, a covered button, and a fixed-height
 box that holds its text at 100% and cuts it off at 150%) and expects each one to be named, on every phone.
+
+**The staff console.** `console.spec.ts` opens the operator console (`/ops`, item 332) in practice mode. It is staff's, used at
+a desk, so it is not held to the owner pages' 44px rule: its buttons are the desktop kit's 34px, and the spec leaves out the
+harness's lines about a button's size. It is held to the rest. At phone width the Shops table is a real list of cards, never
+a table, each with the same four facts; nothing runs sideways, is cut off or is drawn over other text at 100%, 125% and
+150% text; a card opens its shop; the pause ask fits the screen, starts on Cancel and keeps Pause off until a reason is
+typed; the four lines that say what a pause did start at one left edge; offline is one line, with Refresh off, the
+shops as they were and their names not opening; and a session left alone for 30 minutes (Playwright's own clock) ends with
+only the way back in. A disabled button, which the kit makes unhittable with `pointer-events: none`, is not reported as
+covered; an enabled one still is. The states that need a read to fail or to be slow (not staff, an error, loading) are in
+the unit tests (`ShopsView.test.tsx`, `OneShop.test.tsx`, `OpsConsoleStates.test.tsx`), because the practice fake cannot be
+made to fail from a browser.
 
 **Running it here.**
 
@@ -133,8 +165,12 @@ Wi-Fi. Write down the phone, its system version, and LINE's version.
    - "A long Thai message and reply" and "A long order id and link": read to the end of both. Does every line stay inside
      the card?
    - "No connection": press Try again.
-   - "Delete a shop's data: waiting for you": press Keep my data. Open it again and press Delete everything. Then
-     "a long Thai shop name and counts in the millions".
+   - "Delete a shop's data: waiting for you": press Keep it. A link settles once, so press "Reset the sample data" at the
+     bottom of the practice page and open the link again, type the shop's name (Delete forever stays off until it
+     matches) and press Delete forever. Then "a long Thai shop name and counts in the millions", and type its name.
+   - "Join a shop: the invite works": type any address, press Send code, and type the practice code the page shows.
+   - "A payment's receipt: paid": press Download PDF (practice makes no file, and the page says so).
+   - "A link to a chat: opening Manut AI": press "Use the browser instead".
 3. **Two minutes, bigger text.** Set the phone's text size to the largest it offers (iPhone: Settings, Display and
    Brightness, Text Size; Android: Settings, Display, Font size, whose name varies by maker). Reopen the waiting reply,
    the long Thai one and the deletion page. Did the text get bigger at all? Does everything still fit and still press?
@@ -148,9 +184,16 @@ Wi-Fi. Write down the phone, its system version, and LINE's version.
    for everything in step 2, and for LINE's own bar covering the top of the page. If LINE will not open an address that
    starts `http://`, say so: it needs the practice pages served over https, and that is a decision to make then.
 7. **Later, with the first real link.** When the first real approval link has come from a real LINE push in the dev
-   environment, repeat steps 2 and 6 with it, then switch the phone to airplane mode after the page has loaded and press
-   Approve. The page should say "Your answer did not get through. Nothing was sent. Try again." and nothing should be
-   sent; reconnect and press again.
+   environment, repeat steps 2 and 6 with it. An approval settles once, so for the offline check ask for a second real
+   link, open it, and switch the phone to airplane mode after the page has loaded. The page should say "You're offline.
+   Connect to answer." with Approve and No off, and nothing should be sent; reconnect and press Approve. If the request
+   itself fails and the page cannot tell whether the answer landed, it says "Couldn't confirm your answer. Try again." and
+   nothing more about the reply, since the answer may still be on its way; pressing Approve again is safe. A No that cannot
+   be confirmed says the same words, because an Approve that was lost earlier can still settle after it, and so do Delete
+   forever and Keep it on the deletion page.
+8. **Two minutes, in Thai.** Set the phone's language to Thai (or open the pages in a Thai browser) and open the waiting reply,
+   the long Thai one, the deletion page with its long Thai name, and the receipt. Does every line stay inside its card, do the
+   dates read 4 ธ.ค. 2026 and the times 14:05, and do the words sound right? The Thai is a draft: write down any line to change.
 
 Write down every problem with the phone, where you opened it (Safari, Chrome or LINE), the link or state, and a
 screenshot. Each one becomes a state or a check in `apps/web/e2e`, so it cannot come back.

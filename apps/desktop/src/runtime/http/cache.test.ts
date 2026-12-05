@@ -555,7 +555,7 @@ describe("a shop the person owns", () => {
     schedules: [],
     attention: [],
     team: { paused: true, since: NOW - 120_000, members: ["pim", "ton"] },
-    routines: [{ id: "rt-1", name: "Weekly post", action: "send", member: "pim", when: "Every Monday at 10:00", timeZone: "Asia/Bangkok", asksFirst: true, paused: false, next: NOW + 3_600_000, trigger: { kind: "weekly", weekdays: [1], at: "10:00", extra: "RAW-TRIGGER-SECRET" } }],
+    routines: [{ id: "rt-1", name: "Weekly post", action: "send", member: "pim", when: "Every Monday at 10:00", timeZone: "Asia/Bangkok", asksFirst: true, paused: false, next: NOW + 3_600_000, trigger: { kind: "weekly", weekdays: [1], at: "10:00", extra: "RAW-TRIGGER-SECRET" }, allowance: null, allowable: false }],
     questions: [{ id: "q1", text: "What is the one thing customers ask you most?" }],
   });
   const owned = (): ShopSnapshot => ({
@@ -586,6 +586,23 @@ describe("a shop the person owns", () => {
     expect(s.tasks.map((x) => x.id)).toEqual(["worker-task-1"]);
     expect(s.team).toEqual({ paused: true, since: NOW - 120_000, members: ["pim", "ton"] });
     expect(s.routines?.map((r) => r.id)).toEqual(["rt-1"]);
+  });
+
+  it("keeps a routine's night-replies allowance and whether it may have one, and reads a file from before them as off", () => {
+    const on = owned();
+    const kept = on.shops![0].work!.routines[0];
+    kept.allowable = true;
+    kept.allowance = { from: "21:00", to: "08:00", timeZone: "Asia/Bangkok", grantedAt: NOW - 1000 };
+    const read = decodeCached(encodeSnapshot(on), NOW);
+    expect(read.kind).toBe("usable");
+    if (read.kind !== "usable") return;
+    expect(read.snapshot.shops?.[0].work?.routines[0]).toMatchObject({ allowable: true, allowance: { from: "21:00", to: "08:00", timeZone: "Asia/Bangkok", grantedAt: NOW - 1000 } });
+    const file = JSON.parse(encodeSnapshot(on));
+    delete file.snapshot.shops[0].work.routines[0].allowance;
+    delete file.snapshot.shops[0].work.routines[0].allowable;
+    const old = decodeCached(JSON.stringify(file), NOW);
+    expect(old.kind).toBe("usable");
+    if (old.kind === "usable") expect(old.snapshot.shops?.[0].work?.routines[0]).toMatchObject({ allowable: false, allowance: null });
   });
 
   it("ignores the whole file when a shop's work is damaged, or when a shop the person helps at claims any", () => {

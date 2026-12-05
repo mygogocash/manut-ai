@@ -45,7 +45,17 @@ export function teamRoutineRow(r: TeamRoutine): RoutineRow {
     next: !r.paused && r.next !== null ? r.next / 1000 : null,
     timeZone: r.timeZone,
     removable: true,
+    nightReplies: r.allowance && { from: r.allowance.from, to: r.allowance.to, timeZone: r.allowance.timeZone, since: r.allowance.grantedAt / 1000 },
+    nightRepliesAllowable: r.allowable,
+    nightWindow: r.allowable ? windowOf(r.trigger) : null,
   };
+}
+
+/** The two times of a window trigger as the API sent it, or null for any other shape: the page then offers no switch whose words it
+ *  could not complete. */
+function windowOf(trigger: unknown): { from: string; to: string } | null {
+  const w = trigger as { kind?: unknown; from?: unknown; to?: unknown } | null;
+  return w && w.kind === "window" && typeof w.from === "string" && typeof w.to === "string" ? { from: w.from, to: w.to } : null;
 }
 
 /** The team's routines, in the order they were made, then every other schedule of the shop as a routine, in the order the
@@ -67,5 +77,9 @@ function scheduleRows(snapshot: ShopSnapshot): RoutineRow[] {
     timeZone: s.timeZone,
     // no session may change a schedule, so the owner is not offered to remove one
     removable: false,
+    // a schedule says nothing of replies, so no switch is offered for it
+    nightReplies: null,
+    nightRepliesAllowable: false,
+    nightWindow: null,
   }));
 }

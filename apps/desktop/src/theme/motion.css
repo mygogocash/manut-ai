@@ -248,6 +248,8 @@
     .ib,
     .send,
     .ui-ib,
+    .k-btn,
+    .k-send,
     .st-btn,
     .mpick-btn,
     .side-show,
@@ -293,6 +295,7 @@
     .btn,
     .ib,
     .ui-ib,
+    .k-btn,
     .st-btn,
     .mpick-btn,
     .side-show,
@@ -332,7 +335,8 @@
   ):active:not(:disabled, [aria-disabled="true"]) {
   scale: var(--press-by);
 }
-:where(.send, .pg-send, .ap-pv-send):active:not(:disabled, [aria-disabled="true"]) {
+/* the kit's send (.k-send) is also an icon button (.ui-ib): at the same weight, this later rule is the one it takes */
+:where(.send, .pg-send, .ap-pv-send, .k-send):active:not(:disabled, [aria-disabled="true"]) {
   scale: var(--press-by-round);
 }
 

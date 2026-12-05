@@ -56,7 +56,8 @@ describe("the view", () => {
     const press = (items: ReturnType<typeof sessionItems>) => {
       const stop = drawn(SessionRunningView({ items, onStop })).find((e) => e.props["data-testid"] === "session-running-stop");
       if (!stop) throw new Error("no Stop drawn");
-      (stop.props.onClick as () => void)();
+      // the kit's button calls preventDefault while it is busy, so a press carries an event, as a real one does
+      (stop.props.onClick as (e: { preventDefault: () => void }) => void)({ preventDefault: () => undefined });
     };
     press(sessionItems(state([r]), "chat", 7, NOW));
     expect(onStop).toHaveBeenCalledExactlyOnceWith(r);

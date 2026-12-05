@@ -553,9 +553,10 @@ describe("a write step end to end", () => {
     expect(await nam.outcome(requestId)).toEqual({ ok: true, value: { standing: "decided", reason: "decided",
       approved: true, action: "confirmed", providerOperationId: step.stepId } });
     expect(await outcome(nam, step.stepId)).toEqual({ ...step, state: "done" });
-    expect(await landed(s, attemptId)).toEqual([
-      { type: "toolStarted", id: step.stepId, call: { kind: "web", title: `Send a reply on ${SITE}`, output: "",
-        status: "running", edits: [], startedAt: step.queuedAt } },
+    const started = { type: "toolStarted", id: step.stepId, call: { kind: "web", title: `Send a reply on ${SITE}`,
+      output: "", status: "running", edits: [], startedAt: step.queuedAt } };
+    // Its row went in as the gate began it, and again with its end.
+    expect(await landed(s, attemptId)).toEqual([started, started,
       { type: "toolUpdated", id: step.stepId, update: { status: "completed", output: "" } },
     ]);
     // Once is all: a second report is refused, and the write cannot be begun again.
@@ -813,6 +814,6 @@ describe("reporting a write step", () => {
     // The write was made; the attempt that asked for it ended meanwhile, so the step reads refused and nothing lands.
     await refusal(await mac.report(step.stepId, { outcome: "done" }), 409, "attempt_ended");
     expect((await stored(s, requestId)).action.state).toBe("confirmed");
-    expect(await landed(s, nam.job.attemptId)).toEqual([]);
+    expect((await landed(s, nam.job.attemptId)).map((event) => (event as { type: string }).type)).toEqual(["toolStarted"]);
   });
 });

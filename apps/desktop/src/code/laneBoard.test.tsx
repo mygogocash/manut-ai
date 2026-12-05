@@ -97,6 +97,15 @@ describe("the lane Board", () => {
     expect(p.onView).toHaveBeenNthCalledWith(2, "board");
     expect(p.onOpen).not.toHaveBeenCalled();
   });
+
+  it("draws the pair as the kit's chips, the view in use pressed and so filled (item 328)", () => {
+    for (const view of ["list", "board"] as const) {
+      const other = view === "list" ? "board" : "list";
+      const html = draw([], { view });
+      expect(html, view).toMatch(new RegExp(`<button[^>]*class="k-chip"[^>]*aria-pressed="true"[^>]*data-testid="lane-view-${view}"`));
+      expect(html, other).toMatch(new RegExp(`<button[^>]*class="k-chip"[^>]*aria-pressed="false"[^>]*data-testid="lane-view-${other}"`));
+    }
+  });
 });
 
 describe("Board arrows", () => {

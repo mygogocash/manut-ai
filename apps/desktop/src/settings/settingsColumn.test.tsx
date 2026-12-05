@@ -144,10 +144,12 @@ describe("the one segmented switch", () => {
     // Home's mode moved to the top left, as ChatGPT names its model there (ModePicker.tsx, the owner's ask of 27 Nov 2026)
     expect(read("pages/HomePage.tsx")).toContain("<ModePicker");
     expect(read("pages/home.css")).not.toMatch(/\.mode\b|\.modes\b/);
-    const ui = parseCss(read("ui/ui.css")).rules;
+    // the switch and its look moved into the kit in item 321 (packages/ui-kit/controls.css), unchanged
+    const ui = parseCss(read("../../../packages/ui-kit/controls.css")).rules;
     const decl = (sel: string, prop: string) => ui.find((r) => r.selector === sel)?.decls.find((d) => d.prop === prop)?.value;
     expect(decl(".ui-mode", "min-height")).toBe("28px");
-    expect(decl(".ui-mode", "font-size")).toBe("13px");
+    // sizes are steps of the type scale (item 303): the token, which is 13px at "medium"
+    expect(decl(".ui-mode", "font-size")).toBe("var(--fs-13)");
     expect(decl(".ui-mode", "border-radius")).toBe("var(--rad-pill)");
     expect(decl(".ui-modes", "border-radius")).toBe("var(--rad-pill)");
   });
@@ -179,7 +181,7 @@ describe("Settings' stylesheets", () => {
   it("draws a group's name as a grey band in sentence case, weight 600", () => {
     expect(decl(".st-sh, .st-gh", "background")).toBe("var(--aui-subtle)");
     expect(decl(".st-sh, .st-gh", "font-weight")).toBe("600");
-    expect(decl(".st-sh, .st-gh", "font-size")).toBe("13px");
+    expect(decl(".st-sh, .st-gh", "font-size")).toBe("var(--fs-13)");
     expect(decl(".st-sh, .st-gh", "min-height")).toBe("32px");
   });
 
@@ -190,8 +192,8 @@ describe("Settings' stylesheets", () => {
     for (const field of [".dev-in", ".bots-q", ".vc-select", ".be-name-edit input", ".st-find"]) expect(decl(field, "min-height"), field).toBe("40px");
     expect(decl(".st-page", "max-width")).toBe("696px");
     expect(decl(".st-page.st-wide", "max-width")).toBe("696px");
-    expect(decl(".st", "font-size")).toBe("14px");
-    expect(decl(".st-k b", "font-size")).toBe("14px");
+    expect(decl(".st", "font-size")).toBe("var(--fs-14)");
+    expect(decl(".st-k b", "font-size")).toBe("var(--fs-14)");
     expect(decl(".st-gh", "margin")).toBe("24px 0 8px");
     // a group is held together by its band and space, not a box
     expect(decl(".st-grp", "border")).toBeUndefined();
