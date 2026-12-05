@@ -157,6 +157,8 @@ test("marks Ran Pa Noi as a shop the person helps at, and each of Noi's pages sa
   await expect(page.getByTestId("team-buddy")).toBeVisible();
   await expect(page.getByTestId("pause-open")).toHaveCount(0);
   await expect(page.getByTestId("pause-side")).toHaveCount(0);
+  // choosing who is on the team is its owner's too: no Add, no tile for adding, no People section, and no pause banner
+  for (const id of ["team-add-open", "team-add-tile", "team-people", "pause-banner"]) await expect(page.getByTestId(id), id).toHaveCount(0);
 
   await openHistory(page);
   await expect(page.getByTestId("owners-history")).toContainText("You help at Ran Pa Noi. Its past work is Noi's to see.");
