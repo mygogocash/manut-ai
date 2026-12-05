@@ -22,8 +22,9 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chatOpen, homeOpen, openCode } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 const NEW = "/home/you/code/new-app";
 const NOTES = "/home/you/notes";
