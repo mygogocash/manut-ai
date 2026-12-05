@@ -56,6 +56,8 @@ export const WRITE_OPS = [
   "jobs.stop",
   "team.pause",
   "team.resume",
+  "team.pauseMember",
+  "team.resumeMember",
   "memory.remember",
   "memory.confirm",
   "memory.correct",
@@ -698,7 +700,7 @@ export interface ShopWorkJson {
   tasks: unknown[];
   schedules: unknown[];
   attention: unknown[];
-  team: { paused: boolean; since: string | null; members: string[]; jobs?: "safe_point" };
+  team: { paused: boolean; since: string | null; members: string[]; jobs?: "safe_point"; pausedMembers?: Record<string, string> };
   routines: Record<string, unknown>[];
   questions: QuestionJson[];
 }
@@ -916,6 +918,21 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     w.team = { ...w.team, members: ROSTER.filter((m) => m === member || w.team.members.includes(m)) };
     return { status: 200, json: { team: w.team } };
   }));
+  // Pausing one member, or resuming it (apps/api's `/routines/team/member`): only a member on, the field left out once nobody is
+  // paused alone, and a second press changing nothing.
+  for (const [path, paused] of [["/v1/team/member/pause", true], ["/v1/team/member/resume", false]] as const) {
+    api.on("POST", path, (req) => owned(req, (_shop, w) => {
+      if (!exact(req.body, ["member"]) || !ROSTER.includes(req.body.member as string)) return { status: 400, json: { error: "invalid_request" } };
+      const member = req.body.member as string;
+      if (!w.team.members.includes(member)) return { status: 404, json: { error: "not_on_team" } };
+      const { pausedMembers, ...rest } = w.team;
+      const next = { ...pausedMembers };
+      if (paused) next[member] ??= iso(now());
+      else delete next[member];
+      w.team = Object.keys(next).length > 0 ? { ...rest, pausedMembers: next } : rest;
+      return { status: 200, json: { team: w.team } };
+    }));
+  }
   api.on("POST", "/v1/team/removal", (req) => owned(req, (shop, w) => {
     if (!exact(req.body, ["member"])) return { status: 400, json: { error: "invalid_request" } };
     const member = req.body.member as string;

@@ -63,6 +63,7 @@ export const job: Record<keyof typeof en, string> = {
   "job.redo.notRedoable": "这项工作不能带备注重做。Ton 的账本:请再请求一次那个月份。",
   "job.redo.paused": "所有人都已暂停。",
   "job.redo.memberOff": "这位成员现在不在你的团队中。",
+  "job.redo.memberPaused": "这位成员已暂停。请先在“我的团队”中恢复，再重新请求。",
   "job.redo.blank": "请写下要改什么。",
   "job.redo.long": "备注太长:最多 {max} 个字符。",
   "job.redo.consent": "你的店铺还没有同意云端工作。",

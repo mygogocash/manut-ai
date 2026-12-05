@@ -21,9 +21,9 @@ import { composing } from "../lib/ime";
 import { modesOf, queueOff, steersOf, usageText } from "./controls";
 import { ModelMenu } from "../chat/box/ModelMenu";
 import { ApprovalMenu, DialRows } from "../chat/box/ApprovalMenu";
-import { DEFAULT_KIT_LEVEL, KIT_LEVELS } from "@manut/member-grants";
+import { KIT_LEVELS } from "@manut/member-grants";
 import { setLevel, updateKitProjects, useKitProject } from "../code/project";
-import { projectName } from "../code/kitAsks";
+import { projectName, workflowLevel } from "../code/kitAsks";
 import type { SessionQueue } from "../chat/parts/Timeline";
 import { ownSetting } from "./ownSetting";
 import type { Bot } from "../lib/protocol";
@@ -311,7 +311,7 @@ function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKe
       view={view}
       paneOff={pane.hidden || away}
       // a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes
-      top={rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} />}
+      top={rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} view={view} />}
       chat={<ChatPane rec={rec} chatKey={chatKey} />}
       edge={<PaneEdge width={drag ?? pane.width} onDrag={setDrag} />}
       // A lane keeps its selected chip; a preview runs only in the lane's own folder. A session with no lane of its own works in the
@@ -538,6 +538,8 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
   // a workflow's lane asks before every change, whatever the project's dial says (sessions.ts `kitAsk`): its box says that level
   // and why, and offers no dial, since the project's would not reach it
   const careful = !!rec.workflow;
+  // item 273: at its file's level, under the project's dial; a file that names none asks every time
+  const carefulLevel = workflowLevel(rec.workflowLevel, project.level);
   // a helper lane runs in its agent's Ask mode, set by the job: its box says so and offers no other (item 102h, rule R3)
   const helper = !!rec.helperOf;
   return (
@@ -547,14 +549,14 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
       own={own ? { words: own, from: t("ctl.own.from", { agent: agentDef(rec.agent).label }) } : null}
       live={!helper && (live || !modes.length)}
       onPick={(m) => void getSessions().setMode(rec.id, m)}
-      label={helper ? t("helpers.run.modeSet") : t(`kit.level.${careful ? DEFAULT_KIT_LEVEL : project.level}`)}
+      label={helper ? t("helpers.run.modeSet") : t(`kit.level.${careful ? carefulLevel : project.level}`)}
       foot={rec.agent === "codex" ? t("ctl.modeFoot") : undefined}
       testId={modes.length ? "session-mode" : "session-approval"}
       extra={
         careful ? (
           <div className="bx-dial" role="group" aria-label={t("kit.dial")} data-testid="kit-box-careful">
-            <div className="ss-h ss-h-plain bx-dial-h">{`${t("kit.dial")} · ${t(`kit.level.${DEFAULT_KIT_LEVEL}`)}`}</div>
-            <p className="bx-dial-line">{t("wf.lane.careful", { name: rec.workflow ?? "" })}</p>
+            <div className="ss-h ss-h-plain bx-dial-h">{`${t("kit.dial")} · ${t(`kit.level.${carefulLevel}`)}`}</div>
+            <p className="bx-dial-line">{rec.workflowLevel ? t("wfstep.lane.level", { name: rec.workflow ?? "" }) : t("wf.lane.careful", { name: rec.workflow ?? "" })}</p>
           </div>
         ) : (
         <DialRows

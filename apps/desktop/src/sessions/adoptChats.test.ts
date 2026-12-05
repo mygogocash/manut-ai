@@ -53,6 +53,8 @@ async function rig(
     listFails?: boolean;
     /** `chat_adopt` refuses. */
     adoptFails?: boolean;
+    /** The first this many `chat_ack` calls fail. */
+    ackFails?: number;
     /** Runs right after the restore, before the reset is done. */
     before?: (sessions: ReturnType<typeof createSessions>) => void;
     /** The core's notices (item 216b), shared by every page that asks, as the one shell is. */
@@ -84,7 +86,11 @@ async function rig(
     on({ event: "session.live" });
     return id;
   };
-  host.chatAck = async (id: number, seq: number) => { acks.push([id, seq]); };
+  let ackFails = options.ackFails ?? 0;
+  host.chatAck = async (id: number, seq: number) => {
+    if (ackFails-- > 0) throw new Error("no answer");
+    acks.push([id, seq]);
+  };
   if (options.core) host.chatNotice = options.core.take;
   // what the page writes to the chat it took up: the person's own answers and messages, and nothing else
   const written: { id: number; input: ChatInput }[] = [];
@@ -273,4 +279,60 @@ test("helper lanes, other agents and a restart that starts nothing are not named
   const t = await rig({ saved: [saved({ id: "s2", helperOf: { lead: "s9", job: "j1", round: "r1", index: 1 } }), saved({ id: "s3", agent: "opencode" })], held: [] });
   expect(t.resets).toEqual([undefined]);
   expect(t.adopted).toEqual([]);
+});
+
+// CodeRabbit on #422: main's start calls the store's reset before the restore has named the chats to keep. That reset must wait for the
+// restore, or it stops the very chats the restore then tries to take up.
+test("a reset asked for before the restore waits for it, and keeps the chats the restore names", async () => {
+  const host: SessionHost = new MockHost({ __manutMockAgents: ["claude", "codex"] });
+  const resets: (string[] | undefined)[] = [];
+  host.reset = async (keep?: string[]) => { resets.push(keep); };
+  host.chatList = async () => [{ id: 7, session: "s1", agent: "claude", exited: false }];
+  host.chatAdopt = async (id: number, _session: string, on: (e: ChatEvent) => void) => { on({ event: "session.kept", history_missing: false, idle: false, adopted: true, local: true }); on({ event: "session.live" }); return id; };
+  const store = createStore(bridge);
+  const sessions = createSessions(host, () => store);
+  await sessions.reset();
+  expect(resets).toEqual([]);
+  sessions.restore([saved()]);
+  await vi.waitFor(() => expect(resets).toEqual([["s1"]]));
+});
+
+test("a restore whose list the core could not give prunes nothing, and one whose list is known empty prunes the journals too", async () => {
+  const run = async (listKnown: boolean) => {
+    const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude"] };
+    const host: SessionHost = new MockHost(g);
+    const pruned: string[][] = [];
+    host.journalPrune = async (keep: string[]) => { pruned.push(keep); };
+    const sessions = createSessions(host, () => createStore(bridge));
+    if (listKnown) sessions.restore([]);
+    else sessions.restore([], false, undefined, false);
+    for (let i = 0; i < 4; i++) await new Promise<void>((done) => setTimeout(done, 0));
+    return { pruned, calls: (g.__manutSessionCalls ?? []).map((c) => c.op).filter((op) => op === "file.prune" || op === "history.prune") };
+  };
+  expect(await run(false)).toEqual({ pruned: [], calls: [] });
+  const known = await run(true);
+  expect(known.pruned).toEqual([[]]);
+  expect(known.calls).toContain("file.prune");
+});
+
+test("a chat being taken up keeps the place it held until it is adopted or closed, so waiting issues do not start over the cap", async () => {
+  const held = await rig({ saved: [saved({ placeHeld: true })], replay: marked([{ event: "turn.start" }]) });
+  expect(held.sessions.savedPlaceHeld("s1")).toBe(true);
+  const refused = await rig({ saved: [saved({ placeHeld: true })], adoptFails: true });
+  expect(refused.sessions.savedPlaceHeld("s1")).toBe(false);
+});
+
+// CodeRabbit on #422: an acknowledgment the shell refused is sent again, so the end is not taken for one no page handled next time.
+test("a turn-end acknowledgment the shell refuses is sent again until it is taken", async () => {
+  const t = await rig({ ackFails: 2, replay: marked([{ event: "turn.start" }, { event: "turn.end", outcome: "done", chat_seq: 4, unhandled: true }]) });
+  await vi.waitFor(() => expect(t.acks).toEqual([[7, 4]]), { timeout: 3000 });
+});
+
+// CodeRabbit on #422: the replay of an adopted lead chat draws it again from the saved messages, which must not cost it the Land and
+// Report to Kit card the restore put back.
+test("an adopted lead keeps its helper restart card when the replay draws its chat again", async () => {
+  const rounds = { roundsThisMessage: 1, rounds: [{ id: "round-1", helpers: [], dropped: { breaker: 0, person: 0 } }] };
+  const messages = [{ id: "local-1", role: "user" as const, text: "start", ts: 1 }, { id: "m1", role: "assistant" as const, text: "ok", ts: 1 }];
+  const t = await rig({ saved: [saved({ messages, helperRounds: rounds })], replay: marked([{ event: "turn.start" }]) });
+  expect(t.store.getState().chats["agent:s1"]!.items.filter((i) => i.kind === "helpersRestart")).toHaveLength(1);
 });

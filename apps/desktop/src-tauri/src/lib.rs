@@ -141,6 +141,8 @@ struct Shell {
     /// Every event of each SESSIONS chat, kept with its place and a cursor, in memory and on disk (item 217,
     /// `session_core/journal.rs`).
     journal: Arc<session_core::journal::Journal>,
+    /// The SESSIONS list, held and saved by the core and read from its file at start (item 218, `session_core/table.rs`).
+    table: Arc<session_core::table::Table>,
 }
 
 /// Open a link the person clicked: a thread in its own app (Slack / Discord / Telegram), a plan node's GitHub
@@ -1456,7 +1458,8 @@ async fn skill_install_withdraw(installs: State<'_, Arc<skill_links::Installs>>,
 
 /// Settings › MCP and Skills, "Manut AI's servers" (mcp_servers.rs, slice a of docs/mcp-servers.md): the app's own list of MCP
 /// servers, each secret by name and by whether the keychain holds a value, never the value. Reads `~/.manut/mcp/servers.json` and
-/// asks the keychain whether an item is there; it runs no program and hands the list to no agent yet.
+/// asks the keychain whether an item is there; it runs no program. Each session reads the list again as it starts
+/// (`mcp_servers::hand_over`, slice b).
 #[tauri::command]
 async fn mcp_servers_list() -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
@@ -1466,12 +1469,14 @@ async fn mcp_servers_list() -> Result<mcp_servers::Listing, mcp_servers::Refusal
 /// Adds a server to the list or changes one (`adding` says which) after the shell's own checks. A refusal names the part of the
 /// form and a code, never a word of what was typed. Secret values go straight to the keychain and are written to no file, log or
 /// answer. The draft arrives as bare JSON so that one that does not read is refused by `read_draft` with no echo: serde's own error
-/// names the value that did not fit, and a key can be typed into the wrong box.
+/// names the value that did not fit, and a key can be typed into the wrong box. `cwd` is the project folder the page has chosen,
+/// whose own servers a new name must be new to as well.
 #[tauri::command]
-async fn mcp_servers_save(draft: serde_json::Value) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+async fn mcp_servers_save(draft: serde_json::Value, cwd: Option<String>) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
     let draft = mcp_servers::read_draft(draft)?;
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
-    tauri::async_runtime::spawn_blocking(move || mcp_servers::save(&mcp_servers::Context::system(home), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
+    let cx = move || mcp_servers::Context::system(home).in_project(cwd.map(PathBuf::from));
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::save(&cx(), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
 }
 
 /// Switches server `name` of the app's own list on or off for every agent. The keychain is not asked.
@@ -1486,6 +1491,22 @@ async fn mcp_servers_switch(name: String, on: bool) -> Result<mcp_servers::Listi
 async fn mcp_servers_remove(name: String) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
     tauri::async_runtime::spawn_blocking(move || mcp_servers::remove(&mcp_servers::Context::system(home), &name)).await.map_err(|_| mcp_servers::Refusal::failed())?
+}
+
+/// Settings › MCP and Skills: the person trusts folder `folder` again (item 298c), one of the folders the list's own file notes
+/// (`Shown::held_in` names it). A server held back only by it is handed again until a session starts there again.
+#[tauri::command]
+async fn mcp_servers_forget_folder(folder: String) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+    let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::forget_folder(&mcp_servers::Context::system(home), &folder)).await.map_err(|_| mcp_servers::Refusal::failed())?
+}
+
+/// The folder a chat with no recent folder starts in (item 298c): `~/.manut/scratch`, made for this account alone. None when it
+/// cannot be made, and then the page starts nothing in the home folder instead.
+#[tauri::command]
+async fn sessions_scratch_folder() -> Option<String> {
+    let home = user_home().ok()?;
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::scratch_folder(&mcp_servers::Context::system(home))).await.ok().flatten()
 }
 
 /// Settings › Workflows (item 77b): the workflow files in `~/.manut/workflows/`, read now (workflows.rs). Only reads: a file
@@ -2292,6 +2313,23 @@ async fn journal_prune(webview: tauri::Webview, shell: State<'_, Shell>, keep: V
     tauri::async_runtime::spawn_blocking(move || journal.prune(&keep)).await.map_err(|e| e.to_string())?
 }
 
+/// The SESSIONS list the core holds (item 218): what the page restores at start, read from the core's file when the app started.
+/// `saved` is false until the core has a list, and the page then restores from its own snapshot.
+#[tauri::command]
+fn core_sessions(webview: tauri::Webview, shell: State<'_, Shell>) -> Result<session_core::table::CoreSessions, String> {
+    main_only(&webview)?;
+    Ok(shell.table.read())
+}
+
+/// Keep `list` as the SESSIONS list saved at `at` (milliseconds), and write it to the core's file. Refused whole when a record
+/// has no id, agent or folder, or the list is past its bound; the page then keeps the list in its own snapshot as before.
+#[tauri::command]
+async fn core_sessions_save(webview: tauri::Webview, shell: State<'_, Shell>, at: u64, list: Vec<serde_json::Value>) -> Result<(), String> {
+    main_only(&webview)?;
+    let table = shell.table.clone();
+    tauri::async_runtime::spawn_blocking(move || table.save(at, list)).await.map_err(|e| e.to_string())?
+}
+
 /// The journal's commands answer main's page only: the second window shows sessions main owns, and reads them through main
 /// until row 221 lets it read the core for the sessions it shows.
 fn main_only(webview: &tauri::Webview) -> Result<(), String> {
@@ -2784,6 +2822,11 @@ pub fn run() {
                 Ok(home) => session_core::journal::Journal::open(home.join(".manut").join("journal")),
                 Err(_) => session_core::journal::Journal::with_bounds(None, session_core::journal::SESSION_MEMORY, session_core::journal::TOTAL_MEMORY, session_core::journal::SESSION_FILE),
             });
+            // the session list is read from its file now, at start, before any page asks for it (item 218)
+            let table = Arc::new(match user_home() {
+                Ok(home) => session_core::table::Table::open(home.join(".manut").join("sessions.json")),
+                Err(_) => session_core::table::Table::without_home(),
+            });
             let chats = ChatSessions::for_app(user_home().unwrap_or_default());
             chats.set_journal(journal.clone());
             app.manage(Shell {
@@ -2794,6 +2837,7 @@ pub fn run() {
                 own_key: own_key::Chats::new(),
                 previews: preview::Previews::new(),
                 journal,
+                table,
             });
             // the chats' turns keep the Mac awake from the core, whether or not a page is open (item 216b, session_core/turns.rs)
             app.state::<Shell>().chats.on_busy(app.state::<power::Power>().chats_edge());
@@ -3063,6 +3107,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         mcp_servers_save,
         mcp_servers_switch,
         mcp_servers_remove,
+        mcp_servers_forget_folder,
+        sessions_scratch_folder,
         lane_release,
         lane_clean_merged,
         source_pull,
@@ -3099,6 +3145,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         core_subscribe,
         journal_read,
         journal_prune,
+        core_sessions,
+        core_sessions_save,
         chat_notice,
         core_answer,
         buddy_start,

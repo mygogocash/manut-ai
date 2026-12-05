@@ -1270,6 +1270,7 @@ channel's device id, never by anything the client says.
 | `files_list`, `file_read` | A remote lane's paths; one of its files, read only, masked and cut as on the machine (item 278h, part 15) | Work | `file_read` as `start` |
 | `move_list`, `move_out`, `move_in` | A move | Work | Each move, on each side |
 | `term_open`, `term_input`, `term_resize`, `term_close` | A terminal | Work and Terminal | Each opening |
+| `editor_open` | A lane's chat or a listed project opened in one of 107's editors on the machine's own screen (item 278k, part 15) | Work and Terminal | Each opening |
 | `file_save` | Whole text over one of a remote lane's files, naming the hash it was opened with; never a create, rename, move or delete (item 278i, part 15) | Work and Terminal | As `start` |
 | `update`, `report` | Update itself; the masked report | Work and Manage | `update` only |
 | `pair_code`, `pair_allow`, `set_level` | A device from afar; a level | Work and Manage | Each |
@@ -2185,6 +2186,37 @@ Reading only: no `file_save`, `editor_open` or CodeMirror, which are 278i, 278k 
   the client's readers and flow (`packages/machine-client/test/files.test.ts`); both cards (`Files.test.tsx`,
   `apps/web/test/files.test.tsx`); and R3's frame scan through the real relay, where neither a path nor a file's text
   crosses readable (`apps/api/test/remote-mac.test.ts`).
+
+#### What 278k built (4 Dec 2026)
+
+Open on that machine, on the machine and in the desktop. The browser page does not offer it yet; it knows the two new
+refusal words. Decisions in `docs/decisions/278k-editor-open.md`.
+
+- `editor_open` is a row of `REQUEST_TABLE` (Work and Terminal, a passkey each time, as `term_open`), with its cells in
+  `levels.test.ts`. Its fields are `chat` or `project`, exactly one, `editor` and `passkey`; the passkey binds the target and
+  the editor, so an answer for one opens no other, and an opening within Work's fifteen minutes still asks.
+- 107's list is `REMOTE_EDITOR_IDS` in `packages/remote-channel/src/editors.ts`, checked equal to `EDITOR_IDS` by a desktop
+  test. An editor named by anything else (a path, a flag, a command, another case) refuses the request whole as `malformed`,
+  as a field outside the set does (`command`, `args`, `path`, `cwd`, `folder` among the tested ones), before any challenge.
+- The machine (`apps/desktop/src/remote/editors.ts` for the wire, `editorsHost.ts` for the opening, served by `serve.ts`)
+  finds the folder itself: a chat's lane by the rule `files_list` uses (`filesHost.ts` `laneDir`), and a project id by the
+  list `projects` gives (`terminalFolder`), never home. A chat with no lane is `no_lane`, an unlisted project `no_project`, an
+  editor of the list the shell does not report installed `no_editor`, a shell without the launcher `not_offered`; all of these
+  before the challenge and again after it, with the level checked again just before the launcher. The folder and the id go to
+  the shell's existing `open_in_editor` (`folder_open.rs`, unchanged), which checks the id and the folder once more; a
+  launcher's failure crosses only as `not_taken`.
+- `status` gains `editors`, the installed ids in 107's order, only for a connection that may open one while the machine
+  serves the request. The shared client reads them as ids of the list only (a status naming anything else is not read).
+- The shared client's `editors()` and `openInEditor(target, editor)` send nothing for an editor the machine did not name, a
+  chat that is no coding chat or a project it did not list, and go through the one passkey path with the purpose
+  `editor_open`, so the desktop's sheet says "open a folder in an editor on Studio Mac".
+- The desktop's card (`apps/desktop/src/machines/Editor.tsx`), "Open on Studio Mac in an editor", is under a remote coding
+  chat (that lane) and on a machine's row in Settings, Machines (a project from its list). It offers only the editors the
+  machine named and says "Opened in VS Code on Studio Mac's screen." when it opened; a refusal is the operation's note.
+- Tests: `apps/desktop/src/remote/editors.test.ts` (through the real server: the grant, the passkey each time and its
+  binding, every refusal above, the checks after the sheet, a launcher's words never crossing),
+  `packages/machine-client/test/editors.test.ts`, `packages/remote-channel/test/editors.test.ts`,
+  `apps/desktop/src/machines/Editor.test.tsx`, and the `status` field in `fromMachine.test.ts`.
 
 #### What 278i built (4 Dec 2026)
 
