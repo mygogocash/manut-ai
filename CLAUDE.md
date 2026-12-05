@@ -35,6 +35,12 @@ skill of anything repetitive). Read the one that fits before doing the work by h
   `place-keys.py` (dictionary lines into their area files) and `start-item.sh`.
 - `release-desktop`: cutting a desktop release and checking its files and signatures (`verify-release.mjs`).
 - `ci-read`: reading the newest CI run, failed browser specs included (`ci-failures.sh`).
+- `stacked-items`: building items whose branches stack on unmerged pull requests, and handing each to the merge queue
+  only when its bases have merged (`launch-helper.sh`, `pending-stacks.sh`, `heartbeat.sh`, `done-check.sh`, `watch-any.sh`).
+- `qa-pass`: a QA pass over what alpha has by one helper per area (iOS Simulator, the web's mobile shell, the desktop's
+  redesign), each reporting to a file and fixing only clear bugs no open pull request owns (`launch-qa.sh`).
+- `codex-review`: read-only reviews by Codex on the ChatGPT sign-in: the wording review and applying it, and audits of the
+  spec or the plan, whose findings are checked in the code before anyone builds on them (`codex-review.sh`).
 
 Which model does what (the owner, 25 Nov): think with the strongest model, execute with a lighter one. The lead and
 any item with unsettled design or a safety rule use Opus or Fable; carrying out a clear plan uses Sonnet;
