@@ -78,8 +78,14 @@ export class RemovalSlot {
     if (old) void old.cancel().catch(() => undefined);
   }
 
-  /** Forgets the held intent without cancelling it, for a removal that was carried out. */
-  clear(): void {
-    this.held = null;
+  /** Forgets `intent` without cancelling it, for a removal that was carried out, while it is still the one held. The owner may have opened
+   *  the question for another member while it was carried out: that one is held now, and forgetting it would stop its removal from being
+   *  carried out when its approval comes back (CodeRabbit, 5 Dec 2026). */
+  clear(intent: RemovalIntent): void {
+    if (this.held === intent) this.held = null;
   }
 }
+
+/** The removal dialog still open once `done`'s removal was carried out: none if the open one was that removal's, and another member's,
+ *  opened while it was carried out, stays open, as its question has not been answered (CodeRabbit, 5 Dec 2026). */
+export const leftOpen = <T extends { intent: RemovalIntent }>(open: T | null, done: RemovalIntent): T | null => (open?.intent === done ? null : open);

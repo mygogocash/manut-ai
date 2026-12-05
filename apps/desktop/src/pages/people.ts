@@ -144,17 +144,21 @@ export const canText = (can: Can): string =>
 
 // ---- the limit, and what one helper may see -------------------------------------------------------------------------------------
 
+/** Whether an invite still waits: the API says so and its time has not passed. The page is not told when one ends, so an invite it has
+ *  stored as pending whose time has passed is the expired one it has become, and is drawn so until the list is read again. */
+export const invitePending = (i: ShopInvite, nowMs: number): boolean => i.state === "pending" && i.expiresAt * 1000 > nowMs;
+
 /** Whether every place is taken: the shop's helpers and the invites that wait reach `MAX_HELPERS` (the owner, 4 Dec 2026). The API
  *  says it again by its own clock and record; this only lets the page say so before the owner fills in a form. An invite whose
  *  time has passed holds no place even while the page still has it stored as pending, because the page is not told when one ends. */
 export const placesFull = (people: Pick<ShopPeople, "helpers" | "invites">, nowMs: number = Date.now()): boolean =>
-  people.helpers.length + people.invites.filter((i) => i.state === "pending" && i.expiresAt * 1000 > nowMs).length >= MAX_HELPERS;
+  people.helpers.length + people.invites.filter((i) => invitePending(i, nowMs)).length >= MAX_HELPERS;
 
 /** How long until the next invite that waits runs out, or null when none will. The page sets one timer for it and, when it fires,
  *  asks again, so every later expiry gets its own timer (CodeRabbit, 4 Dec 2026). Held under the largest delay a timer takes: past
  *  it the timer would fire at once, so the page wakes early, finds the expiry still ahead and sets the next timer. */
 export const nextExpiryDelay = (invites: ShopInvite[], nowMs: number): number | null => {
-  const ends = invites.filter((i) => i.state === "pending" && i.expiresAt * 1000 > nowMs).map((i) => i.expiresAt * 1000);
+  const ends = invites.filter((i) => invitePending(i, nowMs)).map((i) => i.expiresAt * 1000);
   return ends.length === 0 ? null : Math.min(Math.min(...ends) - nowMs + 50, 2 ** 31 - 1);
 };
 

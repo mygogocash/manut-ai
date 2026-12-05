@@ -15,7 +15,8 @@ const grounds = SWATCHES.map((s) => s.ground);
 
 describe("a member's face state", () => {
   it("maps each of the app's statuses to a face: work moves, an ask raises a hand, paused closes the eye", () => {
-    const all: Record<MemberStatus, string | null> = { working: "work", needs: "ask", paused: "paused", idle: "idle", stuck: "idle", offline: null };
+    // Checking (the agent is still starting) shows no state either: nothing is known, so the face does not guess one.
+    const all: Record<MemberStatus, string | null> = { working: "work", needs: "ask", paused: "paused", idle: "idle", stuck: "idle", offline: null, checking: null };
     for (const [status, st] of Object.entries(all)) expect(faceState(status as MemberStatus), status).toBe(st);
   });
 
