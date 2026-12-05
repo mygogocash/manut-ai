@@ -1039,6 +1039,133 @@ pub(crate) fn test_client() -> std::sync::Arc<super::client::Client> {
     test_client_with(super::messages::Health::Healthy)
 }
 
+/// A stand-in helper that, unlike [`test_client`]'s, serves more than one connection over the one set of terminals, as the real
+/// helper does, so a test can end one connection under its lanes and reach the same helper again (item 267). Each connection is
+/// a peer of its own, and ending them all is what the real helper does when a connection's socket fails: it detaches what that
+/// peer had attached and keeps every kept program running.
+#[cfg(test)]
+pub(crate) struct TestHelper {
+    join: std::sync::mpsc::Sender<std::os::unix::net::UnixStream>,
+    cut: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+#[cfg(test)]
+impl TestHelper {
+    pub(crate) fn new() -> Self {
+        use std::os::unix::net::UnixStream;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        struct Peer {
+            id: u64,
+            stream: UnixStream,
+            input: super::door::Incoming,
+            output: VecDeque<zeroize::Zeroizing<Vec<u8>>>,
+            offset: usize,
+        }
+        let (join, joined) = std::sync::mpsc::channel::<UnixStream>();
+        let cut = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (cutting, stopping) = (cut.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let mut terminals = Terminals::default();
+            let mut peers: Vec<Peer> = Vec::new();
+            let mut next = 0;
+            while !stopping.load(Ordering::Acquire) {
+                while let Ok(stream) = joined.try_recv() {
+                    stream.set_nonblocking(true).unwrap();
+                    next += 1;
+                    peers.push(Peer { id: next, stream, input: super::door::Incoming::new(), output: VecDeque::new(), offset: 0 });
+                }
+                if cutting.swap(false, Ordering::AcqRel) {
+                    for peer in peers.drain(..) {
+                        terminals.disconnect(peer.id, Instant::now());
+                        let _ = peer.stream.shutdown(std::net::Shutdown::Both);
+                    }
+                }
+                let mut moved = false;
+                let mut deliveries = Vec::new();
+                let mut gone = Vec::new();
+                for peer in peers.iter_mut() {
+                    loop {
+                        let held = peer.input.held();
+                        match peer.input.read(&mut peer.stream) {
+                            Ok(Some(bytes)) => {
+                                moved = true;
+                                let (envelope, tail) = super::messages::decode(&bytes).unwrap();
+                                deliveries.extend(terminals.command(peer.id, envelope.message, tail, Instant::now()));
+                            }
+                            Ok(None) if peer.input.held() != held => moved = true,
+                            Ok(None) => break,
+                            Err(_) => {
+                                gone.push(peer.id);
+                                break;
+                            }
+                        }
+                    }
+                }
+                deliveries.extend(terminals.tick(Instant::now()));
+                moved |= !deliveries.is_empty();
+                for d in deliveries {
+                    if let Some(peer) = peers.iter_mut().find(|p| p.id == d.peer) {
+                        let envelope = super::messages::Envelope { protocol: Version, message: d.message };
+                        peer.output.push_back(super::messages::encode(&envelope, &d.tail).unwrap());
+                    }
+                }
+                for peer in peers.iter_mut() {
+                    while let Some(bytes) = peer.output.front() {
+                        match peer.stream.write(&bytes[peer.offset..]) {
+                            Ok(n) => {
+                                moved = true;
+                                peer.offset += n;
+                                if peer.offset == bytes.len() {
+                                    peer.output.pop_front();
+                                    peer.offset = 0;
+                                }
+                            }
+                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                            Err(_) => {
+                                gone.push(peer.id);
+                                break;
+                            }
+                        }
+                    }
+                }
+                for id in gone {
+                    terminals.disconnect(id, Instant::now());
+                    peers.retain(|p| p.id != id);
+                }
+                if !moved {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            terminals.stop(Instant::now());
+            let deadline = Instant::now() + Duration::from_millis(2300);
+            while !terminals.is_empty() && Instant::now() < deadline {
+                terminals.tick(Instant::now());
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        Self { join, cut, stop }
+    }
+    /// A new connection to this helper, as an app that reached it again.
+    pub(crate) fn connect(&self) -> std::sync::Arc<super::client::Client> {
+        let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        self.join.send(server).unwrap();
+        super::client::Client::from_stream_with(client, super::messages::Health::Healthy).unwrap()
+    }
+    /// Ends every connection the helper serves now, from the helper's side, and keeps every program running.
+    pub(crate) fn cut(&self) {
+        self.cut.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+#[cfg(test)]
+impl Drop for TestHelper {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// The same, for a helper that said `health` in its `hello-ack`. It answers `shutdown` as `door.rs` does: an empty one
 /// ends (the connection ends with it) and one that runs a terminal refuses with `busy`.
 #[cfg(test)]
