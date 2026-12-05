@@ -95,7 +95,7 @@ import "./newMenu";
 export async function addTermFolder(): Promise<void> {
   const sx = getSessions();
   const before = sx.getState();
-  const picked = await sx.pickFolder(draftFolder(before.recent, before.home));
+  const picked = await sx.pickFolder(draftFolder(before.recent, before.scratch));
   if (!picked || isTildePath(picked)) return;
   listFolder(picked);
 }
@@ -373,7 +373,7 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
     onClose();
     if (why === "escape") trigger.current?.focus();
   };
-  const at = folder ?? draftFolder(ss.recent, ss.home);
+  const at = folder ?? draftFolder(ss.recent, ss.scratch);
   const pick = (id: AgentId) => {
     close("pick");
     getSessions().startTerminal(id, at || undefined);

@@ -85,6 +85,10 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const { homeDir } = await import("@tauri-apps/api/path");
     return homeDir();
   }
+  async scratchFolder() {
+    const { invoke } = await this.core();
+    return (await invoke<string | null>("sessions_scratch_folder")) ?? null;
+  }
   async pickFolder(defaultPath: string) {
     const { open } = await import("@tauri-apps/plugin-dialog");
     // canCreateDirectories: the dialog's own "New Folder" button (macOS); manut itself makes no folder
