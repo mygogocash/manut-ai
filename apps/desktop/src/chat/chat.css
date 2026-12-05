@@ -6,6 +6,10 @@
   --ans-pad-y: 0px;
   --ans-line: calc(var(--fs-read) * var(--lh-read) + 2 * var(--ans-pad-y));
   --you-line: calc(var(--fs-msg) * var(--lh-msg) + 20px);
+  /* the member's face beside an answer, the live ring and the typing row (item 324, the design system's Message: 32px;
+     chat/parts/faceSize.ts says the same to the components), and the column an answer's words start in after it */
+  --ans-face: 32px;
+  --ans-indent: calc(var(--ans-face) + 10px);
 }
 /* Settings > Appearance can still put the answer in a bubble (Soft, Solid) */
 [data-bubbles="soft"],
@@ -29,9 +33,62 @@
   font-weight: 600;
   color: var(--ink);
 }
+/* An empty member chat's welcome (Greeting.tsx, item 306): face, name, role and three starters, centred in the thread's column.
+   It is a thread child, so the column's own width and gap apply; it holds no motion, so Reduce Motion has nothing to turn off. */
+.thread > .greet {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  margin-bottom: auto;
+  padding: 24px 0;
+  text-align: center;
+}
+.greet-name {
+  margin: 8px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+}
+.greet-role {
+  margin: 0;
+  max-width: 420px;
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  color: var(--muted);
+}
+.greet-hi {
+  margin: 2px 0 0;
+  font-size: var(--fs-15);
+  color: var(--body);
+}
+.greet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.greet-chip {
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-14);
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color var(--tr-hover);
+}
+.greet-chip:hover {
+  background: var(--hov);
+}
 .chat-empty code {
   font-family: var(--mono);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--body);
 }
 /* The name keeps its natural width and ellipsizes only below ~120px of button: `width` sets that floor
@@ -87,11 +144,25 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 0 20px;
+  /* The bottom padding is as tall as the fade below (.thread::after), so the last message rests clear of it and only text
+     scrolling toward the box dissolves, rather than running under it (item 306). */
+  padding: 18px 0 40px;
   display: flex;
   flex-direction: column;
   gap: 18px;
   mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
+}
+/* The bottom fade is a --bg gradient stuck to the scroll area's lower edge, not a second mask stop: a mask would also dim the
+   Jump to latest pill, which sits in that strip. The negative margin undoes the column's gap, as the anchors below do. */
+.thread::after {
+  content: "";
+  flex: none;
+  position: sticky;
+  bottom: -40px;
+  height: 40px;
+  margin: -18px 0 -22px;
+  background: linear-gradient(to bottom, transparent, var(--bg));
+  pointer-events: none;
 }
 .thread > * {
   width: min(var(--thread-w), calc(100% - 48px));
@@ -102,7 +173,7 @@
   margin: 10px auto 2px;
   text-align: center;
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   letter-spacing: 0.01em;
 }
 /* a notice in the date dividers' place (the bot is not reachable, has no model): it carries information, so it
@@ -112,7 +183,7 @@
   font-size: var(--fs-12);
 }
 /* the timeline's way back (TimelineJump.tsx): 0-high sticky anchors at the top and the bottom of the column, so the
-   pinned own message and the Jump to bottom pill take no room and never move the messages (the column's gap is undone) */
+   pinned own message and the Jump to latest pill take no room and never move the messages (the column's gap is undone) */
 .thread > .tl-anchor {
   position: sticky;
   height: 0;
@@ -124,7 +195,7 @@
   margin-bottom: -18px;
 }
 .thread > .tl-anchor-bottom {
-  bottom: -20px;
+  bottom: -40px;
   margin-top: -18px;
 }
 /* the top edge fades the messages under it; with the header there, it sits on a solid band instead */
@@ -215,11 +286,11 @@
 }
 
 /* the activity line and approval/question cards start at the bot bubbles' text column, not at the
-   face column: face 28px + gap 10px */
+   face column: the face and its 10px gap */
 .thread > .row-activity,
 .thread > .row-approval,
 .thread > .row-clarify {
-  padding-left: calc(28px + 10px);
+  padding-left: var(--ans-indent);
 }
 /* while the bot works, the live line has the typing bubble's height (26px line + 2px margins inside), so its text
    takes the dots' place and nothing moves; until the answer starts it carries the ringed face in that column */
@@ -230,7 +301,7 @@
 .thread > .row-activity.live-line > .ui-ring-w {
   position: absolute;
   left: 0;
-  top: max(0px, calc((var(--ans-line) - 28px) / 2));
+  top: max(0px, calc((var(--ans-line) - var(--ans-face)) / 2));
 }
 
 /* the person's message in its bubble on the right; an answer on the page on the left, beside its face */
@@ -252,8 +323,8 @@
 }
 .msg.a.face > .msg-face {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: var(--ans-face);
+  height: var(--ans-face);
   margin-top: 1px;
 }
 .msg.a.face > .msg-face.blank {
@@ -329,10 +400,69 @@
   max-width: min(100%, 696px);
   border-radius: 0;
 }
+/* a message that did not send (item 324): "Didn't send · <why>" in the danger colour under it, with Try again after */
 .msg-err {
-  margin-top: 3px;
-  font-size: var(--fs-11);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-top: 4px;
+  font-size: var(--fs-12);
   color: var(--danger);
+}
+.msg-retry {
+  font: inherit;
+  font-weight: 600;
+  color: var(--danger);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.msg-retry:hover {
+  color: color-mix(in srgb, var(--danger) 80%, var(--ink));
+}
+/* the end of a turn that was stopped or failed (TurnEndLine.tsx, item 324). It belongs to the turn above, so it sits close under it.
+   A stopped turn's line is the system's own quiet line, allowed to wrap where a window is narrow; a failed one is a red line in the
+   answer's column, with Try again at its end. */
+.row-turnend {
+  margin-top: -10px;
+}
+.row-turnend .line.sys {
+  height: auto;
+  min-height: 24px;
+}
+.row-turnend .line-t {
+  white-space: normal;
+  text-align: center;
+}
+.turn-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-left: var(--ans-indent);
+  padding: 8px 12px;
+  border-radius: var(--rad-lg);
+  background: var(--errbg);
+  color: var(--danger);
+  font-size: var(--fs-12-5);
+}
+.turn-retry {
+  margin-left: auto;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.turn-retry:hover {
+  color: color-mix(in srgb, var(--danger) 80%, var(--ink));
+}
+/* what was written before the turn was stopped, marked under it (the flow's "Stopped answers keep what was written") */
+.msg-stopped {
+  margin-top: 4px;
+  font-size: var(--fs-12);
+  color: var(--muted);
 }
 /* a message sent while a turn runs: muted until the agent takes it */
 .msg.u.queued .b,
@@ -341,7 +471,7 @@
 }
 .msg-wait {
   margin-top: 3px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 /* a steer's reply: the bot's first words after it read it, one line under its bubble; long ones end in an
@@ -384,7 +514,7 @@
   bottom: -3px;
 }
 .msg-read {
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   line-height: 1;
   color: var(--muted);
   white-space: nowrap;
@@ -393,6 +523,29 @@
 /* muted, but its text keeps 4.5:1 in both themes (measured in e2e/steer-queue.spec.ts shots) */
 .msg.u.held .b {
   opacity: 0.72;
+}
+/* the flow's blue Queued chip (item 324), under a message that waits for the member to finish: the kit's info ground and a dot, one
+   line. A waiting message always sits last in the thread, since the live answer lands above it, so the chip reads as sitting just
+   above the box. Its Edit and × are the ↵ ↓ × buttons beside the bubble. */
+.msg-queued {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 3px 10px;
+  border-radius: var(--rad-pill);
+  background: var(--bluebg);
+  color: var(--aui-info);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+.msg-queued-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }
 .sq-w {
   flex: none;
@@ -517,7 +670,7 @@
   border-radius: 6px;
   padding: 9px 11px;
   overflow-x: auto;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   line-height: 1.55;
   scrollbar-width: thin;
 }
@@ -762,6 +915,40 @@
 .row-typing.above-line {
   margin-bottom: -20px;
 }
+/* a model that has said nothing for a while (the flow's "Loading": after 10 seconds one sentence beside the capsule, after a minute
+   two ways out). The bubble is one line tall until then, and wraps only where the window is too narrow for all of it. */
+.msg.a.typing .b:has(.ty-slow) {
+  height: auto;
+  min-height: max(28px, var(--ans-line));
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+/* in the app's own font, as the capsule beside them is, not the thread's serif */
+.ty-slow {
+  font-family: var(--aui-font);
+  font-size: var(--fs-12-5);
+  color: var(--muted);
+}
+.ty-ways {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+}
+.ty-way {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--rad-pill);
+  font-family: var(--aui-font);
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+  color: var(--body);
+  background: var(--hov);
+  transition: var(--tr-control);
+}
+.ty-way:hover,
+.ty-way:focus-visible {
+  color: var(--ink);
+}
 [data-bubbles="open"] .msg.a.typing .b {
   padding: 0;
 }
@@ -806,7 +993,7 @@
   width: 12px;
   text-align: center;
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   flex: none;
 }
 .line-t {
@@ -821,7 +1008,7 @@
 /* one quiet line from manut itself (account / model auto-switch) */
 .line.sys {
   justify-content: center;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .line.sys::before,
@@ -856,7 +1043,7 @@
   max-height: 320px;
   overflow: auto;
   padding: 8px 10px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -870,7 +1057,7 @@
 }
 .line-tm {
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
   flex: none;
 }
@@ -908,22 +1095,41 @@
   margin: 0 auto 22px;
   flex: none;
 }
+/* The box's toasts (the design system's Toast, from the kit): just above the box and centred on the column, not at the window's
+   bottom centre where the kit's own shelf would sit on the box's buttons. The shelf takes no room and no clicks while it is empty;
+   a toast itself takes them (the kit says so), so it can be held and its action pressed. */
+.cmp-toasts {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.cmp-toasts .k-toasts[data-inline] {
+  align-items: center;
+}
+/* The box (item 324, the design system's Composer: .m-box): the same on the new-chat screen, in every chat and on a job page.
+   The surface, a hairline at the kit's border, the light card shadow and the rad-xl corners; 10px 12px inside and 8px between
+   the text and the bar under it. The edge darkens while the box has the focus. */
 .composer {
   min-height: 46px;
-  border-radius: var(--r-bubble);
-  border: 1px solid var(--line);
-  background: var(--side);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  border-radius: var(--rad-xl);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 7px;
+  gap: 8px;
+  padding: 10px 12px;
   transition: border-color var(--tr-hover), background-color var(--tr-hover);
 }
 .composer-row {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
+  gap: 6px;
 }
 .composer:focus-within {
   border-color: var(--line-strong);
@@ -931,6 +1137,7 @@
 .composer textarea {
   flex: 1;
   min-width: 0;
+  min-height: 24px;
   resize: none;
   background: none;
   border: 0;
@@ -939,36 +1146,39 @@
   font-size: var(--fs-msg);
   /* the box's line (tokens.css), which its mirror (parts/skills.css) shares */
   line-height: var(--lh-box);
-  padding: 5px 0;
-  max-height: 200px;
+  padding: var(--py-box) 0;
+  /* the box grows line by line up to 40% of the window, then scrolls inside (Composer.tsx `boxMaxHeight` measures the same) */
+  max-height: max(200px, 40vh);
 }
 .composer textarea::placeholder {
-  color: var(--quiet);
+  color: var(--aui-placeholder);
 }
+/* Send: the primary circle, 34px. Dimmed while there is nothing to send; pressed, it shrinks to 94% for the press's 0.2s. */
 .send {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--r);
-  background: var(--g-accent);
-  color: #fff;
+  width: 34px;
+  height: 34px;
+  /* the black circle in light and the near-white one in dark: the kit's primary pair, so the glyph keeps its contrast */
+  border-radius: var(--rad-pill);
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
   display: grid;
   place-items: center;
   flex: none;
-  transition: var(--tr-control);
+  transition: var(--tr-control), transform var(--tr-press);
 }
-.composer:not(.has) .send:not(.stop) {
-  background: var(--raise2);
-  color: var(--muted);
+.send:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 .send:not(:disabled):hover {
   filter: brightness(1.08);
 }
-.send.stop {
-  background: var(--raise2);
-  color: var(--ink);
+.send:not(:disabled):active {
+  transform: scale(0.94);
 }
+/* While a member works, Send is Stop in the same place and colour, with the square. */
 .send.stop:hover {
-  background: var(--line-strong);
+  filter: brightness(1.08);
 }
 .hint {
   position: absolute;
@@ -980,7 +1190,7 @@
   border-radius: var(--r);
   box-shadow: var(--pop-shadow);
   padding: 6px 9px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .hint-k {
@@ -999,7 +1209,7 @@
   padding: 3px 4px 3px 8px;
   border-radius: var(--r);
   background: var(--raise2);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--body);
   animation: var(--anim-rise);
 }
@@ -1046,19 +1256,19 @@
   max-width: min(60%, 420px);
 }
 .msg-quotes.face {
-  margin-left: calc(28px + 10px);
+  margin-left: var(--ans-indent);
 }
 .msg-quote-h {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   margin: 0 0 1px 4px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .msg-quote-n {
   margin-left: 4px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 /* the person's message, faded: their bubble colour at low strength, one line, smaller; it recedes behind the answer */
@@ -1072,7 +1282,7 @@
   color: var(--muted);
   opacity: 0.75;
   font: inherit;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   line-height: 1.4;
   text-align: left;
   text-overflow: ellipsis;
@@ -1107,7 +1317,7 @@
   align-items: center;
   gap: 5px;
   margin-top: 3px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 
@@ -1147,7 +1357,7 @@
   padding: 3px 9px 3px 7px;
   border-radius: var(--r);
   background: var(--raise2);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--body);
 }
 .agent-chip:not(:disabled):hover {
@@ -1176,7 +1386,7 @@
   align-items: center;
   gap: 5px;
   margin-bottom: 3px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 
@@ -1184,7 +1394,7 @@
    says how to take it. */
 .cmp-sugg {
   padding: 4px 8px 0;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 /* Item 95: while an answer runs and the box holds a message, what Enter does with it and what Cmd+Enter does instead.

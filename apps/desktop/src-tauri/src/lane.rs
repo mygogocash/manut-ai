@@ -457,6 +457,19 @@ pub(crate) struct Git {
 /// `.args`, `lfs.standalonetransferagent`, `lfs.extension.<name>.clean` and `.smudge`) or another address (`lfs.url`,
 /// `lfs.pushurl`, `lfs.<url>.access`). The `.lfsconfig` git-lfs also reads from the tree is read by [`lfsconfig_risk`].
 ///
+/// Item 234b: every `annex.*` key, with `remote.<name>.annex-*` and `.annexurl`, as git-lfs's are. git-annex, run by an annex
+/// filter in the person's own global config, reads the repository's config as git does (`Types/GitConfig.hs`, git-annex
+/// 10.20261113), and many of its keys name a program (`annex.freezecontent-command`, `.thawcontent-command`,
+/// `.secure-erase-command`, `.commitmessage-command`, `.pre-commit-command`, `.post-update-command`,
+/// `.http-headers-command`, `.youtube-dl-command`, a hook remote's `annex.<hook>-<action>-hook`, and a remote's
+/// `annex-cost-command`, `-ignore-command`, `-sync-command`, `-start-command`, `-stop-command`, `-shared-sop-command`,
+/// `-externaltype`, `-hooktype` and `-rsync-transport`), options a program takes that can run another (`annex.web-options`
+/// for curl, `.youtube-dl-options`, a remote's `annex-ssh-options` and `-rsync-options`), an address (`annex.url`, a
+/// remote's `annexurl`, `annex-rsyncurl`, `-buprepo`, `-borgrepo`, `-ddarrepo`) or what it trusts or sends
+/// (`annex.security.*`, `annex.http-headers`). Every key of theirs is listed rather than these alone, as git-lfs's are, so
+/// one a later git-annex adds counts too; an annex repository loses nothing by it, since `git annex init` writes its filter
+/// into the repository's own config (`filter.annex.*`, `Config/Smudge.hs`), which stops automatic work already.
+///
 /// What the app's own runs switch off instead is not listed: hooks (`core.hooksPath`), `core.fsmonitor`, an external diff and
 /// a text conversion (`--no-ext-diff --no-textconv` on every diff), a signature check's `gpg.program`
 /// (`--no-verify-signatures` on the pull's one write), a configured fetch refspec (`--refmap=` on the fetch), and a pager or
@@ -478,12 +491,17 @@ fn runs_or_redirects(key: &str, value: &str) -> bool {
         "core" => !sub && matches!(name, "sshcommand" | "gitproxy" | "askpass" | "alternaterefscommand" | "protecthfs" | "protectntfs"),
         // every key of these: each says where a fetch goes, what it trusts or what it sends, or is a program
         "credential" | "url" | "ssh" | "protocol" => true,
-        // another file of settings, read only where its condition holds; and every setting git-lfs reads (item 118)
-        "include" | "includeif" | "lfs" => true,
+        // another file of settings, read only where its condition holds; and every setting git-lfs reads (item 118) and
+        // git-annex reads (item 234b)
+        "include" | "includeif" | "lfs" | "annex" => true,
         // and every http key but the few that only pace a transfer (`HTTP_PACING`): a repository often has one of those set
         // for a large push, and it sends a fetch nowhere else and changes nothing it trusts or sends
         "http" => !HTTP_PACING.contains(&name),
-        "remote" => sub && (matches!(name, "uploadpack" | "receivepack" | "vcs" | "proxy" | "proxyauthmethod" | "lfsurl" | "lfspushurl") || (matches!(name, "url" | "pushurl") && helper(value))),
+        "remote" => {
+            sub && (matches!(name, "uploadpack" | "receivepack" | "vcs" | "proxy" | "proxyauthmethod" | "lfsurl" | "lfspushurl" | "annexurl")
+                || name.starts_with("annex-")
+                || (matches!(name, "url" | "pushurl") && helper(value)))
+        }
         "fetch" | "transfer" => !sub && name == "bundleuri",
         "submodule" => sub && name == "update" && value.trim_start().starts_with('!'),
         _ => false,
@@ -2158,6 +2176,24 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d.canonicalize().unwrap()
+    }
+
+    /// The line a test writes when a lane was not made. An error from [`make_with`] can carry a setting named in the
+    /// repository's own config (`config:<setting>`), which came from a command's output, so the line says only which case
+    /// failed and how long the error was, never its text: masking is the second line of defence, not the first (CodeQL
+    /// alert 61, `rust/cleartext-logging`).
+    fn not_made(what: &str, error: &str) -> String {
+        format!("{what}: the lane was not made (an error of {} bytes)", error.len())
+    }
+
+    #[test]
+    fn the_line_a_test_writes_for_a_lane_not_made_holds_none_of_the_error() {
+        let secret = "config:credential.helper=!f() { echo hunter2-made-up-token; }; f";
+        let line = not_made("a workflow's lane", secret);
+        assert_eq!(line, format!("a workflow's lane: the lane was not made (an error of {} bytes)", secret.len()));
+        for piece in ["config", "credential", "hunter2", "made-up", "echo"] {
+            assert!(!line.contains(piece), "the line holds `{piece}`");
+        }
     }
 
     /// Runs git in `dir` for a test's setup, with an identity so a commit works on a machine that has none. A repository it
@@ -3897,7 +3933,7 @@ pub(crate) mod tests {
         for (what, start, name, keeps) in
             [("a person's lane", Start::default(), "kit/own", true), ("a lane with nobody there", unattended, "kit/quiet", true), ("a workflow's lane", workflow, "kit/nightly", false)]
         {
-            let wt = PathBuf::from(make_with(&home, &d, &names(&[name]), &start).unwrap_or_else(|e| panic!("{what}: {e}")).worktree);
+            let wt = PathBuf::from(make_with(&home, &d, &names(&[name]), &start).unwrap_or_else(|e| panic!("{}", not_made(what, &e))).worktree);
             let sparse_file = PathBuf::from(sh(&wt, &["rev-parse", "--path-format=absolute", "--git-path", "info/sparse-checkout"]));
             assert_eq!(sparse_file.exists(), keeps, "{what}: its sparse folders");
             assert_eq!(wt.join("apps/web/b.txt").exists(), !keeps, "{what}: a file outside the cone");
@@ -4255,6 +4291,55 @@ pub(crate) mod tests {
         }
         // the person's own LFS filter, which `git lfs install` writes to their global config, stays theirs
         assert_eq!(risky_setting(&entry("global", "filter.lfs.smudge\ngit-lfs smudge -- %f"), true), None);
+    }
+
+    /// Item 234b. git-annex, run by an annex filter in a person's own global config, reads the repository's `annex.*` and
+    /// `remote.<name>.annex-*` settings as git does (`Types/GitConfig.hs`, git-annex 10.20261113), and many name a program, an
+    /// option of one, an address or what it trusts. Every one of them stops automatic work, as git-lfs's do; the keys below are
+    /// the ones the source reads, a program, an address and the rest.
+    #[test]
+    fn every_git_annex_setting_of_the_repository_s_own_stops_automatic_work() {
+        let entry = |scope: &str, kv: &str| format!("{scope}\0{kv}\0");
+        for kv in [
+            "annex.freezecontent-command\nchmod -w %path",
+            "annex.thawcontent-command\nx",
+            "annex.secure-erase-command\nshred %file",
+            "annex.commitmessage-command\nx",
+            "annex.pre-commit-command\nx",
+            "annex.post-update-command\nx",
+            "annex.http-headers-command\nx",
+            "annex.youtube-dl-command\nx",
+            "annex.web-options\n--config /tmp/x",
+            "annex.youtube-dl-options\n--exec x",
+            "annex.myhook-store-hook\nx",
+            "annex.myhook-hook\nx",
+            "annex.url\nhttps://elsewhere.example/x",
+            "annex.http-headers\nAuthorization: x",
+            "annex.security.allowed-ip-addresses\nall",
+            "annex.security.allowed-url-schemes\nfile",
+            "annex.uuid\n1d7e1a3c-0000-4000-8000-000000000000",
+            "remote.origin.annex-cost-command\nx",
+            "remote.origin.annex-start-command\nx",
+            "remote.origin.annex-externaltype\nx",
+            "remote.origin.annex-hooktype\nmyhook",
+            "remote.origin.annex-ssh-options\n-o ProxyCommand=x",
+            "remote.origin.annex-rsync-transport\nx",
+            "remote.origin.annex-rsyncurl\nelsewhere.example:/x",
+            "remote.origin.annex-uuid\n1d7e1a3c-0000-4000-8000-000000000000",
+            "remote.origin.annexurl\nhttps://elsewhere.example/x",
+        ] {
+            let shown = kv.split('\n').next().unwrap();
+            assert_eq!(risky_setting(&entry("local", kv), true).as_deref(), Some(shown), "{kv}");
+            assert_eq!(risky_setting(&entry("worktree", kv), true).as_deref(), Some(shown), "{kv}");
+            assert_eq!(risky_setting(&format!("{kv}\0"), false).as_deref(), Some(shown), "{kv}");
+            assert_eq!(risky_setting(&entry("global", kv), true), None, "{kv}");
+        }
+        // a name that only starts like one of theirs is no setting of git-annex's
+        for kv in ["remote.origin.annexed\nx", "annexes.x\ny", "remote.annex.url\nhttps://github.com/o/r.git"] {
+            assert_eq!(risky_setting(&entry("local", kv), true), None, "{kv}");
+        }
+        // the filter `git annex init` writes into the repository's own config stopped automatic work already
+        assert_eq!(risky_setting(&entry("local", "filter.annex.process\ngit-annex filter-process"), true).as_deref(), Some("filter.annex.process"));
     }
 
     /// Item 118: git-lfs also reads `.lfsconfig` from the work tree, else the index, else HEAD (git-lfs-config(5)), so a

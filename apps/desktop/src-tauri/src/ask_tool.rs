@@ -61,11 +61,54 @@ fn push_new(paths: &mut Vec<String>, p: &str) {
     }
 }
 
-/// A glob pattern that stays inside the folder it is matched from: not absolute, not from `~`, and no `..` part.
+/// A glob pattern that stays inside the folder it is matched from: not absolute, not from `~`, and no `..` anywhere, a
+/// part of its own or inside braces (`{src,../..}/x` climbs out where braces are read; item 234b).
 fn stays_under(pattern: &str) -> bool {
     let p = pattern.trim();
     let absolute = p.starts_with('/') || p.starts_with('\\') || p.starts_with('~') || p.get(1..2) == Some(":");
-    !absolute && !p.split(['/', '\\']).any(|part| part == "..")
+    !absolute && !p.contains("..")
+}
+
+/// Every character that can make a glob pattern's part match more than its own name, in any of the glob readers an agent
+/// may use: wildcards, classes, braces and the extended forms (`!(x)`, `@(x)`, `+(x)`).
+const GLOB_SPECIAL: &[char] = &['*', '?', '[', ']', '{', '}', '!', '(', ')', '+', '@'];
+
+/// The folders a glob search reads (item 234b): the folder it is matched from (`folder`), and for a pattern that reaches
+/// past it, the pattern's own fixed start as well, the folder its first wildcard is under. Claude Code 2.1.336 (read in
+/// this Mac's copy) searches an absolute pattern from that start (`$as` in its Glob tool cuts the pattern at the last `/` before its first `*?[{`, or
+/// takes the folder of a pattern with none) and any other pattern under the folder, as `rg --glob`; the start is named
+/// for a pattern from `~` or one that climbs with `..` too, since a reader that follows them would read from there. A
+/// relative start is read from the folder. `None`, so that the step asks, when the reach cannot be known: a `\` (a
+/// Windows separator, or an escape), a drive letter, a `~` start whose first part holds a wildcard (`~*`), or a `..` after
+/// the fixed start, which a wildcard before it lets climb anywhere.
+fn glob_reach(pattern: &str, folder: &str) -> Option<Vec<String>> {
+    let p = pattern.trim();
+    if folder.trim().is_empty() {
+        return None;
+    }
+    if stays_under(p) {
+        return Some(vec![folder.to_string()]);
+    }
+    if p.contains('\\') || p.get(1..2) == Some(":") {
+        return None;
+    }
+    let fixed = p.find(GLOB_SPECIAL).map_or(p, |i| &p[..i]);
+    let (start, rest) = match fixed.rfind('/') {
+        Some(j) => (&p[..j], &p[j + 1..]),
+        None if p.starts_with('~') => return None,
+        None => ("", p),
+    };
+    if rest.contains("..") {
+        return None;
+    }
+    let mut paths = vec![folder.to_string()];
+    match start {
+        "" if p.starts_with('/') => push_new(&mut paths, "/"),
+        "" => {}
+        s if s.starts_with('/') || s.starts_with('~') => push_new(&mut paths, s),
+        s => push_new(&mut paths, &format!("{}/{s}", folder.trim_end_matches('/'))),
+    }
+    Some(paths)
 }
 
 /// The folder a command runs in when its own arguments name one (`cwd`, `workdir` or `directory`, or Antigravity's
@@ -103,9 +146,12 @@ pub(crate) fn claude_tool(name: &str, input: &Value, blocked: &str, cwd: &str) -
         "Write" => ("write", None, file("file_path")),
         "Read" => ("read", None, file("file_path")),
         "NotebookRead" => ("read", None, file("notebook_path")),
-        "LS" | "Grep" => ("read", None, file("path")),
-        // a pattern from the root or from `~`, or one that climbs out with `..`, reaches past the folder searched
-        "Glob" => ("read", None, text(input, "pattern").filter(|p| stays_under(p)).and_then(|_| file("path"))),
+        "LS" => ("read", None, file("path")),
+        // with no `path`, Claude Code searches its working directory ("Defaults to current working directory"), which is
+        // the session's folder: a relative `path` is read from there too (item 234b)
+        "Grep" => ("read", None, Some(with_blocked(vec![text(input, "path").unwrap_or(cwd).to_string()]))),
+        // the folder searched, and where a pattern from the root or from `~`, or one that climbs out with `..`, reaches
+        "Glob" => ("read", None, text(input, "pattern").and_then(|p| glob_reach(p, text(input, "path").unwrap_or(cwd))).map(&with_blocked)),
         "WebFetch" => ("fetch", None, None),
         _ => ("other", None, None),
     };
@@ -247,9 +293,11 @@ pub(crate) fn codex_change_tool(change: Option<&(Vec<String>, bool)>, p: &Value,
 /// The ask's `tool` for an ACP permission request (`session/request_permission`): the tool call's own `kind`, one of
 /// ACP's (`execute`, `read`, `edit`, `delete`, `search`, `move`, `fetch` …), and from the call's input (`rawInput`) an
 /// `execute`'s command line and folder, and the file a file tool names, with the file of each diff the call carries
-/// (ACP's `content` of `type: "diff"`, which is the change itself). A search is not known to name its folder and a move
-/// its destination, so neither carries paths. A call with no `kind`, or another one, is `other`; the call's title is the
-/// agent's words for the person and is never read for it (Cursor's requests carry no input, so its dial asks).
+/// (ACP's `content` of `type: "diff"`, which is the change itself). A search is not known to name its folder, and may be
+/// a tool that reaches the network (OpenCode 2.4.2 gives context7's documentation tools that kind), and a move names no
+/// destination, so neither carries paths (item 234b kept them so). A call with no `kind`, or another one, is `other`;
+/// the call's title is the agent's words for the person and is never read for it (Cursor's requests carry no input, so
+/// its dial asks).
 ///
 /// Antigravity's own names (item 101a: its `run_command` takes `CommandLine` and `Cwd`, "the working directory is `Cwd`
 /// if given, else `WORKSPACES[0]`", in its binary's tool description; its file tools `TargetFile` and `AbsolutePath`, as
@@ -278,17 +326,54 @@ pub(crate) fn acp_tool(tc: &Value, session: &str) -> Value {
     }
 }
 
+/// oh-my-pi's own edit, read in the two forms its schemas give a call that names its file (`edit/schemas.ts` in 19.4.1).
+/// A replace (`{path, old_string, new_string, replace_all?}`) names its file. A patch (`{path, edits: [{op?, rename?,
+/// diff?}]}`) names its file and, for each entry that moves it, where it goes (`rename`, which no ask named before item
+/// 234b, so a file moved out of the project read as an edit inside it), and an entry whose `op` is `delete` deletes it.
+/// Which form runs is omp's own setting (`edit.mode`), so the call's shape is all there is to read: the forms that carry
+/// their files inside a patch (`input`), and a shape with any key neither form has, which a later omp may act on, name
+/// no file.
+fn pi_edit(a: &Value) -> (&'static str, Option<Vec<String>>) {
+    let none = ("edit", None);
+    let (Some(o), Some(path)) = (a.as_object(), text(a, "path")) else { return none };
+    let only = |o: &serde_json::Map<String, Value>, keys: &[&str]| o.keys().all(|k| keys.contains(&k.as_str()));
+    if only(o, &["path", "old_string", "new_string", "replace_all"]) {
+        return ("edit", Some(vec![path.to_string()]));
+    }
+    let Some(edits) = o.get("edits").and_then(Value::as_array).filter(|e| !e.is_empty() && only(o, &["path", "edits"])) else { return none };
+    let mut paths = vec![path.to_string()];
+    let mut kind = "edit";
+    for e in edits {
+        let Some(entry) = e.as_object().filter(|x| only(x, &["op", "rename", "diff"])) else { return none };
+        match entry.get("op").map(Value::as_str) {
+            None | Some(Some("create" | "update")) => {}
+            Some(Some("delete")) => kind = "delete",
+            Some(_) => return none,
+        }
+        match entry.get("rename").map(|r| r.as_str().filter(|r| !r.trim().is_empty())) {
+            None => {}
+            Some(Some(to)) => push_new(&mut paths, to),
+            Some(None) => return none,
+        }
+    }
+    (kind, Some(paths))
+}
+
 /// The ask's `tool` for an oh-my-pi tool approval: the tool its dialog names (`Allow tool: bash`) and the arguments
 /// of that tool's one running call, which pi announced (`tool_execution_start`) before the dialog. The dialog names no
 /// call, so when no call of that tool is running, or several are, `args` is `None` and the arguments are left out.
-/// pi's own edit that names its file inside its patch (`input`) carries no path.
+/// pi's own edit is read in its own forms ([`pi_edit`]); its searches, whose `path` may be a glob, an internal URL or
+/// several at once, carry no path.
 pub(crate) fn pi_tool(name: &str, args: Option<&Value>, session: &str) -> Value {
     let a = args.unwrap_or(&Value::Null);
     let file = || text(a, "path").map(|p| vec![p.to_string()]);
     match name {
         "bash" => ask_tool("command", name, text(a, "command"), None, &run_folder(a, session)),
         "write" => ask_tool("write", name, None, file(), session),
-        "edit" => ask_tool("edit", name, None, file(), session),
+        "edit" => {
+            let (kind, paths) = pi_edit(a);
+            ask_tool(kind, name, None, paths, session)
+        }
         "read" => ask_tool("read", name, None, file(), session),
         "grep" | "find" | "ls" => ask_tool("read", name, None, None, session),
         _ => ask_tool("other", name, None, None, session),
@@ -343,12 +428,46 @@ mod tests {
         }
     }
 
+    /// Item 234b: a search names the folders it reads. With no `path`, Claude Code's Grep and Glob search its working
+    /// directory, the session's folder; a Glob whose pattern reaches past its folder names the pattern's fixed start
+    /// too, read from that folder when relative; a reach that cannot be known names nothing, and the step asks.
     #[test]
-    fn a_search_that_names_no_folder_or_reaches_past_it_carries_no_path() {
-        for input in [json!({"pattern": "TODO"}), json!({"pattern": "**/*.ts"}), json!({"pattern": "/etc/**", "path": "/w/proj"}), json!({"pattern": "../../**/*.env", "path": "/w/proj"}), json!({"pattern": "~/x/*", "path": "/w/proj"}), json!({"pattern": "C:\\x\\*", "path": "/w/proj"})] {
-            let name = if input.get("pattern") == Some(&json!("TODO")) { "Grep" } else { "Glob" };
-            assert_eq!(claude_tool(name, &input, "", "/w/proj").get("paths"), None, "{input}");
+    fn a_search_names_the_folders_it_reads_and_none_it_cannot_know() {
+        let paths = |name: &str, input: Value| claude_tool(name, &input, "", "/w/proj").get("paths").cloned();
+        assert_eq!(paths("Grep", json!({"pattern": "TODO"})), Some(json!(["/w/proj"])));
+        assert_eq!(paths("Grep", json!({"pattern": "TODO", "glob": "*.ts", "path": "/w/other"})), Some(json!(["/w/other"])));
+        let cases = [
+            (json!({"pattern": "**/*.ts"}), json!(["/w/proj"])),
+            (json!({"pattern": "src/**/*.ts", "path": "packages/web"}), json!(["packages/web"])),
+            // from the root: where Claude Code itself searches it, the folder above its first wildcard
+            (json!({"pattern": "/etc/**", "path": "/w/proj"}), json!(["/w/proj", "/etc"])),
+            (json!({"pattern": "/w/other/src/*.ts"}), json!(["/w/proj", "/w/other/src"])),
+            (json!({"pattern": "/w/other/notes.md"}), json!(["/w/proj", "/w/other"])),
+            (json!({"pattern": "/*.txt"}), json!(["/w/proj", "/"])),
+            (json!({"pattern": "/w/{a,b}/*.ts"}), json!(["/w/proj", "/w"])),
+            (json!({"pattern": "/w/proj/@(a|b)/x"}), json!(["/w/proj"])),
+            // climbing with `..`, read from the folder searched, and from `~`, read as the home folder
+            (json!({"pattern": "../../**/*.env", "path": "/w/proj"}), json!(["/w/proj", "/w/proj/../.."])),
+            (json!({"pattern": "src/../../x/*.ts"}), json!(["/w/proj", "/w/proj/src/../../x"])),
+            (json!({"pattern": "~/x/*", "path": "/w/proj"}), json!(["/w/proj", "~/x"])),
+            (json!({"pattern": "~user/.ssh/*"}), json!(["/w/proj", "~user/.ssh"])),
+            // a `\` in a pattern that stays under its folder only escapes the next character there
+            (json!({"pattern": "src\\*.ts"}), json!(["/w/proj"])),
+        ];
+        for (input, want) in cases {
+            assert_eq!(paths("Glob", input.clone()), Some(want), "{input}");
         }
+        // a reach that cannot be known; a `..` anywhere in a name is read as a climb, since braces can make one a part
+        for pattern in ["C:\\x\\*", "..\\..\\x\\*", "**/../../x", "/w/proj/*/../../etc/*", "{src,../..}/x", "../*/..", "~*/x", "~", "/w/../..", "notes..md"] {
+            assert_eq!(paths("Glob", json!({"pattern": pattern})), None, "{pattern}");
+        }
+        // with no folder to read from, nothing; with no pattern, nothing
+        assert_eq!(claude_tool("Glob", &json!({"pattern": "*.ts"}), "", "").get("paths"), None);
+        assert_eq!(claude_tool("Grep", &json!({"pattern": "x"}), "", "").get("paths"), None);
+        assert_eq!(paths("Glob", json!({"path": "/w/proj"})), None);
+        // the path Claude Code found outside is named beside them
+        assert_eq!(claude_tool("Glob", &json!({"pattern": "/etc/*"}), "/etc", "/w/proj")["paths"], json!(["/w/proj", "/etc"]));
+        assert_eq!(claude_tool("Grep", &json!({"pattern": "x"}), "/w/x", "/w/proj")["paths"], json!(["/w/proj", "/w/x"]));
         // a file tool that names no path carries none
         assert_eq!(claude_tool("Edit", &json!({"old_string": "a"}), "", "/w/proj").get("paths"), None);
         assert_eq!(claude_tool("Bash", &json!({"command": ["ls"]}), "", "/w/proj").get("line"), None);
@@ -477,5 +596,39 @@ mod tests {
         assert_eq!(pi_tool("bash", None, "/w/proj"), json!({"kind": "command", "name": "bash", "cwd": "/w/proj"}));
         assert_eq!(pi_tool("grep", Some(&json!({"pattern": "x", "path": "/w"})), "/w/proj"), json!({"kind": "read", "name": "grep", "cwd": "/w/proj"}));
         assert_eq!(pi_tool("task", Some(&json!({})), "/w/proj"), json!({"kind": "other", "name": "task", "cwd": "/w/proj"}));
+    }
+
+    /// Item 234b: oh-my-pi's edit is read in the two forms its schemas give a call that names its file (`edit/schemas.ts` in
+    /// 19.4.1, its own examples among the rows): a replace names its file, a patch its file and where each entry moves it,
+    /// and a patch entry that deletes makes the step a delete. A form that carries its files inside a patch, and any key
+    /// neither form has, name none.
+    #[test]
+    fn an_omp_edit_names_its_file_where_it_goes_and_whether_it_deletes() {
+        let edit = |args: &Value| pi_tool("edit", Some(args), "/w/proj");
+        let replace = json!({"path": "src/a.ts", "old_string": "a", "new_string": "b", "replace_all": true});
+        assert_eq!(edit(&replace), json!({"kind": "edit", "name": "edit", "paths": ["src/a.ts"], "cwd": "/w/proj"}));
+        let moved = json!({"path": "src/app.py", "edits": [{"op": "update", "rename": "/Users/fon/.zshrc", "diff": "@@\n-a\n+b"}]});
+        assert_eq!(edit(&moved)["paths"], json!(["src/app.py", "/Users/fon/.zshrc"]));
+        assert_eq!(edit(&json!({"path": "hello.txt", "edits": [{"op": "create", "diff": "Hello"}]}))["paths"], json!(["hello.txt"]));
+        assert_eq!(edit(&json!({"path": "a.ts", "edits": [{"diff": "x"}, {"rename": "b.ts"}, {"rename": "c.ts"}]}))["paths"], json!(["a.ts", "b.ts", "c.ts"]));
+        let delete = json!({"path": "obsolete.txt", "edits": [{"op": "delete"}]});
+        assert_eq!(edit(&delete), json!({"kind": "delete", "name": "edit", "paths": ["obsolete.txt"], "cwd": "/w/proj"}));
+        for args in [
+            json!({"input": "*** Begin Patch\n*** Update File: a.ts\n*** Move to: /w/x.ts\n*** End Patch"}),
+            json!({"path": "a.ts", "input": "x"}),
+            json!({"path": "a.ts", "edits": [{"op": "update", "move": "/w/x.ts"}]}),
+            json!({"path": "a.ts", "edits": [{"op": "rename", "rename": "b.ts"}]}),
+            json!({"path": "a.ts", "edits": [{"rename": ""}]}),
+            json!({"path": "a.ts", "edits": [{"rename": 3}]}),
+            json!({"path": "a.ts", "edits": ["x"]}),
+            json!({"path": "a.ts", "edits": []}),
+            json!({"path": "a.ts", "rename": "/w/x.ts", "edits": [{"diff": "x"}]}),
+            json!({"path": "a.ts", "old_string": "a", "new_string": "b", "rename": "/w/x.ts"}),
+            json!({"file_path": "a.ts", "old_string": "a", "new_string": "b"}),
+            json!(["a.ts"]),
+        ] {
+            assert_eq!(edit(&args), json!({"kind": "edit", "name": "edit", "cwd": "/w/proj"}), "{args}");
+        }
+        assert_eq!(pi_tool("edit", None, "/w/proj"), json!({"kind": "edit", "name": "edit", "cwd": "/w/proj"}));
     }
 }

@@ -45,6 +45,30 @@ describe("the shell's places", () => {
     expect(screen.queryByTestId("shell-back")).toBeNull();
   });
 
+  it("says in one line why Home has no composer yet, in the shell's pill slot", () => {
+    const pretend = practiceBackend();
+    render(
+      <OwnerShell s={s} view="today" signedIn waiting={0} practice={null} body={null} home={{ name: null, waiting: 0, oldest: null, read: true }} mac={{ backend: pretend, practice: pretend }} />,
+    );
+    expect(screen.getByTestId("home-composer-reason").textContent).toBe(s.shell.cannotStart);
+    expect(screen.queryByTestId("home-composer")).toBeNull();
+  });
+
+  it("draws Chat as the companion: Manut's face and name floating over one blur, with no bar, and the view's own content", () => {
+    draw("chat");
+    expect(screen.getByTestId("view-body")).toBeTruthy();
+    expect(screen.getByTestId("phone-title").textContent).toBe(s.shell.manut);
+    expect(screen.getByTestId("chat-face").querySelector("[data-face='manut']")).not.toBeNull();
+    expect(screen.getAllByTestId("shell-blur")).toHaveLength(1);
+    expect(current()).toBe("manut");
+  });
+
+  it("floats no title and draws no blur on a page that is not the chat", () => {
+    draw("today");
+    expect(screen.queryByTestId("shell-blur")).toBeNull();
+    expect(screen.queryByTestId("chat-face")).toBeNull();
+  });
+
   it("goes to a tab's root by its address", () => {
     draw("today");
     fireEvent.click(screen.getByTestId("shell-tab-manut"));
@@ -209,5 +233,58 @@ describe("Settings and Search in the shell (item 340)", () => {
 
   it("never says shop in the words of the two screens", () => {
     for (const [key, text] of Object.entries(s.settings)) expect(text, key).not.toMatch(/\bshops?\b/i);
+  });
+});
+
+describe("the drawer's focus", () => {
+  it("goes back to the menu button when the drawer is closed without going anywhere", () => {
+    draw("today");
+    const menu = screen.getByTestId("phone-menu");
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByTestId("shell-drawer-close"));
+    expect(document.activeElement).toBe(menu);
+  });
+});
+
+describe("the page's heading", () => {
+  const drawWith = (body: React.ReactNode, view: ShellView = "needs") => {
+    const pretend = practiceBackend();
+    return render(<OwnerShell s={s} view={view} signedIn waiting={0} practice={null} body={body} mac={{ backend: pretend, practice: pretend }} />);
+  };
+
+  it("is the one level-one heading a screen reader hears when the page draws its own, the shell's title staying on screen", () => {
+    drawWith(<h1>{s.needsTitle}</h1>);
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([s.needsTitle]);
+    const title = screen.getByTestId("phone-title");
+    expect(title.getAttribute("aria-hidden")).toBe("true");
+    expect(title.textContent).toBe(s.tabs.needs);
+  });
+
+  it("takes the focus from the shell's title when it arrives late, before the title is hidden", () => {
+    const pretend = practiceBackend();
+    const mac = { backend: pretend, practice: pretend };
+    const { rerender } = render(<OwnerShell s={s} view="today" signedIn waiting={0} practice={null} body={null} mac={mac} />);
+    rerender(<OwnerShell s={s} view="needs" signedIn waiting={0} practice={null} body={<p>loading</p>} mac={mac} />);
+    expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
+    rerender(<OwnerShell s={s} view="needs" signedIn waiting={0} practice={null} body={<h1>{s.needsTitle}</h1>} mac={mac} />);
+    expect(screen.getByTestId("phone-title").getAttribute("aria-hidden")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: s.needsTitle, hidden: false }));
+  });
+
+  it("does not move the focus when the user has already chosen another control", () => {
+    const pretend = practiceBackend();
+    const mac = { backend: pretend, practice: pretend };
+    const { rerender } = render(<OwnerShell s={s} view="today" signedIn waiting={0} practice={null} body={null} mac={mac} />);
+    rerender(<OwnerShell s={s} view="needs" signedIn waiting={0} practice={null} body={<>{null}<button type="button">go</button></>} mac={mac} />);
+    const other = screen.getByRole("button", { name: "go" });
+    other.focus();
+    rerender(<OwnerShell s={s} view="needs" signedIn waiting={0} practice={null} body={<><h1>{s.needsTitle}</h1><button type="button">go</button></>} mac={mac} />);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "go" }));
+  });
+
+  it("is the shell's title when the page draws none", () => {
+    drawWith(<p>no heading</p>, "more");
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([s.shell.more]);
+    expect(screen.getByTestId("phone-title").getAttribute("aria-hidden")).toBeNull();
   });
 });

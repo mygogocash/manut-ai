@@ -64,6 +64,7 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.why.argMany": "追加の引数は {n} 個までです。",
   "prov.why.argUnchecked": "{agent} にはまだ追加の引数を渡せません。オプションを確認していないためです。",
   "prov.why.argCmd": "Windows がコマンドとして読む文字が引数に入っています。",
+  "prov.why.argScreen": "{what} は {agent} のチャットが受け付けないオプションです。チャットが受け付けるのは値付きの --model=、-m=、--reasoning-effort= と --debug だけです。{agent} をチャットで開くには {what} を外してください。",
   "prov.why.varName": "変数名は文字、数字、_ で、数字で始めず、同じ名前は 1 回だけです。{what}",
   "prov.why.varOwn": "{what} は Manut AI 自身が設定するか、{agent} のサンドボックスや確認を変えます。",
   "prov.why.varHome": "{what} はホームフォルダーです。上のホームフォルダーで設定してください。",

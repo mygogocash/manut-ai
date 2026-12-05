@@ -1,0 +1,9 @@
+# Item 299d: terminal opens ride out a full pseudo-terminal pool
+
+The tombstones test failed twice on alpha's CI run 47504057882 (Depot macOS runners, which share hosts) with
+`openpty: Device not configured (os error 6)` while the process held 40 of 10240 descriptors.
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 5 Dec 2026 | `pty_open::open` also opens again after a short wait when `/dev/ptmx` fails with ENXIO (6) or EAGAIN: up to eight more tries, waiting 25, 50, 100, 200, 400, 400, 400 and 400 ms (under two seconds in all), then the last error is given with its number. This replaces the 3 Dec row of `295-mac-flakes.md` that gave "no such device (6)" and "a resource that is short for now (35)" up at once. Every other error is still given at once, and the redrive (-6) is still opened again with no wait. The decision is a pure function, `retry_reason`, with its own test | ENXIO from `openpty` on macOS means the machine's pool of terminals (`kern.tty.ptmx_max`) is full, and that pool is shared by every process on the host, so on a shared CI host it is full for a moment because of other jobs, not because of this process (40 of 10240 descriptors here). The same happens to a person's terminal open on a busy Mac, and a refused open makes the app's client mark its helper connection dead, so the fix is in the product and not a skip in the test. A pool that stays full is still reported, with its number, within two seconds | Claude Sonnet, for the lead | Empty `POOL_FULL_BACKOFF_MS` in `src/pty_open.rs` (the test of the waits then fails) |
+| 5 Dec 2026 | The tombstones test and its `open` helper are left as they are | They open one terminal at a time and wait for its exit before the next, and the daemon drops a finished terminal's pty (`t.live[&id].pty.is_none()` is asserted), so the test holds at most one pty of its own at once and does not drain the pool | Claude Sonnet, for the lead | Not applicable |

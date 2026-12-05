@@ -135,7 +135,7 @@ describe("refusals in words", () => {
   it("names the option or the variable and the agent, never the code or a value, in every language", () => {
     for (const lang of LANGS) {
       setLang(lang);
-      for (const raw of ["why:arg_skips:--dangerously-skip-permissions", "why:arg_own:--resume", "why:var_home:CLAUDE_CONFIG_DIR", "why:path_run", "why:arg_unchecked", "why:var_keep:MY_KEY", "why:file"]) {
+      for (const raw of ["why:arg_skips:--dangerously-skip-permissions", "why:arg_own:--resume", "why:var_home:CLAUDE_CONFIG_DIR", "why:path_run", "why:arg_unchecked", "why:var_keep:MY_KEY", "why:file", "why:arg_screen:--max-turns"]) {
         const text = errorText(new Error(raw), "Claude Code");
         expect(text, `${lang} ${raw}`).not.toMatch(/why:|arg_|var_|path_/);
         const what = refusalOf(new Error(raw))!.what;
@@ -144,6 +144,10 @@ describe("refusals in words", () => {
     }
     setLang("en");
     expect(refusalText({ why: "arg_skips", what: "--yolo" }, "Gemini CLI")).toBe("--yolo would let Gemini CLI act without asking first, or outside its sandbox, so Manut AI does not pass it.");
+    // the shell's refusal of an option Grok's chat does not take (item 234b, providers.rs `grok_chat_split`)
+    expect(refusalText({ why: "arg_screen", what: "--max-turns" }, "Grok")).toBe(
+      "--max-turns is not an option Grok's chat takes. It takes only --model=, -m= and --reasoning-effort= with a value, and --debug: take --max-turns out to open Grok as a chat.",
+    );
     expect(errorText(new Error("Claude Code is not installed"), "Claude Code")).toBe("Claude Code is not installed");
   });
 });

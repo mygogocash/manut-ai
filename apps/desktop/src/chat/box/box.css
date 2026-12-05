@@ -7,19 +7,62 @@
   display: inline-flex;
   min-width: 0;
 }
-.composer-row .mp.bx-pick {
-  height: 30px;
-  background: transparent;
-  color: var(--muted);
-  padding: 0 8px;
+/* The bar's chips (item 324, the design system's .m-chip): a 28px pill with a hairline on the surface, 12.5px words; the
+   approval level reads "Asks first" on the amber-tinted ground while it asks first (.ask), and as a plain chip at any level
+   that goes ahead (.set). A fill on hover and while open. */
+.composer-row .mp.bx-pick,
+.composer-row .ss-pick.bx-approval {
+  height: 28px;
+  min-height: 28px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-pill);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  padding: 0 10px;
   gap: 6px;
+  font-size: var(--fs-12-5);
   flex: 0 1 auto;
   align-self: flex-end;
 }
+.composer-row .ss-pick.bx-approval:not(.set, .own) {
+  background: var(--warnbg);
+  border-color: transparent;
+}
 .composer-row .mp.bx-pick:hover,
-.composer-row .mp.bx-pick.on {
-  background: var(--raise2);
-  color: var(--ink);
+.composer-row .mp.bx-pick.on,
+.composer-row .ss-pick.bx-approval:not(:disabled):hover,
+.composer-row .ss-pick.bx-approval[aria-expanded="true"] {
+  background: var(--hov);
+  color: var(--aui-ink);
+}
+.composer-row .ss-pick.bx-approval:not(.set, .own):not(:disabled):hover,
+.composer-row .ss-pick.bx-approval:not(.set, .own)[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--warnbg) 80%, var(--aui-ink) 8%);
+}
+/* No connection (Composer `away`): typed words are kept, and Send waits; the chip says so in the same pill. */
+.bx-away {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--rad-pill);
+  background: var(--warnbg);
+  color: var(--aui-ink);
+  font-size: var(--fs-12-5);
+  white-space: nowrap;
+  align-self: flex-end;
+}
+/* Near the length limit (Composer `maxChars`): the count beside Send in quiet figures that do not jump as they change; the
+   danger colour once past the limit, where Send waits. */
+.bx-count {
+  align-self: center;
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.bx-count.over {
+  color: var(--danger);
 }
 .composer-row .mp.bx-pick .mp-d {
   box-shadow: 0 0 0 1.5px var(--side);
@@ -52,7 +95,7 @@
 }
 .bx-dial-line {
   margin: 4px 6px 2px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   line-height: 1.4;
   color: var(--muted);
 }
@@ -69,28 +112,117 @@
 .att-chip.bx-folder .att-badge svg {
   color: var(--muted);
 }
-/* the box in two rows (Composer `rows`): the text field across the whole box, then the + at the left and the controls
-   and Send at the right, as the canvas's ask box has `askin` over `askrow` */
+/* the box in two rows (Composer `rows`), the design system's Composer: the text across the whole box, then the bar under it,
+   the + and the chips at the left, the microphone and Send at the right (.m-box .bar, 6px apart) */
 .composer.bx-rows {
-  gap: 4px;
+  gap: 8px;
 }
 .composer.bx-rows > .cm-field {
-  padding: 0 2px;
+  --cm-inset: 2px;
+  padding: 0 var(--cm-inset);
 }
 .composer-row.bx-row {
   align-items: center;
-  gap: 2px;
+  gap: 6px;
 }
 .composer-row.bx-row .att-wrap {
   align-self: center;
-  margin: 0 4px 0 0;
 }
 .composer-row.bx-row .mp.bx-pick,
 .composer-row.bx-row .bx-approval,
-.composer-row.bx-row .ss-pick {
+.composer-row.bx-row .ss-pick,
+.composer-row.bx-row .bx-away {
   align-self: center;
 }
 .bx-gap {
   flex: 1;
   min-width: 0;
+}
+
+/* the `@` list (BoxParts.tsx MentionPicker, item 324): a face, the name, and what the member is doing now. A paused member is greyed but
+   keeps its word at full strength, since the word is what says why. The one row of a team with nobody else on it is a plus and the
+   place it opens. */
+.mn-row {
+  min-height: 30px;
+}
+.mn-row .mn-face {
+  flex: none;
+}
+.mn-state {
+  flex: none;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.mn-row.paused .mn-face,
+.mn-row.paused .sk-name,
+.mn-row.paused .sk-d {
+  opacity: 0.5;
+}
+.mn-row.paused .mn-state {
+  font-weight: 600;
+}
+.mn-plus {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+.mn-plus svg {
+  width: 12px;
+  height: 12px;
+}
+.mn-add {
+  flex: none;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+}
+/* picking a paused member: the list gives way to this question, Resume everyone first */
+.mn-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.mn-offer-t {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-13);
+  color: var(--ink);
+}
+.mn-offer-err {
+  font-size: var(--fs-12);
+  color: var(--danger);
+}
+.mn-offer-b {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mn-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+  color: var(--body);
+  background: var(--hov);
+}
+.mn-btn.primary {
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+}
+/* the key's choice, which Enter takes, is ringed like any focus: the field keeps the real focus */
+.mn-btn.on {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.mn-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }

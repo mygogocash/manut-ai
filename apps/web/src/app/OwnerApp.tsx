@@ -8,11 +8,11 @@ import { useCodeSignIn } from "../signin/useCodeSignIn";
 import { BrandMark, ChatIcon, CloudOffIcon, useColorScheme } from "../ui/marks";
 import { useOnline } from "../ui/online";
 import { Loading, Notice, OWNER_CARD as CARD, Pulse, whenText } from "../ui/owner";
-import { answeredWords, AskCard, outcomeWords, type Tone } from "./AskCard";
+import { answeredWords, askParts, AskCard, outcomeWords, type Tone } from "./AskCard";
 import { askId, type Outcome } from "./asks";
 import { MacTab } from "./mac/MacTab";
 import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
-import { decideAsk, isOver, readNeeds, type Ask, type NeedsRead } from "./needs";
+import { decideAsk, isOver, readInFull, readNeeds, searchableAsks, type Ask, type NeedsRead } from "./needs";
 import type { ShellView } from "./OwnerShell";
 import { MOBILE_SHELL } from "./shellSwitch";
 import { appStrings, type AppStrings } from "./strings";
@@ -178,6 +178,8 @@ export function OwnerApp() {
       if (seq !== readSeq.current) return;
       if (!next.ok && next.why === "signed_out") {
         flow.reset(s.signedOutBody);
+        // What the last read held belongs to the session that has just ended.
+        setNeeds(null);
         setPhase({ name: "signIn" });
         return;
       }
@@ -251,6 +253,9 @@ export function OwnerApp() {
       setReadAt(null);
       setAnswered(new Map());
       flow.reset();
+      // Signing out is a person leaving, perhaps on a shared phone, so the address they typed goes too. (`reset` alone keeps
+      // it, as a sign-in that merely ended should.)
+      flow.typeEmail("");
       setPhase({ name: "signIn" });
     } catch (err) {
       setSignOutError(err instanceof ApiError && err.status === 0 ? s.signOutOffline : s.signOutFailed);
@@ -352,8 +357,18 @@ export function OwnerApp() {
             practice={mode === "fake" ? (phase.name === "in" ? `${s.practiceMode} ${s.practiceReload}` : s.practiceMode) : null}
             notes={offlineNote ? <div className="pf-notes">{offlineNote}</div> : null}
             body={phase.name === "starting" ? <Loading label={s.opening} /> : shellBody}
+            home={
+              phase.name === "in"
+                ? {
+                    name: phase.shops.find((shop) => shop.role === "owner")?.ownerName ?? null,
+                    waiting,
+                    oldest: needs?.ok && needs.asks[0] ? askParts(s, needs.asks[0]).consequence : null,
+                    read: readInFull(needs),
+                  }
+                : null
+            }
             mac={mac}
-            asks={needs?.ok ? needs.asks : []}
+            asks={searchableAsks(phase.name === "in", needs)}
             {...(phase.name === "in" ? { account: shellAccount(phase.shops, online && !offline, signingOut, signOutError, () => void signOut()) } : {})}
             mode={mode}
           />

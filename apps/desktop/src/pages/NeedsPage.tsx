@@ -21,7 +21,7 @@ import { pickTitle } from "../sessions/titles";
 import { terminalMark } from "../sessions/terminalState";
 import { TermRowMark } from "../sessions/TermRowMark";
 import { Avatar } from "../ui";
-import { askLines } from "./home";
+import { actClass, askLines } from "./home";
 import { whenText } from "./job";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import "./needs.css";
@@ -119,7 +119,7 @@ export function NeedsView({ rows }: { rows: NeedRow[] }) {
                     <span className="l1" id={`needs-ask-${i}`}>
                       <AskLine text={r.title ?? r.text} />
                     </span>
-                    {r.action && <code className={r.whole ? "act whole" : "act"}>{r.action}</code>}
+                    {r.action && <code className={actClass(r.action, r.whole)}>{r.action}</code>}
                   </button>
                   <div className="need-acts">
                     <button type="button" className="btn look" onClick={r.open} aria-describedby={`needs-ask-${i}`} data-testid="needs-look">

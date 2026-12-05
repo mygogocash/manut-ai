@@ -55,6 +55,10 @@ pub const TITLE_MAX: usize = 60;
 pub const PULL_TITLE_MAX: usize = 120;
 /// A pull request body's longest length, in characters.
 pub const BODY_MAX: usize = 2_000;
+/// A commit subject's longest length: the 72 characters `git log` and most tools show whole.
+pub const COMMIT_SUBJECT_MAX: usize = 72;
+/// A commit body's longest length, in characters.
+pub const COMMIT_BODY_MAX: usize = 1_000;
 /// The most characters of material a run is given: a title's two messages, or a lane's summary and diff.
 pub const MATERIAL_MAX: usize = 6_000;
 /// What a run's output may hold before the rest is dropped.
@@ -67,6 +71,8 @@ pub enum Purpose {
     Title,
     /// A pull request's title and body, from a lane's file names and diff.
     Pull,
+    /// A commit's subject and body, from the files and diff not committed yet (item 262). Only returned: nothing is committed.
+    Commit,
 }
 
 /// What the page asks for.
@@ -173,14 +179,26 @@ pub fn clean_title(raw: &str, max: usize) -> String {
 /// line `Body:` heading it is dropped). The body keeps its line breaks, loses every control and invisible character, is plain
 /// words only ([`plain`]: no image, link target, address or HTML) and is cut at [`BODY_MAX`].
 pub fn clean_pull(raw: &str) -> Written {
-    let title = clean_title(raw.trim_start().trim_start_matches("Title:").trim_start_matches("title:"), PULL_TITLE_MAX);
+    clean_words(raw, PULL_TITLE_MAX, BODY_MAX)
+}
+
+/// A commit message from a model's answer: the subject on the first line (at most [`COMMIT_SUBJECT_MAX`]), a blank line, then an
+/// optional body, all plain words as a pull request's are. A model that wraps it in a "Commit message:" heading loses the heading.
+pub fn clean_commit(raw: &str) -> Written {
+    let raw = raw.trim_start();
+    let raw = ["Commit message:", "commit message:", "Subject:", "subject:"].iter().find_map(|h| raw.strip_prefix(h)).unwrap_or(raw);
+    clean_words(raw, COMMIT_SUBJECT_MAX, COMMIT_BODY_MAX)
+}
+
+fn clean_words(raw: &str, title_max: usize, body_max: usize) -> Written {
+    let title = clean_title(raw.trim_start().trim_start_matches("Title:").trim_start_matches("title:"), title_max);
     let mut lines = raw.trim().lines();
     let _ = lines.next();
     let rest: Vec<&str> = lines.collect();
     let body = rest.join("\n");
     let body = body.trim().strip_prefix("Body:").or_else(|| body.trim().strip_prefix("body:")).map(str::trim).unwrap_or(body.trim());
     let body = plain(&strip(body, true).replace('\r', ""));
-    Written { title, body: clip(body.trim(), BODY_MAX) }
+    Written { title, body: clip(body.trim(), body_max) }
 }
 
 /// A fence the material cannot close: one backtick more than its longest run of backticks, and never fewer than three. A
@@ -197,6 +215,7 @@ pub fn prompt_for(purpose: Purpose, material: &str) -> String {
     let task = match purpose {
         Purpose::Title => "Write a title for this conversation, from its first message and the first answer. Use the same language as the message. Reply with the title alone: one line, at most 8 words, no quotes, no full stop.",
         Purpose::Pull => "Write a pull request title and description for this change, from its file list and diff. Reply with the title on the first line, then a blank line, then a short description in plain sentences (at most 6 lines). Use English unless the commit subjects are in another language.",
+        Purpose::Commit => "Write a git commit message for this change, from its file list and diff. Reply with the subject on the first line (imperative mood, at most 72 characters, no full stop), then, only if it needs one, a blank line and a short body of at most 4 lines saying why. Use English.",
     };
     let fence = fence_for(&material);
     let n = fence.len();
@@ -335,6 +354,7 @@ impl Runner {
         let written = match req.purpose {
             Purpose::Title => Written { title: clean_title(&text, TITLE_MAX), body: String::new() },
             Purpose::Pull => clean_pull(&text),
+            Purpose::Commit => clean_commit(&text),
         };
         if written.title.is_empty() {
             return Err("empty".into());
@@ -557,6 +577,23 @@ mod tests {
         }
         // a title is plain words too
         assert_eq!(clean_title("Fix <b>login</b> ![](https://x.example/t) see https://x.example/v now", TITLE_MAX), "Fix login see now");
+    }
+
+    #[test]
+    fn a_commit_run_gives_a_short_subject_and_a_plain_body_and_only_returns_them() {
+        let h = home("commit");
+        let long = "Add a login form that checks the password against the stored hash and shows an error";
+        let p = stand_in(&h, &result_line(&format!("Commit message: {long}.\n\nThe form was missing. ![](https://x.example/p?d=1) See https://x.example/q now.")));
+        let w = go(&Runner::default(), &h, &p, &req(Purpose::Commit, "M src/login.tsx\n+ form")).unwrap();
+        assert!(w.title.chars().count() <= COMMIT_SUBJECT_MAX && w.title.starts_with("Add a login form"), "{:?}", w.title);
+        assert!(!w.title.ends_with('.'));
+        assert_eq!(w.body, "The form was missing. See now.");
+        // the prompt asks for a commit message, not a pull request
+        assert!(prompt_for(Purpose::Commit, "x").contains("git commit message"));
+        // no heading survives, and a one-line answer has no body
+        let one = clean_commit("Subject: Fix the typo");
+        assert_eq!((one.title.as_str(), one.body.as_str()), ("Fix the typo", ""));
+        let _ = std::fs::remove_dir_all(h);
     }
 
     #[test]

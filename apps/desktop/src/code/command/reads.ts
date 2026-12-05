@@ -1,4 +1,4 @@
-// The everyday reads' options (item 234): for cat, ls and the reads of git, gh, docker, kubectl, terraform and helm, the
+// The everyday reads' options (item 234): for cat, ls and the reads of git, gh, docker, podman, kubectl, terraform, OpenTofu and helm, the
 // options each takes harmlessly, and `readOptions`, which asks whether a line's options are all of them.
 // Its own file because, as `options.ts`'s lists for the checks, they are long and are changed by reading a program's own
 // documentation, not by changing code.
@@ -15,7 +15,8 @@ import { optionsOf, valuesOf, type Known } from "./options";
 // BSD), git 2.54 (Apple) and its manual pages, gh 2.103.3, docker 29.9.3 with Compose 5.7.1, kubectl 1.36.1 and
 // terraform 1.15.5, each subcommand's `--help`; helm, which is not installed there, from its flag definitions in its
 // source (main at 54a8b35, and the release-3.22 branch at d6c1a0e). `docs/decisions/234-ask-holes.md` says which options were left out and
-// why. A program read here with no list (podman, tofu) takes no option at all.
+// why. podman and OpenTofu, not installed there either, were read the same way in item 234b (`234b-ask-holes-2.md`). A
+// read here with no list (`podman compose`) takes no option at all.
 //
 // The lists are `literal`: a `--no-` form counts only where it is written, since several are options of their own
 // (`git diff --no-index`) and pflag, which gh, docker, kubectl and helm parse with, takes none it was not given. A short
@@ -121,6 +122,25 @@ export const READ_OPTIONS: Record<string, Known> = {
     flags: "-@ -A -B -C -F -G -H -I -L -O -P -R -S -T -U -W -X -a -b -c -d -e -f -g -h -i -k -l -m -n -o -p -q -r -s -t -u -v -w -x -y -1 -% -,",
     values: "-D",
     optional: "--color",
+  },
+  // GNU's, for a Linux machine (item 234b), from coreutils 9.12's own option tables (`src/cat.c` and `src/ls.c` at
+  // c0f8514d): none writes or runs anything. GNU getopt also takes a long option shortened to any unambiguous start,
+  // which the list does not, so a shortened one asks.
+  "cat (GNU)": {
+    flags: "-b -e -n -s -t -u -v -A -E -T --number-nonblank --number --squeeze-blank --show-nonprinting --show-ends --show-tabs --show-all --help --version",
+  },
+  // `--hyperlink` wraps each name in a `file://` link with the machine's name, which only a terminal reads, and `--color`
+  // reads the colors from `LS_COLORS`
+  "ls (GNU)": {
+    flags: [
+      "-a -b -c -d -f -g -h -i -k -l -m -n -o -p -q -r -s -t -u -v -x -A -B -C -D -F -G -H -L -N -Q -R -S -U -X -Z -1",
+      "--all --escape --directory --dired --full-time --group-directories-first --human-readable --inode --kibibytes",
+      "--numeric-uid-gid --no-group --hide-control-chars --reverse --size --almost-all --ignore-backups --file-type --si",
+      "--dereference-command-line --dereference-command-line-symlink-to-dir --dereference --literal --quote-name --recursive",
+      "--show-control-chars --zero --context --author --help --version",
+    ].join(" "),
+    values: "-w --width -I --ignore --hide --indicator-style --quoting-style --format --sort -T --tabsize --time --time-style --block-size",
+    optional: "--classify --color --hyperlink",
   },
 
   "git log": GIT_LOG,
@@ -257,6 +277,17 @@ export const READ_OPTIONS: Record<string, Known> = {
   // `--resolve-image-digests`, `--lock-image-digests` and `--hash` ask a registry or print more than a name
   "docker compose config": { flags: "--services --volumes --profiles --images --networks -q --quiet --dry-run", values: "--format" },
   "docker compose ls": { flags: "-a --all --dry-run -q --quiet", values: "--filter --format" },
+  // podman 6.2.1's own (item 234b), from its flag definitions in its source (`cmd/podman` at 3471162e), since podman is not
+  // installed on the Mac that built them. Its `--format` is a Go template with podman's functions (join, json, lower, pad,
+  // split, title, truncate and upper: `pkg/report`), none of which reads a file or the environment, over listings that hold
+  // no environment. `-n` is a different option in each. Left out: `ps --sync`, which writes what it finds into podman's own
+  // records, and `logs --details`, as docker's. `podman compose` has none: it runs whichever compose program the person's
+  // settings name, whose options are that program's.
+  "podman ps": { flags: "-a --all --external -l --latest --ns --no-trunc --noheading -p --pod -q --quiet -s --size", values: "-f --filter --format -n --last --sort -w --watch" },
+  "podman images": { flags: "-a --all --digests --history -n --noheading --no-trunc -q --quiet", values: "-f --filter --format --sort" },
+  "podman logs": { flags: "--color -f --follow -l --latest -n --names -t --timestamps", values: "--since --tail --until" },
+  "podman version": { values: "-f --format" },
+  "podman info": { values: "-f --format" },
 
   // `-o` names how it prints, and its file kinds are looked at by `readsTemplateFile`
   "kubectl get": kubectl({
@@ -286,6 +317,27 @@ export const READ_OPTIONS: Record<string, Known> = {
   },
   "terraform validate": { long1: true, flags: "-json -no-color -no-tests -query -help", values: "-test-directory -var -var-file" },
   "terraform show": { long1: true, flags: "-no-color -help" },
+  // OpenTofu 1.13.11's own (item 234b), from its argument definitions in its source (`internal/command/arguments` at
+  // 6658f545), since it is not installed on the Mac that built them; Go's flags parse them, as terraform's. What terraform's
+  // leave out is left out here too, `-json` on plan among them, and besides: `-show-sensitive`, which prints the sensitive
+  // values a plan or the state holds; `-json-into`, which writes its JSON into a file; and `-target-file` and
+  // `-exclude-file`, which read their addresses from a file the line names. `-lint` and `-deprecation` only choose which
+  // warnings it prints, and show's `-state`, `-plan`, `-config` and `-module` what it shows.
+  "tofu plan": {
+    long1: true,
+    flags: "-destroy -refresh-only -compact-warnings -consolidate-warnings -consolidate-errors -concise -detailed-exitcode -no-color -refresh -input -lock -help",
+    values: "-replace -target -exclude -var -var-file -lock-timeout -parallelism -deprecation -lint",
+  },
+  "tofu validate": {
+    long1: true,
+    flags: "-json -no-color -no-tests -compact-warnings -consolidate-warnings -consolidate-errors -concise -help",
+    values: "-test-directory -var -var-file -deprecation -lint",
+  },
+  "tofu show": {
+    long1: true,
+    flags: "-no-color -compact-warnings -consolidate-warnings -consolidate-errors -concise -state -config -help",
+    values: "-plan -module -var -var-file -deprecation",
+  },
 
   "helm list": helm({
     flags: "-q --short --no-headers -d --date -r --reverse -a --all --uninstalled --superseded --uninstalling --deployed --failed --pending -A --all-namespaces",
@@ -312,6 +364,13 @@ export const readOptions = (key: string, args: readonly string[]) => optionsOf({
 
 /** The values a read's options `names` take, read with its list (`valuesOf`). */
 export const readValues = (key: string, args: readonly string[], names: string) => valuesOf(READ_OPTIONS[key] ?? {}, args, names);
+
+/** The words of a read that are no option and no option's value, read with its list (item 234b): what it names. */
+export function readOperands(key: string, args: readonly string[]): string[] {
+  const out: string[] = [];
+  optionsOf({ ...READ_OPTIONS[key], literal: true }, args, false, undefined, (w) => out.push(w));
+  return out;
+}
 
 /** A pretty format's `%G` placeholders (`%G?`, `%GS`, `%GK`, …), with the `+`, `-` or space git lets stand between `%` and a
  *  placeholder (`%+G?`), and for-each-ref's `%(signature)` atoms, a tag's dereferenced `%(*signature)` among them. */

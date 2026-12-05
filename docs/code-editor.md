@@ -129,7 +129,7 @@ reload and skipping through the cards. Browser execution and visual verification
 
 | State | Desktop | Where |
 | --- | --- | --- |
-| Open an existing project: from GitHub or a folder on this Mac; Kit reads it first and changes nothing | Part: a folder can be added and sessions start in it, and plan mode reads without changing. From GitHub lacks (Owner: a real GitHub account) | `sessions/folders.ts` |
+| Open an existing project: from GitHub or a folder on this Mac; Kit reads it first and changes nothing | Part: a folder can be added and sessions start in it, and plan mode reads without changing. Since item 258, New project's panel also has Open a project from GitHub: a checked GitHub address (or `owner/repo`) cloned by the app's git, with fixed arguments and no shell string, into a new or empty folder inside home, with a running line and git's own words on failure; a private repository needs git's own sign-in. Tried only against a local bare repository, never a real GitHub account (Owner: a real GitHub account; a list of the person's own repositories waits on `gh` signed in) | `sessions/folders.ts`, `src-tauri/src/repo_clone.rs`, `code/NewProject.tsx`, `code/cloneFrom.ts` |
 | The main branch moved: "1 file needs both changes", Let Kit merge, Show me both | Has (this branch): the note "main changed while Kit worked. 1 file needs both changes." sits on the row of each lane whose own base moved, with the files, read in the lane's own folder. Show me both draws what the lane's base changed beside what Kit changed. Let Kit merge sends Kit the ask as a message, to the lane of the row it was pressed on when that lane runs as a chat in the project, else to the project's newest chat (none running: a new session with the ask in its box); Kit's steps then ask through their own cards. The developer's folder keeps a note under Kit's dial, read for the project's default base, while Kit works in it (a session with no folder of its own). See [How the main branch moving is read](#how-the-main-branch-moving-is-read) | `src-tauri/src/git_moved.rs`, `code/moved.ts`, `code/MainMoved.tsx`, `code/useMoved.ts`, `code/Lanes.tsx`, `code/askKit.ts` |
 | A check failed after the pull request: "Pull request 12: lint failed. Tests passed." | Part: Tasks reads a pull request's checks through `gh`, and the lane's top bar says them beside Merge (item 167e) as a count ("2 failing", "1 running", "Checks passed", "No checks"), not each check by name as the board does (Owner: a real GitHub account to try it) | `tasks/TasksPage.tsx`, `tasks/board.ts` (`checksWord`), `code/LaneStep.tsx` |
 | Rewind: pick a turn; the files and the chat go back together | Has (this branch): see [Rewind to before a turn](#rewind-to-before-a-turn) | `sessions/RewindPanel.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs` |
@@ -141,7 +141,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | Working on your plan: "Costs nothing from the AI budget." | Part (item 252): a working lane says it under its row; the model menu names "Your Claude Code plan" | `code/Lanes.tsx`, `sessions/SessionView.tsx` |
 | Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
 | Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is; a Claude Code or Codex session offers Sign in, which starts the CLI's own login with fixed arguments and hears back only yes or no (item 260b); oh-my-pi, OpenCode, DeepSeek Harness and the ACP agents are marked from what their last chat said, else "sign-in unknown" (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`); Cursor and Antigravity too since item 260, from `sessions/providerSignins.ts`; `sessions/OnePressSignIn.tsx`, `src-tauri/src/agent_signin.rs` |
-| Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm). The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) but handed to no agent until slice b, so its section is off behind a Developer switch | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
+| Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm). The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) and handed to Claude Code, Codex and the generic ACP agents as each session starts (slice b); Grok, OpenCode, oh-my-pi and Codex in a terminal are not handed it | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
 
 ### Watching it run
 
@@ -292,10 +292,14 @@ shell also names what the agent asked, from the agent's own message, and the dia
 
 | Agent | Where it comes from | What is named |
 | --- | --- | --- |
-| Claude Code | its permission request (`can_use_tool`) | the tool, a command's line, a file tool's path, the path Claude Code found outside its folders (`blocked_path`). A command that asks to leave Claude Code's sandbox (`dangerouslyDisableSandbox`) is left to the person |
+| Claude Code | its permission request (`can_use_tool`) | the tool, a command's line, a file tool's path, the path Claude Code found outside its folders (`blocked_path`). A search names the folder it searches, the session's when it names none, and a Glob whose pattern reaches past it (from the root, from `~`, or with `..`) the pattern's own start too (item 234b). A command that asks to leave Claude Code's sandbox (`dangerouslyDisableSandbox`) is left to the person |
 | Codex | the request, and the file change it names | the script inside Codex's `zsh -lc '…'`, the folder Codex names, every changed file, where a move takes a file, the folder Codex asks to keep writing under |
 | OpenCode and the other ACP agents | the call's own `kind` and input (`rawInput`) | a command's line and the folder it names, a file tool's path |
-| oh-my-pi | the one running call of the tool its dialog names | a command's line, a file tool's path |
+| oh-my-pi | the one running call of the tool its dialog names | a command's line, a file tool's path; an edit's file in either of the two forms that name it, where a patch entry moves it, and a patch entry that deletes it as a delete (item 234b) |
+
+A path that is an address (`ssh://host/etc/hosts`; oh-my-pi's tools take its own, `vault://` and `local://` among them)
+is read as a place outside the project, never as a name in the folder the ask runs in, and offers no folder to allow
+(item 234b).
 
 A part the shell cannot read whole is left out: a line over 10,000 characters, more than 200 paths, a shell wrapper
 that is not one plainly quoted script. Then the dial does not decide: the card asks the person. It never falls back to
@@ -576,9 +580,73 @@ when a turn ends; since item 120 the dial does not trust it in between:
 
 A branch given an upstream (`git branch -u`, `--set-upstream-to`, `--track` or `-t` on `branch`, `switch` and
 `checkout`) asks, as `git remote set-url` does: with `push.default=upstream` a later push that names no branch sends to
-it. Not read: what the person's own git settings already make such a push send (`push.default=matching` pushes every
-branch both sides have, `upstream` the branch it tracks, `remote.<name>.push` maps a branch elsewhere), and the upstream
-git sets by itself for a branch made from a remote one. A lane's branch is made with `--no-track`.
+it. What the person's own git settings already make a push send, the upstream git sets by itself for a branch made from
+a remote one included, is read since item 234b (below). A lane's branch is made with `--no-track`.
+
+#### What the person's git settings make a step do (item 234b)
+
+git takes much of a push and of an everyday read from the person's settings rather than from the line. So the shell
+reads them as git does in the project's folder (`git config --list --show-scope --includes -z`, through the app's own
+git, so no hook and no file monitor runs) and hands the page only what they decide: the names of remotes, branches and
+formats, and yes or no (`apps/desktop/src-tauri/src/git_settings.rs`). What each setting does was checked with git 2.54
+in repositories made for it, with marker programs and dry-run pushes into local bare repositories
+(`docs/decisions/234b-ask-holes-2.md`).
+
+- **What a push sends.** The remote is the one the line names, else `branch.<b>.pushRemote`, `remote.pushDefault`,
+  `branch.<b>.remote`, the only remote, or `origin`. A push that names no branch sends what `push.default` says: the
+  branch by its own name for `simple`, `current` and `nothing`, the branch it tracks for `upstream` (main, often), and,
+  for `matching` or a value git refuses, what cannot be said, so it goes live. A branch written alone to a remote with
+  push refspecs of its own (`remote.<name>.push`) goes where they map it, and a remote that mirrors sends every ref: both
+  go live. So do `push.followTags`, `push.recurseSubmodules` (or `submodule.recurse`) and `push.pushOption`, unless the
+  line takes them back as written (`--no-follow-tags`, `--no-recurse-submodules` or `=check` or `=no`,
+  `--no-push-option`). A word that is none of the project's remotes is a folder or an address git sends to, and goes
+  live; a default the settings name that is none is the person's own (a change in `.git` always asks), and is read by
+  what it sends.
+- **A read that runs a program.** An everyday read asks, saying it runs a program git's settings name, when they make it
+  run one: a diff driver's `textconv` for `git diff`, `show`, `blame` and a log with a patch (`git stash list -p` too,
+  and not `git stash show -p`, which converts nothing), unless `--no-textconv`; `diff.external` or a driver's `command` for `git diff`, unless `--no-ext-diff`; gpg for a log or a
+  show by `log.showSignature`, or by a `format.pretty` or `--format=<name>` whose format checks signatures (a
+  `pretty.<alias>` is found as git finds it, the shortest name that starts with what is written, in any letter case);
+  the merge driver for `-m` with `log.diffMerges=remerge`; a filter's `smudge` for `git archive`; a filter's `clean`
+  (git-lfs's own excepted) or `core.fsmonitor` for a read that refreshes the index (status, diff, ls-files, blame,
+  `describe --dirty`, and with the monitor `grep`, `check-ignore`, `clean -n` and `submodule status`); and a
+  `man.viewer` or `help.format` for `git help <topic>`. A shortlog never checks a signature.
+- **A key kept in the settings.** `git remote -v`, `get-url` and `show`, and `git config remote.<name>.url`, print a
+  remote's address as written. When it holds a key (a password, any name before the host of a web or FTP address, or a
+  query on one; an SSH user is none, and a `url.<base>.insteadOf` base that holds one counts for every remote), each
+  asks, saying it shows a key kept in git's settings. So does a listing of the project's own settings, or a read of one
+  whose name says it holds a key (`git config --local --get http.extraheader`), while they hold one. The shell says only
+  which remotes hold a key, never an address.
+- **When they are read.** Only for an ask they could change: a step that goes alone by git's defaults but would not with
+  every setting on waits for a fresh reading, at most five seconds, as a push waits for its branch (item 120). Settings
+  that could not be read (an error, the wait over, an older shell) count as every one that asks being on, so each step
+  they decide asks, and no other. A reading made with another branch checked out says nothing of a push that names none.
+- **The lead's review (item 234b, second pass).** A git step in any folder but the project's own asks, `-C` or a `cd`
+  before it alike: a folder below the project may be another repository (a committed bare `fixtures/evil.git` whose
+  `core.worktree` points back and whose `core.fsmonitor` names a program, or a vendored one), whose settings nobody read.
+  In a repository with submodules (a `submodule.<name>` setting, a `.gitmodules` or `.git/modules`), `git status`, `git
+  diff` and `describe --dirty` ask unless `--ignore-submodules` (alone or `=all`), a grep unless
+  `--no-recurse-submodules`, `ls-files --recurse-submodules` and `submodule status` always: git runs in each submodule
+  under its own `.git/modules/<name>/config`. A `tar.<format>.command` makes `git archive` ask. A fetch, `git remote
+  show` (not `-n`), `remote update`, `remote prune` and a pull ask when the settings make them run a program:
+  `core.sshCommand`, `core.gitProxy`, a remote's `uploadpack` or `vcs`, an address through a remote helper
+  (`<transport>::`) or rewritten to one, a protocol allowed `always`, and, from the project's own scopes only, a credential
+  helper or `core.askPass`. A pager in the project's own scopes (`core.pager`, `pager.<command>`) makes every git step ask
+  unless the line has `--no-pager` or `-P`, since an agent that runs commands in a terminal starts it. Reading `.git/config`,
+  a submodule's `.git/modules/<name>/config` or a `config.worktree` asks at every level, by a file tool or the shell
+  (`cat .git/config`), saying it shows a key kept in git's settings. A line that writes a file (a redirect, or a step that
+  changes files, a git checkout or stash included) and also runs git asks, since the settings were read before the line
+  wrote a file they may include (`[include] path = ../.gitconfig`).
+- **Not read.** `GIT_PAGER`, `PAGER`, `GIT_SSH` and `GIT_SSH_COMMAND` in the agent's own environment are the person's (a
+  variable the line sets asks already). The person's own credential helper, askpass and pager (global or system) are
+  theirs. A remote kept only in the old `.git/remotes` files is not read, so a push
+  that names it asks. `help.format=html` could not be checked, since Apple's git has no HTML pages; it asks all the same.
+  git's own messages (fetch, pull, push) print an address with its name and password taken out, and
+  `git ls-remote --get-url`, which prints it whole, asks as any `ls-remote` does.
+
+`command.gitSettings.test.ts` holds each step with the settings it is read with and the verdict it must give, and the
+same step with git's defaults, which reads as it did before item 234b; `kitAsks.test.ts` drives the fresh reading
+through a session. `git_settings.rs` reads made-up listings and one real repository.
 
 #### Item 177: the fuzzer
 
@@ -1017,15 +1085,24 @@ start, so a file changed by hand never starts what the page would refuse.
     stops the turn and sends nothing more.
   - **Cards.** Grok names a call's tool in `_meta["x.ai/tool"]` rather than `kind` (as GoSpark's `ACPToolMapping` reads it),
     so the card and the step read it there (`bash` runs a command, `search_replace`, `write_file` and `edit_file` change a
-    file, `read_file` reads one). Kit's dial reads ACP's own `kind` alone, so such a call asks. "Allow always" and Grok's
-    "Enable always-approve mode" (an `allow_always`) are never offered.
+    file, `read_file` reads one). Kit's dial reads ACP's own `kind` alone, so such a call asks. Item 234b kept it so: Grok
+    1.0.102's binary describes `x.ai/tool` with more than a name (a namespace, a label, `read_only` and the input) and
+    names its tools differently (`run_terminal_command`, `hashline_edit`, `apply_patch`), and what a real call carries in
+    them, an MCP server's tool among them, could not be seen without a sign-in. A step goes alone only once one signed-in
+    Grok turn is recorded. "Allow always" and Grok's "Enable always-approve mode" (an `allow_always`) are never offered.
   - **Sign-in.** Settings › Providers and Report a problem read `grok models`, whose first line says how Grok is signed in;
     only the answer is kept.
   - Not done or not checked: a real Grok turn, card and permission options (no sign-in); whether a request ever offers two
     `allow_once` answers (the adapter would show them as a question); a project's own `.grok/config.toml` and
     `.claude/settings*.json` allow rules, which apply as in Grok itself (below); a subagent definition with its own
-    `permissionMode`; macOS device management (`ai.x.grok`) and a default Grok's servers send, which no file holds; the
-    person's extra arguments on Settings › Providers are Grok's TUI's and go after `stdio`, where `agent stdio` takes none.
+    `permissionMode`; macOS device management (`ai.x.grok`) and a default Grok's servers send, which no file holds.
+  - **The person's arguments (item 234b).** Grok parses its line with clap, which stops at an option a place does not
+    take, and `grok agent stdio` takes only `--debug` of the options Settings › Providers allows Grok. So a chat puts
+    `--model=`, `-m=` and `--reasoning-effort=` (each with its value) between `agent` and `stdio`, where its guide puts
+    agent options, `--debug` after `stdio`, and leaves out `--no-alt-screen`, which only draws its terminal's screen. Its
+    screen's limits (`--disable-web-search`, `--disallowed-tools`, `--max-turns`), which neither place takes, refuse the
+    chat with a sentence naming the option, since passed elsewhere they might not hold with nothing said. A Grok terminal
+    takes them all as before (`providers::grok_chat_split`).
 - **Muse Code (item 101b): not offered.** Meta's Muse Code is the `muse` CLI (GoSpark's migration plan,
   `docs/plans/migrate-from-grok-muse-2026-09-25.md`, and its `docs/migration.md`): settings in `$XDG_CONFIG_HOME/muse/settings.json`,
   sessions in `$XDG_DATA_HOME/muse/sessions`, and a server mode, `muse serve`, which speaks its own protocol (MSP,
@@ -1975,6 +2052,14 @@ session closed.
   the frame loads, whatever the CSP says, and it also keeps anything from taking the window to another site. It cannot tell the
   frame from the window, so it lets both load loopback pages and the app's own pages: the sandbox keeps the frame from moving the
   window, and the CSP keeps the app's pages out of the frame.
+- **The window told from the frame (item 269).** On macOS each of the two app windows also gets a hook in front of wry's as its
+  webview is made (`frame_hook.rs`, the outpost's navigation delegate lifted out so both use it; lib.rs `app_window_guard`'s
+  `on_webview_ready`). It reads WebKit's navigation action, which names the frame a navigation is for, and asks
+  `app_window_may_load_for`: the window loads only the app's own pages, `about:blank` and, in a debug build, the dev server that
+  serves them (its origin as Tauri's config names it at run time); a frame loads only `about:blank`, `about:srcdoc` and loopback
+  pages by `loopback_url`'s rule with any path, never the app's own pages nor, in a debug build, the dev server's origin. It cancels
+  what that refuses and hands the rest to wry's delegate, which still asks the one rule above, so a navigation goes ahead only when
+  both allow it. On Linux and Windows the hook is not put in place and wry's hook alone judges, as before.
 - **No way into the app.** Tauri (2.12.5) puts its scripts, the invoke key among them, in the main frame only on macOS and Linux
   (WKWebView's and WebKitGTK's main-frame user scripts), so the frame has no `__TAURI_INTERNALS__`. It can still reach wry's `ipc`
   message handler and the `ipc://` scheme, and both reach Tauri, which drops a call without the key unanswered; a call with the key
@@ -2000,10 +2085,12 @@ session closed.
 
 The tests: `previewFrame.test.ts` (the shared table, which address is framed and why not, the sandbox's tokens, the CSP),
 `LanePane.test.tsx` (the frame in each state, Reload, the words why, the four languages), `previewHost.test.ts` (the mock's address,
-the stubbed shell, and that only a plain browser reads it), `preview.rs` (the shared table, and what the app's window may load),
-and lib.rs's tests: every command the page may call, and twelve plugin commands, sent through Tauri's own check from a preview's
-origin are refused and none runs, in Tauri's mock runtime with the app's own capabilities (`tauri`'s `test` feature, for tests
-only), and the window's hook refuses another site in the main window and leaves the outpost's to its own.
+the stubbed shell, and that only a plain browser reads it), `preview.rs` (the shared table, what the app's window may load, and
+what the window and a frame each may load, never more than the one rule lets through), and lib.rs's tests: every command the page
+may call, and twelve plugin commands, sent through Tauri's own check from a preview's origin are refused and none runs, in Tauri's
+mock runtime with the app's own capabilities (`tauri`'s `test` feature, for tests only), the window's hook refuses another site in
+the main window and leaves the outpost's to its own, and the frame hook's decision tells the window from its frames. That the
+delegate is really asked with the frame is not tested in a test: the mock runtime has no WKWebView (see the item 269 pull request).
 
 ### Where a lane works
 
@@ -2398,8 +2485,16 @@ reads, that a repository's config can aim, and whether any automatic run of the 
 - `core.hooksPath` and `core.fsmonitor`: overridden by `-c` on every run, as before.
 - `credential.*`, `http.*`, `url.*`, `ssh.*`, `core.sshCommand` and the rest of item 114's families: refused, as before.
 - Other filters a person sets up: git-crypt and git-annex write their filters into the repository's own config, which is
-  refused (`filter.<driver>.*`). Not confirmed: git-annex's own repository settings (`annex.*`), since git-annex is not
-  installed here either; a git-annex filter in the person's global config would read them, as git-lfs reads `lfs.*`.
+  refused (`filter.<driver>.*`). git-annex's own settings (item 234b): a git-annex filter in the person's global config
+  reads the repository's `annex.*` and `remote.<name>.annex-*` keys as git-lfs reads `lfs.*`, and many name a program
+  (`annex.freezecontent-command`, a hook remote's `annex.<hook>-<action>-hook`, a remote's `annex-start-command` or
+  `annex-externaltype`), options of one that can run another (`annex.youtube-dl-options`, a remote's `annex-ssh-options`),
+  an address (`annex.url`, a remote's `annexurl` or `annex-rsyncurl`) or what it trusts (`annex.security.*`). Read in
+  git-annex 10.20261113's own source (`Types/GitConfig.hs`), since it is not installed here. Every one of them in the
+  repository's own scopes now stops automatic work, as every `lfs.*` key does, so one a later git-annex adds counts too;
+  an annex repository loses nothing by it, since `git annex init` already wrote its filter there. Not read: an external
+  backend that `.gitattributes` names (`annex.backend=X…`), which runs only the `git-annex-backend-X…` the person
+  installed.
 
 **Submodules** (item 90). A git that goes into a submodule reads that submodule's own config (`.git/modules/<name>/config`,
 nested ones too) and attributes, which none of the above reached, so a folder someone sent with a submodule whose config names a
@@ -2899,14 +2994,20 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
   starts and the few a person runs themselves (`hermes`, `amp`, `goose`, `aider`), by name (with a Windows ending in any
   case; `grok`, `pi` and `dsh`, which other programs share, count by name here too), by its real path, found on `PATH` when
   it is named alone (a link of another name leads to the agent it is), by an npm package's folder in that path, and for
-  `node` and the other interpreters by the script they run. The chat says "Not started in this lane: <names>. It runs files
-  from the lane's own folder, which the lane's agent can change. It starts in a chat in your project folder."
-  (`mcp_lane_files`, names only), for an agent's CLI too, whose settings are such files. What a person loses: in a lane, a
-  project server started through `npx` or `uvx` (the usual way to name one) no longer starts, nor one whose argument
-  happens to name a file the lane has, nor an agent's own MCP server; in their own folder every approved server starts as
-  before. Not ruled out: a program named alone that reads its working folder by itself, with no word naming it (a server
-  that loads `./config.js` on its own), and an agent this reader does not know, or one copied (not linked) under another
-  name outside an npm package, or a server built on an agent's SDK that starts the agent's CLI itself. This one source because `.mcp.json` lives in the folder the agent already works in, so its
+  `node` and the other interpreters by the script they run. The chat says "Not started in this lane: <names>. It may run
+  files from the lane's own folder, which the lane's agent can change. It starts in a chat in your project folder."
+  (`mcp_lane_files`, names only), for an agent's CLI too, whose settings are such files. Item 234b closed what the words
+  cannot show: a program named alone that reads its working folder by itself, with no word naming it (a server that loads
+  `./config.js` on its own), an agent this reader does not know, or one copied (not linked) under another name outside an
+  npm package, and a server built on an agent's SDK that starts the agent's CLI itself each look like a server that reads
+  nothing of the lane's, so they cannot be told apart from one. In a lane, then, a stdio server starts only when it runs in
+  a container: `docker run` or `docker container run`, those words first (`acp_mcp::contained`), whose server runs in the
+  image's own folder and sees no folder of this computer's but one its words mount, a mount of the lane's being refused as
+  any word naming the lane is. A mount of a folder above the lane (`-v /:/host`, the home folder, `--mount
+  type=bind,source=/Users,…`) names the lane too, and so does a word with a `~` start or a `$`, whose folder cannot be
+  said (the lead's review). podman and nerdctl were not installed to check, so theirs do not start in a lane. What a
+  person loses: in a lane, every project server but a container's or an address no longer starts (`npx`, `uvx`, a program
+  on the `PATH`, a script); in their own folder every approved server starts as before. This one source because `.mcp.json` lives in the folder the agent already works in, so its
   literal values are ones the agent can read anyway, and its `${VAR}` and `${VAR:-default}` are filled in from the environment
   the agent already runs with (a server with a variable that is not set is left out). The servers the person added to Claude
   Code or Codex themselves are not handed on: their secrets were given to those agents. Shapes from the protocol's Session
@@ -2984,9 +3085,27 @@ still goes through the asks (How an ask is read, Kit's dial, Buddy's card).
 The app's own list (3 Dec 2026; design in `docs/mcp-servers.md`, shell in `src-tauri/src/mcp_servers.rs`, page in
 `src/settings/mcp/AppServers.tsx`). A server is added once on Settings › MCP and Skills, to be handed to the agents: `~/.manut/mcp/servers.json`
 (0600, in a 0700 folder) holds the list and the macOS keychain (service `xyz.manut.desktop.mcp`) every secret value, which the page
-never gets back, only that one is kept. Slice a keeps and shows the list, and its section is hidden behind an off-by-default
-switch in Settings › Under the hood › Developer, since no agent is handed a server yet. Slice b, after item 261, hands the servers
-that are on to Claude Code, Codex and ACP agents when a session starts, and takes the switch out.
+never gets back, only that one is kept. Slice a keeps and shows the list. Slice b hands the servers that are on to each session
+as it starts, reading the list and the keychain again then and checking every entry again (an entry that fails is left out, and
+a list in a folder open to others hands nothing):
+
+- **Claude Code** (every chat, Buddy, a lane's chat, an added account's, and a terminal): in the session's own `--mcp-config`
+  file of item 261, 0600 in a 0700 folder and removed when the session ends, with the values in it. Claude Code fills in
+  `${NAME}` there, but it passes its whole environment to everything it starts (its Bash tool, every server, hooks), so a value
+  kept in its environment would reach every command the agent runs; the file only Claude Code reads.
+- **Codex** (a chat, a lane's chat, an added account's): in the thread's settings (`mcp_servers.<name>`), with each value only in
+  the Codex process's environment under a name of the app's own (`MANUT_MCP_<n>`), blanked for the agent's own shell commands
+  (`shell_environment_policy.set`). A program with variables is started through `/bin/sh`, which sets the server's own names
+  from the app's and unsets those; an address uses `bearer_token_env_var` and `env_http_headers`. Codex in a terminal is handed
+  none: its settings would be on its command line, where `ps` shows them.
+- **ACP agents** (Gemini CLI and the other generic ones, and the agents a person adds): in `mcpServers` beside the approved
+  servers (`acp_mcp.rs`); an address only to an agent that takes HTTP. Grok, OpenCode and oh-my-pi are not handed the list.
+
+Every program of the list runs in `~/.manut/mcp/run` (0700), never in the session's folder, whose files the agent can change
+(`npx` runs a package's own copy there first, `python -m` imports from it): Claude Code and ACP agents start it through
+`/bin/sh -c 'cd "$1" || exit 1; shift; exec "$@"'`, Codex through its `cwd` setting. A name an agent already has in that session
+(its own servers, a plugin's, Codex's and Gemini CLI's project files, an ACP project's approved ones) keeps its server, and the
+list's is not handed to it. Each row on the page says which agents get its server; the Developer switch is gone.
 
 ### What a project's own files cannot do
 
@@ -3261,6 +3380,18 @@ its own shell, `sh -c …`, which is how Claude Code (seen in a live process lis
 an agent that runs commands another way is not read yet. An agent run from a Shell terminal is an agent, not a command. The MCP servers an agent keeps for its whole session, its language servers and its other
 helpers are not commands: a list that showed them, with a Stop, would be a list nobody trusts. A command is listed once
 it has run 5 seconds, so a `git status` never flickers in; a dev server is listed 5 seconds after it starts.
+
+**A command that left its parent** (item 270). `nohup vite &` or a double fork is adopted by the system's first process, so a
+walk down from the shell cannot reach it, but it keeps the session or the process group the terminal's shell gave it. For a
+terminal whose shell leads its own session (a pty's does), `running.rs` (`detached`) also lists the top of each tree of
+processes that carry that session or group and are no longer under the shell; a leftover shell that waits for its person is
+walked as a login shell instead. A chat or an agent is never read this way (a chat's program shares the app's own session,
+and an agent's helpers are not commands), and a process that started a new session and group (`setsid`, a true daemon) is
+still not found. Stop goes through the same checks as any command's.
+
+**Inside an open session** (item 270). A lane's pane shows `SessionRunning` above its open view: the commands that chat
+started, with how long, the port and Stop, drawn only while it has one and read from the same feed as the Code page's list.
+A terminal's own session view does not show it yet.
 
 **What a row shows.** The command as a person recognises it: a program by its own name and arguments, a node script by
 its package (`pnpm dev`, not `node …/pnpm.cjs dev`), a shell's `-c` as the script it was given, and Claude Code's wrapper
@@ -3541,7 +3672,7 @@ turns it on.
 ```
 
 `name` (1 to 80 characters), `project` (a full folder path, no `..`), `agent` (an agent's id as Settings › Providers lists it) and
-`steps` (1 to 20, each 1 to 4,000 characters) are needed. `schedule` is a routine's trigger from `@manut/routine-rules`: `daily`,
+`steps` (1 to 20, each a message of 1 to 4,000 characters, or since item 273 an ask, a wait or an if, below) are needed. `schedule` is a routine's trigger from `@manut/routine-rules`: `daily`,
 `weekly` with `weekdays` (0 is Sunday) or `monthly` with `day` (1 to 28, or `"last"`), each with `at` (24-hour `HH:MM`); without
 one the workflow runs only on Run now. `timeZone` is an IANA name; without one the time is this computer's. `version` may be left
 out or be 1. `webhook` (item 109) is `"github.pull_request.opened"` or `"stripe.payment_intent.succeeded"`: the event whose
@@ -3694,6 +3825,60 @@ is there and chose to act on that project, so git runs with their settings and t
   stopped. The mark (`SessionRec.workflow`) is saved with the session, so a lane that comes back after a restart stays careful. The
   lane's box shows that level and says why instead of the dial; the chat says it as the lane starts; the page says it under the
   switch.
+- **It survives a restart (item 272).** A run's record keeps the digest of the file it started from, how many steps ended done,
+  and the step in which the agent first asked before doing something, written as the ask arrives and before anyone can answer
+  it. When the app opens again, a run left going holds its workflow (a time or a press meanwhile is "running") while it is
+  checked again as a new run is: Workflows on, the file still the exact text it started from and still allowed, the agent still
+  offered, the project still the folder allowed. Its lane comes back as the sessions' restore puts it: paused, as every chat
+  that was running does, or running when the terminal helper kept it. The run then picks up at its last finished step
+  (`history.ts` `resumePlan`). A turn still running is the step itself, and the run waits for its end. A step that had ended
+  done is followed by the next one. A step that was sent but had not ended goes again only when it never asked: every send,
+  post or payment goes through an ask, so a step that never asked did nothing public. One that asked is never sent again; the
+  run ends, "The app closed during a step that had asked before doing something, so that step was not sent again". In a lane
+  the helper kept, a step that had not ended and is not running now may have finished or asked while the app was closed, so
+  it is not sent again either. Only when the run sends a step does it press its paused lane's Resume, once, which continues
+  the same conversation in the same lane folder and Ask mode. A record from before item 272, Workflows off, or a lane that
+  ended, failed or was closed ends the run as before ("The app closed while it ran", or its own reason). The history says "went
+  on after the app opened again" on a run picked up.
+- **Go on from the next step (item 272b).** A run that ended because its step had asked ("resume_asked"), or whose end was not
+  known in a kept lane ("resume_unsure"), shows that button on the newest run of its workflow while Workflows is on, the
+  workflow is allowed and nothing runs. The person chooses; the step left is never sent again. The run goes back to running in
+  the same lane, is checked again as a run picked up after a restart is, and sends the step after the one left. When the left
+  step was the last, there is nothing after it and no button.
+
+**Steps that ask, wait or choose, and a level of its own (item 273).** A step may be one of three objects beside a message:
+
+```json
+"steps": [
+  "Run the tests. Say ALL PASS when none fail.",
+  { "if": "ALL PASS", "yes": 5, "no": 3 },
+  "Fix the failing tests.",
+  { "ask": "Look at the fixes in the lane. Go on to run the tests again?" },
+  { "wait": 10 },
+  "Run the tests again and write a one-line summary."
+]
+```
+
+- **`ask`** (1 to 4,000 characters): the run waits. The card says "Step 4 of 6 asks you: ..." with Go on and End the run, and the
+  lane's chat says it too. Nothing else answers it: not the clock, not a webhook, not the agent's words, and the end of a turn the
+  person starts in the lane meanwhile does not move the run. End the run keeps it as stopped, "You ended it at one of its
+  questions."
+- **`wait`** (1 to 1,440 minutes): the run waits, and goes on at the clock's first look after that time, only while the app is
+  open. The card says "Waiting until 14:30, at step 5 of 6".
+- **`if`** (1 to 200 characters, with `yes` and `no`): the next step is `yes` when the agent's last answer holds those words,
+  ignoring case and how the spaces fall, else `no`. Each is a later step's number or `"end"`, which ends the run as done. Only
+  forward: no file can make a loop, so a run has at most as many steps as its file. No model reads the answer.
+- Step 1 is always a message. While a run waits on an ask or a wait, Stop after this step and turning Workflows off end it at once,
+  since there is no turn to finish.
+- The card lists each of these in a sentence ("Ask you: ...", "Wait 10 minutes.", "If the agent's last answer says "ALL PASS", go
+  to step 5; otherwise go to step 3."), so allowing the file allows them.
+
+`level` names how much Kit does alone in the lane: `asks_every_time`, `edits_alone` or `edits_and_safe_commands`. The lane reads
+its asks at the lower of that and the project's own dial (`code/kitAsks.ts` `workflowLevel`), still with no kept rule, so a
+workflow never lets Kit do alone what the person would not let it do by hand there. `everything_in_project`, which pushes and
+deletes alone, is refused. Without `level` the lane asks every time, as above. It is part of the allowed text; the card shows it
+under Steps and project, the lane's box shows the level it reads at, and `SessionRec.workflowLevel` keeps it across a restart.
+Going live and commands nobody can read ask at every level.
 
 **Started by a webhook (item 109).** A workflow whose file names a `webhook` says under Steps and project what starts it ("Starts
 when a pull request opens on GitHub"), so allowing it allows that too. Once it is allowed, and while Settings › Sharing and access
@@ -3734,7 +3919,7 @@ and presses that Run now, so it adds no power of its own (`palette/registry.ts`,
 
 **Files.** `src-tauri/src/workflows.rs` (the folder and the project's check, with their tests); `src/workflows/file.ts` (the file
 and its checks), `allow.ts` (what the person allowed), `schedule.ts` (the clock), `history.ts` (the runs and their bounds),
-`settings.ts` (the switch and Skipped runs kept), `runner.ts` (runs, the clock's ticks, the store the page reads), `host.ts` (the
+`settings.ts` (the switch and Skipped runs kept), `level.ts` (the levels a file may name, item 273), `runner.ts` (runs, the clock's ticks, the store the page reads), `host.ts` (the
 shell, and a mock for a browser seeded through `window.__manutMockWorkflows`, whose `projects` says what the stand-in shell answers
 for a project), `words.ts`, `WorkflowsPage.tsx` and `workflows.css`; `sessions/sessions.ts` (`startWorkflowLane`, `onChatEvent`).
 `runner.test.ts` drives runs through a real sessions store and app store with the lanes' stand-in shell, with tables of changed
@@ -3917,16 +4102,19 @@ and a closed lane's conversation in the + menu (Left for later).
 - A lane after a restart keeps its branch and its folder, but what its events showed (its test runs, Reverted) is of the run
   before and starts again.
 - The main branch moving: the merge's result shown by the app as a diff after Kit merges (today Kit is asked to show it, and
-  asked not to push). A lane whose folder Kit switched is read from its branch's commits only (item 253), so its uncommitted
-  work and untracked files are not in that note.
-- What keeps running, inside an open session: the list is on the Code page, for the project Kit's panel shows, and an
-  open session does not show its own commands. Also: Windows has no reader, so the page draws nothing there; a command
-  that left its parent for good (a daemon) is no longer found; a long-lived `sh -c` that an agent keeps for its own use
-  would be listed as a command; and so might a helper a shell's startup file leaves running (not seen yet).
+  asked not to push), and a file both sides changed in the very same way is still counted as needing both changes. A lane
+  whose folder Kit switched is read from its branch's commits only (item 253), so its uncommitted work and untracked files
+  are not in that note.
+- What keeps running (item 270 built a first slice: a lane's pane shows its own commands, and a terminal's command that left
+  its shell is found by the session or group it kept). Left: a terminal's own session view does not show its commands;
+  commands an agent runs other than by `sh -c` (OpenCode, the ACP agents) are not listed; a command that left its group
+  and session (`setsid`) and one an agent detached are not found; Windows has no reader, so the page draws nothing there; a
+  long-lived `sh -c` that an agent keeps for its own use would be listed as a command; and so might a helper a shell's
+  startup file leaves running (not seen yet).
 - The preview of a lane, past its second slice: Windows (an environment list of its own and the package manager's `.cmd` shim,
   and for the page in the pane, a frame that does not hold Tauri's scripts, which WebView2 puts in every frame); the page in the
-  pane at `[::1]` (no CSP source names it); the shell's hook telling the frame from the window, so the window could load only the
-  app's own pages and the frame only loopback ones (on macOS the outpost's delegate in front of wry's shows how); a
+  pane at `[::1]` (no CSP source names it); on Linux, the shell's hook telling the frame from the window (macOS has it since item
+  269; WebKitGTK's own decide-policy signal would be the way); a
   preview from the Code page's lane row, where only the session view has one; the owner's own secrets once a vault exists
   (`previewSecrets` already takes them as `added`); an address read from the ports a preview listens on when it prints none; a
   preview kept through a reload or a restart of the app (every one stops); and a lane that runs in its own terminal, which has no
@@ -3935,9 +4123,11 @@ and a closed lane's conversation in the + menu (Left for later).
   runs with `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1` (`fixed_env` in `src-tauri/src/providers.rs`, set after the
   person's own variables), so its shell starts every command in the session's folder and a `cd` no longer carries to
   the next command. The dial does not rely on that: see "The folder a session's commands run in".
-- Asks that still name no path, so they ask the person: a search that names no folder, or a Glob whose pattern
-  reaches past its folder; oh-my-pi's own edit, which names its file inside its patch; and an ACP agent's search or
-  move.
+- Asks that still name no path, so they ask the person (item 234b named the rest, in "How an ask is read"): an ACP
+  agent's search, which may be a tool that reaches the network (OpenCode 2.4.2 gives context7's documentation tools
+  that kind), and its move, whose destination ACP does not name; oh-my-pi's edits that carry their files inside a patch
+  (`input`), and its searches, whose `path` may be a glob, one of its own addresses or several at once; and a Glob
+  whose reach cannot be known (a `\`, a drive letter, or a `..` after its first wildcard).
 - Kit asking for a secret, kept in this Mac's keychain without Kit seeing it: a keychain item per project, written from
   a password field and handed only to the commands that need it. That is Rust, and it waits on the owner: where a developer's secrets live (row 293).
 
@@ -4550,6 +4740,50 @@ was, with one new line, and a switch changes what is drawn and nothing that is a
   `windows/startMain.test.ts` (the window, and the read at start), and `e2e/lane-owner.spec.ts`: both views of a lane in a browser, a
   switch with an ask waiting, the window following the choice, every way into the pane absent in the owner's view, and pictures of both
   views, dark and light, with `MANUT_SHOTS=<dir>`. Each guard was removed once and a test failed, and the code was put back after each.
+
+### Row 251c, built
+
+Built on 4 Dec 2026, with its calls in `docs/decisions/251c-kit-note.md`. It stacks on row 251b.
+
+- **Kit's note.** In a lane's owner's view a turn's line (`chat/activity/Activity.slot.tsx`) is words and nothing to open: no button, no
+  commands, no file diffs, no thinking, no todo list and no subagent card. It says what the turn did in today's words ("Worked for 2m 41s
+  · 6 steps", stopped, ended, "Failed after ... · reason"), from `chat/activity/turnLine.ts`, which row 250 changes to "Edited 3 files and
+  ran 14 tests" in one place. The turn's last answer is the bubble under it, as in both views. A turn that is working keeps its ticker, and
+  one that waits on an ask keeps its amber dot. Only a lane has an owner's view: Buddy's chat and every other chat are as they were.
+- **Every ask is its card, whole.** The cards' files do not read the view, so a card is the same in both, and approvals settle as ever.
+- **The box.** `boxChips(view, lane)` (`code/ownerLane.tsx`) says which chips a lane's box draws. The owner's view drops the agent's chip,
+  the model with its effort and the agent's own modes. It keeps Add files, the microphone, Send and Rewind, and the approval button says
+  Kit's dial as its level's words ("Asks every time", "Edits alone"), with the dial in its menu.
+- **Left.** The lane's own window still draws its snapshot as 251b made it.
+- **Tests.** `chat/activity/kitNote.test.tsx` (a turn with steps, a diff, thinking and a plan drawn in both views, a failed and a stopped
+  turn, a turn waiting on an ask, the card's bytes the same in both views, a chat that is not a lane) and `code/kitBox.test.tsx` (the
+  chips of each view, and the box reading them).
+
+### Row 251d, built
+
+Built on 4 Dec 2026, with its calls in `docs/decisions/251d-owner-button.md`, on rows 251b and 251g and with row 251h's mark.
+
+- **One function decides.** `ownerStep` (`src/code/ownerStep.ts`) is pure and takes the time as an argument. It starts from `nextStep`'s
+  answer and can only take Merge away: Send for review, a draft and a merged branch are `nextStep`'s as they were. Merge stays only
+  where the request's own read (251g's `readyFor`) is under `PULLS_MAX_AGE` old and says it is ready by the rule under "How a request
+  is known to be ready"; otherwise its `wait` names what the line says, and a mark (the head, and the update time when it judged on an
+  empty list of checks) comes with the button.
+- **Drawn** by `OwnerStepView` (`src/code/ownerButton.tsx`) in `LaneTop`'s header slot in the owner's view: "Send for review" and "Use
+  this change", the line ("Ready to use", or what it waits for) with no number, stack chip or link to Tasks, "Check again" beside a
+  wait, and "Last checked" with the read's time when the read is stale, when it failed, or after a press that read nothing. Over the
+  ask's card, which is the same card in both views, `OwnerWho` says who will see it, never customers.
+- **Reads** go through `readReady`, so under its limit: when the lane shows an open request (as gh's active account), when the window
+  is back (`focus`, `visibilitychange`), and on Check again (`checkAgain`, which reads nothing inside the limit). One timer
+  (`armOwnerTimer`) is set for the moment the button's read turns `PULLS_MAX_AGE` old and only draws again; a newer read sets it again
+  and leaving the lane clears it.
+- **The flow** (`ReviewFlow.owner`, set only by the owner's view): a merge is asked only with the mark (`owner_wait` otherwise, with
+  nothing asked), a GitLab request's method step lists no rebase and starts from the first method it lists, and a `changed` refusal
+  keeps the refused read's time (`refusedRead`) so that read offers nothing again until a later one.
+- **Tests.** `code/ownerStep.test.ts` (every request state, never a button `nextStep` did not offer, unknown fields, the age, empty
+  checks and `headSince`, the refusal), `code/ownerButton.test.tsx` (the words in four languages, the line over the card, Check again
+  under the limit, the timer with fake timers, the flow's guards, and a press to a settle with the app's stand-in shell, a push between
+  the button and the ask, and A to B and back to A), and `e2e/lane-next-step.spec.ts` in both views. Each guard was removed once and a
+  test failed.
 
 ### Row 251e, built
 

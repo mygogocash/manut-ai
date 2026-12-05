@@ -49,3 +49,25 @@ it("closes a preview answered after its card left",async()=>{
   nodes.find((n)=>n.type==="form")!.props.onSubmit({preventDefault(){}});cleanup();
   const preview=new MachinePreview("0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f",async()=>({t:"done"}));answer(preview);await flush();expect(preview.closed).toBe(true);
 });
+it("shows pictures only, with no Take control or typing, for a screen that takes no input (an iPhone simulator, item 277)",()=>{
+  const preview=new MachinePreview("0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f",async()=>({t:"done"}));
+  hooks.index=0;hooks.effects=[];
+  const nodes=elements(<>{PreviewScreen({preview,close(){},controls:false,closeLabel:"Close screen"})}</>);
+  expect(nodes.some((n)=>n.props["data-testid"]==="machine-preview-take")).toBe(false);
+  expect(nodes.some((n)=>n.type==="input")).toBe(false);
+  expect(nodes.find((n)=>n.props["data-testid"]==="machine-preview-close")?.props.children).toBe("Close screen");
+});
+it("refuses a typing the screen cannot take before anything is sent",()=>{
+  const preview=new MachinePreview("0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f",async()=>({t:"done"}));
+  const text=vi.spyOn(preview,"text");
+  hooks.index=0;hooks.effects=[];
+  const typable=(s:string)=>/^[ -~]+$/.test(s)?null:"Only English letters can be typed.";
+  let nodes=elements(<>{PreviewScreen({preview,close(){},typable})}</>);
+  nodes.find((n)=>n.type==="input")!.props.onChange({target:{value:"สวัสดี"}});
+  hooks.index=0;hooks.effects=[];
+  nodes=elements(<>{PreviewScreen({preview,close(){},typable})}</>);
+  expect(nodes.find((n)=>n.props.role==="alert")?.props.children).toContain("English");
+  expect(nodes.find((n)=>n.props["data-testid"]==="machine-preview-send")?.props.disabled).toBe(true);
+  nodes.find((n)=>n.type==="form")!.props.onSubmit({preventDefault(){}});
+  expect(text).not.toHaveBeenCalled();
+});

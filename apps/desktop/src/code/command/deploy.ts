@@ -1,7 +1,15 @@
 // The programs that deploy or reach out: the deployers, docker and the web tools.
 // Its own file because they are one family whose every word that does something goes live or sends.
-import { readOptions, readsTemplateFile, readValues } from "./reads";
+import { readOperands, readOptions, readsTemplateFile, readValues } from "./reads";
 import { hasExactly, hasIn, hasNamed, live, optName, say, sends, thisMac, unknownProgram, v, type Verdict } from "./verdict";
+
+/** Whether helm would look the chart `chart` up in a repository rather than read it from a folder (item 234b): its
+ *  `LocateChart` reads a path that exists, and never looks one up that is written from here, the root or home (`./web`,
+ *  `../c`, `/abs`, `~/c`). A name with a `/` that is none of those (`bitnami/nginx`, or `charts/web` with no such folder)
+ *  is looked up in the person's repositories, which fetches the repository's index and the chart from the address the
+ *  person's settings name for it; an address (`oci://`, `https://`) is fetched as written. A bare name is looked up only
+ *  with `--repo`, which is not on the list. */
+const fetchesChart = (chart: string | undefined) => chart !== undefined && !/^(\.|\/|~)/.test(chart) && chart.includes("/");
 
 /** A program that deploys, and the words of its own that do not. */
 export function deployer(name: string, words: string[]): Verdict | null {
@@ -53,7 +61,7 @@ export function deployer(name: string, words: string[]): Verdict | null {
       // its outputs, sensitive ones among them, are printed in plain text with `-json` or `-raw`, and `show -json` prints
       // every sensitive value of the state or the plan (item 120)
       if (sub === "output" || (sub === "show" && hasNamed(words, "json"))) return thisMac();
-      // OpenTofu has no list here (it was not installed to read): with any option it asks
+      // each by its own list: terraform's from its help, OpenTofu's from its source (item 234b)
       if (["plan", "validate", "show"].includes(sub)) return listed(`${name} ${sub}`);
       if (["apply", "destroy", "import"].includes(sub)) return live();
       return sub === "init" ? v("install", say("kit.say.update"), 2) : sub === "fmt" ? v("change", say("kit.say.format"), 2) : unknownProgram(name);
@@ -75,6 +83,8 @@ export function deployer(name: string, words: string[]): Verdict | null {
         const value = at < 0 ? "table" : words[at].includes("=") ? words[at].slice(words[at].indexOf("=") + 1) : /^-o./.test(words[at]) ? words[at].slice(2) : (words[at + 1] ?? "");
         if (value !== "table") return thisMac();
       }
+      // `helm template [NAME] CHART`: its last word that is no option names the chart
+      if (sub === "template" && fetchesChart(readOperands("helm template", words.slice(2)).at(-1))) return sends();
       if (["list", "status", "template", "lint"].includes(sub)) return listed(`helm ${sub}`);
       return ["install", "upgrade", "uninstall", "rollback"].includes(sub) ? live() : unknownProgram(name);
     case "serverless":
@@ -105,14 +115,18 @@ export function docker(words: string[]): Verdict {
     if (act === "config" && hasIn("", words.slice(3), "-o", "--output")) return v("change", say("kit.say.change"), "exact");
     // config prints the settings with every variable filled in from the person's environment, unless it only lists names
     if (act === "config" && !hasExactly(words.slice(3), "--services", "--volumes", "--profiles", "--images", "--networks")) return thisMac();
-    // each read by its own list (item 234): `--environment` beside a listing prints the values all the same
-    if (["ps", "logs", "config", "ls"].includes(act)) return readOptions(`${words[0]} compose ${act}`, words.slice(3)) ? v("read", say("kit.say.read")) : unknownProgram("docker");
+    // each read by its own list (item 234): `--environment` beside a listing prints the values all the same. `ls` lists the
+    // engine's projects; ps, logs and config load the project's compose files, and Compose fetches what an `include` names
+    // from a git repository or an OCI registry, by default since `COMPOSE_EXPERIMENTAL_GIT_REMOTE` and `..._OCI_REMOTE` are
+    // on unless set to false (Compose 5.7.1's `pkg/remote`): an address anyone who can change the project can write, with
+    // what they like in it, reached by a read (item 234b)
+    if (["ps", "logs", "config", "ls"].includes(act)) return !readOptions(`${words[0]} compose ${act}`, words.slice(3)) ? unknownProgram("docker") : act === "ls" ? v("read", say("kit.say.read")) : sends();
     if (["up", "down", "build", "start", "stop", "restart"].includes(act)) return v("change", say("kit.say.run"), 3);
     return unknownProgram("docker");
   }
   // inspect prints a container's environment, keys among them, as printenv does
   if (sub === "inspect" || (["container", "image"].includes(sub) && words[2] === "inspect")) return thisMac();
-  // by docker's own lists (item 234); podman's options were not read here, so with any option it asks
+  // by docker's own lists (item 234) and podman's (item 234b)
   if (["ps", "images", "logs", "version", "info"].includes(sub)) return readOptions(`${words[0]} ${sub}`, words.slice(2)) ? v("read", say("kit.say.read")) : unknownProgram("docker");
   if (["rm", "rmi", "prune"].includes(sub) || (["system", "volume", "image", "container"].includes(sub) && ["prune", "rm"].includes(words[2] ?? ""))) return v("delete", say("kit.say.delete"), "exact");
   return unknownProgram("docker");

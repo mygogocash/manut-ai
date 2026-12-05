@@ -5,8 +5,11 @@ import "@manut/ui-kit/controls.css";
 import type { MacBackend } from "@manut/machine-client";
 import { MobileHostProvider, useMachines, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps } from "@manut/mobile-ui";
 import {
+  ChatTitle,
   HomeIcon,
   MacIcon,
+  HomeComposer,
+  HomeScreen,
   MemberFace,
   MobileShell,
   MoreAction,
@@ -19,16 +22,20 @@ import {
   ShellDrawer,
   WorkspaceIcon,
   pinTab,
+  composerState,
+  greetName,
+  partOfDay,
   useKeyboardInset,
   usePrefs,
   useSettingsPrefs,
   useWide,
   type DrawerRow,
+  type HomeCard,
   type MoreTile,
   type SearchSources,
   type TabId,
 } from "@manut/mobile-ui/shell";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ApiMode } from "../api";
 import { detailOf } from "./asks";
 import { MacTab } from "./mac/MacTab";
@@ -44,11 +51,21 @@ import type { AppStrings } from "./strings";
 ///
 /// The views stay where the address names them (`#needs`, `#shops`), as without the shell, so a link and the browser's own
 /// Back keep working. A view opened from another (Needs you from Home, Workspaces or Your machines from More) has a Back
-/// button to the page it came from; the three tabs are roots. Nothing here answers an ask: the request cards answer by
+/// button to that view's fixed parent (Needs you to Home, Workspaces and Your machines to More), wherever it was opened from, so
+/// Back is the same from the drawer, from More and from a link; the three tabs are roots. Nothing here answers an ask: the request cards answer by
 /// their own buttons, through the shop's session and approval-core, exactly as before.
 
 /// Where the shell is: a view of the app, or More, which only the shell has.
 export type ShellView = "today" | "needs" | "chat" | "shops" | "mac" | "more";
+
+/// What Home shows of the signed-in person's workspaces (item 337): their name where a workspace holds it, how many requests
+/// wait with the oldest one's line, and whether the first read of them has come back.
+export interface ShellHome {
+  name: string | null;
+  waiting: number;
+  oldest: string | null;
+  read: boolean;
+}
 
 /// The page each view was opened from, for its Back button. A tab's root has none.
 const PARENT: Partial<Record<ShellView, ShellView>> = { needs: "today", shops: "more", mac: "more" };
@@ -79,8 +96,10 @@ export interface OwnerShellProps {
   practice: string | null;
   /// The offline note the app shows over its pages, or nothing.
   notes?: ReactNode;
-  /// The view's own content, as the app draws it without the shell. More is the shell's own.
+  /// The view's own content, as the app draws it without the shell. More and, signed in, Home are the shell's own.
   body: ReactNode;
+  /// What Home draws from (signed in only); the other views read none of it.
+  home?: ShellHome | null;
   mac: { backend: MacBackend; practice: PracticeBackend | null };
   /// Practice mode keeps what a person pins in memory only and writes nothing; the real app keeps it on this device.
   mode?: ApiMode;
@@ -146,7 +165,7 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = [], account, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
   const wide = useWide();
   const keyboard = useKeyboardInset();
@@ -157,6 +176,24 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = 
   // Where a view was opened from, where that is not its usual parent: Needs you from More's tile goes Back to More.
   const [via, setVia] = useState<{ view: ShellView; from: ShellView } | null>(null);
   const pinnedViews = new Set(prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id) && (signedIn || id === "machines")));
+  const page = useRef<HTMLDivElement>(null);
+  // Whether the page on screen draws its own level-one heading (Needs you, Workspaces, Your machines). If so that is the
+  // heading a screen reader hears, and the shell's title, still visible, is hidden from it so the name is not said twice.
+  const [ownHeading, setOwnHeading] = useState(false);
+  // Run after every render on purpose: what the page draws can change with no prop of this component changing (Your machines
+  // draws its heading only once it has loaded). The setState is guarded, so it settles after one more pass.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    const own = page.current?.querySelector<HTMLElement>("h1") ?? null;
+    const has = own != null;
+    // The page's heading can arrive after the view took the focus on the shell's title (a page still loading). Hiding a
+    // focused element drops the focus, so hand it to the heading first, but only if the title still holds it.
+    if (own && !ownHeading && title.current && document.activeElement === title.current) {
+      own.tabIndex = -1;
+      own.focus();
+    }
+    if (has !== ownHeading) setOwnHeading(has);
+  });
   const drawerOpen = !wide && menu;
   const hostSettings: HostSettings = {
     version: VERSION,
@@ -174,11 +211,26 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = 
       first.current = false;
       return;
     }
-    title.current?.focus();
+    // The page's own heading takes it when there is one (it is only focusable by script once given a tabindex).
+    const own = page.current?.querySelector<HTMLElement>("h1");
+    if (own) own.tabIndex = -1;
+    (own ?? title.current)?.focus();
   }, [view]);
   useEffect(() => {
     if (wide) setMenu(false);
   }, [wide]);
+  // A drawer closed without going anywhere (Escape, its Close button, a tap outside, a swipe) hands the focus back to the menu
+  // button: shut, it is inert, and the row that had the focus would otherwise drop it to the top of the document.
+  const backToMenu = useRef(false);
+  const closeMenu = () => {
+    backToMenu.current = true;
+    setMenu(false);
+  };
+  useEffect(() => {
+    if (menu || !backToMenu.current) return;
+    backToMenu.current = false;
+    document.querySelector<HTMLElement>("[data-menu]")?.focus();
+  }, [menu]);
 
   const titleOf: Record<ShellView, string> = {
     today: w.home,
@@ -260,6 +312,24 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = 
     search: w.search,
     settings: w.settings,
   };
+  // Home: the greeting, the one Needs you card (which opens the Needs you view, where each request has its own buttons) and the
+  // deck. The morning brief is item 333's, so its card says it is not on yet, as Today did. The cloud has no pill yet: a chat
+  // is started from the Manut tab (item 338).
+  const deck: HomeCard[] = [{ id: "brief", source: "brief", title: s.briefTitle, line: s.briefWaits, go: null }];
+  const homeWords = { "phone.greetNamed": w.greetNamed, "phone.homeAsk": w.homeAsk, "phone.deck": w.deck, "phone.allClear": w.allClear, "phone.needsYouCount": w.needsYouCount };
+  const homeView =
+    view === "today" && signedIn && home ? (
+      <HomeScreen
+        words={homeWords}
+        greeting={s.greeting(partOfDay(Date.now()), null)}
+        name={greetName(home.name)}
+        needs={home.waiting > 0 && home.oldest !== null ? { count: home.waiting, title: home.oldest } : null}
+        clear={home.read && home.waiting === 0}
+        deck={deck}
+        open={() => undefined}
+        openNeeds={() => go("needs")}
+      />
+    ) : null;
 
   return (
     <>
@@ -270,19 +340,32 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = 
         pinnable={(id) => Object.hasOwn(PINNABLE, id)}
         onTab={onTab}
         action={view === "more" ? <MoreAction words={moreWords} /> : undefined}
-        title={titleOf[view]}
+        // The Chat view is the web's own chat with Manut, the companion (item 338): Manut's face and name float at the top
+        // centre over the one blur, with no bar. What it holds is the app's Chat view as before; the lifelong thread that
+        // fills it is item 342's.
+        title={view === "chat" ? <ChatTitle companion name={w.manut} title={w.manut} /> : titleOf[view]}
+        float={view === "chat"}
         titleRef={title}
+        titleHidden={ownHeading}
         back={parent ? () => go(parent) : null}
         menu={wide ? null : { open: menu, controls: drawerId, onOpen: () => setMenu(true) }}
         practice={practice ? { note: practice } : null}
+        // The cloud cannot start a chat from Home until item 338, so the pill slot says so in the phone's one line, by the same
+        // rule the phone uses, rather than showing nothing.
+        pill={
+          view === "more" ? (
+            <MorePill words={moreWords} />
+          ) : homeView ? (
+            <HomeComposer words={{ "phone.askAnything": "", "phone.cannotStart": w.cannotStart }} state={composerState(false)} onStart={() => go("chat")} />
+          ) : null
+        }
         notes={notes}
         keyboard={keyboard}
         wide={wide}
         modal={drawerOpen || top !== null}
-        pill={view === "more" ? <MorePill words={moreWords} /> : undefined}
         testId="app-shell"
         sidebar={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal={false} open close={() => setMenu(false)} id={drawerId} />}
-        drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={() => setMenu(false)} id={drawerId} />}
+        drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} />}
         overlay={
           <>
             {top === "settings" && <WebSettings s={s} host={hostSettings} mac={mac} close={() => setTop(null)} />}
@@ -290,16 +373,17 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = 
           </>
         }
       >
-        {view === "more" ? (
-          <MoreHub words={moreWords} tiles={tiles} />
-        ) : (
+        {homeView ??
+          (view === "more" ? (
+            <MoreHub words={moreWords} tiles={tiles} />
+          ) : (
           <div className="pf-scroll">
             {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
-            <div className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
+            <div ref={page} className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
               {body}
             </div>
           </div>
-        )}
+          ))}
       </MobileShell>
     </>
   );

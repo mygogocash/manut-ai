@@ -7,7 +7,7 @@ export { ENGLISH, KitWordsProvider, useKitWords, type KitWords } from "./words";
 export { Popover, type PopoverProps } from "./Popover";
 export { Spinner, type SpinnerProps } from "./Spinner";
 export { IconButton, type IconButtonProps } from "./IconButton";
-export { Modes, type ModesProps } from "./Modes";
+export { Modes, type ModesOption, type ModesProps } from "./Modes";
 export { Button, type ButtonKind, type ButtonProps, type IconKindButtonProps, type WordButtonProps } from "./Button";
 export { Field, charCount, type FieldProps } from "./Field";
 export { Switch, type SwitchProps } from "./Switch";

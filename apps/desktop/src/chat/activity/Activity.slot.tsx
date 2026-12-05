@@ -11,6 +11,10 @@ import { useClock } from "../../app/clock";
 import { t, t as tr, tx, type Key } from "../../i18n";
 import { FanoutCard, rowMs } from "./Subagents";
 import { DiffView, PlanList, ThinkingText } from "./Work";
+import { isLaneChat } from "../../code/laneStore";
+import { useCodeView } from "../../code/codeView";
+import { ownerLane } from "../../code/ownerLane";
+import { turnLineState, turnSummary } from "./turnLine";
 import { foldId, releaseFold, useFinding, useForced } from "../find/folds";
 import "./activity.css";
 
@@ -224,36 +228,41 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
   const shownTime = sub ? elapsed(rowMs(sub, now)) : total;
   // what the details show: a delegate_task that handed out dag parts is one row per part
   const n = t.steps.reduce((k, st) => k + (st.name === "delegate_task" && st.dag?.length ? st.dag.length : 1), 0);
-  const state = live ? "live" : t.outcome === "interrupted" || t.outcome === "ended" || t.outcome === "error" ? t.outcome : "done";
+  const state = turnLineState(t, live);
+  // Kit's note (item 251c): in a lane's owner's view the line is one line of what the turn did and does not open. Its commands, file
+  // diffs, thinking, todo list and subagents are the developer's to read, so none of them is drawn, folded or not. Only a lane has an
+  // owner's view: Buddy's and every other chat draw as they always did.
+  const owner = ownerLane(useCodeView(), isLaneChat(bot));
   // what the capsule says of a turn that is working; a turn that waits on a card takes the amber dot below before it, and one that failed or
   // ended has none (capsuleOf)
   const capsule = live ? capsuleOf(t) : null;
-  const canOpen = n > 0;
+  const canOpen = n > 0 && !owner;
   // the done mark settles only when the turn ended while the person watched, never on a line opened from history
   const landed = useLanded(state === "done");
 
-  let summary = "";
-  if (state === "done") summary = n === 0 ? tr("act.worked0", { t: total }) : n === 1 ? tr("act.worked1", { t: total }) : tr("act.worked", { t: total, n });
-  else if (state === "interrupted") summary = tr("act.stopped", { t: total });
-  else if (state === "ended") summary = tr("act.ended", { t: total });
-  else if (state === "error") summary = `${tr("act.failedAfter", { t: total })}${t.error ? ` · ${t.error}` : ""}`;
-
-  return (
-    <div className={`act${shown ? " open" : ""}`} data-testid="activity" data-state={state} data-waiting={waiting || undefined}>
-      <button
-        type="button"
-        className="act-h"
-        data-testid="activity-toggle"
-        aria-expanded={canOpen ? shown : undefined}
-        disabled={!canOpen}
-        // a line the find holds open is shut by a click, as it looks open: the find lets go of it, and the person's own state is shut
-        onClick={() => {
+  const summary = turnSummary(state, total, n, t.error);
+  // the developer's line is a button that opens the steps (a line the find holds open is shut by a click, as it looks open: the find lets go of it,
+  // and the person's own state is shut); the owner's is a line of words, which a click does nothing to
+  const Head = owner ? "div" : "button";
+  const headProps = owner
+    ? { className: "act-h", "data-testid": "activity-toggle", "data-owner": "" }
+    : {
+        type: "button" as const,
+        className: "act-h",
+        "data-testid": "activity-toggle",
+        "aria-expanded": canOpen ? shown : undefined,
+        disabled: !canOpen,
+        onClick: () => {
           if (forced) {
             releaseFold(fold);
             setOpen(false);
           } else setOpen((o) => !o);
-        }}
-      >
+        },
+      };
+
+  return (
+    <div className={`act${shown ? " open" : ""}`} data-testid="activity" data-state={state} data-waiting={waiting || undefined}>
+      <Head {...headProps}>
         {state === "live" ? (
           // a turn that waits on a card is not being worked on: a still amber dot, not the spinner, and the line does not shimmer
           waiting ? (
@@ -295,9 +304,9 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
             <ChevronRight />
           </span>
         )}
-      </button>
-      {t.thinking && <ThinkingText text={t.thinking} />}
-      {t.fanouts?.map((f) => (
+      </Head>
+      {!owner && t.thinking && <ThinkingText text={t.thinking} />}
+      {!owner && t.fanouts?.map((f) => (
         <FanoutCard key={f.key} fan={f} live={live || now - f.updatedAt < FANOUT_QUIET_MS} bot={bot} />
       ))}
       {(shown || finding) && canOpen && (
@@ -308,7 +317,7 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
         </div>
       )}
       {/* the agent's todo list: under the step rows, so a click on the line opens the steps right below it */}
-      {t.plan && t.plan.length > 0 && <PlanList items={t.plan} />}
+      {!owner && t.plan && t.plan.length > 0 && <PlanList items={t.plan} />}
     </div>
   );
 }

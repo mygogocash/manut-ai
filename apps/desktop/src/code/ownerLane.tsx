@@ -73,3 +73,18 @@ export function OwnerPreview({ chatKey }: { chatKey: string }) {
   const record = usePreviewRecord(chatKey);
   return <OwnerPreviewView state={ownerPreviewState(previewDisplayRun(record).phase)} onStop={() => void stopPreview(chatKey)} />;
 }
+
+/** What a lane's chat box draws beside the text (item 251c). The box always keeps Add files, the microphone, Send and Rewind, which
+ *  are the box's own and not this list's. In the owner's view the rest is Kit's dial said as its level's words, and the agent, the model,
+ *  its effort and the agent's own modes are not drawn, since they are the code's choices: a person who is not a developer is not asked
+ *  which model writes the code. Only a lane has an owner's view, so any other chat keeps all four. */
+export interface BoxChips {
+  agent: boolean;
+  model: boolean;
+  /** The agent's own approval modes in the menu. The dial's level is the button's word in both views. */
+  modes: boolean;
+}
+export const boxChips = (view: CodeView, lane: boolean): BoxChips => {
+  const all = !ownerLane(view, lane);
+  return { agent: all, model: all, modes: all };
+};

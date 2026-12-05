@@ -339,7 +339,9 @@
   gap: 8px;
   padding: 8px var(--pf-r) calc(8px + var(--pf-safe-b)) var(--pf-l);
 }
-.pf-foot > * {
+/* The live region a screen reader hears (`.k-vh`) keeps the kit's one-pixel box: stretched to the foot's width it pushed the
+   page 16px wider than the screen (item 338). */
+.pf-foot > :not(.k-vh) {
   width: 100%;
   max-width: 720px;
   margin-right: auto;

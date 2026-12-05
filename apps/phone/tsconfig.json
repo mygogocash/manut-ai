@@ -26,7 +26,8 @@
       "@manut/promptpay": ["../../packages/promptpay/src/index.ts"],
       "@manut/remote-channel": ["../../packages/remote-channel/src/index.ts"],
       "@manut/routine-rules": ["../../packages/routine-rules/src/index.ts"],
-      "@manut/ui-kit": ["../../packages/ui-kit/src/index.ts"]
+      "@manut/ui-kit": ["../../packages/ui-kit/src/index.ts"],
+      "@manut/voice": ["../../packages/voice/src/index.ts"]
     }
   },
   "include": ["src", "test", "spike", "vite.config.ts"]

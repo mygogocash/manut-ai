@@ -64,6 +64,7 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.why.argMany": "额外参数最多 {n} 个。",
   "prov.why.argUnchecked": "{agent} 在这里还不能加额外参数：它的选项还没有核对过。",
   "prov.why.argCmd": "某个参数含有 Windows 会当作命令读取的字符。",
+  "prov.why.argScreen": "{what} 不是 {agent} 的聊天接受的选项。聊天只接受带值的 --model=、-m=、--reasoning-effort= 和 --debug。要以聊天打开 {agent}，请去掉 {what}。",
   "prov.why.varName": "变量名由字母、数字和 _ 组成，不以数字开头，每个名称只出现一次。{what}",
   "prov.why.varOwn": "{what} 由 Manut AI 自己设置，或会改变 {agent} 的沙盒或询问。",
   "prov.why.varHome": "{what} 是主文件夹：请在上面的主文件夹里设置。",

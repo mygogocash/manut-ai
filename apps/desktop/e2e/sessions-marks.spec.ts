@@ -3,10 +3,11 @@
 // stopped on an error, green when it finished. On the mock host: its terminal takes `after <ms> bell|osc9|progress`
 // and `after <ms> exit [code]`.
 import { expect, test, type Page } from "@playwright/test";
+import { MOCK_PORT } from "./mockPort";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 test.use({ colorScheme: "dark" });
 

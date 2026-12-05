@@ -97,7 +97,7 @@ describe("the app's floor: Watch and Answer", () => {
 
     const pretend = practiceBackend({ paired: true, grant: { level: "work", terminal: false, manage: false }, timers: quick });
     render(<MacTab s={s} backend={answerOnly(pretend)} practice={pretend} />);
-    expect(await screen.findByRole("button", { name: /Shop launch plan/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /October launch plan/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: s.mac.newThread })).toBeNull();
   });
 });

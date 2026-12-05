@@ -8,6 +8,7 @@ import { splitMedia } from "./mediaLines";
 import { SentFiles } from "./Attach";
 import { SkillText } from "./Skills";
 import { CopyButton } from "./Copy";
+import { sayInBox } from "./boxNotes";
 import { AgentChips } from "./AgentChip";
 import { draftsAllowed, stripDrafts } from "./agentDraft";
 import { t } from "../../i18n";
@@ -18,7 +19,10 @@ import { Icon } from "../../ui/icons";
 import { splitSent } from "../box/carry";
 import { readFromChat } from "../../jobs/reachList";
 import { readFromProgram } from "../../threadsMcp/list";
+import { ANSWER_FACE } from "./faceSize";
+import { answerKeys } from "./answerKeys";
 import "../box/carry.css";
+import { JobCard } from "../../canvas/JobCard";
 
 /** Messenger bubble, filled on both sides. Bot text renders markdown; user text stays plain. Files the bot
  * sent (`MEDIA:` lines) leave the text and show under it in the same column as the bubble, in order; while
@@ -42,8 +46,14 @@ export const Bubble = memo(function Bubble({
   quote,
   onQuote,
   drawingsBy,
+  onRegenerate,
+  onStop,
+  who,
+  onRetry,
+  cost,
+  queuedFor,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer">;
+  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "job">>;
   streaming?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
   bot?: string;
@@ -65,7 +75,8 @@ export const Bubble = memo(function Bubble({
   onQueue?: (c: QueueChoice) => void;
   /** Its steer is on the way: the mark waits. */
   queueBusy?: boolean;
-  /** The person's last message in the chat: it carries the "Read" mark. */
+  /** The person's last message in the chat: it carries the "Read" mark. The chat's last answer: its row stays shown (item
+   *  324). */
   last?: boolean;
   /** Menu items that are off, with their reasons (a SESSIONS chat's agent). */
   queueOff?: QueueOffReasons;
@@ -76,6 +87,21 @@ export const Bubble = memo(function Bubble({
   /** A chat's timeline: who its answers' drawings are by. A finished answer's html and svg blocks then offer Show
    *  drawing (src/chat/drawing/); a bubble anywhere else never does. */
   drawingsBy?: string;
+  /** The chat's last answer (regenerate.ts): Regenerate beside Copy, which is Stop while the new answer is being written. */
+  onRegenerate?: () => void;
+  /** Stops the answer being written; the control is Stop in place of Regenerate while it is given and one is. */
+  onStop?: () => void;
+  /** An answer: the member who said it, by the name the team uses. The answer is an article named so (item 324). */
+  who?: string;
+  /** A message that did not send: Try again puts its words back in the box (in front of anything typed there since), for
+   *  the person to send them as any message goes. */
+  onRetry?: () => void;
+  /** The turn's cost goes in this answer's row: the chat's last answer, when it answers something the person sent. */
+  cost?: boolean;
+  /** A message that waits for the member to finish (held by Manut, or queued in the agent): who it waits for, by the name the team
+   *  uses. The bubble says so in a blue chip, the flow's "Queued: sends when Mali finishes" (item 324). A string, so the bubble stays
+   *  memoized. */
+  queuedFor?: string;
 }) {
   if (item.kind === "user") {
     // one being steered into the running answer reads as a plain sent message (messenger style), not a held one
@@ -134,6 +160,14 @@ export const Bubble = memo(function Bubble({
               {copy}
             </div>
           ))}
+        {/* the flow's blue Queued chip: this message waits and goes when the turn ends. Its ↵ ↓ × are the buttons beside the bubble
+            (the flow's Edit and ×). One whose steer never answered may already be in the answer, and says that instead. */}
+        {(held || item.wait === "queued") && !item.steerUnknown && queuedFor && (
+          <div className="msg-queued" data-testid="queued-chip">
+            <span className="msg-queued-dot" aria-hidden="true" />
+            {t("sq.queued", { name: queuedFor })}
+          </div>
+        )}
         {item.files?.length ? <SentFiles files={item.files} /> : null}
         {item.reply && (
           <div className="msg-reply" data-testid="bubble-reply">
@@ -160,7 +194,18 @@ export const Bubble = memo(function Bubble({
             {t("ctl.dropped")}
           </div>
         )}
-        {item.error && <div className="msg-err">{t("bub.notSent", { error: item.error })}</div>}
+        {/* the flow's "Didn't send · Try again" (item 324), with what went wrong between: the words stay in the bubble, and
+            Try again puts them back in the box, so they go again only through the box's own send */}
+        {item.error && (
+          <div className="msg-err" data-testid="bubble-error">
+            <span>{t("ans.didntSend")} · {item.error}</span>
+            {onRetry && (
+              <button type="button" className="msg-retry" onClick={onRetry} title={t("ans.tryTip")} data-testid="bubble-retry">
+                {t("ans.tryAgain")}
+              </button>
+            )}
+          </div>
+        )}
         {onEdit && (
           <button type="button" className="msg-edit" onClick={onEdit} title={t("rw.tip")} data-testid="bubble-edit">
             {t("rw.edit")}
@@ -182,10 +227,46 @@ export const Bubble = memo(function Bubble({
     (faceEl ? (
       <span className={`msg-face${face === false ? " blank" : ""}`}>{faceEl}</span>
     ) : (
-      <Avatar bot={bot} size={28} className={`msg-face${face === false ? " blank" : ""}`} />
+      <Avatar bot={bot} size={ANSWER_FACE} className={`msg-face${face === false ? " blank" : ""}`} />
     ));
+  // the answer's row (item 324, the design system's Message): Copy, then Regenerate (Stop while the new answer is written),
+  // then the turn's cost. Always shown under the chat's last answer, on hover or focus under an earlier one. No runtime
+  // reports a turn's cost to the chat yet, so the row says so, as the flow asks of a runtime that reports none.
+  const acts = !streaming && (shown.trim() || onRegenerate) && (
+    <div className={`msg-acts${last ? " last" : ""}`} role="group" aria-label={t("ans.acts")} data-testid="answer-acts">
+      {/* "Copied" on the button for 2 seconds and in the box's toast for 4 (the flow's Copy); a copy the system blocked says only on
+          the button, in its own words */}
+      {shown.trim() && <CopyButton className="msg-act" words text={() => shown} testId="copy-answer" onDone={bot ? () => sayInBox(bot, t("copy.done")) : undefined} />}
+      {onRegenerate && (
+        <button
+          type="button"
+          className="msg-act msg-regen"
+          onClick={onStop ?? onRegenerate}
+          title={onStop ? t("cmp.stop") : t("cmp.regenTip")}
+          data-testid={onStop ? "bubble-stop" : "bubble-regenerate"}
+        >
+          <Icon name={onStop ? "stop" : "rotate-cw"} />
+          {/* an answer that was stopped or failed halfway offers Try again where a whole one offers Regenerate: the same send */}
+          <span>{onStop ? t("cmp.stop") : item.partial ? t("ans.tryAgain") : t("cmp.regen")}</span>
+        </button>
+      )}
+      {cost && (
+        <span className="msg-cost" data-testid="answer-cost">
+          {t("ans.noCost")}
+        </span>
+      )}
+    </div>
+  );
   const body = (
-    <div className={`msg a${streaming ? " streaming" : ""}${bot ? " face" : ""}`} data-testid={streaming ? "bubble-streaming" : "bubble-bot"}>
+    <div
+      className={`msg a${streaming ? " streaming" : ""}${bot ? " face" : ""}`}
+      // each answer is an article named by its member; with the focus in it, C copies and R regenerates (the flow's keyboard)
+      role={who ? "article" : undefined}
+      aria-label={who}
+      onKeyDown={who ? answerKeys : undefined}
+      data-testid={streaming ? "bubble-streaming" : "bubble-bot"}
+      data-partial={item.partial}
+    >
       {bot && live && face !== false ? (
         // the ring, or while the turn waits on a card the face's waiting look: LiveFace says which (the same node as `faceNode`)
         <LiveFace bot={bot} face={faceEl ? faceNode : undefined} waiting={waiting} />
@@ -199,13 +280,21 @@ export const Bubble = memo(function Bubble({
           <div className="b md">
             {/* a drawing only once the answer is finished: never while it is written */}
             <Markdown text={shown} drawingsBy={streaming ? undefined : drawingsBy} />
-            {/* copy the answer: beside the bubble's last line, on hover; it takes no room */}
-            {!streaming && shown.trim() && <CopyButton className="msg-copy" text={() => shown} testId="copy-answer" />}
           </div>
         )}
         {bot && !streaming && paths.length > 0 && <MediaList bot={bot} paths={paths} />}
         {/* an `manut-agent` draft in a finished reply: its Add agent chip (main and folder chats only; `bot` is the chat) */}
         {bot && !streaming && <AgentChips chatKey={bot} text={text} />}
+        {/* an answer about one of the team's jobs: its draft as a card, or See the steps, each opening the canvas beside the chat (item 325) */}
+        {/* the card names the draft's writer when the job says who it is (Connected: Nam's draft in Manut's thread), else the chat's member */}
+        {item.job && !streaming && <JobCard job={item.job} who={item.job.who ?? who ?? ""} />}
+        {/* the words kept from a turn the person stopped: marked, so they are never taken for a whole answer */}
+        {item.partial === "stopped" && !streaming && (
+          <div className="msg-stopped" data-testid="answer-stopped">
+            {t("ans.stoppedMark")}
+          </div>
+        )}
+        {acts}
       </div>
     </div>
   );

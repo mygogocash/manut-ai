@@ -90,10 +90,47 @@ test("a lane's MCP server the shell did not start because its entry differs is n
   t.sinks.get(1)!({ event: "session.note", kind: "mcp_differs", names: [7, null] });
   t.sinks.get(1)!({ event: "session.note", kind: "mcp_differs" });
   expect(notes().length).toBe(before + 1);
-  // item 114: one the shell did not start because it would run the lane's own files is named with that reason
+  // item 114: one the shell did not start because it would, or (item 234b) could, run the lane's own files is named with
+  // that reason
   t.sinks.get(1)!({ event: "session.note", kind: "mcp_lane_files", names: ["local-tools"] });
   expect(notes().slice(before + 1)).toEqual([
-    "Not started in this lane: local-tools. It runs files from the lane's own folder, which the lane's agent can change. It starts in a chat in your project folder.",
+    "Not started in this lane: local-tools. It may run files from the lane's own folder, which the lane's agent can change. It starts in a chat in your project folder.",
+  ]);
+});
+
+test("Manut AI's own servers a chat had no room for are named in it, and a kind it does not know says nothing", async () => {
+  const t = setup("claude");
+  await t.ss.loadAgents();
+  const id = t.ss.draft("claude");
+  t.ss.setDraft(id, { cwd: "/w/proj" });
+  await t.ss.start(id, "hi");
+  const key = t.ss.chatKey(id)!;
+  const notes = () => (t.store.getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "system" ? [i.text] : []));
+  const before = notes().length;
+  // as agent_chat/live.rs sends it (`left_note`)
+  t.sinks.get(1)!({ event: "session.note", kind: "mcp_app_left", names: ["full-b", "full-c"] });
+  expect(notes().slice(before)).toEqual(["Not handed to this chat: full-b, full-c. Its agent had no room left for them when it started. Turn off servers you do not need in Settings › MCP and Skills."]);
+  // nothing to name, or a kind no line is kept for (one every object has among them), says nothing
+  t.sinks.get(1)!({ event: "session.note", kind: "mcp_app_left", names: [] });
+  t.sinks.get(1)!({ event: "session.note", kind: "constructor", names: ["x"] });
+  t.sinks.get(1)!({ event: "session.note", kind: "mcp_other", names: ["x"] });
+  expect(notes().length).toBe(before + 1);
+});
+
+// CodeRabbit's second review of #321 (thread 481): a session whose servers file could not be written starts without the app's servers, and
+// the chat says which, as agent_chat/live.rs sends it (`unwritten_note`).
+test("Manut AI's own servers a chat's file could not hand it are named in it", async () => {
+  const t = setup("claude");
+  await t.ss.loadAgents();
+  const id = t.ss.draft("claude");
+  t.ss.setDraft(id, { cwd: "/w/proj" });
+  await t.ss.start(id, "hi");
+  const key = t.ss.chatKey(id)!;
+  const notes = () => (t.store.getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "system" ? [i.text] : []));
+  const before = notes().length;
+  t.sinks.get(1)!({ event: "session.note", kind: "mcp_app_unwritten", names: ["shop-db", "shop-api"] });
+  expect(notes().slice(before)).toEqual([
+    "Not handed to this chat: shop-db, shop-api. The app could not get them ready for it, which it never does for a chat in your home folder. Open the chat in a project folder to use them.",
   ]);
 });
 

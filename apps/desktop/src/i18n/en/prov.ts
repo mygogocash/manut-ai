@@ -62,6 +62,7 @@ export const prov = {
   "prov.why.argMany": "At most {n} extra arguments.",
   "prov.why.argUnchecked": "{agent} takes no extra arguments here yet: its options were not checked.",
   "prov.why.argCmd": "An argument has a character Windows would read as a command.",
+  "prov.why.argScreen": "{what} is not an option {agent}'s chat takes. It takes only --model=, -m= and --reasoning-effort= with a value, and --debug: take {what} out to open {agent} as a chat.",
   "prov.why.varName": "A variable name is letters, digits and _, not starting with a digit, and each name once. {what}",
   "prov.why.varOwn": "{what} is set by Manut AI itself, or sets {agent}'s sandbox or asks.",
   "prov.why.varHome": "{what} is the home folder: set it in Home folder above.",

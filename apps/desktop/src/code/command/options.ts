@@ -154,8 +154,9 @@ export function valuesOf(k: Known, args: readonly string[], names: string): stri
 }
 
 /** `knownOptions` for a list given whole, which the everyday reads' lists (`reads.ts`) share with the checks' (item 234).
- *  `seen` is told each option of `values` or `optional` it reads, by its name as the list writes it, and the value it takes. */
-export function optionsOf(k: Known, args: readonly string[], handed = false, seen?: (name: string, value: string) => void): "change" | "unknown" | null {
+ *  `seen` is told each option of `values` or `optional` it reads, by its name as the list writes it, and the value it takes;
+ *  `operand` each word that is no option and no option's value (item 234b), those after `--` among them. */
+export function optionsOf(k: Known, args: readonly string[], handed = false, seen?: (name: string, value: string) => void, operand?: (word: string) => void): "change" | "unknown" | null {
   const flags = setOf(k.flags, k.long1);
   const values = setOf(k.values, k.long1);
   const changes = setOf(k.changes, k.long1);
@@ -168,17 +169,26 @@ export function optionsOf(k: Known, args: readonly string[], handed = false, see
     const w = args[i];
     if (w === "--") {
       if (handed) continue;
+      for (const rest of args.slice(i + 1)) operand?.(rest);
       break;
     }
-    if (!w.startsWith("-") || w === "-") continue;
+    if (!w.startsWith("-") || w === "-") {
+      operand?.(w);
+      continue;
+    }
     if (w.startsWith("--") || k.long1) {
       const n = optKey(`--${w.replace(/^--?/, "").split("=")[0]}`);
       if (flags.has(n) || (!k.literal && n.startsWith("--no") && flags.has(`--${n.slice(4)}`))) continue;
       if (values.has(n) || optional.has(n)) {
         const eq = w.indexOf("=");
+        // the value is stepped over whether or not anyone is told of it: an optional call's arguments are not evaluated
+        // when there is no `seen`, so `seen?.(n, args[++i])` would not step, and the value would be read again as an
+        // operand (item 234b)
         if (eq >= 0) seen?.(n, w.slice(eq + 1));
-        else if (takesNext(i, n)) seen?.(n, args[++i]);
-        else seen?.(n, "");
+        else if (takesNext(i, n)) {
+          i += 1;
+          seen?.(n, args[i]);
+        } else seen?.(n, "");
         continue;
       }
       if (changes.has(n)) {
@@ -196,8 +206,10 @@ export function optionsOf(k: Known, args: readonly string[], handed = false, see
       }
       if (values.has(c) || optional.has(c)) {
         if (j < w.length - 1) seen?.(c, w.slice(j + 1));
-        else if (takesNext(i, c)) seen?.(c, args[++i]);
-        else seen?.(c, "");
+        else if (takesNext(i, c)) {
+          i += 1;
+          seen?.(c, args[i]);
+        } else seen?.(c, "");
         break;
       }
       return "unknown";

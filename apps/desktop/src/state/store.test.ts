@@ -5,6 +5,7 @@ import { answerSlot, answerSoFar, activityText, chatRoute, createStore, FACES_KE
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 import type { ResumeSnap } from "../app/resume";
+import { replayTarget } from "../chat/parts/turnEnd";
 import { AddUnsure } from "./teamAdd";
 import { TEAM_WRITE_WAIT_MS } from "./createStore";
 
@@ -221,6 +222,64 @@ describe("reducer: a full turn", () => {
       { event: "turn.end", bot: "kami", outcome: "done" },
     ]);
     expect(s.chats.kami.messages.at(-1)).toMatchObject({ role: "assistant", text: "partial answer" });
+    // a finished answer carries no partial mark
+    expect(s.chats.kami.items.find((i) => i.kind === "assistant" && "partial" in i)).toBeUndefined();
+  });
+
+  it("a stopped turn keeps the whole lines the person watched being written, marked stopped (item 324)", () => {
+    const s = run(initialState(), [
+      { event: "turn.start", bot: "kami" },
+      { event: "delta", bot: "kami", text: "First line of the reply.\nSecond line, still being ty" },
+      { event: "turn.end", bot: "kami", outcome: "interrupted" },
+    ]);
+    // the line that was still being typed was never shown, so it is not kept as if it had been said
+    const answer = s.chats.kami.items.find((i) => i.kind === "assistant");
+    expect(answer).toMatchObject({ kind: "assistant", text: "First line of the reply.", partial: "stopped" });
+    expect(s.chats.kami.lastTurn).toMatchObject({ outcome: "interrupted", streaming: "" });
+    expect(s.chats.kami.turn).toBeNull();
+  });
+
+  it("a turn that failed halfway keeps what arrived, marked failed; one that only ended keeps nothing", () => {
+    const failed = run(initialState(), [
+      { event: "turn.start", bot: "kami" },
+      { event: "delta", bot: "kami", text: "Here is the start.\nAnd then the connection" },
+      { event: "turn.end", bot: "kami", outcome: "error", error: "the connection dropped" },
+    ]);
+    expect(failed.chats.kami.items.find((i) => i.kind === "assistant")).toMatchObject({ text: "Here is the start.", partial: "failed" });
+    expect(failed.chats.kami.lastTurn).toMatchObject({ outcome: "error", error: "the connection dropped" });
+    const ended = run(initialState(), [
+      { event: "turn.start", bot: "kami" },
+      { event: "delta", bot: "kami", text: "A whole line.\n" },
+      { event: "turn.end", bot: "kami", outcome: "ended" },
+    ]);
+    expect(ended.chats.kami.items.some((i) => i.kind === "assistant")).toBe(false);
+  });
+
+  it("a turn cut short with a reason of its own is not marked as the person's stop, and a bridge that goes away keeps no words it did not show", () => {
+    // the runtime says why it was cut short: that is a failure to read, not a stop
+    const cut = run(initialState(), [
+      { event: "turn.start", bot: "kami" },
+      { event: "delta", bot: "kami", text: "Half an answer.\nAnd more" },
+      { event: "turn.end", bot: "kami", outcome: "interrupted", error: "the helper was closed" },
+    ]);
+    expect(cut.chats.kami.items.find((i) => i.kind === "assistant")).toMatchObject({ text: "Half an answer.", partial: "failed" });
+    // the bridge going away ends what ran as interrupted, with "Connection lost" for its reason (never "stopped by the person")
+    const running = run(initialState(), [{ event: "turn.start", bot: "kami" }, { event: "delta", bot: "kami", text: "Writing.\n" }]);
+    const gone = reduce(reduce(running, { type: "conn", status: "open" }), { type: "conn", status: "closed" });
+    expect(gone.chats.kami.lastTurn).toMatchObject({ outcome: "interrupted", error: "Connection lost" });
+    expect(gone.chats.kami.turn).toBeNull();
+  });
+
+  it("a stopped turn with nothing written yet, or only a code block left open, keeps no answer", () => {
+    const nothing = run(initialState(), [{ event: "turn.start", bot: "kami" }, { event: "turn.end", bot: "kami", outcome: "interrupted" }]);
+    expect(nothing.chats.kami.items.some((i) => i.kind === "assistant")).toBe(false);
+    const open = run(initialState(), [
+      { event: "turn.start", bot: "kami" },
+      { event: "delta", bot: "kami", text: "Run this:\n```\nrm -rf build\n" },
+      { event: "turn.end", bot: "kami", outcome: "interrupted" },
+    ]);
+    // the block never closed, so it never showed: only the line before it is kept
+    expect(open.chats.kami.items.find((i) => i.kind === "assistant")).toMatchObject({ text: "Run this:", partial: "stopped" });
   });
 
   it("a step still running when the turn is stopped reads as stopped, not finished (a bot's turn too)", () => {
@@ -1341,6 +1400,17 @@ describe("store", () => {
     expect(f.calls.filter((c) => c.op === "commands.list" && c.params.bot === "friren")).toHaveLength(2);
   });
 
+  it("sendWithFiles goes to the chat the box names, not to the member selected by the time it runs", async () => {
+    const f = fakeBridge();
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    const other = store.getState().bots.find((b) => b.name !== store.getState().selectedBot)!.name;
+    const picked = store.getState().selectedBot;
+    await store.actions.sendWithFiles("for them", [{ name: "a.png", size: 3, kind: "file" as const, url: null, attach: "image" as const, read: async () => "QUJD" }], undefined, other);
+    expect(f.calls.filter((c) => c.op === "chat.attach" || c.op === "chat.send").map((c) => c.params.bot)).toEqual([other, other]);
+    expect(other).not.toBe(picked);
+  });
+
   it("sendWithFiles attaches each file in order, then sends once; a failed attach sends nothing", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0 });
@@ -1751,6 +1821,35 @@ describe("store", () => {
     expect(store.getState().replyTo.kami).toEqual(chip);
     await store.actions.send("from the chat box");
     expect(sent().at(-1)).toEqual({ bot: "kami", text: "from the chat box", reply_to: "e1" });
+    expect(store.getState().replyTo.kami).toBeNull();
+  });
+
+  it("a replay, Regenerate or a turn's Try again, carries no reply target and leaves the Reply there chip for the next message typed in the box (item 324)", async () => {
+    const f = fakeBridge();
+    // a question and its answer: the words Regenerate sends again are the question's
+    f.setHistory([
+      { id: "h1", role: "user", text: "what is the total?", ts: T0 / 1000 - 20 },
+      { id: "h2", role: "assistant" as never, text: "It is 120 baht.", ts: T0 / 1000 - 10 },
+    ]);
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    const chip = replyChipFor(away("e1", T0 / 1000 - 5, { place: "#og-dev", reply_target: "slack:C1:1794.5" }))!;
+    // the person pointed their next message at a thread elsewhere, and has not typed it yet
+    store.actions.setReplyTo(chip, "kami");
+    const sent = () => f.calls.filter((c) => c.op === "chat.send").map((c) => c.params);
+    // the chat hands these words to `sendAway` (chat/Chat.tsx), for the answer row's Regenerate and a failed turn's Try again alike
+    const again = replayTarget(selectTimeline(store.getState(), "kami"));
+    expect(again).toEqual({ answer: "h2", text: "what is the total?" });
+    await store.actions.sendAway("kami", again!.text);
+    // the words went as they were, with no reply target on them, so the bubble shows no thread either
+    expect(sent()).toEqual([{ bot: "kami", text: "what is the total?" }]);
+    expect(store.getState().chats.kami.items.filter((i) => i.kind === "user" && i.reply)).toEqual([]);
+    // and the chip is still there: the replay did not use it up
+    expect(store.getState().replyTo.kami).toEqual(chip);
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    // it is the person's own next message that takes it, once
+    await store.actions.send("and the tax?");
+    expect(sent().at(-1)).toEqual({ bot: "kami", text: "and the tax?", reply_to: "e1" });
     expect(store.getState().replyTo.kami).toBeNull();
   });
 

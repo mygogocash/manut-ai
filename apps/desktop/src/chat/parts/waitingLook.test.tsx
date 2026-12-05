@@ -8,6 +8,7 @@ import Activity from "../activity/Activity.slot";
 import { initialState, reduce, type Action, type ActivityItem, type AppState } from "../../state/store";
 import type { BridgeEvent } from "../../lib/protocol";
 import { LiveFace } from "./Typing";
+import { ANSWER_FACE } from "./faceSize";
 import { Bubble } from "./Bubble";
 import { liveFaceRow, turnWaits } from "./liveFace";
 
@@ -28,7 +29,7 @@ describe("the face of the live run", () => {
     // the box the ring would turn in stays, so nothing moves; the arc that turns is not drawn
     expect(html).not.toMatch(/class="ui-ring"/);
     expect(html).not.toContain("face-ring");
-    expect(html).toContain('<span class="ui-ring-w ui-wait dot" data-s="ask" style="width:28px;height:28px" data-testid="face-waiting">');
+    expect(html).toContain(`<span class="ui-ring-w ui-wait dot" data-s="ask" style="width:${ANSWER_FACE}px;height:${ANSWER_FACE}px" data-testid="face-waiting">`);
     // an agent mark has no hand to raise: the dot alone says it waits
     expect(html).toContain('class="agent-mark"');
     // nothing of the old waiting look is left to breathe
@@ -38,7 +39,8 @@ describe("the face of the live run", () => {
   it("draws a member's own face asking, its hand up, under the dot", () => {
     const html = renderToString(<LiveFace bot="kami" waiting />);
     expect(html).toContain('data-testid="face-waiting"');
-    expect(html).toMatch(/<span class="ui-av msg-face" style="width:28px;height:28px" data-face="kami" data-s="ask" aria-hidden="true"><svg [^>]*class="mf" data-s="ask"/);
+    expect(html).toContain(`<span class="ui-av msg-face" style="width:${ANSWER_FACE}px;height:${ANSWER_FACE}px" data-face="kami" data-s="ask" aria-hidden="true">`);
+    expect(html).toMatch(/<svg [^>]*class="mf" data-s="ask"/);
     // the face is the drawn one, its hand up: the ask's raised right hand
     expect(html).toContain('class="mf-hr"');
     // and working, it is the working face in the ring
