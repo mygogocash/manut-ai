@@ -144,7 +144,7 @@ export const STATES: PageState[] = [
       await goOffline(page);
     },
     shows: "You're offline. Connect to answer.",
-    buttons: ["Approve", "No"],
+    buttons: ["Approve", "Not now"],
   },
   {
     page: "approval",
