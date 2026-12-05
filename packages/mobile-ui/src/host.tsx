@@ -6,6 +6,8 @@
 // each as a field of its own when it is built.
 import type { Machines } from "@manut/machine-client";
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
+import type { MobilePrefsStore } from "./prefsSchema";
+import type { PinnedTab } from "./shell/model";
 
 /** What the frame hands the host's Your Mac page. */
 export interface YourMacProps {
@@ -17,12 +19,55 @@ export interface YourMacProps {
   now: () => number;
 }
 
+/** Where the shell opens instead of where it would by itself (item 336): a chat, with its waiting approval up as a sheet, as a
+ *  tap on a notification or the Live Activity asks (apps/phone/src/nativePush.ts). `host` is the Mac's id in `Machines`. A
+ *  chat on a Mac the phone no longer holds is not opened, and the shell opens as it would have. */
+export interface ShellStart {
+  readonly host: string;
+  readonly chat: string;
+}
+
+/** One of the workspace's chats with Manut in the cloud (item 343): a task thread of `GET /v1/web/chat/threads`, never a
+ *  companion segment, which is the Manut tab's. `pinned` is the server's, so it follows the person to every device. */
+export interface WorkspaceChat {
+  readonly id: string;
+  readonly title: string;
+  readonly pinned: boolean;
+  /** When it was last written, in milliseconds. */
+  readonly updatedAt: number;
+}
+
+/** The workspace's chats, for a host signed in to the cloud. The drawer lists them beside the Macs' and pins them through
+ *  `pin`, which sets or clears the server's pin (`POST /v1/web/chat/threads/pin`) and answers whether it took; the host then
+ *  gives the list again with the pin as the server keeps it. */
+export interface WorkspaceChats {
+  readonly chats: readonly WorkspaceChat[];
+  pin(id: string, pinned: boolean): Promise<boolean>;
+  open(id: string): void;
+}
+
 export interface MobileHost {
   /** The Your Mac page: pairing with a Mac, the Macs paired, and each one's controls. It is the web app's own tab
    *  (apps/web/src/app/mac/MacTab.tsx), which the host draws with its own words, backend and Practice mode, since its
    *  pairing, passkeys, camera and terminal are each the platform's. The frame shows it before any Mac is paired and on
    *  its More page. */
   YourMac: ComponentType<YourMacProps>;
+  /** The tabs the person pinned beside Home, Manut and More, at most two (Gate G2). None by default: item 335c's store
+   *  keeps them and item 339's long-press sets them. */
+  pinnedTabs?: readonly PinnedTab[];
+  /** One starting place, read when the shell first opens (a notification's tap). */
+  start?: ShellStart;
+  /** The phone's non-secret preferences (item 335c): the tabs and chats a person pinned, kept between runs. A host with none
+   *  still pins, for as long as the page is open (more/usePrefs.ts). */
+  prefs?: MobilePrefsStore;
+  /** Opens Search (item 340 builds it and gives this). While there is none, no Search pill or button is drawn, since a control
+   *  whose item is not built is left out, never shown dead. */
+  onSearch?: () => void;
+  /** Opens Settings (item 340), from the gear at the top right of More and the Account button in the drawer. None until 340. */
+  onSettings?: () => void;
+  /** The workspace's chats in the cloud, with their server pins (item 343). None while the host is not signed in to the
+   *  cloud: the drawer then lists the Macs' chats alone, pinned on this device. */
+  workspace?: WorkspaceChats;
 }
 
 const HostContext = createContext<MobileHost | null>(null);
