@@ -56,6 +56,15 @@ export function turnEnds(items: readonly TimelineItem[]): Map<string, TurnEnd> {
     let kept = false;
     // the turn's own last row: the activity row itself when nothing but the person's waiting messages follows it
     let end = i;
+    // A steer moves the activity row below the asks already answered (state/queue.ts `liveBeside`), so those sit before it: the rows back
+    // to the person's message count too, unless an earlier turn's activity row is reached first (its own scan has them).
+    let before = 0;
+    let p = i - 1;
+    for (; p >= 0 && items[p].kind !== "activity" && !(items[p].kind === "user" && !waiting(items[p])); p--) {
+      const it = items[p];
+      if (it.kind === "approval" && it.resolved && it.resolved !== "deny" && !it.expired && !it.outside) before += 1;
+    }
+    if (p < 0 || items[p].kind === "user") allowed += before;
     for (let k = i + 1; k < j; k++) {
       const it = items[k];
       if (it.kind === "user") continue;
