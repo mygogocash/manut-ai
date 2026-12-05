@@ -20,8 +20,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatOpen, openMore } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 const TAG = process.env.MANUT_SHOT_TAG || "after";
 
@@ -90,11 +91,11 @@ for (const theme of ["dark", "light"] as const) {
   test(`a member's menu on Team has Message, Edit look, Pause, Pin to top, then Restart; an offline member's has Start (${theme})`, async ({ page }) => {
     await setup(page, theme);
     const menu = await menuOf(page, "friren");
-    // the team flow's order (item 327): Message, Edit look and Pause, then what the rows had before. Pause is drawn and cannot be chosen
-    // (no runtime pauses one member alone), so it says why beside itself; this runtime has no templates, so there is no Remove.
+    // the team flow's order (item 327): Message, Edit look and Pause, then what the rows had before. This runtime answers no team ops, so
+    // Pause for one member cannot be chosen here and says why beside itself; it has no templates either, so there is no Remove.
     await expect(menu.getByRole("menuitem")).toHaveText(["Message", "Edit look", "Pause", "Pin to top", "Restart"]);
     await expect(menu.getByTestId("team-menu-pause-friren")).toHaveAttribute("aria-disabled", "true");
-    await expect(menu.getByTestId("team-menu-why-pause-friren")).toHaveText("Pausing one member is not built yet. Pause everyone stops the whole team.");
+    await expect(menu.getByTestId("team-menu-why-pause-friren")).toHaveText("Pausing one member is not offered here. Pause everyone stops the whole team.");
     // the menu stays inside the window
     const box = (await menu.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);

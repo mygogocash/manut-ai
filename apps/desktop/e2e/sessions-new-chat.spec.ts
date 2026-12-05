@@ -6,10 +6,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { MOCK_PORT } from "./mockPort";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 /** Where the PR shots go (unset: none are taken). */
 const SHOTS = process.env.MANUT_SHOTS || "";
 
@@ -182,13 +183,13 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
-test("with no recent folder the chat opens in home; Choose folder… sets the folder, cancelling it changes nothing", async ({ page }) => {
+test("with no recent folder the chat opens in the scratch folder; Choose folder… sets the folder, cancelling it changes nothing", async ({ page }) => {
   await open(page, { recent: [] });
   await page.getByTestId("session-start").click();
   await page.getByTestId("session-agent-claude").click();
   const chip = page.getByTestId("session-folder");
-  await expect(chip).toHaveText("you");
-  await expect(chip).toHaveAttribute("title", "/home/you");
+  await expect(chip).toHaveText("scratch");
+  await expect(chip).toHaveAttribute("title", "/home/you/.manut/scratch");
   // the first installed agent, in menu order
   await expect(page.getByTestId("session-agent-fixed")).toHaveText("Claude Code");
   await chip.click();
@@ -196,7 +197,7 @@ test("with no recent folder the chat opens in home; Choose folder… sets the fo
   await expect(page.getByTestId("session-home")).toHaveCount(1);
   await page.evaluate(() => ((window as unknown as Record<string, unknown>).__manutPickFolder = null));
   await page.getByTestId("session-choose").click();
-  await expect(chip).toHaveText("you");
+  await expect(chip).toHaveText("scratch");
   await page.evaluate(() => ((window as unknown as Record<string, unknown>).__manutPickFolder = "/home/you/code/new-app"));
   await chip.click();
   await page.getByTestId("session-choose").click();
@@ -320,16 +321,16 @@ test("OmO opens as a chat that answers; DSH opens DeepSeek Harness as a chat wit
   await page.getByTestId("session-new").click();
   await page.getByTestId("session-agent-omo").click();
   await expect(page.getByTestId("session-agent-fixed")).toHaveText("OmO");
-  await expect(page.getByTestId("draft-note")).toHaveText("OmO starts in you with your first message");
+  await expect(page.getByTestId("draft-note")).toHaveText("OmO starts in scratch with your first message");
   await page.getByTestId("composer").fill("hi");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("bubble-bot")).toHaveText("(mock OmO) You said: hi");
-  expect((await calls(page)).find((c) => c.op === "chat.start")).toMatchObject({ agent: "omo", cwd: "/home/you" });
+  expect((await calls(page)).find((c) => c.op === "chat.start")).toMatchObject({ agent: "omo", cwd: "/home/you/.manut/scratch" });
 
   await page.getByTestId("session-new").click();
   await page.getByTestId("session-agent-dsh").click();
   await expect(page.getByTestId("session-agent-fixed")).toHaveText("DSH");
-  await expect(page.getByTestId("draft-note")).toHaveText("DSH starts in you with your first message");
+  await expect(page.getByTestId("draft-note")).toHaveText("DSH starts in scratch with your first message");
   await page.getByTestId("composer").fill("Remember PLUM-42.");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("bubble-bot").last()).toHaveText("(mock DSH) You said: Remember PLUM-42.");
@@ -346,7 +347,7 @@ test("OmO opens as a chat that answers; DSH opens DeepSeek Harness as a chat wit
   expect(all.filter((c) => c.op === "start")).toHaveLength(0);
   const dsh = all.filter((c) => c.op === "chat.start" && c.agent === "dsh");
   expect(dsh).toHaveLength(1);
-  expect(dsh[0]).toMatchObject({ cwd: "/home/you" });
+  expect(dsh[0]).toMatchObject({ cwd: "/home/you/.manut/scratch" });
   expect(all.filter((c) => c.op === "chat.input" && c.id === dsh[0].id)).toHaveLength(2);
 });
 

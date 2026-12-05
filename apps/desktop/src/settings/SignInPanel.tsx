@@ -19,13 +19,13 @@
 //
 // `SignInPanelView` draws a given state and uses no hooks, so a test calls it as a plain function (SignInPanel.test.tsx);
 // `SignInPanel` keeps the session and the sign-out and acts.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import "./settings.css";
 import { t, type Key } from "../i18n";
-import { runtimeKind } from "../runtime";
+import { runtimeKind, startedRuntime } from "../runtime";
 import { sessionFor } from "../runtime/http";
 import type { SignInState } from "../runtime/http/session";
-import { pendingRestart, restartApp, startedOrigin, useSignIn } from "../runtime/link";
+import { movesOnto, pendingRestart, restartApp, saveRuntimeChoice, signInOrigin, useSignIn } from "../runtime/link";
 import { readRuntimeSetting } from "../runtime/setting";
 import { Row } from "./DevRow";
 import { EmailSignIn } from "./EmailSignIn";
@@ -56,12 +56,13 @@ export function SignedInRow({ tenant, onSignOut }: { tenant: string; onSignOut: 
   );
 }
 
-/** The row that offers the restart a saved runtime choice waits for. */
-export function RestartRow({ onRestart }: { onRestart: () => void }) {
+/** The row that offers the restart a saved runtime choice waits for. `opens` when that choice is the person's own workspace,
+ *  saved by signing in at the build's address (item 305), so the row says what the restart does for them. */
+export function RestartRow({ onRestart, opens = false }: { onRestart: () => void; opens?: boolean }) {
   return (
-    <Row hint={t("dev.restartHint")}>
+    <Row hint={t(opens ? "signup.openHint" : "dev.restartHint")}>
       <button type="button" className="st-btn" onClick={onRestart} data-testid="dev-restart">
-        {t("dev.restart")}
+        {t(opens ? "signup.open" : "dev.restart")}
       </button>
     </Row>
   );
@@ -96,6 +97,8 @@ export interface SignInPanelViewProps {
   notTold: boolean;
   /** the choice saved in Developer is not the one running, so it waits for a restart */
   restart: boolean;
+  /** that choice is the build's own API, saved by signing in there from Practice: the restart opens the person's workspace */
+  opens?: boolean;
   /** the sign-in by email (EmailSignIn.tsx), drawn while the person is signed out */
   email: ReactNode;
   onSignOut: () => void;
@@ -122,28 +125,49 @@ export function SignInPanelView(p: SignInPanelViewProps) {
   return (
     <>
       <Body {...p} />
-      {p.restart && <RestartRow onRestart={p.onRestart} />}
+      {p.restart && <RestartRow onRestart={p.onRestart} opens={p.opens} />}
     </>
   );
 }
 
-/** The sign-in for the API this computer runs, with its session read from the keychain and its sign-out. `noApi` is what the
- *  place says when the app runs no API. */
+/** Whether the restart row still says "Open your workspace" (`opens`): only while the person stays signed in. Once they sign
+ *  out, a restart would start the build's API signed out, which that wording would not be true of. */
+export function keepsOpens(was: boolean, kind: SignInState["kind"] | undefined): boolean {
+  return kind === "signed_in" && was;
+}
+
+/** The sign-in for the API this computer runs, or on Practice for the API the build carries (item 305), with its session read
+ *  from the keychain and its sign-out. `noApi` is what the place says when there is no API to sign in to. */
 export function SignInPanel({ noApi }: { noApi: Key }) {
-  const origin = startedOrigin();
+  const origin = signInOrigin();
   const signIn = useSignIn(origin);
   const signingIn = signIn?.kind === "signing_in";
   const [notTold, setNotTold] = useState(false);
+  const [opens, setOpens] = useState(false);
+  const sawSignIn = useRef(false);
   // A sign-out that the API was not told of is said until the next sign-in starts.
   useEffect(() => {
     if (signingIn) setNotTold(false);
   }, [signingIn]);
+  // A sign-in made here, at the build's own API while the app runs Practice, is the person asking for the real thing: the
+  // choice moves to that API for the next start, and the row offers that start as opening their workspace. Only a sign-in
+  // seen happening here moves it, never a session the keychain already held, so someone who chose Practice in Developer
+  // while signed in stays on Practice.
+  useEffect(() => {
+    if (signingIn) sawSignIn.current = true;
+    else if (signIn?.kind === "signed_in" && sawSignIn.current && origin && movesOnto(origin)) {
+      sawSignIn.current = false;
+      saveRuntimeChoice(startedRuntime(), { mode: "connected", origin });
+      setOpens(true);
+    } else setOpens((was) => keepsOpens(was, signIn?.kind));
+  }, [signingIn, signIn?.kind, origin]);
   return (
     <SignInPanelView
       signIn={signIn}
       noApi={noApi}
       notTold={notTold}
       restart={pendingRestart(readRuntimeSetting())}
+      opens={opens}
       email={origin ? <EmailSignIn key={origin} origin={origin} held={signingIn} /> : null}
       onSignOut={() => {
         if (!origin) return;

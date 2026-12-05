@@ -11,6 +11,7 @@ import { currentKeys, defaultKeys, forgetKeys, KEYS_KEY, resetKeys, setKeys, typ
 import { fixedKeys, listedKeyActions, sheetGroups } from "../app/keyList";
 import { EVERYDAY_PAGES } from "./pages";
 import { leavesToButton, recordPress, refusalWords, ShortcutsView, type Note, type Recording, type ShortcutsViewProps } from "./ShortcutsPage";
+import { withoutTags } from "../withoutTags";
 
 const storage = new Map<string, string>();
 beforeEach(() => {
@@ -38,7 +39,7 @@ const rowOf = (html: string, action: KeyAction) => {
   const end = html.indexOf('<div class="st-row"', at);
   return html.slice(start, end < 0 ? undefined : end);
 };
-const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const text = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 
 describe("the page", () => {
   it("is one of Settings' everyday pages, in the You group right after General and Appearance", () => {

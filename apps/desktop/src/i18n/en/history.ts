@@ -5,7 +5,7 @@ export const history = {
   "history.emptyTitle": "Nothing here yet",
   "history.emptyText": "Chats with Manut and the team show here, newest first.",
   "history.none": "No chat matches “{q}”",
-  // where a job's page and the activity log are opened from
+  // where a job (the canvas beside the page) and the activity log are opened from
   "history.kind.job": "Job",
   "history.show": "Show",
   "history.lane.all": "All",

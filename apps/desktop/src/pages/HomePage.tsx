@@ -33,6 +33,7 @@ import { homeBot } from "../sidebar/menu";
 import { BrandMark } from "../sidebar/menuIcons";
 import { SessionFace } from "../sessions/SessionFace";
 import { Avatar } from "../ui";
+import { useMacKit } from "./macKit";
 import { RecentWorkList, recentRows, useJobs, type RecentRow } from "./RecentWork";
 import { StarterCards, type Starters } from "./StarterCards";
 import { greeting } from "./greeting";
@@ -390,11 +391,15 @@ export function HomePage() {
   const names = listed.map((b) => b.name);
   const home = homeBot(s.bots, names);
   const kit = kitOf(names);
-  const modes = offeredModes(kit);
+  // Where the team has no Kit (Connected's), this Mac's own Kit may take Make instead: a lane here, in the project and with the
+  // agent chosen on Code's first visit (item 251f). A team's Kit is asked first, so Practice's Make is as it was.
+  const mac = useMacKit(names.length > 0);
+  const modes = offeredModes(kit, mac);
   const [picked, setPicked] = useState<HomeMode>(FIRST_MODE);
-  // A mode that is no longer offered (Kit left the team) gives way to the first one.
+  // A mode that is no longer offered (Kit left the team, or the agent signed out) gives way to the first one.
   const mode = modes.includes(picked) ? picked : FIRST_MODE;
-  const [started, setStarted] = useState<{ sent: Sent; words: string } | null>(null);
+  // A lane opens in front, so only a send to the team can leave the person here with a line to say where it went.
+  const [started, setStarted] = useState<{ sent: Exclude<Sent, { to: "lane" }>; words: string } | null>(null);
   const after = useAfterSend();
   const [done, setDone] = useState<DoneHere[]>([]);
   const [rowStates, setRowStates] = useState<Record<string, RowState>>({});
@@ -402,7 +407,7 @@ export function HomePage() {
   const asks = selectAsks(s);
   // Ages and working times move on while something waits or works.
   const now = useNow(asks.length > 0 || listed.some((b) => b.running || !!s.chats[b.name]?.turn), 5_000);
-  const route = askRoute(mode, home, kit);
+  const route = askRoute(mode, home, kit, mac);
   const jobs = useJobs();
   const helped = helpedShop(s.shops);
   // The greeting's part of the day is the one the screen opened in: it changes at 05:00, 12:00 and 18:00, never mid-session.
@@ -461,7 +466,7 @@ export function HomePage() {
           // words the person typed: a note or another chat's context the box carried goes first in the message, and is not
           // what names it (`bareText`, as a thread's title is named)
           onSent={(sent, words, stay) => {
-            if (stay) setStarted({ sent, words: firstWords(bareText(words) || words) });
+            if (stay && sent.to !== "lane") setStarted({ sent, words: firstWords(bareText(words) || words) });
           }}
         />
       }

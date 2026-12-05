@@ -2,8 +2,9 @@
 // sidebar listing the default profile alone, and an empty chat that shows just the chat. Manut AI's first run is the
 // full-window setup instead (src/onboarding/Onboarding.tsx, tested in Onboarding.test.tsx and flow.test.ts), then Home.
 import { expect, test } from "@playwright/test";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 test.use({ storageState: { cookies: [], origins: [] }, colorScheme: "dark" });
 

@@ -53,4 +53,5 @@ export const row = {
   "row.share": "Share…",
   "row.soon": "Not available yet",
   "row.needsConnection": "Needs a connection",
+  "row.movedTo": "{name} moved to place {n} of {total} among the pinned chats",
 };

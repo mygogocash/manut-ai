@@ -7,8 +7,9 @@ import { LANGS, setLang, t } from "../i18n";
 import { doneWords, draftOf, ReviewView, whyWords, type ReviewStep, type ReviewViewProps } from "./Review";
 import type { ReviewAsk } from "./source";
 import { pullMaterial } from "../sessions/titleWords";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 /** The opening tag of the button with this test id, whatever order the kit's button writes its attributes in. */
 const buttonOf = (html: string, id: string) => html.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`))![0];

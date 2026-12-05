@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
 import { forgetStartedRuntime } from "./index";
-import { leavesShop, modeLine, pendingRestart, readTime, saveRuntimeChoice, startedOrigin } from "./link";
+import { leavesShop, modeLine, movesOnto, pendingRestart, readTime, saveRuntimeChoice, signInOrigin, startedOrigin } from "./link";
 import { RUNTIME_KEY } from "./setting";
 
 const CONNECTED = { mode: "connected", origin: "https://dev.manut.xyz" } as const;
@@ -198,5 +198,32 @@ describe("the API the app started on", () => {
     expect(startedOrigin()).toBe("https://dev.manut.xyz");
     forgetStartedRuntime();
     expect(startedOrigin()).toBeNull();
+  });
+});
+
+describe("where an owner signs in (item 305)", () => {
+  const BUILT = "https://api.manut.xyz";
+  const OTHER = "https://dev.manut.xyz";
+
+  it("is the API the app started on, whatever the build carries", () => {
+    expect(signInOrigin({ mode: "connected", origin: OTHER }, "http", BUILT)).toBe(OTHER);
+    expect(signInOrigin({ mode: "connected", origin: OTHER }, "http", null)).toBe(OTHER);
+  });
+
+  it("is the build's own address while the app runs Practice, and none when the build carries none", () => {
+    expect(signInOrigin({ mode: "practice" }, "mock", BUILT)).toBe(BUILT);
+    expect(signInOrigin({ mode: "practice" }, "mock", null)).toBeNull();
+  });
+
+  it("is none on the e2e suite's runtime, which reaches no API", () => {
+    expect(signInOrigin({ mode: "practice" }, "websocket", BUILT)).toBeNull();
+    expect(signInOrigin({ mode: "connected", origin: OTHER }, "websocket", BUILT)).toBeNull();
+  });
+
+  it("moves the computer onto the build's API only for a sign-in there made from Practice", () => {
+    expect(movesOnto(BUILT, { mode: "practice" }, BUILT)).toBe(true);
+    expect(movesOnto(OTHER, { mode: "practice" }, BUILT)).toBe(false);
+    expect(movesOnto(BUILT, { mode: "connected", origin: BUILT }, BUILT)).toBe(false);
+    expect(movesOnto(BUILT, { mode: "practice" }, null)).toBe(false);
   });
 });

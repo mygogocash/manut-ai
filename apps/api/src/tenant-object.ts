@@ -213,9 +213,16 @@ export class TenantObject extends DurableObject {
     if (url.pathname === "/memory" || url.pathname.startsWith("/memory/")) {
       return memoryTenantRoute(this.ctx.storage, request, url);
     }
-    // Buddy's chat with the owner: its threads, their messages and the hour's count (chat-store.ts).
+    // Buddy's chat with the owner: its threads, their messages and the hour's count (chat-store.ts). A kept exchange and a
+    // removed thread ping the live feed (item 342a), so a phone shows Manut's answer, sent from another device, without
+    // waiting for its minute's read. The chat lives in this object, so the ping is this object's own, costs no call, and
+    // happens only once the write committed: a refusal, an admit or an approval step pings nothing.
     if (url.pathname.startsWith("/chat/")) {
-      return chatTenantRoute(this.ctx.storage, request, url);
+      const response = await chatTenantRoute(this.ctx.storage, request, url);
+      if (request.method === "POST" && response.ok && (url.pathname === "/chat/commit" || url.pathname === "/chat/delete")) {
+        this.feed.touch();
+      }
+      return response;
     }
     // The people around the shop: the owner's helpers, invites, cover and notes passed on (people-store.ts). A change to
     // the record pings the feed: a note passed on shows on an ask, a helper's new device is told after the owner's next

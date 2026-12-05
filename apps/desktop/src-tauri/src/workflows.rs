@@ -641,6 +641,24 @@ mod tests {
     }
 
     #[test]
+    fn two_saves_of_one_name_at_once_leave_one_file_and_one_refusal() {
+        for round in 0..20 {
+            let h = Home::new(&format!("race{round}"));
+            let home = h.0.clone();
+            let go = |text: &'static str| {
+                let home = home.clone();
+                std::thread::spawn(move || write_new(&home, "a.json", text))
+            };
+            let (a, b) = (go("{\"name\":\"A\"}"), go("{\"name\":\"B\"}"));
+            let mut got = [a.join().unwrap().is_ok(), b.join().unwrap().is_ok()];
+            got.sort();
+            // exactly one wins, the other is told the name is taken (never "unwritable"), and no temporary file is left
+            assert_eq!(got, [false, true], "round {round}");
+            assert_eq!(std::fs::read_dir(folder(&h.0)).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
     fn save_writes_a_new_file_and_never_replaces_one() {
         let h = Home::new("write");
         let text = "{\"name\":\"A\"}\n";
