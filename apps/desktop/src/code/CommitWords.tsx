@@ -4,6 +4,7 @@
 // title_run.rs, purpose "commit": no tools, no project, bounded) for a subject and a body. What comes back is only a proposal in a
 // box the person can change; Copy puts it on their clipboard. Nothing here commits, stages or runs git: a commit is made by the
 // person or by the agent through the ordinary ask path, so this adds no second way to change a repository.
+import { Button } from "@manut/ui-kit";
 import { useState } from "react";
 import type { DiffFile } from "../lib/protocol";
 import { t, type Key } from "../i18n";
@@ -44,15 +45,15 @@ export function CommitWordsView({ text, proposed, writing, why, copied, copyFail
   return (
     <div className="pd-commit" data-testid="commit-words">
       <p className="mut">{t("titles.commit.hint")}</p>
-      <button type="button" className="btn" disabled={writing} onClick={onSuggest} data-testid="commit-words-suggest">
+      <Button disabled={writing} onClick={onSuggest} testId="commit-words-suggest">
         {writing ? t("titles.suggesting") : t("titles.suggest")}
-      </button>
+      </Button>
       {why && <p role="alert" className="mut" data-testid="commit-words-why">{why}</p>}
       {proposed && (
         <>
           {/* Locked while a proposal is being written, so a late answer can never overwrite what the person typed meanwhile. */}
           <textarea className="dev-in" rows={5} value={text} disabled={writing} aria-label={t("titles.commit.label")} onChange={(e) => onText(e.currentTarget.value)} data-testid="commit-words-text" />
-          <button type="button" className="btn" onClick={onCopy} data-testid="commit-words-copy">{copied ? t("titles.commit.copied") : t("titles.commit.copy")}</button>
+          <Button onClick={onCopy} testId="commit-words-copy">{copied ? t("titles.commit.copied") : t("titles.commit.copy")}</Button>
           {copyFailed && <p role="alert" className="mut" data-testid="commit-words-copy-failed">{t("titles.commit.copyFailed")}</p>}
         </>
       )}
