@@ -560,8 +560,9 @@ describe("Depot runner assignments (ticket 490)", () => {
       const settingLines = [];
       let inSteps = false;
       for (const line of block.split("\n")) {
-        if (/^ {4}steps:\s*$/.test(line)) inSteps = true;
-        else if (/^ {0,4}\S/.test(line)) inSteps = false;
+        // A trailing comment may follow the key, and YAML lets the sequence's own `- ` sit at the key's indent.
+        if (/^ {4}steps:\s*(?:#.*)?$/.test(line)) inSteps = true;
+        else if (/^ {0,4}\S/.test(line) && !(inSteps && /^ {4}-(?:\s|$)/.test(line))) inSteps = false;
         (inSteps ? stepLines : settingLines).push(line);
       }
       const header = settingLines.join("\n");
@@ -609,6 +610,15 @@ describe("Depot runner assignments (ticket 490)", () => {
     // a Depot label in the next job, or only in a step's text, does not taint this one
     assert.deepEqual(secretCacheJobsOnDepot(`${after("    runs-on: ubuntu-latest")}  other:\n    runs-on: depot-ubuntu-24.04\n    steps:\n      - run: ls\n`), []);
     assert.deepEqual(secretCacheJobsOnDepot(`\njobs:\n  guarded:\n    runs-on: ubuntu-latest\n${steps}\n      - run: echo depot-ubuntu\n`), []);
+  });
+
+  it("reads steps written with a trailing comment or with entries at the key's own indent", () => {
+    const entries = "- uses: actions/cache/restore@v5\n    - run: sign\n      env:\n        KEY: ${{ secrets.SIGNING_KEY }}";
+    for (const key of ["    steps:", "    steps: # signing steps"]) {
+      assert.deepEqual(secretCacheJobsOnDepot(`\njobs:\n  guarded:\n    runs-on: depot-ubuntu-24.04\n${key}\n      ${entries.replace(/\n    - /, "\n      - ")}\n`), ["guarded"], key);
+      assert.deepEqual(secretCacheJobsOnDepot(`\njobs:\n  guarded:\n    runs-on: depot-ubuntu-24.04\n${key}\n    ${entries}\n`), ["guarded"], key);
+      assert.deepEqual(secretCacheJobsOnDepot(`\njobs:\n  guarded:\n    runs-on: ubuntu-latest\n${key}\n    ${entries}\n`), [], key);
+    }
   });
 
   it("guards secrets in any job-level key and retains the GITHUB_TOKEN exception", () => {
