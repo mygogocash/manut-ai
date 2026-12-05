@@ -182,7 +182,7 @@ export function App() {
         ) : shown === "tasks" ? (
           <TasksPage />
         ) : shown === "job" ? (
-          <JobPage />
+          <JobPage key={s.ui.job ?? ""} />
         ) : shown === "activity" ? (
           <ActivityPage />
         ) : shown === "session" ? (

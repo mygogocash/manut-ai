@@ -3,7 +3,7 @@
 import type { BridgeStatus } from "../lib/bridge";
 import type { Place } from "./navigation";
 import { t as tr, type Lang } from "../i18n";
-import type { FlowState } from "../onboarding/flow";
+import type { FirstHello, FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
 import type { FacePick } from "@manut/faces";
 import type {
@@ -166,6 +166,7 @@ export type Action =
   | { type: "ui.shop"; shop: ShopProfile }
   /** The first-run setup moved, opened again from Settings, or ended (null). */
   | { type: "ui.firstRun"; flow: FlowState | null }
+  | { type: "ui.hello"; hello: FirstHello | null }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "agentBox"; key: string; box: AgentBox | null }
   | { type: "model.set"; bot: string; current: ModelCurrent }
@@ -485,11 +486,18 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         let base = c;
         // A done turn that streamed text but never sent the final message: keep what was said.
         // Only what came after the latest tool call: the text before it was commentary on that call, not the answer.
+        // A turn that was stopped or failed halfway keeps what the person watched being written, marked `partial` (item 324, the
+        // flow's "Stopped answers keep what was written" and "the answer keeps what arrived"): whole lines, as `answerSoFar` showed
+        // them, so a line that was still being typed or a code block left open is never put in front of them as if it had been
+        // said. A session that simply ended (`ended`) has no answer to keep.
         const said = c.turn ? shownText(c.turn, c.turn.streaming.slice(c.turn.cut ?? 0).trim()) : "";
-        if (ev.outcome === "done" && c.turn && said) {
-          const text = said;
+        const halfway = ev.outcome === "interrupted" || ev.outcome === "error";
+        const kept = !c.turn ? "" : ev.outcome === "done" ? said : halfway ? answerSoFar(c.turn) : "";
+        if (c.turn && kept) {
           const slot = answerSlot(c);
-          base = withItems(c, [...c.items.slice(0, slot), { kind: "assistant", id: `${c.turn.id}-a`, ts: now / 1000, text }, ...c.items.slice(slot)]);
+          // cut short with a reason of its own (the runtime says why) is not the person's stop: it reads as failed, as turnEnd.ts says
+          const partial = halfway ? { partial: ev.outcome === "interrupted" && !ev.error?.trim() ? ("stopped" as const) : ("failed" as const) } : {};
+          base = withItems(c, [...c.items.slice(0, slot), { kind: "assistant", id: `${c.turn.id}-a`, ts: now / 1000, text: kept, ...partial }, ...c.items.slice(slot)]);
           base = patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined }));
         }
         // a steer read with no note before the end: what the turn said last is the bot's word on it
@@ -888,6 +896,8 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, shop: a.shop } };
     case "ui.firstRun":
       return { ...state, ui: { ...state.ui, firstRun: a.flow } };
+    case "ui.hello":
+      return { ...state, ui: { ...state.ui, hello: a.hello } };
     case "models":
       return { ...state, models: { ...state.models, [a.bot]: a.options } };
     case "agentBox":
