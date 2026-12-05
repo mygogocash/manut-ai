@@ -1,52 +1,18 @@
-// The two halves voice needs, behind interfaces the tests drive with stand-ins (mic.test.ts, mode.test.ts):
+// The two halves voice needs, behind interfaces the tests drive with stand-ins (packages/voice/test/mic.test.ts, mode.test.ts):
 // - Ears: the shell's listening (src-tauri/src/voice.rs): `voice_status`, `voice_listen`, `voice_stop`, and the words, then
 //   the end, on a channel this page makes for each recognition and gives `voice_listen`. The page never touches the audio; it
 //   hears only the words. Never an app event (item 163n, the lead's review): one reaches every window whose page listens for
 //   its name, the second window's included, and these are the person's words (engine.test.ts).
-// - Mouth: reading aloud with the web view's own speechSynthesis, which speaks with the Mac's own voices, on the Mac.
+// - Mouth: reading aloud with the web view's own speechSynthesis, which speaks with the Mac's own voices, on the Mac
+//   (@manut/voice's `speechSynthesisMouth`, which the web app at /app/ uses too).
 // In a plain browser (dev, e2e) with `window.__manutVoiceMock` set, a stand-in pair records every call in
 // `window.__manutVoice` and lets a test say words and finish speaking; without it the box offers no voice there.
+import { speechSynthesisMouth, type Ears, type HearCallbacks, type HearStatus, type Mouth, type Route } from "@manut/voice";
 import { isMacPlatform } from "../lib/power";
-import { chunks, type HearStatus, type Route, type Spoken } from "./voice";
 import { inTauri } from "../lib/tauri";
 
-/** What the page hears from one recognition. Neither callback comes after `cancel`. */
-export interface HearCallbacks {
-  /** The words heard so far (each replaces the last); `final` on the last. */
-  heard(text: string, final: boolean): void;
-  /** It ended: by `stop`, by the recognizer itself, or with an error code (never what was heard). */
-  ended(error?: string): void;
-}
-
-/** One recognition that started. */
-export interface Hearing {
-  route: Route;
-  /** Finish: the last words come, then `ended`. */
-  stop(): void;
-  /** Drop it at once: nothing more comes. */
-  cancel(): void;
-}
-
-export interface Ears {
-  status(lang: Spoken): Promise<HearStatus>;
-  /** Rejects with a refusal code (voice.ts `Refusal`) when it cannot start. */
-  listen(lang: Spoken, apple: boolean, on: HearCallbacks): Promise<Hearing>;
-}
-
-/** A voice the Mac offers for reading aloud. */
-export interface MacVoice {
-  id: string;
-  name: string;
-  lang: string;
-}
-
-export interface Mouth {
-  voices(): MacVoice[];
-  /** Read `text` aloud in `lang`, with voice `voice` when the Mac has it; `done` once it has all been read, or failed. */
-  speak(text: string, lang: string, voice: string | undefined, done: () => void): void;
-  /** Stop reading at once: `done` does not come. */
-  cancel(): void;
-}
+// The two interfaces are @manut/voice's since item 346a, so the iPhone's and the web's engines fill the same ones.
+export type { Ears, HearCallbacks, Hearing, MacVoice, Mouth } from "@manut/voice";
 
 type MockGlobals = { __manutVoiceMock?: boolean; __manutVoice?: VoiceMock };
 const mockOn = () => typeof window !== "undefined" && !!(window as unknown as MockGlobals).__manutVoiceMock;
@@ -121,46 +87,6 @@ function tauriEars(): Ears {
   };
 }
 
-/** Reading aloud with the web view's speechSynthesis: each answer as short utterances, one after another. */
-function webMouth(): Mouth | null {
-  const ss = typeof window !== "undefined" ? window.speechSynthesis : undefined;
-  if (!ss || typeof SpeechSynthesisUtterance === "undefined") return null;
-  let run = 0;
-  return {
-    voices: () => ss.getVoices().map((v) => ({ id: v.voiceURI, name: v.name, lang: v.lang })),
-    speak(text, lang, voice, done) {
-      const mine = ++run;
-      ss.cancel();
-      const parts = chunks(text);
-      const chosen = voice ? ss.getVoices().find((v) => v.voiceURI === voice) : undefined;
-      let i = 0;
-      const next = () => {
-        if (mine !== run) return;
-        if (i >= parts.length) {
-          run += 1;
-          done();
-          return;
-        }
-        const u = new SpeechSynthesisUtterance(parts[i++]);
-        u.lang = lang;
-        if (chosen) u.voice = chosen;
-        u.onend = next;
-        u.onerror = () => {
-          if (mine !== run) return;
-          run += 1;
-          done();
-        };
-        ss.speak(u);
-      };
-      next();
-    },
-    cancel() {
-      run += 1;
-      ss.cancel();
-    },
-  };
-}
-
 /** The browser stand-in's record and controls (e2e). */
 interface VoiceMock {
   calls: string[];
@@ -230,6 +156,6 @@ let engines: { ears: Ears; mouth: Mouth | null } | null = null;
 /** The pair this page uses, made once. */
 export function getVoiceEngines(): { ears: Ears; mouth: Mouth | null } {
   if (engines) return engines;
-  engines = mockOn() && !inTauri() ? mockPair() : { ears: tauriEars(), mouth: webMouth() };
+  engines = mockOn() && !inTauri() ? mockPair() : { ears: tauriEars(), mouth: speechSynthesisMouth() };
   return engines;
 }

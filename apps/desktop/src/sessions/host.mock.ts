@@ -26,6 +26,8 @@ import { readAgentConfig, type AgentConfig } from "../settings/mcp/agentConfig";
 import { readPulled, readTools, type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
+import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
+import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
 
 // ---- mock (browser, e2e) --------------------------------------------------------------------
@@ -42,6 +44,7 @@ export interface MockCall {
     | "chat.input"
     | "chat.close"
     | "file.save"
+    | "saveCsv"
     | "file.remove"
     | "file.prune"
     | "history.save"
@@ -82,6 +85,7 @@ export interface MockCall {
     | "title.cancel"
     | "review.settle"
     | "project.new"
+    | "project.clone"
     | "repo.ask"
     | "repo.settle"
     | "buddy.start"
@@ -155,7 +159,7 @@ export interface MockCall {
   /** history: the terminal's key (a session id or `panel-<n>`) */
   key?: string;
   /** title.run: what was asked for, and with which model and effort ("" for the agent's own) */
-  purpose?: "title" | "pull";
+  purpose?: "title" | "pull" | "commit";
   titleModel?: string;
   titleEffort?: string;
   /** source.tools: the CLIs were asked again */
@@ -367,6 +371,8 @@ export type MockGlobals = MockTurnGlobals & {
   __manutEditors?: { id: string; label: string }[];
   /** e2e: the text the mock shell refuses an Open in editor with */
   __manutEditorFails?: string;
+  /** e2e: what the mock shell's save dialog does (csv_save.rs): "cancelled", or a word to fail the write with (none = saved) */
+  __manutSaveCsv?: string;
   /** e2e: the files, from the folder, that exist in every session's folder (the default is `MOCK_FILES`). */
   __manutFiles?: string[];
   /** e2e: the conversations Claude Code and Codex keep (none = the built-in ones) */
@@ -453,7 +459,7 @@ const MOCK_PAST_MSGS: Record<string, PastMsg[]> = {
 };
 
 /** Echoes typing, answers each line, ends on `exit` or Ctrl+D. Installed: claude, codex, omh. */
-export class MockHost implements SessionHost, BuddyHost {
+export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   readonly kind = "mock" as const;
   private next = 0;
   private live = new Map<number, { agent: string; line: string; out: (d: string) => void; exit: (c: number | null) => void; conv?: string }>();
@@ -812,6 +818,9 @@ export class MockHost implements SessionHost, BuddyHost {
   async home() {
     return "/home/you";
   }
+  async scratchFolder() {
+    return "/home/you/.manut/scratch";
+  }
   async pickFolder(defaultPath: string) {
     const v = this.g.__manutPickFolder;
     return v === undefined ? defaultPath : v;
@@ -1055,6 +1064,52 @@ export class MockHost implements SessionHost, BuddyHost {
     return path;
   }
 
+  // ---- Buddy through the person's own key: a stand-in provider, as own_key.rs would answer -------------------------
+  // The stand-in keeps keys in memory only and never logs one. A made-up key with `bad` in it is refused as a wrong key,
+  // and one with `nocredit` as a key whose account has no credit, so the page's words for both can be seen in a browser.
+  private ownKeys = new Map<Provider, string>();
+  private ownKeyRuns = new Map<number, ReturnType<typeof setTimeout>[]>();
+  private ownKeyFailure(provider: Provider): KeyTest {
+    const key = this.ownKeys.get(provider);
+    if (!key) return "none";
+    if (key.includes("bad")) return "bad_key";
+    if (key.includes("nocredit")) return "no_credit";
+    return "ok";
+  }
+  async ownKeyStatus() {
+    return { openai: this.ownKeys.has("openai"), anthropic: this.ownKeys.has("anthropic") };
+  }
+  async ownKeySave(provider: Provider, key: string) {
+    // as own_key.rs's `checked_key`
+    const prefix = provider === "anthropic" ? "sk-ant-" : "sk-";
+    if (key.length < 20 || key.length > 512 || !key.startsWith(prefix) || !/^[A-Za-z0-9_-]+$/.test(key)) throw new Error("refused");
+    this.ownKeys.set(provider, key);
+  }
+  async ownKeyClear(provider: Provider) {
+    this.ownKeys.delete(provider);
+  }
+  async ownKeyTest(provider: Provider) {
+    return this.ownKeyFailure(provider);
+  }
+  async ownKeyChat(provider: Provider, _system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void) {
+    const found = this.ownKeyFailure(provider);
+    if (found === "none") throw new Error("none");
+    const id = ++this.next;
+    const asked = lines[lines.length - 1]?.text ?? "";
+    const parts = found === "ok" ? ["This is a sample answer ", `through your ${provider === "openai" ? "OpenAI" : "Anthropic"} key. `, `You said: ${asked}`] : [];
+    const timers = parts.map((text, i) => setTimeout(() => onEvent({ event: "delta", text }), 60 * (i + 1)));
+    timers.push(setTimeout(() => {
+      this.ownKeyRuns.delete(id);
+      onEvent(found === "ok" ? { event: "done" } : { event: "error", kind: found });
+    }, 60 * (parts.length + 1)));
+    this.ownKeyRuns.set(id, timers);
+    return id;
+  }
+  async ownKeyStop(id: number) {
+    this.ownKeyRuns.get(id)?.forEach(clearTimeout);
+    this.ownKeyRuns.delete(id);
+  }
+
   // ---- files: kept in memory under the same paths the shell would use ------------------------
   private files = new Map<string, Uint8Array>();
   async saveFile(session: string, name: string, data: Uint8Array) {
@@ -1285,7 +1340,7 @@ export class MockHost implements SessionHost, BuddyHost {
     const a = this.g.__manutTitleRun;
     if (a && typeof a === "object" && "error" in a) throw new Error(String((a as { error: unknown }).error));
     const w = (a ?? {}) as Partial<TitleWords>;
-    return { title: w.title ?? "A written title", body: req.purpose === "pull" ? (w.body ?? "A written description") : "" };
+    return { title: w.title ?? "A written title", body: req.purpose !== "title" ? (w.body ?? "A written description") : "" };
   }
   async titleCancel(key: string) {
     this.log({ op: "title.cancel", key });
@@ -1370,6 +1425,21 @@ export class MockHost implements SessionHost, BuddyHost {
     (this.g.__manutFolders ??= {})[p] = "full";
     this.log({ op: "project.new", path: p });
     return { folder: p, name: p.slice(p.lastIndexOf("/") + 1), existed: there === "empty" };
+  }
+  /** As the shell (repo_clone.rs): the same folder rules as `projectNew`, a GitHub address only, and a repository named in
+   *  `__manutCloneFails` refused with git's words. Logged as `project.clone`. */
+  async projectClone(url: string, path: string): Promise<NewProjectMade> {
+    const m = url.trim().match(/^(?:https:\/\/(?:www\.)?github\.com\/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/);
+    if (!m || m[2] === "." || m[2] === "..") throw new Error("not_github");
+    const made = await this.projectNew(path);
+    const g = this.g as unknown as { __manutCloneFails?: string[]; __manutCloneHold?: Promise<void> };
+    if (g.__manutCloneHold) await g.__manutCloneHold;
+    if (g.__manutCloneFails?.includes(`${m[1]}/${m[2]}`)) {
+      delete this.g.__manutFolders?.[made.folder];
+      throw new Error("clone_failed:fatal: repository not found");
+    }
+    this.log({ op: "project.clone", path: made.folder, name: `${m[1]}/${m[2]}` });
+    return made;
   }
   /** The new repositories' asks, by id: answered once, as review.rs's are. */
   private repoAsks = new Map<string, { state: "waiting" | "decided" | "withdrawn"; ask: RepoAsk }>();
@@ -1634,6 +1704,15 @@ export class MockHost implements SessionHost, BuddyHost {
     // a spec makes the shell refuse, with the shell's own words
     const refuse = this.g.__manutEditorFails;
     if (refuse) throw new Error(refuse);
+  }
+  /** As the shell (csv_save.rs): the save dialog answers `__manutSaveCsv` ("cancelled", or any other word to make the write fail
+   *  with it; none = the person saved). The file's name and text are kept in the call log for a spec to read. */
+  async saveCsv(name: string, text: string) {
+    this.log({ op: "saveCsv", name, data: text });
+    const answer = this.g.__manutSaveCsv;
+    if (answer === "cancelled") return "cancelled" as const;
+    if (answer && answer !== "saved") throw new Error(answer);
+    return "saved" as const;
   }
   /** As the shell (folder_open.rs `files_in_folder`): the paths a spec says are files in the folder (`__manutFiles`, from the
    *  folder, default a few), kept only when they sit inside it once `.` and `..` are read; the others answer null. */

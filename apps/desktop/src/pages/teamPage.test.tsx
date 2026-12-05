@@ -12,9 +12,10 @@ import { LOADING, type Load } from "./load";
 import { PAUSE_START } from "./pause";
 import { TeamView, type TeamAddProps, type TeamPauseProps, type TeamRow } from "./TeamPage";
 import { memberMenu, MANY_MEMBERS, offlineLine } from "./teamTiles";
+import { withoutTags } from "../withoutTags";
 
 const noop = () => {};
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 /** The words from just after the opening tag that holds `marker`: a slice of markup must not begin inside a tag. */
 const after = (html: string, marker: string) => words(html.slice(html.indexOf(marker)).replace(/^[^>]*>/, ""));
 /** The opening tag of the element with this test id, as the string render wrote it. */

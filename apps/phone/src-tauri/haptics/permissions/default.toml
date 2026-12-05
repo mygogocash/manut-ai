@@ -1,0 +1,8 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+The phone's haptics: a tap of light, medium or heavy impact, a success, warning or error buzz, and the small tick of a
+selection. Nothing is read back.
+"""
+permissions = ["allow-impact", "allow-notification", "allow-selection"]

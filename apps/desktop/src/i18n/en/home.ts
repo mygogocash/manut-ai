@@ -35,6 +35,7 @@ export const home = {
   "home.seeHistory": "See history",
   "home.sendOpens": "Send and open the chat ({mod}Enter sends and stays here)",
   "home.sendStays": "Send and stay here ({mod}Enter sends and opens the chat)",
+  "home.sendLane": "Start a lane in {folder} with {agent} on this Mac and open it",
   "home.started": "Sent to {name}: {words}",
   "home.open": "Open",
   "home.brand": "Manut AI",
