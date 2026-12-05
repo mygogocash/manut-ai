@@ -33,11 +33,12 @@ export function AppliedLook() {
       set(root, "data-t", theme);
       // The host's writer rewrites the attribute when its own state changes, and this effect would not rerun. Watch for it, keep
       // what it wrote as the value to give back, and put the person's choice back over it.
+      // Our own write is dropped from the queue (`takeRecords`) so every record the observer sees is the host's, even when
+      // the host writes the very value the person chose: that is still the host's newest value to give back.
       const watch = new MutationObserver(() => {
-        const now = root.getAttribute("data-t");
-        if (now === theme) return;
-        hostValue = now;
-        root.setAttribute("data-t", theme);
+        hostValue = root.getAttribute("data-t");
+        if (hostValue !== theme) root.setAttribute("data-t", theme);
+        watch.takeRecords();
       });
       watch.observe(root, { attributes: true, attributeFilter: ["data-t"] });
       // Replaces the plain undo `set` made: the host's newest value, not the one seen when the choice began.

@@ -55,6 +55,15 @@ describe("the sheet", () => {
     expect(document.activeElement).toBe(screen.getByTestId("settings-close"));
   });
 
+  it("keeps Shift+Tab inside the dialog: from the close button to the last control", () => {
+    draw();
+    const close = screen.getByTestId("settings-close");
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(sheet().contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(close);
+  });
+
   it("slides up on the next frame, and is simply there under reduced motion's stylesheet", async () => {
     vi.useFakeTimers();
     draw();

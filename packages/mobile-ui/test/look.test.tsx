@@ -103,4 +103,20 @@ describe("an OS theme change while Light or Dark is chosen", () => {
     });
     expect(root.getAttribute("data-t")).toBe("light");
   });
+
+  it("keeps a host change that matches the explicit choice as the value to give back", async () => {
+    const { store, root } = page();
+    await act(async () => {
+      await store.update({ theme: "dark" });
+    });
+    // The host goes Dark while the person has Dark chosen: the attribute already reads dark, but this is the host's newest value.
+    await act(async () => {
+      root.setAttribute("data-t", "dark");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await store.update({ theme: "system" });
+    });
+    expect(root.getAttribute("data-t")).toBe("dark");
+  });
 });

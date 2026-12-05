@@ -159,7 +159,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     setTop("search");
   }, []);
   const closeTop = () => {
-    if (fromDrawer.current) refocus.current = "menu";
+    // A result that opened a page has already asked for the page's title: the destination is announced, not the menu button.
+    if (fromDrawer.current && refocus.current !== "title") refocus.current = "menu";
     fromDrawer.current = false;
     setTop(null);
   };

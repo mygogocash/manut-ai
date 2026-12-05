@@ -44,6 +44,16 @@ describe("opening", () => {
     expect(close).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps Tab inside the dialog: from the close button back to the field, and Shift+Tab the other way", () => {
+    draw();
+    const input = screen.getByTestId("search-input"), close = screen.getByTestId("search-close");
+    close.focus();
+    fireEvent.keyDown(close, { key: "Tab" });
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(close);
+  });
+
   it("gives the focus back to where it was when it closes", () => {
     const opener = document.createElement("button");
     document.body.append(opener);

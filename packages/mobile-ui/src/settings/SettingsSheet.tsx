@@ -13,6 +13,7 @@ import type { Machines } from "@manut/machine-client";
 import { formatMoney } from "@manut/format";
 import { Button, Segmented, Switch } from "@manut/ui-kit";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { keepTab } from "../frame/AskSheet";
 import { useSwipe } from "../frame/hooks";
 import { ChevronIcon, CloseIcon, InfoIcon } from "../frame/icons";
 import type { MacStrings } from "../strings/mac";
@@ -138,6 +139,7 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
         aria-labelledby={`${id}-title`}
         data-open={open || undefined}
         data-testid="settings-sheet"
+        onKeyDown={(e) => keepTab(e, sheet.current)}
         {...swipe}
       >
         <header className="pm-head">

@@ -233,6 +233,23 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     document.querySelector<HTMLElement>("[data-menu]")?.focus();
   }, [menu]);
 
+  // Search opened from the drawer: the row it came from is inert once the drawer shuts, and the overlay's own handback to "where
+  // the focus was" cannot land on it, so when Search closes the focus goes to the menu button, as for any drawer close.
+  const searchFromDrawer = useRef(false);
+  const openSearch = () => {
+    searchFromDrawer.current = true;
+    setMenu(false);
+    setTop("search");
+  };
+  useEffect(() => {
+    if (top !== null || !searchFromDrawer.current) return;
+    searchFromDrawer.current = false;
+    // A result that opened a view has already put the focus on that view's title: leave it there.
+    const now = document.activeElement;
+    if (now instanceof HTMLElement && (now === title.current || now.tagName === "H1")) return;
+    document.querySelector<HTMLElement>("[data-menu]")?.focus();
+  }, [top]);
+
   const titleOf: Record<ShellView, string> = {
     today: w.home,
     needs: s.tabs.needs,
@@ -276,7 +293,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     { id: "mac", label: s.tabs.mac, icon: <MoreIcon />, current: view === "mac", onClick: open("mac") },
     { id: "more", label: w.more, icon: <MoreIcon />, current: view === "more", onClick: open("more") },
     // Search is an overlay, not a view, so it is never the current row: it closes the drawer and opens over the page.
-    { id: "search", label: w.search, icon: <SearchIcon />, current: false, onClick: () => { setMenu(false); setTop("search"); } },
+    { id: "search", label: w.search, icon: <SearchIcon />, current: false, onClick: openSearch },
   ];
   const drawerWords = { menu: w.menu, closeMenu: w.closeMenu };
 
