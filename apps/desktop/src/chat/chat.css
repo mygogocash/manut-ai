@@ -1253,7 +1253,7 @@
   border-radius: var(--r);
   background: var(--errbg);
   color: var(--danger, var(--ink));
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .chat-stuck-act {
   padding: 4px 10px;
@@ -1261,7 +1261,7 @@
   border-radius: var(--r);
   background: var(--pop);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
 }
 .chat-stuck-act:hover {
   background: var(--hov);

@@ -2,7 +2,7 @@
 // Chinese with no English UI words left, nothing overflows sideways at the 900px minimum width, <html lang> says
 // zh-CN, a first run picks the system's language, and Enter that commits an IME composition never submits.
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, homeOpen } from "./start";
+import { chatOpen, homeOpen, settingsFromMenu } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 
@@ -37,7 +37,7 @@ async function openZh(page: Page) {
 async function englishLeft(page: Page, root: string): Promise<string[]> {
   return page.evaluate((sel) => {
     const KEEP =
-      /^(manut|Manut AI|OMH|Hermes|Kami|Friren|Frieren|Hermes Bot|OMH TUI|English|한국어|日本語|中文|Claude( Code)?|Codex|OmO|DSH|pi|omp|oh-my-pi|oh-my-hermes|Grok|Gemini( CLI)?|OpenAI|Worktrees|Machines|ChatGPT|CLIProxyAPI|Slack|Discord|Telegram|Cron|GitHub|GitLab|Linear|API|ID|PR|CI|Esc|Ctrl\+?.*|⌘.*|Max \d+x|Pro|Plus|Heaven|Highwire|Iridium|Krypton|Kzurb Sonar)$/;
+      /^(manut|Manut|Manut AI|OMH|Hermes|Kami|Friren|Frieren|Hermes Bot|OMH TUI|English|한국어|日本語|中文|Claude( Code)?|Codex|OmO|DSH|pi|omp|oh-my-pi|oh-my-hermes|Grok|Gemini( CLI)?|OpenAI|Worktrees|Machines|ChatGPT|CLIProxyAPI|Slack|Discord|Telegram|Cron|GitHub|GitLab|Linear|API|ID|PR|CI|Esc|Ctrl\+?.*|⌘.*|Max \d+x|Pro|Plus|Heaven|Highwire|Iridium|Krypton|Kzurb Sonar)$/;
     // commands (`hermes auth add …`, `npm i -g …`), paths, ids and model or provider names stay as written
     const isData = (s: string) =>
       /[@/\\:]|^\d|^[a-z0-9._-]+$|^v?\d+(\.\d+)+/.test(s) ||
@@ -90,7 +90,7 @@ test("<html lang> follows the language, zh is zh-CN, and the CJK fonts are in --
   expect(await page.evaluate(() => document.documentElement.lang)).toBe("zh-CN");
   const font = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--font"));
   for (const f of ["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Apple SD Gothic Neo", "Hiragino Kaku Gothic ProN"]) expect(font).toContain(f);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("language").getByRole("radio", { name: "한국어" }).click();
   expect(await page.evaluate(() => document.documentElement.lang)).toBe("ko");
   await expect(page.getByTestId("settings-nav-general")).toHaveText("일반");
@@ -120,7 +120,7 @@ for (const width of [1280, 900]) {
   test(`every Settings page reads in Chinese at ${width}px, with no sideways overflow`, async ({ page }) => {
     await page.setViewportSize({ width, height: 820 });
     await openZh(page);
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await expect(page.locator(".head-title")).toHaveText("设置");
     // Providers (item 74: the coding agents, your own agents and the accounts), the bots, General, Shortcuts (item 99), Computer and
     // Artifacts (item 83)
@@ -150,7 +150,7 @@ for (const width of [1280, 900]) {
 test("Enter that commits an IME composition does not save a rename or pick a model", async ({ page }) => {
   await openZh(page);
   // rename: composing Enter keeps the field open; a plain Enter saves
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-bot-kami").click();
   await page.getByTestId("rename").click();
   const field = page.getByTestId("rename-input");
@@ -187,11 +187,12 @@ test("a first run takes the language from the system; an install that already ra
   await p1.getByTestId("frun-continue").click();
   await p1.getByTestId("frun-skip").click();
   await homeOpen(p1);
-  await expect(p1.getByTestId("nav-settings")).toContainText("设置");
+  // the sidebar's New chat says it (the foot's row names the person since item 323, not Settings)
+  await expect(p1.getByTestId("menu-new")).toContainText("新聊天");
   // the setup does not come back, and the language stays as picked, changed in Settings
   await mock("mock.clearHistory", { bot: "kami" });
   await p1.reload();
-  await expect(p1.getByTestId("nav-settings")).toContainText("设置");
+  await expect(p1.getByTestId("menu-new")).toContainText("新聊天");
   await expect(p1.getByTestId("first-run")).toHaveCount(0);
   await expect(p1.getByTestId("onb-lang")).toHaveCount(0);
   await fresh.close();
@@ -201,14 +202,14 @@ test("a first run takes the language from the system; an install that already ra
   const p2 = await old.newPage();
   await p2.goto("/");
   await chatOpen(p2);
-  await expect(p2.getByTestId("nav-settings")).toContainText("Settings");
+  await expect(p2.getByTestId("menu-new")).toContainText("New chat");
   expect(await p2.evaluate(() => document.documentElement.lang)).toBe("en");
   await old.close();
 });
 
 test("dates follow the language: the bot page's 'since' and the usage reset times", async ({ page }) => {
   await openZh(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-bot-kami").click();
   const since = page.locator(".be-since");
   if (await since.count()) await expect(since).toHaveText(/^自 \d{4}年\d{1,2}月\d{1,2}日 起$/);

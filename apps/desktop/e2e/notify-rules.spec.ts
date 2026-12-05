@@ -4,7 +4,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, openChat, startDone } from "./start";
+import { chatOpen, openChat, startDone, settingsFromMenu } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -79,7 +79,7 @@ test("a bot error marks its chat but raises no notification by default", async (
 
 test("Also notify on errors brings the error notification back", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   const seg = page.getByTestId("notify-errors-seg");
   await expect(seg).toHaveAttribute("aria-checked", "false");
   await seg.click();
@@ -110,7 +110,7 @@ function bangkokClock(plusMin = 0): string {
 
 test("Hide details and Quiet hours are in Settings, kept, and a notification follows them", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   // the suite starts with quiet hours off (playwright.config.ts: the same start and end), and details shown
   await expect(page.getByTestId("set-hide-details")).toHaveAttribute("aria-checked", "false");
   await expect(page.getByTestId("set-quiet-start")).toHaveValue("00:00");
@@ -142,7 +142,7 @@ for (const theme of ["dark", "light"] as const) {
     test.skip(!SHOTS, "MANUT_SHOTS not set");
     await page.setViewportSize({ width: 1200, height: 800 });
     await open(page, theme);
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     const row = page.getByTestId("notify-errors-seg");
     await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
     await expect(row).toBeVisible();

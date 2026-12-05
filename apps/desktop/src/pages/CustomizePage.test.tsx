@@ -134,10 +134,10 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
     expect(count(html, 'data-testid="fact-confirm"')).toBe(1);
   });
 
-  it("has a box to tell Buddy something to remember, labelled, with a Remember button", async () => {
+  it("has a box to tell Manut something to remember, labelled, with a Remember button", async () => {
     const html = await drawDemo();
-    expect(html).toMatch(/<label[^>]*for="remember"[^>]*>Tell Buddy something to remember<\/label>/);
-    expect(html).toMatch(/<input[^>]*id="remember"[^>]*placeholder="Tell Buddy something to remember"/);
+    expect(html).toMatch(/<label[^>]*for="remember"[^>]*>Tell Manut something to remember<\/label>/);
+    expect(html).toMatch(/<input[^>]*id="remember"[^>]*placeholder="Tell Manut something to remember"/);
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*data-testid="remember-submit"[^>]*>Remember<\/button>/);
   });
 
@@ -759,7 +759,7 @@ describe("the owner's journey, through the page's own steps on the demo runtime"
     const html = draw(memoryPane(ready(facts)), routinesPane(ready([])));
     const known = words(between(html, "memory-known", "remember-form"));
     expect(known).toContain("Closed on Mondays");
-    expect(known).toContain("We ship on weekdays You told Buddy");
+    expect(known).toContain("We ship on weekdays You told Manut");
     expect(html).not.toContain('data-testid="memory-waiting"');
   });
 

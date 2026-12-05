@@ -6,7 +6,7 @@
 // Connected. The same sign-in is on the first run's Welcome and in Settings › General (first-run-sign-in.spec.ts, item 231).
 import { expect, test, type Page } from "@playwright/test";
 import { apiRequests, sentToSignIn, stubConnectedShell } from "./connectedShell";
-import { openHood } from "./start";
+import { openHood, settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 
@@ -36,7 +36,7 @@ test.beforeEach(async ({ page }) => {
 /** Settings › Developer, as a person gets there: the account row, then Under the hood and Developer in Settings' list. */
 async function openDeveloper(page: Page) {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await openHood(page);
   await page.getByTestId("settings-nav-developer").click();
   await expect(page.getByTestId("dev-email")).toBeVisible();

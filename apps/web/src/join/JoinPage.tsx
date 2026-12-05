@@ -1,18 +1,23 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, useApiSetup, type JoinAnswer } from "../api";
-import { CodeStep, EmailStep } from "../signin/CodeSteps";
+import { CodeForm, EmailForm } from "../signin/CodeSteps";
 import { useCodeSignIn } from "../signin/useCodeSignIn";
-import { BrandMark, BrokenLinkIcon, CheckIcon, ClockIcon, CloudOffIcon, PeopleIcon, useColorScheme } from "../ui/marks";
-import { Loading, Notice, OWNER_CARD as CARD, OWNER_MAIN } from "../ui/owner";
+import { ActionButton, ActionLink, LinkActions, LinkCard, LinkPage } from "../ui/link";
+import { linkLocale } from "../ui/locale";
+import { CheckIcon } from "../ui/marks";
 import { visitDeviceId } from "./code";
 import { joinStrings, type JoinStrings } from "./strings";
 
 /// The page an invite link opens (`/join/{token}`, docs/people.md, "Invites"). The person signs in with a code sent to
-/// their email, the page accepts the invite with that sign-in, and it says what the answer means and what comes next.
+/// their email, the page accepts the invite with that sign-in, and it says what the answer means and what comes next. It is
+/// one centred card at every step and for every ending (item 331, docs/design/redesign/flows/weblinks.md, "Join link"):
+/// the Manut mark, one heading, the facts and one primary button, and a tab title of its own for each ending.
 ///
 /// The first screen cannot name the shop: the API names it, and its owner, only to a signed-in accept, and never the
 /// account an invite is for. So it says that someone invited the person to help, and asks them to sign in with the
-/// address the invite went to.
+/// address the invite went to. (The drawings name the inviter and the shop on the first screen, and offer Join there; that
+/// is the redesign's look for an API that would name them to anyone holding the link, which would let a guessed link
+/// reveal a shop. The page keeps the API's rule.)
 ///
 /// What the page holds, it holds in memory for this visit only: the sign-in's access token lives in a ref, never in
 /// `localStorage`, `sessionStorage`, a cookie or a URL, and a reload means signing in again. (The owner's app keeps a
@@ -39,10 +44,13 @@ type Step =
 /// The sign-in this visit made: the address it is for, and the access token the accept is sent with.
 type HeldSignIn = { email: string; accessToken: string };
 
+/// The owner's web app, where a helper can carry on in the browser: a page of its own, signed in there as the app does.
+const APP_PATH = "/app/";
+
 export function JoinPage({ token }: { token: string }) {
   const { api, mode } = useApiSetup();
-  const s = joinStrings();
-  const scheme = useColorScheme();
+  const locale = linkLocale();
+  const s = joinStrings(locale);
   const [step, setStep] = useState<Step>({ name: "signIn" });
   const [deviceId] = useState(visitDeviceId);
   const held = useRef<HeldSignIn | null>(null);
@@ -57,10 +65,6 @@ export function JoinPage({ token }: { token: string }) {
     onSignedIn: () => void accept(),
     onOff: () => setStep({ name: "off" }),
   });
-
-  useEffect(() => {
-    document.title = s.documentTitle;
-  }, [s]);
 
   // Leaving the page while signed in ends the sign-in: nothing else would ever use it.
   useEffect(
@@ -115,131 +119,154 @@ export function JoinPage({ token }: { token: string }) {
     setStep({ name: "signIn" });
   }
 
-  let body: ReactNode;
+  // The card, and the title of the tab it is in: the page's own while the person signs in, and each ending's heading.
+  let title: string = s.documentTitle;
+  let card: ReactNode;
   switch (step.name) {
     case "signIn":
-      body = flow.step.name === "email" ? (
-        <EmailStep s={s} flow={flow} title={s.inviteTitle} body={s.inviteBody} titleId="invite-title" idPrefix="join" />
-      ) : (
-        <CodeStep s={s} flow={flow} practice={mode === "fake"} titleId="code-title" idPrefix="join" />
-      );
+      card =
+        flow.step.name === "email" ? (
+          <LinkCard key="email" title={s.inviteTitle}>
+            <EmailForm s={s} flow={flow} body={s.inviteBody} idPrefix="join" autoFocus />
+          </LinkCard>
+        ) : (
+          <LinkCard key="code" title={s.codeTitle}>
+            <CodeForm s={s} flow={flow} practice={mode === "fake"} idPrefix="join" />
+          </LinkCard>
+        );
       break;
     case "joining":
-      body = (
-        <>
-          <SignedIn s={s} email={step.email} />
-          <Loading label={s.joining} />
-        </>
+      title = s.checking;
+      card = (
+        <LinkCard key="checking" title={s.checking} ring>
+          <p className="mut">{s.signedInAs(step.email)}</p>
+        </LinkCard>
       );
       break;
     case "joinError":
-      body = (
-        <>
-          <SignedIn s={s} email={step.email} />
-          <Notice icon={<CloudOffIcon />} title={s.joinFailedTitle} body={s.joinFailed}>
-            <button type="button" className="btn" style={{ minHeight: 44 }} onClick={() => void accept()}>
+      title = s.joinFailedTitle;
+      card = (
+        <LinkCard key="error" title={s.joinFailedTitle}>
+          <p className="mut">{s.signedInAs(step.email)}</p>
+          <p>{s.joinFailed}</p>
+          <LinkActions>
+            <ActionButton kind="primary" autoFocus onClick={() => void accept()}>
               {s.tryAgain}
-            </button>
-          </Notice>
-        </>
+            </ActionButton>
+          </LinkActions>
+        </LinkCard>
       );
       break;
     case "off":
-      body = <Notice icon={<CloudOffIcon />} title={s.offTitle} body={s.offBody} />;
+      title = s.offTitle;
+      card = (
+        <LinkCard key="off" title={s.offTitle}>
+          <p>{s.offBody}</p>
+        </LinkCard>
+      );
       break;
-    case "answered":
-      body = <Answer s={s} answer={step.answer} email={step.email} onSwitch={switchAccount} />;
+    case "answered": {
+      const view = answerView(s, step.answer, step.email, switchAccount);
+      title = view.title;
+      card = view.card;
       break;
+    }
   }
 
-  const shopName = step.name === "answered" && "shop" in step.answer ? step.answer.shop.name : null;
   return (
-    <div className="r" data-t={scheme} style={{ minHeight: "100vh" }}>
-      <main className="col" style={OWNER_MAIN}>
-        <header style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <BrandMark />
-          <div style={{ minWidth: 0, lineHeight: 1.3 }}>
-            <div style={{ fontWeight: 600 }}>{shopName ?? s.brand}</div>
-            {shopName && (
-              <div className="mut" style={{ fontSize: 12.5 }}>
-                {s.brand}
-              </div>
-            )}
-          </div>
-        </header>
-        <h1 className="vh">{s.documentTitle}</h1>
-        {mode === "fake" && (
-          <div className="banner info" role="note">
-            <span className="grow">{s.practiceMode}</span>
-          </div>
-        )}
-        <div aria-live="polite" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {body}
-        </div>
-      </main>
-    </div>
+    <LinkPage title={title} locale={locale} practice={mode === "fake" ? s.practiceMode : null}>
+      {card}
+    </LinkPage>
   );
 }
 
-function SignedIn({ s, email }: { s: JoinStrings; email: string }) {
-  return (
-    <div className="banner ok" role="status">
-      <span className="grow">{s.signedInAs(email)}</span>
-    </div>
-  );
-}
-
-function Answer({ s, answer, email, onSwitch }: { s: JoinStrings; answer: ShownAnswer; email: string; onSwitch: () => void }) {
+/// What an invite's answer is: its heading, which is also its tab's title, and the card that says it.
+function answerView(
+  s: JoinStrings,
+  answer: ShownAnswer,
+  email: string,
+  onSwitch: () => void,
+): { title: string; card: ReactNode } {
   switch (answer.answer) {
-    case "joined":
-      return (
-        <article className="box pop" style={CARD} aria-labelledby="joined-title">
-          <div>
-            <span className="tag ok">
-              <CheckIcon />
-              {s.joinedTag}
-            </span>
-          </div>
-          <h2 className="big" id="joined-title">
-            {s.joinedTitle(answer.shop.name)}
-          </h2>
-          <p style={{ margin: 0 }}>{s.joinedBody(answer.shop.ownerName)}</p>
-          <h3 style={{ margin: "4px 0 0", fontSize: 15, fontWeight: 600 }}>{s.nextTitle}</h3>
-          <p style={{ margin: 0 }}>{s.nextBody(email, answer.shop.name)}</p>
-          <p className="hint" style={{ margin: 0 }}>
-            {s.joinedHint}
-          </p>
-        </article>
-      );
+    case "joined": {
+      const title = s.joinedTitle(answer.shop.name);
+      return {
+        title,
+        card: (
+          <LinkCard
+            key="joined"
+            title={title}
+            tag={
+              <span className="tag ok">
+                <CheckIcon />
+                {s.joinedTag}
+              </span>
+            }
+          >
+            <p>{s.joinedBody(answer.shop.ownerName)}</p>
+            <div>
+              <h2 className="lc-sub">{s.nextTitle}</h2>
+              <p>{s.nextBody(email, answer.shop.name)}</p>
+            </div>
+            <p className="hint">{s.joinedHint}</p>
+            <LinkActions>
+              <ActionLink kind="primary" href={APP_PATH} autoFocus>
+                {s.continueInBrowser}
+              </ActionLink>
+            </LinkActions>
+          </LinkCard>
+        ),
+      };
+    }
     case "wrong_account": {
       const line = answer.invitedOn === "line";
-      return (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <div className="banner warn" role="alert">
-            <span className="grow">
-              {line ? s.wrongLineTitle(answer.shop.name, email) : s.wrongEmailTitle(answer.shop.name, email)}
-            </span>
-          </div>
-          <p className="hint" style={{ margin: 0 }}>
-            {line ? s.wrongLineHint(answer.shop.ownerName) : s.wrongEmailHint(answer.shop.ownerName)}
-          </p>
-          <div>
-            <button type="button" className="btn" style={{ minHeight: 44 }} onClick={onSwitch}>
-              {s.switchAccount}
-            </button>
-          </div>
-        </div>
-      );
+      const title = line ? s.wrongLineTitle(answer.shop.name) : s.wrongEmailTitle(answer.shop.name);
+      return {
+        title,
+        card: (
+          <LinkCard key="wrong-account" title={title}>
+            <p>{s.signedInAs(email)}</p>
+            <p className="hint">{line ? s.wrongLineHint(answer.shop.ownerName) : s.wrongEmailHint(answer.shop.ownerName)}</p>
+            <LinkActions>
+              <ActionButton kind="primary" autoFocus onClick={onSwitch}>
+                {s.switchAccount}
+              </ActionButton>
+            </LinkActions>
+          </LinkCard>
+        ),
+      };
     }
     case "expired":
-      return <Notice icon={<ClockIcon />} title={s.expiredTitle} body={s.expiredBody} />;
+      return ending("expired", s.expiredTitle, s.expiredBody);
     case "revoked":
-      return <Notice icon={<BrokenLinkIcon />} title={s.revokedTitle} body={s.revokedBody} />;
+      return ending("revoked", s.revokedTitle, s.revokedBody);
     case "already_used":
-      return <Notice icon={<PeopleIcon />} title={s.usedTitle} body={s.usedBody} />;
+      return ending(
+        "already-used",
+        s.usedTitle,
+        s.usedBody,
+        <LinkActions>
+          <ActionLink kind="primary" href={APP_PATH} autoFocus>
+            {s.openManut}
+          </ActionLink>
+        </LinkActions>,
+      );
     case "helper_limit":
-      return <Notice icon={<PeopleIcon />} title={s.fullTitle} body={s.fullBody} />;
+      return ending("full", s.fullTitle, s.fullBody);
     case "unknown":
-      return <Notice icon={<BrokenLinkIcon />} title={s.unknownTitle} body={s.unknownBody} />;
+      return ending("unknown", s.unknownTitle, s.unknownBody);
   }
+}
+
+/// An ending that names no shop and no one: its heading, one plain sentence, and what to do next when there is something.
+function ending(key: string, title: string, body: string, actions?: ReactNode): { title: string; card: ReactNode } {
+  return {
+    title,
+    card: (
+      <LinkCard key={key} title={title}>
+        <p>{body}</p>
+        {actions}
+      </LinkCard>
+    ),
+  };
 }

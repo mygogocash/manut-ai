@@ -1,6 +1,7 @@
 // One Mac and its relay for a test: the real RemoteMac with a keyring in memory, a fake relay, chats a test controls and
 // a clock it moves by hand.
 import type { DoorShell } from "../door";
+import type { CoreGate } from "../coreGate";
 import type { RelyingParty } from "@manut/remote-channel";
 import { expect } from "vitest";
 import { RemoteMac, type RemoteSnapshot } from "../host";
@@ -28,7 +29,7 @@ export async function waitFor(check: () => boolean, rounds = 400): Promise<void>
   throw new Error("waited too long");
 }
 
-export function macHarness(options: { origin?: string | null; door?: DoorShell; localDoor?: DoorShell<string[]>; pushes?: Record<string, string>; work?: MachineWork; terminals?: MachineTerminals; moves?: MachineMoves; views?: MachineViews; simulators?: MachineSimulators; hooks?: HookDesk; settles?: HookSettleStore } = {}) {
+export function macHarness(options: { origin?: string | null; door?: DoorShell; localDoor?: DoorShell<string[]>; pushes?: Record<string, string>; work?: MachineWork; terminals?: MachineTerminals; moves?: MachineMoves; views?: MachineViews; simulators?: MachineSimulators; hooks?: HookDesk; settles?: HookSettleStore; core?: CoreGate } = {}) {
   const relay = new FakeRelay();
   const clock = new ManualClock();
   const keyring = memoryKeyring();
@@ -57,6 +58,7 @@ export function macHarness(options: { origin?: string | null; door?: DoorShell; 
     ...(options.localDoor ? { localDoor: options.localDoor } : {}),
     ...(options.hooks ? { hooks: options.hooks } : {}),
     ...(options.settles ? { settles: options.settles } : {}),
+    ...(options.core ? { core: options.core } : {}),
   });
   const views: RemoteSnapshot["pairing"][] = [];
   remote.subscribe((s) => {

@@ -9,13 +9,14 @@
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import "./mission.css";
 import { hhmm, monthDay } from "../app/time";
+import { memberName } from "../lib/lead";
 import { t, type Key } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
 import { OWNER, ACTIVITY_KINDS, type ActivityEvent, type ActivityKind, type OlderState } from "../runtime/mission";
 import { selectSidebarBots, getStore, useStore } from "../state/store";
 import { MenuIcon, SearchGlyph } from "../sidebar/menuIcons";
-import { Avatar } from "../ui";
+import { Avatar, PersonFace } from "../ui";
 import {
   ALL,
   EXPORT_START,
@@ -625,7 +626,7 @@ export function ActivityPage() {
   }, [reads, helped?.id]);
 
   const listed = selectSidebarBots(s);
-  const nameOf = (who: string) => (who === OWNER ? t("act.you") : (s.bots.find((b) => b.name === who)?.display_name ?? who));
+  const nameOf = (who: string) => (who === OWNER ? t("act.you") : memberName(s.bots, who));
   const owner = [s.ui.shop.person, s.ui.shop.shop].filter(Boolean).join(", ");
   const people: Person[] = [...listed.map((b) => ({ id: b.name, label: b.display_name })), { id: OWNER, label: t("act.you") }];
 
@@ -636,7 +637,7 @@ export function ActivityPage() {
       filters={filters}
       onFilter={onFilter}
       people={people}
-      face={(who) => (who === OWNER ? <span className="own">{(s.ui.shop.person || t("act.you")).slice(0, 1).toUpperCase()}</span> : <Avatar bot={who} size={24} />)}
+      face={(who) => (who === OWNER ? <PersonFace id={null} size={24} /> : <Avatar bot={who} size={24} />)}
       person={(who) => (who === OWNER ? { name: t("act.you"), role: owner } : { name: nameOf(who), role: s.bots.find((b) => b.name === who)?.description ?? "" })}
       pickedId={picked}
       onPick={setPicked}
