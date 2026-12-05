@@ -76,6 +76,17 @@ describe("which machine can take a thread at all", () => {
     const other: Candidate = { ...base, id: "b", name: "Air" };
     expect(pickMachine([base, other], project, "claude")?.machine).toBe(other);
   });
+
+  it("with a simulator need, picks only a machine that says it has those tools, and an unsaid one is left out (item 277b)", () => {
+    const ios: Candidate = { ...base, id: "i", name: "Zed", tools: { ios: true, android: false } };
+    const android: Candidate = { ...base, id: "a", name: "Yan", tools: { ios: false, android: true } };
+    const silent: Candidate = { ...base, id: "s", name: "Abe" };
+    expect(pickMachine([silent, android, ios], project, "claude", "ios")?.machine.id).toBe("i");
+    expect(pickMachine([silent, ios, android], project, "claude", "android")?.machine.id).toBe("a");
+    expect(pickMachine([silent, ios], project, "claude", "android")).toBeNull();
+    // without a need the tools play no part: the name decides, as before
+    expect(pickMachine([ios, android, silent], project, "claude")?.machine.id).toBe("s");
+  });
 });
 
 describe("a machine kept for this project", () => {

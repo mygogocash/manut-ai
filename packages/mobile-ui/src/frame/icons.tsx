@@ -51,6 +51,20 @@ export const StopIcon = () => (
   </Icon>
 );
 
+/** Home, the shell's first tab (item 336). */
+export const HomeIcon = () => (
+  <Icon>
+    <path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1Z" />
+  </Icon>
+);
+
+/** Back, where a page was opened from another (item 336). */
+export const BackIcon = () => (
+  <Icon>
+    <path d="M15 5l-7 7 7 7" />
+  </Icon>
+);
+
 export const CloseIcon = () => (
   <Icon>
     <path d="M6 6l12 12M18 6 6 18" />
