@@ -77,7 +77,7 @@ describe("what a changed file needs", () => {
   it("runs the phone's and the web's jobs for the shared mobile views, and none of the desktop's (item 335b)", () => {
     for (const path of ["packages/mobile-ui/src/frame/PhoneFrame.tsx", "packages/mobile-ui/src/frame/frame.css",
       "packages/mobile-ui/test/boundaries.test.ts", "packages/mobile-ui/package.json"]) {
-      assert.deepEqual(on(areasOf([path])), ["packages", "phones", "typecheck", "web"], path);
+      assert.deepEqual(on(areasOf([path])), ["api", "packages", "phones", "typecheck", "web"], path);
     }
     // A package the desktop imports still runs the desktop's jobs, beside the mobile views or alone.
     for (const path of ["packages/ui-kit/src/marks.tsx", "packages/format/src/index.ts", "packages/machine-client/src/remote.ts"]) {
