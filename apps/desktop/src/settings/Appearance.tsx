@@ -11,7 +11,7 @@ import { useReducedMotion, useResolvedTheme } from "../app/theme";
 import { Modes, Toggle } from "./window/controls";
 import { t, tx, type Key } from "../i18n";
 import { ratioText } from "../theme/colour";
-import { freeName, MAX_THEMES, newThemeId, putTheme, removeTheme, useThemes } from "../theme/library";
+import { freeName, MAX_THEMES, newThemeId, putTheme, removeTheme, themeBehind, useThemes } from "../theme/library";
 import { BRAND_ID, cleanName, copyOf, editKind, fullColors, kindsOf, ROLE_TOKEN, ROLES, withColour, type Band, type Kind, type Role, type Shortfall, type UserTheme } from "../theme/themes";
 import { importVsCode, VSCODE_MAX_BYTES, type ImportRefusal } from "../theme/vscode";
 import { SavedRow } from "./window/SavedRow";
@@ -289,15 +289,16 @@ function ColoursSelect({ value, themes, onPick }: { value: string; themes: reado
  *     so the field keeps it, and the row says "Couldn't save. This computer would not keep it. Try again.", as for every setting this
  *     computer would not keep, and not "Saved" for a name that the next start will not have (CodeRabbit on #478). Enter again, or
  *     leaving the field again, is that try: the library holds the name already, so without it the same name would look like no change.
+ *     The library is what remembers that its copy is behind (`themeBehind`), not this field, so the try is still there when the window
+ *     was closed and opened again, which draws the field anew (CodeRabbit on #478).
  *  The editor is drawn again for each theme (its key) and only this field renames it, so the field holds the name. */
 function ThemeNameField({ theme }: { theme: UserTheme }) {
   const run = useRowSave();
   const [name, setName] = useState(theme.name);
-  // the library holds a name that its copy on this computer does not have, so the next time the field is left is a try to write it again
-  const behind = useRef(false);
   const rename = () => {
     const next = cleanName(name);
-    if (!next || (next === theme.name && !behind.current)) return setName(theme.name);
+    // the same name is no change, unless the library holds it and its copy on this computer does not have it: that is a try to write it again
+    if (!next || (next === theme.name && !themeBehind(theme.id))) return setName(theme.name);
     setName(next);
     // a refusal changed nothing, so the old name goes back; a name that was taken and not kept stays, since it is the one the app now uses
     let refused = false;
@@ -308,7 +309,6 @@ function ThemeNameField({ theme }: { theme: UserTheme }) {
           refused = true;
           throw new Error(refusalWords({ kind: r.why === "many" ? "many" : "parse" }));
         }
-        behind.current = !r.kept;
         if (!r.kept) throw new Error(t("set.saveNotKept"));
       },
       () => {

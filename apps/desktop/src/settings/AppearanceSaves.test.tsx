@@ -413,6 +413,84 @@ describe("Settings > Appearance, used", () => {
         expect(whyOf("theme-name")).toBeNull();
       });
 
+      // The try that the words ask for must not depend on the field that said them (CodeRabbit on #478): closing the Settings window and
+      // opening it again draws every field anew, and the field then holds the name the library uses, which it has no memory of having tried.
+      describe("after the Settings window was closed and opened again", () => {
+        const onClose = vi.fn();
+        /** What App.tsx does when Settings closes and opens: the window and every field in it are gone, and drawn again. */
+        const reopen = () => {
+          act(() => root.render(null));
+          act(() =>
+            root.render(
+              <SettingsWindow onClose={onClose}>
+                <Appearance />
+              </SettingsWindow>,
+            ),
+          );
+        };
+        beforeEach(() => {
+          act(() =>
+            root.render(
+              <SettingsWindow onClose={onClose}>
+                <Appearance />
+              </SettingsWindow>,
+            ),
+          );
+        });
+
+        it("still takes the try: Enter in the field writes the name the library holds, and Saved is said once it is kept", () => {
+          storage.shut = true;
+          type(field(), "Harbor Day");
+          key(field(), "Enter");
+          expect(whyOf("theme-name")?.textContent).toBe(NOT_KEPT);
+          reopen();
+          // the name in use is in the new field, and no row has said anything yet
+          expect(field().value).toBe("Harbor Day");
+          expect(markOf("theme-name").textContent).toBe("");
+          expect(whyOf("theme-name")).toBeNull();
+          // the computer still refuses: the same words, not Saved, not silence
+          focus();
+          key(field(), "Enter");
+          expect(whyOf("theme-name")?.textContent).toBe(NOT_KEPT);
+          expect(stored()).toBe("Harbor Night");
+          // it takes the write now
+          storage.shut = false;
+          key(field(), "Enter");
+          expect(whyOf("theme-name")).toBeNull();
+          expect(markOf("theme-name").textContent).toBe("Saved");
+          expect(stored()).toBe("Harbor Day");
+        });
+
+        it("takes it on leaving the field as well, and only once: when the name is kept, the window opened again finds nothing to try", () => {
+          storage.shut = true;
+          type(field(), "Harbor Day");
+          leave(field());
+          storage.shut = false;
+          reopen();
+          focus();
+          leave(field());
+          expect(markOf("theme-name").textContent).toBe("Saved");
+          expect(stored()).toBe("Harbor Day");
+          act(() => void vi.advanceTimersByTime(2000));
+          reopen();
+          focus();
+          leave(field());
+          expect(markOf("theme-name").textContent).toBe("");
+          expect(whyOf("theme-name")).toBeNull();
+        });
+
+        it("has no try waiting for a name that was kept the first time", () => {
+          type(field(), "Harbor Day");
+          leave(field());
+          expect(markOf("theme-name").textContent).toBe("Saved");
+          reopen();
+          focus();
+          leave(field());
+          expect(markOf("theme-name").textContent).toBe("");
+          expect(whyOf("theme-name")).toBeNull();
+        });
+      });
+
       it("puts the name in force back on Esc, not the one that was not kept at the start, and a different name is a try of its own", () => {
         storage.shut = true;
         type(field(), "Harbor Day");

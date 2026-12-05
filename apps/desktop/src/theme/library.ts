@@ -38,11 +38,16 @@ function load(): UserTheme[] {
 
 let themes: readonly UserTheme[] = load();
 const listeners = changes();
+/** The themes whose copy on this computer is behind what memory holds: each was last changed by a write that the storage refused, and no
+ *  write has gone through since. The library is the one place that knows, so a field that is drawn again (the Settings window closed and
+ *  opened) can still tell that its theme's name is a try that is waiting to be made again (CodeRabbit on #478). */
+const behind = new Set<string>();
 
 /** Make `next` the themes, and write the copy on this computer. The themes in memory are the library's one authority, so they change
  *  whether or not the copy could be written; this says whether it was (false: no storage, a full one, or one that refuses), for the
- *  caller that tells the person something was kept. */
-function save(next: readonly UserTheme[]): boolean {
+ *  caller that tells the person something was kept. `changed` is the theme this write is for: when the copy is not written, that is the
+ *  one left behind. A write that goes through writes every theme, so it catches the copy up for all of them. */
+function save(next: readonly UserTheme[], changed?: string): boolean {
   themes = next;
   let written = false;
   try {
@@ -54,12 +59,17 @@ function save(next: readonly UserTheme[]): boolean {
   } catch {
     /* no storage, or full: the themes hold for this run */
   }
+  if (written) behind.clear();
+  else if (changed !== undefined) behind.add(changed);
   listeners.emit();
   return written;
 }
 
 export const allThemes = (): readonly UserTheme[] => themes;
 export const themeById = (id: string): UserTheme | null => themes.find((t) => t.id === id) ?? null;
+/** The theme's copy on this computer is behind what the app uses: the last write for it was refused, and none has gone through since.
+ *  False for a theme that was never changed this run, for one removed, and after every write that went through. */
+export const themeBehind = (id: string): boolean => behind.has(id);
 export const useThemes = (): readonly UserTheme[] => useSyncExternalStore(listeners.subscribe, allThemes, allThemes);
 
 /** Add a theme, or change the one with its id. Refused when the list is full and the theme is new, or when the theme does
@@ -74,12 +84,15 @@ export function putTheme(t: UserTheme): { ok: true; kept: boolean } | { ok: fals
   if (!clean) return { ok: false, why: "invalid" };
   const at = themes.findIndex((o) => o.id === t.id);
   if (at < 0 && themes.length >= MAX_THEMES) return { ok: false, why: "many" };
-  const kept = save(at < 0 ? [...themes, clean] : themes.map((o, i) => (i === at ? clean : o)));
+  const kept = save(at < 0 ? [...themes, clean] : themes.map((o, i) => (i === at ? clean : o)), clean.id);
   return { ok: true, kept };
 }
 
 export function removeTheme(id: string): void {
-  if (themes.some((t) => t.id === id)) save(themes.filter((t) => t.id !== id));
+  if (!themes.some((t) => t.id === id)) return;
+  // a theme that is gone has no copy to be behind; the write for it that follows still tells the others
+  behind.delete(id);
+  save(themes.filter((t) => t.id !== id));
 }
 
 /** A new theme's id, never one in use. */
@@ -104,5 +117,7 @@ export function freeName(base: string): string {
 /** Tests: read the themes again from storage. */
 export function reloadThemes(): void {
   themes = load();
+  // memory is what the copy holds again, so none is behind
+  behind.clear();
   listeners.emit();
 }
