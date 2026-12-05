@@ -12,6 +12,7 @@ import { LOADING, type Load } from "../pages/load";
 import { JobView, jobQuestion, REDO_IDLE, settledRedo, type JobViewProps, type StopProps } from "./JobCanvas";
 import { REPLAY_START, routineFormFor, WRONG_START, type WrongUi } from "../pages/jobActions";
 import { ROUTINES_START } from "../pages/routines";
+import { withoutTags } from "../withoutTags";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
@@ -23,8 +24,7 @@ async function demoJob(id: string): Promise<Job> {
 }
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&gt;/g, ">")

@@ -4,8 +4,9 @@
 // server, and that page talks to the worker's own bridge, which records its calls and no one else's.
 import { expect, test } from "@playwright/test";
 import { chatOpen } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);

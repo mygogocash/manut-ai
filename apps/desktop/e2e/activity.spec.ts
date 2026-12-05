@@ -4,8 +4,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { chatOpen } from "./start";
 import { tokenColor } from "./tokens";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS_DIR || "test-results/activity-shots";
 
 test.use({ colorScheme: "dark" });

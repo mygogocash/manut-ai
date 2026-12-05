@@ -7,10 +7,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { SOURCE_DEFAULTS } from "../lib/sourceControl";
 import { ProjectSourceView, type ProjectSourceViewProps } from "./ProjectSource";
+import { withoutTags } from "../withoutTags";
 
 const base: ProjectSourceViewProps = { projects: [], project: null, own: {}, all: SOURCE_DEFAULTS, onProject: () => {}, onFlag: () => {}, onMethod: () => {} };
 const draw = (over: Partial<ProjectSourceViewProps> = {}) => renderToString(createElement(ProjectSourceView, { ...base, ...over }));
-const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const text = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 
 afterEach(() => setLang("en"));
 

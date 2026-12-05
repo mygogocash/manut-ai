@@ -273,6 +273,21 @@ describe("Mission Control", () => {
       templates: [],
     });
   });
+
+  it("says a pause stops jobs at their next safe point when the API says so, and marks a job whose request waits", async () => {
+    const running = workerTaskJson({ id: "task-reply", member: "nam", claimedAt: NOW - 20_000, finishedAt: null, draft: null });
+    const { req } = await opened({
+      tasks: [...(work().tasks ?? []), running],
+      team: { paused: false, since: null, members: ["ton", "pim", "nam"], jobs: "safe_point" },
+    });
+    const state = await req("team.state", {});
+    expect(state.holds).toBe("jobs");
+    // Pim's post goes on to its next safe point; Nam's reply has a request in Needs you, which a pause never cancels
+    expect(state.running).toEqual([
+      { id: "worker-task-pim", title: "A post", bot: "pim", out: null },
+      { id: "task-reply", title: expect.any(String), bot: "nam", out: null, waiting: true },
+    ]);
+  });
 });
 
 describe("choosing the team (item 237e)", () => {

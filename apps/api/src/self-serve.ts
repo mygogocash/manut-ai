@@ -30,8 +30,10 @@
 /// so nothing it asks for is sent to a model or spent on the owner's key. The answer says so (`teamWaits`).
 
 import type { ShopTemplate } from "@manut/shop-templates";
+import { macMakeSource } from "./approval-link";
 import type { AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
+import { relaySourceGroup } from "./relay";
 import { bearer, hasExactly, newOwnerSession, openOwnerSession, sessionOf, signedInPerson, type PeopleEnv } from "./people";
 import { keptName } from "./people-store";
 import { newShopTenant, writeNewShop, type PilotEnv } from "./pilot";
@@ -42,6 +44,8 @@ import { beginMake, finishMadeShop, releaseMadeShop, SHOPS_MADE_LIMIT, twice } f
 export type SelfServeEnv = PeopleEnv & PilotEnv & {
   /// Sign-ups are open only while this is exactly "on". Unset in every environment until the owner opens them.
   SELF_SERVE_SHOPS?: string;
+  /// The secret a make's source is tagged under (approval-link.ts, `macMakeSource`). Unusable, nothing is made.
+  APPROVAL_LINK_SECRET?: string;
 };
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -69,7 +73,22 @@ function templateOf(value: unknown): ShopTemplate | null | undefined {
 /// `POST /v1/shops/new` with exactly `{ name, ownerName, template }`, and the person's own signed-in session (Apple's or
 /// email's; a shop session, a helper's or the operator key is no one signed in). The order is: sign-ups open (403), who is
 /// asking (401), the method (405), the body (400), the names and the template (400), then the account's limit (409).
-export async function newShopRoute(request: Request, env: SelfServeEnv): Promise<Response> {
+export function newShopRoute(request: Request, env: SelfServeEnv): Promise<Response> {
+  return makeOwnShop(request, env, false);
+}
+
+/// `POST /v1/shops/first` with exactly `{ name, ownerName }`: the workspace signing in makes for a person who has none
+/// (docs/pilot-api.md, "Your first workspace"; docs/decisions/305-self-serve-signup.md). The app asks for it right after a
+/// sign-in finds the person in no workspace, so nobody waits for an operator or a link code. It is `POST /v1/shops/new`
+/// with no template and one more rule, decided in the same AuthObject transaction as the slot: a person already in a
+/// listed workspace, as owner or helper, or with a make of their own still counting, is refused 409 `has_workspace` and
+/// nothing is made. Asking again with the same names after a try that stopped part way finishes that workspace, so two
+/// devices signing in at once land in the same one. Every limit of `/new` holds, the source's day included.
+export function firstShopRoute(request: Request, env: SelfServeEnv): Promise<Response> {
+  return makeOwnShop(request, env, true);
+}
+
+async function makeOwnShop(request: Request, env: SelfServeEnv, first: boolean): Promise<Response> {
   // Closed: nothing is read, not even who is asking, so the route costs nothing and says nothing more while it is off.
   if (!signUpsOpen(env)) return json({ error: "sign_ups_closed" }, 403);
   const person = await signedInPerson(bearer(request), env);
@@ -78,27 +97,42 @@ export async function newShopRoute(request: Request, env: SelfServeEnv): Promise
   const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   const body = parsed.value;
-  // Exactly these three: an owner, a tenant, a role or a price is refused rather than dropped, so a client's claim never
-  // even looks as if it were read.
-  if (!isRecord(body) || !hasExactly(body, ["name", "ownerName", "template"])) return json({ error: "invalid_request" }, 400);
+  // Exactly these fields: an owner, a tenant, a role or a price is refused rather than dropped, so a client's claim never
+  // even looks as if it were read. A first workspace has no template: the person picks a kind later, if ever.
+  const fields = first ? ["name", "ownerName"] : ["name", "ownerName", "template"];
+  if (!isRecord(body) || !hasExactly(body, fields)) return json({ error: "invalid_request" }, 400);
   // A name as people-store.ts keeps a helper's: no outer spaces, 1 to 80 characters, no control characters, so a name a
   // stranger typed can never break a line in the console or a log.
   const name = keptName(body.name);
   if (!name) return json({ error: "invalid_name" }, 400);
   const ownerName = keptName(body.ownerName);
   if (!ownerName) return json({ error: "invalid_owner_name" }, 400);
-  const template = templateOf(body.template);
+  const template = first ? null : templateOf(body.template);
   if (template === undefined) return json({ error: "unknown_template" }, 400);
+  // Every make is counted against where it came from, as a tag under the secret and never the address (approval-link.ts,
+  // `macMakeSource`). The ingress gate refuses a source it cannot read while sign-ups are open, so a missing one here is
+  // a Worker that cannot count, and nothing is made.
+  const group = relaySourceGroup(request.headers.get("cf-connecting-ip"));
+  let source: string;
+  try {
+    if (!group) throw new Error("no_source");
+    source = await macMakeSource(env.APPROVAL_LINK_SECRET, group);
+  } catch {
+    return json({ error: "shop_unavailable" }, 503);
+  }
 
   const candidate = newShopTenant();
   // The make goes on the journal and takes one of the person's slots in one transaction, before anything of the shop is
   // written. If this same shop is already on the journal, an earlier try stopped part way and this one finishes it.
   const begun = await beginMake(env, { tenant: candidate, name, ownerName, template: template?.id ?? null,
-    subject: person.tenant });
+    subject: person.tenant, source, ...(first ? { first: true as const } : {}) });
   if (begun === "too_many") return json({ error: "too_many_shops", limit: SHOPS_MADE_LIMIT }, 409);
-  // The day's sign-ups are full, all accounts together: nothing was reserved or written.
+  // Already somewhere to land, or another make of theirs is still counting: nothing was reserved or written, and the person's
+  // list has the workspace once that make ends (the desktop asks again while it does not).
+  if (begun === "has_workspace") return json({ error: "has_workspace" }, 409);
+  // The day's sign-ups are full, all accounts together or from this source: nothing was reserved or written.
   if (begun !== null && "full" in begun) {
-    return Response.json({ error: "sign_ups_full", retryAfter: begun.full },
+    return Response.json({ error: begun.fromHere ? "too_many_from_here" : "sign_ups_full", retryAfter: begun.full },
       { status: 429, headers: { "retry-after": String(begun.full) } });
   }
   // A failure whose slot may have been taken all the same (only the answer was lost) gives it back, as every failure below does.

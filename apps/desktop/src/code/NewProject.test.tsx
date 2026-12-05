@@ -7,8 +7,9 @@ import { LANGS, setLang, t } from "../i18n";
 import { askRepo, cannotStop, expandHome, nameFor, NewProjectView, projectWhy, tildeOf, type NewProjectViewProps, type NewStep } from "./NewProject";
 import { answerReviewAsk, resetReviewAsks } from "./reviewAsk";
 import type { NewProjectMade, RepoAsk } from "./source";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const HOME = "/home/you";
 const MADE: NewProjectMade = { folder: "/home/you/code/shop-site", name: "shop-site", existed: false };

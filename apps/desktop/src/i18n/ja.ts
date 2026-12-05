@@ -146,6 +146,7 @@ import { several } from "./ja/several";
 import { shops } from "./ja/shops";
 import { side } from "./ja/side";
 import { signin } from "./ja/signin";
+import { signup } from "./ja/signup";
 import { sims } from "./ja/sims";
 import { skills } from "./ja/skills";
 import { skl } from "./ja/skl";
@@ -338,6 +339,7 @@ export const ja: Record<Key, string> = {
   ...shops,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,

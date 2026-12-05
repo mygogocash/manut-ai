@@ -465,6 +465,13 @@ describe("the box", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
+  it("is locked until the chat is loaded, so a send never has an empty baseline", () => {
+    show(viewOf({ chat: "agent:7", open: openChat({ chat: "agent:7", loaded: false }) }), { chat: "agent:7", allowed: ["allow", "reply", "stop", "send"] });
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "hello" } });
+    expect((screen.getByTestId("chat-send") as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("is the web app's own message box, in a coding lane where the Mac lets this phone send", () => {
     show(viewOf({ chat: "agent:7", open: openChat({ chat: "agent:7" }) }), { chat: "agent:7", allowed: ["allow", "reply", "stop", "send"] });
     expect(document.querySelector(".pf-send")).not.toBeNull();
