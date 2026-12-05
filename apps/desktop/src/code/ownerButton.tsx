@@ -7,6 +7,7 @@
 // within it): when the lane shows a request it has no read of, when the lane's window is back, and when the owner presses "Check
 // again". Never because time has passed: time only takes the button back, through one local timer set for the moment the read the
 // button came from turns `PULLS_MAX_AGE` old, which draws the line again from that read and asks the host for nothing.
+import { Button } from "@manut/ui-kit";
 import { useCallback, useEffect, useState } from "react";
 import { t, type Key } from "../i18n";
 import { taskHost, type TaskHost } from "../tasks/host";
@@ -188,9 +189,9 @@ export function OwnerStepView({ next, step, open = false, onPress, onCheck, told
         </span>
       )}
       {button && (
-        <button type="button" className="btn dark ss-step-btn" aria-expanded={open} onClick={() => onPress(button)} data-testid="lane-step-button" data-step={button}>
+        <Button kind="primary" className="ss-step-btn" aria-expanded={open} onClick={() => onPress(button)} testId="lane-step-button" data-step={button}>
           {t(button === "merge" ? "lane.owner.merge" : "lane.owner.review")}
-        </button>
+        </Button>
       )}
     </>
   );
