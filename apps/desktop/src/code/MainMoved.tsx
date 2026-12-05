@@ -5,6 +5,7 @@
 // it under Kit's dial, read for the project's default base. `MainMovedView` takes everything it shows as props and uses no
 // hooks, so a test can draw it; `MainMoved` reads the git and sends the ask, to the row's own lane first (`lane`).
 import "./kit.css";
+import { Button } from "@manut/ui-kit";
 import { useEffect, useState, useRef } from "react";
 import { t } from "../i18n";
 import { DiffView } from "../chat/activity/Work";
@@ -48,12 +49,12 @@ export function MainMovedView({ moved, both, onMerge, onShow }: MainMovedProps) 
         {rest > 0 && <li className="mut">{t("kit.moved.moreFiles", { n: rest })}</li>}
       </ul>
       <div className="chips">
-        <button type="button" className="btn dark" onClick={onMerge} data-testid="kit-moved-merge">
+        <Button kind="primary" onClick={onMerge} testId="kit-moved-merge">
           {t("kit.moved.merge")}
-        </button>
-        <button type="button" className="btn" aria-expanded={open} onClick={onShow} data-testid="kit-moved-show">
+        </Button>
+        <Button aria-expanded={open} onClick={onShow} testId="kit-moved-show">
           {open ? t("kit.moved.hide") : t("kit.moved.show")}
-        </button>
+        </Button>
       </div>
       <p className="mut">{t("kit.moved.note")}</p>
       {both.state === "loading" && (
@@ -122,7 +123,7 @@ export function MainMoved({ root, dir, base, branch, lane, off }: MainMovedWhere
     }
     let live = true;
     setBoth((was) => (was.state === "open" ? was : { state: "loading" }));
-    void readSides(getHost(), at, [...files.current], base).then(
+    void readSides(getHost(), at, [...files.current], base, branch).then(
       (sides) => {
         if (live) setBoth(sides ? { state: "open", sides } : { state: "failed" });
       },
@@ -134,7 +135,7 @@ export function MainMoved({ root, dir, base, branch, lane, off }: MainMovedWhere
       live = false;
     };
     // `key` stands for `moved`: the files, not the object a new read makes
-  }, [open, gone, at, base, key]);
+  }, [open, gone, at, base, branch, key]);
 
   if (!moved) return null;
   return (

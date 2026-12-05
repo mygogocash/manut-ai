@@ -12,6 +12,7 @@
 // `PaneDiffView` takes everything it shows as props, as `LanePaneView` does, so a test can draw it. The one thing it keeps is whether
 // a commit's section is open. What a press on a line's number does is not kept here either: `useOpenLine` makes it, for `LanePane`
 // to hand down, so the view stays a plain function of its props.
+import { Button } from "@manut/ui-kit";
 import { memo, useMemo, useState } from "react";
 import { DiffView, type DiffFileControls, type DiffLayout, type DiffOpen } from "../chat/activity/Work";
 import { t, type Key } from "../i18n";
@@ -133,7 +134,7 @@ function SectionFiles({ s, layout, reading, tall = false }: { s: Section; layout
     return (
       <div className="pd-read-failed" role="status" data-testid="lane-diff-unread">
         <span className="mut">{t("lane.pane.diff.commitUnread")}</span>
-        {reading.retry && <button type="button" className="btn" disabled={reading.busy} onClick={reading.retry} data-testid="lane-diff-retry">{t("lane.pane.diff.tryAgain")}</button>}
+        {reading.retry && <Button disabled={reading.busy} onClick={reading.retry} testId="lane-diff-retry">{t("lane.pane.diff.tryAgain")}</Button>}
       </div>
     );
   }
@@ -280,8 +281,8 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
                 }}
                 testId="lane-diff-show"
               />
-              <button type="button" className="btn" onClick={() => onFolds(foldAll(entries, true))} data-testid="lane-diff-collapse-all">{t("lane.pane.diff.collapseAll")}</button>
-              <button type="button" className="btn" onClick={() => onFolds(foldAll(entries, false))} data-testid="lane-diff-expand-all">{t("lane.pane.diff.expandAll")}</button>
+              <Button onClick={() => onFolds(foldAll(entries, true))} testId="lane-diff-collapse-all">{t("lane.pane.diff.collapseAll")}</Button>
+              <Button onClick={() => onFolds(foldAll(entries, false))} testId="lane-diff-expand-all">{t("lane.pane.diff.expandAll")}</Button>
             </>
           )}
         </div>
@@ -294,7 +295,7 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
       {entries.length > 0 && <p className="mut" role="status" data-testid="lane-diff-viewed-count">{t("lane.pane.diff.viewedCount", { n: viewedCount(entries.map((entry) => entry.file), viewed), total: entries.length })}</p>}
       {failed && <div className="pd-read-failed" role="status" data-testid="lane-diff-failed">
         <span>{t("lane.pane.diff.readFailed")}</span>
-        {retry && <button type="button" className="btn" disabled={busy} onClick={retry} data-testid="lane-diff-retry">{t("lane.pane.diff.tryAgain")}</button>}
+        {retry && <Button disabled={busy} onClick={retry} testId="lane-diff-retry">{t("lane.pane.diff.tryAgain")}</Button>}
       </div>}
       {waiting && !failed && <p className="mut lp-none" role="status" data-testid="lane-diff-reading">{t("lane.pane.diff.reading")}</p>}
       {empty && !failed && (
@@ -305,15 +306,15 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
       {shown && (
         <div className="pd-one" data-testid="lane-diff-one">
           <div className="pd-nav" role="group" aria-label={t("lane.pane.diff.files")}>
-            <button type="button" className="btn" disabled={place <= 0} onClick={() => move(-1)} data-testid="lane-diff-prev">
+            <Button disabled={place <= 0} onClick={() => move(-1)} testId="lane-diff-prev">
               {t("lane.pane.diff.prev")}
-            </button>
+            </Button>
             <span className="pd-place" role="status" data-testid="lane-diff-place">
               {t("lane.pane.diff.place", { n: place + 1, total: entries.length })}
             </span>
-            <button type="button" className="btn" disabled={place >= entries.length - 1} onClick={() => move(1)} data-testid="lane-diff-next">
+            <Button disabled={place >= entries.length - 1} onClick={() => move(1)} testId="lane-diff-next">
               {t("lane.pane.diff.next")}
-            </button>
+            </Button>
           </div>
           {shown.section.id !== "all" && (
             <p className="pd-in" data-testid="lane-diff-in">

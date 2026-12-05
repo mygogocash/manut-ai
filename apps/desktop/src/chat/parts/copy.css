@@ -88,7 +88,7 @@
   padding: 0 4px;
   height: 18px;
   border-radius: var(--r-sm);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
   opacity: 0;
   transition: var(--tr-control);
@@ -96,7 +96,7 @@
 /* shown with Edit when the turn it takes back changed files: those files stay as they are */
 .msg-edit-note {
   padding: 0 4px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
   opacity: 0;
   transition: opacity var(--tr-hover);

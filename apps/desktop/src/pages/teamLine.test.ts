@@ -58,6 +58,12 @@ describe("why a member is not at work", () => {
   it("is nothing for a member the runtime cannot reach: the status already says so", () => {
     expect(teamLine({ ...base, status: "offline" })).toBeNull();
   });
+
+  it("is nothing for a member whose agent is still starting: a line would guess a status the app does not know yet", () => {
+    expect(teamLine({ ...base, status: "checking" })).toBeNull();
+    // even with a turn, asks and jobs in the store, which belong to an earlier run of the agent
+    expect(teamLine({ ...base, status: "checking", turn: { status: "Drafting", startedAt: 1_000 }, error: "old failure" })).toBeNull();
+  });
 });
 
 describe("the words of a line", () => {

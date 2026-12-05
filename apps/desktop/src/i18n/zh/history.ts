@@ -5,7 +5,7 @@ export const history: Record<keyof typeof en, string> = {
   "history.findPh": "搜索标题和所有消息",
   "history.reading": "正在读取较早的聊天…",
   "history.emptyTitle": "还没有记录",
-  "history.emptyText": "与 Buddy 和团队的线程会按从新到旧的顺序显示在这里。",
+  "history.emptyText": "与 Manut 和团队的线程会按从新到旧的顺序显示在这里。",
   "history.none": "没有与“{q}”匹配的线程",
   // where a job's page and the activity log are opened from
   "history.kind.job": "工作",

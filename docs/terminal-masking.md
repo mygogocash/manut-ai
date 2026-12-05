@@ -1,0 +1,124 @@
+# Masking keys in a terminal's output (design, item 205a)
+
+Item 205 moved masking into the core and found that a terminal's output cannot be masked as a plain filter on the
+daemon's byte stream (`docs/decisions/205-mask-in-rust.md`, the row of 3 Dec on terminal output). This is the design
+that row sketches, written out so it can be built in rows of its own (listed at the end). Nothing here changes the
+stream yet.
+
+## What has to hold
+
+1. **Only ever hide more.** A key the shared patterns find in a line of text (`mask.rs`, held to
+   `packages/mask-secrets/test/secrets.cases.json`) never reaches the page, the history ring or a replay. Where the
+   masker cannot be sure, it hides.
+2. **The screen stays right.** Every control sequence (CSI, OSC, DCS, a lone ESC) passes through whole, in order, with
+   its bytes unchanged. A mask never takes a sequence's terminator, so the emulator never stays in the wrong state.
+3. **Columns stay where they were.** Full-screen programs, progress bars and the shell's own line editor place text by
+   column, so a masked key takes as many cells as the key did.
+4. **Typing stays fast.** An echoed keystroke is not held back.
+5. **The flow control counts what was sent.** `FLOW_HIGH`, `FLOW_LOW` and the ack the page sends count the bytes the page
+   received, which are the masked bytes.
+
+## Where it runs
+
+In the daemon, in `Terminal::output` (`term_daemon/terminals.rs`), before `self.ring.push` and before the delivery. Each
+terminal owns a `StreamMasker`; a pipe lane's stderr has a second one. Because masking happens before the ring:
+
+- the history ring (`TERMINAL_HISTORY`, 512 KiB) holds only the masked stream, so a replay after a reconnect, a second
+  window or a handover replays masked text;
+- `unacked` already adds `bytes.len()` of what is delivered, so acks count the masked bytes with no change to the
+  accounting, which a test pins;
+- a handover (`term_daemon/handover.rs`) first flushes the masker (masked, as at a timeout below), so no held text is
+  lost and none crosses unmasked.
+
+Lanes (`SessionKind::Lane`) are agents' processes whose output the core itself parses. They keep the masking the core
+does where their text leaves for the page, and are not masked in the daemon, so no agent's structured output is changed
+under its parser.
+
+## The text view
+
+The masker runs its own `ControlSequenceScanner` (`term_daemon/scanner.rs`) over the bytes and splits them into:
+
+- **text**: bytes read in the Ground state, printable characters, tabs, `\r` and `\n`;
+- **transparent controls**: SGR (`CSI ... m`, colours and weights) and OSC 8 hyperlinks, which colour or link text inside a
+  line without moving the cursor;
+- **breaking controls**: every other sequence (cursor moves, erases, scrolling, mode changes, the alternate screen's
+  1049), and the C0 controls but tab, `\r` and `\n`.
+
+The current line's text, with transparent controls set aside by position, is what the patterns read, line by line as
+`mask_command` reads a command (no value spans a line, nothing is joined across a break). A breaking control ends the
+text being read: what is before it is masked and sent, then the control passes. So a key coloured part way through is
+still one key to the masker, and a cursor move between two halves of a key is no part of either.
+
+## The mask
+
+Each character of a masked key becomes `•` once per cell it took (two for a wide character, `unicode-width` as the
+emulator counts). The transparent controls that stood inside the key are sent after the mask, in their order, so colours
+after it are as they were. This shows a key's length, which `••••` in text does not; the length is far less than the key,
+and a fixed four-cell mask would move every column after it.
+
+`mask.rs` gains `mask_spans(text) -> Vec<Range<usize>>`, the byte ranges `mask_secrets` would replace, built from the
+same passes; its test holds that replacing each span with the mask is `mask_secrets` exactly, on the shared table and the
+differential corpus, so the terminal masks exactly what every other surface masks.
+
+## Holding back
+
+A key can arrive split across reads. The daemon reads up to `COALESCE_BYTES` (64 KiB) within `COALESCE_WINDOW` (4 ms), and
+macOS hands a terminal's output over about 1 KiB a read, so a key a program writes at once nearly always lands in one
+batch. The masker holds back only the end of a batch's current line, and only while it could still be part of a key:
+
+- the line is unended and its last run is token-shaped (letters, digits, `_`, `-`, `+`, `/`, `=`) or follows a secret's
+  name and `=` or `:`;
+- the held text is at most 512 bytes and is held at most 8 ms past the batch that brought it, then flushed.
+
+A flush masks what is held as it stands, and in addition masks a trailing run that starts with a known prefix
+(`secrets.json` `prefixes`, `whole`) or follows a secret's name, however short, since its end may still be on its way: at a
+flush the masker hides more, never less. An echoed keystroke at a prompt is a one-byte batch whose run is usually not a
+key's, so it is sent at once; one that extends a token-shaped run waits at most 8 ms.
+
+A private key block is masked as it streams rather than held: once a line holds a `BEGIN ... PRIVATE KEY` header, each
+following line that is base64 or a PEM header is masked as soon as it ends, up to the END line or the first other line,
+so a block of kilobytes needs no holdback of kilobytes.
+
+## The alternate screen
+
+Full-screen programs (an editor, a pager, `htop`) paint the alternate screen by cursor address, so a key on it can be
+painted in pieces in any order, which the text view does not see whole. Masking it needs a shadow of the screen: a
+terminal emulator in the daemon, fed the same stream, whose cells are read after each batch; a key found across cells
+on a row is masked by writing `•` over those cells (a cursor move, the mask, the cursor put back) after the program's own
+bytes. That is its own row, after a check of the emulator crates in the registry (licence, size, speed). Until it lands,
+the alternate screen passes through as it does today, and the page says so where the terminal is shown.
+
+## A key printed on purpose
+
+`cat .env` prints keys the person asked to see. Masking them always is the safe default, and the person still has the
+file. A way to show them once, in this terminal, would be an approval that names the terminal and how long, through
+`packages/approval-core`. Whether to offer it is the owner's call; this design masks always.
+
+## Speed
+
+From item 205: the core's masker masks about 150 MiB/s at opt-level 3, 0.40 to 0.47 ms for a full 64 KiB batch, 10 to
+12% of the window, and only text in the Ground state is read. The scanner is already run once per batch for the modes
+(`term_daemon/modes.rs`); the masker runs a second.
+
+## Tests the rows must carry
+
+- Controls pass through byte for byte: strip the text from the input and from the output, and the two are equal, for
+  generated streams of text, keys and every kind of sequence.
+- A key from each family of the shared table, split at every byte across two batches, and coloured at every position, is
+  never in the output.
+- Columns: the output's text, with each mask as its cells, has every line the width of the input's.
+- A keystroke that is no key is sent in the batch that brought it.
+- The ring and a replay hold the masked stream; acks count masked bytes; a handover flushes first.
+- Mutants as `check-mask-mutations.py` does: the masker skipped, a transparent control treated as breaking, the flush
+  narrowed.
+
+## Rows
+
+- **205b. The stream masker, alone.** `term_daemon/mask_stream.rs`: the text view over the scanner, `mask_spans` in
+  `mask.rs` with its equality test, the cell-width mask, the holdback and flush, the streaming key block; the tests
+  above that need no daemon. Opus.
+- **205c. Into the daemon.** `Terminal::output` and the stderr reader mask through it; the ring, replay, ack and
+  handover tests; the page's note that the alternate screen is not masked yet. Sonnet, after 205b.
+- **205d. The alternate screen by cell.** A shadow emulator (a registry check first), cells masked after each batch.
+  Opus, after 205c.
+- **205e. Showing keys on purpose.** Only if the owner wants it: an approval that shows one terminal's keys for a time.
