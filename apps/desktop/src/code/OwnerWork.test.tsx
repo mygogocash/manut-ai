@@ -13,6 +13,7 @@ import { emptyLane, type LaneStatus } from "./lane";
 import { laneMarkOf, tagTone } from "./laneMark";
 import { ownerCardOf } from "./ownerCard";
 import { OwnerWorkView, ownerRequestWords, type OwnerWorkProps } from "./OwnerWork";
+import { withoutTags } from "../withoutTags";
 
 const row = (id: string, over: Partial<LaneRow> = {}): LaneRow => ({
   ...laneRowOf({ rec: { id, agent: "claude", cwd: "/shop", status: "running", title: id }, agent: "Claude Code", lane: emptyLane(), turn: null, asks: [] }),
@@ -21,7 +22,7 @@ const row = (id: string, over: Partial<LaneRow> = {}): LaneRow => ({
 const props = (rows: LaneRow[], over: Partial<OwnerWorkProps> = {}): OwnerWorkProps => ({ rows, now: 10_000, onOpen: vi.fn(), ...over });
 const draw = (rows: LaneRow[], over: Partial<OwnerWorkProps> = {}) => renderToString(<OwnerWorkView {...props(rows, over)} />);
 /** The text a person would read: tags removed, entities decoded. */
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const at = (html: string, id: string) => html.indexOf(`data-testid="owner-lane-${id}"`);
 /** What the kit's tag holds after its dot, which is the words a screen reader reads (the dot is hidden from it). */
 const DOT = '<i aria-hidden="true"></i>';

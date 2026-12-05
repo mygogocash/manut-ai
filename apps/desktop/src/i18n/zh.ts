@@ -146,6 +146,7 @@ import { shops } from "./zh/shops";
 import { shr } from "./zh/shr";
 import { side } from "./zh/side";
 import { signin } from "./zh/signin";
+import { signup } from "./zh/signup";
 import { sims } from "./zh/sims";
 import { skills } from "./zh/skills";
 import { skl } from "./zh/skl";
@@ -338,6 +339,7 @@ export const zh: Record<Key, string> = {
   ...shr,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,

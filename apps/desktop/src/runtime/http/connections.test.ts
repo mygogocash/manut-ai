@@ -455,7 +455,7 @@ describe("adding a sign-in", () => {
     expect((await refused({}, null))?.code).toBe("not_found");
     // A vault that already keeps 50 takes no more: the read before the send says so, and the password stays here.
     vaults[SHOP_A.id].signIns = Array.from({ length: 50 }, (_, i) => signInJson({ id: `signin-${i}` }));
-    expect(await refused({})).toEqual({ code: "too_many_sign_ins", message: t("conn.err.tooMany", { max: 50 }) });
+    expect(await refused({})).toEqual({ code: "too_many_sign_ins", message: t("conn.err.tooManyOwn", { max: 50 }) });
     expect(api.to("POST", SIGN_INS_PATH)).toEqual([]);
     for (const call of api.calls) expect(JSON.stringify(call)).not.toContain(PASSWORD);
   });
@@ -465,7 +465,7 @@ describe("adding a sign-in", () => {
     api.on("POST", SIGN_INS_PATH, { status: 400, json: { error: "invalid_origins" } }, { status: 409, json: { error: "too_many_sign_ins" } },
       { status: 503, json: { error: "vault_not_configured" } });
     expect(await refusal(ask("connections.add", { shop: null, ...NEW_SIGN_IN }))).toEqual({ code: "invalid_origins", message: t("conn.err.origins", { max: 5 }) });
-    expect(await refusal(ask("connections.add", { shop: null, ...NEW_SIGN_IN }))).toEqual({ code: "too_many_sign_ins", message: t("conn.err.tooMany", { max: 50 }) });
+    expect(await refusal(ask("connections.add", { shop: null, ...NEW_SIGN_IN }))).toEqual({ code: "too_many_sign_ins", message: t("conn.err.tooManyOwn", { max: 50 }) });
     expect((await refusal(ask("connections.add", { shop: null, ...NEW_SIGN_IN })))?.message).not.toContain(PASSWORD);
   });
 });

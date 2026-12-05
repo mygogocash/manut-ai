@@ -146,6 +146,7 @@ import { shops } from "./ko/shops";
 import { shr } from "./ko/shr";
 import { side } from "./ko/side";
 import { signin } from "./ko/signin";
+import { signup } from "./ko/signup";
 import { sims } from "./ko/sims";
 import { skills } from "./ko/skills";
 import { skl } from "./ko/skl";
@@ -338,6 +339,7 @@ export const ko: Record<Key, string> = {
   ...shr,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,

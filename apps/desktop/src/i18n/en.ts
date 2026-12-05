@@ -147,6 +147,7 @@ import { shops } from "./en/shops";
 import { shr } from "./en/shr";
 import { side } from "./en/side";
 import { signin } from "./en/signin";
+import { signup } from "./en/signup";
 import { sims } from "./en/sims";
 import { skills } from "./en/skills";
 import { skl } from "./en/skl";
@@ -339,6 +340,7 @@ export const en = {
   ...shr,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,

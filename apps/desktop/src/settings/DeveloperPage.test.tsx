@@ -9,9 +9,10 @@ import { EmailSignInView } from "./EmailSignIn";
 import { MakeShopView } from "./MakeShop";
 import { MAKE_START } from "./makeShopFlow";
 import type { EmailFlowState } from "./emailFlow";
+import { withoutTags } from "../withoutTags";
 
 const words = (html: string) =>
-  html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 /** The sign-in by email as the page mounts it, in a first-step state, for a page drawn without hooks. */
 const FIRST: EmailFlowState = { step: "email", email: "", code: "", sentTo: null, busy: null, wait: null, live: false, notice: null };
 const emailSection = (practice: boolean) => (

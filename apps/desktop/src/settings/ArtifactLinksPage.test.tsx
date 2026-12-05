@@ -8,8 +8,9 @@ import { ARTIFACT_DEFAULTS, artifactSettings, parseArtifactSettings, setArtifact
 import { Toggle } from "../pages/kit";
 import { APP_PAGES } from "./pages";
 import { ArtifactLinksPage, ArtifactLinksView } from "./ArtifactLinksPage";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
 function fakeStorage(seed: Record<string, string> = {}): Storage {
   const m = new Map(Object.entries(seed));
