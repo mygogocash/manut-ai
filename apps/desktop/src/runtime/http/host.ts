@@ -271,7 +271,7 @@ const memberWords = (code: string): string | null =>
     : code === "approval_expired" ? t("team.members.expired") : null;
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["team.pause", "team.resume", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.remove", "automations.pause", "automations.resume"]);
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.remove", "automations.pause", "automations.resume"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -1218,6 +1218,29 @@ export class HttpHost {
     return state;
   }
 
+  /** Stops one job: `POST /v1/jobs/stop` with exactly `{ taskId }` and the owner's own session for the shop viewed (item 238f; the API
+   *  is 238e). Only a task the read lists is sent, and the API alone finds its newest run, so no attempt is ever named from here. The
+   *  API's `not_running` (the job had stopped, was done, or waits for the owner) is `already`, not a failure. The shop is read again
+   *  whatever came back, and waited for, so the job the screen reads next is the stopped one. Refused here, with nothing sent, while
+   *  only a kept read is shown, for a shop the person helps at, and for a person in no shop. */
+  private async stopJob(job: unknown): Promise<{ job: string; already: boolean }> {
+    if (this.cache.kind === "showing") throw new OpError("offline", t("rt.offline"));
+    const { shop, snapshot } = this.ownedTeam(this.snapshot?.viewing);
+    if (typeof job !== "string" || !jobOf(snapshot, job)) throw notFound();
+    try {
+      const json = (await this.change(shop, "/v1/jobs/stop", { taskId: job }, (code) => (code === "not_running" ? t("job.stopAlready") : null))) as { taskId?: unknown } | null;
+      // An answer that does not name the task is never taken as a stop: the read that follows says what the API holds.
+      if (!json || json.taskId !== job) throw new OpError("unavailable", t("rt.change.unreadable"));
+    } catch (e) {
+      // Whatever the refusal, the read that follows is waited for, so the page's next job read is not the pre-stop snapshot.
+      await this.refresh().catch(() => undefined);
+      if (e instanceof OpError && e.code === "not_running") return { job, already: true };
+      throw e;
+    }
+    await this.refresh().catch(() => undefined);
+    return { job, already: false };
+  }
+
   /** Do it again with a note: `POST /v1/jobs/redo` with exactly `{ taskId, note }`, for a job of the shop viewed, which the person owns.
    *  What the API would refuse for the job as the read shows it, or for the note, is refused here first, with nothing sent. The API
    *  answers once the run ended, and the shop is read again before this answers, so the job view's next read shows the new draft. A
@@ -1635,10 +1658,19 @@ export class HttpHost {
         }
         return this.chat.send(p);
       },
+      // Stop on a task's thread is the job's stop (`jobs.stop`). In Buddy's chat nothing runs between messages (a message is one whole
+      // call, shown once answered), and one on its way is never taken back, so it answers `{}` with nothing sent. A task that had
+      // already stopped is still `{}`: the thread asked for a stop, and it is stopped.
+      "chat.interrupt": async (p) => {
+        member(p);
+        const task = typeof p.session === "string" ? p.session : null;
+        if (task === null || !this.snapshot?.tasks.some((x) => x.id === task)) return {};
+        await this.stopJob(task);
+        return {};
+      },
       // A member's job is one model call and a draft, so there is no turn to steer on Connected (docs/connected-writes.md, 5): no agent
       // saw it, and the app sends the held message as the next one, as Practice does for a turn of Buddy's agent.
       "chat.steer": (p) => (member(p), { status: "rejected" as const }),
-      "chat.interrupt": notYet,
       // An answer to one of Buddy's first-week questions, with the owner session of the question's own shop (questions.ts, item 238a).
       "clarify.respond": (p) => (member(p), this.answerQuestion(p)),
       "chat.set_model": notYet,
@@ -1734,6 +1766,7 @@ export class HttpHost {
         if (viewed && viewed.shop.role !== "owner") throw ownerOnly(viewed.shop);
         return notYetShow();
       },
+      "jobs.stop": (p) => this.stopJob(p.job),
       "team.pause": () => this.pauseTeam(true),
       "team.resume": () => this.pauseTeam(false),
       "team.add": (p) => this.addMember(p.member),

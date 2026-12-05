@@ -7,6 +7,7 @@ import { acpreg } from "./ko/acpreg";
 import { act } from "./ko/act";
 import { addm } from "./ko/addm";
 import { ag } from "./ko/ag";
+import { ans } from "./ko/ans";
 import { art } from "./ko/art";
 import { ashare } from "./ko/ashare";
 import { ask } from "./ko/ask";
@@ -89,6 +90,7 @@ import { move } from "./ko/move";
 import { mfeed } from "./ko/mfeed";
 import { mp } from "./ko/mp";
 import { nav } from "./ko/nav";
+import { nc } from "./ko/nc";
 import { needs } from "./ko/needs";
 import { nextstep } from "./ko/nextstep";
 import { note } from "./ko/note";
@@ -197,6 +199,7 @@ export const ko: Record<Key, string> = {
   ...act,
   ...addm,
   ...ag,
+  ...ans,
   ...art,
   ...ashare,
   ...ask,
@@ -279,6 +282,7 @@ export const ko: Record<Key, string> = {
   ...mfeed,
   ...mp,
   ...nav,
+  ...nc,
   ...needs,
   ...nextstep,
   ...note,

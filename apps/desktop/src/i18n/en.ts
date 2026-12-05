@@ -8,6 +8,7 @@ import { acpreg } from "./en/acpreg";
 import { act } from "./en/act";
 import { addm } from "./en/addm";
 import { ag } from "./en/ag";
+import { ans } from "./en/ans";
 import { art } from "./en/art";
 import { ashare } from "./en/ashare";
 import { ask } from "./en/ask";
@@ -90,6 +91,7 @@ import { move } from "./en/move";
 import { mfeed } from "./en/mfeed";
 import { mp } from "./en/mp";
 import { nav } from "./en/nav";
+import { nc } from "./en/nc";
 import { needs } from "./en/needs";
 import { nextstep } from "./en/nextstep";
 import { note } from "./en/note";
@@ -198,6 +200,7 @@ export const en = {
   ...act,
   ...addm,
   ...ag,
+  ...ans,
   ...art,
   ...ashare,
   ...ask,
@@ -280,6 +283,7 @@ export const en = {
   ...mfeed,
   ...mp,
   ...nav,
+  ...nc,
   ...needs,
   ...nextstep,
   ...note,

@@ -7,6 +7,7 @@ import { acpreg } from "./zh/acpreg";
 import { act } from "./zh/act";
 import { addm } from "./zh/addm";
 import { ag } from "./zh/ag";
+import { ans } from "./zh/ans";
 import { art } from "./zh/art";
 import { ashare } from "./zh/ashare";
 import { ask } from "./zh/ask";
@@ -89,6 +90,7 @@ import { move } from "./zh/move";
 import { mfeed } from "./zh/mfeed";
 import { mp } from "./zh/mp";
 import { nav } from "./zh/nav";
+import { nc } from "./zh/nc";
 import { needs } from "./zh/needs";
 import { nextstep } from "./zh/nextstep";
 import { note } from "./zh/note";
@@ -197,6 +199,7 @@ export const zh: Record<Key, string> = {
   ...act,
   ...addm,
   ...ag,
+  ...ans,
   ...art,
   ...ashare,
   ...ask,
@@ -279,6 +282,7 @@ export const zh: Record<Key, string> = {
   ...mfeed,
   ...mp,
   ...nav,
+  ...nc,
   ...needs,
   ...nextstep,
   ...note,

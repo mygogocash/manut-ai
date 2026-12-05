@@ -382,6 +382,7 @@ export class MockHost {
       case "thread.create":
       case "automations.add":
       case "team.pause":
+      case "jobs.stop":
         throw new OpError("not_yet", HELPED_REFUSAL);
     }
     return undefined;
@@ -1364,6 +1365,20 @@ export class MockHost {
         this.tellMembers();
       }
       return this.teamState();
+    },
+    // Stop ends one running demo job at once: it reads cancelled from then on, as a stopped job does on the connected runtime. A job
+    // that is not running (done, or held by Pause everyone) answers `already`, as the API's `not_running` does.
+    "jobs.stop": (p) => {
+      const id = this.needText(p.job, "job");
+      const job = this.jobs.find((j) => j.id === id);
+      if (!job) throw new OpError("not_found", `no job ${id}`);
+      if (job.stage !== "working" || this.paused?.stopped.includes(id)) return { job: id, already: true };
+      const at = this.now();
+      job.stage = "cancelled";
+      job.at = at;
+      job.steps.push({ stage: "cancelled", at });
+      job.tookSeconds = Math.max(0, Math.round(at - (job.steps[0]?.at ?? at)));
+      return { job: id, already: false };
     },
     "team.resume": () => {
       if (this.paused) {
