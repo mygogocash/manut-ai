@@ -14,8 +14,9 @@ import {
   type DeleteAccountViewProps,
   type DeleteError,
 } from "./DeleteAccount";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const SHOP = { id: "pilot:a", name: "Baan Mali" };
 const HELPED = { id: "pilot:b", name: "Khao Hom" };

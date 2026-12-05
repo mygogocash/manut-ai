@@ -11,6 +11,7 @@ import type { HelperRow } from "./helperAsks";
 import { HelperRunView, landingWords, runRows, type RunRow } from "./HelperRunCard";
 import type { LandingView } from "./helperLanding";
 import type { HelperRun } from "./helperRuns";
+import { withoutTags } from "../withoutTags";
 
 afterEach(() => setLang("en"));
 
@@ -18,7 +19,7 @@ const NOW = 1_800_000_000_000;
 const row = (title: string, agent = "claude"): HelperRow => ({ title, brief: `Do ${title}.`, agent, own: agent === "claude" });
 const run = (index: number, p: Partial<HelperRun> = {}): HelperRun => ({ lead: "s1", round: "r1", index, row: row(`Part ${index + 1}`, index % 2 ? "claude" : "codex"), state: "waiting", ...p });
 const draw = (el: ReturnType<typeof createElement>) => renderToString(el).replace(/<!-- -->/g, "");
-const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const text = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 const chats: Record<string, { turn: { status: string; startedAt: number } | null; asks: number; starting: boolean }> = {
   s2: { turn: { status: "Editing src/qr.test.ts", startedAt: NOW - 95_000 }, asks: 0, starting: false },
   s3: { turn: { status: "Running pnpm test", startedAt: NOW - 30_000 }, asks: 1, starting: false },
@@ -121,7 +122,7 @@ describe("the card", () => {
 describe("each helper's landing on its row (item 102i)", () => {
   const view = (over: Partial<LandingView>): LandingView => ({ state: "landed", files: ["src/a.ts", "src/b.ts"], filesTotal: 2, conflicts: [], keys: [], patch: "", why: "", error: "", ...over });
   const base: RunRow = { index: 0, title: "Tests for the QR builder", agent: "claude", state: "done", canOpen: true, canStop: false };
-  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+  const text = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
   it("says what each landing did, with its conflicts and a key it found", () => {
     expect(landingWords(view({}))).toBe("Landed 2 files in Kit's folder.");

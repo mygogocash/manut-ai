@@ -100,6 +100,8 @@ pub struct Codex {
     summarized: std::collections::HashSet<String>,
     /// turn/steer request id -> the steered message's bubble id
     steers: HashMap<u64, String>,
+    /// the app's own MCP servers for this chat's threads ([`Codex::with_servers`]): names, never a value
+    servers: Option<serde_json::Map<String, Value>>,
 }
 
 const CODEX_SIGNED_OUT: &str = "Codex is not signed in. Sign in from Settings › Accounts (or run `codex login`), then Restart.";
@@ -140,6 +142,7 @@ impl Codex {
             revert_to: None,
             summarized: Default::default(),
             steers: HashMap::new(),
+            servers: None,
         }
     }
     /// Fork is a protocol operation, not the interactive CLI command (0.169.0 ThreadForkParams).
@@ -157,10 +160,24 @@ impl Codex {
         }
         self
     }
-    /// `thread/start` or `thread/resume` for this chat: `base`, and the mode in force as the thread's approval policy and
-    /// sandbox (`ThreadStartParams`/`ThreadResumeParams` in `codex app-server generate-json-schema`, 0.169.0, which spell the
-    /// sandbox `read-only` and `workspace-write` where a turn's `sandboxPolicy.type` says `readOnly` and `workspaceWrite`).
+    /// The app's own MCP servers that are on, as settings for this chat's threads (`mcp_servers::for_codex`): each server by
+    /// name, with the variables of Codex's own environment that hold its values, and never a value. Every `thread/start`,
+    /// `thread/resume` and `thread/fork` carries them as its `config` (each of the three takes one in Codex 0.173.0), which
+    /// Codex lays over its own configuration for that thread and writes nowhere. None, or an empty set, leaves the threads
+    /// as they were.
+    pub fn with_servers(mut self, config: serde_json::Map<String, Value>) -> Codex {
+        self.servers = (!config.is_empty()).then_some(config);
+        self
+    }
+
+    /// `thread/start` or `thread/resume` for this chat: `base`, the app's own servers ([`Codex::with_servers`]), and the mode
+    /// in force as the thread's approval policy and sandbox (`ThreadStartParams`/`ThreadResumeParams` in `codex app-server
+    /// generate-json-schema`, 0.169.0, which spell the sandbox `read-only` and `workspace-write` where a turn's
+    /// `sandboxPolicy.type` says `readOnly` and `workspaceWrite`).
     fn thread_params(&self, mut base: Value) -> Value {
+        if let Some(config) = &self.servers {
+            base["config"] = Value::Object(config.clone());
+        }
         if let Some((policy, sandbox)) = self.mode {
             let sandbox = match sandbox {
                 "readOnly" => "read-only",

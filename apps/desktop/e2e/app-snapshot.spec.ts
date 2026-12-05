@@ -8,8 +8,9 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chatOpen, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
 /** One request to the mock bridge over its own websocket (mock.reset, mock.calls, mock.submits). */

@@ -112,6 +112,10 @@ export const REQUEST_TABLE: ReadonlyMap<string, Row> = new Map<string, Row>([
   ["file_read", rule("work", "session")],
   ["file_save", rule("work", "session", "terminal")],
   ["term_open", rule("work", "each", "terminal")],
+  // Opening a lane or a listed project in an editor on the machine's own screen (item 278k; part 15). An editor can run what a
+  // terminal can (its tasks, its extensions, its own terminal), so it needs the Terminal permission and asks for the passkey at
+  // each opening, as `term_open` does, never within Work's fifteen minutes.
+  ["editor_open", rule("work", "each", "terminal")],
   ["term_input", rule("work", "none", "terminal")],
   ["term_resize", rule("work", "none", "terminal")],
   ["term_close", rule("work", "none", "terminal")],

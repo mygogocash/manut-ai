@@ -14,6 +14,7 @@ import { type Key, t } from "../i18n";
 import { type MachineSummary, type Level, machineSummaries } from "../machines/view";
 import { clientEnv, machinesClient, useMachines } from "../machines/client";
 import { MachineTerminalPanel } from "../machines/Terminal";
+import { MachineEditorPanel } from "../machines/Editor";
 import { MachineTelemetry, MachineManagement, UpdateAll } from "../machines/Management";
 import { MachineSimulatorsPanel } from "../machines/Simulators";
 import { OperationFeedback } from "../machines/MachineChat";
@@ -216,6 +217,7 @@ function MachineRow({ machine, note, onForget, onRevoke, client }: { machine: Ma
       {client && client.entries.find((e) => e.id === machine.id) && <MachineManagement id={machine.id} machines={client} remote={client.entries.find((e) => e.id === machine.id)!.remote} />}
       {client?.entries.find((e) => e.id === machine.id) && <MachineSimulatorsPanel remote={client.entries.find((e) => e.id === machine.id)!.remote} />}
       {client?.entries.find((e) => e.id === machine.id) && <MachineTerminalPanel remote={client.entries.find((e) => e.id === machine.id)!.remote} name={name} />}
+      {client?.entries.find((e) => e.id === machine.id) && <MachineEditorPanel remote={client.entries.find((e) => e.id === machine.id)!.remote} name={name} />}
       {asking === "forget" && (
         <div className="rm-card" role="group" aria-label={t("machines.forgetTitle", { machine: name })} data-testid="machine-forget-card">
           <p>{t("machines.forgetTitle", { machine: name })}</p>
