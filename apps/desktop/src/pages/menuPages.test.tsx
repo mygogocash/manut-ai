@@ -87,18 +87,45 @@ describe("Team", () => {
     const names = ["Manut", "Nam", "Ton", "Kit", "Pim"];
     expect(names.map((n) => text.indexOf(n))).toEqual([...names.map((n) => text.indexOf(n))].sort((a, b) => a - b));
     for (const d of ["Your assistant", "Sales chat", "Books", "Engineer", "Content"]) expect(text, d).toContain(d);
-    expect(html).toMatch(/class="tag run"[^>]*>Working</);
-    expect(html).toMatch(/class="tag warn"[^>]*>Needs you</);
-    expect(html).toMatch(/class="tag err"[^>]*>Could not finish</);
-    expect(html).toMatch(/class="tag"[^>]*>Not connected</);
-    expect(html).toMatch(/class="tag"[^>]*>Idle</);
-    // Each member's face is the brand's: Manut's blue face, and the others drawn on their own colour at the kit's 40
+    // the status is the kit's tag, a dot and the flow's word (item 327): working, waiting for the person, needing a look,
+    // not connected and free; the dot's tone says the same thing a second way, never instead of the word
+    const tag = (tone: string, word: string) => new RegExp(`data-tone="${tone}"><i aria-hidden="true"></i>${word}<`);
+    expect(html).toMatch(tag("work", "Working"));
+    expect(html).toMatch(tag("wait", "Waiting for you"));
+    expect(html).toMatch(tag("bad", "Needs a look"));
+    expect(html).toMatch(tag("idle", "Not connected"));
+    expect(html).toMatch(tag("idle", "Free"));
+    // Each member's face is the logo's figure (item 322) at 44, as the tile draws it: Manut's is the logo itself, the others wear their
+    // own colours, and each face says the status written beside it: working types, an ask raises a hand, and a member that
+    // could not finish, or is idle, stands at rest; one not connected shows no state at all.
     expect(count(html, 'class="ui-av"')).toBe(5);
-    expect(count(html, 'data-face="buddy"')).toBe(1);
-    expect(count(html, 'class="face lg"')).toBe(4);
-    expect(html).toMatch(/data-face="nam"[^]*?class="fg"[^>]*fill="#CDDDEB"/);
-    expect(html).toMatch(/data-face="kit"[^]*?class="fg"[^>]*fill="#E6D9C2"/);
+    expect(count(html, 'class="mf"')).toBe(5);
+    const face = (name: string) => new RegExp(`data-face="${name}"( data-s="([a-z]+)")?[^>]*><svg[^]*?<rect width="512" height="512" fill="(#[0-9A-F]{6})"`).exec(html);
+    expect(face("buddy")?.slice(2)).toEqual(["work", "#E3E1DB"]);
+    expect(face("nam")?.slice(2)).toEqual(["ask", "#F6D5CB"]);
+    expect(face("ton")?.slice(2)).toEqual(["idle", "#F5E8C4"]);
+    expect(face("kit")?.slice(2)).toEqual([undefined, "#D6E2FA"]);
+    expect(face("pim")?.slice(2)).toEqual(["idle", "#EADCF6"]);
     expect(html).toContain('data-testid="team-kit"');
+  });
+
+  it("waves the face of the member just added while it is at rest, and says Saved when a look was saved", () => {
+    const html = draw(
+      <TeamView
+        members={[member({ name: "pim", displayName: "Pim", status: "idle" }), member({ name: "ton", displayName: "Ton", status: "working" })]}
+        joined="pim"
+        saved
+      />,
+    );
+    expect(html).toMatch(/data-face="pim" data-s="join"/);
+    // a member at work shows its work, whatever else is going on
+    expect(draw(<TeamView members={[member({ name: "ton", displayName: "Ton", status: "working" })]} joined="ton" />)).toMatch(/data-face="ton" data-s="work"/);
+    expect(html).toMatch(/class="banner ok" role="status" data-testid="team-look-saved">Saved</);
+  });
+
+  it("names Edit look in a member's menu", () => {
+    const html = draw(<TeamView members={[member({ menu: [{ action: "look", run: () => {} }] })]} menu="nam" />);
+    expect(html).toMatch(/role="menuitem" class="tmenu-i" data-testid="team-menu-look-nam"><span class="tmenu-l">Edit look</);
   });
 
   it("says where the team will show when there is none yet", () => {

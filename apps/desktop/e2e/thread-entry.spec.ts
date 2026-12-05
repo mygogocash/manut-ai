@@ -157,8 +157,8 @@ test("no New thread line under a bot: the tree holds only its threads; the row's
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 });
 
-test("a member's menu on Team opens a new thread; an offline member has no New thread in it", async ({ page }) => {
-  // The row's + and its menu left with the sidebar; a member's ⋯ menu on the Team page has New thread now.
+test("a member's menu on Team opens a new thread; an offline member has no Message in it", async ({ page }) => {
+  // The row's + and its menu left with the sidebar; a member's ⋯ menu on the Team page has it now, as Message (item 327).
   await setup(page);
   await page.getByTestId("menu-team").click();
   await page.getByTestId("team-more-friren").click();

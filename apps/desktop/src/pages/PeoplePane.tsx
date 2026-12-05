@@ -51,6 +51,9 @@ import {
 } from "./people";
 import "./people.css";
 import { Icon } from "../ui/icons";
+// A person's face (item 322): the logo's figure in a circle, wearing nothing, in a colour from their id, so it stays theirs
+// when the list around them changes; the owner's alone is on the logo's own grey, which no helper is ever drawn in.
+import { PersonFace } from "../ui";
 
 /** What the page needs of what draws it: the runtime's word on the shop's people, the one form or question open, and what each
  *  button does. */
@@ -81,26 +84,10 @@ export interface PeopleProps {
   link?: { email: boolean; practice: boolean; account?: string };
 }
 
-/** The pastel behind a person's initial, as the board gives each person one of their own. */
-const TONES = ["#EFD3CC", "#EDE1B6", "#CDDDEB", "#CEDFCE", "#DBD6EC"] as const;
-
-/** A helper's or an invite's own pastel, from their id, so it stays theirs when the list around them changes (a removal or a
- *  cancelled invite must not recolour everyone below it). The first pastel is the owner's alone, as the board has Fon, so nobody
- *  else is ever drawn in it. */
-export const toneOf = (id: string): number => 1 + ([...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % (TONES.length - 1));
-
-function Avatar({ name, tone }: { name: string; tone: number }) {
-  return (
-    <span className="av lg" aria-hidden="true" style={{ background: TONES[tone % TONES.length] }}>
-      {[...name.trim()][0]?.toUpperCase() ?? "?"}
-    </span>
-  );
-}
-
 const Check = () => <Icon name="check" />;
 
 /** What the last change said, shown in the part of the page it was in. */
-function Said({ ui, at }: { ui: PeopleUi; at: PeopleUi["at"] }) {
+export function Said({ ui, at }: { ui: PeopleUi; at: PeopleUi["at"] }) {
   if (ui.at !== at) return null;
   return (
     <>
@@ -150,7 +137,7 @@ function HelperRow({ h, p }: { h: ShopHelper; p: PeopleProps }) {
   return (
     <div className="helper">
     <div className="rowl" data-testid="people-helper" data-helper={h.id}>
-      <Avatar name={name} tone={toneOf(h.id)} />
+      <PersonFace id={h.id} size={40} />
       <span className="grow">
         <span className="nm">{name}</span>
         <span className="mut sub" data-testid="people-helper-since">
@@ -204,7 +191,7 @@ function SeesSwitches({ h, p, name }: { h: ShopHelper; p: PeopleProps; name: str
 
 /** The link an invite was just made with, to copy and send: Manut AI does not send it. It is shown so it can be copied by hand
  *  where the clipboard is refused. */
-function LinkBox({ i, p }: { i: ShopInvite; p: PeopleProps }) {
+export function LinkBox({ i, p }: { i: ShopInvite; p: PeopleProps }) {
   const name = nameOrHelper(i.name);
   if (!i.link)
     return (
@@ -236,7 +223,7 @@ function InviteRow({ i, p }: { i: ShopInvite; p: PeopleProps }) {
   return (
     <div className="inv" data-testid="people-invite-row" data-invite={i.id} data-state={i.state}>
       <div className="rowl">
-        <Avatar name={name} tone={toneOf(i.id)} />
+        <PersonFace id={i.id} size={40} />
         <span className="grow">
           <span className="nm">{name}</span>
           {inviteLines(i, p.nowMs).map((line, n) => (
@@ -368,7 +355,7 @@ function WhoPane({ people, p }: { people: ShopPeople; p: PeopleProps }) {
       </p>
       <Said ui={ui} at="who" />
       <div className="rowl" data-testid="people-owner">
-        <Avatar name={youName || t("people.youOnly")} tone={0} />
+        <PersonFace id={null} size={40} />
         <span className="grow">
           <span className="nm">{youName ? t("people.you", { name: youName }) : t("people.youOnly")}</span>
           {line && (
@@ -625,7 +612,7 @@ const COPIED_MS = 1400;
 /** The page's state and handlers, read when the page is shown and again when the switcher shows another shop. `shop` is the shop the
  *  switcher shows (null while the person is in none) and `row` its entry in their list. Null on a runtime that is not this
  *  computer's own or the API (the loopback bridge of the Playwright suite): a helper's name or LINE ID is never sent there. */
-function usePeople(shop: string | null, row: ShopRow | null, shopName: string): PeopleProps | null {
+export function usePeople(shop: string | null, row: ShopRow | null, shopName: string): PeopleProps | null {
   const offered = peopleOffered();
   const client = useRef<RuntimeAdapter | null>(null);
   const viewing = useRef<string | null>(shop);

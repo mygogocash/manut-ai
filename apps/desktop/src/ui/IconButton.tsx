@@ -1,12 +1,3 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
-
-type Props = ButtonHTMLAttributes<HTMLButtonElement> & { label: string; children: ReactNode };
-
-/** 26px square ghost button with an accessible label. */
-export function IconButton({ label, children, className, ...rest }: Props) {
-  return (
-    <button type="button" aria-label={label} title={label} className={`ui-ib${className ? ` ${className}` : ""}`} {...rest}>
-      {children}
-    </button>
-  );
-}
+// The icon-only button is the kit's (packages/ui-kit/src/IconButton.tsx, moved there in item 321); this passes it on
+// under the path the desktop imports.
+export { IconButton, type IconButtonProps } from "@manut/ui-kit";

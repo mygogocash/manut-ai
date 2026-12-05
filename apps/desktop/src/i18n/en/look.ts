@@ -73,4 +73,8 @@ export const look = {
   "look.widthHint": "How wide the chat runs",
   "look.narrow": "Narrow",
   "look.wide": "Wide",
+  // Faces move (item 322): the switch on Appearance, off while the system asks for less motion
+  "look.faces": "Faces move",
+  "look.facesHint": "A member's face moves while they work and waves when they join",
+  "look.facesReduced": "Off while your computer is set to reduce motion",
 };

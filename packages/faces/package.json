@@ -1,0 +1,18 @@
+{
+  "name": "@manut/faces",
+  "private": true,
+  "type": "module",
+  "description": "The Manut family's faces: the brand mark's own silhouette in a member's colours with one thing it wears for its job, drawn as inline SVG in six states, and the stylesheet that moves them. No dependencies, for the desktop and the phone alike.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./faces.css": "./src/faces.css"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

@@ -14,7 +14,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openChat } from "./start";
+import { openChat, openHistory } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -271,7 +271,7 @@ test("History lists the conversation, which opens with both messages and says it
   await page.getByTestId("send").click();
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
 
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   const row = page.getByTestId("history-row").filter({ hasText: "How were sales today?" });
   await expect(row).toBeVisible();
   // the team's work is listed once, as its job, apart from the conversation
@@ -289,7 +289,7 @@ test("History lists the conversation, which opens with both messages and says it
 
 /** Opens the row of `title` in History. */
 async function openFromHistory(page: Page, title: string) {
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await page.getByTestId("history-row").filter({ hasText: title }).click();
   await expect(page.getByTestId("thread-chat")).toBeVisible();
 }
@@ -306,13 +306,13 @@ test("Remove opens an approval: Cancel settles no and keeps it; the confirmation
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
   await openFromHistory(page, "How were sales today?");
 
-  // the row in Recent: its menu has its own choices, then Remove
+  // the row in the sidebar's chats: its menu has its own choices, then Delete… after a divider (item 323)
   const recent = page.getByTestId("sidebar").locator(".rec-li").filter({ hasText: "How were sales today?" });
   await recent.hover();
   await recent.getByTestId("row-more").click();
   const menu = page.getByTestId("row-menu");
   await expect(menu.getByTestId("row-pin")).toBeVisible();
-  await expect(menu.getByTestId("row-remove")).toHaveText("Remove chat…");
+  await expect(menu.getByTestId("row-remove")).toHaveText("Delete…");
   if (SHOTS) await page.waitForTimeout(500);
   await shot(page, "remove-menu");
   await menu.getByTestId("row-remove").click();
@@ -366,7 +366,7 @@ test("Remove opens an approval: Cancel settles no and keeps it; the confirmation
   await expect(page.getByTestId("sidebar").locator(".rec-li").filter({ hasText: "How were sales today?" })).toHaveCount(0);
   expect((await removals(page)).map((c) => [c.bearer, c.body])).toEqual([[OWNER_MALI, { id: CHAT_ID, approval: "removal-4" }]]);
   expect((await calls(page)).filter(c => c.path === "/v1/chat/threads/removal/decision").at(-1)?.body).toEqual({ approval: "removal-4", seenRevision: 1, approve: true });
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await expect(page.getByTestId("history-row").filter({ hasText: "How were sales today?" })).toHaveCount(0);
   // the team's work is still listed, and nothing else was sent to the chat's removal
   await expect(page.getByTestId("history-row").filter({ hasText: "Reply to Khun Mali" })).toBeVisible();
@@ -381,7 +381,7 @@ test("a refused removal is said in the question and leaves the row; the team's w
   await page.getByTestId("composer").fill("How were sales today?");
   await page.getByTestId("send").click();
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   const row = page.locator(".hist-li").filter({ has: page.getByTestId("history-row").filter({ hasText: "How were sales today?" }) });
   await expect(row).toBeVisible();
 

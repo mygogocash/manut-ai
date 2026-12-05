@@ -51,7 +51,7 @@ describe("a member's menu on the Team page", () => {
     expect(html).not.toContain('role="menu"');
   });
 
-  it("lists the open member's actions in the old row menu's words, and marks only that member's button open", () => {
+  it("lists the open member's actions in the flow's words, Message first, then the old row menu's, and marks only that member's button open", () => {
     setLang("en");
     const html = renderToString(
       <TeamView
@@ -68,7 +68,9 @@ describe("a member's menu on the Team page", () => {
     expect(html).toMatch(/aria-label="More for Nam"[^>]*aria-expanded="true"/);
     expect(html).toMatch(/aria-label="More for Pim"[^>]*aria-expanded="false"/);
     const menu = words(html.slice(html.indexOf('role="menu"'), html.indexOf("</ul>", html.indexOf('role="menu"'))));
-    expect(menu).toContain("New chat · Nam");
+    // the redesign's menu says Message where the old row's said "New thread · Nam" (docs/design/redesign/flows/team.md, "Pause or remove one member")
+    expect(menu).toContain("Message");
+    expect(menu).not.toContain("New thread");
     expect(menu).toContain("Pin to top");
     expect(menu).toContain("Restart");
     for (const id of ["team-menu-new-nam", "team-menu-pin-nam", "team-menu-restart-nam"]) expect(html, id).toContain(`data-testid="${id}"`);

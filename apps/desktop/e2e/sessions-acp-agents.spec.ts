@@ -328,6 +328,8 @@ for (const [id, label, cmd] of [
     expect(await page.locator("[data-testid=sidebar] [title], [data-testid=session-chat] [title]").evaluateAll((els) => els.map((e) => e.getAttribute("title")!).filter((t) => t.includes("`")))).toEqual([]);
     // no field anywhere that takes a key or a password
     await expect(page.locator('input[type="password"]')).toHaveCount(0);
+    // the one-press sign-in is Claude Code's and Codex's only (item 260b): an ACP agent's line keeps its terminal
+    await expect(ended.getByTestId("session-signin-press")).toHaveCount(0);
     // Open in Terminal opens the person's own terminal in the session's folder; Restart is there too
     await ended.getByTestId("session-signin-terminal").click();
     expect((await calls(page)).filter((c) => c.op === "terminal").map((c) => c.cwd)).toEqual(["/home/you/code/web-app"]);
