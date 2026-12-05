@@ -10,16 +10,15 @@
 // - Partial: a chat kept from before shows at once, says when it was current, and is brought up to date.
 // - No permission: the box says messages are sent from the Mac, with a lock, since the app watches and answers only.
 // - Error: an answer that did not go says why on its card. Success: the card settles.
-import type { AskView, MacRemote, MacView, MessageView } from "@manut/machine-client";
 import { FAMILY } from "@manut/faces";
-import { Banner, Button, Skeleton } from "@manut/ui-kit";
+import { whenText } from "@manut/format";
+import type { AskView, MacRemote, MacView, MessageView } from "@manut/machine-client";
+import { Banner, BrokenLinkIcon, Button, CloudOffIcon, Notice, Pulse, Skeleton } from "@manut/ui-kit";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../../../web/src/app/mac/MacTab";
-import { Picture, SendMessage } from "../../../web/src/app/mac/MachineWork";
-import type { AppStrings, MacStrings } from "../../../web/src/app/strings";
-import { BrokenLinkIcon, CloudOffIcon } from "../../../web/src/ui/marks";
-import { Notice, Pulse, whenText } from "../../../web/src/ui/owner";
-import type { FrameWords } from "../strings";
+import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
+import { Picture, SendMessage } from "../mac/MachineWork";
+import type { FrameWords, MobileStrings } from "../strings/frame";
+import type { MacStrings } from "../strings/mac";
 import { MemberFace } from "./Face";
 import { LockIcon, StopIcon } from "./icons";
 import { chatLive, folds, memberOf, type ChatPlace } from "./model";
@@ -37,7 +36,7 @@ export function threadOf(messages: readonly MessageView[], asks: readonly AskVie
 
 /** What the Mac says of the link, under the top bar: nothing while connected, a pulse while reaching it, and a thin banner
  *  in the Mac's words while it is down, with when what is shown was current. */
-export function LinkBanner({ s, view, now }: { s: AppStrings; view: Paired; now: number }) {
+export function LinkBanner({ s, view, now }: { s: MobileStrings; view: Paired; now: number }) {
   const m = s.mac;
   if (view.link === "live" || view.forgotten) return null;
   if (view.link === "connecting" && view.down === null) {
@@ -98,7 +97,7 @@ function Bubble({ m, words, message, member, remote, when }: { m: MacStrings; wo
   );
 }
 
-export function ChatPage({ s, words, remote, place, now }: { s: AppStrings; words: FrameWords; remote: MacRemote; place: ChatPlace; now: number }) {
+export function ChatPage({ s, words, remote, place, now }: { s: MobileStrings; words: FrameWords; remote: MacRemote; place: ChatPlace; now: number }) {
   const m = s.mac;
   const view = remote.view;
   const scroller = useRef<HTMLDivElement>(null);
