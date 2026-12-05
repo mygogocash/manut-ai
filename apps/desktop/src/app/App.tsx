@@ -166,7 +166,9 @@ export function App() {
       <Sidebar />
       <SideResizer drag={sideDrag} onDrag={setSideDrag} />
       <SideShow />
-      <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
+      {/* inert under the Settings window as well: the page stays mounted behind it, and a field of it that takes the focus late (a new
+          session's composer, once its folder is read) would otherwise get the keys the window's own Tab handler cannot bring back */}
+      <main className="main" inert={panelMax || settingsOpen} aria-hidden={panelMax || undefined}>
         {/* while everyone is paused, on every page, first in the page: Resume is the first thing the keyboard reaches in the page, after the
             side menu, which comes before every page (item 327; docs/design/redesign/flows/team.md, "Keyboard and screen reader") */}
         <PauseBanner />

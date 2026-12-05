@@ -151,11 +151,12 @@ opens it by itself, so a name like "Settings › Terminal" still lands where it 
 756px (the app narrower than about 805px) the list stacks above the page as rows that wrap. Its segmented switches are
 Home's 28px pill, one part for both (`Modes` and `.ui-modes` in `packages/ui-kit`, which `src/ui/Modes.tsx` passes on).
 
-Every change saves at once, and the row says what became of it (`window/save.ts`, `Row`'s `save` and `offline` in
+Every change on the pages that keep plain values on this computer saves at once (Shortcuts, Remote, Machines and the developer
+pages are not among them yet: their rows are not such values, so they make their change and say nothing), and the row says what became of it (`window/save.ts`, `Row`'s `save` and `offline` in
 `DevRow.tsx`): a ring while it goes out, "Saved" for two seconds, "Couldn't save" with the old value back and the reason under
 the row, and "Offline" in place of the value for a row that needs a server there is none of.
 
-A row that changes a setting is a `SavedRow` (`window/SavedRow.tsx`), not a `Row`: it owns one saver and hands the way to run
+On the pages above that save, a row that changes a setting is a `SavedRow` (`window/SavedRow.tsx`), not a `Row`: it owns one saver and hands the way to run
 a change to the controls inside it through a context (`window/rowSave.ts`). The switch and the segmented choice that report
 to it are in `window/controls.tsx`, and only the pages that save import them; the shared `Toggle` (`pages/kit.tsx`) and
 `Modes` stay free of hooks, because many tests draw a view by calling its components as plain functions. A select or a field
