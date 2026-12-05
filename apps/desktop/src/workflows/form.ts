@@ -8,6 +8,7 @@
 // not allowed, and the form never writes an allowance.
 import { isHookEvent, type HookEvent } from "./hooks";
 import { readWorkflow, STEPS_MAX, type Workflow, type WorkflowFile, type WorkflowWhy } from "./file";
+import { isWorkflowLevel, type WorkflowLevel } from "./level";
 import type { WorkflowsHost, WriteWhy } from "./host";
 
 export type ScheduleKind = "none" | "daily" | "weekly" | "monthly";
@@ -30,9 +31,11 @@ export interface Draft {
   timeZone: string;
   /** item 271b: the event whose delivery may start it, or "" for none. The address itself is made on the card. */
   webhook: HookEvent | "";
+  /** item 273: how much Kit may do alone in the lane, kept as the file had it so an edit never drops it; "" for none. */
+  level: WorkflowLevel | "";
 }
 
-export const emptyDraft = (): Draft => ({ name: "", project: "", agent: "", steps: [""], schedule: "none", at: "09:00", weekdays: [1, 2, 3, 4, 5], day: "1", timeZone: "", webhook: "" });
+export const emptyDraft = (): Draft => ({ name: "", project: "", agent: "", steps: [""], schedule: "none", at: "09:00", weekdays: [1, 2, 3, 4, 5], day: "1", timeZone: "", webhook: "", level: "" });
 
 /** The draft as the file's text: the same fields in the same order as the example in file.ts, two-space indented, ending in a
  *  newline. A blank step is left out and a text is trimmed, as the reader trims it, so the digest the person allows is that of
@@ -44,13 +47,14 @@ export function draftText(d: Draft): string {
   if (d.schedule === "monthly") o.schedule = { kind: "monthly", at: d.at.trim(), day: d.day.trim() === "last" ? "last" : /^\d{1,2}$/.test(d.day.trim()) ? Number(d.day.trim()) : d.day.trim() };
   if (d.schedule !== "none" && d.timeZone.trim()) o.timeZone = d.timeZone.trim();
   if (isHookEvent(d.webhook)) o.webhook = d.webhook;
+  if (isWorkflowLevel(d.level)) o.level = d.level;
   return `${JSON.stringify(o, null, 2)}\n`;
 }
 
 /** The draft an existing workflow opens the form on (item 271b), so an edit starts from what the file says and writes back the
  *  same fields. A time the file has is shown whatever its kind; a schedule none leaves the form's own defaults. */
 export function draftOf(wf: Workflow): Draft {
-  const d: Draft = { ...emptyDraft(), name: wf.name, project: wf.project, agent: wf.agent, steps: [...wf.steps], timeZone: wf.timeZone ?? "", webhook: wf.webhook ?? "" };
+  const d: Draft = { ...emptyDraft(), name: wf.name, project: wf.project, agent: wf.agent, steps: wf.steps.map((s) => (s.kind === "say" ? s.text : "")), timeZone: wf.timeZone ?? "", webhook: wf.webhook ?? "", level: wf.level ?? "" };
   const s = wf.schedule;
   if (s?.kind === "daily") return { ...d, schedule: "daily", at: s.at };
   if (s?.kind === "weekly") return { ...d, schedule: "weekly", at: s.at, weekdays: [...s.weekdays] };
@@ -105,6 +109,14 @@ export const withoutStep = (d: Draft, i: number): Draft => {
 /** The draft with weekday `day` on or off. */
 export const withDay = (d: Draft, day: number, on: boolean): Draft => ({ ...d, weekdays: on ? [...new Set([...d.weekdays, day])].sort((a, b) => a - b) : d.weekdays.filter((x) => x !== day) });
 
+/** What the page does when a save finishes. A form that was cancelled before its write came back is no longer the open one, and
+ *  a newer form may be, so only a form still open is told it saved (which closes it); the folder is read again either way, so
+ *  the new file still shows. */
+export function settleSave(stillOpen: boolean, file: string, onSaved: (file: string) => void, refresh: () => void): void {
+  if (stillOpen) onSaved(file);
+  else refresh();
+}
+
 /** Saves a checked draft as an EDIT of `editing` (item 271b): the file's text is replaced only while it is still the text whose
  *  digest the card was drawn from. The new text has another digest, so the allowance the person gave the old text no longer
  *  holds and the card asks again (item 91); nothing here writes an allowance. */
@@ -128,3 +140,7 @@ export async function saveChecked(
   const wrote = await host.write(checked.file, checked.text);
   return wrote.ok ? { ok: true, file: checked.file } : { ok: false, why: wrote.why };
 }
+
+/** Whether the form can edit `wf` without losing anything (item 273): the form holds plain messages only, so a workflow with an
+ *  ask, a wait or an if step is edited in its file, as it was written, and the form never flattens it into messages. */
+export const formCanEdit = (wf: Workflow): boolean => wf.steps.every((s) => s.kind === "say");

@@ -250,6 +250,24 @@ describe("the other tabs", () => {
     expect(webSignOut).toHaveBeenCalledTimes(1);
   });
 
+  it("empties the email box when signing out, so the next person on a shared phone does not see it", async () => {
+    let signedIn = false;
+    const { api } = twoShops({
+      webShops: async () => (signedIn ? { signedIn: true, shops: [OWNED, HELPED] } : { signedIn: false, emailSignIn: true }),
+      webSignIn: async () => { signedIn = true; },
+      webSignOut: async () => { signedIn = false; },
+      requestEmailCode: async () => ({ sent: true as const, expiresIn: 600, resendIn: 60 }),
+    });
+    renderWithApi(<OwnerApp />, api);
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "482915" } });
+    expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("link", { name: "Workspaces" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect((await screen.findByLabelText("Email") as HTMLInputElement).value).toBe("");
+  });
+
   it("keeps the person signed in when signing out gets no answer, and says why", async () => {
     renderWithApi(<OwnerApp />, twoShops({ webSignOut: async () => Promise.reject(new ApiError(0, "network")) }).api);
     fireEvent.click(await screen.findByRole("link", { name: "Workspaces" }));

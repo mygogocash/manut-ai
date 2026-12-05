@@ -8,9 +8,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { motionDone } from "./motion";
 import { openCode } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 const SHOTS = process.env.MENU_LANES_SHOTS;
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const ROOT = "/home/you/code/northlight-portal";
 const OTHER = "/home/you/code/gift-shop";
 

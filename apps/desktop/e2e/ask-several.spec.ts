@@ -6,10 +6,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openCode } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 const ROOT = "/home/you/code/northlight-portal";
 const LANES = "/home/you/.manut/lanes/northlight-portal";
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<unknown> {

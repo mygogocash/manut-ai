@@ -54,7 +54,8 @@ async function setup(over: { branch?: string; left?: number; laneWorktree?: Sess
       { id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" },
       { id: "codex", label: "Codex", mode: "chat", path: "/bin/codex" },
     ],
-    home: async () => "/w",
+    home: async () => "/home/k",
+    scratchFolder: async () => "/w",
     pickFolder: async () => null,
     branch: async (cwd: string) => {
       s.calls.push("branch");
@@ -347,7 +348,7 @@ test("the + menu's Chat with Kit opens a New session chat in the menu's folder, 
   expect(isTerminalRec(t.ss.getState().agents, t.row(id)!)).toBe(false);
 });
 
-test("Chat with Kit with no folder named starts where a New session chat does, the last folder used, else home", async () => {
+test("Chat with Kit with no folder named starts where a New session chat does, the last folder used, else the scratch folder", async () => {
   const t = await setup();
   const id = t.ss.draftChat("claude" as never);
   expect(t.row(id)).toMatchObject({ cwd: "/w", status: "draft" });

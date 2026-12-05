@@ -37,4 +37,5 @@ export const make: Record<keyof typeof en, string> = {
   "make.fail.rate_limited": "这台电脑尝试的次数太多了。请等一分钟再试。",
   "make.fail.unavailable": "现在没能创建你的工作区。请一分钟后再试。",
   "make.failed": "没有成功。请再试一次。",
+  "make.fail.too_many_from_here": "Manut AI 今天从这个网络能新建的工作区已达上限。请明天再试。",
 };

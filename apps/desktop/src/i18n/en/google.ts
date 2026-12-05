@@ -67,6 +67,7 @@ export const google = {
   "google.err.month": "Pick a month that has ended.",
   "google.err.paused": "Your team is paused, so Ton starts nothing new. Resume your team, then ask again.",
   "google.err.memberOff": "Ton is turned off for this workspace.",
+  "google.err.memberPaused": "Ton is paused, so Ton starts nothing new. Resume Ton on My team, then ask again.",
   "google.err.consent": "Ton can't do cloud work for this workspace until its owner gives permission.",
   "google.err.switchedOff": "Cloud work is switched off for now.",
   "google.err.failed": "That did not work. Try again in a moment.",

@@ -92,7 +92,7 @@ test.describe("in Settings › General, in Practice", () => {
     await expect(group.getByTestId("signin-noapi")).toContainText("To work on your real account, choose Connected in Settings › Developer.");
     // not Developer's pretend sign-in, which would sign an owner in to nothing
     await expect(page.getByTestId("dev-email")).toHaveCount(0);
-    // the group is under the shop and above the account
+    // the group is under Your workspace and above the account
     const at = async (id: string) => (await page.getByTestId(id).boundingBox())!.y;
     expect(await at("set-shop")).toBeLessThan(await at("set-signin"));
     expect(await at("set-signin")).toBeLessThan(await at("account-group"));
@@ -156,7 +156,7 @@ test.describe("where the app runs Connected, over an API that has signing in by 
       expect(await sentToSignIn(page)).toEqual([{ path: "/v1/auth/email/code", body: { email: "fon@example.com" } }]);
       expect(await fits(page)).toBe(true);
 
-      // not signed in, the person can still set the shop up and sign in later, in Settings › General
+      // not signed in, the person can still name the workspace and sign in later, in Settings › General
       await connectedCard(page).getByTestId("frun-continue").click();
       await expect(page.getByTestId("first-run")).toHaveAttribute("data-screen", "name");
     });

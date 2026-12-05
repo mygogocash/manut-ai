@@ -1250,7 +1250,7 @@ async function createShop(env: PilotEnv, body: Record<string, unknown>, actor: A
   // a second one.
   const begun = await beginMake(env, { tenant: newShopTenant(), name, ownerName, template: template?.id ?? null });
   // An operator's make never meets a person's limits; an answer that names one is AuthObject going wrong.
-  if (begun === null || begun === "too_many" || "full" in begun) return json({ error: "shop_unavailable" }, 503);
+  if (begun === null || typeof begun === "string" || "full" in begun) return json({ error: "shop_unavailable" }, 503);
   const { tenant } = begun;
   if (!(await writeNewShop(env, tenant, { name, ownerName, template }, actor))) {
     return json({ error: "shop_unavailable" }, 503);

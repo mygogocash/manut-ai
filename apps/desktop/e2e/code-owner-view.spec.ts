@@ -181,7 +181,7 @@ test("a project's page is its lanes as cards, the box, then Kit's dial: the titl
   expect(await top("owner-work")).toBeLessThan(await top("next-step"));
   expect(await top("next-step")).toBeLessThan(await top("kit-dial"));
   // the project over the dial by its name alone
-  await expect(page.getByTestId("kit-project-name")).toHaveText("baanmali-preorder");
+  await expect(page.getByTestId("kit-project-name")).toHaveText("northlight-portal");
   expect(await page.getByTestId("kit-project-name").getAttribute("title")).toBeNull();
   await expect(page.getByTestId("kit-level-asks_every_time")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("kit-panel")).toContainText("Going live always asks, at every level.");
@@ -263,7 +263,7 @@ test("the box starts a lane in the owner's view, whether or not the project has 
   await expect(row(page, first)).toBeVisible();
   const box = page.getByTestId("next-step");
   // the project by its name alone: the Simple view never shows a path or a branch (item 328)
-  await expect(box.getByTestId("next-folder")).toContainText("baanmali-preorder");
+  await expect(box.getByTestId("next-folder")).toContainText("northlight-portal");
   expect(await box.getByTestId("next-folder").getAttribute("title")).toBeNull();
   await expect(box.getByTestId("next-branch")).toHaveCount(0);
   await box.getByTestId("next-folder").click();

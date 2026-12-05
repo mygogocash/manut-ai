@@ -6,7 +6,7 @@ import { createSessions } from "../sessions/sessions";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createStore, type ApprovalItem, type BridgeLike } from "../state/store";
 import type { AskTool, BridgeEvent, EventOf } from "../lib/protocol";
-import { askOfItem, beforeBranchRead, dialVerdict, kitAnswer, kitAnswered, kitCard, keysIn, resetKitAsks } from "./kitAsks";
+import { askOfItem, beforeBranchRead, dialVerdict, kitAnswer, kitAnswered, kitCard, keysIn, resetKitAsks, workflowLevel } from "./kitAsks";
 import { addRule, kitProjects, projectOf, resetKitProjects, setLevel, updateKitProjects } from "./project";
 import type { SavedKeys } from "./secrets";
 import { gitDefaults, type GitSettings } from "./command";
@@ -842,5 +842,15 @@ describe("asks a person answered that the dial was never given (item 212)", () =
     await replayed(s, "h1", "cd .git/hooks");
     expect((await s.ask("h2", RUN, "printf x > notes.md", bash("printf x > notes.md"))).resolved).toBe("once");
     expect(kitAnswered(s.key, "h1")).toBeUndefined();
+  });
+});
+
+describe("a workflow's level (item 273)", () => {
+  it("is the lower of the level its file names and the project's dial, and the lowest when it names none", () => {
+    expect(workflowLevel(undefined, "everything_in_project")).toBe("asks_every_time");
+    expect(workflowLevel("edits_and_safe_commands", "everything_in_project")).toBe("edits_and_safe_commands");
+    expect(workflowLevel("edits_and_safe_commands", "edits_alone")).toBe("edits_alone");
+    expect(workflowLevel("edits_alone", "asks_every_time")).toBe("asks_every_time");
+    expect(workflowLevel("edits_alone", "edits_alone")).toBe("edits_alone");
   });
 });

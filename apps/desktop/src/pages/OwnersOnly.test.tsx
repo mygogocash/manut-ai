@@ -16,9 +16,10 @@ import { HomePage } from "./HomePage";
 import { TeamPage, TeamView } from "./TeamPage";
 import { LOADING } from "./load";
 import { PAUSE_START } from "./pause";
+import { withoutTags } from "../withoutTags";
 
 /** The text a person would read. */
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 const has = (html: string, testid: string) => html.includes(`data-testid="${testid}"`);
 const noop = () => {};
 const NOI = { name: "Noi Photography", owner: "Noi" };
@@ -89,6 +90,7 @@ describe("at Noi Photography, where the person helps Noi", () => {
     expect(has(team, "owners-team")).toBe(false);
     // the owner's own team: Pause everyone in the top bar (the idle explainer beside the tiles is gone) and Add as the grid's last tile
     expect(has(team, "pause-open")).toBe(true);
+    expect(has(team, "pause-side")).toBe(false);
     expect(has(team, "team-add-tile")).toBe(true);
     expect(has(renderToString(<HistoryPage />), "history-find")).toBe(true);
     expect(has(renderToString(<HistoryPage />), "owners-history")).toBe(false);

@@ -56,6 +56,13 @@ beforeEach(() => setLang("en"));
 afterEach(() => clearDrafts());
 
 describe("the chips", () => {
+  // CodeRabbit on #398: with no scratch folder and no recent one the chip must still open, since its menu is how a folder is chosen
+  it("keep the folder chip open when there is no default folder yet", () => {
+    const html = renderToString(createElement(NextFootView, { c: chips({ folder: "" }), recent: [], onFolder: vi.fn(), onChoose: vi.fn() }));
+    expect(html).toMatch(/<button[^>]*data-testid="next-folder"/);
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="next-folder"/);
+  });
+
   it("show the Code page's project and the branch a lane starts from under the box", () => {
     const html = renderToString(createElement(NextFootView, { c: chips(), recent: [], onFolder: vi.fn(), onChoose: vi.fn() }));
     expect(html).toContain('data-testid="next-folder"');

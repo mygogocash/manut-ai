@@ -2,10 +2,11 @@
 // offers Send now, Steer (only for an agent with its own mid-turn input; otherwise off with a reason), Edit and
 // Delete (only while manut still holds it). Runs on the mock host (src/sessions/host.ts MockChat).
 import { expect, test, type Page } from "@playwright/test";
+import { MOCK_PORT } from "./mockPort";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string) {

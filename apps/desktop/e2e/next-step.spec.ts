@@ -109,7 +109,7 @@ test("with no project yet the box starts where a New session would, and says a f
   await openCode(page);
   const box = page.getByTestId("lanes-empty").getByTestId("next-step");
   await expect(box).toBeVisible();
-  await expect(box.getByTestId("next-folder")).toHaveAttribute("title", "/home/you");
+  await expect(box.getByTestId("next-folder")).toHaveAttribute("title", "/home/you/.manut/scratch");
   await expect(box.getByTestId("next-branch")).toHaveText("No branch");
   await expect(box.getByTestId("next-branch")).toHaveAttribute("title", /not a git repository/);
   // the folder chip picks the project the + menu's chip would, and the branch follows it

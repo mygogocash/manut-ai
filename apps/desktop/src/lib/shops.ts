@@ -79,7 +79,7 @@ export function shopAskLines(item: Pick<ApprovalItem, "shop" | "choices" | "outd
   };
 }
 
-/** Whether the job page may draw Stop: only where the person owns the shop viewed. A helper's shop has its jobs' stops with its
+/** Whether the job canvas may draw Stop: only where the person owns the shop viewed. A helper's shop has its jobs' stops with its
  *  owner, and on the connected runtime a person with no listed shop has no team the API could stop a job of (it answers `not_yet`
  *  to every stop), so no button is drawn there. Practice lists no shops until /shops, and its demo shop is the person's own. */
 export function canStopJobs(shops: { list: readonly ShopRow[]; current: string | null }, connected: boolean): boolean {

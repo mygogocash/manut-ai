@@ -69,6 +69,7 @@ export const google: Record<keyof typeof en, string> = {
   "google.err.month": "끝난 달을 고르세요.",
   "google.err.paused": "팀이 일시 중지돼서 Ton은 새 일을 시작하지 않아요. 팀을 다시 시작한 뒤에 요청하세요.",
   "google.err.memberOff": "이 워크스페이스에서는 Ton이 꺼져 있어요.",
+  "google.err.memberPaused": "Ton이 일시중지 중이라 새 일을 시작하지 않아요. 내 팀에서 Ton을 다시 시작한 뒤에 요청하세요.",
   "google.err.consent": "워크스페이스 주인이 허락하기 전에는 Ton이 이 워크스페이스의 클라우드 작업을 할 수 없어요.",
   "google.err.switchedOff": "클라우드 작업이 지금은 꺼져 있어요.",
   "google.err.failed": "잘 되지 않았어요. 잠시 뒤에 다시 해 보세요.",

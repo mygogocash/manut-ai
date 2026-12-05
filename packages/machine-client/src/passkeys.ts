@@ -20,7 +20,7 @@ export interface PasskeyCreate {
 
 /// What the passkey is being asked to approve, so a client that shows its own sheet (the desktop's) can say so in words.
 /// The browser's own prompt names nothing of it and ignores this.
-export type PasskeyPurpose = "view_open" | "view_input" | "term_open" | "move_out" | "move_in" | "allow" | "answer" | "start" | "send" | "revoke" | "update" | "pair_code" | "pair_allow" | "set_level" | "file_read" | "file_save";
+export type PasskeyPurpose = "view_open" | "view_input" | "term_open" | "move_out" | "move_in" | "allow" | "answer" | "start" | "send" | "revoke" | "update" | "pair_code" | "pair_allow" | "set_level" | "file_read" | "file_save" | "editor_open";
 
 export interface PasskeyGet {
   readonly rpId: string;

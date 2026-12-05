@@ -81,7 +81,7 @@ describe("shop templates", () => {
       // Its members on, and its routines made in its own words, each paused until the owner turns it on.
       const read = await routinesOf(tenant);
       expect(read.status).toBe(200);
-      expect(read.body.team).toEqual({ paused: false, since: null, members: [...template.team] });
+      expect(read.body.team).toEqual({ paused: false, since: null, members: [...template.team], jobs: "safe_point" });
       expect(read.body.routines.map((r) => r.name)).toEqual(template.routines.map((r) => r.does));
       template.routines.forEach((source, index) => {
         const routine = read.body.routines[index]!;
@@ -163,7 +163,7 @@ describe("shop templates", () => {
       const tenant = created.body.tenant;
       expect((await shops()).find((s) => s.tenant === tenant)?.template).toBeUndefined();
       expect((await routinesOf(tenant)).body).toEqual({ tenant,
-        team: { paused: false, since: null, members: ["nam", "pim", "ton"] }, routines: [] });
+        team: { paused: false, since: null, members: ["nam", "pim", "ton"], jobs: "safe_point" }, routines: [] });
       expect((await questionsOf(tenant)).body).toEqual({ tenant, template: null, questions: [] });
     }
   });

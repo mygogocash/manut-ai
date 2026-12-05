@@ -3,10 +3,16 @@
 // save a fresh snapshot a moment after anything it holds changes, when the page goes away, and right before an
 // update restarts manut. Nothing is saved until the boot has put the old snapshot back, so a slow start never
 // overwrites it with an empty one.
+//
+// Item 218: in the desktop app the SESSIONS list is held and saved by the app's process (`coreSessions.ts`). The boot reads it
+// from there before it restores, and each snapshot then sends the list to the core and keeps only the view in this page's storage
+// (`viewOnly`). A core that does not answer at boot, or refuses a save, leaves the list in the snapshot for the rest of the page's
+// life, as before; the next boot restores from whichever of the two is newer (`joinResume`).
 import { getStore, heldDrafts, type AppState } from "../state/store";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
 import { allDrafts, allUnsentWords, leftOutKeys, loadDrafts, onDraftChange } from "./drafts";
-import { buildResume, onResumeFlush, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } from "./resume";
+import { buildResume, joinResume, leavesListToCore, onResumeFlush, parseResume, RESUME_KEY, viewOnly, type ResumeSnap, type SavedMsg } from "./resume";
+import { readCoreSessions, shellCoreSessions, type CoreSessionsPort } from "./coreSessions";
 
 const DEBOUNCE_MS = 400;
 /** Kept until the next boot has consumed it, which is when that boot's own snapshot is saved, including if the updater or app crashes
@@ -27,10 +33,81 @@ let booted = false;
 let live = false;
 let previous: ResumeSnap | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
+/** The core that holds the SESSIONS list (item 218), or null while the snapshot holds it (no shell, or the core failed). */
+let core: CoreSessionsPort | null = null;
+/** The core did not answer at boot and the snapshot says it leaves its list to the core: this page does not know the list, so it
+ *  restores and saves the view alone and never writes a list of its own (CodeRabbit on #422). */
+let listUnknown = false;
+/** The list the core last confirmed, as JSON, so a snapshot whose list has not changed sends nothing. */
+let confirmed: string | null = null;
+/** The saves to the core, one at a time and in order, so an older list never lands after a newer one. */
+let saving: Promise<boolean> = Promise.resolve(true);
+
+function raw(): string | null {
+  try {
+    return localStorage.getItem(RESUME_KEY);
+  } catch {
+    return null;
+  }
+}
 
 function read(): ResumeSnap | null {
+  return parseResume(raw());
+}
+
+/** The core refused a save, or could not be reached: the snapshot keeps the whole list again, from now on in this page. */
+function fallBack(): void {
+  core = null;
+  confirmed = null;
   try {
-    return parseResume(localStorage.getItem(RESUME_KEY));
+    if (previous) localStorage.setItem(RESUME_KEY, JSON.stringify(previous));
+  } catch {
+    /* the next change tries again */
+  }
+}
+
+/** Send `snap`'s sessions to the core after any save still on its way. Resolves true once the core holds them. */
+function toCore(port: CoreSessionsPort, snap: ResumeSnap): Promise<boolean> {
+  const list = JSON.stringify(snap.sessions);
+  saving = saving.then(async () => {
+    if (core !== port) return false;
+    if (list === confirmed) return true;
+    try {
+      await port.save(snap.at, snap.sessions);
+      confirmed = list;
+      return true;
+    } catch {
+      if (core === port) fallBack();
+      return false;
+    }
+  });
+  return saving;
+}
+
+/** Keep `snap`: its sessions in the core when the core holds the list, and the rest (or all of it) in this page's storage. Returns
+ *  the text stored and, when the core holds the list, whether the core took it; null when the storage refused. */
+function put(snap: ResumeSnap): { text: string; saved: Promise<boolean> | null } | null {
+  const port = core;
+  let saved: Promise<boolean> | null = null;
+  if (port) {
+    const whole = toCore(port, snap);
+    // The whole snapshot stays in storage while the core's save is on its way, so a page that goes before the core has the list loses
+    // nothing; the view alone replaces it once the core holds this very list and no newer snapshot has been kept since.
+    saved = whole.then((ok) => {
+      if (ok && previous === snap) {
+        try {
+          if (localStorage.getItem(RESUME_KEY) === JSON.stringify(snap)) localStorage.setItem(RESUME_KEY, JSON.stringify(viewOnly(snap)));
+        } catch {
+          /* the whole snapshot stays, which the next boot reads as newer than the core's list */
+        }
+      }
+      return ok;
+    });
+  }
+  try {
+    localStorage.setItem(RESUME_KEY, JSON.stringify(port ? snap : listUnknown ? viewOnly(snap) : snap));
+    previous = snap;
+    return { text: JSON.stringify(port ? viewOnly(snap) : listUnknown ? viewOnly(snap) : snap), saved };
   } catch {
     return null;
   }
@@ -95,6 +172,8 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
         ...(r.lane ? { lane: r.lane } : {}),
         // a workflow's lane stays careful after a restart (src/workflows/)
         ...(r.workflow ? { workflow: r.workflow } : {}),
+        // and at its workflow's own level, under the project's dial (item 273)
+        ...(r.workflow && r.workflowLevel ? { workflowLevel: r.workflowLevel } : {}),
         // the Helpers switch stays as the person left it (item 102e)
         ...(r.helpers ? { helpers: true as const } : {}),
         // the "Kit may reach" list stays as the person left it (item 102k)
@@ -126,20 +205,16 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
   return snap;
 }
 
-/** Write the snapshot now and return the text written, or null when nothing was (not live yet, no storage, or full: the next change
- *  tries again). */
-function writeSnapshot(): string | null {
+/** Write the snapshot now and return the text written, with whether the core took the list when it holds it, or null when nothing
+ *  was (not live yet, no storage, or full: the next change tries again). */
+function writeSnapshot(): ReturnType<typeof put> {
   if (!live) return null;
   if (timer) {
     clearTimeout(timer);
     timer = null;
   }
   try {
-    const snap = snapshot();
-    const text = JSON.stringify(snap);
-    localStorage.setItem(RESUME_KEY, text);
-    previous = snap;
-    return text;
+    return put(snapshot());
   } catch {
     return null;
   }
@@ -177,13 +252,8 @@ function forgetEndedWaits(): void {
     return [rest];
   });
   if (!ended) return;
-  try {
-    const next = { ...old, sessions };
-    localStorage.setItem(RESUME_KEY, JSON.stringify(next));
-    previous = next;
-  } catch {
-    /* the whole snapshot, once the store has resumed, says it */
-  }
+  // a storage that refuses leaves it to the whole snapshot, once the store has resumed
+  put({ ...old, sessions });
 }
 
 /** What the queue of issue lanes calls ahead of the snapshot's delay when a lane's wait ends (item 259). It is set right after the
@@ -194,20 +264,37 @@ function flushNow(): void {
   else forgetEndedWaits();
 }
 
-/** Once per page load, before the app renders. */
-export function bootResume(): void {
+/** Once per page load, before the app renders. In the desktop app it first reads the core's list (item 218) and returns the
+ *  promise of the restore, which the page waits for before it draws; with no core it restores at once and returns nothing. */
+export function bootResume(port: CoreSessionsPort | null = shellCoreSessions()): Promise<void> | undefined {
   if (booted) return;
   booted = true;
-  previous = read();
+  if (!port) {
+    restoreFrom(read());
+    return;
+  }
+  return readCoreSessions(port).then((got) => {
+    // a core that answered holds the list from here on; one that did not leaves it in the snapshot, as before item 218
+    if (got) core = port;
+    // a snapshot that leaves its list to a core that did not answer holds no sessions, which is not the same as none
+    listUnknown = !got && leavesListToCore(raw());
+    restoreFrom(got ? joinResume(raw(), got) : read());
+  });
+}
+
+function restoreFrom(snap: ResumeSnap | null): void {
+  previous = snap;
   // whether the update marker made this boot start nothing, so that its removal is owed once this boot's own snapshot is saved
   let manual = false;
   if (previous) {
     loadDrafts(previous.drafts, previous.leftOut, previous.unsent);
     // A remote restart restores each running row as paused; no agent, terminal or folder chat starts by itself.
     try { manual = localStorage.getItem(MACHINE_UPDATE_HOLD) === "1"; } catch { manual = true; }
-    getSessions().restore(previous.sessions, manual, previous.at);
+    if (listUnknown) getSessions().restore(previous.sessions, manual, previous.at, false);
+    else getSessions().restore(previous.sessions, manual, previous.at);
   } else {
-    getSessions().restore([]);
+    if (listUnknown) getSessions().restore([], false, undefined, false);
+    else getSessions().restore([]);
   }
   // the lanes the restore put back may start from here on, and each asks for the snapshot when its wait ends
   onResumeFlush(flushNow);
@@ -218,15 +305,21 @@ export function bootResume(): void {
     onDraftChange(schedule);
     window.addEventListener("beforeunload", saveResumeNow);
     window.addEventListener("pagehide", saveResumeNow);
-    const text = writeSnapshot();
+    const written = writeSnapshot();
     // The old snapshot still holds the waiting issue lanes' queue (item 259), which an ordinary boot starts by itself, and a manual
     // boot puts none of it back. The marker that made this boot start nothing goes only once this boot's own snapshot, which no longer
     // holds that queue, is in storage and read back: a boot that stops before that, or whose storage refuses the write, leaves the
-    // marker for the next boot, which then starts nothing either.
-    if (manual && text !== null) {
-      try {
-        if (localStorage.getItem(RESUME_KEY) === text) localStorage.removeItem(MACHINE_UPDATE_HOLD);
-      } catch { /* A later boot stays conservative. */ }
+    // marker for the next boot, which then starts nothing either. When the core holds the list (item 218), the core must have taken
+    // this boot's list too: a save it refused writes the whole snapshot again, which is not the text read back, and the marker stays.
+    if (manual && written) {
+      const drop = () => {
+        try {
+          if (localStorage.getItem(RESUME_KEY) === written.text) localStorage.removeItem(MACHINE_UPDATE_HOLD);
+        } catch { /* A later boot stays conservative. */ }
+      };
+      if (written.saved) void written.saved.then((ok) => ok && drop());
+      // a boot that never read the core's list wrote only the view, so the core still holds the old queue and the marker stays
+      else if (!listUnknown) drop();
     }
   });
 }
