@@ -7,8 +7,9 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import { LaneDot } from "./LaneDot";
+import { LaneTag } from "./LaneTag";
 import { laneStatus, laneTag, type LaneFacts, type LaneStatus, type LaneTest } from "./lane";
-import { HEAD_TAGGED, finishedWords, headDot, headWords, laneMarkFor, laneMarkOf, markWords } from "./laneMark";
+import { HEAD_TAGGED, TAG_TONE, finishedWords, headDot, headWords, laneMarkFor, laneMarkOf, markWords, tagTone, type LaneTone } from "./laneMark";
 
 afterEach(() => setLang("en"));
 
@@ -84,6 +85,54 @@ describe("a lane's one mark, by priority", () => {
     expect(laneMarkOf("failed").tone).toBe("err");
     expect(laneMarkOf("tests_failed").tone).toBe("err");
     for (const s of ["reverted", "unconfirmed", "not_run"] as const) expect(laneMarkOf(s).tone, s).toBe("");
+  });
+});
+
+describe("the kit's tag that draws a mark (item 328)", () => {
+  const TONES: LaneTone[] = ["ok", "err", "run", "warn", ""];
+
+  it("has a tag tone for every tone a mark can have, and for no other: the dot that moves is work's alone", () => {
+    expect(new Set(Object.keys(TAG_TONE))).toEqual(new Set(TONES));
+    // every state's mark lands on a tone the map names, so a state added to laneTag cannot reach the screen without one
+    for (const s of STATUSES) expect(TONES, s).toContain(laneMarkOf(s).tone);
+    expect(TONES.map(tagTone)).toEqual(["ok", "bad", "work", "wait", "idle"]);
+    expect(new Set(TONES.map(tagTone)).size).toBe(TONES.length);
+  });
+
+  it("keeps the four meanings of colour: green for tests that passed, blue for work, amber for the person's turn, red for a failure", () => {
+    expect(tagTone(laneMarkOf("checked").tone)).toBe("ok");
+    expect(tagTone(laneMarkOf("working").tone)).toBe("work");
+    expect(tagTone(laneMarkOf("needs_you").tone)).toBe("wait");
+    for (const s of ["failed", "tests_failed"] as const) expect(tagTone(laneMarkOf(s).tone), s).toBe("bad");
+    for (const s of ["reverted", "unconfirmed", "not_run"] as const) expect(tagTone(laneMarkOf(s).tone), s).toBe("idle");
+  });
+
+  it("draws every state as the kit's tag with its words and its dot, keeping the mark's own tone and the state beside the tag's", () => {
+    for (const s of STATUSES) {
+      const mark = laneMarkOf(s);
+      const html = renderToString(
+        <LaneTag tone={mark.tone} status={s} testId="m" title="What it means">
+          {markWords(mark)}
+        </LaneTag>,
+      );
+      expect(html, s).toMatch(/^<span class="k-tag"/);
+      expect(html, s).toContain(`data-mark="${mark.tone || "plain"}"`);
+      expect(html, s).toContain(`data-status="${s}"`);
+      expect(html, s).toContain(`data-tone="${tagTone(mark.tone)}"`);
+      expect(html, s).toContain('data-testid="m"');
+      expect(html, s).toContain('title="What it means"');
+      // the dot is for the eye alone and the words are what a screen reader reads
+      expect(html, s).toContain('<i aria-hidden="true"></i>');
+      expect(html, s).toContain(`</i>${markWords(mark)}</span>`);
+    }
+  });
+
+  it("has no state of its own to name when the place has none, and no title when none is given", () => {
+    const html = renderToString(<LaneTag tone="">Ready</LaneTag>);
+    expect(html).toContain('data-mark="plain"');
+    expect(html).toContain('data-tone="idle"');
+    expect(html).not.toContain("data-status");
+    expect(html).not.toContain("title=");
   });
 });
 

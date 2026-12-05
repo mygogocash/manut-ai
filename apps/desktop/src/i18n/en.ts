@@ -125,6 +125,7 @@ import { risk } from "./en/risk";
 import { rm } from "./en/rm";
 import { rn } from "./en/rn";
 import { role } from "./en/role";
+import { room } from "./en/room";
 import { routines } from "./en/routines";
 import { row } from "./en/row";
 import { rp } from "./en/rp";
@@ -312,6 +313,7 @@ export const en = {
   ...rm,
   ...rn,
   ...role,
+  ...room,
   ...routines,
   ...row,
   ...rp,
