@@ -650,12 +650,12 @@ describe("every stylesheet under src/, as item 336's will be", () => {
     expect(fallbacks(false)(sheetOf(`${moves} @media (prefers-reduced-motion: reduce) { .a { transition: none } }`))).toEqual([]);
   });
 
-  it("keeps the tab bar inside the screen: the list is capped and its tabs and labels may shrink, so pinned labels truncate", () => {
+  it("keeps the tab bar inside the screen: the list is capped and its tabs shrink no lower than 44 points and labels truncate", () => {
     const css = readFileSync(join(PACKAGE, "src/shell/shell.css"), "utf8");
     const block = (sel: string) => new RegExp(`${sel.replace(/\./g, "\\.")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
     expect(block(".ps-tab-list")).toMatch(/max-width:\s*100%/);
-    expect(block(".ps-tab-item")).toMatch(/min-width:\s*0/);
-    expect(block(".ps-tab")).toMatch(/min-width:\s*0/);
+    expect(block(".ps-tab-item")).toMatch(/min-width:\s*44px/);
+    expect(block(".ps-tab")).toMatch(/min-width:\s*44px/);
     expect(block(".ps-tab-word")).toMatch(/min-width:\s*0/);
   });
 });

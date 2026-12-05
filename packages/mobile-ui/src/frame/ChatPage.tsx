@@ -22,7 +22,7 @@ import { Banner, BrokenLinkIcon, Button, CloudOffIcon, Notice, Pulse, Skeleton }
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
 import { Composer } from "../chat/Composer";
-import { answerStyle, receiptOf, reconciledKeys, stillOutgoing, withReceipt, type AnswerStyle, type Outgoing } from "../chat/model";
+import { answerStyle, receiptOf, reconcile, stillOutgoing, withReceipt, type AnswerStyle, type Outgoing } from "../chat/model";
 import { Picture } from "../mac/MachineWork";
 import type { FrameWords, MobileStrings } from "../strings/frame";
 import type { MacStrings } from "../strings/mac";
@@ -177,17 +177,20 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
   const member = memberOf(place.chat, FAMILY);
   const items = open?.loaded ? threadOf(open.view.messages, open.view.asks) : [];
   const heldMessages = open?.loaded ? open.view.messages : null;
-  const pending = stillOutgoing(outgoing, heldMessages ?? []);
+  // The ids of messages that have answered a send already dropped: pruning must not hand them to a twin send again.
+  const claimed = useRef<Set<string>>(new Set());
+  const pending = stillOutgoing(outgoing, heldMessages ?? [], claimed.current);
   // A send whose message has arrived is dropped from what is kept, with its failure reason: the client holds only the newest
   // messages, so one kept here would show its receipt again, and Try again for a delivered message, once it scrolled out.
   useEffect(() => {
     if (!heldMessages) return;
-    const gone = reconciledKeys(outgoing, heldMessages);
+    const gone = reconcile(outgoing, heldMessages, claimed.current);
     if (gone.size === 0) return;
+    for (const id of gone.values()) claimed.current.add(id);
     setOutgoing((was) => was.filter((o) => !gone.has(o.key)));
     setWhy((was) => {
       const next = new Map(was);
-      for (const k of gone) next.delete(k);
+      for (const k of gone.keys()) next.delete(k);
       return next;
     });
   }, [outgoing, heldMessages]);
@@ -364,7 +367,8 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
                 key={place.chat}
                 label={m.messageLabel}
                 sendLabel={m.sendMessage}
-                locked={paired.operation.busy || !!paired.operation.confirm}
+                // Until the chat is loaded there is no baseline of what it already holds, and an older message with the same words would be taken for this send arriving.
+                locked={paired.operation.busy || !!paired.operation.confirm || !open?.loaded}
                 send={(text) => send(text)}
               />
             </div>

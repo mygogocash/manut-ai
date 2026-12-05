@@ -2,7 +2,7 @@
 // companion, and the honest receipt of a message the person sent, which never claims it was seen.
 import type { MessageView } from "@manut/machine-client";
 import { describe, expect, it } from "vitest";
-import { answerStyle, isCompanion, landed, receiptOf, reconciledKeys, stillOutgoing, withReceipt, type Outgoing } from "../src/chat/model";
+import { answerStyle, isCompanion, landed, receiptOf, reconcile, reconciledKeys, stillOutgoing, withReceipt, type Outgoing } from "../src/chat/model";
 
 const mine = (id: string, text: string): MessageView => ({ id, role: "user", text, ts: 1 });
 const theirs = (id: string, text: string): MessageView => ({ id, role: "assistant", text, ts: 1 });
@@ -58,5 +58,15 @@ describe("a message the chat now holds", () => {
     expect(stillOutgoing(list, [mine("m1", "continue")]).map((o) => o.key)).toEqual([1]);
     expect([...reconciledKeys(list, [mine("m1", "continue")])]).toEqual([0]);
     expect(stillOutgoing(list, [mine("m1", "continue"), mine("m2", "continue")])).toEqual([]);
+  });
+
+  it("keeps a message claimed by a send that was then dropped from answering that send's failed twin", () => {
+    const list = [out(0, "continue", "queued"), out(1, "continue", "failed")];
+    const held = [mine("m1", "continue")];
+    const claimed = new Set(reconcile(list, held).values());
+    const left = list.filter((o) => o.key !== 0);
+    expect(stillOutgoing(left, held).length).toBe(0);
+    expect(stillOutgoing(left, held, claimed).map((o) => o.key)).toEqual([1]);
+    expect(stillOutgoing(left, [...held, mine("m2", "continue")], claimed)).toEqual([]);
   });
 });
