@@ -262,6 +262,25 @@ describe("what review of #520 found", () => {
   });
 });
 
+describe("the thread kept mounted while another tab shows", () => {
+  it("scrolls to the newest message when it becomes visible, having loaded while hidden", async () => {
+    const { api, needs } = await world();
+    const props = { s, api, shops: PRACTICE_SHOPS, needs, answered: new Map(), busy: null, live: true, onAnswer: vi.fn(), onPassedOn: vi.fn(), now: NOW };
+    // jsdom has no layout, so the scroller's height is stood in for; a hidden scroller would really report zero.
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => 5000);
+    try {
+      const view = render(<ManutThread {...props} visible={false} />);
+      await screen.findAllByTestId("companion-ask");
+      const scroller = screen.getByTestId("companion-scroll");
+      scroller.scrollTop = 0;
+      view.rerender(<ManutThread {...props} visible />);
+      expect(scroller.scrollTop).toBe(5000);
+    } finally {
+      height.mockRestore();
+    }
+  });
+});
+
 describe("the timeline's order", () => {
   it("keeps a waiting request even older than every message read, and a settled one only within what was read", async () => {
     const { needs } = await world();

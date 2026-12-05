@@ -50,6 +50,9 @@ export type ManutThreadProps = {
   onAnswer: (ask: Ask, effect: OptionEffect) => void;
   /// After a request was passed on: read what waits again, so its card shows the note.
   onPassedOn: () => void;
+  /// Whether the tab is showing. The thread stays mounted while hidden (display: none), where a scroller has no height and
+  /// cannot be scrolled, so the scroll to the newest message waits for this to turn true. Absent means showing.
+  visible?: boolean;
   now?: number;
 };
 
@@ -98,7 +101,7 @@ export function ManutThread(props: ManutThreadProps) {
   return <Thread key={companionShopOf(props.shops)?.id ?? ""} {...props} />;
 }
 
-function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, now = Date.now() }: ManutThreadProps) {
+function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, visible = true, now = Date.now() }: ManutThreadProps) {
   const w = s.companion;
   const shop = companionShopOf(shops);
   const [pager, setPager] = useState<Pager | null>(null);
@@ -193,14 +196,15 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
   // Earlier messages keep the reader where they were; anything new at the end follows them if they were at the end.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el) return;
+    // Hidden, the scroller has no box and a scrollTop set now would be lost; the effect runs again when it shows.
+    if (!el || !visible) return;
     if (anchor.current) {
       el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
       anchor.current = null;
       return;
     }
     if (atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [pager?.messages.length, lastKey]);
+  }, [pager?.messages.length, lastKey, visible]);
 
   const onScroll = () => {
     const el = scroller.current;

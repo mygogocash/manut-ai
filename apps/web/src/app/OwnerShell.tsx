@@ -255,7 +255,7 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
           // would otherwise be lost with the thread, and its failure would land on an instance nobody sees. Sign-out and a
           // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace).
           <div style={{ display: view === "chat" ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} />
+            <ManutThread s={s} {...thread} visible={view === "chat"} />
           </div>
         )}
         {homeView ?? (view === "chat" && thread ? null : (
