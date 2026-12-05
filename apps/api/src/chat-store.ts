@@ -277,16 +277,20 @@ function targetOf(threads: ThreadRecord[], id: string | null, withFile: boolean)
 }
 
 /// The newest HISTORY_READ messages for the model, oldest first: the thread's own, and, for a companion segment with fewer,
-/// the rest from the segment it continues, so Manut does not forget at a rollover. A segment holds far more than
-/// HISTORY_READ, so one segment back is always enough. A new segment's history is all its predecessor's.
+/// the rest from the segments it continues, walked back one at a time until the read is full or the chain ends. A segment
+/// rolled over by its file cap holds as few as 20 messages, so one segment back is not always enough. A new segment's
+/// history is its predecessor's, and the predecessors before that when the predecessor is short.
 function historyOf(kv: SyncKvStorage, tenant: string, threads: ThreadRecord[], target: Exclude<Target, { refused: Answer }>):
   MessageRecord[] {
-  if (!target.thread) return target.previous ? lastMessages(kv, tenant, target.previous.id, HISTORY_READ) : [];
-  const own = lastMessages(kv, tenant, target.thread.id, HISTORY_READ);
-  const before = target.thread.continues === undefined ? undefined
-    : threads.find((one) => one.id === target.thread!.continues);
-  if (own.length >= HISTORY_READ || !before) return own;
-  return [...lastMessages(kv, tenant, before.id, HISTORY_READ - own.length), ...own];
+  let at: ThreadRecord | null = target.thread ?? target.previous;
+  const messages: MessageRecord[] = [];
+  // The chain is at most MAX_COMPANION_SEGMENTS long; the guard keeps a corrupt `continues` loop from spinning.
+  for (let hops = 0; at && messages.length < HISTORY_READ && hops <= MAX_COMPANION_SEGMENTS; hops += 1) {
+    messages.unshift(...lastMessages(kv, tenant, at.id, HISTORY_READ - messages.length));
+    const next: string | undefined = at.continues;
+    at = next === undefined ? null : threads.find((one) => one.id === next) ?? null;
+  }
+  return messages;
 }
 
 /// The shop's companion: its live segment, or null before the first message, and every earlier one, newest first.

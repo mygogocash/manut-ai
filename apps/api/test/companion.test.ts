@@ -213,6 +213,24 @@ describe("rollover", () => {
     expect(later).toContain("My cat is called Mango");
     expect(later).toContain("What is my cat called?");
   });
+
+  it("reaches back past a short segment a file rollover left, until the read is full", async () => {
+    const { shop, owner } = await chattingShop();
+    const { requests, provider } = recording();
+    const first = (await direct(owner.headers, { thread: "companion", text: "My cat is called Mango" }, provider)).body.thread;
+    const full = (id: string) => plant(shop.tenant, (threads) => threads.map((one) => (one.id === id ? { ...one, files: 10 } : one)));
+    await full(first.id);
+    const second = (await direct(owner.headers, { thread: "companion", text: "Read this", file: { name: "a.txt", text: "x" } }, provider)).body.thread;
+    expect(second).toMatchObject({ segment: 2, continues: first.id });
+    // The second segment holds one exchange only; the third continues it, and Mango is two segments back.
+    await full(second.id);
+    const third = await direct(owner.headers, { thread: "companion", text: "Read that", file: { name: "b.txt", text: "y" } }, provider);
+    expect(third.body.thread).toMatchObject({ segment: 3, continues: second.id });
+    expect(JSON.stringify(requests.at(-1)!.messages)).toContain("My cat is called Mango");
+    // And again once the third has turns of its own: the chain is still walked.
+    await direct(owner.headers, { thread: "companion", text: "And my dog?" }, provider);
+    expect(JSON.stringify(requests.at(-1)!.messages)).toContain("My cat is called Mango");
+  });
 });
 
 describe("the companion's own cap", () => {

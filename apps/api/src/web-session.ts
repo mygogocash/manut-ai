@@ -117,7 +117,7 @@ type Role = "owner" | "helper";
 type Jar = {
   signIn: { deviceId: string; refresh: string } | null;
   access: string | null;
-  shops: Map<string, { as: string; token: string }>;
+  shops: Map<string, { as: string; token: string; device: string | null }>;
 };
 
 /// A shop as the app is told of it: who owns it, the person's role there and the id their decisions name, and whether a
@@ -478,10 +478,16 @@ function cookiesOf(request: Request): Jar {
     } else if (name === ACCESS_COOKIE && !jar.access) {
       if (LIFTED_TOKEN.test(value)) jar.access = value;
     } else if (name.startsWith(SHOP_COOKIE_PREFIX) && !jar.shops.has(name)) {
-      const tilde = value.indexOf("~");
-      const as = value.slice(0, tilde);
-      const token = value.slice(tilde + 1);
-      if (tilde > 0 && DECIDER.test(as) && SHOP_TOKEN.test(token)) jar.shops.set(name, { as, token });
+      // A value is `<device>!<as>~<token>`, bound to the sign-in that opened it. One without the binding (from before it
+      // existed) reads as unbound and is never used: the shops listing replaces it.
+      const bang = value.indexOf("!");
+      const bound = bang > 0 && WEB_DEVICE.test(value.slice(0, bang));
+      const device = bound ? value.slice(0, bang) : null;
+      const rest = bound ? value.slice(bang + 1) : value;
+      const tilde = rest.indexOf("~");
+      const as = rest.slice(0, tilde);
+      const token = rest.slice(tilde + 1);
+      if (tilde > 0 && DECIDER.test(as) && SHOP_TOKEN.test(token)) jar.shops.set(name, { as, token, device });
     }
   }
   return jar;
@@ -673,11 +679,24 @@ function signedOut(env: WebSessionEnv, jar: Jar): Response {
     [clearCookie(ACCESS_COOKIE), ...[...jar.shops.keys()].map(clearCookie)]);
 }
 
+/// A shop cookie's value, bound to the sign-in whose device id is in the jar. A response that lands after the browser
+/// switched accounts would otherwise install the previous person's shop session beside the new person's sign-in, and
+/// `stillSignedIn` alone would let it through. Each sign-in has its own random device id, which a refresh keeps. With no
+/// sign-in to bind to the value is left unbound, which `boundToSignIn` never accepts.
+function shopValue(jar: Jar, as: string, token: string): string {
+  return jar.signIn ? `${jar.signIn.deviceId}!${as}~${token}` : `${as}~${token}`;
+}
+
+/// Whether a held shop session was opened under the sign-in the browser holds now.
+function boundToSignIn(jar: Jar, held: { device: string | null }): boolean {
+  return held.device !== null && jar.signIn !== null && held.device === jar.signIn.deviceId;
+}
+
 /// The session the browser holds for `shop`, with its cookie's name, or null.
 async function heldFor(jar: Jar, shop: string): Promise<{ name: string; token: string } | null> {
   const name = await shopCookieName(shop);
   const held = jar.shops.get(name);
-  return held && tokenShop(held.token) === shop ? { name, token: held.token } : null;
+  return held && tokenShop(held.token) === shop && boundToSignIn(jar, held) ? { name, token: held.token } : null;
 }
 
 /// A shop route's answer, passed on as it was, with its shop named on a 401, and the cookies a refresh of the sign-in set
@@ -833,7 +852,7 @@ async function shops(request: Request, url: URL, env: WebSessionEnv, ctx: Execut
       ...(typeof entry.teamWaits === "string" ? { teamWaits: entry.teamWaits } : {}),
     };
     const held = jar.shops.get(name);
-    if (held && tokenShop(held.token) === shop.id) {
+    if (held && tokenShop(held.token) === shop.id && boundToSignIn(jar, held)) {
       views.push({ ...shop, you: held.as, ready: true });
       continue;
     }
@@ -848,7 +867,7 @@ async function shops(request: Request, url: URL, env: WebSessionEnv, ctx: Execut
     if (opened?.ok && typeof token === "string" && tokenShop(token) === shop.id && typeof expiresAt === "string" &&
         (role === "owner" || role === "helper") && typeof as === "string" && DECIDER.test(as)) {
       const seconds = (Date.parse(expiresAt) - Date.now()) / 1000 - SHOP_EARLY_SECONDS;
-      cookies.push(setCookie(name, `${as}~${token}`, seconds));
+      cookies.push(setCookie(name, shopValue(jar, as, token), seconds));
       views.push({ ...shop, role, you: as, ready: true });
     } else {
       views.push({ ...shop, you: null, ready: false });
@@ -893,7 +912,7 @@ async function newShop(request: Request, url: URL, env: WebSessionEnv, ctx: Exec
     return answer({ error: "web_unavailable" }, 503, cookies);
   }
   const seconds = (Date.parse(expiresAt) - Date.now()) / 1000 - SHOP_EARLY_SECONDS;
-  cookies.push(setCookie(await shopCookieName(shopId), `${as}~${token}`, seconds));
+  cookies.push(setCookie(await shopCookieName(shopId), shopValue(jar, as, token), seconds));
   return answer({
     shop: { id: shopId, name: shop.name, ownerName: shop.ownerName, template: shop.template ?? null },
     role: "owner",
