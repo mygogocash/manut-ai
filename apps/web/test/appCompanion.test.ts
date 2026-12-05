@@ -171,6 +171,29 @@ describe("opening the companion after the workspace session ended", () => {
   });
 });
 
+describe("paging after the workspace session ended", () => {
+  it("opens the session again once and reads the page again", async () => {
+    const { api } = world();
+    const first = await openCompanion(api, OWNED, 3);
+    if (!first.ok) throw new Error(first.why);
+    const shops = vi.fn(async () => ({ signedIn: true, shops: [] }) as never);
+    let tries = 0;
+    const flaky: PilotApi = { ...api, webShops: shops, webChatThread: async (shop, id, page) => (++tries === 1 ? { status: 401, body: { error: "session_ended" } } : api.webChatThread(shop, id, page)) };
+    const more = await readOlder(flaky, OWNED, first.value, 3);
+    expect(more.ok).toBe(true);
+    expect(shops).toHaveBeenCalledTimes(1);
+    expect(tries).toBeGreaterThan(1);
+  });
+
+  it("stops after one more try when the session stays ended", async () => {
+    const { api } = world();
+    const first = await openCompanion(api, OWNED, 3);
+    if (!first.ok) throw new Error(first.why);
+    const gone: PilotApi = { ...api, webShops: async () => ({ signedIn: true, shops: [] }) as never, webChatThread: async () => ({ status: 401, body: { error: "session_ended" } }) };
+    expect(await readOlder(gone, OWNED, first.value, 3)).toEqual({ ok: false, why: "session_ended" });
+  });
+});
+
 describe("sending after the workspace session ended", () => {
   it("opens the session again once and sends again, since a refused send was not written", async () => {
     const { api, sent } = world();

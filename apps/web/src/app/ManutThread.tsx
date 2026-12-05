@@ -78,9 +78,11 @@ export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRe
   };
   if (needs?.ok) {
     // A request in both lists was settled between the two reads, so the recent list's record is the true one: the open
-    // record is never drawn for an id found there, even when the settled one is too old to be drawn at all.
-    const recent = new Set(needs.recent.map((ask) => askId(ask.approval)));
-    for (const ask of needs.asks) if (!recent.has(askId(ask.approval))) add(ask, false);
+    // record is never drawn for a request found there, even when the settled one is too old to be drawn at all. The match is
+    // on the request, not its revision: the reads are made one after the other, so a request revised and then settled between
+    // them has an open record of one revision and a settled one of the next, and a settled request is never revised again.
+    const recent = new Set(needs.recent.map((ask) => `${ask.shop.id}/${ask.approval.record.request.id}`));
+    for (const ask of needs.asks) if (!recent.has(`${ask.shop.id}/${ask.approval.record.request.id}`)) add(ask, false);
     // The shop's own record of a settled request is authoritative: when an answer kept here (one that came back unclear) is
     // now in the recent list, the record is drawn and the old open card is not, so Approve and Decline never come back.
     const from = done || messages.length === 0 ? Number.NEGATIVE_INFINITY : messages[0]!.at;
@@ -119,6 +121,8 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
   const atEnd = useRef(true);
   /// Where the reader was before earlier messages arrived above them: the scroller's height and position then.
   const anchor = useRef<{ height: number; top: number } | null>(null);
+  /// A page of earlier messages that arrived while the thread was hidden, held until it shows.
+  const parked = useRef<Pager | null>(null);
   const nextKey = useRef(0);
   const shopId = shop?.id ?? null;
   /// Counts the person's tries to open the conversation again after it failed, so a try runs the opening effect once more.
@@ -151,27 +155,48 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
     return () => window.removeEventListener("online", back);
   }, [problem]);
 
+  /// Puts a page of earlier messages above what is held. The reader's place is taken now, as the page goes in, not when it was
+  /// asked for: they may have scrolled while it came.
+  const putOlder = useCallback((page: Pager) => {
+    const at = scroller.current;
+    anchor.current = at ? { height: at.scrollHeight, top: at.scrollTop } : null;
+    // Earlier messages go above whatever is held now, a message sent meanwhile included.
+    setPager((current) => {
+      if (!current) return page;
+      const held = new Set(current.messages.map((one) => one.key));
+      const added = page.messages.filter((one) => !held.has(one.key));
+      return { ...page, messages: [...added, ...current.messages], live: current.live };
+    });
+  }, []);
+
   const older = useCallback(() => {
     const was = pagerNow.current;
     if (!shopId || !was || was.done || loadingOlder) return;
     setLoadingOlder(true);
     void readOlder(api, shopId, was).then((read) => {
+      if (!read.ok) {
+        setLoadingOlder(false);
+        return;
+      }
+      // Hidden, the scroller reports zero height, so no place can be taken from it, and the browser keeps its old scrollTop
+      // across the toggle while the page would push the content down. The page waits and goes in when the thread shows.
+      if (!visibleNow.current) {
+        parked.current = read.value;
+        return;
+      }
       setLoadingOlder(false);
-      if (!read.ok) return;
-      // The reader's place is taken now, as the page goes in, not when it was asked for: they may have scrolled while it came.
-      // Hidden, the scroller reports zero height, and an anchor of that would later scroll a reader who comes back to the
-      // very bottom; with none kept, they come back to where they were.
-      const at = scroller.current;
-      anchor.current = at && visibleNow.current ? { height: at.scrollHeight, top: at.scrollTop } : null;
-      // Earlier messages go above whatever is held now, a message sent meanwhile included.
-      setPager((current) => {
-        if (!current) return read.value;
-        const held = new Set(current.messages.map((one) => one.key));
-        const added = read.value.messages.filter((one) => !held.has(one.key));
-        return { ...read.value, messages: [...added, ...current.messages], live: current.live };
-      });
+      putOlder(read.value);
     });
-  }, [api, shopId, loadingOlder]);
+  }, [api, shopId, loadingOlder, putOlder]);
+
+  // A page that arrived while the thread was hidden goes in now, with the reader's place taken just before it does.
+  useEffect(() => {
+    if (!visible || !parked.current) return;
+    const page = parked.current;
+    parked.current = null;
+    setLoadingOlder(false);
+    putOlder(page);
+  }, [visible, putOlder]);
 
   const send = (text: string, again?: Pending) => {
     const was = pagerNow.current;
@@ -332,7 +357,8 @@ function Bubble({ s, message, when }: { s: AppStrings; message: CompanionMessage
 
 /// A request settled elsewhere, at the time it was asked: what it was, and how it was settled, from the shop's record.
 /// What the person's own answer came to is kept beside the record when it was a warning (a send that failed, an action this
-/// build does not know), since the record says only that it was approved.
+/// build does not know), since the record says only that it was approved. An answer that came back unclear is not kept: the
+/// record being drawn here is the proof that it settled, so "we could not tell" would no longer be true.
 function Settled({ s, ask, outcome, now }: { s: AppStrings; ask: Ask; outcome: Answered | null; now: number }) {
   const detail = ask.approval.record.request.detail as { text?: unknown } | undefined;
   const words = typeof detail?.text === "string" ? detail.text : "";
@@ -345,7 +371,7 @@ function Settled({ s, ask, outcome, now }: { s: AppStrings; ask: Ask; outcome: A
       <span className="hint" style={{ margin: 0 }}>
         {answeredWords(s, ask, now)}
       </span>
-      {outcome && (outcome.tone === "warn" || outcome.tone === "err") && (
+      {outcome && outcome.outcome.kind !== "unclear" && (outcome.tone === "warn" || outcome.tone === "err") && (
         <div className={`banner ${outcome.tone}`} role="alert" data-testid="companion-settled-outcome">
           <span className="grow">{outcome.text}</span>
         </div>

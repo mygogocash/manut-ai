@@ -123,6 +123,7 @@ export async function readOlder(api: PilotApi, shop: string, pager: Pager, want 
   const held = new Set(pager.messages.map((one) => one.key));
   const messages = () => [...pages.toReversed().flat(), ...pager.messages];
   let gathered = 0;
+  let reopened = false;
   while (gathered < want) {
     if (cursor === null) {
       const [next, ...rest] = queue;
@@ -136,6 +137,17 @@ export async function readOlder(api: PilotApi, shop: string, pager: Pager, want 
       // The owner removed this segment since the companion was read (its removal approval): the conversation reads on
       // from the segment before it.
       cursor = null;
+      continue;
+    }
+    if (!read.ok && read.why === "session_ended" && !reopened) {
+      // The workspace session ended since the conversation was opened. It is opened again once, as openCompanion does, and
+      // this page is read again, so pressing Show earlier messages never repeats a read that cannot succeed.
+      reopened = true;
+      try {
+        await api.webShops();
+      } catch {
+        return { ok: false, why: "offline" };
+      }
       continue;
     }
     if (!read.ok) return { ok: false, why: read.why };

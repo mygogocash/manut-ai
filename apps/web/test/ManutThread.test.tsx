@@ -313,9 +313,11 @@ describe("an older page that arrives while the thread is hidden", () => {
       await act(async () => {
         release();
       });
-      await screen.findByText("t 1");
+      // The page waits while hidden, so the browser's kept scrollTop is never left pointing at content that moved.
+      expect(screen.queryByText("t 1")).toBeNull();
       shown = true;
       view.rerender(<ManutThread {...props} visible />);
+      await screen.findByText("t 1");
       expect(scroller.scrollTop).toBe(0);
     } finally {
       height.mockRestore();
@@ -361,6 +363,28 @@ describe("what review of #520 found, round 5", () => {
     await screen.findAllByTestId("companion-ask");
     expect(screen.getByText(s.shopUnreadable(PRACTICE_SHOPS[1]!.name))).toBeTruthy();
     expect(screen.getByText(s.unreadable(2))).toBeTruthy();
+  });
+
+  it("draws a request settled after a revision once, in its settled form, whichever revision the open read saw", async () => {
+    const { needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const open = needs.asks[0]!;
+    const next = structuredClone(open) as { approval: { record: { request: { revision: number } } } } & Ask;
+    next.approval.record.request.revision = open.approval.record.request.revision + 1;
+    const raced: NeedsRead = { ...needs, recent: [next, ...needs.recent] };
+    const drawn = timelineOf([], raced, new Map(), true).filter((item) => "ask" in item && item.ask.approval.record.request.id === open.approval.record.request.id);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0] && "settled" in drawn[0] && drawn[0].settled).toBe(true);
+  });
+
+  it("does not say the answer's arrival is unclear on a card the shop's record has settled", async () => {
+    const { api, needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const settled = needs.recent[0]!;
+    const kept = new Map([[askId(settled.approval), { outcome: { kind: "unclear" } as never, tone: "warn" as Tone, text: s.unclear, ask: settled }]]);
+    render(<ManutThread s={s} api={api} shops={PRACTICE_SHOPS} needs={needs} answered={kept} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />);
+    const card = (await screen.findAllByTestId("companion-settled")).find((el) => el.getAttribute("data-ask") === settled.approval.record.request.id)!;
+    expect(within(card).queryByTestId("companion-settled-outcome")).toBeNull();
   });
 
   it("keeps a warning from the person's own answer on the card once the shop's record settles it", async () => {
