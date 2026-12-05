@@ -1,0 +1,75 @@
+/* The Settings window (SettingsWindow.tsx, item 326): one centred window over a dimmed app, as the design system's SettingsWindow
+   draws it. It sits at 50, under the palette, the key sheet and a confirm (60), which open over it: a Change on Shortcuts' key sheet
+   and the Alpha question both come from this window. The veil is the update confirm's (sidebar.css `.upd-veil`), and the window
+   arrives as an overlay does, with the short Rise (motion.css); with reduced motion it is there at once. */
+.sw-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(4, 3, 6, 0.5);
+  /* the veil fades in where it stands, and the window rises under it by the overlay distance */
+  --rise-by: 0px;
+  animation: var(--anim-arrive);
+}
+[data-theme="light"] .sw-scrim {
+  background: rgba(20, 16, 22, 0.32);
+}
+.sw {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(880px, calc(100vw - 48px));
+  height: min(640px, calc(100vh - 48px));
+  min-height: 0;
+  background: var(--main);
+  color: var(--body);
+  border: 1px solid var(--line);
+  border-radius: var(--rad-xl);
+  box-shadow: var(--pop-shadow);
+  overflow: hidden;
+  --rise-by: var(--arrive-by);
+  animation: var(--anim-arrive);
+}
+/* the window itself takes the keyboard only when no page has a tab to give it to, and then it needs no ring of its own */
+.sw:focus {
+  outline: none;
+}
+/* the ✕ stands in the page's corner, where the window's own edge is, so it is over the page and not beside it */
+.sw-x {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+}
+/* The page's name is in the window's title bar. A page whose first band only said that name again (every page began so, before the
+   title bar) draws no band for it: as in the drawing, the page starts with its first row under its name. A band that names a part of
+   the page (Terminal's "Theme", Developer's "Runtime") is not marked and stays. */
+.st-main .st-gh-title {
+  display: none;
+}
+/* A page that heads itself (the team, the people) has no title bar to hold the ✕, which stands over the page's corner while the list
+   is beside it: the row that heads the page keeps clear of the ✕ at its end, so its search or its button is never under it. Stacked,
+   the ✕ is over the list's search field instead, and that field keeps clear of it (settings.css). */
+@container settings (min-width: 756px) {
+  .bots-h,
+  .people .phead {
+    padding-inline-end: 32px;
+  }
+}
+/* the list and the page fill the window; the box is what decides whether the list sits beside the page or above it (settings.css),
+   so the window's width counts, and a narrow window gives the list its own row as a narrow main column did */
+.sw-body {
+  flex: 1 1 0;
+  min-height: 0;
+  container: settings / inline-size;
+}
+/* Row hover, from the drawing's "Row hover and focus" (fill on hover, ring on keyboard focus). A row that holds a control takes the fill
+   the list's entries take under the pointer. The ring is the app's own (theme/base.css, `:focus-visible`: 2px in --focus, 2px away, the
+   very ring the drawing draws), and it stands on the control the keyboard is on, so a row asks for none of its own and a ring never sits
+   in a ring. A row with nothing to press, a name and a value to read, keeps no fill: a fill would say it can be pressed. */
+.sw .st-row:has(button, select, textarea, a[href], input:not([hidden], [type="hidden"])):hover {
+  background: var(--hov);
+}

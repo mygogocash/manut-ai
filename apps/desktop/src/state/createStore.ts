@@ -18,7 +18,7 @@ import { getDraft } from "../app/drafts";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { moveInSidebar } from "./order";
 import { LANG_KEY, setLang, t as tr, type Lang } from "../i18n";
-import { flowReduce, ONBOARDED_KEY, startFlow, type FlowEvent } from "../onboarding/flow";
+import { flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
 import { cleanShop, SHOP_KEY, type ShopProfile } from "../onboarding/shop";
 import type {
   LinkPlaces,
@@ -65,7 +65,7 @@ import {
   type AppState,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
-import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState, FACES_KEY } from "./prefs";
+import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, initialState, FACES_KEY } from "./prefs";
 import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, queueReady, mustHold } from "./queue";
@@ -100,7 +100,7 @@ export interface Actions {
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
-  sendWithFiles(text: string, files: OutFile[], how?: FollowUp): Promise<void>;
+  sendWithFiles(text: string, files: OutFile[], how?: FollowUp, bot?: string): Promise<void>;
   /** A message with files in `bot`'s thread `thread`, as `sendWithFiles` sends one in a main chat. */
   threadSendWithFiles(bot: string, thread: string, text: string, files: OutFile[], how?: FollowUp): Promise<void>;
   /** Stops the running turn of `bot`'s chat (the selected bot's by default), as the chat's Stop does. */
@@ -148,12 +148,16 @@ export interface Actions {
    *  (the signed-in tenant's) and "only the owner" for a shop the person helps at. */
   missionJobs(): Promise<{ jobs: JobRow[]; older?: OlderState }>;
   missionJob(job: string): Promise<Job>;
+  /** Stops one running job at its next safe point (`jobs.stop`). Rejects with the runtime's own error (`owner_only`, `offline`, `not_yet`). */
+  missionStop(job: string): Promise<{ job: string; already: boolean }>;
   /** Replay as a test (`jobs.replay`): the job done again as a new one that drafts and sends nothing, which it answers. */
   missionReplay(job: string): Promise<Job>;
   missionActivity(): Promise<{ events: ActivityEvent[]; keptMonths: number | null; older?: OlderState }>;
   /** Show older: the runtime reads the next page of the shop's older work, and the lists above, read again, hold it. Rejects with
    *  the runtime's own error: `offline` while it cannot be reached, `unavailable` for a page it could not read. */
   missionOlder(): Promise<{ older: OlderState }>;
+  /** Do it again with a note (`jobs.redo`): answers once the run ended. Rejects with the runtime's own error, in words. */
+  missionRedo(job: string, note: string): Promise<{ outcome: "drafted" } | { outcome: "failed"; reason: string }>;
   teamState(): Promise<TeamState>;
   /** Stops every member but the lead at the next safe point; unsends nothing. The members' rows learn of it through
    *  `bots.update`. */
@@ -217,13 +221,19 @@ export interface Actions {
   pluginsRemove(bot: string, name: string): Promise<void>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
   setLanguage(lang: Lang): void;
-  /** First-run setup (src/onboarding/flow.ts): one move. A Next that leaves a step keeps what was typed so far on this
+  /** First-run setup (src/onboarding/flow.ts): one move. The name's Continue keeps what was typed so far on this
    *  computer, so quitting halfway loses nothing; Back and typing write nothing. */
   firstRunDo(e: FlowEvent): void;
-  /** Skip for now, and Open Manut AI on the last step: keeps what was typed, marks the setup done so it never opens on
-   *  its own again, and opens Home. */
+  /** Continue or Skip on the setup's last page: makes the workspace (keeps the profile and marks the setup done, so it
+   *  never opens on its own again) and opens Home with Manut's hello. If this computer cannot keep it, the page says so and
+   *  keeps what was typed. */
+  firstRunMake(): Promise<void>;
+  /** Ends the setup as it stands, with no hello: keeps what was typed, marks it done and opens Home. Nothing in the setup's
+   *  own pages calls it (Continue and Skip make the workspace); the app's specs use it to get past a first run. */
   firstRunEnd(): void;
-  /** Settings › General: open the setup again on Your shop, holding what was saved. */
+  /** The first chat's hello is over (a message went, or the person left Home). */
+  endHello(): void;
+  /** Settings › General: open the setup again on the name, holding what was saved. */
   openFirstRun(): void;
   loadModels(bot?: string): Promise<void>;
   /** Read the chat box's own choices of `bot`'s main chat, or of its thread `thread` (`agent.box`). */
@@ -245,8 +255,14 @@ export interface Actions {
   setPanelMax(open: boolean, tab?: PanelTabId): void;
   /** Put text in the selected bot's composer and focus it. Never sends. */
   prefill(text: string): void;
-  setTheme(theme: Theme): void;
-  setLook(look: Partial<Look>): void;
+  /** Change the app's theme (System, Light or Dark) and write it to this computer for the next start. The choice is in force for this run
+   *  whether or not the write went through, so this says whether it did (false: no storage, a full one, or one that refuses), for a
+   *  caller that tells the person it was saved (Settings > Appearance: CodeRabbit on #478). A caller that says nothing of the kind may
+   *  ignore it, as every caller did before. */
+  setTheme(theme: Theme): boolean;
+  /** Change part of the look (bubbles, text size, chat width, faces, colours) and write it to this computer; says whether it was written,
+   *  as `setTheme` does. */
+  setLook(look: Partial<Look>): boolean;
   openSettings(page?: string): void;
   closeSettings(): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
@@ -343,7 +359,7 @@ export interface Actions {
   openThread(bot: string, thread: string | null): Promise<void>;
   /** A thread's messages as the runtime keeps them, read and nothing more: no chat opens, nothing in the store changes (item 97,
    *  another chat's context brought into a box). */
-  readThread(bot: string, thread: string): Promise<{ role: "user" | "assistant"; text: string }[]>;
+  readThread(bot: string, thread: string): Promise<{ id?: string; role: "user" | "assistant"; text: string }[]>;
   /** Send in a thread; the first message names it. `how` as `send`'s. */
   threadSend(bot: string, thread: string, text: string, how?: FollowUp): Promise<void>;
   /** What one of Buddy's reach cards posts once the person pressed it (item 102l-3, src/jobs/buddyReach.ts): `wire` sent once to chat
@@ -1227,8 +1243,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const b = botArg(bot);
       if (b) dispatch({ type: "reply.set", bot: b, chip });
     },
-    async sendWithFiles(text, files, how) {
-      const bot = state.selectedBot;
+    async sendWithFiles(text, files, how, to) {
+      // A box names its own chat: its send checks the files first, and the person may pick another member meanwhile, so the selection
+      // read now would send this chat's words and files to the wrong one (CodeRabbit, 5 Dec 2026).
+      const bot = to ?? state.selectedBot;
       if (!bot) return;
       return sendFilesIn(bot, text, files, how);
     },
@@ -1401,9 +1419,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     openActivity: () => dispatch({ type: "ui.activity" }),
     missionJobs: () => bridge.request("jobs.list", {}),
     missionJob: (job) => bridge.request("jobs.get", { job }),
+    missionStop: (job) => bridge.request("jobs.stop", { job }),
     missionReplay: (job) => bridge.request("jobs.replay", { job }),
     missionActivity: () => bridge.request("activity.list", {}),
     missionOlder: () => bridge.request("jobs.older", {}),
+    missionRedo: (job, note) => bridge.request("jobs.redo", { job, note }),
     // A read too is the shop's the runtime shows: in the gap of a switch it would be the other shop's team, kept under this one's name.
     teamState: () => whileShown(() => bridge.request("team.state", {}), false),
     teamPause: () => whileShown(() => bridge.request("team.pause", {})),
@@ -1555,8 +1575,35 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const next = flowReduce(cur, e);
       if (next === cur) return;
       dispatch({ type: "ui.firstRun", flow: next });
-      // Welcome holds nothing typed, so only a step's own Next keeps anything.
-      if (e.type === "next" && cur.screen !== "welcome" && next.screen !== cur.screen) keepShop(next.draft);
+      // Welcome holds nothing typed, so only the name's own Continue keeps anything: quitting after it resumes with the name kept.
+      if (e.type === "next" && cur.screen === "name" && next.screen === "about") keepShop(next.draft);
+    },
+    async firstRunMake() {
+      const cur = state.ui.firstRun;
+      if (!cur || cur.screen !== "about" || cur.making === "making" || problemsOf("name", cur.draft).length) return;
+      const first = readStored(ONBOARDED_KEY) !== "1";
+      dispatch({ type: "ui.firstRun", flow: { ...cur, making: "making" } });
+      // One turn of the event loop, so the ring on Continue is drawn before the work, which on this computer is a single write.
+      await new Promise((r) => setTimeout(r, 0));
+      const shop = cleanShop(cur.draft);
+      writeStored(SHOP_KEY, JSON.stringify(shop));
+      // The completion marker is written only after the profile reads back: a store that takes the small marker but drops the larger
+      // profile would otherwise skip the setup at the next start with no shop, and a retry would read `first` as false (CodeRabbit).
+      if (readStored(SHOP_KEY) === JSON.stringify(shop)) writeStored(ONBOARDED_KEY, "1");
+      // The workspace exists once this computer holds it. A computer that cannot keep it (no storage, or full) says so and keeps
+      // what was typed, rather than say it was made and ask again at the next start.
+      if (readStored(SHOP_KEY) !== JSON.stringify(shop) || readStored(ONBOARDED_KEY) !== "1") {
+        const now = state.ui.firstRun;
+        if (now) dispatch({ type: "ui.firstRun", flow: { ...now, making: "failed" } });
+        return;
+      }
+      dispatch({ type: "ui.shop", shop });
+      dispatch({ type: "ui.firstRun", flow: null });
+      // The first chat says hello once, after a first run only; Settings opening the setup again goes back to where it was.
+      dispatch({ type: "ui.hello", hello: first ? { asks: unanswered(shop) } : null });
+      // The setup ends on Home, the first chat, wherever the app was behind it.
+      navigation.clear();
+      dispatch({ type: "ui.page", page: "home" }, false);
     },
     firstRunEnd() {
       const cur = state.ui.firstRun;
@@ -1564,11 +1611,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       keepShop(cur.draft);
       writeStored(ONBOARDED_KEY, "1");
       dispatch({ type: "ui.firstRun", flow: null });
-      // The setup ends on Home, as the canvas's Open Manut AI does, wherever the app was behind it.
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
     },
-    openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("shop", state.ui.shop) }),
+    endHello: () => dispatch({ type: "ui.hello", hello: null }),
+    openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("name", state.ui.shop) }),
     async peek(sessionId, limit, bot) {
       const b =
         bot ?? Object.keys(state.elsewhere).find((n) => state.elsewhere[n].some((a) => a.id === sessionId)) ?? state.selectedBot;
@@ -1605,20 +1652,30 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.draft", bot, text });
     },
     setTheme(theme) {
+      let kept = false;
       try {
-        if (typeof localStorage !== "undefined") localStorage.setItem("manut.theme", theme);
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("manut.theme", theme);
+          kept = true;
+        }
       } catch {
-        /* no storage */
+        /* no storage, or full: the choice holds for this run */
       }
       dispatch({ type: "ui.theme", theme });
+      return kept;
     },
     setLook(look) {
       dispatch({ type: "ui.look", look });
+      let kept = false;
       try {
-        if (typeof localStorage !== "undefined") localStorage.setItem("manut.look", savedLook(state.ui.look));
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("manut.look", savedLook(state.ui.look));
+          kept = true;
+        }
       } catch {
-        /* no storage */
+        /* no storage, or full: the choice holds for this run */
       }
+      return kept;
     },
     openSettings: (page) => dispatch({ type: "ui.settings", page }),
     closeSettings: () => dispatch({ type: "ui.closeSettings" }),
@@ -1807,7 +1864,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async readThread(bot, thread) {
       const res = await threadReq("thread.open", { bot, thread });
-      return (res.messages ?? []).flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ role: m.role, text: m.text }] : []));
+      // thread.open gives only the newest page of a long thread: the older pages are read too, so a caller (History's search) never
+      // takes the newest fifty for the whole conversation. A cursor that repeats ends the walk, so a faulty runtime cannot loop it.
+      const pages = [res.messages ?? []];
+      let before = res.older;
+      const seen = new Set<string>();
+      while (before && !seen.has(before)) {
+        seen.add(before);
+        const page = await threadReq("thread.older", { bot, thread, before });
+        pages.push(page.messages ?? []);
+        before = page.older ?? undefined;
+      }
+      // each page read is older than the last, so the oldest goes first
+      return pages.reverse().flat().flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ id: m.id, role: m.role, text: m.text }] : []));
     },
     async openThread(bot, thread) {
       if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
