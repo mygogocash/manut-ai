@@ -582,14 +582,17 @@ export function JobView(p: JobViewProps) {
               <span className="mut">{t("job.took")}</span> <span className="v" data-testid="job-took">{tookText(j.tookSeconds)}</span>
             </span>
           )}
-          {j.again && (
+          {/* a draft is read, not worked on: its view leaves out the routine to keep and the developers' depth, a press away under See the steps */}
+          {p.kind === "job" && j.again && (
             <button type="button" className="chip first" aria-expanded={p.panel === "again"} onClick={() => toggle("again")} data-testid="job-again">
               {t("job.again", { when: j.again })}
             </button>
           )}
-          <button type="button" className="chip" aria-expanded={p.hood} onClick={p.onHood} data-testid="job-hood">
-            {p.hood ? t("job.hoodClose") : t("job.hoodOpen")}
-          </button>
+          {p.kind === "job" && (
+            <button type="button" className="chip" aria-expanded={p.hood} onClick={p.onHood} data-testid="job-hood">
+              {p.hood ? t("job.hoodClose") : t("job.hoodOpen")}
+            </button>
+          )}
         </div>
         {p.panel === "again" && p.routine.form && (
           <div className="jobfix brain" data-testid="job-again-panel">
@@ -610,7 +613,7 @@ export function JobView(p: JobViewProps) {
           </p>
         )}
 
-        {p.hood && (
+        {p.hood && p.kind === "job" && (
           <section className="side2" aria-label={t("job.hood")} data-testid="job-hoodpanel">
             <div className="hoodh">
               <h3 className="h2">{t("job.hood")}</h3>

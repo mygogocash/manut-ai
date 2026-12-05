@@ -543,9 +543,13 @@ describe("a draft on the canvas", () => {
     // the post waits for the owner's yes, which is answered in Needs you, not here: no Post or Send button of the canvas's own
     expect(html).toContain('data-testid="canvas-open-needs"');
     expect(words(html)).not.toMatch(/\bPost\b|\bSend\b/);
-    // the steps are a press away, and the draft view draws none of them
+    // the steps are a press away, and the draft view draws none of them, nor the routine to keep or the developers' depth
     expect(html).toContain('data-testid="canvas-see-steps"');
     expect(html).not.toContain('data-testid="canvas-steps"');
+    expect(html).not.toContain('data-testid="job-hood"');
+    expect(html).not.toContain('data-testid="job-hoodpanel"');
+    const lateDraft = draw({ load: { kind: "ready", value: { ...(await demoJob("late-parcels")), draft: "x" } }, kind: "draft" });
+    expect(lateDraft).not.toContain('data-testid="job-again"');
   });
 
   it("says when it was copied or why it could not be, and when a job wrote no draft", async () => {

@@ -128,6 +128,20 @@
 .canvas .cv .you {
   align-self: flex-end;
 }
+/* The chat's pop-up `.hint` is a global rule (src/chat/chat.css) that floats it above its parent: in the canvas a hint is a line
+   in its place (the stop note, a draft's promise, the slow step), so its place and look are undone here, as people.css does. */
+.canvas .hint {
+  position: static;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  animation: none;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+}
 .cv-banner {
   display: flex;
   align-items: center;
