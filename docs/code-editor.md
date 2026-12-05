@@ -3672,7 +3672,7 @@ turns it on.
 ```
 
 `name` (1 to 80 characters), `project` (a full folder path, no `..`), `agent` (an agent's id as Settings › Providers lists it) and
-`steps` (1 to 20, each 1 to 4,000 characters) are needed. `schedule` is a routine's trigger from `@manut/routine-rules`: `daily`,
+`steps` (1 to 20, each a message of 1 to 4,000 characters, or since item 273 an ask, a wait or an if, below) are needed. `schedule` is a routine's trigger from `@manut/routine-rules`: `daily`,
 `weekly` with `weekdays` (0 is Sunday) or `monthly` with `day` (1 to 28, or `"last"`), each with `at` (24-hour `HH:MM`); without
 one the workflow runs only on Run now. `timeZone` is an IANA name; without one the time is this computer's. `version` may be left
 out or be 1. `webhook` (item 109) is `"github.pull_request.opened"` or `"stripe.payment_intent.succeeded"`: the event whose
@@ -3846,6 +3846,40 @@ is there and chose to act on that project, so git runs with their settings and t
   the same lane, is checked again as a run picked up after a restart is, and sends the step after the one left. When the left
   step was the last, there is nothing after it and no button.
 
+**Steps that ask, wait or choose, and a level of its own (item 273).** A step may be one of three objects beside a message:
+
+```json
+"steps": [
+  "Run the tests. Say ALL PASS when none fail.",
+  { "if": "ALL PASS", "yes": 5, "no": 3 },
+  "Fix the failing tests.",
+  { "ask": "Look at the fixes in the lane. Go on to run the tests again?" },
+  { "wait": 10 },
+  "Run the tests again and write a one-line summary."
+]
+```
+
+- **`ask`** (1 to 4,000 characters): the run waits. The card says "Step 4 of 6 asks you: ..." with Go on and End the run, and the
+  lane's chat says it too. Nothing else answers it: not the clock, not a webhook, not the agent's words, and the end of a turn the
+  person starts in the lane meanwhile does not move the run. End the run keeps it as stopped, "You ended it at one of its
+  questions."
+- **`wait`** (1 to 1,440 minutes): the run waits, and goes on at the clock's first look after that time, only while the app is
+  open. The card says "Waiting until 14:30, at step 5 of 6".
+- **`if`** (1 to 200 characters, with `yes` and `no`): the next step is `yes` when the agent's last answer holds those words,
+  ignoring case and how the spaces fall, else `no`. Each is a later step's number or `"end"`, which ends the run as done. Only
+  forward: no file can make a loop, so a run has at most as many steps as its file. No model reads the answer.
+- Step 1 is always a message. While a run waits on an ask or a wait, Stop after this step and turning Workflows off end it at once,
+  since there is no turn to finish.
+- The card lists each of these in a sentence ("Ask you: ...", "Wait 10 minutes.", "If the agent's last answer says "ALL PASS", go
+  to step 5; otherwise go to step 3."), so allowing the file allows them.
+
+`level` names how much Kit does alone in the lane: `asks_every_time`, `edits_alone` or `edits_and_safe_commands`. The lane reads
+its asks at the lower of that and the project's own dial (`code/kitAsks.ts` `workflowLevel`), still with no kept rule, so a
+workflow never lets Kit do alone what the person would not let it do by hand there. `everything_in_project`, which pushes and
+deletes alone, is refused. Without `level` the lane asks every time, as above. It is part of the allowed text; the card shows it
+under Steps and project, the lane's box shows the level it reads at, and `SessionRec.workflowLevel` keeps it across a restart.
+Going live and commands nobody can read ask at every level.
+
 **Started by a webhook (item 109).** A workflow whose file names a `webhook` says under Steps and project what starts it ("Starts
 when a pull request opens on GitHub"), so allowing it allows that too. Once it is allowed, and while Settings › Sharing and access
 › Reach this Mac from your phone is on, its card offers Make a webhook address: an address at the API (`/v1/inbound/hook/<id>`,
@@ -3885,7 +3919,7 @@ and presses that Run now, so it adds no power of its own (`palette/registry.ts`,
 
 **Files.** `src-tauri/src/workflows.rs` (the folder and the project's check, with their tests); `src/workflows/file.ts` (the file
 and its checks), `allow.ts` (what the person allowed), `schedule.ts` (the clock), `history.ts` (the runs and their bounds),
-`settings.ts` (the switch and Skipped runs kept), `runner.ts` (runs, the clock's ticks, the store the page reads), `host.ts` (the
+`settings.ts` (the switch and Skipped runs kept), `level.ts` (the levels a file may name, item 273), `runner.ts` (runs, the clock's ticks, the store the page reads), `host.ts` (the
 shell, and a mock for a browser seeded through `window.__manutMockWorkflows`, whose `projects` says what the stand-in shell answers
 for a project), `words.ts`, `WorkflowsPage.tsx` and `workflows.css`; `sessions/sessions.ts` (`startWorkflowLane`, `onChatEvent`).
 `runner.test.ts` drives runs through a real sessions store and app store with the lanes' stand-in shell, with tables of changed

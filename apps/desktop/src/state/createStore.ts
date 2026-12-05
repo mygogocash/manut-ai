@@ -169,6 +169,10 @@ export interface Actions {
    *  `bots.update`. */
   teamPause(): Promise<TeamState>;
   teamResume(): Promise<TeamState>;
+  /** Pauses one member (never the lead), or resumes it: Pause everyone's hold for that member alone, held as the team's writes are.
+   *  Its asks stay in Needs you, answerable. */
+  teamPauseMember(member: string): Promise<TeamState>;
+  teamResumeMember(member: string): Promise<TeamState>;
   /** Adds a member to the viewed shop's team from its template (item 237e), and answers the team as it now stands. */
   teamAdd(member: string): Promise<TeamState>;
   /** Gives a member just added the name the owner chose (`bots.rename`), held as the team's writes are: refused while a switch of shops is on
@@ -1437,6 +1441,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     teamState: () => whileShown(() => bridge.request("team.state", {}), false),
     teamPause: () => whileShown(() => bridge.request("team.pause", {})),
     teamResume: () => whileShown(() => bridge.request("team.resume", {})),
+    teamPauseMember: (member) => whileShown(() => bridge.request("team.pauseMember", { member })),
+    teamResumeMember: (member) => whileShown(() => bridge.request("team.resumeMember", { member })),
     teamAdd: (member) =>
       whileShown(async () => {
         // the shop the add is made in, to know it again when the add is answered or the team is read after it was not

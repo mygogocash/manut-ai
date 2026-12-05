@@ -1323,6 +1323,21 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_message_lets_go_of_an_open_message_question() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        let st = run(&mut x, &real("codex-5-question.jsonl"));
+        let q = of(&st.events, "clarify.request")[0].clone();
+        let rid = s(&q, "request_id");
+        assert_eq!(x.pending_requests(), [rid.clone()]);
+        // No `prompt.expired` here since alpha's item 217 (CodeRabbit on #419): the page lets the card go as the message is sent,
+        // and a message Codex refuses puts the question back with its card (`reopen`), so the send settles nothing for good.
+        x.on_input(Input::send("never mind")).unwrap();
+        assert!(x.pending_requests().is_empty(), "a reload must not put the answered question back as waiting");
+        assert!(x.on_input(Input::Clarify { request_id: rid, answer: json!("hi") }).is_err());
+    }
+
+    #[test]
     fn real_codex_5_answer_after_the_turn_ended_starts_a_new_turn() {
         let mut x = codex_up();
         x.on_input(Input::send("ask")).unwrap();
