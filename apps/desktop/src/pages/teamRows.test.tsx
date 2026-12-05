@@ -11,10 +11,10 @@ import { APPROVAL_SEED } from "../runtime/mock/seed";
 import type { JobRow } from "../runtime/mission";
 import { createStore, selectAsks } from "../state/store";
 import { TeamView, teamRows, type TeamRow } from "./TeamPage";
+import { withoutTags } from "../withoutTags";
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")

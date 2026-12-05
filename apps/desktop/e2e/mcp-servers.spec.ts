@@ -16,8 +16,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { mcp as zh } from "../src/i18n/zh/mcp";
 import { chatOpen, openSettings } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS_DIR || "";
 
 // Made-up values in every place a real one could come from, so a leak says where it was.
