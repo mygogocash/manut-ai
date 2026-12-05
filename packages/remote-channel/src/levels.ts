@@ -9,7 +9,7 @@
 //   work     also start lanes, message coding chats, view the preview and phone simulators, move projects, and read a
 //            remote lane's files (item 278h)
 // and two permissions that only Work holds:
-//   terminal open a terminal
+//   terminal open a terminal, and save a remote lane's file (item 278i), which writes as a terminal could
 //   manage   update the machine, pair a device from afar, change levels, see its masked report
 //
 // Shared with the browser so its controls follow the same table. The machine remains the authority for every request.
@@ -104,11 +104,13 @@ export const REQUEST_TABLE: ReadonlyMap<string, Row> = new Map<string, Row>([
   ["move_list", rule("work", "none")],
   ["move_out", rule("work", "each")],
   ["move_in", rule("work", "each")],
-  // A remote lane's files, read only (item 278h; docs/multi-machine.md, part 15). Listing a lane's files names only paths, as
+  // A remote lane's files (items 278h and 278i; docs/multi-machine.md, part 15). Listing a lane's files names only paths, as
   // `projects` and `move_list` name only projects, so it needs no passkey; reading one shows its text, so it asks for the
-  // session's passkey as `view_open` does. Saving one (`file_save`, item 278i) is not here yet.
+  // session's passkey as `view_open` does. Saving one writes into the lane, which a terminal can already do, so it is held
+  // to Terminal, off for every connection until the person gives it, and asks for the session's passkey as `send` does.
   ["files_list", rule("work", "none")],
   ["file_read", rule("work", "session")],
+  ["file_save", rule("work", "session", "terminal")],
   ["term_open", rule("work", "each", "terminal")],
   ["term_input", rule("work", "none", "terminal")],
   ["term_resize", rule("work", "none", "terminal")],

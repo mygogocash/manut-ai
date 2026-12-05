@@ -1,0 +1,87 @@
+// Item 217: a session's journal, kept by the app's process (src-tauri/src/session_core/journal.rs), folded into the messages its
+// chat shows. The fold is the store's own reducer run on a chat of its own, so a message reads exactly as it read live (an answer
+// that was only the app's blocks leaves no bubble, a rewind takes its messages back), and nothing of it reaches the live store:
+// the caller puts the result above the chat as older messages, which runs no dial, watcher, title or notification.
+import { initialState, reduce, type Action, type AppState } from "../state/store";
+import type { BridgeEvent } from "../lib/protocol";
+import type { Entry } from "./journalProtocol.gen";
+
+export interface FoldedMsg {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  ts: number;
+}
+
+const KEY = "agent:journal";
+
+/** The kinds the fold leaves out. An ask of a run that is over can never be answered, and the fold keeps no card in any case; an
+ *  exit or the session's own notes say nothing a message shows. */
+const SKIPPED = new Set(["approval.request", "clarify.request", "exit"]);
+
+/** The positions of the `user.message` entries a later `message.dropped` of the same id threw away: the core journals a send once the
+ *  chat queued it, before the agent accepts it, and the agent may refuse it afterwards. Each drop takes the nearest message before it
+ *  with its id that no drop took yet, since ids start over with every run of the app and a later message may reuse one. */
+function refusedSends(entries: readonly Entry[]): Set<number> {
+  const refused = new Set<number>();
+  const sent = new Map<string, number[]>();
+  for (const [at, e] of entries.entries()) {
+    const ev = e.event;
+    if (typeof ev?.id !== "string") continue;
+    if (ev.event === "user.message") sent.set(ev.id, [...(sent.get(ev.id) ?? []), at]);
+    else if (ev.event === "message.dropped") {
+      const taken = sent.get(ev.id)?.pop();
+      if (taken !== undefined) refused.add(taken);
+    }
+  }
+  return refused;
+}
+
+/** The messages `entries` (one session's, oldest first) come to, each with the time it was kept. */
+export function foldJournal(entries: readonly Entry[]): FoldedMsg[] {
+  let s: AppState = reduce(initialState(), {
+    type: "chat.opened",
+    bot: KEY,
+    res: { session_id: KEY, messages: [], running: false, model: "", provider: "", reasoning: "" },
+    now: entries[0]?.at ?? 0,
+  });
+  const refused = refusedSends(entries);
+  for (const [at, e] of entries.entries()) {
+    const ev = e.event;
+    if (typeof ev?.event !== "string" || SKIPPED.has(ev.event) || ev.event.startsWith("session.")) continue;
+    if (ev.event === "user.message") {
+      // a send the agent refused afterwards was never part of the conversation it kept
+      if (refused.has(at)) continue;
+      // what the person sent, journalled by the core once the chat took it (`ChatSessions::input`), with the page's own id
+      if (typeof ev.id === "string" && ev.id && typeof ev.text === "string") s = reduce(s, { type: "local.user", bot: KEY, id: ev.id, text: ev.text, now: e.at });
+      continue;
+    }
+    s = reduce(s, { type: "event", ev: { ...ev, bot: KEY } as unknown as BridgeEvent, now: e.at } as Action);
+  }
+  return (s.chats[KEY]?.messages ?? []).filter((m) => m.text).map((m) => ({ id: m.id, role: m.role, text: m.text, ts: m.ts }));
+}
+
+/** The ids a restored chat shows that its journal can hold, without their `r-`: every restore's prefix goes, however many restarts
+ *  the message has been through, and a file-backed bubble (`local-f`, built from the snapshot's files, never sent through the
+ *  chat's input) goes too. Left in, one of them first in the chat would be the anchor `olderThan` looks for, would never be found,
+ *  and the older history would be lost (CodeRabbit on #419). */
+export function journalHeldIds(ids: readonly string[]): string[] {
+  return ids.map((id) => id.replace(/^(?:r-)+/, "")).filter((id) => !id.startsWith("local-f"));
+}
+
+/** The folded messages that belong above `held` (the ids a restored chat shows already, without their `r-`): every message before
+ *  the place where the chat's own run of messages begins in the journal, so the journal fills in what the snapshot cut and never
+ *  repeats or reorders what it kept. The place is found by the whole run of held ids and not by one of them, since the page's own
+ *  ids (`local-s1`, ...) start over each time the app starts and one id can stand in the journal once for each run; the newest
+ *  place that agrees wins. A chat that holds nothing gets the whole journal. A chat whose messages are not found in it gets
+ *  nothing: a page of the journal that does not reach them is newer than they are, and would be drawn above them. */
+export function olderThan(folded: readonly FoldedMsg[], held: readonly string[]): FoldedMsg[] {
+  if (!held.length) return [...folded];
+  for (let i = folded.length - 1; i >= 0; i--) {
+    if (folded[i]!.id !== held[0]) continue;
+    // the journal may end before the snapshot does, or go on past it; they must agree as far as both reach
+    const reach = Math.min(held.length, folded.length - i);
+    if (held.slice(0, reach).every((id, k) => folded[i + k]!.id === id)) return folded.slice(0, i);
+  }
+  return [];
+}

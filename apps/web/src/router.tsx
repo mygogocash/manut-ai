@@ -1,6 +1,6 @@
 import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
-/// Seven pages need no router package: the path is read from `location`, `navigate` pushes history, and
+/// Nine pages need no router package: the path is read from `location`, `navigate` pushes history, and
 /// back and forward arrive as `popstate`. The owner's web app has a page of its own (app/index.html, `/app/`), and is
 /// also drawn here for any other path under `/app/`, which the pages Worker answers with this page.
 
@@ -8,6 +8,8 @@ export type Route =
   | { name: "approve"; token: string }
   | { name: "delete"; token: string }
   | { name: "join"; token: string }
+  | { name: "receipt"; token: string }
+  | { name: "open"; token: string }
   | { name: "ops" }
   | { name: "app" }
   | { name: "paid" }
@@ -21,12 +23,13 @@ export function matchRoute(pathname: string): Route {
   if (path === "/app" || path.startsWith("/app/")) return { name: "app" };
   // Where Stripe sends a shop's owner once they have paid on its page (paid/PaidPage.tsx).
   if (path === "/paid") return { name: "paid" };
-  // The three kinds of link with a token in their path: the owner's reply to approve, the owner's deletion of the
-  // shop's data to confirm, and an invite for a helper to join the shop.
-  const linked = /^\/(approve|delete|join)\/([^/]+)$/.exec(path);
+  // The kinds of link with a token in their path: the owner's reply to approve, the owner's deletion of the shop's data to
+  // confirm, an invite for a helper to join the shop, and the two practice-only pages (a receipt, and the hand-off to the app),
+  // which App.tsx draws for sample data only.
+  const linked = /^\/(approve|delete|join|receipt|open)\/([^/]+)$/.exec(path);
   if (linked?.[1] && linked[2]) {
     try {
-      const name = linked[1] === "approve" ? "approve" : linked[1] === "delete" ? "delete" : "join";
+      const name = linked[1] as "approve" | "delete" | "join" | "receipt" | "open";
       return { name, token: decodeURIComponent(linked[2]) };
     } catch {
       return { name: "notFound" };

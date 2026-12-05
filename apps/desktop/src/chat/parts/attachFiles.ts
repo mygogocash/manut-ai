@@ -36,6 +36,13 @@ export function limitReason(size: number, index: number): string | null {
 /** The badge on a chip with no picture: PDF, or the extension (up to 4 letters). */
 export const badgeFor = (name: string) => (extOf(name) || "file").slice(0, 4).toUpperCase();
 
+/** `chat.send`'s `files` for what the attach calls answered: the ids of the files a runtime holds for this message (the Connected
+ *  runtime's text files, item 238d), or nothing when none answered one, so every other runtime's send is as it was. */
+export function heldFiles(results: AttachResult[]): { files?: string[] } {
+  const ids = results.map((r) => r.id).filter((id): id is string => typeof id === "string" && id !== "");
+  return ids.length ? { files: ids } : {};
+}
+
 /** The prompt text: `@file:` refs for staged files first (Hermes reads them from there), then what the person
  * typed. With nothing typed, the attach calls' own lines (`[User attached image: …]`) stand in. */
 export function promptText(typed: string, results: AttachResult[]): string {

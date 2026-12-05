@@ -21,7 +21,7 @@ GitHub issue under "Notes from the lead". Edit here, then run the script; a sect
 - Waits on the owner. Fonts stay the owner's choice (the handoff: "Fonts stay 99, the owner's"); themes and chat width
   were done in 99b, and the Shortcuts page and source control for one project merged on 2 Dec (#129, train 22).
 - Left by #129, not the owner's: the terminal's pane and text keys stay fixed (the chord model has no Tab, arrow families
-  or the engine's matchers), and there is no editor for one project (no map from a folder to a project).
+  or the engine's matchers), and there was no editor for one project (item 280 added the map from a folder to a project).
 
 ## 99c
 

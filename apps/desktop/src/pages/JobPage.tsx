@@ -26,6 +26,7 @@ import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, 
 import { LOADING, load, type Load } from "./load";
 import { Loading } from "./Loading";
 import { Icon } from "../ui/icons";
+import { memberName } from "../lib/lead";
 
 export interface JobViewProps {
   load: Load<Job>;
@@ -501,7 +502,7 @@ export function JobPage() {
   }, [id, paused, reads]);
 
   const job = state.kind === "ready" ? state.value : null;
-  const who = job ? (s.bots.find((b) => b.name === job.bot)?.display_name ?? job.bot) : "";
+  const who = job ? memberName(s.bots, job.bot) : "";
 
   /** Sends the note once. Whatever the answer, the job is read again; a redo with no answer is never sent again from here. */
   const sendRedo = async () => {
