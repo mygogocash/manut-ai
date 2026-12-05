@@ -134,6 +134,23 @@ describe("the first run in the store", () => {
     expect(store.getState().ui.firstRun?.screen).toBe("name");
   });
 
+  it("leaves the completion marker unset when the profile does not read back, so a restart runs the setup again", async () => {
+    // a store that takes the small marker but drops the larger profile
+    const map = memoryStorage();
+    const real = localStorage;
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => real.getItem(k),
+      setItem: (k: string, v: string) => (k === "manut.shop" ? undefined : real.setItem(k, v)),
+      removeItem: (k: string) => real.removeItem(k),
+    });
+    const store = await demoStore();
+    const a = store.actions;
+    toChips(store);
+    await a.firstRunMake();
+    expect(store.getState().ui.firstRun).toMatchObject({ making: "failed" });
+    expect(map.has("manut.onboarded")).toBe(false);
+  });
+
   it("says it could not make the workspace when this computer cannot keep it, keeps what was typed, and tries again on the next press", async () => {
     memoryStorage({}, true);
     const store = await demoStore();

@@ -1584,7 +1584,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       await new Promise((r) => setTimeout(r, 0));
       const shop = cleanShop(cur.draft);
       writeStored(SHOP_KEY, JSON.stringify(shop));
-      writeStored(ONBOARDED_KEY, "1");
+      // The completion marker is written only after the profile reads back: a store that takes the small marker but drops the larger
+      // profile would otherwise skip the setup at the next start with no shop, and a retry would read `first` as false (CodeRabbit).
+      if (readStored(SHOP_KEY) === JSON.stringify(shop)) writeStored(ONBOARDED_KEY, "1");
       // The workspace exists once this computer holds it. A computer that cannot keep it (no storage, or full) says so and keeps
       // what was typed, rather than say it was made and ask again at the next start.
       if (readStored(SHOP_KEY) !== JSON.stringify(shop) || readStored(ONBOARDED_KEY) !== "1") {

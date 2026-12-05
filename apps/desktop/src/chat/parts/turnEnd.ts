@@ -62,7 +62,7 @@ export function turnEnds(items: readonly TimelineItem[]): Map<string, TurnEnd> {
     let p = i - 1;
     for (; p >= 0 && items[p].kind !== "activity" && !(items[p].kind === "user" && !waiting(items[p])); p--) {
       const it = items[p];
-      if (it.kind === "approval" && it.resolved && it.resolved !== "deny" && !it.expired) before += 1;
+      if (it.kind === "approval" && it.resolved && it.resolved !== "deny" && !it.expired && !it.outside) before += 1;
     }
     if (p < 0 || items[p].kind === "user") allowed += before;
     for (let k = i + 1; k < j; k++) {

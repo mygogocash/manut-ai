@@ -42,6 +42,10 @@ export interface HomeBoxProps {
   onSent: (sent: Sent, words: string, stay: boolean) => void;
 }
 
+/** How many Home boxes are mounted. The shared `HOME_BOX` draft belongs to whichever one is, so a box that was left while its file check
+ *  ran must not stash it when the check ends if a new box has taken it over (CodeRabbit, 5 Dec 2026). */
+let mountedBoxes = 0;
+
 export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: HomeBoxProps) {
   const s = useStore();
   const member = route ? s.bots.find((b) => b.name === route.bot) : undefined;
@@ -89,7 +93,9 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       afterCheck.current = null;
     };
     window.addEventListener("pagehide", closing);
+    mountedBoxes += 1;
     return () => {
+      mountedBoxes -= 1;
       // A person who left Home while a send was still checking its files has kept nothing in Drafts (the send goes on and may go), so
       // nothing owns those words if the app then closes. This box stays their owner past its unmount: its close listener stays until
       // the check ends. A check that fails puts the words back as Home's draft (Composer `releaseFailed`), as it always did, and a
@@ -97,7 +103,7 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       // Drafts before the listener goes, or a close after that would drop them (CodeRabbit, 5 Dec 2026); a send that went left nothing.
       if (checking.current) {
         afterCheck.current = () => {
-          keep(false);
+          if (mountedBoxes === 0) keep(false);
           detach();
         };
       } else {
