@@ -271,6 +271,7 @@ describe("Mission Control", () => {
       running: [{ id: "worker-task-pim", title: "A post", bot: "pim", out: null }],
       holds: "routines",
       templates: [],
+      pausedMembers: {},
     });
   });
 
@@ -355,6 +356,37 @@ describe("the owner's everyday writes", () => {
     const resumed = await req("team.resume", {});
     expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/resume", OWNER_A, {}]);
     expect(resumed).toMatchObject({ paused: false, since: null });
+  });
+
+  it("pauses one member through POST /v1/team/member/pause with exactly { member }, holds only that member, and resumes it", async () => {
+    const { api, req } = await opened();
+    expect(await req("team.state", {})).toMatchObject({ pausedMembers: {} });
+    const before = writes(api).length;
+    const state = await req("team.pauseMember", { member: "pim" });
+    expect(writes(api).slice(before)).toEqual([["POST", "/v1/team/member/pause", OWNER_A, { member: "pim" }]]);
+    expect(state).toMatchObject({ paused: false, pausedMembers: { pim: NOW / 1000 }, holds: "routines" });
+    expect((await req("bots.list", {})).bots.map((b: { name: string; paused?: boolean }) => [b.name, b.paused ?? false])).toEqual([
+      ["buddy", false], ["nam", false], ["pim", true], ["ton", false],
+    ]);
+    // A read from the API later says the same: the pause is the API's, not this computer's.
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await req("team.state", {})).toMatchObject({ pausedMembers: { pim: NOW / 1000 } });
+    const resumed = await req("team.resumeMember", { member: "pim" });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/member/resume", OWNER_A, { member: "pim" }]);
+    expect(resumed).toMatchObject({ pausedMembers: {} });
+    expect((await req("bots.list", {})).bots.some((b: { paused?: boolean }) => b.paused)).toBe(false);
+  });
+
+  it("refuses here, sending nothing, a pause of Manut, of a member not on the team, and a helper's", async () => {
+    const { api, req } = await opened({ team: { paused: false, since: null, members: ["nam"] } });
+    const before = writes(api).length;
+    for (const member of ["buddy", "kit", "ton", 7]) {
+      expect(await refusal(req("team.pauseMember", { member })), String(member)).toMatchObject({ code: "not_found" });
+      expect(await refusal(req("team.resumeMember", { member })), String(member)).toMatchObject({ code: "not_found" });
+    }
+    await req("shops.switch", { shop: SHOP_B.id });
+    expect(await refusal(req("team.pauseMember", { member: "nam" }))).toMatchObject({ code: "owner_only" });
+    expect(writes(api).slice(before).filter(([, path]) => String(path).startsWith("/v1/team"))).toEqual([]);
   });
 
   it("stops a running job through POST /v1/jobs/stop with exactly { taskId } and the shop's own session, and reads the shop again", async () => {

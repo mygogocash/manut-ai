@@ -189,6 +189,7 @@ import { voice } from "./ko/voice";
 import { watch } from "./ko/watch";
 import { wf } from "./ko/wf";
 import { wfform } from "./ko/wfform";
+import { wfstep } from "./ko/wfstep";
 import { win } from "./ko/win";
 import { worktrees } from "./ko/worktrees";
 import { zone } from "./ko/zone";
@@ -383,6 +384,7 @@ export const ko: Record<Key, string> = {
   ...watch,
   ...wf,
   ...wfform,
+  ...wfstep,
   ...win,
   ...worktrees,
   ...zone,

@@ -642,12 +642,14 @@ impl Feed<'_> {
     /// Every entry the catch-up needed from the file was there: none was lost after the cursor, the file was read without a
     /// failure, and what it gave runs without a gap from its first entry to the newest one memory let go of. The first one
     /// follows something accounted for: it is this run's first of the session, or the entry before it is in the file at or
-    /// before the cursor, or that entry is the one known lost (at or before the cursor). A file whose head was removed by
-    /// something else is told by this.
+    /// before the cursor, or that entry is the one known lost (at or before the cursor), or its cursor is the one right after
+    /// the catch-up's: the cursor counts every session, so nothing of this one can lie between (item 218's review on #422). A
+    /// file whose head was removed by something else is told by this, unless what is left starts right at the cursor.
     fn whole(&self) -> bool {
         let Some(t) = &self.disk else { return false };
         let log = self.log;
-        let starts = t.first.is_some_and(|f| f == log.first_seq || t.before == Some(f - 1) || (log.lost > 0 && f == log.lost_seq + 1));
+        let starts = t.first.is_some_and(|f| f == log.first_seq || t.before == Some(f - 1) || (log.lost > 0 && f == log.lost_seq + 1))
+            || t.first_cursor == Some(self.after + 1);
         log.lost <= self.after && !t.failed && t.gapless && starts && t.last == Some(log.evicted_seq)
     }
 }
@@ -665,6 +667,8 @@ struct Tail {
     first: Option<u64>,
     last: Option<u64>,
     gapless: bool,
+    /// The cursor of the first entry given.
+    first_cursor: Option<u64>,
     /// The seq of the last of this run's entries at or before the cursor, read before the first one given.
     before: Option<u64>,
 }
@@ -675,7 +679,7 @@ impl Tail {
             Ok(f) => (Some(BufReader::new(f).split(b'\n')), false),
             Err(e) => (None, e.kind() != std::io::ErrorKind::NotFound),
         };
-        Tail { lines, run: run.to_string(), started: String::new(), after, upto, failed, first: None, last: None, gapless: true, before: None }
+        Tail { lines, run: run.to_string(), started: String::new(), after, upto, failed, first: None, last: None, gapless: true, first_cursor: None, before: None }
     }
 
     fn next(&mut self) -> Option<Entry> {
@@ -701,6 +705,7 @@ impl Tail {
                     if e.cursor > self.after {
                         self.gapless &= self.last.is_none_or(|l| l + 1 == e.seq);
                         self.first.get_or_insert(e.seq);
+                        self.first_cursor.get_or_insert(e.cursor);
                         self.last = Some(e.seq);
                         return Some(e);
                     }
@@ -1293,5 +1298,93 @@ mod tests {
             fs::write(&path, &text).unwrap();
         }
         assert_eq!(fs::read_to_string(&path).unwrap_or_default(), text, "run this test with UPDATE_JOURNAL_TYPES=1 to write the page's types again");
+    }
+
+    // ---- carried from item 218's branch (its CodeRabbit rounds on #422), beside the 217 tests above that cover the same cases ----
+
+    #[test]
+    fn a_read_that_fails_is_not_taken_for_the_whole_file_and_a_folder_that_cannot_be_listed_is_told() {
+        let dir = temp("unreadable-218");
+        fs::create_dir_all(&dir).unwrap();
+        // A directory opens but cannot be read, which is a read that fails at its first line.
+        let (lines, _sealed, complete) = scan_lines(&dir);
+        assert!(lines.is_empty() && !complete);
+        // A folder that is really a file cannot be listed: that is told, not taken for "nothing to remove".
+        let file = dir.join("not-a-folder");
+        fs::write(&file, "x").unwrap();
+        let j = Journal::open(file);
+        assert!(j.prune(&[]).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_newer_versions_file_is_neither_appended_to_nor_compacted() {
+        let dir = temp("foreign");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s4.jsonl");
+        let old = format!("{}\n{}\n{}\n{}\n", json!({"journal": 1, "session": "s4", "started": "old"}), json!({"cursor": 1, "session": "s4", "seq": 1, "event": msg("kept")}), json!({"journal": VERSION + 1, "session": "s4", "started": "new"}), json!({"cursor": 1, "session": "s4", "seq": 2, "event": msg("newer")}));
+        fs::write(&path, &old).unwrap();
+        let j = Journal::with_bounds(Some(dir.clone()), SESSION_MEMORY, TOTAL_MEMORY, 400);
+        for i in 0..10 {
+            j.append("s4", msg(&format!("line {i}")));
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), old, "the newer file is left as it was");
+        assert_eq!(j.state().logs["s4"].mem.len(), 10, "new entries stay in memory");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_entry_too_big_to_survive_a_compaction_leaves_the_history_on_disk() {
+        let dir = temp("oversize");
+        let j = Journal::with_bounds(Some(dir.clone()), SESSION_MEMORY, TOTAL_MEMORY, 2_000);
+        j.append("s1", msg("early"));
+        j.append("s1", msg(&"x".repeat(3_000)));
+        assert_eq!(texts(&j.read("s1", None, READ_MAX).unwrap().entries), ["early"]);
+        assert_eq!(j.state().logs["s1"].mem.len(), 2, "the big one is still in memory");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_catch_up_whose_acknowledged_predecessor_was_compacted_away_is_still_whole() {
+        let dir = temp("pred");
+        let j = Journal::with_bounds(Some(dir.clone()), 300, 10_000, SESSION_FILE);
+        for i in 0..10 {
+            j.append("s1", msg(&format!("line {i}")));
+        }
+        // the file loses its first entries, as a compaction would take them
+        let path = dir.join("s1.jsonl");
+        let text = fs::read_to_string(&path).unwrap();
+        let mut lines = text.lines();
+        let marker = lines.next().unwrap().to_string();
+        let rest: Vec<&str> = lines.skip(4).collect();
+        fs::write(&path, format!("{marker}\n{}\n", rest.join("\n"))).unwrap();
+        let sub = j.subscribe("main", 0, 4, None, |_| {}).unwrap();
+        assert!(sub.missing.is_empty(), "{:?}", sub.missing);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_prune_that_cannot_remove_a_file_says_so() {
+        let dir = temp("prunefail");
+        fs::create_dir_all(dir.join("s9.jsonl")).unwrap(); // a directory by a session's file name: remove_file fails on it
+        let j = Journal::open(dir.clone());
+        assert!(j.prune(&[]).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_line_cut_inside_a_multi_byte_character_is_passed_over_and_the_lines_after_it_still_read() {
+        let dir = temp("utf8-218");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s3.jsonl");
+        let mut bytes = format!("{}\n{}\n", json!({"journal": 1, "session": "s3", "started": "old"}), json!({"cursor": 1, "session": "s3", "seq": 1, "event": msg("kept")})).into_bytes();
+        // the first byte of a three-byte Thai letter, then the line ends: invalid UTF-8
+        bytes.extend_from_slice(b"{\"cursor\":2,\"text\":\"\xE0");
+        bytes.push(b'\n');
+        bytes.extend_from_slice(format!("{}\n", json!({"cursor": 3, "session": "s3", "seq": 2, "event": msg("after")})).as_bytes());
+        fs::write(&path, bytes).unwrap();
+        let j = Journal::open(dir.clone());
+        assert_eq!(texts(&j.read("s3", None, READ_MAX).unwrap().entries), ["kept", "after"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

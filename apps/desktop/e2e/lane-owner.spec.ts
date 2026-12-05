@@ -95,7 +95,8 @@ async function seesOnly(page: Page, view: View) {
   // what both views keep: the title, Kit's state, the one button, the conversation and its box
   await expect(head(page).getByTestId("session-title")).toBeVisible();
   await expect(head(page).getByTestId("session-status")).toBeVisible();
-  await expect(button(page)).toHaveText("Put up for review");
+  // the same button in each view's words (item 251d)
+  await expect(button(page)).toHaveText(shown ? "Put up for review" : "Send for review");
   await expect(lane(page).locator(".ss-chat")).toBeVisible();
 }
 
@@ -203,7 +204,11 @@ test.describe("the main window's lane", () => {
     await expect(panel(page).getByTestId("review-done")).toHaveAttribute("data-outcome", "opened");
     expect(await count(page, "review.settle")).toBe(1);
     expect((await standing()).approval).toBe("decided");
-    // the request it opened is the lane's: the button names the next step in the owner's view as it does in the developer's
+    // the request it opened is the lane's: the owner's view waits for its own read of it before it offers a merge (item 251d), and
+    // the developer's names the next step with the request's number
+    await expect(head(page).getByTestId("lane-owner-line")).toBeVisible();
+    await expect(button(page)).toHaveCount(0);
+    await switchTo(page, "developer");
     await expect(button(page)).toHaveText("Merge");
     await expect(head(page).getByTestId("lane-step-pull")).toHaveText(/^#\d+$/);
   });

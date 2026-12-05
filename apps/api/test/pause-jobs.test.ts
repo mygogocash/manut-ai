@@ -319,3 +319,60 @@ describe("Pause everyone and a running job", () => {
     expect((await exported(s)).attempts).toEqual([expect.objectContaining({ status: "active" })]);
   });
 });
+
+// The redesign's "Pause or remove one member": the owner pausing one member is Pause everyone's hold for that member alone
+// (routine-store.ts `pauseHold`), so its running job stops at the same safe point, its waiting request is neither cancelled
+// nor answered, and nothing new starts for it, while another member's job goes on.
+describe("Pausing one member and a running job", () => {
+  async function member(s: Shop, name: string, paused: boolean) {
+    const response = await routineWrite(bindings, s.tenant, "/routines/team/member",
+      { member: name, paused, nowMs: Date.now(), actor: { kind: "owner", id: "owner-phone-1" } });
+    expect(response?.status).toBe(200);
+  }
+
+  it("stops that member's running job at its next safe point, and leaves another member's job running", async () => {
+    const s = await shop();
+    const nams = await job(s);
+    // Pim's job is in a shop of its own with Nam paused there too, so its attempt is the only one on its task.
+    const s2 = await shop();
+    const pims = await startAttempt(flowEnv, { tenant: s2.tenant, taskId: s2.taskId, executorId: "pim" }, { flags: on });
+    if (!pims.ok) throw new Error(pims.error);
+
+    await member(s, "nam", true);
+    await member(s2, "nam", true);
+    expect(await workerPort(flowEnv, nams, { flags: on }).callModel({ model: STAND_IN_MODEL, system: "s",
+      messages: [{ role: "user", content: "hi" }], maxOutputTokens: 50 })).toEqual({ ok: false, error: "member_paused", ended: true });
+    expect((await exported(s)).attempts).toEqual([expect.objectContaining({ id: nams.attemptId, outcome: "cancelled",
+      reason: "member_paused" })]);
+    // Pim is not paused: its job's next step goes through.
+    expect(await workerPort(flowEnv, pims.job, { flags: on }).heartbeat()).toEqual({ ok: true, value: { leaseUntil: expect.any(Number) } });
+    // Nothing new starts for Nam while paused, and it starts again once Nam is resumed.
+    expect(await startAttempt(flowEnv, { tenant: s.tenant, taskId: s.taskId, executorId: "nam" }, { flags: on }))
+      .toEqual({ ok: false, status: 409, error: "member_paused" });
+    await member(s, "nam", false);
+    expect((await startAttempt(flowEnv, { tenant: s.tenant, taskId: s.taskId, executorId: "nam" }, { flags: on })).ok).toBe(true);
+  });
+
+  it("never cancels or answers the member's request waiting for the owner, which the owner still decides", async () => {
+    const s = await shop();
+    const linear = linearStub();
+    const j = await job(s);
+    const port = workerPort(flowEnv, j, { flags: on, fetchImpl: linear.fetchImpl });
+    const worker = new StandInWorker(port, SCRIPT);
+    expect(await worker.start()).toEqual({ asked: true, requestId: expect.any(String) });
+    const requestId = worker.requestId!;
+
+    await member(s, "nam", true);
+    expect(await worker.resume()).toEqual({ waiting: "decision" });
+    expect((await request(s, requestId)).record.status).toBe("pending");
+    expect((await exported(s)).attempts).toEqual([expect.objectContaining({ id: j.attemptId, status: "active" })]);
+    // A step that acts is refused while the member is held, as under Pause everyone, and names the member's pause.
+    expect(await port.draft({ member: "nam", job: "reply", text: "a reply" })).toEqual({ ok: false, error: "member_paused" });
+    expect((await audit(s)).some((entry) => entry.action === "approval.superseded")).toBe(false);
+
+    expect(await decideRequest(flowEnv, owner(s, requestId), { flags: on, fetchImpl: linear.fetchImpl }))
+      .toMatchObject({ ok: true, action: "confirmed" });
+    expect(linear.calls).toHaveLength(1);
+    expect(await port.outcome(requestId)).toEqual({ ok: false, error: "member_paused", ended: true });
+  });
+});
