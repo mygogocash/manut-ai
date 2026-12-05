@@ -676,7 +676,8 @@ export interface FakeChatThread {
   title: string;
   createdAt: string;
   updatedAt: string;
-  messages: { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true }[];
+  messages: { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true;
+    file?: { name: string; chars: number } }[];
 }
 
 /** What a shop's team has learned: each text with where it came from, in the order given, as the package's `propose` keeps them
@@ -1127,20 +1128,26 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
   };
   api.on("POST", "/v1/chat/messages", (req) =>
     owned(req, (shop) => {
-      const KEYS = ["thread", "text", "note", "sentOnFrom"];
+      const KEYS = ["thread", "text", "note", "sentOnFrom", "file"];
       if (!req.body || typeof req.body !== "object" || Array.isArray(req.body) || !("text" in req.body) || !Object.keys(req.body).every((k) => KEYS.includes(k))) {
         return { status: 400, json: { error: "invalid_request" } };
       }
-      const body = req.body as { thread?: unknown; text: unknown; note?: unknown; sentOnFrom?: unknown };
+      const body = req.body as { thread?: unknown; text: unknown; note?: unknown; sentOnFrom?: unknown; file?: unknown };
       if (body.note !== undefined && !wholeNote(body.note)) return { status: 400, json: { error: "invalid_request" } };
       if (body.sentOnFrom !== undefined && !keptTitle(body.sentOnFrom)) return { status: 400, json: { error: "invalid_request" } };
       if (typeof body.text !== "string" || !body.text.trim()) return { status: 400, json: { error: "invalid_text" } };
       if ([...body.text.trim()].length > 8_000) return { status: 400, json: { error: "text_too_long", maxChars: 8_000 } };
+      // a text file (item 238d): exactly { name, text }, its words at most 20,000 characters, ten a conversation
+      const file = body.file as { name?: unknown; text?: unknown } | undefined;
+      if (file !== undefined && (!file || typeof file !== "object" || Object.keys(file).length !== 2 || typeof file.name !== "string" ||
+          !keptTitle(file.name) || typeof file.text !== "string" || !file.text.trim())) return { status: 400, json: { error: "invalid_file" } };
+      if (file && [...(file.text as string)].length > 20_000) return { status: 400, json: { error: "file_too_long", maxChars: 20_000 } };
       if (served.chatRefusal) return served.chatRefusal;
       const threads = (served.chat[shop] ??= []);
       const at = iso(now());
       let c = body.thread === undefined || body.thread === null ? undefined : threads.find((x) => x.id === body.thread);
       if (body.thread !== undefined && body.thread !== null && !c) return { status: 404, json: { error: "thread_not_found" } };
+      if (file && c && c.messages.filter((m) => m.file).length >= 10) return { status: 409, json: { error: "files_full", maxFiles: 10 } };
       const text = body.text.trim();
       if (!c) {
         made += 1;
@@ -1151,7 +1158,8 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
       // what is kept is the words, with the title (trimmed) and that a note went with them; the note itself is given to the answer and kept nowhere
       const sent = { ...(body.note !== undefined ? { note: body.note } : {}), ...(body.sentOnFrom !== undefined ? { sentOnFrom: body.sentOnFrom.trim() } : {}) };
       const answered = served.chatAnswer(text, sent);
-      const message = { id: `m${c.messages.length + 1}`, from: "owner" as const, text, at, ...(sent.sentOnFrom !== undefined ? { sentOnFrom: sent.sentOnFrom } : {}), ...(sent.note !== undefined ? { noted: true as const } : {}) };
+      const message = { id: `m${c.messages.length + 1}`, from: "owner" as const, text, at, ...(sent.sentOnFrom !== undefined ? { sentOnFrom: sent.sentOnFrom } : {}), ...(sent.note !== undefined ? { noted: true as const } : {}),
+        ...(file ? { file: { name: file.name as string, chars: [...(file.text as string)].length } } : {}) };
       const answer = { id: `m${c.messages.length + 2}`, from: "buddy" as const, text: answered.text, at, ...(answered.stopReason ? { stopReason: answered.stopReason } : {}) };
       c.messages.push(message, answer);
       c.updatedAt = at;
