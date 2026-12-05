@@ -23,7 +23,7 @@ permissions: {}
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # A private repository would also need `actions: read`; this one is public.
     permissions:
@@ -33,7 +33,14 @@ jobs:
       fail-fast: false
       matrix:
         # CodeQL supports Rust editions 2021 and 2024 (src-tauri is 2021) with build mode `none`.
-        language: [actions, javascript-typescript, rust]
+        # Rust's source analysis needs more memory than the other languages (ticket 490, 5 Dec 2026).
+        include:
+          - language: actions
+            os: depot-ubuntu-24.04
+          - language: javascript-typescript
+            os: depot-ubuntu-24.04-4
+          - language: rust
+            os: depot-ubuntu-24.04-8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

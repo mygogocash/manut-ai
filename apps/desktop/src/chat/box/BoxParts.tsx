@@ -7,6 +7,8 @@ import "./box.css";
 import { useState } from "react";
 import { t } from "../../i18n";
 import { folderLabel, type Member } from "./context";
+import { isPaused, stateWord } from "./mentionState";
+import { Avatar } from "../../ui/Avatar";
 import { Icon } from "../../ui/icons";
 import { chipTitle, chipWords, dropCarried, refusalWords, scopeRefusal, type Carried, type Scope } from "./carry";
 
@@ -34,8 +36,61 @@ export function FolderChips({ folders, onRemove }: { folders: string[]; onRemove
   );
 }
 
-/** The `@` menu: one row per teammate, the name a mention is written with and the name people read. */
-export function MentionPicker({ items, active, onPick, onHover }: { items: Member[]; active: number; onPick: (m: Member) => void; onHover: (i: number) => void }) {
+/** What a paused member's pick asks: the list gives way to this question while it is open. */
+export interface MentionOffer {
+  member: Member;
+  busy: boolean;
+  error: string | null;
+  /** 0: Resume everyone, 1: Mention anyway */
+  at: 0 | 1;
+}
+
+/** The `@` menu: one row per teammate with their face, the name a mention is written with, the name people read and what they are
+ *  doing (the flow's "A list of members with faces and what each is doing"). A paused member is greyed and says Paused, and picking
+ *  them asks first whether to resume the team (`offer`). A team with nobody else on it has one row, "Add a member", which opens My
+ *  team (`onAdd`). */
+export function MentionPicker({
+  items,
+  active,
+  onPick,
+  onHover,
+  onAdd,
+  offer,
+  onOffer,
+}: {
+  items: Member[];
+  active: number;
+  onPick: (m: Member) => void;
+  onHover: (i: number) => void;
+  onAdd?: () => void;
+  offer?: MentionOffer | null;
+  onOffer?: (choice: "resume" | "anyway") => void;
+}) {
+  // the buttons never take the focus: the text field keeps it, and the keys, so a press cannot lose the caret
+  const keep = (e: React.MouseEvent) => e.preventDefault();
+  if (offer) {
+    return (
+      <div className="sk-pop mn-offer" role="group" aria-label={t("box.mentions")} data-testid="mention-offer">
+        <div className="mn-offer-t" role="status">
+          <Avatar bot={offer.member.name} size={20} />
+          <span>{t("box.mentionPaused", { name: offer.member.label })}</span>
+        </div>
+        {offer.error && (
+          <div className="mn-offer-err" role="alert" data-testid="mention-offer-error">
+            {offer.error}
+          </div>
+        )}
+        <div className="mn-offer-b">
+          <button type="button" className={`mn-btn primary${offer.at === 0 ? " on" : ""}`} disabled={offer.busy} onMouseDown={keep} onClick={() => onOffer?.("resume")} data-testid="mention-resume">
+            {offer.busy ? t("box.mentionResuming") : t("pause.resume")}
+          </button>
+          <button type="button" className={`mn-btn${offer.at === 1 ? " on" : ""}`} disabled={offer.busy} onMouseDown={keep} onClick={() => onOffer?.("anyway")} data-testid="mention-anyway">
+            {t("box.mentionAnyway")}
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="sk-pop" role="listbox" aria-label={t("box.mentions")} data-testid="mention-picker">
       {items.length ? (
@@ -44,17 +99,32 @@ export function MentionPicker({ items, active, onPick, onHover }: { items: Membe
             key={m.name}
             role="option"
             aria-selected={i === active}
-            className={`sk-row${i === active ? " on" : ""}`}
+            className={`sk-row mn-row${i === active ? " on" : ""}${isPaused(m) ? " paused" : ""}`}
             data-testid="mention-option"
             data-name={m.name}
-            onMouseDown={(e) => e.preventDefault()}
+            data-state={m.state}
+            onMouseDown={keep}
             onMouseMove={() => i !== active && onHover(i)}
             onClick={() => onPick(m)}
           >
+            <Avatar bot={m.name} size={20} className="mn-face" />
             <span className="sk-name">@{m.name}</span>
             <span className="sk-d">{m.label}</span>
+            {m.state && (
+              <span className="mn-state" data-testid="mention-state">
+                {stateWord(m.state)}
+              </span>
+            )}
           </div>
         ))
+      ) : onAdd ? (
+        <div role="option" aria-selected className="sk-row mn-row on" data-testid="mention-add" onMouseDown={keep} onClick={onAdd}>
+          <span className="mn-plus" aria-hidden="true">
+            <Icon name="plus" />
+          </span>
+          <span className="mn-add">{t("box.mentionAdd")}</span>
+          <span className="sk-d">{t("menu.myTeam")}</span>
+        </div>
       ) : (
         <div className="sk-none">{t("box.mentionNone")}</div>
       )}

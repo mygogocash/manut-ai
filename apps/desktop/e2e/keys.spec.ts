@@ -96,6 +96,8 @@ test("back and forward can be changed, shown in the sheet, kept after reload, an
     await page.keyboard.press(`${mod}+Shift+${key}`);
     await expect(page.getByTestId(`keys-${action}`).getByTestId("keys-now")).toHaveText(mac ? `⇧⌘${key.toUpperCase()}` : `Ctrl+Shift+${key.toUpperCase()}`);
   }
+  // the side menu is behind the Settings window (item 326): the window is closed first
+  await page.getByTestId("settings-close").click();
   await page.getByTestId("menu-new").click();
   await page.getByTestId("menu-code").click();
   await page.keyboard.press(`${mod}+Shift+u`);
