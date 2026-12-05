@@ -16,6 +16,11 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.onMachine": "{machine}에서",
   "phone.practice": "연습",
   "phone.practiceNote": "연습 중이에요. 가짜 Mac을 쓰고 있고, 이 휴대폰 밖으로는 아무것도 나가지 않아요.",
+  // the shell (item 336)
+  "phone.home": "홈",
+  "phone.back": "뒤로",
+  "phone.tabs": "섹션",
+  "phone.exitPractice": "나가기",
   // Manut's page
   "phone.morning": "좋은 아침이에요",
   "phone.afternoon": "좋은 오후예요",
@@ -30,6 +35,10 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.showAll": "모두 보기",
   "phone.showLess": "접기",
   "phone.backOnline": "다시 온라인이에요.",
+  "phone.sending": "보내는 중",
+  "phone.queued": "대기 중",
+  "phone.notSent": "보내지 못했어요",
+  "phone.tryAgain": "다시 시도",
   // the approval's sheet
   "phone.answerLater": "나중에 답하기",
 };

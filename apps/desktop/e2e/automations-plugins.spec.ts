@@ -363,6 +363,7 @@ test("the language picker switches at once (ko, ja); both pages translate and sh
 
   await seg.getByRole("radio", { name: "한국어" }).click();
   expect(await page.evaluate(() => localStorage.getItem("manut.lang"))).toBe("ko");
+  // the side menu is behind the Settings window (item 326), so `openMore` first closes the window by its ×, whatever language it is in
   await openMore(page, "customize");
   // Customize's entry is "All routines" since item 85i
   await expect(page.getByTestId("nav-automations")).toContainText("모든 루틴");
@@ -392,6 +393,7 @@ test("the language picker switches at once (ko, ja); both pages translate and sh
   await expect(page.getByTestId("nav-plugins")).toContainText("기술과 도구");
   await settingsFromMenu(page);
   await page.getByTestId("language").getByRole("radio", { name: "日本語" }).click();
+  await page.getByTestId("settings-close").click();
   await openCustomize(page, "automations");
   await expect(page.getByTestId("automations").getByTestId("header")).toContainText("ルーティン");
   await page.getByTestId("auto-row-a1f0c2d9e801").click();
@@ -413,7 +415,7 @@ test("the language picker switches at once (ko, ja); both pages translate and sh
 
 // ---- the back arrow ---------------------------------------------------------------------------------------------
 
-test("Automations, Plugins and Settings each have a back arrow top left that returns to where they were opened", async ({ page }) => {
+test("Automations and Plugins have a back arrow top left that returns to where they were opened; Settings is a window that leaves the chat as it was", async ({ page }) => {
   await open(page);
   const leavesBy = async (view: string) => {
     await expect(page.getByTestId(view)).toBeVisible();
@@ -435,13 +437,21 @@ test("Automations, Plugins and Settings each have a back arrow top left that ret
     await leavesBy(view);
     await expect(page.getByTestId("page-customize")).toBeVisible();
   }
-  // Settings opens from the menu's account row over the chat, and returns to the chat
+  // Settings opens from the menu's account row over the chat, as a window (item 326): it has no back arrow in the header, and each of
+  // its three ways out (the ×, Esc, a press on the dimmed app) leaves the chat as it was
   await openChat(page, "kami");
   await settingsFromMenu(page);
-  await leavesBy("settings");
-  await expect(page.getByTestId("composer")).toBeVisible();
-  // Settings keeps its × too
-  await settingsFromMenu(page);
+  await expect(page.getByTestId("settings-window")).toBeVisible();
+  await expect(page.getByTestId("header").getByTestId("page-back")).toHaveCount(0);
   await page.getByRole("button", { name: "Close settings" }).click();
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toBeVisible();
+  await settingsFromMenu(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toBeVisible();
+  await settingsFromMenu(page);
+  await page.getByTestId("settings-scrim").click({ position: { x: 4, y: 4 } });
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
   await expect(page.getByTestId("composer")).toBeVisible();
 });
