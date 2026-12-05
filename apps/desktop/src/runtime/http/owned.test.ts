@@ -18,6 +18,7 @@ import {
   iso,
   memoryCacheStore,
   memoryVault,
+  nightReplyJson,
   openedFile,
   ORIGIN,
   replyDetail,
@@ -113,7 +114,7 @@ describe("what an owner's shop session reads", () => {
     expect(writes(api).every(([, path]) => path === "/v1/shops/session")).toBe(true);
   });
 
-  it("shows the owned shop's tasks as Buddy's threads, with what a member drafted in the task's notes", async () => {
+  it("shows the owned shop's tasks as Manut's threads, with what a member drafted in the task's notes", async () => {
     const { req } = await opened();
     const { threads } = await req("thread.list", { bot: "buddy" });
     expect(threads.map((r: { thread: string }) => r.thread).sort()).toEqual(["worker-task-nam", "worker-task-pim", "worker-task-ton"]);
@@ -127,7 +128,7 @@ describe("what an owner's shop session reads", () => {
     expect((await req("thread.list", { bot: "nam" })).threads).toEqual([]);
   });
 
-  it("shows the shop's attention items in Buddy's chat, and a member's chat empty", async () => {
+  it("shows the shop's attention items in Manut's chat, and a member's chat empty", async () => {
     const { req } = await opened();
     const buddy = await req("chat.open", { bot: "buddy" });
     expect(buddy.messages.map((m: { id: string }) => m.id)).toEqual(["attention:att-1"]);
@@ -137,11 +138,11 @@ describe("what an owner's shop session reads", () => {
 });
 
 describe("the team, as the API knows it", () => {
-  it("lists Buddy, then the members the shop has on in the roster's order, each with what they do", async () => {
+  it("lists Manut, then the members the shop has on in the roster's order, each with what they do", async () => {
     const { req } = await opened();
     const { bots } = await req("bots.list", {});
     expect(bots.map((b: { name: string; display_name: string }) => [b.name, b.display_name])).toEqual([
-      ["buddy", "Buddy"],
+      ["buddy", "Manut"],
       ["nam", "Nam"],
       ["pim", "Pim"],
       ["ton", "Ton"],
@@ -158,7 +159,7 @@ describe("the team, as the API knows it", () => {
     expect(bots.some((b: { paused?: boolean }) => b.paused)).toBe(false);
   });
 
-  it("lists only the members the shop has on, and holds each of them but Buddy while everyone is paused", async () => {
+  it("lists only the members the shop has on, and holds each of them but Manut while everyone is paused", async () => {
     const { req } = await opened({ team: { paused: true, since: iso(NOW - 60_000), members: ["pim"] } });
     const { bots } = await req("bots.list", {});
     expect(bots.map((b: { name: string; paused?: boolean }) => [b.name, b.paused ?? false])).toEqual([
@@ -169,7 +170,7 @@ describe("the team, as the API knows it", () => {
     expect(await refusal(req("chat.open", { bot: "nam" }))).toMatchObject({ code: "unknown_bot" });
   });
 
-  it("shows Buddy alone while the person views a shop they help at, whose team is its owner's", async () => {
+  it("shows Manut alone while the person views a shop they help at, whose team is its owner's", async () => {
     const { req } = await opened();
     await req("shops.switch", { shop: SHOP_B.id });
     expect((await req("bots.list", {})).bots.map((b: { name: string }) => b.name)).toEqual(["buddy"]);
@@ -188,13 +189,13 @@ describe("the team's routines", () => {
     // the list says the shop it was read for, which every change names
     expect(shop).toBe(SHOP_A.id);
     expect(routines.map((r: { id: string }) => r.id)).toEqual(["rt-0001-brief", "rt-0002-post", "rt-0003-books", "sched-own"]);
-    expect(routines[0]).toEqual({ id: "rt-0001-brief", name: "Morning brief", when: "Every day at 08:00", action: "brief", asksFirst: false, enabled: true, next: (T0 + 7 * 3600_000) / 1000, timeZone: "Asia/Bangkok", removable: true });
+    expect(routines[0]).toEqual({ id: "rt-0001-brief", name: "Morning brief", when: "Every day at 08:00", action: "brief", asksFirst: false, enabled: true, next: (T0 + 7 * 3600_000) / 1000, timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null });
     expect(routines[2]).toMatchObject({ id: "rt-0003-books", enabled: false, next: null, asksFirst: true, action: "send", removable: true });
     // the shop's own schedule says nothing about the work, as before, and is shown and never changed
     expect(routines[3]).toMatchObject({ id: "sched-own", action: null, asksFirst: null, removable: false });
   });
 
-  it("shows each member's routines on their Schedule tab, and the shop's own schedules on Buddy's", async () => {
+  it("shows each member's routines on their Schedule tab, and the shop's own schedules on Manut's", async () => {
     const { req } = await opened();
     const ton = (await req("routines.list", { bot: "ton" })).routines;
     expect(ton.map((r: { id: string; schedule: string; enabled: boolean }) => [r.id, r.schedule, r.enabled])).toEqual([
@@ -264,7 +265,59 @@ describe("Mission Control", () => {
       routines: 2,
       running: [{ id: "worker-task-pim", title: "A post", bot: "pim", out: null }],
       holds: "routines",
+      templates: [],
     });
+  });
+});
+
+describe("choosing the team (item 237e)", () => {
+  it("offers the members not on the team, and adds one through POST /v1/team/add with exactly { member }", async () => {
+    const { api, req } = await opened({ team: { paused: false, since: null, members: [] } });
+    expect(await req("team.state", {})).toMatchObject({ members: [], templates: ["nam", "pim", "ton"] });
+    // only Buddy, who leads, until the owner adds someone
+    expect((await req("bots.list", {})).bots.map((b: { name: string }) => b.name)).toEqual(["buddy"]);
+    const added = await req("team.add", { member: "pim" });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/add", OWNER_A, { member: "pim" }]);
+    expect(added).toMatchObject({ members: ["pim"], templates: ["nam", "ton"] });
+    expect((await req("bots.list", {})).bots.map((b: { name: string }) => b.name)).toEqual(["buddy", "pim"]);
+  });
+
+  it("refuses here, sending nothing, a member who is no template or is already on, and a helper's change", async () => {
+    const { api, req } = await opened({ team: { paused: false, since: null, members: ["nam"] } });
+    const before = writes(api).length;
+    for (const member of ["kit", "buddy", "nam", 7]) expect(await refusal(req("team.add", { member })), String(member)).toMatchObject({ code: "not_found" });
+    expect(await refusal(req("team.removal", { member: "ton" }))).toMatchObject({ code: "not_found" });
+    expect(await refusal(req("team.remove", { member: "nam", approval: "made-up" }))).toMatchObject({ code: "approval_required" });
+    await req("shops.switch", { shop: SHOP_B.id });
+    expect(await refusal(req("team.add", { member: "ton" }))).toMatchObject({ code: "owner_only" });
+    expect(writes(api).slice(before)).toEqual([]);
+  });
+
+  it("removes a member only through the shared removal approval: opened for that member, settled once, consumed by the removal", async () => {
+    const { api, req } = await opened();
+    const approval = await req("team.removal", { member: "ton" });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/removal", OWNER_A, { member: "ton" }]);
+    // without the owner's yes nothing is sent
+    expect(await refusal(req("team.remove", { member: "ton", approval: approval.id }))).toMatchObject({ code: "approval_required" });
+    await req("team.removalDecision", { approval, approve: true });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/removal/decision", OWNER_A, { approval: approval.id, seenRevision: approval.revision, approve: true }]);
+    // the yes is for Ton alone
+    expect(await refusal(req("team.remove", { member: "nam", approval: approval.id }))).toMatchObject({ code: "approval_required" });
+    const after = await req("team.remove", { member: "ton", approval: approval.id });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/remove", OWNER_A, { member: "ton", approval: approval.id }]);
+    expect(after).toMatchObject({ members: ["nam", "pim"], templates: ["ton"] });
+    // consumed: the same approval removes nothing again
+    expect(await refusal(req("team.remove", { member: "ton", approval: approval.id }))).toMatchObject({ code: "not_found" });
+  });
+
+  it("keeps the member on a no", async () => {
+    const { api, req } = await opened();
+    const approval = await req("team.removal", { member: "pim" });
+    await req("team.removalDecision", { approval, approve: false });
+    const before = writes(api).length;
+    expect(await refusal(req("team.remove", { member: "pim", approval: approval.id }))).toMatchObject({ code: "approval_required" });
+    expect(writes(api).slice(before)).toEqual([]);
+    expect(await req("team.state", {})).toMatchObject({ members: ["nam", "pim", "ton"] });
   });
 });
 
@@ -387,6 +440,53 @@ describe("the owner's everyday writes", () => {
   });
 });
 
+describe("the owner's night replies on a reply routine", () => {
+  const night = () => opened({ routines: [routineJson(), nightReplyJson()], schedules: [] });
+
+  it("lists each routine as off by default, and as allowable only for the reply routine whose window crosses midnight", async () => {
+    const { req } = await night();
+    const { routines } = await req("routine.list", {});
+    expect(routines.map((r: { id: string; nightReplies: unknown; nightRepliesAllowable: boolean; nightWindow: unknown }) => [r.id, r.nightReplies, r.nightRepliesAllowable, r.nightWindow])).toEqual([
+      ["rt-0001-brief", null, false, null],
+      ["rt-0002-night", null, true, { from: "21:00", to: "08:00" }],
+    ]);
+  });
+
+  it("turns it on through POST /v1/routines/allowance with exactly { routineId, scope }, and off through .../revoke with exactly { routineId }", async () => {
+    const { api, req } = await night();
+    const before = writes(api).length;
+    const on = await req("routine.allowNightReplies", { shop: SHOP_A.id, routine: "rt-0002-night" });
+    expect(writes(api).slice(before)).toEqual([["POST", "/v1/routines/allowance", OWNER_A, { routineId: "rt-0002-night", scope: "order_status_reply" }]]);
+    expect(on.routine).toMatchObject({ id: "rt-0002-night", nightReplies: { from: "21:00", to: "08:00", timeZone: "Asia/Bangkok", since: NOW / 1000 }, nightRepliesAllowable: true });
+    // what the list shows next is what the API holds
+    expect((await req("routine.list", {})).routines[1]).toMatchObject({ nightReplies: { from: "21:00", to: "08:00" } });
+    const off = await req("routine.stopNightReplies", { shop: SHOP_A.id, routine: "rt-0002-night" });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/routines/allowance/revoke", OWNER_A, { routineId: "rt-0002-night" }]);
+    expect(off.routine).toMatchObject({ id: "rt-0002-night", nightReplies: null, nightRepliesAllowable: true });
+  });
+
+  it("says the API's two refusals in words, shows nothing as on, and refuses a routine the read does not list with nothing sent", async () => {
+    const { api, req } = await night();
+    expect(await refusal(req("routine.allowNightReplies", { shop: SHOP_A.id, routine: "rt-0001-brief" }))).toEqual({ code: "not_a_reply_routine", message: t("routines.night.err.notReply") });
+    api.on("POST", "/v1/routines/allowance", { status: 409, json: { error: "not_a_night_window" } });
+    expect(await refusal(req("routine.allowNightReplies", { shop: SHOP_A.id, routine: "rt-0002-night" }))).toEqual({ code: "not_a_night_window", message: t("routines.night.err.notNight") });
+    expect((await req("routine.list", {})).routines.every((r: { nightReplies: unknown }) => r.nightReplies === null)).toBe(true);
+    const before = writes(api).length;
+    expect(await refusal(req("routine.allowNightReplies", { shop: SHOP_A.id, routine: "rt-9999-none" }))).toMatchObject({ code: "not_found" });
+    expect(await refusal(req("routine.stopNightReplies", { shop: SHOP_A.id, routine: "rt-9999-none" }))).toMatchObject({ code: "not_found" });
+    expect(writes(api).slice(before)).toEqual([]);
+  });
+
+  it("refuses a helper's shop owner_only, sending nothing: a helper may decide a reply but not decide that replies need nobody", async () => {
+    const { api, req } = await night();
+    await req("shops.switch", { shop: SHOP_B.id });
+    const before = writes(api).length;
+    for (const op of ["routine.allowNightReplies", "routine.stopNightReplies"])
+      expect(await refusal(req(op, { shop: SHOP_B.id, routine: "rt-0002-night" })), op).toMatchObject({ code: "owner_only" });
+    expect(writes(api).slice(before)).toEqual([]);
+  });
+});
+
 describe("reading an owned shop's work", () => {
   it("fails the whole read rather than show half a shop when its tasks, schedules or attention items cannot be read", async () => {
     for (const [path, answer] of [
@@ -449,7 +549,7 @@ describe("reading an owned shop's work", () => {
 });
 
 describe("under the app's own store", () => {
-  it("lists the owned shop's team, and holds every member but Buddy once everyone is paused", async () => {
+  it("lists the owned shop's team, and holds every member but Manut once everyone is paused", async () => {
     const { rt } = await opened();
     const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
     await store.actions.init();

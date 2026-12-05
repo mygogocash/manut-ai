@@ -7,7 +7,7 @@
 // until this runtime answers it. Features the runtime does not have (see `RuntimeCapabilities`) still answer: a read
 // comes back empty and a write is refused with `unsupported`, so a stray call can never hang a screen.
 import { buddyPrompt } from "@manut/agent-prompts";
-import { InMemoryApprovalStore, openTransition, decideTransition, type ApprovalRecord } from "@manut/approval-core";
+import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, revokeAllowance, type ApprovalRecord, type StandingAllowance } from "@manut/approval-core";
 import { createRoutine, describeTrigger, nextRun, type Routine } from "@manut/routine-rules";
 import {
   MAX_FACTS,
@@ -57,14 +57,14 @@ import {
   SKILL_SEED,
   type BotSeed,
 } from "./seed";
-import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
+import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
 import { PracticePeople, type PeopleResult } from "./people";
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
 import { PracticeConsent } from "./consent";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
 import { PracticeVault, type VaultResult } from "./vault";
-import { AgentBuddy, fileLine, NO_AGENTS, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
+import { AgentBuddy, fileLine, NO_AGENTS, pageKeeping, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t } from "../../i18n";
@@ -172,6 +172,9 @@ const ROUTINE_REFUSAL: Record<NewRoutineRefusal, string> = {
 interface StoredRoutine {
   routine: Routine;
   enabled: boolean;
+  /** the owner's night-replies allowance, off until granted. Practice only remembers it: nothing is ever sent in Practice, so
+   *  this never settles a reply, it only lets the page show how the real switch behaves. */
+  allowance?: StandingAllowance;
 }
 
 /** A folder chat's or thread's turn runs under its own key; its events go out as the bot's, tagged `session`. */
@@ -180,6 +183,10 @@ const splitKey = (key: string): [string, string | undefined] => {
   const at = key.indexOf("\u0000");
   return at < 0 ? [key, undefined] : [key.slice(0, at), key.slice(at + 1)];
 };
+/** Whether chat `key` exists again when the app starts anew (item 248): a bot's main chat does, a folder chat or a thread does
+ *  not, since Practice makes those afresh at every start and counts their ids from 1. What Buddy's box chose is kept past a
+ *  restart only for the chats that do (buddy.ts `PickKeeping`), or it would land on whichever thread is given that id next. */
+export const lastsAcrossRuns = (key: string): boolean => splitKey(key)[1] === undefined;
 
 export interface MockHostOptions {
   /** Seconds since epoch; tests pin it. */
@@ -615,8 +622,10 @@ export class MockHost {
 
   /** A routine as the runtime reports it now. A routine that is off has no next run, and the package gives none to an event
    *  (stock); it counts milliseconds and the protocol seconds. */
-  private routineView({ routine, enabled }: StoredRoutine): RoutineRow {
+  private routineView({ routine, enabled, allowance }: StoredRoutine): RoutineRow {
     const next = enabled ? nextRun(routine, this.nowMs()) : null;
+    const on = allowance && allowance.revokedAt === undefined ? allowance : null;
+    const grant = this.grantNight(routine);
     return {
       id: routine.id,
       name: routine.name,
@@ -627,7 +636,39 @@ export class MockHost {
       next: next === null ? null : next / 1000,
       timeZone: routine.timeZone,
       removable: true,
+      nightReplies: on && { from: on.window.from, to: on.window.to, timeZone: on.window.timeZone, since: on.grantedAt / 1000 },
+      nightRepliesAllowable: grant !== null,
+      nightWindow: grant && { from: grant.window.from, to: grant.window.to },
     };
+  }
+
+  /** What approval-core would grant on this routine now, or null when it would refuse (a routine that does not reply, or whose
+   *  time is not a window crossing midnight). The rule is the package's own, asked here and never copied, so Practice refuses what
+   *  the API refuses. Practice has one person, the owner. */
+  private grantNight(routine: Routine): StandingAllowance | null {
+    const made = grantAllowance({ id: `allowance-${routine.id}`, routine, role: "owner", grantedBy: "owner", now: this.nowMs() });
+    return made.ok ? made.allowance : null;
+  }
+
+  /** Turns the night-replies allowance on or off for a routine, answering it as it now stands. On is refused for what the package
+   *  refuses; on when it is on, and off when it is off, change nothing. */
+  private setNightReplies(id: unknown, on: boolean): RoutineRow {
+    const key = this.needText(id, "routine");
+    const stored = this.routines.find((r) => r.routine.id === key);
+    if (!stored) throw new OpError("not_found", "No such routine.");
+    if (!on) {
+      if (stored.allowance) stored.allowance = revokeAllowance(stored.allowance, this.nowMs());
+      return this.routineView(stored);
+    }
+    if (stored.allowance && stored.allowance.revokedAt === undefined) return this.routineView(stored);
+    const made = grantAllowance({ id: `allowance-${key}`, routine: stored.routine, role: "owner", grantedBy: "owner", now: this.nowMs() });
+    if (!made.ok) {
+      if (made.refused === "not_a_reply_routine") throw new OpError(made.refused, "Only a routine that replies to customers can have night replies.");
+      if (made.refused === "not_a_night_window") throw new OpError(made.refused, "Night replies need a routine that runs in a window crossing midnight.");
+      throw new OpError("invalid_request", "Night replies cannot be turned on for this routine.");
+    }
+    stored.allowance = made.allowance;
+    return this.routineView(stored);
   }
 
   private switchRoutine(id: unknown, enabled: boolean): RoutineRow {
@@ -1171,7 +1212,7 @@ export class MockHost {
       const cur = this.models[b.name];
       if (b.name === "buddy") {
         const same = (p.model === undefined || p.model === cur.model) && (p.provider === undefined || p.provider === cur.provider || (!cur.provider && p.provider === "none")) && (p.reasoning === undefined || p.reasoning === cur.reasoning);
-        if (!same) throw new OpError("bad_request", "Buddy answers through your coding agent; its model is chosen in that agent.");
+        if (!same) throw new OpError("bad_request", "Manut answers through your coding agent; its model is chosen in that agent.");
         return { ...cur };
       }
       if (p.provider !== undefined && !PROVIDERS.some((x) => x.slug === p.provider)) throw new OpError("bad_request", `unknown provider ${p.provider}`);
@@ -1193,7 +1234,7 @@ export class MockHost {
     },
     "agent.set": (p) => {
       const key = this.target(p);
-      if (this.needBot(p).name !== "buddy") throw new OpError("bad_request", "only Buddy's chat answers through your coding agent");
+      if (this.needBot(p).name !== "buddy") throw new OpError("bad_request", "only Manut's chat answers through your coding agent");
       const choice = { ...(typeof p.model === "string" ? { model: p.model } : {}), ...(typeof p.effort === "string" ? { effort: p.effort } : {}), ...(typeof p.approval === "string" ? { approval: p.approval } : {}) };
       try {
         return { box: this.mind.set(key, choice) };
@@ -1344,6 +1385,12 @@ export class MockHost {
       }
       return this.teamState();
     },
+    // Practice's sample team is fixed, so it offers no member to add and none to remove (its team state has no `templates`).
+    // Choosing the team is the connected runtime's, where the owner adds each member from its template (item 237e).
+    "team.add": () => { throw new OpError("not_yet", t("rt.notYet")); },
+    "team.removal": () => { throw new OpError("not_yet", t("rt.notYet")); },
+    "team.removalDecision": () => { throw new OpError("not_yet", t("rt.notYet")); },
+    "team.remove": () => { throw new OpError("not_yet", t("rt.notYet")); },
 
     // ---- what the team knows: every answer is the package's, with the clock and the units changed at the edge. The list is
     // the shop being viewed; a change acts on the shop its list was read for, as on the connected runtime.
@@ -1418,6 +1465,8 @@ export class MockHost {
       }),
     "routine.pause": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, false) })),
     "routine.resume": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, true) })),
+    "routine.allowNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, true) })),
+    "routine.stopNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, false) })),
     "routine.remove": (p) =>
       this.atTeam(p.shop, ROUTINES_WORDS, () => {
         const key = this.needText(p.routine, "routine");
@@ -1442,6 +1491,10 @@ export class MockHost {
     "connections.members": (p) => this.atVault(p.shop, () => {
       const changed = this.vault.members(p.signIn, p.members);
       return changed.ok ? { ok: true, value: { signIn: changed.value } } : changed;
+    }),
+    "connections.renameSignIn": (p) => this.atVault(p.shop, () => {
+      const renamed = this.vault.renameSignIn(p.signIn, p.site);
+      return renamed.ok ? { ok: true, value: { signIn: renamed.value } } : renamed;
     }),
     "connections.change": (p) => this.atVault(p.shop, () => {
       const { shop: _shop, signIn, ...fields } = p;
@@ -1497,6 +1550,7 @@ export class MockHost {
       const done = this.people.clearAway();
       return done.ok ? { ok: true, value: { away: done.value } } : done;
     }),
+    "people.setAccess": (p) => this.atPeople(p.shop, () => this.people.setAccess(p.helper, p.access, p.on)),
 
     // ---- Settings › Permission: the shop's consent to cloud work, of the person's own shop and of each shop they made here. The
     // read is of the shop being viewed; a change acts on the shop its consent was read for, as on the connected runtime.
@@ -1527,7 +1581,7 @@ export class MockHost {
     if (this.made.length >= MADE_SHOPS_LIMIT) {
       throw new OpError("too_many_shops", `One account can make ${MADE_SHOPS_LIMIT} shops, and this one has.`);
     }
-    const shop: ShopRow = { id: `practice:made-${this.made.length + 1}`, name, owner: ownerName, role: "owner" };
+    const shop: ShopRow = { id: `${MADE_SHOP}${this.made.length + 1}`, name, owner: ownerName, role: "owner" };
     this.made.push(shop);
     this.shop = shop.id;
     this.soon(() => this.broadcast({ event: "shops.update", bot: "buddy" }));
@@ -1606,6 +1660,7 @@ let shared: MockHost | null = null;
 /** The one runtime every adapter in this page talks to, as every client of a real runtime would. */
 export function sharedHost(): MockHost {
   // Buddy answers through the coding agent on this computer: the shell's Buddy chat in the app, the stand-in agent in a
-  // plain browser (src/sessions/host.ts)
-  return (shared ??= new MockHost({ buddy: new AgentBuddy(() => getHost()) }));
+  // plain browser (src/sessions/host.ts). Its box's choices are kept past a restart in this page's storage (item 248), for
+  // the chats that exist again at the next start (`lastsAcrossRuns`).
+  return (shared ??= new MockHost({ buddy: new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)) }));
 }

@@ -307,6 +307,15 @@ function PullDetailPane({ host, merge, row, worktree, root, lane, chat, onClose,
   const [error, setError] = useState<string | null>(null);
   const [methods, setMethods] = useState<MergeMethods | null>(null);
   const key = rowKey(row);
+  const startLane = () => {
+    const source = pullLaneSource(row.source, row.repo, row.pull.number);
+    if (!source) return;
+    // The + menu lives on the Code page: from Tasks that page opens first and the menu opens as it mounts (newMenu.ts), as
+    // ⌘N does. Asked from Tasks alone, the press would wait for a page nobody went to. A note on the request's lines (item 254)
+    // opens the same menu, so there is one way to make the request's lane.
+    if (getStore().getState().ui.view !== "code") getStore().actions.openPage("code");
+    openNewSessionMenu({ chat: true, folder: row.folder, source });
+  };
   useEffect(() => {
     let live = true;
     setDetail(null);
@@ -330,17 +339,10 @@ function PullDetailPane({ host, merge, row, worktree, root, lane, chat, onClose,
       detail={detail}
       error={error}
       merge={<PullMerge host={merge} row={row} worktree={worktree} root={root} methods={methodsOf(methods)} onMerged={onMerged} />}
-      review={row.source === "github" && detail ? <><PullStack key={`stack:${key}`} host={host} repo={row.repo} number={row.pull.number} lane={lane} /><PullReview key={key} host={host} row={row} detail={detail} lane={lane} /></> : undefined}
+      review={row.source === "github" && detail ? <><PullStack key={`stack:${key}`} host={host} repo={row.repo} number={row.pull.number} lane={lane} /><PullReview key={key} host={host} row={row} detail={detail} lane={lane} onStartLane={lane ? undefined : startLane} /></> : undefined}
       chat={chat?.title ?? null}
       onOpenChat={() => chat && getStore().actions.openSession(chat.id)}
-      onStartLane={lane ? undefined : () => {
-        const source = pullLaneSource(row.source, row.repo, row.pull.number);
-        if (!source) return;
-        // The + menu lives on the Code page: from Tasks that page opens first and the menu opens as it mounts (newMenu.ts), as
-        // ⌘N does. Asked from Tasks alone, the press would wait for a page nobody went to.
-        if (getStore().getState().ui.view !== "code") getStore().actions.openPage("code");
-        openNewSessionMenu({ chat: true, folder: row.folder, source });
-      }}
+      onStartLane={lane ? undefined : startLane}
       onClose={onClose}
       onOpenUrl={(url) => void openExternal(url).catch(() => undefined)}
     />

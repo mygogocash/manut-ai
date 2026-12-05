@@ -56,4 +56,13 @@ export const routines = {
   "routines.keep": "Keep it",
   "routines.err.noShop": "No shop is linked to your account yet, so there is no team to give routines to.",
   "routines.err.full": "Your team already has {max} routines, the most it keeps. Remove one first.",
+  "routines.night.label": "Night replies without asking",
+  "routines.night.says":
+    "From {from} to {to}, replies that only say where a customer's order is go out without asking you. Anything about money, refunds, or an order the shop cannot find still asks first.",
+  "routines.night.turnOn": "Turn on",
+  "routines.night.cancel": "Cancel",
+  "routines.night.isOn": "Order-status replies go out on their own from {from} to {to}. Anything else still asks first.",
+  "routines.night.turnOff": "Turn off",
+  "routines.night.err.notReply": "Night replies are only for a routine that replies to customers.",
+  "routines.night.err.notNight": "Night replies are only for a routine that runs in a window crossing midnight, such as 21:00 to 08:00.",
 };

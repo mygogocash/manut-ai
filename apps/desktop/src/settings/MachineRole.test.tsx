@@ -41,6 +41,16 @@ describe("What this machine is for", () => {
     expect(text).toContain("Chosen here, for every device that reaches this machine. It narrows the new work this machine takes on from afar and never gives a device more than its level allows.");
   });
 
+  // The switch is the kit's Modes, whose arrow keys move and choose only where a caller asks (Segmented does). Here they
+  // must stay off: an arrow would change the role as focus moved, and leaving "These projects only" empties its list.
+  it("never changes the role as focus moves: its switch has no key handler, so only a click, Enter or Space picks", () => {
+    const p = props({ role: only(shop) });
+    const group = drawn(RoleView(p)).find((e) => e.props.role === "radiogroup");
+    expect(group).toBeDefined();
+    expect(group?.props.onKeyDown).toBeUndefined();
+    expect(p.onKind).not.toHaveBeenCalled();
+  });
+
   it("hands the page the kind that is picked, and does nothing when the one already chosen is picked again", () => {
     const p = props();
     (radios(p)[0].props.onClick as () => void)();

@@ -1,0 +1,125 @@
+// Item 217 in the sessions store: a chat the app starts again draws its whole conversation from the core's journal, not only the
+// snapshot's last 40 messages. A stand-in shell answers `journal_read` with what `session_core/journal.rs` keeps (its own tests run the
+// real journal, and `adopt.rs`'s run it with a stand-in agent). What the journal adds goes above the chat as messages only, so a fold
+// never runs a dial, watcher, title or notification, and a chat taken up from the app's process is drawn by its own replay instead.
+import { beforeEach, expect, test, vi } from "vitest";
+import { createStore, type BridgeLike } from "../state/store";
+import { createSessions } from "./sessions";
+import { MockHost, type ChatEvent, type HeldChat, type JournalRead, type SessionHost } from "./host";
+import type { SavedSession } from "../app/resume";
+import type { Entry } from "./journalProtocol.gen";
+import { setLang } from "../i18n";
+
+const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const T0 = 1_800_000_000_000;
+
+beforeEach(() => {
+  setLang("en");
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+});
+
+/** A conversation of `n` exchanges as the journal keeps it: the person's message, the turn, the agent's answer. */
+function journal(session: string, n: number): Entry[] {
+  const events: Entry["event"][] = [];
+  for (let i = 1; i <= n; i++) {
+    events.push({ event: "user.message", id: `local-${i}`, text: `question ${i}` }, { event: "turn.start" }, { event: "message", id: `m${i}`, text: `answer ${i}` }, { event: "turn.end", outcome: "done" });
+  }
+  return events.map((event, i) => ({ cursor: i + 1, session, seq: i + 1, at: T0 + i * 1000, event }));
+}
+
+/** The snapshot's copy of the newest `keep` exchanges of the same conversation. */
+const snapshot = (n: number, keep: number) =>
+  Array.from({ length: keep }, (_, k) => n - keep + 1 + k).flatMap((i) => [
+    { id: `local-${i}`, role: "user" as const, text: `question ${i}`, ts: 1 },
+    { id: `m${i}`, role: "assistant" as const, text: `answer ${i}`, ts: 1 },
+  ]);
+
+async function rig(saved: SavedSession[], options: { held?: HeldChat[]; read?: (session: string) => Promise<JournalRead>; slowFiles?: boolean } = {}) {
+  const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"] };
+  const host: SessionHost = new MockHost(g);
+  host.reset = async () => undefined;
+  // a saved copy that takes a while to read, so the chat opens after the journal has been read
+  if (options.slowFiles) host.readFile = async () => { await new Promise<void>((done) => setTimeout(done, 50)); return new Uint8Array([1, 2, 3]); };
+  const reads: string[] = [];
+  const prunes: string[][] = [];
+  host.journalRead = async (session: string) => {
+    reads.push(session);
+    return options.read ? options.read(session) : { entries: journal(session, 30), more: false };
+  };
+  host.journalPrune = async (keep: string[]) => { prunes.push(keep); };
+  host.chatList = async () => options.held ?? [];
+  host.chatAdopt = async (id: number, _session: string, on: (e: ChatEvent) => void) => {
+    on({ event: "session.kept", history_missing: false, idle: false, adopted: true, local: true });
+    on({ event: "session.live" });
+    return id;
+  };
+  const store = createStore(bridge);
+  const sessions = createSessions(host, () => store);
+  const notify = vi.fn();
+  sessions.setNotify(notify);
+  sessions.restore(saved);
+  const texts = (id: string) => (store.getState().chats[sessions.chatKey(id) ?? ""]?.messages ?? []).map((m) => m.text);
+  const ids = (id: string) => (store.getState().chats[sessions.chatKey(id) ?? ""]?.messages ?? []).map((m) => m.id);
+  return { host, sessions, store, notify, reads, prunes, texts, ids };
+}
+
+const row = (over: Partial<SavedSession> = {}): SavedSession => ({ id: "s1", agent: "claude", cwd: "/w/project", startedAt: 1, running: false, view: "chat", messages: snapshot(30, 20), ...over });
+
+test("a chat the app started again shows its whole conversation, the journal's older messages above the snapshot's, in order", async () => {
+  const t = await rig([row()]);
+  await vi.waitFor(() => expect(t.texts("s1")).toHaveLength(60));
+  const want = Array.from({ length: 30 }, (_, k) => [`question ${k + 1}`, `answer ${k + 1}`]).flat();
+  expect(t.texts("s1")).toEqual(want);
+  expect(new Set(t.ids("s1")).size).toBe(60);
+  expect(t.ids("s1").every((id) => id.startsWith("r-")), "a restored message's ids, which a new run of the agent never gives").toBe(true);
+  expect(t.prunes).toEqual([["s1"]]);
+  expect(t.notify).not.toHaveBeenCalled();
+});
+
+test("a journal that holds nothing older, or a read that fails, leaves the snapshot's messages as they were", async () => {
+  const same = await rig([row({ messages: snapshot(3, 3) })], { read: async (s) => ({ entries: journal(s, 3), more: false }) });
+  await vi.waitFor(() => expect(same.reads).toEqual(["s1"]));
+  await new Promise<void>((done) => setTimeout(done, 0));
+  expect(same.texts("s1")).toHaveLength(6);
+  const failed = await rig([row({ messages: snapshot(30, 2) })], { read: async () => { throw new Error("no journal"); } });
+  await vi.waitFor(() => expect(failed.reads).toEqual(["s1"]));
+  await new Promise<void>((done) => setTimeout(done, 0));
+  expect(failed.texts("s1")).toHaveLength(4);
+});
+
+test("a chat taken up from the app's process is drawn by its replay, not the journal; one that could not be is filled from it", async () => {
+  const running = row({ running: true, agentSession: "11111111-2222-4333-8444-555555555555" });
+  const taken = await rig([running], { held: [{ id: 7, session: "s1", agent: "claude", exited: false }] });
+  await vi.waitFor(() => expect(taken.sessions.getState().list[0]?.status).toBe("running"));
+  await new Promise<void>((done) => setTimeout(done, 0));
+  expect(taken.reads).toEqual([]);
+  const gone = await rig([running], { held: [] });
+  await vi.waitFor(() => expect(gone.texts("s1")).toHaveLength(60));
+  expect(gone.reads).toEqual(["s1"]);
+});
+
+test("a row kept in the terminal helper is not read from the journal: the helper's replay brings its history", async () => {
+  const t = await rig([row({ id: "s3", daemonKept: true })]);
+  await vi.waitFor(() => expect(t.prunes).toHaveLength(1));
+  await new Promise<void>((done) => setTimeout(done, 0));
+  expect(t.reads).toEqual([]);
+});
+
+test("a chat restored a second time still finds its older messages: the restore's prefix is not stacked", async () => {
+  // what the first restart left in the snapshot: every id already carries the restore's `r-`
+  const again = row({ messages: snapshot(30, 20).map((m) => ({ ...m, id: `r-${m.id}` })) });
+  const t = await rig([again]);
+  await vi.waitFor(() => expect(t.texts("s1")).toHaveLength(60));
+  expect(new Set(t.ids("s1")).size).toBe(60);
+  expect(t.ids("s1").every((id) => /^r-(?!r-)/.test(id)), "one prefix, however many restarts").toBe(true);
+});
+
+test("a chat with saved sent files is filled from the journal after its files are read, not before", async () => {
+  const book = { s1: { "1": { ts: 1, text: "a picture", files: [{ name: "a.png", size: 3, kind: "image", path: "/w/a.png" }] } } };
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => (k === "manut.sessions.files" ? JSON.stringify(book) : null), setItem: () => {}, removeItem: () => {} };
+  (globalThis.URL as { createObjectURL?: unknown }).createObjectURL = () => "blob:a";
+  const t = await rig([row()], { slowFiles: true });
+  await vi.waitFor(() => expect(t.reads).toEqual(["s1"]));
+  await vi.waitFor(() => expect(t.texts("s1")).toContain("question 1"));
+  expect(t.texts("s1")).toHaveLength(61);
+});

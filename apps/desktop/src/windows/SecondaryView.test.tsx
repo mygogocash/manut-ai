@@ -119,6 +119,8 @@ const view = (items: ViewItem[], over: { state?: Partial<LaneState>; waiting?: b
       state={{ ...idle, ...over.state }}
       waiting={over.waiting ?? false}
       actions={noActions}
+      // these tests are of the lane's conversation, which both views draw alike; the views themselves are laneCodeView.test.tsx's
+      codeView="developer"
     />,
   );
 

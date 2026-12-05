@@ -149,7 +149,8 @@ describe("the steps", () => {
   it("offers Merge as the one dark button, and none for a draft", () => {
     const html = draw({ at: "closed" });
     expect(html).toContain('data-testid="pr-merge-start"');
-    expect(html).toContain("btn dark");
+    // the kit's primary button, since this is the one thing the card is for
+    expect(html).toMatch(/<button[^>]*data-testid="pr-merge-start"[^>]*class="k-btn k-primary"/);
     expect(words(html)).toContain(t("prs.merge"));
     expect(draw({ at: "closed" }, { draft: true })).not.toContain("pr-merge-start");
   });
