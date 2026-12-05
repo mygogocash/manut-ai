@@ -94,9 +94,12 @@ describe("the shell around the frame", () => {
     expect(title()).toBe(f["phone.home"]);
     expect(current()).toBe("home");
     const waits = screen.getByTestId("phone-home-needs");
-    expect(within(waits).getAllByRole("button").map((b) => b.getAttribute("data-chat"))).toEqual(["launch"]);
+    // Home's first card is one stationary button: the count and the oldest ask's line
+    expect(waits.tagName).toBe("BUTTON");
+    expect(waits.getAttribute("data-count")).toBe("1");
+    expect(waits.textContent).toContain("Shop launch plan");
     // what waits comes before the greeting
-    expect(waits.compareDocumentPosition(document.querySelector(".pf-hello")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(waits.compareDocumentPosition(screen.getByTestId("home-greeting")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByTestId("shell-tab-more"));
     expect(title()).toBe(f["phone.more"]);
     expect(current()).toBe("more");
@@ -110,7 +113,7 @@ describe("the shell around the frame", () => {
     const { sent } = show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("shell-tab-home"));
-    fireEvent.click(within(screen.getByTestId("phone-home-needs")).getByText("Shop launch plan").closest("button")!);
+    fireEvent.click(screen.getByTestId("phone-home-needs"));
     await sheetOf();
     expect(title()).toBe("Shop launch plan");
     expect(current()).toBe("home");
@@ -178,5 +181,17 @@ describe("an ask's sheet", () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
     expect(answers(sent)).toEqual([]);
+  });
+});
+
+describe("reselecting the Manut tab", () => {
+  it("leaves the chat that is open as the root", async () => {
+    show();
+    await dismissSheet();
+    fireEvent.click(screen.getByTestId("shell-tab-manut"));
+    await waitFor(() => expect(title()).toBe("Shop launch plan"));
+    fireEvent.click(screen.getByTestId("shell-tab-manut"));
+    expect(title()).toBe("Shop launch plan");
+    expect(current()).toBe("manut");
   });
 });

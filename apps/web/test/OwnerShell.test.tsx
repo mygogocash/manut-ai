@@ -45,6 +45,15 @@ describe("the shell's places", () => {
     expect(screen.queryByTestId("shell-back")).toBeNull();
   });
 
+  it("says in one line why Home has no composer yet, in the shell's pill slot", () => {
+    const pretend = practiceBackend();
+    render(
+      <OwnerShell s={s} view="today" signedIn waiting={0} practice={null} body={null} home={{ name: null, waiting: 0, oldest: null, read: true }} mac={{ backend: pretend, practice: pretend }} />,
+    );
+    expect(screen.getByTestId("home-composer-reason").textContent).toBe(s.shell.cannotStart);
+    expect(screen.queryByTestId("home-composer")).toBeNull();
+  });
+
   it("draws Chat as the companion: Manut's face and name floating over one blur, with no bar, and the view's own content", () => {
     draw("chat");
     expect(screen.getByTestId("view-body")).toBeTruthy();
@@ -99,5 +108,15 @@ describe("the shell's places", () => {
     const rows = [...screen.getByTestId("shell-drawer").querySelectorAll("[data-testid^=shell-row-]")].map((el) => el.getAttribute("data-testid"));
     expect(rows).toEqual(["shell-row-today", "shell-row-needs", "shell-row-chat", "shell-row-shops", "shell-row-mac"]);
     expect(within(screen.getByTestId("shell-row-needs")).getByText("3")).toBeTruthy();
+  });
+});
+
+describe("the drawer's focus", () => {
+  it("goes back to the menu button when the drawer is closed without going anywhere", () => {
+    draw("today");
+    const menu = screen.getByTestId("phone-menu");
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByTestId("shell-drawer-close"));
+    expect(document.activeElement).toBe(menu);
   });
 });

@@ -2819,9 +2819,24 @@ reply.
 
 Pause everyone stops every start of work in the shop, not only the routines' clocks: while the team is paused nothing new starts,
 whether from a routine's clock, an operator's `POST /v1/admin/workers/run` (409 `team_paused`) or the owner's ask for a month of
-the books (`POST /v1/google/books`, 409 `team_paused`, "Google Sheets for Ton's books", below). A job already started is not
-stopped, and a routine keeps its own setting, so Resume puts everything back as it was. The Routines page's question says all of
-this before it is answered.
+the books (`POST /v1/google/books`, 409 `team_paused`, "Google Sheets for Ton's books", below), and no attempt starts
+(`startAttempt` answers 409 `team_paused`), so a job passed on to another member stops there. A job already running stops at
+its next safe point (item 239): the worker's next call to its port ends its attempt as `cancelled` with the reason
+`team_paused`, by the system, and answers it `team_paused` with `ended`. A model call already on its way finishes and is
+billed; what the worker does with it next is refused. Two kinds of attempt are held rather than ended: one with a request
+still waiting for the owner, and one whose request the owner approved and whose action has not begun yet. The task object
+refuses to end either in the same transaction (`unlessWaiting`, 409 `waiting_for_owner` or `approved_not_begun`), since
+ending the first would supersede the request and ending the second would strand a write the owner approved (a browser write
+begins only while its attempt holds the task). A held attempt may only read (its heartbeat, `outcome`, its sign-ins, its
+steps' outcomes) and carry out what the owner approved (a write step naming an approved request, and `outcome`'s begin of
+an approved send), each through the one-use begin gate, so once; every other step (a model call, an ask, a draft, a
+report, a read step on a site) answers `team_paused` without `ended`. The owner decides as always, and the job's next step
+once nothing holds it is its safe point. A request stored as pending past its expiry still holds the attempt, for reads
+only. A request keeps its own expiry. A run the pause stopped after it started (at a step, or at the pass-on to the next
+member) answers `outcome: "cancelled"`, `reason: "team_paused"`, and a routine's run it stopped is skipped with that
+reason. A routine keeps its own setting, and Resume starts nothing: a stopped job
+stays stopped. The team's read says `jobs: "safe_point"` for this. The Routines page's question says all of this before it
+is answered.
 
 ```ts
 type Trigger =
@@ -2863,6 +2878,7 @@ type Team = {
   since: string | null;
   members: ("nam" | "pim" | "ton")[];  // the members on: none at first for a shop its owner makes (they add each); all three
                                        // for a shop kept from before, unless an operator's template turned on fewer
+  jobs: "safe_point";            // Pause everyone stops a running job at its next safe point (item 239)
 };
 
 type RoutinesView = { tenant: string; team: Team; routines: Routine[] };

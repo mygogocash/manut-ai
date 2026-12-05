@@ -19,10 +19,10 @@ import { FAMILY } from "@manut/faces";
 import { whenText } from "@manut/format";
 import type { AskView, MacRemote, MacView, MessageView } from "@manut/machine-client";
 import { Banner, BrokenLinkIcon, Button, CloudOffIcon, Notice, Pulse, Skeleton } from "@manut/ui-kit";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
 import { Composer } from "../chat/Composer";
-import { answerStyle, finalRefusal, receiptOf, stillOutgoing, withReceipt, type AnswerStyle, type Outgoing } from "../chat/model";
+import { answerStyle, finalRefusal, receiptOf, reconcile, stillOutgoing, withReceipt, type AnswerStyle, type Outgoing } from "../chat/model";
 import { Picture } from "../mac/MachineWork";
 import type { FrameWords, MobileStrings } from "../strings/frame";
 import type { MacStrings } from "../strings/mac";
@@ -177,7 +177,24 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
   const open = paired?.open?.view.chat === place.chat ? paired.open : null;
   const member = memberOf(place.chat, FAMILY);
   const items = open?.loaded ? threadOf(open.view.messages, open.view.asks) : [];
-  const pending = stillOutgoing(outgoing, open?.loaded ? open.view.messages : []);
+  const heldMessages = open?.loaded ? open.view.messages : null;
+  // The ids of messages that have answered a send already dropped: pruning must not hand them to a twin send again.
+  const claimed = useRef<Set<string>>(new Set());
+  const pending = stillOutgoing(outgoing, heldMessages ?? [], claimed.current);
+  // A send whose message has arrived is dropped from what is kept, with its failure reason: the client holds only the newest
+  // messages, so one kept here would show its receipt again, and Try again for a delivered message, once it scrolled out.
+  useEffect(() => {
+    if (!heldMessages) return;
+    const gone = reconcile(outgoing, heldMessages, claimed.current);
+    if (gone.size === 0) return;
+    for (const id of gone.values()) claimed.current.add(id);
+    setOutgoing((was) => was.filter((o) => !gone.has(o.key)));
+    setWhy((was) => {
+      const next = new Map(was);
+      for (const k of gone.keys()) next.delete(k);
+      return next;
+    });
+  }, [outgoing, heldMessages]);
   const last = items.at(-1);
   const lastKey = `${last ? ("message" in last ? `m${last.message.id}` : `a${last.ask.id}${last.ask.open ? "" : "x"}`) : ""}/${pending.map((o) => `${o.key}${o.receipt}`).join(",")}`;
 
@@ -222,7 +239,20 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
     if (fresh) setSaid(`${member === "manut" ? words["phone.manut"] : m.reply}: ${fresh.text}`);
   }, [open, place.chat, member, words, m.reply]);
 
-  if (!paired) return <div className="pf-scroll" />;
+  if (!paired) {
+    // A Mac the phone cannot reach because the relay is off says so, as the Home page's banner does; one still being
+    // checked shows nothing yet, so a chat opened early has its place held without a flash of warning.
+    if (view.phase === "unavailable") {
+      return (
+        <div className="pf-scroll">
+          <div className="pf-page">
+            <Notice icon={<CloudOffIcon />} title={m.unavailableTitle} body={m.unavailableBody} />
+          </div>
+        </div>
+      );
+    }
+    return <div className="pf-scroll" />;
+  }
   if (paired.forgotten) {
     // The Mac no longer knows this phone: More › Machines is where it is forgotten here, or paired again.
     return (
@@ -340,7 +370,8 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
                 key={place.chat}
                 label={m.messageLabel}
                 sendLabel={m.sendMessage}
-                locked={paired.operation.busy || !!paired.operation.confirm}
+                // Until the chat is loaded there is no baseline of what it already holds, and an older message with the same words would be taken for this send arriving.
+                locked={paired.operation.busy || !!paired.operation.confirm || !open?.loaded}
                 send={(text) => send(text)}
               />
             </div>

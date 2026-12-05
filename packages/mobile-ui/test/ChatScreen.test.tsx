@@ -192,6 +192,13 @@ describe("the composer", () => {
   });
 });
 
+describe("a Mac the phone cannot reach", () => {
+  it("says so in its chat, where a deep link opened it, instead of an empty page", () => {
+    show({ phase: "unavailable" } as unknown as MacView, "agent:7", false);
+    expect(screen.getByText(m.unavailableTitle)).toBeTruthy();
+  });
+});
+
 describe("a receipt", () => {
   it("is Sending, then Queued once the Mac took it, and goes once the chat holds the message", async () => {
     const shown = show(viewOf(openChat("agent:7", [message("m1", "assistant", "Ready.")])), "agent:7", false);
@@ -206,6 +213,17 @@ describe("a receipt", () => {
     shown.change(viewOf(openChat("agent:7", [message("m1", "assistant", "Ready."), message("m2", "user", "Add the menu", SEC)])));
     expect(screen.queryByTestId("chat-outgoing")).toBeNull();
     expect(document.querySelectorAll("article.pf-you")).toHaveLength(1);
+  });
+
+  it("does not come back once the message has left the newest ones the client keeps", async () => {
+    const shown = show(viewOf(openChat("agent:7", [message("m1", "assistant", "Ready.")])), "agent:7", false);
+    typeAndSend("Add the menu");
+    await act(async () => shown.answer({ t: "done" }));
+    shown.change(viewOf(openChat("agent:7", [message("m1", "assistant", "Ready."), message("m2", "user", "Add the menu", SEC)])));
+    expect(screen.queryByTestId("chat-outgoing")).toBeNull();
+    // 100 newer messages later the client no longer holds m2: the send was reconciled, so its receipt stays gone.
+    shown.change(viewOf(openChat("agent:7", [message("m1", "assistant", "Ready.")])));
+    expect(screen.queryByTestId("chat-outgoing")).toBeNull();
   });
 
   it("is Didn't send, with why and Try again, when the Mac did not answer; Try again sends the same words again", async () => {
