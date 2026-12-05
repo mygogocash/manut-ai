@@ -58,9 +58,9 @@ function find(node: ReactNode, type: unknown): ReactElement<Record<string, unkno
   return [...(el.type === type ? [el] : []), ...find(el.props.children as ReactNode, type)];
 }
 
-const WELCOME: FlowState = { screen: "welcome", draft: EMPTY_SHOP, problems: [] };
+const WELCOME: FlowState = { screen: "welcome", draft: EMPTY_SHOP, problems: [], making: null };
 const welcome = (connected: boolean) =>
-  renderToString(<OnboardingView flow={WELCOME} lang="en" connected={connected} team={[]} onEvent={noop} onLang={noop} onEnd={noop} />);
+  renderToString(<OnboardingView flow={WELCOME} lang="en" connected={connected} onEvent={noop} onLang={noop} onMake={noop} />);
 
 const view = (over: Partial<SignInPanelViewProps> = {}): SignInPanelViewProps => ({
   signIn: null,
