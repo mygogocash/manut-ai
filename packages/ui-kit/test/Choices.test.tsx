@@ -53,6 +53,38 @@ describe("Chip", () => {
     fireEvent.click(act);
     expect(onClick).toHaveBeenCalledTimes(1);
   });
+
+  // The Code pane's chips each have a key that does the same, said in the tooltip and to assistive technology (item 328).
+  it("carries a tooltip, the key that does the same and the host's own marks, and draws and acts as it did without them", () => {
+    const onClick = vi.fn();
+    render(
+      <Chip on onClick={onClick} testId="lane-chip-diff" title="Diff (Ctrl+1)" aria-keyshortcuts="Control+1" data-view="diff">
+        Diff
+      </Chip>,
+    );
+    const chip = screen.getByRole("button", { name: "Diff" });
+    expect(chip.getAttribute("title")).toBe("Diff (Ctrl+1)");
+    expect(chip.getAttribute("aria-keyshortcuts")).toBe("Control+1");
+    expect(chip.getAttribute("data-view")).toBe("diff");
+    expect(chip.getAttribute("data-testid")).toBe("lane-chip-diff");
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.className).toBe("k-chip");
+    fireEvent.click(chip);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    // none of it is drawn when it is not given
+    expect(renderToStaticMarkup(<Chip on={false} onClick={() => {}}>Asks first</Chip>)).toBe('<button type="button" class="k-chip" aria-pressed="false">Asks first</button>');
+  });
+
+  it("is still a button that cannot be pressed while it is disabled", () => {
+    const onClick = vi.fn();
+    render(
+      <Chip on onClick={onClick} disabled>
+        Diff
+      </Chip>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    expect(onClick).not.toHaveBeenCalled();
+  });
 });
 
 describe("Segmented", () => {
@@ -117,5 +149,20 @@ describe("Tag", () => {
       </>,
     );
     expect(html).toBe('<span class="k-tag" data-tone="work"><i aria-hidden="true"></i>Working</span><span class="k-tag" data-tone="idle"><i aria-hidden="true"></i>Paused</span>');
+  });
+
+  // A lane's tag says what its row says under it, and the row's state is a mark its tests and its styles read (item 328).
+  it("carries what the state means as its tooltip and the host's own marks, and the tone stays the tag's own", () => {
+    const html = renderToStaticMarkup(
+      <Tag tone="bad" testId="lane-state" title="1 of 14 tests failed." extra={{ "data-status": "tests_failed", "data-tone": "err" }}>
+        Tests failed
+      </Tag>,
+    );
+    expect(html).toContain('data-status="tests_failed"');
+    expect(html).toContain('title="1 of 14 tests failed."');
+    expect(html).toContain('data-testid="lane-state"');
+    // a host cannot take the tone's name for its own: the tag's tone is what the stylesheet reads
+    expect(html).toContain('data-tone="bad"');
+    expect(html).not.toContain('data-tone="err"');
   });
 });
