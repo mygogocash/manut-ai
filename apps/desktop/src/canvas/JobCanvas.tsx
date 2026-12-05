@@ -27,6 +27,8 @@ import type { CanvasRef } from "../state/types";
 import { IconButton } from "../ui";
 import { Composer } from "../chat/parts/Composer";
 import type { Bot } from "../lib/protocol";
+import { chatScope } from "../chat/box/scope";
+import type { Scope } from "../chat/box/carry";
 import { sendAsk } from "../pages/home";
 import { RoutineFormView } from "../pages/CustomizePage";
 import { formKeys } from "../pages/formKeys";
@@ -91,6 +93,8 @@ export interface JobViewProps {
    *  box keeps its words), and why the last one did not go */
   onAsk: (text: string) => Promise<boolean>;
   askError?: string | null;
+  /** The shop the job belongs to (chat/box/scope.ts): the box refuses context carried from another shop, as every chat's box does. */
+  scope?: Scope;
   onCopy: () => void;
   /** how the last Copy trace went */
   copy: "idle" | "done" | "failed";
@@ -689,6 +693,7 @@ export function JobView(p: JobViewProps) {
           placeholder={t("job.ask")}
           label={t("job.ask")}
           onSend={(text) => p.onAsk(text)}
+          scope={p.scope}
           onSendFiles={undefined}
           onStop={() => undefined}
         />
@@ -936,6 +941,7 @@ export function JobCanvas({ canvas }: { canvas: CanvasRef }) {
       onOpenReplay={(to) => s.openJob(to)}
       onAsk={submit}
       askError={askError}
+      scope={chatScope(`job:${id}`, s.shops.current, null, null)}
       onCopy={() => void copyTrace()}
       copy={copy}
       onCopyDraft={() => void copyTheDraft()}
