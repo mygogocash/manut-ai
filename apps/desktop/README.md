@@ -62,6 +62,21 @@ shop"; `docs/runtime-adapter.md`, "The smallest honest path, and what it cannot 
 
 So a build is fit to give to an owner for Practice today, and for a real shop once all three are done for that owner.
 
+**Signing up on your own (item 305).** The owner chose (4 Dec 2026) that a build carries Manut AI's API address and that
+signing in by email lands a person in a workspace of their own. Built, and waiting on the owner's switches:
+
+- A release or nightly build carries the address given as `MANUT_API_ORIGIN` at build time (the repository variables
+  `MANUT_API_ORIGIN` and `MANUT_NIGHTLY_API_ORIGIN`, both unset so far; `builtInOrigin` in `src/runtime/setting.ts`). With
+  one, Welcome and Settings › General sign in there from Practice with nothing typed, and a sign-in there saves Connected
+  and offers "Open your workspace", which restarts the page onto it. Developer keeps the field as the override. A build
+  with none behaves as above.
+- On Connected, the first read of a sign-in that finds the person in no workspace asks `POST /v1/shops/first` once
+  (`landInFirst` in `src/runtime/http/host.ts`; `docs/pilot-api.md`, "Your first workspace"), and shows the workspace it
+  makes. No operator and no link code; a link code still joins someone else's workspace.
+- It works once the API has email sign-in on and sign-ups open (`EMAIL_SIGN_IN`, `SELF_SERVE_SHOPS`). Until an operator
+  counts such a workspace in, its team waits and no AI is used, and the pilot gate leaves it out of the cohort
+  (`docs/decisions/305-self-serve-signup.md`).
+
 ## What was removed from omher, and why
 
 - **The Hermes bridge.** `bridge/` (Python) was not copied; `src-tauri/src/bridge.rs` and its commands are gone.

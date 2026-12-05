@@ -14,3 +14,5 @@ src-tauri/vault/.tauri/
 src-tauri/push/.tauri/
 # The voice plugin's build (item 346a), as the vault's.
 src-tauri/voice/.tauri/
+# The API plugin's build (item 341a), as the vault's.
+src-tauri/api/.tauri/

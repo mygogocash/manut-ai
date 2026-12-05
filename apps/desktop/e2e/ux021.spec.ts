@@ -3,8 +3,9 @@
 // reads "Ended" in grey, and a missing agent's tooltip carries its install line.
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, openCode } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 test.use({ colorScheme: "dark" });
 

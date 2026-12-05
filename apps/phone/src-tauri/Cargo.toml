@@ -21,6 +21,9 @@ tauri-plugin-manut-vault = { path = "vault" }
 tauri-plugin-manut-push = { path = "push" }
 # Listening and reading aloud (voice/, a Swift plugin; item 346a).
 tauri-plugin-manut-voice = { path = "voice" }
+# The pipe to the API's /v1/web/* routes, with the owner's session in a cookie jar the page never sees (api/, a Swift
+# plugin; item 341a).
+tauri-plugin-manut-api = { path = "api" }
 
 [features]
 # The spike build's one extra command (src/lib.rs, `spike_report`): it prints the spike page's results to standard output,

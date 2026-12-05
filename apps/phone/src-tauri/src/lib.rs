@@ -2,8 +2,10 @@
 //! app's Your Mac pages, and the phone channel runs in the page with Web Crypto, as it does in the browser. The shell
 //! adds what a page cannot do on its own: the Keychain item of paired Macs behind Face ID, and the cover that keeps a
 //! chat out of the app switcher's picture (the `vault` plugin); and Apple's push registration and the Live Activity's
-//! tokens, which the page hands the Mac (the `push` plugin, items 241 and 242); and listening and reading aloud with the
-//! phone's own speech, for the microphone and voice mode (the `voice` plugin, item 346a).
+//! tokens, which the page hands the Mac (the `push` plugin, items 241 and 242); listening and reading aloud with the
+//! phone's own speech, for the microphone and voice mode (the `voice` plugin, item 346a); and the pipe to the API's
+//! `/v1/web/*` routes, which the page's own fetch cannot reach (no CORS), with the owner's session in cookies the page
+//! never sees (the `api` plugin, item 341a).
 
 /// The spike page's results (apps/phone/spike), one line at a time, on standard output, which Tauri's iOS entry point
 /// sends to the system log. Only in the spike build (feature `spike`): the app people install has no such command.
@@ -20,7 +22,8 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_manut_vault::init())
         .plugin(tauri_plugin_manut_push::init())
-        .plugin(tauri_plugin_manut_voice::init());
+        .plugin(tauri_plugin_manut_voice::init())
+        .plugin(tauri_plugin_manut_api::init());
     #[cfg(feature = "spike")]
     let builder = builder.invoke_handler(tauri::generate_handler![spike_report]);
     builder.run(tauri::generate_context!()).expect("the app could not start");
@@ -57,5 +60,21 @@ mod tests {
         assert_eq!(allowed, ["allow-status", "allow-listen", "allow-stop", "allow-voices", "allow-speak", "allow-hush"]);
         let build = include_str!("../voice/build.rs");
         assert!(build.contains(r#"&["status", "listen", "stop", "voices", "speak", "hush"]"#));
+    }
+
+    #[test]
+    fn registers_the_api_plugin_beside_the_others() {
+        assert_eq!(tauri_plugin_manut_vault::init::<tauri::Wry>().name(), "manut-vault");
+        assert_eq!(tauri_plugin_manut_push::init::<tauri::Wry>().name(), "manut-push");
+        assert_eq!(tauri_plugin_manut_api::init::<tauri::Wry>().name(), "manut-api");
+    }
+
+    #[test]
+    fn the_default_capability_allows_the_api_plugin_and_no_page_fetch_reaches_further() {
+        let capability = include_str!("../capabilities/default.json");
+        assert!(capability.contains("\"manut-api:default\""));
+        // The pipe is why the page needs no new address in its content policy: the API is reached natively.
+        let config = include_str!("../tauri.conf.json");
+        assert!(config.contains("\"incognito\": true"));
     }
 }
