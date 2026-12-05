@@ -85,7 +85,10 @@ function Stepper({ value, min, max, step, label, onChange, testId }: { value: nu
         }}
         onBlur={() => setText(String(value))}
         onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
+          // Enter settles the field as leaving it does (a draft that was not applied goes back to the value in force) and does not leave it:
+          // a field that blurs itself gives the keyboard to the page's body, outside the Settings window, whose Tab and Esc only hear keys
+          // from inside it (CodeRabbit on #478, on the theme name field, which had the same line)
+          if (e.key === "Enter") setText(String(value));
         }}
       />
       <button type="button" aria-label={t("term.inc", { what: label })} disabled={value >= max} onClick={() => bump(step)}>

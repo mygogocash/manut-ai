@@ -41,6 +41,11 @@ export default defineConfig({
       "@manut/format": workspace("../../packages/format/src/index.ts"),
       // The client of the person's machines, shared with the desktop app (src/app/mac/, packages/machine-client).
       "@manut/machine-client": workspace("../../packages/machine-client/src/index.ts"),
+      // The mobile shell (item 336), which `/app/` loads only with its switch on (src/app/shellSwitch.ts). Before the
+      // package's main entry, whose name is the start of this one.
+      "@manut/mobile-ui/shell": workspace("../../packages/mobile-ui/src/shell/index.ts"),
+      // The shared mobile views (item 335b): the Your Mac tab's ask cards, forms and words. Only `/app/` imports them.
+      "@manut/mobile-ui":workspace("../../packages/mobile-ui/src/index.ts"),
       "@manut/people-rules": workspace("../../packages/people-rules/src/index.ts"),
       "@manut/promptpay": workspace("../../packages/promptpay/src/index.ts"),
       // The channel to the person's Mac (src/app/mac/, docs/remote-access.md), shared with the desktop's side.

@@ -21,11 +21,11 @@ describe("the capsule", () => {
       expect(html, state).toContain(`data-s="${state}"`);
       expect(html, state).toContain(`data-state="${state}"`);
       expect(count(html, "<i></i>"), state).toBe(15);
-      // the grid is decoration; the word is the content
+      // the grid is decoration; the word is the content, drawn for the eye and hidden from a screen reader, which has the region's
       expect(html, state).toMatch(/<span class="capsule-g" data-s="\w+" aria-hidden="true">/);
-      expect(html, state).toContain(`<span class="capsule-w mo-shimmer">${capsuleWord(state)}</span>`);
-      // the word is said once: nowhere else in the markup
-      expect(count(html, capsuleWord(state)), state).toBe(1);
+      expect(html, state).toContain(`<span class="capsule-w mo-shimmer" aria-hidden="true">${capsuleWord(state)}</span>`);
+      // the word is in the markup twice: once to see, and once in the hidden region that is read
+      expect(count(html, capsuleWord(state)), state).toBe(2);
     }
   });
 
@@ -34,16 +34,28 @@ describe("the capsule", () => {
     expect(count(html, 'role="status"')).toBe(1);
     // only what changed is read out: the first showing says who, the next words say what
     expect(html).toContain('aria-atomic="false"');
-    expect(html).toContain('<span class="vh">Kami is writing. </span>');
+    expect(html).toContain("<span>Kami is writing. </span>");
+    // the word on the pill is not the region's, so it is never read twice
+    expect(html).toMatch(/role="status"[^>]*>(<span>Kami is writing\. <\/span>)?<span>Reading<\/span><\/span>/);
+    expect(html).toMatch(/class="capsule-w mo-shimmer" aria-hidden="true"/);
     // nothing in it changes with the dots or the light: no aria-label or live text that depends on a frame
     expect(html).not.toContain("aria-label");
     expect(html).not.toContain("aria-live");
   });
 
   it("has no lead unless it is given one, and says it before the word", () => {
-    expect(renderToString(<StatusCapsule state="running" />)).not.toContain('class="vh"');
+    const bare = renderToString(<StatusCapsule state="running" />);
+    expect(bare).toContain(`role="status" aria-atomic="false" data-state="running"><span>${capsuleWord("running")}</span></span>`);
     const html = renderToString(<StatusCapsule state="running" lead="Kit is working" />);
     expect(html.indexOf("Kit is working")).toBeLessThan(html.indexOf(capsuleWord("running")));
+  });
+
+  it("adds a note after the word in the same region, so a sentence that comes later is read once and is no second region", () => {
+    const html = renderToString(<StatusCapsule state="thinking" lead="Kami is writing" note="The model is slow right now" />);
+    expect(count(html, 'role="status"')).toBe(1);
+    expect(html).toContain("<span> The model is slow right now</span>");
+    expect(html.indexOf("The model is slow right now")).toBeGreaterThan(html.indexOf(capsuleWord("thinking")));
+    expect(renderToString(<StatusCapsule state="thinking" />)).not.toContain("slow");
   });
 
   it("is the same word and shape in every language, and says it in that language", () => {
@@ -85,7 +97,9 @@ describe("the typing row", () => {
     expect(count(html, 'role="status"')).toBe(1);
     expect(html).toContain("Kami is writing. ");
     expect(html).not.toContain("aria-label");
-    expect(count(html, capsuleWord("running"))).toBe(1);
+    // read once: the region has the word, and the one on the pill is hidden from a screen reader
+    expect(count(html, capsuleWord("running"))).toBe(2);
+    expect(html).toContain(`aria-hidden="true" data-testid="typing-capsule-word">${capsuleWord("running")}</span>`);
   });
 });
 

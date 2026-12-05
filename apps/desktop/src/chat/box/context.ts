@@ -4,12 +4,15 @@
 // the agent reads in it with its own tools, and asks before it does (Buddy's runs in a folder of its own, so every
 // other folder is outside it; Kit's dial reads a folder outside the project as blocked).
 import { t } from "../../i18n";
+import type { MemberStatus } from "../../pages/team";
 import { pickText, type AgentCommand } from "../parts/commands";
 
-/** A teammate the `@` menu offers: the name a mention is written with (the profile slug) and the one people read. */
+/** A teammate the `@` menu offers: the name a mention is written with (the profile slug) and the one people read, and what they are
+ *  doing now when the chat knows (the Team page's own status: a paused member is greyed in the menu). */
 export interface Member {
   name: string;
   label: string;
+  state?: MemberStatus;
 }
 
 /** The `@` being typed where the caret is: at the start of the box or after a space, followed by a name's letters up to
@@ -37,10 +40,10 @@ export function putMention(text: string, start: number, caret: number, member: M
   return { text: text.slice(0, start) + put + text.slice(end).replace(/^ /, ""), caret: start + put.length };
 }
 
-/** The box after the `@` row of the + menu: an `@` at the caret, with a space before it when a word ends there, so the
- *  `@` menu opens as it does when typed. */
-export function addAt(text: string, caret: number): { text: string; caret: number } {
-  const lead = caret > 0 && !/\s/.test(text[caret - 1]) ? " @" : "@";
+/** The box after the Teammate (`@`) or Skills (`$`) row of the + menu: the sign at the caret, with a space before it when a
+ *  word ends there, so its menu opens as it does when the sign is typed. */
+export function addAt(text: string, caret: number, sign: "@" | "$" = "@"): { text: string; caret: number } {
+  const lead = caret > 0 && !/\s/.test(text[caret - 1]) ? ` ${sign}` : sign;
   return { text: text.slice(0, caret) + lead + text.slice(caret), caret: caret + lead.length };
 }
 
