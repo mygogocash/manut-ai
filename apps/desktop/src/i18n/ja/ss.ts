@@ -121,6 +121,9 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.newConversation": "以前の会話が見つからなかったため、ここで新しい会話を始めました。",
   "ss.turnEndedReloading": "このターンは Manut AI の再読み込み中に終わったため、ほかの後続処理が実行されていない可能性があります。",
   "ss.mcpDiffers": "このレーンでは起動しませんでした: {names}。レーンの .mcp.json の内容が、プロジェクトフォルダで承認したものと異なります。",
+  // Manut AI's own servers a chat was not handed because there was no room for them as its agent started (agent_chat/live.rs, `left_note`)
+  "ss.mcpAppLeft": "このチャットには渡していません: {names}。エージェントの起動時に、これらを入れる余地がありませんでした。不要なサーバーは 設定 › MCP とスキル でオフにしてください。",
+  "ss.mcpAppUnwritten": "このチャットには渡していません: {names}。アプリがこのチャット用に準備できませんでした（ホームフォルダのチャットには準備しません）。使うには、プロジェクトのフォルダでチャットを開いてください。",
   "ss.mcpLaneFiles": "このレーンでは起動しませんでした: {names}。レーン自身のフォルダにあるファイルを実行するおそれがあり、そのファイルはレーンのエージェントが変更できます。プロジェクトフォルダのチャットでは起動します。",
   "ss.notes.read": "このプロジェクトの {names} を読みました。",
   "ss.notes.left": "読まなかったファイル: {items}。",
