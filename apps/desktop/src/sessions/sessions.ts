@@ -95,6 +95,7 @@ import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
 import { folderGroups, getFolderPrefs, orderFolders, pathKey } from "./folders";
 import { broughtBackNote, REWINDS, rewoundNote, TurnBook, turnTitle } from "./rewind";
 import { NO_RULES, signedOutSaid, errText } from "./sessionErrors";
+import { reportSignin, reportTurnSignin } from "./providerSignins";
 import { accountFor, TERM_REOPENS, termComesBack } from "./sessionPure";
 export { ACCOUNT_CLI, accountFor } from "./sessionPure";
 import { readRecent, readTitles, titleKey, TITLED, readOpens } from "./sessionBooks";
@@ -879,6 +880,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           const login = typeof ev.login === "string" ? ev.login : "";
           proc.noChat = tr("ss.signedOut", { agent: agentDef(agent).label, cmd: login });
           proc.signedOut = true;
+          // the + menu and Settings › Providers say so for an agent with no status command of its own (item 260b)
+          reportSignin(agent, false);
           patchLive(id, { signin: login });
           const key = keys.get(id);
           if (!key || !store().getState().chats[key]?.turn) endSignedOut(id, proc);
@@ -999,6 +1002,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           if (tasks && w) void noteChatPull(tasks, keys.get(id) ?? "", ev, { cwd: w.root, root: w.root, ...(w.home ? { home: w.home } : {}), ...(own ? { branch: own } : {}) }).catch(() => undefined);
         }
         if (ev.event === "turn.end") afterTurn(id, ev.outcome === "interrupted");
+        // a turn the agent answered says it is signed in, for the agents the app has no other way to ask (item 260b)
+        if (ev.event === "turn.end") reportTurnSignin(rec(id)?.agent ?? "", ev, proc.signedOut === true);
         // the files as the turn left them: what changes before the next turn reads as changed by hand (rewind.ts)
         if (ev.event === "turn.end") turns.afterTurn(id);
         // a turn began, the person's or the agent's own: the rewind before it can no longer be brought back

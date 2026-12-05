@@ -87,7 +87,7 @@ export interface PeopleProps {
 const Check = () => <Icon name="check" />;
 
 /** What the last change said, shown in the part of the page it was in. */
-function Said({ ui, at }: { ui: PeopleUi; at: PeopleUi["at"] }) {
+export function Said({ ui, at }: { ui: PeopleUi; at: PeopleUi["at"] }) {
   if (ui.at !== at) return null;
   return (
     <>
@@ -191,7 +191,7 @@ function SeesSwitches({ h, p, name }: { h: ShopHelper; p: PeopleProps; name: str
 
 /** The link an invite was just made with, to copy and send: Manut AI does not send it. It is shown so it can be copied by hand
  *  where the clipboard is refused. */
-function LinkBox({ i, p }: { i: ShopInvite; p: PeopleProps }) {
+export function LinkBox({ i, p }: { i: ShopInvite; p: PeopleProps }) {
   const name = nameOrHelper(i.name);
   if (!i.link)
     return (
@@ -612,7 +612,7 @@ const COPIED_MS = 1400;
 /** The page's state and handlers, read when the page is shown and again when the switcher shows another shop. `shop` is the shop the
  *  switcher shows (null while the person is in none) and `row` its entry in their list. Null on a runtime that is not this
  *  computer's own or the API (the loopback bridge of the Playwright suite): a helper's name or LINE ID is never sent there. */
-function usePeople(shop: string | null, row: ShopRow | null, shopName: string): PeopleProps | null {
+export function usePeople(shop: string | null, row: ShopRow | null, shopName: string): PeopleProps | null {
   const offered = peopleOffered();
   const client = useRef<RuntimeAdapter | null>(null);
   const viewing = useRef<string | null>(shop);
