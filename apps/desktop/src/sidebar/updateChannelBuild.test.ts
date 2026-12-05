@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { build } from "vite";
 import { afterEach, expect, it, vi } from "vitest";
+import tauriConfig from "../../src-tauri/tauri.conf.json" with { type: "json" };
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -9,11 +10,16 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it("production bundles follow the compiled marker and ignore the dev stand-in", async () => {
+/** A made-up public half; only whether the build was given one matters to the page. */
+const MADE_UP_ALPHA_KEY = "bWFkZS11cC1hbHBoYS1rZXk=";
+
+it("production bundles follow the compiled alpha key flag and ignore the dev stand-ins", async () => {
   vi.stubEnv("NODE_ENV", "production");
   vi.stubGlobal("__manutNightly", true);
-  for (const nightly of [false, true]) {
-    vi.stubEnv("TAURI_CONFIG", JSON.stringify({ version: nightly ? "0.1.2-nightly.20261129" : "0.1.2" }));
+  vi.stubGlobal("__manutAlphaKey", true);
+  vi.stubEnv("TAURI_CONFIG", JSON.stringify({ version: "0.1.2" }));
+  for (const key of ["", MADE_UP_ALPHA_KEY]) {
+    vi.stubEnv("NIGHTLY_UPDATER_PUBKEY", key);
     const result = await build({
       configFile: fileURLToPath(new URL("../../vite.config.ts", import.meta.url)),
       logLevel: "silent",
@@ -32,10 +38,14 @@ it("production bundles follow the compiled marker and ignore the dev stand-in", 
       let code = "";
       for await (const chunk of process.stdin) code += chunk;
       globalThis.__manutNightly = true;
+      globalThis.__manutAlphaKey = true;
       const page = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
-      process.stdout.write(JSON.stringify({ nightly: page.isNightlyBuild(), channels: page.availableChannels(), parsed: page.parseChannel("nightly") }));
+      process.stdout.write(JSON.stringify({ nightly: page.isNightlyBuild(), alpha: page.holdsAlphaKey(), channels: page.availableChannels(), parsed: page.parseChannel("nightly") }));
     `], { input: chunk.code, encoding: "utf8" });
-    expect(JSON.parse(answer)).toEqual({ nightly, channels: nightly ? ["stable", "nightly"] : ["stable"], parsed: nightly ? "nightly" : "stable" });
+    const alpha = key !== "";
+    expect(JSON.parse(answer)).toEqual({ nightly: false, alpha, channels: alpha ? ["stable", "nightly"] : ["stable"], parsed: alpha ? "nightly" : "stable" });
+    // the page gets a boolean, never the key itself
+    expect(chunk.code).not.toContain(MADE_UP_ALPHA_KEY);
   }
 });
 
@@ -51,6 +61,24 @@ it("marks the page from the nightly workflow's existing Tauri version override",
     vi.resetModules();
     const config = (await import("../../vite.config")).default as { define: Record<string, string> };
     expect(config.define.__MANUT_NIGHTLY__, override).toBe(String(nightly));
-    expect(Object.keys(config.define).sort()).toEqual(["__MANUT_APP_STORE__", "__MANUT_NIGHTLY__"]);
+    expect(Object.keys(config.define).sort()).toEqual(["__MANUT_ALPHA_KEY__", "__MANUT_APP_STORE__", "__MANUT_NIGHTLY__"]);
+  }
+});
+
+it("holds the alpha key only for a non-empty key that is not the stable one", async () => {
+  for (const [key, holds] of [
+    [undefined, false],
+    ["", false],
+    ["  \n", false],
+    [tauriConfig.plugins.updater.pubkey, false],
+    [`${tauriConfig.plugins.updater.pubkey}\n`, false],
+    [MADE_UP_ALPHA_KEY, true],
+    [`${MADE_UP_ALPHA_KEY}\n`, true],
+  ] as const) {
+    if (key === undefined) vi.stubEnv("NIGHTLY_UPDATER_PUBKEY", undefined);
+    else vi.stubEnv("NIGHTLY_UPDATER_PUBKEY", key);
+    vi.resetModules();
+    const config = (await import("../../vite.config")).default as { define: Record<string, string> };
+    expect(config.define.__MANUT_ALPHA_KEY__, JSON.stringify(key)).toBe(String(holds));
   }
 });

@@ -27,6 +27,59 @@ pub enum Navigating {
 /// should refuse) and what it is for. Asked on the main thread, once per navigation.
 pub type Decide = Arc<dyn Fn(Option<&Url>, Navigating) -> bool + Send + Sync>;
 
+/// The frames the hook keeps, newest last, each under an id of the registry's own, so a script can later be run in one of
+/// them (the outpost's sign-in form inside a frame). Past `MAX_FRAMES` the oldest is let go of, and the registry then says
+/// "evicted" for its id and not "unknown": a frame let go of for room is still in the page, so a sign-in step must not read
+/// it as a frame that went (and fall back to the surrounding page, which has no account fields and would pass for done).
+/// Kept on every hooked webview since the hook moved here from the outpost (item 269); only the outpost reads it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) struct FrameRegistry<T> {
+    kept: Vec<(u64, T)>,
+    next: u64,
+}
+
+/// What the registry knows of an id.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, PartialEq)]
+pub(crate) enum Lookup<T> {
+    Found(T),
+    /// Kept once and let go of for room; the frame itself may still be in the page.
+    Evicted,
+    /// Never kept.
+    Unknown,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl<T: Clone> FrameRegistry<T> {
+    /// How many frames are kept, the newest: a sign-in page holds a few.
+    const MAX_FRAMES: usize = 32;
+
+    fn new() -> Self {
+        Self { kept: Vec::new(), next: 1 }
+    }
+
+    fn keep(&mut self, frame: T) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        self.kept.push((id, frame));
+        let over = self.kept.len().saturating_sub(Self::MAX_FRAMES);
+        self.kept.drain(..over);
+        id
+    }
+
+    fn ids(&self) -> Vec<u64> {
+        self.kept.iter().map(|(id, _)| *id).collect()
+    }
+
+    fn lookup(&self, id: u64) -> Lookup<T> {
+        match self.kept.iter().find(|(kept, _)| *kept == id) {
+            Some((_, frame)) => Lookup::Found(frame.clone()),
+            None if id >= 1 && id < self.next => Lookup::Evicted,
+            None => Lookup::Unknown,
+        }
+    }
+}
+
 /// Puts the hook in front of the navigation delegate wry gave `window`'s webview, once per webview (macOS only).
 pub fn install<R: tauri::Runtime>(webview: &tauri::Webview<R>, decide: Decide) {
     #[cfg(target_os = "macos")]
@@ -52,15 +105,20 @@ pub(crate) mod mac {
     use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
     use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
     use objc2_web_kit::{
-        WKDownload, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-        WKNavigationResponsePolicy, WKWebView,
+        WKDownload, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
+        WKNavigationResponse, WKNavigationResponsePolicy, WKWebView,
     };
+    use std::cell::RefCell;
     use std::ffi::c_void;
     use tauri::Url;
 
     pub struct Ivars {
         decide: Decide,
         wry: Weak<ProtocolObject<dyn WKNavigationDelegate>>,
+        /// The frames the decision let load, newest last, each with an id of the hook's own. WebKit's frame info names its
+        /// frame for as long as the frame is in the page, through its own navigations too; a frame navigating again is kept
+        /// again, under a new id.
+        frames: RefCell<super::FrameRegistry<Retained<WKFrameInfo>>>,
     }
 
     define_class!(
@@ -79,9 +137,13 @@ pub(crate) mod mac {
             #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
             fn decide(&self, webview: &WKWebView, action: &WKNavigationAction, handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
                 // SAFETY: WebKit hands the method a live navigation action.
-                let (address, navigating) = unsafe { what(action) };
+                let (address, navigating, frame) = unsafe { what(action) };
                 let url = address.as_deref().and_then(|address| Url::parse(address).ok());
                 let allowed = (self.ivars().decide)(url.as_ref(), navigating);
+                // Only a frame the decision let load is kept: a refused one stays empty, and nothing is ever run in it.
+                if let (true, Some(frame)) = (allowed, frame) {
+                    self.ivars().frames.borrow_mut().keep(frame);
+                }
                 match self.wry(sel!(webView:decidePolicyForNavigationAction:decisionHandler:)) {
                     // SAFETY: wry's delegate takes this message (just asked), with what WebKit handed the hook.
                     Some(wry) if allowed => unsafe { wry.webView_decidePolicyForNavigationAction_decisionHandler(webview, action, handler) },
@@ -142,7 +204,7 @@ pub(crate) mod mac {
 
     impl Hook {
         fn new(mtm: MainThreadMarker, decide: Decide, wry: &ProtocolObject<dyn WKNavigationDelegate>) -> Retained<Self> {
-            let this = mtm.alloc::<Hook>().set_ivars(Ivars { decide, wry: Weak::new(wry) });
+            let this = mtm.alloc::<Hook>().set_ivars(Ivars { decide, wry: Weak::new(wry), frames: RefCell::new(super::FrameRegistry::new()) });
             // SAFETY: NSObject's init, on a hook whose ivars are set.
             unsafe { msg_send![super(this), init] }
         }
@@ -153,20 +215,50 @@ pub(crate) mod mac {
         }
     }
 
-    /// The address a navigation is for, and whether it is for the page or one of its frames. A navigation with no
-    /// target frame would open a new window, which counts as the page.
+    /// The address a navigation is for, whether it is for the page or one of its frames, and the frame when it is one
+    /// of its frames. A navigation with no target frame would open a new window, which counts as the page.
     ///
     /// SAFETY: `action` is a live navigation action, as WebKit hands one to the delegate.
-    unsafe fn what(action: &WKNavigationAction) -> (Option<String>, Navigating) {
+    unsafe fn what(action: &WKNavigationAction) -> (Option<String>, Navigating, Option<Retained<WKFrameInfo>>) {
         // SAFETY: the caller's promise.
-        let navigating = match unsafe { action.targetFrame() } {
+        let (navigating, frame) = match unsafe { action.targetFrame() } {
             // SAFETY: a frame info WebKit answered.
-            Some(frame) if !unsafe { frame.isMainFrame() } => Navigating::Frame,
-            _ => Navigating::Page,
+            Some(frame) if !unsafe { frame.isMainFrame() } => (Navigating::Frame, Some(frame)),
+            _ => (Navigating::Page, None),
         };
         // SAFETY: the caller's promise.
         let request = unsafe { action.request() };
-        (request.URL().and_then(|url| url.absoluteString()).map(|address| address.to_string()), navigating)
+        (request.URL().and_then(|url| url.absoluteString()).map(|address| address.to_string()), navigating, frame)
+    }
+
+    /// The hook on `webview`, if one was put there.
+    ///
+    /// SAFETY: on the main thread, with `webview` a live WKWebView.
+    unsafe fn hook_of<'a>(webview: *mut c_void) -> Option<&'a Hook> {
+        if webview.is_null() {
+            return None;
+        }
+        let key = &KEY as *const u8 as *const c_void;
+        // SAFETY: a live object, and a key only this module uses, under which only a Hook is ever kept; the webview keeps
+        // it alive for as long as the webview lives.
+        unsafe { (objc2::ffi::objc_getAssociatedObject(webview as *mut AnyObject, key) as *const Hook).as_ref() }
+    }
+
+    /// The ids of the frames the hook keeps, oldest first; none when there is no hook (it could not be put in place).
+    ///
+    /// SAFETY: on the main thread, with `webview` a live WKWebView (Tauri's `PlatformWebview::inner`).
+    pub unsafe fn frame_ids(webview: *mut c_void) -> Vec<u64> {
+        // SAFETY: the caller's promise.
+        unsafe { hook_of(webview) }.map(|hook| hook.ivars().frames.borrow().ids()).unwrap_or_default()
+    }
+
+    /// The frame the hook keeps as `id`, or why it does not.
+    ///
+    /// SAFETY: as for `frame_ids`.
+    pub unsafe fn frame(webview: *mut c_void, id: u64) -> super::Lookup<Retained<WKFrameInfo>> {
+        // SAFETY: the caller's promise.
+        let Some(hook) = (unsafe { hook_of(webview) }) else { return super::Lookup::Unknown };
+        hook.ivars().frames.borrow().lookup(id)
     }
 
     /// Where the hook is kept on its webview: the address of this byte, which nothing else uses.
@@ -198,5 +290,30 @@ pub(crate) mod mac {
                 objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*hook)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FrameRegistry, Lookup};
+
+    #[test]
+    fn a_frame_let_go_of_for_room_is_evicted_not_unknown() {
+        let mut registry = FrameRegistry::new();
+        let first = registry.keep("sign-in");
+        for _ in 0..FrameRegistry::<&str>::MAX_FRAMES {
+            registry.keep("other");
+        }
+        assert_eq!(registry.lookup(first), Lookup::Evicted);
+        assert_eq!(registry.lookup(first + 1000), Lookup::Unknown);
+        assert_eq!(registry.lookup(0), Lookup::Unknown);
+        assert_eq!(registry.ids().len(), FrameRegistry::<&str>::MAX_FRAMES);
+    }
+
+    #[test]
+    fn a_kept_frame_is_found() {
+        let mut registry = FrameRegistry::new();
+        let id = registry.keep("sign-in");
+        assert_eq!(registry.lookup(id), Lookup::Found("sign-in"));
     }
 }

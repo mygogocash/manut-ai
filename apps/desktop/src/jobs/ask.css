@@ -4,7 +4,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 2px;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--ink);
 }
 /* the heading, Back and the explanation stay in view while the rows and the box scroll under them */
@@ -52,7 +52,7 @@
 .ask-cap {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1.45;
 }
 .ask-rows {
@@ -80,7 +80,7 @@
   min-width: 0;
 }
 .ask-r3 {
-  font-size: 12px;
+  font-size: var(--fs-12);
   flex-wrap: wrap;
 }
 .ask-mark {
@@ -130,7 +130,7 @@
 }
 .ask-err {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--ink);
 }
 .ask-box {

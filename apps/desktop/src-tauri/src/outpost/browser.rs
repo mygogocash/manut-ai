@@ -9,6 +9,12 @@
 //!   script in the page's main frame, in a JavaScript world of the outpost's own, and hands back its result. Nothing is
 //!   opened from the page to the app. The arguments travel as values, never written into a script's text, so a password
 //!   is never part of any script WebKit keeps.
+//! - **A sign-in inside a frame.** The hook below keeps WebKit's frame info for each frame the guard let load, and a
+//!   script can be run in one of them the same way, in the same world, so `location` in it is the frame's own and the
+//!   sign-in's scripts check the frame's origin, never the page's, before they type. A frame that went answers
+//!   `page_unavailable`. Checked once in a real WKWebView with a throwaway program (4 Dec 2026): a frame info kept from
+//!   the navigation delegate ran a script in its cross-origin frame, answering the frame's own origin, and again after
+//!   the frame navigated; a removed frame answered WebKit's invalid-frame error; an inline frame read origin `null`.
 //! - **Staying on the step's origins.** The guard (origin.rs) is the window's navigation hook. Pop-ups are refused,
 //!   nothing is downloaded (with no download handler wry cancels every download), and the web inspector is off.
 //! - **The page told from its frames.** wry's hook is told only a navigation's address. On macOS a hook is put in front
@@ -179,9 +185,33 @@ impl Browser for WebviewBrowser {
     }
 
     fn call(&self, body: &'static str, args: Vec<(&'static str, Zeroizing<String>)>, until: &Until) -> Result<String, Failure> {
+        self.run(None, body, args, until)
+    }
+
+    fn frames(&self) -> Vec<u64> {
+        let Some(window) = self.window() else {
+            return Vec::new();
+        };
+        frame_ids(&window)
+    }
+
+    fn call_in(&self, frame: u64, body: &'static str, args: Vec<(&'static str, Zeroizing<String>)>, until: &Until)
+        -> Result<String, Failure> {
+        self.run(Some(frame), body, args, until)
+    }
+
+    fn take_blocked(&self) -> Blocked {
+        self.guard.take_blocked()
+    }
+}
+
+impl WebviewBrowser {
+    /// Runs `body` in the page's main frame, or in the frame `frame` names, and waits for its answer.
+    fn run(&self, frame: Option<u64>, body: &'static str, args: Vec<(&'static str, Zeroizing<String>)>, until: &Until)
+        -> Result<String, Failure> {
         let window = self.window().ok_or(Failure::PageUnavailable)?;
         let (tx, rx) = mpsc::channel();
-        evaluate(&window, step::script(body), args, tx)?;
+        evaluate(&window, step::script(body), frame, args, tx)?;
         loop {
             match rx.recv_timeout(POLL) {
                 Ok(answer) => return answer,
@@ -192,9 +222,27 @@ impl Browser for WebviewBrowser {
             }
         }
     }
+}
 
-    fn take_blocked(&self) -> Blocked {
-        self.guard.take_blocked()
+/// The ids of the frames the hook kept, asked on the main thread. None kept when it could not be asked.
+fn frame_ids(window: &WebviewWindow) -> Vec<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = mpsc::channel();
+        let asked = window
+            // SAFETY: Tauri runs the closure on the main thread, with the window's WKWebView alive for the call.
+            .with_webview(move |webview| {
+                let _ = tx.send(unsafe { crate::frame_hook::mac::frame_ids(webview.inner()) });
+            });
+        if asked.is_err() {
+            return Vec::new();
+        }
+        rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Vec::new()
     }
 }
 
@@ -237,16 +285,18 @@ fn stop_loading(window: &WebviewWindow) {
     }
 }
 
-/// Runs `source` in the window's page through WKWebView, sending its answer to `tx`.
-fn evaluate(window: &WebviewWindow, source: String, args: Vec<(&'static str, Zeroizing<String>)>, tx: Sender<Answer>) -> Result<(), Failure> {
+/// Runs `source` in the window's page through WKWebView, in its main frame or in the kept frame `frame` names, sending
+/// its answer to `tx`.
+fn evaluate(window: &WebviewWindow, source: String, frame: Option<u64>, args: Vec<(&'static str, Zeroizing<String>)>,
+    tx: Sender<Answer>) -> Result<(), Failure> {
     #[cfg(target_os = "macos")]
     return window
         // SAFETY: Tauri runs the closure on the main thread, with the window's WKWebView alive for the call.
-        .with_webview(move |webview| unsafe { mac::call_async(webview.inner(), &source, args, tx) })
+        .with_webview(move |webview| unsafe { mac::call_async(webview.inner(), &source, frame, args, tx) })
         .map_err(|_| Failure::BrowserError);
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (window, source, args, tx);
+        let _ = (window, source, frame, args, tx);
         Err(Failure::BrowserError)
     }
 }
@@ -264,15 +314,37 @@ mod mac {
     use std::sync::mpsc::Sender;
     use zeroize::Zeroizing;
 
-    /// Runs `source` as an async function in the page's main frame, in WebKit's default client world (a JavaScript
-    /// world apart from the page's own), with `args` as its string arguments, and sends what it returns, which must be
-    /// a string, to `tx`.
+    /// WebKit's code for a script sent to a frame that is no longer in the page (`WKErrorJavaScriptInvalidFrameTarget`).
+    const FRAME_GONE: isize = 12;
+
+    /// Runs `source` as an async function in the page's main frame, or in the frame the hook kept as `frame`, in
+    /// WebKit's default client world (a JavaScript world apart from the page's own), with `args` as its string
+    /// arguments, and sends what it returns, which must be a string, to `tx`. A frame the hook does not hold, or that
+    /// WebKit says is no longer in the page, answers `PageUnavailable`, and its arguments go nowhere.
     ///
     /// SAFETY: on the main thread, with `webview` a live WKWebView (Tauri's `PlatformWebview::inner`).
-    pub unsafe fn call_async(webview: *mut c_void, source: &str, args: Vec<(&'static str, Zeroizing<String>)>, tx: Sender<Answer>) {
+    pub unsafe fn call_async(webview: *mut c_void, source: &str, frame: Option<u64>, args: Vec<(&'static str, Zeroizing<String>)>,
+        tx: Sender<Answer>) {
         let (Some(mtm), false) = (MainThreadMarker::new(), webview.is_null()) else {
             let _ = tx.send(Err(Failure::BrowserError));
             return;
+        };
+        let target = match frame {
+            None => None,
+            // SAFETY: the caller's promise.
+            Some(id) => match unsafe { crate::frame_hook::mac::frame(webview, id) } {
+                crate::frame_hook::Lookup::Found(info) => Some(info),
+                // A frame let go of for room is not a frame that went: a browser error keeps the step from reading the
+                // surrounding page as the sign-in's answer.
+                crate::frame_hook::Lookup::Evicted => {
+                    let _ = tx.send(Err(Failure::BrowserError));
+                    return;
+                }
+                crate::frame_hook::Lookup::Unknown => {
+                    let _ = tx.send(Err(Failure::PageUnavailable));
+                    return;
+                }
+            },
         };
         // SAFETY: the caller's promise.
         let webview: &WKWebView = unsafe { &*(webview as *const WKWebView) };
@@ -284,8 +356,13 @@ mod mac {
         let value_refs: Vec<&AnyObject> = values.iter().map(|value| -> &AnyObject { value }).collect();
         let arguments = NSDictionary::<NSString, AnyObject>::from_slices(&key_refs, &value_refs);
         let done: RcBlock<dyn Fn(*mut AnyObject, *mut NSError)> = RcBlock::new(move |result: *mut AnyObject, error: *mut NSError| {
-            // WebKit's error can carry what the page threw; it is neither read nor kept.
-            let answer = if error.is_null() { string_of(result).ok_or(Failure::BrowserError) } else { Err(Failure::BrowserError) };
+            // WebKit's error can carry what the page threw; only its code is read, and nothing of it is kept.
+            // SAFETY: WebKit hands the completion handler a valid error or null.
+            let answer = match unsafe { error.as_ref() } {
+                None => string_of(result).ok_or(Failure::BrowserError),
+                Some(error) if error.code() == FRAME_GONE => Err(Failure::PageUnavailable),
+                Some(_) => Err(Failure::BrowserError),
+            };
             let _ = tx.send(answer);
         });
         // SAFETY: on the main thread, with live objects; the arguments are all NSStrings, as the method expects of a
@@ -295,7 +372,7 @@ mod mac {
             webview.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
                 &NSString::from_str(source),
                 Some(&arguments),
-                None,
+                target.as_deref(),
                 &world,
                 Some(&*done),
             );
