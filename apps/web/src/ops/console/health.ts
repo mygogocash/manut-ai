@@ -1,4 +1,4 @@
-import type { ReplyAction, RoutineRun, RoutinesView } from "../../api";
+import { APPROVAL_LINK_TTL_MS, type ReplyAction, type RoutineRun, type RoutinesView } from "../../api";
 
 /// How a shop is doing, from what the console can read about its team: whether the team is paused, and how many of its routines'
 /// newest runs failed. It is only ever said from a read that answered. A shop whose read has not come back, or could not be
@@ -35,13 +35,30 @@ export function healthOf(view: RoutinesView | null): Health {
   return count > 0 ? { kind: "failed", count } : { kind: "ok" };
 }
 
-/// The replies waiting for their owner: how many, and how long the oldest has waited. Only the state and the time are read; a
-/// reply's words never leave this function, so nothing the console draws from it can hold one.
-export function waitingOf(actions: readonly ReplyAction[], now: number): { count: number; oldestMs: number | null } {
-  const waiting = actions.filter((action) => action.state === "proposed");
+/// What telling whether a reply waits needs of it: its state and when it was proposed.
+type Waits = Pick<ReplyAction, "state" | "proposedAt">;
+
+/// When a reply's approval link stops working: 24 hours after the reply was proposed (`APPROVAL_LINK_TTL_MS`), as an ISO time. The
+/// API sets its own time a moment before it records the reply as proposed, so this can be that moment late, never early.
+export function linkEndsAt(proposedAt: string): string {
+  return new Date(Date.parse(proposedAt) + APPROVAL_LINK_TTL_MS).toISOString();
+}
+
+/// The replies waiting for their owner, oldest first, so the one nearest the end of its link is at the top. Waiting is the state the
+/// API answered (`proposed`), which it tells by its own clock at the read (a proposed reply whose link has run out reads `expired`). The
+/// page's clock does not second-guess it: a browser whose clock is wrong would hide a reply that waits, or keep one that does not, and
+/// a reply whose link ran out while the page was open is refused by the API if its card is sent (`reply_not_waiting`), which the row
+/// then says. They are the very objects given, so a row drawn from one can tell a newer read of it by its being another object.
+export function waitingRepliesOf<T extends Waits>(replies: readonly T[]): T[] {
+  return replies.filter((reply) => reply.state === "proposed").sort((a, b) => msOf(a.proposedAt) - msOf(b.proposedAt));
+}
+
+/// The replies waiting for their owner: how many, and how long the oldest has waited, the same replies `waitingRepliesOf` lists. Only
+/// the state and the time are read; a reply's words never reach this function, so nothing the console draws from it can hold one.
+export function waitingOf(replies: readonly Waits[], now: number): { count: number; oldestMs: number | null } {
+  const waiting = waitingRepliesOf(replies);
   if (waiting.length === 0) return { count: 0, oldestMs: null };
-  const oldest = Math.min(...waiting.map((action) => msOf(action.proposedAt)));
-  return { count: waiting.length, oldestMs: Math.max(0, now - oldest) };
+  return { count: waiting.length, oldestMs: Math.max(0, now - msOf(waiting[0]!.proposedAt)) };
 }
 
 /// How long, as the canvas writes it: "under 1 min", "40 min", "5 h", "3 d".

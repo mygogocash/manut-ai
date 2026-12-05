@@ -119,6 +119,7 @@ class Browser {
       else this.jar.set(name, value);
     }
     expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("access-control-allow-origin")).toBeNull();
     const text = await response.text();
     return { status: response.status, body: JSON.parse(text) as Record<string, unknown>, cookies, text };
   }

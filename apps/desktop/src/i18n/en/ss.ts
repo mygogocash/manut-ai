@@ -120,7 +120,7 @@ export const ss = {
   "ss.newConversation": "The earlier conversation was not found, so a new one started here.",
   "ss.turnEndedReloading": "This turn ended while Manut AI reloaded, so its other follow-ups may not have run.",
   "ss.mcpDiffers": "Not started in this lane: {names}. The lane's .mcp.json entry differs from the one you approved in your project folder.",
-  "ss.mcpLaneFiles": "Not started in this lane: {names}. It runs files from the lane's own folder, which the lane's agent can change. It starts in a chat in your project folder.",
+  "ss.mcpLaneFiles": "Not started in this lane: {names}. It may run files from the lane's own folder, which the lane's agent can change. It starts in a chat in your project folder.",
   "ss.notes.read": "Read this project's {names}.",
   "ss.notes.left": "Left out: {items}.",
   "ss.notes.more": "{n} more",

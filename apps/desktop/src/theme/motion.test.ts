@@ -17,7 +17,8 @@ const KIT = JSON.parse(readFileSync(join(KIT_DIR, "tokens.json"), "utf8")) as {
     moves: { name: string; seconds: number; staggerMs?: number; loops?: boolean }[];
   };
 };
-const MOTION_TEXT = readFileSync(join(__dirname, "motion.css"), "utf8");
+const DESKTOP_MOTION_TEXT = readFileSync(join(__dirname, "motion.css"), "utf8");
+const MOTION_TEXT = readFileSync(join(KIT_DIR, "motion.css"), "utf8");
 const MOTION = parseCss(MOTION_TEXT);
 
 /** The custom properties a rule list sets, the first time each is set. */
@@ -154,7 +155,7 @@ describe("motion.css against packages/ui-kit (the Motion board)", () => {
       { prop: "background", value: "none" },
     ]);
     expect(reduced.find((r) => r.selector === ".mo-shimmer")?.decls).toEqual([
-      { prop: "color", value: "var(--muted)" },
+      { prop: "color", value: "var(--aui-muted)" },
       { prop: "background", value: "none" },
     ]);
   });
@@ -172,6 +173,7 @@ describe("motion.css against packages/ui-kit (the Motion board)", () => {
   });
 
   it("is what the app loads, after the tokens, and the overlays that wait for Leave wait as long as it takes", () => {
+    expect(DESKTOP_MOTION_TEXT).toContain('@import "@manut/ui-kit/motion.css";');
     const app = readFileSync(join(__dirname, "..", "app", "App.tsx"), "utf8");
     const order = ["../theme/tokens.css", "../theme/base.css", "../theme/motion.css"].map((f) => app.indexOf(`import "${f}"`));
     expect(order.every((i) => i >= 0)).toBe(true);

@@ -91,12 +91,15 @@ describe("connecting a shop's LINE account", () => {
     expect(createLineConnection).not.toHaveBeenCalled();
   });
 
-  it("connects a practice shop from its Messages tab, and the shop then says LINE is connected", async () => {
+  it("connects a practice shop from its LINE account tab, and the shop then says LINE is connected", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     const api = createFakeApi({ operatorKey: readOperatorKey, now: () => Date.parse("2026-12-01T03:00:00Z"),
       webOrigin: "https://web.test" });
     renderWithApi(<OpsConsole />, api);
-    fireEvent.click(await screen.findByRole("button", { name: "Sabai Tea" }));
+    // The console opens on the Shops table, so the shop's own page is opened from the side menu, on its LINE account.
+    const menu = await screen.findByRole("navigation", { name: "Console" });
+    fireEvent.click(await within(menu).findByRole("button", { name: "Sabai Tea" }));
+    expect(screen.getByRole("tab", { name: "LINE account" }).getAttribute("aria-selected")).toBe("true");
     await screen.findByText("LINE not connected");
     fill("2000000002", "practice-secret", "practice-token");
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
