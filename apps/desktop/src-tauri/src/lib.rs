@@ -15,6 +15,7 @@ mod buddy_chat;
 mod claude_usage;
 mod terminal_status;
 mod credits;
+mod csv_save;
 mod computer;
 mod custom_agents;
 mod disk;
@@ -2295,6 +2296,21 @@ async fn session_open_terminal(cwd: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || folder_open::open_terminal(&cwd)).await.map_err(|e| e.to_string())?
 }
 
+/// The activity log's "Download CSV" (item 237b): open the system's save dialog with a suggested file name and write `text` only to
+/// the path the person picked there. The page sends no path and holds no save permission; "cancelled" is the person closing
+/// the dialog. The dialog blocks, so it runs off the async runtime's threads.
+#[tauri::command]
+async fn save_csv_file(app: AppHandle, name: String, text: String) -> Result<csv_save::Saved, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        csv_save::save_with(&name, &text, |suggested| {
+            app.dialog().file().set_file_name(suggested).add_filter("CSV", &["csv"]).blocking_save_file().and_then(|p| p.into_path().ok())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The editors found on this computer, as (id, label), so the page offers only those (item 107).
 #[tauri::command]
 async fn editors_installed() -> Result<Vec<(String, String)>, String> {
@@ -3058,6 +3074,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         editors_installed,
         session_open_in_editor,
         session_files_in_folder,
+        save_csv_file,
         past_chats_list,
         past_chats_recent,
         import_past_scan,

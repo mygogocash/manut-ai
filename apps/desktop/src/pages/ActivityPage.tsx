@@ -4,8 +4,8 @@
 // The rules (filters, days, the customer's hidden text, the file) are activity.ts and csv.ts; this file draws them.
 //
 // A customer's message text stays hidden until the owner shows it for that event, is never searched, and is left out of an
-// export unless that export ticks "Include customer message text". Saving a file needs the shell's save dialog, which the
-// desktop does not have yet (saveFile.ts), so Download CSV says "not yet" once it has made the file it would save.
+// export unless that export ticks "Include customer message text". Saving is the shell's own save dialog (saveFile.ts, item
+// 237b): the page sends a name and the text, never a path. A host with no save command says "not yet", a failed save says so.
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import "./mission.css";
 import { hhmm, monthDay } from "../app/time";
@@ -30,6 +30,7 @@ import {
   NO_FILTERS,
   parseDay,
   RANGES,
+  SAVE_FAILED,
   SAVE_NOT_YET,
   selectedEvent,
   textView,
@@ -266,6 +267,11 @@ function ExportDialog({ log, p }: { log: Log; p: ActivityViewProps }) {
       {x.note === "not_yet" && (
         <p className="hint" role="status" data-testid="act-export-notyet">
           {t("act.exp.notYet")}
+        </p>
+      )}
+      {x.note === "failed" && (
+        <p className="hint" role="status" data-testid="act-export-failed">
+          {t("act.exp.failed")}
         </p>
       )}
       <div className="dfoot">
@@ -656,6 +662,7 @@ export function ActivityPage() {
         if (state.kind !== "ready") return;
         void downloadCsv(state.value.events, exporting, Date.now(), activityWords(nameOf)).then((r) => {
           if (r === "not_yet") onExport(SAVE_NOT_YET);
+          else if (r === "failed") onExport(SAVE_FAILED);
           else if (r === "saved") onExport({ type: "close" });
         });
       }}
