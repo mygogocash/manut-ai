@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { InMemoryApprovalStore, type ApprovalRecord, type ApprovalStore } from "../src/index";
+import { InMemoryApprovalStore, type ApprovalStore } from "../src/index";
 import {
   PACKAGE_RULES,
   modelClass,
@@ -44,12 +44,14 @@ approvalStoreContract("cases", (now) => {
 
 function generate(): Cases {
   const model = new Map<string, ModelCase>();
-  explore((world, op, code) => {
+  const report = explore((world, op, code) => {
     if (op.op === "tick") return;
     const key = modelClass(world, op, code);
     if (model.has(key)) return;
     model.set(key, { record: world.record ?? null, now: world.now, op, result: code.result, next: code.next ?? null });
   });
+  // A rule that differs from the specification must fail here, before any case from it is written to the shared file.
+  if (report.violations.length > 0) throw new Error(`the model check found violations, so cases.json was not written:\n${report.violations.join("\n")}`);
   return { contract: recorded, model: [...model.values()] };
 }
 
@@ -115,6 +117,7 @@ describe("cases.json, the rules' one case file", () => {
   it.skipIf(DEEP)("is exactly what the package answers now", { timeout: 30_000 }, async () => {
     const text = writeCases(generate());
     if (UPDATE) {
+      cases = parseCases(text);
       // Node's own module, imported by a name the type check does not resolve, since the package
       // has no Node types (raw.d.ts) and only this one path, run by hand, writes a file.
       const fs = (await import(/* @vite-ignore */ "node:fs" as string)) as { writeFileSync(path: URL, text: string): void };
@@ -125,9 +128,9 @@ describe("cases.json, the rules' one case file", () => {
     expect(difference, "cases.json is not current: run UPDATE_APPROVAL_CASES=1 vitest run test/cases.test.ts").toBeUndefined();
   });
 
-  // In update mode the file was just rewritten from the search, so the same text is what is replayed; otherwise the committed
-  // file is, and the first test above checks it for drift.
-  const cases = parseCases(UPDATE ? writeCases(generate()) : casesText);
+  // In update mode the file is rewritten when the first test runs, after the contract tests have recorded their calls, and
+  // the same text is then what is replayed. Otherwise the committed file is, and the first test above checks it for drift.
+  let cases: Cases = parseCases(casesText);
 
   it("holds every contract test and the search's classes", () => {
     expect(cases.contract.length).toBeGreaterThanOrEqual(30);
@@ -179,9 +182,13 @@ describe("cases.json, the rules' one case file", () => {
       ...PACKAGE_RULES,
       revise: (record, next) => PACKAGE_RULES.revise(record, { turnId: record?.request.turnId ?? null, attemptId: record?.request.attemptId ?? null, ...next }),
     },
-    "a second withdrawal moves its time": {
+    // Writes nothing and changes only the time it returns, so only a case asked after the first withdrawal can catch it.
+    "a second withdrawal answers with the clock": {
       ...PACKAGE_RULES,
-      withdraw: (record, now) => PACKAGE_RULES.withdraw(record?.status === "withdrawn" ? ({ status: "pending", request: record.request } as ApprovalRecord) : record, now),
+      withdraw: (record, now) => {
+        const step = PACKAGE_RULES.withdraw(record, now);
+        return record?.status === "withdrawn" && step.result.ok ? { ...step, result: { ok: true, withdrawnAt: now } } : step;
+      },
     },
   };
 
