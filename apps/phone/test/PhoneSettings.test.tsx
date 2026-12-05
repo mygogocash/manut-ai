@@ -185,6 +185,19 @@ describe("Search", () => {
     expect(screen.getByTestId("phone-drawer").hasAttribute("inert")).toBe(true);
   });
 
+  it("hands the focus to the menu button when Search, opened from the drawer, closes", async () => {
+    show();
+    await sheetOf();
+    fireEvent.click(screen.getByTestId("phone-sheet-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
+    fireEvent.click(screen.getByTestId("phone-menu"));
+    fireEvent.click(screen.getByTestId("phone-drawer-search"));
+    await screen.findByTestId("search-overlay");
+    fireEvent.click(screen.getByTestId("search-close"));
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("phone-menu")));
+  });
+
   it("finds what waits first and opens its chat with the request up again, answering nothing itself", async () => {
     const { sent } = show();
     await toMore();

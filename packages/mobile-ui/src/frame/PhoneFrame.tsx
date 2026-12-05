@@ -135,6 +135,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const toasts = useToasts();
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
+  const menuOpen = useRef(false);
+  menuOpen.current = menu;
   const [sheet, setSheet] = useState<{ place: ChatPlace; ask: string } | null>(null);
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
   const [patient, setPatient] = useState(false);
@@ -143,14 +145,24 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const [top, setTop] = useState<"settings" | "search" | null>(null);
   // The host a screen under the shell sees: this frame draws Settings and Search itself (they need its Macs and chats), so it
   // gives More and the drawer the two ways in. With no words for them, none is given and nothing is drawn dead.
+  // When either opens from the drawer, its close hands the focus to the menu button: the drawer is shut and inert by then, so
+  // the element the overlay would return to cannot take it and the focus would drop to the top of the page.
+  const fromDrawer = useRef(false);
   const openSettings = useCallback(() => {
+    fromDrawer.current = menuOpen.current;
     setMenu(false);
     setTop("settings");
   }, []);
   const openSearch = useCallback(() => {
+    fromDrawer.current = menuOpen.current;
     setMenu(false);
     setTop("search");
   }, []);
+  const closeTop = () => {
+    if (fromDrawer.current) refocus.current = "menu";
+    fromDrawer.current = false;
+    setTop(null);
+  };
   const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
   const frame = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -427,8 +439,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
               close={closeSheet}
             />
           )}
-          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={{ ...(settings ?? { version: "" }), prefs: lookPrefs }} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={() => setTop(null)} />}
-          {sw && top === "search" && <SearchOverlay words={sw} sources={searchSourcesOf(machines, chats, { multi, canStart, go })} close={() => setTop(null)} />}
+          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={{ ...(settings ?? { version: "" }), prefs: lookPrefs }} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={closeTop} />}
+          {sw && top === "search" && <SearchOverlay words={sw} sources={searchSourcesOf(machines, chats, { multi, canStart, go })} close={closeTop} />}
           <ToastShelf notes={toasts.notes} onGone={toasts.gone} />
         </>
       }

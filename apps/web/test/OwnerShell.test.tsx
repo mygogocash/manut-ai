@@ -106,7 +106,10 @@ describe("the shell's places", () => {
   it("keeps the drawer's rows, with what waits counted on Needs you", () => {
     draw("today");
     const rows = [...screen.getByTestId("shell-drawer").querySelectorAll("[data-testid^=shell-row-]")].map((el) => el.getAttribute("data-testid"));
-    expect(rows).toEqual(["shell-row-today", "shell-row-needs", "shell-row-chat", "shell-row-shops", "shell-row-mac", "shell-row-more"]);
+    expect(rows).toEqual(["shell-row-today", "shell-row-needs", "shell-row-chat", "shell-row-shops", "shell-row-mac", "shell-row-more", "shell-row-search"]);
+    fireEvent.click(screen.getByTestId("shell-row-search"));
+    expect(screen.getByTestId("search-overlay")).toBeTruthy();
+    expect(screen.getByTestId("shell-drawer").hasAttribute("inert")).toBe(true);
     expect(within(screen.getByTestId("shell-row-needs")).getByText("3")).toBeTruthy();
   });
 });
