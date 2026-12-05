@@ -510,3 +510,20 @@ for (const [lang, words] of Object.entries(STUCK)) {
     expect(await laneChoices(page)).toEqual({ [NEW]: { prefix: "n/" } });
   });
 }
+
+// Item 258: a scratch folder (a chat with no project) is named by when it was made, so the person can find it, and is offered as a
+// project to keep; its row menu removes it from the list as any project's does, which leaves the files where they are.
+const SCRATCH = "/home/you/manut-scratch/chat-2026-12-05-0930";
+
+test("a scratch folder's header says when it was made, and a kept one is listed as a project that Remove from list takes off again", async ({ page }) => {
+  await open(page, "en", { collapsed: [], order: [SCRATCH], added: [SCRATCH] });
+  const head = group(page, SCRATCH).getByTestId("term-group-head");
+  await expect(head.locator(".tg-n")).toHaveText("No project, 2026-12-05 09:30");
+  // a folder already listed as a project has nothing left to keep, and can be removed from the list
+  await head.click({ button: "right" });
+  await expect(page.getByTestId("term-folder-keep")).toHaveCount(0);
+  await page.getByTestId("term-folder-remove").click();
+  await expect(group(page, SCRATCH)).toHaveCount(0);
+  expect((await saved(page)).added ?? []).not.toContain(SCRATCH);
+  await shot(page, "scratch-header");
+});

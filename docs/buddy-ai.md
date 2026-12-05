@@ -1,0 +1,89 @@
+# Where Buddy gets its AI (item 304)
+
+Until item 304 Buddy answered only through a coding agent (Claude Code) installed on the computer and signed in from a
+terminal (`src/i18n/en/buddy.ts`), so a person who only has ChatGPT hit a dead end at their first message. The owner chose
+"Both" on 4 Dec 2026: a hosted free allowance first, through Manut AI's backend, and "use your own key" in Settings for
+heavy users and developers. The coding agents stay as a third choice. One main Buddy chat and the developer pages are
+unchanged.
+
+## The three roads
+
+| Road | Who it is for | Where the model call is made | Who pays |
+| --- | --- | --- | --- |
+| Hosted (Manut AI's free allowance) | everyone, nothing to set up | `apps/api` → the model gateway (`docs/model-gateway.md`) | Manut AI, up to the allowance |
+| Your own key (OpenAI or Anthropic) | heavy users, developers | the desktop shell, straight to the provider | the person's own provider account |
+| A coding agent on this computer | developers | the agent's own process (`buddy_chat.rs`) | the person's own agent plan |
+
+**Picking one.** Settings › Buddy's AI (`apps/desktop/src/settings/BuddyAiPage.tsx`) has one choice, "Where Buddy's answers
+come from": Automatic (the default), Your own AI key, A coding agent on this computer, and Manut AI's free allowance once the
+backend says it is on. While it is off the allowance shows as a row tagged "Coming soon" and is not a choice. The choice
+and the provider (OpenAI or Anthropic) are kept in page storage as `{runtime, provider}` and nothing else
+(`runtime/ownKey.ts`, `writeChoice`).
+
+**Automatic** takes the first road that can answer, picked afresh at each message (`ChoosingBuddy.pick`): the hosted
+allowance when it is on and wired (not in this slice), then a kept key (the chosen provider's first, then the other), then
+a coding agent that is signed in. With none of them Buddy says, in plain words, that the quickest way is to paste a key
+from an OpenAI (ChatGPT) or Anthropic account in Settings, and that developers can use Claude Code instead.
+
+## Your own key
+
+- **Kept in the OS keychain, by the shell.** `src-tauri/src/own_key.rs` keeps one generic password per provider (service
+  `xyz.manut.desktop.ai`, account `openai` or `anthropic`), through `api_link`'s one keychain reader and writer, apart from
+  the API session's item. The page hands a pasted key to the shell once (`own_key_save`), empties the field at once, and is
+  never handed it back: `own_key_status` answers only which providers have one. No other command carries the key
+  (`sessions/buddyHost.test.ts`). It is never in page storage, a log, a test fixture (tests use made-up keys and a scratch
+  keychain) or a URL.
+- **Checked before it is kept.** A key must have its provider's shape (`sk-`, Anthropic's `sk-ant-`, then letters, digits,
+  `-` and `_`, 20 to 512 characters), so nothing that would need escaping in a header or curl's config gets through.
+- **Sent only to that provider, from the shell, never through our backend.** The page names a provider, never a host: the
+  addresses are fixed per provider in `own_key.rs` (`endpoint`), over https. The shell runs the system's curl with the
+  request as a config on its standard input, as `api_link` reaches apps/api, so the key travels in the provider's own header
+  (`Authorization: Bearer` for OpenAI, `x-api-key` for Anthropic) and never on a command line.
+- **Fixed models.** OpenAI answers with `gpt-4.1-mini`, Anthropic with `claude-sonnet-5-5`, at most 2,048 output tokens.
+  The page cannot ask for a costlier one; a model menu is "Left".
+- **Test.** Save tests the key at once against the provider's free list of models; Test does the same later.
+- **Streaming.** The provider's server-sent events are read line by line and reach the page as `delta` events on a Tauri
+  channel, then one `done` or `error`. Stop kills the request.
+- **Plain-words errors.** A refusal is read into one of six words (`bad_key`, `no_credit`, `busy`, `model`, `offline`,
+  `failed`), and the page says each in plain words with what to do (`bai.err.*`). The provider's own error text is never
+  passed on, since OpenAI's answer to a wrong key repeats part of it.
+
+## The hosted allowance
+
+`apps/api/src/buddy-hosted.ts`, contract in `docs/pilot-api.md`, "Buddy's hosted allowance (item 304)".
+
+- **Off by default.** Nothing happens unless the var `BUDDY_HOSTED` is exactly `"on"` and the gateway has its provider key.
+  Off, `GET /v1/buddy/hosted` answers `{on: false}` and `POST /v1/buddy/hosted/chat` answers 404 `not_enabled`, before a
+  session, a body or a store is read. No environment sets the switch.
+- **Owner's session only**, the shop's consent to cloud work first, as the shop's own chat.
+- **Metered per account before each call, never after.** The call goes through the one model gateway (`callModel`), which
+  prices it, holds its worst case against the shop's monthly cap before the provider is asked, and settles at the provider's
+  own counts, in integer millisatang. The allowance is a second check read from the same meter in the same Bangkok month just
+  before that hold: spent plus held plus this call's worst case must stay within the smaller of the allowance and the cap.
+- **At the cap** the answer is 402 `allowance_used`, nothing is held and nothing is sent. The desktop will say the allowance
+  is used up for the month and offer the own-key road (not wired in this slice).
+- **Model:** `claude-haiku-5-5`, the cheapest in the gateway's price table, at most 1,024 output tokens.
+
+## Approvals
+
+No road adds a way round `packages/approval-core`. The own-key and hosted roads answer in words only: no tool is offered to
+the model, so nothing it says can send, post, pay or delete, and nothing on them opens an ask. Anything that acts stays on
+the roads that already go through approval-core (the coding agent's asks, Connected's `MissionOps`). When a later slice
+gives these roads tools, each tool call goes through approval-core's ask as the agent roads' do.
+
+## What stays off until the owner sets prices
+
+- `BUDDY_HOSTED` (no environment sets it) and `BUDDY_FREE_ALLOWANCE_SATANG`, whose constant is 0 with a `TODO(owner)` in
+  `buddy-hosted.ts`. With 0 every hosted call is 402 even when switched on.
+- Any price for usage past the allowance: none is charged, and the hosted road simply stops at the allowance.
+
+## Left
+
+1. The desktop's hosted road: ask `GET /v1/buddy/hosted` in Connected (signed in) to show the choice, and send Buddy's
+   messages to `POST /v1/buddy/hosted/chat` (and later stream it). Practice has no backend, so there it stays "coming soon".
+2. A model menu for the own-key road, and more providers (Gemini, OpenRouter).
+3. A keychain on Windows and Linux: there the keys row says this computer cannot keep a key yet.
+4. Tools on the own-key and hosted roads, each through approval-core.
+5. The hosted allowance inside the meter's own hold (today it is read first and held after, so overlapping calls can pass it
+   together; the shop cap is still enforced atomically), and the month of the check carried into the hold.
+6. A per-feature total in the meter, so the allowance counts Buddy's calls alone and not the team's too.
