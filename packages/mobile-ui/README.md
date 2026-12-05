@@ -42,13 +42,15 @@ Read these before you write a `.css` file here (item 336's shell, first). `test/
 `.css` file, so a new one is held to all of them the day it lands, with no list to add it to. A failure names the file, the
 rule's number and the rule that broke.
 
+0. **Flat rules.** No rule is nested in another (no `&`, no at-rule inside a rule): the test's reader sees only the outer block, so
+   a nested one would pass unchecked.
 1. **No colour literal.** No hex, `rgb()`, `rgba()`, `hsl()` (or `hwb`, `lab`, `oklch`, `color-mix`) and no named colour. Only
    `transparent` and `currentColor`. Colours, scrims and shadows are the kit's tokens: `--glass-scrim`, `--sh`, `--line`.
 2. **Only tokens that exist.** Every `var(--x)` is defined in `@manut/ui-kit` (`app.css`, `motion.css`, `type-scale.css`,
    `controls.css`) or in the same stylesheet. `--pf-kb` is the one set at run time (by `src/frame/hooks.ts`). A renamed kit
    token fails here.
 3. **The kit's motion.** No `@keyframes`. Every `animation` and `transition` reads a `--tr-*`, `--anim-*` or `--move-*`
-   token (or is `none`); no time written out.
+   token (or is `none` or a zero time); no time written out, and the sheet defines no token of those names itself.
 4. **The ask sheet never moves.** A rule whose selector names `.pf-sheet` (the `AskSheet`, and `.pf-sheet-*`) sets no `transform`,
    `translate`, `transition` or `animation`, so an approval's buttons never shift under a thumb. A sheet that slides is
    `.pf-modal-sheet`, and only by `var(--tr-slide)`.
