@@ -203,7 +203,7 @@ export function initialState(): AppState {
       session: null,
       thread: null,
       automation: null,
-      job: null,
+      canvas: null,
       pluginsBot: null,
       lang: readLang(),
       shop,

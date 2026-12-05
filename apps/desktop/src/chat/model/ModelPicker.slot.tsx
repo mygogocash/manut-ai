@@ -11,7 +11,7 @@ import "../box/box.css";
 import type { SlotProps } from "../../features";
 import { getStore, useStore } from "../../state/store";
 import { ChevronDown, ModelIcon, Popover, SearchIcon } from "../../ui";
-import { Seg } from "./Seg";
+import { Modes } from "../../ui/Modes";
 import { CheckIcon } from "./CheckIcon";
 import { levelOptions, reasoningLabel } from "./levels";
 import { filterRows, modelRows, vendorsPresent, type ModelRow } from "./modelSearch";
@@ -229,7 +229,7 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
             )}
           </div>
           <div className="mp-h mp-h2">{t("mp.reasoning")}</div>
-          <Seg
+          <Modes
             label={t("mp.reasoning")}
             value={reasoning}
             options={levelOptions(opts?.reasoning_levels)}

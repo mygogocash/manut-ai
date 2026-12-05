@@ -19,7 +19,7 @@
 .term-mi-k {
   flex: none;
   font-family: inherit;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .term-mi-gap {
