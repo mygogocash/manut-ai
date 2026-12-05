@@ -1,4 +1,5 @@
 import { isUnknown, mayDecide, type OptionEffect } from "@manut/approval-core";
+import type { ReactNode } from "react";
 import { langOf } from "../format";
 import { CheckIcon } from "../ui/marks";
 import { OWNER_CARD as CARD, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../ui/owner";
@@ -92,6 +93,7 @@ export function AskCard({
   waiting = false,
   onAnswer,
   now = Date.now(),
+  extra = null,
 }: {
   s: AppStrings;
   ask: Ask;
@@ -104,6 +106,9 @@ export function AskCard({
   waiting?: boolean;
   onAnswer: (effect: OptionEffect) => void;
   now?: number;
+  /// What the card's place adds under its words, inside the card: the Manut tab's Pass on for a helper (item 342). It never
+  /// answers the request.
+  extra?: ReactNode;
 }) {
   const request = ask.approval.record.request;
   const kind = isUnknown(request.kind) ? request.kind.raw : request.kind;
@@ -201,6 +206,7 @@ export function AskCard({
           </button>
         </div>
       )}
+      {!settled && extra}
       {!settled && request.expiresAt !== undefined && (
         <p className="hint" style={{ margin: 0 }}>
           {s.expiresHint(whenText(s, new Date(request.expiresAt).toISOString(), now))}

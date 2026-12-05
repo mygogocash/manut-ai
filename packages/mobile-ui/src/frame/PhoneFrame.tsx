@@ -13,6 +13,8 @@
 import type { MacBackend } from "@manut/machine-client";
 import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-kit";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ChatTitle } from "../chat/ChatTitle";
+import { isCompanion } from "../chat/model";
 import { useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
 import { MobileShell, PracticePill, type PracticeNote } from "../shell/MobileShell";
@@ -304,7 +306,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     );
   } else if (page.kind === "chat") {
     content = remote ? (
-      <ChatPage key={`${page.place.host}\n${page.place.chat}`} s={s} words={f} remote={remote} place={page.place} now={now} />
+      <ChatPage key={`${page.place.host}\n${page.place.chat}`} s={s} words={f} remote={remote} place={page.place} now={now} companion={isCompanion(page.place.chat)} />
     ) : (
       <div className="pf-scroll" />
     );
@@ -328,12 +330,15 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       tab={stack ? tabOf(stack[0], pinnedIds) : null}
       onTab={onTab}
       pinnable={(id) => Object.hasOwn(PINNABLE, id)}
-      title={heading}
+      // A chat has no bar: its name floats at the top centre over the one blur the thread scrolls under (item 338).
+      title={page?.kind === "chat" ? <ChatTitle companion={isCompanion(page.place.chat)} name={f["phone.manut"]} title={heading} /> : heading}
+      float={page?.kind === "chat"}
       titleRef={title}
       back={back}
       menu={modal ? { open: menu, controls: drawerId, onOpen: () => setMenu(true) } : null}
       action={
-        canStart ? (
+        // A chat's top right is Call's (item 346), left empty until it is built; New chat is in the drawer and More.
+        canStart && page?.kind !== "chat" ? (
           <Button kind="icon" label={f["phone.newChat"]} className="ps-round" onClick={() => go({ kind: "new" })} testId="phone-new">
             <NewChatIcon />
           </Button>

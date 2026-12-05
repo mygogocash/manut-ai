@@ -6,8 +6,8 @@ copied. What the app adds is small: its frame, which opens on the chat with a dr
 approval as a bottom sheet (`src/frame`, item 330), Practice mode's door (`src/PhoneApp.tsx`), the paired Macs kept in
 the iOS Keychain behind Face ID (`src-tauri/vault`, `src/keychain.ts`), Apple's notifications and the Live Activity on
 the Lock Screen and in the Dynamic Island (`src-tauri/push`, `src/nativePush.ts`, the widget extension
-`src-tauri/gen/apple/ManutActivity`; items 241 and 242), and its floor of Watch and Answer under every session
-(`src/answerOnly.ts`). It is one project for the iPhone and the iPad now and for Android later (item 244), so
+`src-tauri/gen/apple/ManutActivity`; items 241 and 242), and its floor of Work at most, never Terminal or Manage, under every session
+(`src/grantFloor.ts`). It is one project for the iPhone and the iPad now and for Android later (item 244), so
 it is named for the device's role, not one platform.
 
 ## What is where
@@ -21,7 +21,7 @@ it is named for the device's role, not one platform.
 | `src/keychain.ts` | The vault the shared client asks for, over the plugin's one Keychain item, in the desktop's record format |
 | `src/nativePush.ts` | The shared client's `NativePush` over the push plugin: the device token and the Live Activity's tokens for the Mac, and the app's own activity on iOS 17.0 and 17.1 |
 | `src/voice.ts` | The phone's voice (item 346a): `@manut/voice`'s Ears and Mouth over the voice plugin, which the host hands the views as `MobileHost.voice` |
-| `src/answerOnly.ts` | Watch and Answer only (the design's question 6), at the one road every request takes |
+| `src/grantFloor.ts` | Work at most (start a chat, send) where the Mac gives it, never Terminal, Manage or what stays on the machine (item 342, Gate G4), at the one road every request takes |
 | `src/passkeys.ts` | The passkey seam that item 243 fills |
 | `src/strings.ts` | The app's words, and the pages' few words about a browser or a tab said for the app |
 | `src/tour.ts` | The Simulator tour's taps (pairing, Practice, the sheet, the chat, the drawer, Needs you, More) and its Live Activity stops (a build made with `VITE_PHONE_TOUR=1` only) |

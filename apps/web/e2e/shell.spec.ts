@@ -43,7 +43,7 @@ const PLACES: Place[] = [
     },
     shows: "Only the owner can approve changes to the shop's own records. It waits for Lek.",
   },
-  { name: "manut", open: (page) => page.getByTestId("shell-tab-manut").tap(), shows: "Chat with Manut" },
+  { name: "manut", open: (page) => page.getByTestId("shell-tab-manut").tap(), shows: "Any time." },
   { name: "more", open: (page) => page.getByTestId("shell-tab-more").tap(), shows: "Workspaces" },
   {
     name: "workspaces, opened from more",
