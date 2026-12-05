@@ -30,7 +30,7 @@ import { sourceWorker } from "./source-worker";
 // The shop's search (item 348a, search.ts, chat-store.ts `searchChat`, search-match.ts), through the real Worker and objects
 // in workerd: what each role finds (a helper never an owner-only hit), the masking of snippets, the chat scan's bounds and
 // `partial`, the ingress limit, Thai and English matching, that the words asked for reach no log line, audit entry or record,
-// and the web app's route with its header, origin and query checks, as web-session-mobile.test.ts checks the others.
+// and the web app's route with its header, origin and body checks, as web-session-mobile.test.ts checks the others.
 
 const API = "https://api.manut.test";
 const enc = encodeURIComponent;
@@ -81,8 +81,16 @@ async function plantChat(tenant: string, threads: Planted[]): Promise<string[]> 
   });
 }
 
+/// The words, scope and limit of a search as the one JSON body the route takes (item 348a: never a URL). A test writes them
+/// as a query string only because it reads shortest; this turns them into the body, with `limit` a number as a page sends it.
+function bodyOf(query: string): Record<string, unknown> {
+  const params = new URLSearchParams(query);
+  return { q: params.get("q") ?? "", ...(params.has("scope") ? { scope: params.get("scope") } : {}),
+    ...(params.has("limit") ? { limit: Number(params.get("limit")) } : {}) };
+}
+
 async function search(headers: { authorization?: string }, query: string) {
-  return asSession<SearchAnswer & { error?: string }>(headers, "GET", `/v1/search?${query}`);
+  return asSession<SearchAnswer & { error?: string }>(headers, "POST", "/v1/search", bodyOf(query));
 }
 
 /// Every key and value the shop's object holds, as one text.
@@ -232,29 +240,47 @@ describe("the chat scan's bounds", () => {
 });
 
 describe("the query and the order of refusals", () => {
-  it("refuses a bad query, a long one, another key, a session's key, another method and no session", async () => {
+  it("refuses a bad body, a long query, another key, a session's key, a GET and no session", async () => {
     const shop = await setupShop("Baan Mali");
     const owner = await linkedOwner(shop);
-    const cases: [string, number, Record<string, unknown>][] = [
-      ["", 400, { error: "invalid_query" }],
-      ["q=%20%20", 400, { error: "invalid_query" }],
-      [`q=${"ก".repeat(101)}`, 400, { error: "query_too_long", maxChars: 100 }],
-      ["q=a&scope=everything", 400, { error: "invalid_scope" }],
-      ["q=a&limit=0", 400, { error: "invalid_limit" }],
-      ["q=a&limit=51", 400, { error: "invalid_limit" }],
-      ["q=a&limit=1.5", 400, { error: "invalid_limit" }],
-      ["q=a&page=2", 400, { error: "invalid_request" }],
-      ["q=a&q=b", 400, { error: "invalid_request" }],
-      ["q=a&tenant=pilot%3Aother", 400, { error: "invalid_request" }],
-      ["q=a&role=owner", 400, { error: "invalid_request" }],
+    const cases: [unknown, number, Record<string, unknown>][] = [
+      [{ q: "" }, 400, { error: "invalid_query" }],
+      [{ q: "  " }, 400, { error: "invalid_query" }],
+      [{ q: "ก".repeat(101) }, 400, { error: "query_too_long", maxChars: 100 }],
+      [{ q: "a", scope: "everything" }, 400, { error: "invalid_scope" }],
+      [{ q: "a", scope: 5 }, 400, { error: "invalid_scope" }],
+      [{ q: "a", limit: 0 }, 400, { error: "invalid_limit" }],
+      [{ q: "a", limit: 51 }, 400, { error: "invalid_limit" }],
+      [{ q: "a", limit: 1.5 }, 400, { error: "invalid_limit" }],
+      [{ q: "a", limit: "5" }, 400, { error: "invalid_limit" }],
+      [{ scope: "chat" }, 400, { error: "invalid_request" }],
+      [{ q: 7 }, 400, { error: "invalid_request" }],
+      [{ q: ["a"] }, 400, { error: "invalid_request" }],
+      [{ q: "a", page: 2 }, 400, { error: "invalid_request" }],
+      [{ q: "a", tenant: "pilot:other" }, 400, { error: "invalid_request" }],
+      [{ q: "a", role: "owner" }, 400, { error: "invalid_request" }],
+      [["a"], 400, { error: "invalid_request" }],
+      ["a", 400, { error: "invalid_request" }],
     ];
-    for (const [query, status, body] of cases) {
-      expect([query, await search(owner.headers, query)]).toEqual([query, { status, body }]);
+    for (const [body, status, answer] of cases) {
+      expect([body, await asSession(owner.headers, "POST", "/v1/search", body)]).toEqual([body, { status, body: answer }]);
     }
     expect((await search(owner.headers, `q=${"ก".repeat(100)}`)).status).toBe(200);
-    expect(await asSession(owner.headers, "POST", "/v1/search?q=a")).toEqual({ status: 405, body: { error: "method_not_allowed" } });
-    expect((await search({}, "q=a")).status).toBe(401);
-    expect((await search({ authorization: "Bearer test-key" }, "q=a")).status).toBe(401);
+    // The words may not ride in the URL, beside a body or instead of one.
+    expect(await asSession(owner.headers, "POST", "/v1/search?q=a", { q: "a" })).toEqual({ status: 400, body: { error: "invalid_request" } });
+    expect(await asSession(owner.headers, "POST", "/v1/search?session=x", { q: "a" })).toEqual({ status: 400, body: { error: "invalid_request" } });
+    const garbled = await call("/v1/search", { method: "POST", headers: { ...owner.headers, "content-type": "application/json" }, body: "{q:" });
+    expect(garbled.status).toBe(400);
+    expect(await garbled.json()).toEqual({ error: "invalid_json" });
+    const huge = await asSession(owner.headers, "POST", "/v1/search", { q: "a", pad: "x".repeat(17 * 1024) });
+    expect(huge.status).toBe(413);
+    // A GET is refused and its query is never read, whatever it holds.
+    for (const query of ["", "?q=a", "?q=", "?q=a&q=b&scope=nope"]) {
+      expect([query, await asSession(owner.headers, "GET", `/v1/search${query}`)])
+        .toEqual([query, { status: 405, body: { error: "method_not_allowed" } }]);
+    }
+    expect((await asSession({}, "POST", "/v1/search", { q: "a" })).status).toBe(401);
+    expect((await asSession({ authorization: "Bearer test-key" }, "POST", "/v1/search", { q: "a" })).status).toBe(401);
   });
 
   it("answers no-store, and counts every try in CHAT_LIMITER before the session is read", async () => {
@@ -267,8 +293,8 @@ describe("the query and the order of refusals", () => {
       } } } as unknown as Env;
     const send = async () => {
       const context = createExecutionContext();
-      const response = await worker.fetch(new Request(`${API}/v1/search?q=a`, {
-        headers: { authorization: "Bearer not-a-session", "cf-connecting-ip": ip } }), counting, context);
+      const response = await worker.fetch(new Request(`${API}/v1/search`, { method: "POST", body: JSON.stringify({ q: "a" }),
+        headers: { "content-type": "application/json", authorization: "Bearer not-a-session", "cf-connecting-ip": ip } }), counting, context);
       await waitOnExecutionContext(context);
       return response;
     };
@@ -284,6 +310,33 @@ describe("the query and the order of refusals", () => {
     expect(sessionReads).toBe(reads);
   });
 });
+
+/// Every URL the Worker builds while `run` runs: each `new URL` (the shop's object calls and the web route's inner request are
+/// built from one), each address a request is made to (the objects' stubs and the global fetch) and every log line.
+async function urlsBuilt(run: () => Promise<void>): Promise<string> {
+  const seen: string[] = [];
+  class Spy extends URL {
+    constructor(input: string | URL, base?: string | URL) {
+      super(input, base);
+      seen.push(this.href);
+    }
+  }
+  vi.stubGlobal("URL", Spy);
+  const fetching = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    seen.push(input instanceof Request ? input.url : String(input));
+    return fetching(input, init);
+  });
+  for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void seen.push(JSON.stringify(args)));
+  }
+  try {
+    await run();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  return JSON.stringify(seen);
+}
 
 describe("nothing of the words is kept", () => {
   it("writes the words to no log line, audit entry or record", async () => {
@@ -304,6 +357,24 @@ describe("nothing of the words is kept", () => {
     expect(written).not.toContain("zanzibarquery");
     expect(written).not.toContain("ทุเรียนหมอนทอง");
     expect(JSON.stringify([audit, logged])).not.toContain("jasmine");
+  });
+
+  it("puts the words in no URL the Worker builds, requests or logs, and refuses a GET that does", async () => {
+    const shop = await setupShop("Baan Mali");
+    const owner = await linkedOwner(shop);
+    await plantChat(shop.tenant, [{ title: "Hello", messages: [{ text: "the quincefruit tea", at: T0 }] }]);
+    const words = ["quincefruit", "zanzibarquery", enc("ทุเรียน"), "ทุเรียน"];
+    const built = await urlsBuilt(async () => {
+      expect((await search(owner.headers, "q=quincefruit")).body.hits).toHaveLength(1);
+      expect((await search(owner.headers, "q=zanzibarquery&scope=chat&limit=3")).body.hits).toEqual([]);
+      expect((await search(owner.headers, `q=${enc("ทุเรียน")}`)).body.hits).toEqual([]);
+    });
+    // The shop's object was reached (the check is not vacuous), and no URL, request address or log line holds a word.
+    expect(built).toContain("/chat/search");
+    for (const word of words) expect(built).not.toContain(word);
+    // A GET that puts them in the URL is refused with no answer built from them.
+    const refused = await asSession(owner.headers, "GET", "/v1/search?q=quincefruit");
+    expect(refused).toEqual({ status: 405, body: { error: "method_not_allowed" } });
   });
 });
 
@@ -368,28 +439,34 @@ class Browser {
   }
 }
 
-describe("GET /v1/web/search", () => {
-  const path = (shop: string, query: string) => `/v1/web/search?shop=${enc(shop)}&${query}`;
+describe("POST /v1/web/search", () => {
+  const PATH = "/v1/web/search";
+  /// The web app's body: the shop beside the words, the scope and the limit.
+  const body = (shop: string, query: string, more: Record<string, unknown> = {}) => ({ shop, ...bodyOf(query), ...more });
 
   it("refuses a missing header, a foreign origin, a cross-site fetch, another method and the signed out", async () => {
     const browser = new Browser();
-    const at = path("pilot:sample", "q=a");
-    expect(await browser.send("GET", at, undefined, { headers: { "x-manut-web": "" } }))
+    const sent = body("pilot:sample", "q=a");
+    expect(await browser.send("POST", PATH, sent, { headers: { "x-manut-web": "" } }))
       .toEqual({ status: 403, body: { error: "csrf_required" } });
-    expect(await browser.send("GET", at, undefined, { headers: { origin: "https://evil.example" } }))
+    expect(await browser.send("POST", PATH, sent, { headers: { origin: "https://evil.example" } }))
       .toEqual({ status: 403, body: { error: "origin_forbidden" } });
-    expect(await browser.send("GET", at, undefined, { headers: { "sec-fetch-site": "cross-site" } }))
+    expect(await browser.send("POST", PATH, sent, { headers: { "sec-fetch-site": "cross-site" } }))
       .toEqual({ status: 403, body: { error: "origin_forbidden" } });
-    expect(await browser.send("POST", "/v1/web/search", { shop: "pilot:sample", q: "a" }))
-      .toEqual({ status: 405, body: { error: "method_not_allowed" } });
-    expect(await browser.send("GET", at)).toEqual({ status: 401, body: { error: "signed_out", emailSignIn: true } });
+    // A POST with no origin is refused as every change is; a GET (and so a query in a URL) is 405 and reads no query.
+    expect(await browser.send("POST", PATH, sent, { headers: { origin: "" } })).toMatchObject({ status: 403 });
+    for (const query of ["", "?q=a", `?shop=${enc("pilot:sample")}&q=a`]) {
+      expect(await browser.send("GET", `${PATH}${query}`)).toEqual({ status: 405, body: { error: "method_not_allowed" } });
+    }
+    expect(await browser.send("POST", `${PATH}?q=a`, sent)).toEqual({ status: 400, body: { error: "invalid_request" } });
+    expect(await browser.send("POST", PATH, sent)).toEqual({ status: 401, body: { error: "signed_out", emailSignIn: true } });
   });
 
   it("counts in CHAT_LIMITER before anything is read", async () => {
     const browser = new Browser();
     const ip = freshIp();
-    for (let i = 0; i < 60; i++) expect((await browser.send("GET", path("pilot:x", "q=a"), undefined, { ip })).status).toBe(401);
-    expect(await browser.send("GET", path("pilot:x", "q=a"), undefined, { ip })).toEqual({ status: 429, body: { error: "rate_limited" } });
+    for (let i = 0; i < 60; i++) expect((await browser.send("POST", PATH, body("pilot:x", "q=a"), { ip })).status).toBe(401);
+    expect(await browser.send("POST", PATH, body("pilot:x", "q=a"), { ip })).toEqual({ status: 429, body: { error: "rate_limited" } });
   });
 
   it("searches the owner's shop and the helped shop with each one's own role, and takes only its own keys", async () => {
@@ -409,26 +486,35 @@ describe("GET /v1/web/search", () => {
     expect((await browser.send("POST", "/v1/web/shops", {})).status).toBe(200);
     expect([...browser.jar.keys()].filter((name) => name.startsWith(SHOP_COOKIE_PREFIX))).toHaveLength(2);
 
-    const mine = await browser.send("GET", path(owned.tenant, "q=MANGO&scope=chat&limit=5"));
+    const mine = await browser.send("POST", PATH, body(owned.tenant, "q=MANGO&scope=chat&limit=5"));
     expect(mine.status).toBe(200);
     expect((mine.body.hits as { kind: string }[]).map((hit) => hit.kind).sort()).toEqual(["message", "thread"]);
-    const theirs = await browser.send("GET", path(helped.tenant, "q=mango"));
+    const theirs = await browser.send("POST", PATH, body(helped.tenant, "q=mango"));
     expect((theirs.body.hits as { kind: string; id: string }[]).map((hit) => [hit.kind, hit.id]))
       .toEqual([["approval", reply.actionId]]);
-    expect(await browser.send("GET", path(helped.tenant, "q=mango&scope=chat"))).toEqual({ status: 403, body: { error: "owner_only" } });
-    expect(await browser.send("GET", path(owned.tenant, "q=mango&tenant=pilot%3Aother")))
+    expect(await browser.send("POST", PATH, body(helped.tenant, "q=mango&scope=chat"))).toEqual({ status: 403, body: { error: "owner_only" } });
+    expect(await browser.send("POST", PATH, body(owned.tenant, "q=mango", { tenant: "pilot:other" })))
       .toEqual({ status: 400, body: { error: "invalid_request" } });
-    expect(await browser.send("GET", path(owned.tenant, "q=mango&role=owner")))
+    expect(await browser.send("POST", PATH, body(owned.tenant, "q=mango", { role: "owner" })))
       .toEqual({ status: 400, body: { error: "invalid_request" } });
-    expect(await browser.send("GET", path(owned.tenant, "q=mango&q=rice")))
-      .toEqual({ status: 400, body: { error: "invalid_request" } });
-    expect(await browser.send("GET", path(owned.tenant, "q="))).toEqual({ status: 400, body: { error: "invalid_query" } });
+    expect(await browser.send("POST", PATH, { shop: owned.tenant })).toEqual({ status: 400, body: { error: "invalid_request" } });
+    expect(await browser.send("POST", PATH, body(owned.tenant, "q="))).toEqual({ status: 400, body: { error: "invalid_query" } });
+
+    // The words are in no URL the Worker builds, the web route's inner request included, and no log line holds them.
+    const built = await urlsBuilt(async () => {
+      const found = await browser.send("POST", PATH, body(owned.tenant, "q=mango%20sticky&scope=chat"));
+      expect((found.body.hits as unknown[]).length).toBe(1);
+    });
+    expect(built).toContain("/chat/search");
+    expect(built).toContain("/v1/search");
+    expect(built).not.toMatch(/mango|sticky/);
   });
 });
 
 it("answers 404 for a person's own sign-in, which is no shop", async () => {
   const person = await lifted(`solo-${crypto.randomUUID()}@baanmali.example`);
-  const answered = await call("/v1/search?q=a", { headers: person.headers });
+  const answered = await call("/v1/search", { method: "POST", headers: { ...person.headers, "content-type": "application/json" },
+    body: JSON.stringify({ q: "a" }) });
   expect(answered.status).toBe(404);
   expect(await answered.json()).toEqual({ error: "not_found" });
 });

@@ -77,7 +77,7 @@ export const SIGN_IN_COOKIE = "__Host-manut-sign-in";
 export const ACCESS_COOKIE = "__Host-manut-access";
 export const SHOP_COOKIE_PREFIX = "__Host-manut-shop-";
 export const WEB_ACCOUNT_DELETION_PATH = "/v1/web/account/deletion";
-/// The web app's search (item 348a). The Worker's ingress gate counts it in `CHAT_LIMITER` with `GET /v1/search`.
+/// The web app's search (item 348a). The Worker's ingress gate counts it in `CHAT_LIMITER` with `POST /v1/search`.
 export const WEB_SEARCH_PATH = "/v1/web/search";
 
 /// Whether a path is the web app's chat proxy: `/v1/web/chat` and everything under `/v1/web/chat/`. The Worker's ingress
@@ -320,7 +320,15 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
   ["/v1/web/budget", { GET: { innerPath: "/v1/budget", query: [], target: callBudget } }],
 
   // Search (item 348a): the words, the scope and the limit, and nothing else.
-  [WEB_SEARCH_PATH, { GET: { innerPath: SEARCH_PATH, query: ["q", "scope", "limit"], target: callSearch } }],
+  // The words travel in the body, never the URL: Cloudflare's request logs keep each URL. A GET is refused (405).
+  [WEB_SEARCH_PATH, {
+    POST: {
+      method: "POST",
+      innerPath: SEARCH_PATH,
+      keys: { allowed: ["q", "scope", "limit"], required: ["q"] },
+      target: callSearch,
+    },
+  }],
 
   // Vault sign-ins and outposts (owner Connections)
   ["/v1/web/vault/sign-ins", {

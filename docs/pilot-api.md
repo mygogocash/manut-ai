@@ -3626,7 +3626,7 @@ settle-once rules run identically to the desktop.
 | `POST /v1/web/memory/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/memory/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/memory/forget` | `{ shop, id, approval }` | `POST /v1/memory/forget` (owner only; approval-core step 3) |
 | `GET /v1/web/budget` | `?shop=` | `GET /v1/budget` (owner, or helper with `sales` grant; integer satang) |
-| `GET /v1/web/search` | `?shop=&q=[&scope=&limit=]` | `GET /v1/search` (owner; a helper the waiting approvals alone; "Search", below) |
+| `POST /v1/web/search` | `{ shop, q[, scope, limit] }` | `POST /v1/search` (owner; a helper the waiting approvals alone; "Search", below). The words ride in the body, never the URL; a `GET` is 405 |
 | `GET /v1/web/vault/sign-ins` | `?shop=` | `GET /v1/vault/sign-ins` (owner only) |
 | `POST /v1/web/vault/sign-ins` | `{ shop, site, origins, username, password, members }` | `POST /v1/vault/sign-ins` (owner only) |
 | `POST /v1/web/vault/sign-ins/password` | `{ shop, signInId, password }` | `POST /v1/vault/sign-ins/password` (owner only) |
@@ -4240,16 +4240,20 @@ wait for the owner's go.
 The shop's full-text search (item 348a; `apps/api/src/search.ts`, `search-match.ts`, `chat-store.ts` `searchChat`), for the
 phone's Search overlay (item 340). The Mac's own search over the remote channel is slice b.
 
-`GET /v1/search?q=&scope=&limit=` with a shop session (an owner session, the shop's own session, or a helper session), and
-the same through the web app's cookies as `GET /v1/web/search?shop=&q=&scope=&limit=` ("The web app's session", above).
+`POST /v1/search` with a shop session (an owner session, the shop's own session, or a helper session) and a JSON body of
+exactly `{ q, scope?, limit? }` (at most 16 KiB), and the same through the web app's cookies as `POST /v1/web/search` with
+`{ shop, q, scope?, limit? }` ("The web app's session", above; a POST, so its origin rule applies). The words are in the
+body and never in a URL, because Cloudflare's request logs keep each request's URL. A `GET` on either path is 405
+`method_not_allowed` and its query is never read; any query string on the `POST` is 400 `invalid_request`.
 
-| Query | Meaning |
+| Body field | Meaning |
 | --- | --- |
-| `q` | Required. The words, trimmed: 1 to 100 characters (code points). |
+| `q` | Required string. The words, trimmed: 1 to 100 characters (code points). |
 | `scope` | `all` (when absent), `approvals`, `chat`, `routines` or `memory`. |
-| `limit` | 1 to 50, 20 when absent: the most hits of every kind together. |
+| `limit` | Integer 1 to 50, 20 when absent: the most hits of every kind together. |
 
-Any other key, a key given twice, or `shop`, `tenant` or `role` is 400 `invalid_request`.
+Any other key, or a `q` that is not a string, is 400 `invalid_request`; a body that is not JSON is 400 `invalid_json` and one
+over the cap 413. Through the web route `shop` is the only extra key, and `tenant` or `role` is refused.
 
 **What each role searches.** Exactly what its reads show today, through the same code:
 
@@ -4295,15 +4299,15 @@ between I/O, so the two counts are what bind). Stopping there with history unrea
 not partial. The approvals, routines and memory are a few records each. No index is kept: the arithmetic and the reasons are
 in `docs/decisions/348a-search-api.md`.
 
-**Never kept.** The words go from the query to the shop's object in a request body, never in a URL the Worker builds, and are
-written to no record, audit entry or log line; a search writes no audit entry. Cloudflare's own request logs for the Worker
-(`observability` in `wrangler.jsonc`) record the URL of the incoming `GET`, query included: see the decision file.
+**Never kept.** The words come in a body, go to the shop's object in a body, and appear in no URL the Worker receives, builds
+or hands on (the web route's inner request included), so Cloudflare's request logs, which keep each URL, never hold them. They
+are written to no record, audit entry or log line; a search writes no audit entry.
 
 **Limits.** Every try at `/v1/search` or `/v1/web/search`, any method, counts against `CHAT_LIMITER` (60 a minute per source
 address, the chat's bucket) before the session is read: 429 `rate_limited` with `retry-after: 60`, 503
 `rate_limit_unavailable`.
 
 Errors, in order: 429 and 503 from the door; 401 `unauthorized`, `removed` or `unlinked`, 503 `people_unavailable`; 405
-`method_not_allowed`; 400 `invalid_request`, `query_too_long` (with `maxChars`), `invalid_query` (no words), `invalid_scope`,
+`method_not_allowed` (any method but POST); 400 `invalid_request`, `invalid_json`, `query_too_long` (with `maxChars`), `invalid_query` (no words), `invalid_scope`,
 `invalid_limit`; 403 `owner_only`; 404 `not_found` for a person's own sign-in, which is no shop; 503 `search_unavailable` when
 any source cannot be read, never an answer that quietly leaves a kind out. Every answer is `cache-control: no-store`.

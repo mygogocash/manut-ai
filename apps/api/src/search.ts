@@ -1,6 +1,6 @@
-/// The shop's full-text search (item 348a; docs/pilot-api.md, "Search"): `GET /v1/search?q=&scope=&limit=` with a shop session
-/// finds the words asked for in what that session may read, and answers each place they appear with a short masked snippet
-/// and what it opens. The phone's Search overlay (item 340) calls it through `GET /v1/web/search` (web-session.ts).
+/// The shop's full-text search (item 348a; docs/pilot-api.md, "Search"): `POST /v1/search` with `{ q, scope?, limit? }` and a
+/// shop session finds the words asked for in what that session may read, and answers each place they appear with a short masked snippet
+/// and what it opens. The phone's Search overlay (item 340) calls it through `POST /v1/web/search` (web-session.ts).
 ///
 /// What each role searches. Exactly what its reads show today, read through the same code:
 /// - the owner (the shop's own session or an owner session): the waiting approvals as `GET /v1/approvals?state=open` lists
@@ -16,12 +16,13 @@
 /// shop's object scans it with fixed bounds (chat-store.ts, `searchChat`) and says `partial: true` when it stopped at one
 /// with history left unread, so the screen can say it shows recent results.
 ///
-/// What is never kept. The words asked for are read from the query, folded, and sent to the shop's object in a request's
-/// body, never in a URL it builds; they are written to no record, no audit entry and no log line, and a read writes no audit
+/// What is never kept. The words asked for come in the request's body, never its URL (Cloudflare's request logs keep each
+/// URL), are folded, and go to the shop's object in a body too, never in a URL the Worker builds; they are written to no record, no audit entry and no log line, and a read writes no audit
 /// entry at all. Every snippet is cut from text the app's one masker has masked (search-match.ts).
 
 import { listApprovals } from "./approvals";
 import { SEARCH_MAX_HITS, type ChatSearchHit } from "./chat-store";
+import { readJsonBody } from "./body";
 import { callerOf, queryNamesSession, readShop, type Caller, type PeopleEnv } from "./people";
 import { foldQuery, MAX_QUERY_CHARS, snippetOf } from "./search-match";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
@@ -32,8 +33,10 @@ export type SearchEnv = PeopleEnv & Pick<TenantDataEnv, "TASK" | "TENANT">;
 const SCOPES = ["all", "approvals", "chat", "routines", "memory"] as const;
 type Scope = (typeof SCOPES)[number];
 const DEFAULT_LIMIT = 20;
-/// The query keys this route reads. Any other, or one given twice, is refused.
-const QUERY_KEYS = ["q", "scope", "limit"];
+/// The body keys this route reads: `q` is required, the others optional, and no other is read. The body is as small as the
+/// other small reads' (a query is at most 100 characters, a few hundred bytes of UTF-8 at most).
+const BODY_KEYS = ["q", "scope", "limit"];
+const MAX_BODY_BYTES = 16 * 1024;
 /// How many string fields of an approval's detail are read, and how many characters of them in all: a detail is a reply's
 /// text, a form's values or a month's sheet, and this keeps one strange detail from costing more than a message does.
 const DETAIL_FIELDS = 64;
@@ -71,28 +74,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /// A hit before its time is written, so hits of every kind sort on one number.
 type Found = Omit<SearchHit, "at"> & { atMs: number; waiting?: true };
 
-/// `GET /v1/search`. Answers null for any other path. The order every session route keeps: the ingress limit (in the
-/// Worker's gate, before this runs), who is asking (401 or 503), the method (405), the query (400), the role against the
-/// scope (403 `owner_only`), and only then a read.
+/// `POST /v1/search`. Answers null for any other path. The order every session route keeps: the ingress limit (in the
+/// Worker's gate, before this runs), who is asking (401 or 503), the method (405, with no body or query read), the body
+/// (400, 413), the role against the scope (403 `owner_only`), and only then a read. The URL must carry no query at all:
+/// the words belong in the body, and a `GET` that put them in the URL is refused without looking at them.
 export async function searchRoute(request: Request, url: URL, env: SearchEnv): Promise<Response | null> {
   if (url.pathname !== SEARCH_PATH) return null;
   const caller = await callerOf(request, env);
   if (caller instanceof Response) return withNoStore(caller);
-  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-  const names = [...url.searchParams.keys()];
-  if (queryNamesSession(url) || names.some((name) => !QUERY_KEYS.includes(name)) || new Set(names).size !== names.length) {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (queryNamesSession(url) || url.search !== "") return json({ error: "invalid_request" }, 400);
+  const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+  if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+  const body = parsed.value;
+  if (!isRecord(body) || !("q" in body) || !Object.keys(body).every((key) => BODY_KEYS.includes(key)) ||
+      typeof body.q !== "string") {
     return json({ error: "invalid_request" }, 400);
   }
-  const query = (url.searchParams.get("q") ?? "").trim();
+  const query = body.q.trim();
   if ([...query].length > MAX_QUERY_CHARS) return json({ error: "query_too_long", maxChars: MAX_QUERY_CHARS }, 400);
   const needle = foldQuery(query);
   if (needle === "") return json({ error: "invalid_query" }, 400);
-  const scopeText = url.searchParams.get("scope") ?? "all";
-  if (!(SCOPES as readonly string[]).includes(scopeText)) return json({ error: "invalid_scope" }, 400);
-  const scope = scopeText as Scope;
-  const limitText = url.searchParams.get("limit");
-  const limit = limitText === null ? DEFAULT_LIMIT : Number(limitText);
-  if ((limitText !== null && !/^\d{1,2}$/.test(limitText)) || limit < 1 || limit > SEARCH_MAX_HITS) {
+  const scopeValue = body.scope ?? "all";
+  if (typeof scopeValue !== "string" || !(SCOPES as readonly string[]).includes(scopeValue)) {
+    return json({ error: "invalid_scope" }, 400);
+  }
+  const scope = scopeValue as Scope;
+  const limit = body.limit ?? DEFAULT_LIMIT;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > SEARCH_MAX_HITS) {
     return json({ error: "invalid_limit" }, 400);
   }
   if (caller.role === "helper" && scope !== "all" && scope !== "approvals") return json({ error: "owner_only" }, 403);
