@@ -10,9 +10,11 @@
 //
 // Before a Mac is paired there is no chat to open: the bare frame holds the Your Mac page's pairing screen, as before.
 // The Your Mac page itself (pairing, the Macs and their controls) is the host's (host.tsx `YourMac`).
-import type { MacBackend } from "@manut/machine-client";
+import type { MacBackend, MacRemote } from "@manut/machine-client";
 import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-kit";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ChatTitle } from "../chat/ChatTitle";
+import { isCompanion } from "../chat/model";
 import { useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
 import { MobileShell, PracticePill, type PracticeNote } from "../shell/MobileShell";
@@ -22,7 +24,8 @@ import { AskSheet } from "./AskSheet";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
 import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
-import { NewChatIcon } from "./icons";
+import { voiceWords } from "../voiceui/words";
+import { CallIcon, NewChatIcon, VoiceIcon } from "./icons";
 import {
   EDGE_PX,
   chatLive,
@@ -38,7 +41,9 @@ import {
   type ChatPlace,
   type PhoneChat,
 } from "./model";
-import { HomePage, ManutPage, MorePage, NeedsPage, NewPage } from "./Pages";
+import { ManutPage, MorePage, NeedsPage, NewPage } from "./Pages";
+import { HomeComposer, composerState } from "../screens/home";
+import { PhoneHome } from "../screens/home/PhoneHome";
 import "./frame.css";
 
 /** How long the app waits for every Mac's chats before it opens on what it has: a Mac that is slow to answer does not keep a
@@ -106,12 +111,16 @@ function manutPage(chats: readonly PhoneChat[]): Page {
   return chat ? { kind: "chat", place: placeOf(chat) } : { kind: "manut" };
 }
 
+/** Whether voice may take part in a chat: it is a chat this phone may send to (the grant floor, item 342b), as the composer's
+ *  own test says. Voice never decides an ask; this only says whether a microphone and a Call button are shown. */
+const mayTalk = (remote: MacRemote | undefined, chat: string): boolean => remote !== undefined && chat.startsWith("agent:") && remote.may("send");
+
 export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = Date.now, bar, unpaired }: FrameProps) {
   const m = s.mac;
   const f = words.frame;
   const shellWords = shellWordsOf(f);
   const machines = useMachines(backend);
-  const { YourMac, pinnedTabs, start } = useMobileHost();
+  const { YourMac, pinnedTabs, start, voice } = useMobileHost();
   const wide = useWide();
   const keyboard = useKeyboardInset();
   const now = useNow(clock);
@@ -122,6 +131,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const [sheet, setSheet] = useState<{ place: ChatPlace; ask: string } | null>(null);
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
   const [patient, setPatient] = useState(false);
+  // Call (item 346b): voice mode on the Manut chat. The shell's top-right button sets it; the chat on screen runs it.
+  const [calling, setCalling] = useState(false);
   const frame = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   // Where the focus goes after the next render: the page's title when a page was opened (so a screen reader says where it
@@ -220,6 +231,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     }
     if (sheet) setShown((was) => rememberSheet(was, sheetKey(sheet.place, sheet.ask)));
     refocus.current = "title";
+    setCalling(false);
     setSheet(null);
     setStack(next);
     setMenu(false);
@@ -277,6 +289,19 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   }
 
   const canStart = entries.some((e) => e.remote.may("start"));
+  // Voice (item 346b) is shown only where the host has an engine and the person may send. Home's Voice goes to the Manut chat
+  // and starts voice mode there; Call is the same on the Manut tab's chat. Neither is shown where that chat cannot be sent to.
+  const manutTarget = manutPage(chats);
+  const manutRemote = manutTarget.kind === "chat" ? entries.find((e) => e.id === manutTarget.place.host)?.remote : undefined;
+  const voiceFromHome = voice != null && manutTarget.kind === "chat" && mayTalk(manutRemote, manutTarget.place.chat);
+  const onManut = stack !== null && tabOf(stack[0], pinnedIds) === "manut";
+  const callHere =
+    voice != null && onManut && page?.kind === "chat" && remote !== null && view?.phase === "paired" && view.open?.view.chat === page.place.chat && mayTalk(remote, page.place.chat);
+  const startVoice = () => {
+    // After moveTo, which clears the flag: the chat opens with voice mode asked for.
+    onTab("manut");
+    setCalling(true);
+  };
   const row = place ? chats.find((c) => samePlace(placeOf(c), place)) : undefined;
   const heading =
     page?.kind === "chat"
@@ -302,18 +327,18 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     );
   } else if (page.kind === "chat") {
     content = remote ? (
-      <ChatPage key={`${page.place.host}\n${page.place.chat}`} s={s} words={f} remote={remote} place={page.place} now={now} />
+      <ChatPage key={`${page.place.host}\n${page.place.chat}`} s={s} words={f} remote={remote} place={page.place} now={now} companion={isCompanion(page.place.chat)} {...(onManut ? { call: { on: calling, set: setCalling } } : {})} />
     ) : (
       <div className="pf-scroll" />
     );
   } else if (page.kind === "home") {
-    content = <HomePage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
+    content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {
     content = <MorePage machines={machines} now={clock} />;
   } else if (page.kind === "new") {
-    content = <NewPage m={m} machines={machines} done={() => go({ kind: "manut" })} />;
+    content = <NewPage m={m} machines={machines} done={() => go({ kind: "manut" })} message={page.message} />;
   } else {
     // `patient` ends the wait for the first page and nothing else: the loading lines follow the Macs' lists, however late.
     content = <ManutPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
@@ -326,18 +351,33 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       tab={stack ? tabOf(stack[0], pinnedIds) : null}
       onTab={onTab}
       pinnable={(id) => Object.hasOwn(PINNABLE, id)}
-      title={heading}
+      // A chat has no bar: its name floats at the top centre over the one blur the thread scrolls under (item 338).
+      title={page?.kind === "chat" ? <ChatTitle companion={isCompanion(page.place.chat)} name={f["phone.manut"]} title={heading} /> : heading}
+      float={page?.kind === "chat"}
       titleRef={title}
       back={back}
       menu={modal ? { open: menu, controls: drawerId, onOpen: () => setMenu(true) } : null}
       action={
-        canStart ? (
+        // Home's top right is Voice (item 346b), where voice can talk to the Manut chat; a Manut chat's is Call. Elsewhere it is
+        // New chat, which is also in the drawer and More and is Home's pill.
+        page?.kind === "home" && voiceFromHome ? (
+          <Button kind="icon" label={voiceWords.voice} className="ps-round" onClick={startVoice} testId="home-voice">
+            <VoiceIcon />
+          </Button>
+        ) : callHere ? (
+          <Button kind="icon" label={calling ? voiceWords.endCall : voiceWords.call} className="ps-round" aria-pressed={calling} onClick={() => setCalling(!calling)} testId="chat-call">
+            <CallIcon />
+          </Button>
+        ) : canStart && page?.kind !== "chat" ? (
           <Button kind="icon" label={f["phone.newChat"]} className="ps-round" onClick={() => go({ kind: "new" })} testId="phone-new">
             <NewChatIcon />
           </Button>
         ) : null
       }
       practice={pill}
+      // Home's composer pill, or its one line saying why there is none, sits in the shell's slot above the tab bar. No other
+      // page has one yet (the chat keeps its own foot until item 338).
+      pill={page?.kind === "home" ? <HomeComposer words={f} state={composerState(canStart)} mic={voice != null} onStart={(message) => go(message === undefined ? { kind: "new" } : { kind: "new", message })} /> : null}
       notes={bar}
       keyboard={keyboard}
       wide={wide}

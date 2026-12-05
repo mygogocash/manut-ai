@@ -3,20 +3,31 @@
 // styles only the kit's own `k-` and `ui-` classes.
 import "@manut/ui-kit/controls.css";
 import type { MacBackend } from "@manut/machine-client";
+import { Button } from "@manut/ui-kit";
 import { MobileHostProvider, type MobileHost, type YourMacProps } from "@manut/mobile-ui";
+import { webSpeechVoice } from "@manut/mobile-ui/voice";
 import {
+  CallIcon,
+  ChatTitle,
   HomeIcon,
+  HomeScreen,
   MemberFace,
   MobileShell,
   MoreIcon,
   NeedsIcon,
   ShellDrawer,
+  VoiceIcon,
+  greetName,
+  partOfDay,
   useKeyboardInset,
   useWide,
+  voiceWords,
   type DrawerRow,
+  type HomeCard,
   type TabId,
 } from "@manut/mobile-ui/shell";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { companionShopOf, ManutThread, type ManutThreadProps } from "./ManutThread";
 import { MacTab } from "./mac/MacTab";
 import type { PracticeBackend } from "./mac/practice";
 import type { AppStrings } from "./strings";
@@ -33,6 +44,15 @@ import type { AppStrings } from "./strings";
 
 /// Where the shell is: a view of the app, or More, which only the shell has.
 export type ShellView = "today" | "needs" | "chat" | "shops" | "mac" | "more";
+
+/// What Home shows of the signed-in person's workspaces (item 337): their name where a workspace holds it, how many requests
+/// wait with the oldest one's line, and whether the first read of them has come back.
+export interface ShellHome {
+  name: string | null;
+  waiting: number;
+  oldest: string | null;
+  read: boolean;
+}
 
 /// The page each view was opened from, for its Back button. A tab's root has none.
 const PARENT: Partial<Record<ShellView, ShellView>> = { needs: "today", shops: "more", mac: "more" };
@@ -56,29 +76,43 @@ export interface OwnerShellProps {
   practice: string | null;
   /// The offline note the app shows over its pages, or nothing.
   notes?: ReactNode;
-  /// The view's own content, as the app draws it without the shell. More is the shell's own.
+  /// The view's own content, as the app draws it without the shell. More and, signed in, Home are the shell's own.
   body: ReactNode;
+  /// What Home draws from (signed in only); the other views read none of it.
+  home?: ShellHome | null;
   mac: { backend: MacBackend; practice: PracticeBackend | null };
+  /// The Manut tab's conversation and the requests in it (item 342), for a signed-in person; null otherwise, when the
+  /// Chat view shows the app's Chat view as before.
+  thread?: Omit<ManutThreadProps, "s"> | null;
 }
 
 /// The web's MobileHost: its Your Mac tab, with its own words, backend and Practice mode. No pinned tabs yet (item 335c's
 /// store keeps them) and no starting place (the web's pushes open the app on its address).
-function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null): MobileHost {
+function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null, voice: ReturnType<typeof webSpeechVoice>): MobileHost {
   function YourMac({ machines, chats, now }: YourMacProps) {
     return <MacTab s={s} backend={backend} machines={machines} {...(chats === undefined ? {} : { chats })} practice={practice} now={now} />;
   }
-  return { YourMac };
+  // The browser's speech (item 346b): none where the browser cannot listen, and then no microphone, Voice or Call shows.
+  return { YourMac, voice, voicePlatform: "web" };
 }
 
-export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, mac }: OwnerShellProps) {
+export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, home, mac, thread = null }: OwnerShellProps) {
   const w = s.shell;
   const wide = useWide();
   const keyboard = useKeyboardInset();
   const drawerId = useId();
   const [menu, setMenu] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
-  const host = useMemo(() => webHost(s, mac.backend, mac.practice), [s, mac.backend, mac.practice]);
+  const voice = useMemo(() => webSpeechVoice(), []);
+  const host = useMemo(() => webHost(s, mac.backend, mac.practice, voice), [s, mac.backend, mac.practice, voice]);
   const drawerOpen = !wide && menu;
+  // Voice (item 346b): Call is voice mode on the Manut view's conversation, and Home's Voice opens that view with it on. Both
+  // are shown only where the browser can listen and the person owns a workspace whose conversation they may send to.
+  const [calling, setCalling] = useState(false);
+  const mayTalk = voice !== null && signedIn && thread !== null && thread.live && companionShopOf(thread.shops) !== null;
+  useEffect(() => {
+    if (view !== "chat") setCalling(false);
+  }, [view]);
 
   // A view opened takes the focus on its title, so a screen reader says where it is, and the drawer closes behind it.
   const first = useRef(true);
@@ -140,6 +174,25 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
   ];
   const drawerWords = { menu: w.menu, closeMenu: w.closeMenu };
 
+  // Home: the greeting, the one Needs you card (which opens the Needs you view, where each request has its own buttons) and the
+  // deck. The morning brief is item 333's, so its card says it is not on yet, as Today did. The cloud has no pill yet: a chat
+  // is started from the Manut tab (item 338).
+  const deck: HomeCard[] = [{ id: "brief", source: "brief", title: s.briefTitle, line: s.briefWaits, go: null }];
+  const homeWords = { "phone.greetNamed": w.greetNamed, "phone.homeAsk": w.homeAsk, "phone.deck": w.deck, "phone.allClear": w.allClear, "phone.needsYouCount": w.needsYouCount };
+  const homeView =
+    view === "today" && signedIn && home ? (
+      <HomeScreen
+        words={homeWords}
+        greeting={s.greeting(partOfDay(Date.now()), null)}
+        name={greetName(home.name)}
+        needs={home.waiting > 0 && home.oldest !== null ? { count: home.waiting, title: home.oldest } : null}
+        clear={home.read && home.waiting === 0}
+        deck={deck}
+        open={() => undefined}
+        openNeeds={() => go("needs")}
+      />
+    ) : null;
+
   const content =
     view === "more" ? (
       <ul className="pf-cards" data-testid="shell-more">
@@ -166,7 +219,22 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         words={w}
         tab={tabOfView(view)}
         onTab={onTab}
-        title={titleOf[view]}
+        // The Chat view is the web's own chat with Manut, the companion (item 338): Manut's face and name float at the top
+        // centre over the one blur, with no bar. For a signed-in person it holds the lifelong conversation with the requests
+        // inline (item 342, ManutThread.tsx); before signing in, the app's Chat view as before.
+        title={view === "chat" ? <ChatTitle companion name={w.manut} title={w.manut} /> : titleOf[view]}
+        float={view === "chat"}
+        action={
+          mayTalk && view === "today" ? (
+            <Button kind="icon" label={voiceWords.voice} className="ps-round" onClick={() => { go("chat"); setCalling(true); }} testId="home-voice">
+              <VoiceIcon />
+            </Button>
+          ) : mayTalk && view === "chat" ? (
+            <Button kind="icon" label={calling ? voiceWords.endCall : voiceWords.call} className="ps-round" aria-pressed={calling} onClick={() => setCalling(!calling)} testId="chat-call">
+              <CallIcon />
+            </Button>
+          ) : null
+        }
         titleRef={title}
         back={parent ? () => go(parent) : null}
         menu={wide ? null : { open: menu, controls: drawerId, onOpen: () => setMenu(true) }}
@@ -179,12 +247,17 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         sidebar={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal={false} open close={() => setMenu(false)} id={drawerId} />}
         drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} />}
       >
-        <div className="pf-scroll">
-          {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
-          <div className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
-            {content}
+        {homeView ?? (view === "chat" && thread ? (
+          // The conversation scrolls in its own scroller, read upwards a page at a time, with the composer at its foot.
+          <ManutThread s={s} {...thread} call={{ on: calling, set: setCalling }} />
+        ) : (
+          <div className="pf-scroll">
+            {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
+            <div className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
+              {content}
+            </div>
           </div>
-        </div>
+        ))}
       </MobileShell>
     </MobileHostProvider>
   );

@@ -1,0 +1,385 @@
+import type { OptionEffect } from "@manut/approval-core";
+import { Composer, useCall, type Call } from "@manut/mobile-ui/shell";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { PilotApi, WebShop } from "../api";
+import { langOf } from "../format";
+import { Loading, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../ui/owner";
+import { answeredWords, AskCard, type Tone } from "./AskCard";
+import { askId, type Outcome } from "./asks";
+import {
+  finalCompanionRefusal,
+  openCompanion,
+  readOlder,
+  sendToCompanion,
+  type CompanionMessage,
+  type CompanionRefusal,
+  type Pager,
+} from "./companion";
+import { mayAnswer, type Ask, type NeedsRead } from "./needs";
+import type { AppStrings } from "./strings";
+
+/// The Manut tab on `/app/` with the mobile shell (item 342, Gate G4): the shop's one lifelong conversation with Manut, and
+/// in it, at the time each was asked, the requests that wait for the person across their workspaces.
+///
+/// - The conversation is the owned workspace's companion (companion.ts): the newest page first, earlier pages read as the
+///   person scrolls up, across a segment's start with nothing drawn between, so a rollover is never seen. The view keeps
+///   the reader's place when earlier messages arrive above them.
+/// - A request is the same settle-once card Needs you shows (AskCard.tsx), answered only by its own Approve and Decline,
+///   through the one road `/app/` answers by (OwnerApp.tsx `answer`, needs.ts `decideAsk`: the option the person chose and
+///   the revision they saw, through the shop's own session and approval-core's rules). Nothing else here answers one:
+///   scrolling, a swipe, the page drawing again or being opened again sends nothing. A card settled elsewhere shows how it
+///   was settled, from the shop's own record (`answeredWords`), or from the decision route's answer if the person pressed
+///   a button after someone else had answered.
+/// - A helper may pass on to the owner a request they may not decide, with a note (`POST /v1/web/approvals/{id}/pass-on`).
+///   It decides nothing: the card stays as it was, and says it was passed on.
+///
+/// Nothing is kept beyond the page's memory.
+
+type Answered = { outcome: Outcome; tone: Tone; text: string };
+
+export type ManutThreadProps = {
+  s: AppStrings;
+  api: PilotApi;
+  shops: readonly WebShop[];
+  needs: NeedsRead | null;
+  /// What the person's answers here came to, by ask id (OwnerApp.tsx).
+  answered: ReadonlyMap<string, Answered & { ask: Ask }>;
+  busy: { ask: string; effect: OptionEffect } | null;
+  /// Whether anything may be sent now: false offline, when what is shown may have changed.
+  live: boolean;
+  onAnswer: (ask: Ask, effect: OptionEffect) => void;
+  /// After a request was passed on: read what waits again, so its card shows the note.
+  onPassedOn: () => void;
+  now?: number;
+  /// Call's flag (item 346b): the shell's top-right button sets it, and voice mode runs on this conversation.
+  call?: Call;
+};
+
+/// One entry of the timeline.
+type Item =
+  | { at: number; key: string; message: CompanionMessage }
+  | { at: number; key: string; ask: Ask; settled: boolean };
+
+/// A message on its way, or one that did not go.
+type Pending = { key: number; text: string; state: "sending" | "failed"; why: CompanionRefusal | null };
+
+/// The messages and requests in time order, oldest first, a message before a request of the same moment. A waiting request
+/// is always shown, even one older than every message read so far; a settled one only within what has been read, so an old
+/// one never sits above messages not yet read.
+export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRead | null, answered: ReadonlyMap<string, Answered & { ask: Ask }>, done: boolean): Item[] {
+  const items: Item[] = messages.map((message) => ({ at: message.at, key: `m:${message.key}`, message }));
+  const seen = new Set<string>();
+  const add = (ask: Ask, settled: boolean) => {
+    const id = `${ask.shop.id}/${ask.approval.record.request.id}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+    items.push({ at: ask.approval.record.request.createdAt, key: `a:${id}`, ask, settled });
+  };
+  if (needs?.ok) {
+    for (const ask of needs.asks) add(ask, false);
+    // Answered here since the last read: still a card, with what the answer came to.
+    for (const one of answered.values()) add(one.ask, false);
+    const from = done || messages.length === 0 ? Number.NEGATIVE_INFINITY : messages[0]!.at;
+    for (const ask of needs.recent) if (ask.approval.record.request.createdAt >= from) add(ask, true);
+  }
+  return items.toSorted((a, b) => a.at - b.at || Number("ask" in a) - Number("ask" in b));
+}
+
+/// The owned workspace whose companion this is: the first one the person owns that is open now.
+export const companionShopOf = (shops: readonly WebShop[]): WebShop | null => shops.find((shop) => shop.role === "owner" && shop.ready) ?? null;
+
+export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, now = Date.now(), call }: ManutThreadProps) {
+  const w = s.companion;
+  const shop = companionShopOf(shops);
+  const [pager, setPager] = useState<Pager | null>(null);
+  const [problem, setProblem] = useState<CompanionRefusal | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [pending, setPending] = useState<readonly Pending[]>([]);
+  const pagerNow = useRef<Pager | null>(null);
+  pagerNow.current = pager;
+  const scroller = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  /// Where the reader was before earlier messages arrived above them: the scroller's height and position then.
+  const anchor = useRef<{ height: number; top: number } | null>(null);
+  const nextKey = useRef(0);
+  const shopId = shop?.id ?? null;
+
+  // Opening the tab reads the conversation once; a workspace changing reads it again.
+  useEffect(() => {
+    if (!shopId) return;
+    let gone = false;
+    setPager(null);
+    setProblem(null);
+    void openCompanion(api, shopId).then((read) => {
+      if (gone) return;
+      if (read.ok) setPager(read.value);
+      else setProblem(read.why);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [api, shopId]);
+
+  const older = useCallback(() => {
+    const was = pagerNow.current;
+    if (!shopId || !was || was.done || loadingOlder) return;
+    const el = scroller.current;
+    anchor.current = el ? { height: el.scrollHeight, top: el.scrollTop } : null;
+    setLoadingOlder(true);
+    void readOlder(api, shopId, was).then((read) => {
+      setLoadingOlder(false);
+      if (!read.ok) {
+        anchor.current = null;
+        return;
+      }
+      // Earlier messages go above whatever is held now, a message sent meanwhile included.
+      setPager((current) => {
+        if (!current) return read.value;
+        const held = new Set(current.messages.map((one) => one.key));
+        const added = read.value.messages.filter((one) => !held.has(one.key));
+        return { ...read.value, messages: [...added, ...current.messages], live: current.live };
+      });
+    });
+  }, [api, shopId, loadingOlder]);
+
+  const send = (text: string, again?: Pending) => {
+    const was = pagerNow.current;
+    if (!shopId || !was) return;
+    const key = again?.key ?? nextKey.current++;
+    atEnd.current = true;
+    setPending((list) => (again ? list.map((one) => (one.key === key ? { ...one, state: "sending", why: null } : one)) : [...list, { key, text, state: "sending", why: null }]));
+    void sendToCompanion(api, shopId, text, was).then((read) => {
+      if (!read.ok) {
+        setPending((list) => list.map((one) => (one.key === key ? { ...one, state: "failed", why: read.why } : one)));
+        return;
+      }
+      setPending((list) => list.filter((one) => one.key !== key));
+      setPager((current) => {
+        if (!current) return read.value;
+        const held = new Set(current.messages.map((one) => one.key));
+        const added = read.value.messages.filter((one) => !held.has(one.key));
+        return { ...current, messages: [...current.messages, ...added], live: read.value.live };
+      });
+    });
+  };
+
+  const items = timelineOf(pager?.messages ?? [], needs, answered, pager?.done ?? false);
+  const lastKey = `${items.at(-1)?.key ?? ""}/${pending.map((one) => `${one.key}${one.state}`).join(",")}`;
+
+  // Earlier messages keep the reader where they were; anything new at the end follows them if they were at the end.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (anchor.current) {
+      el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
+      anchor.current = null;
+      return;
+    }
+    if (atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [pager?.messages.length, lastKey]);
+
+  const onScroll = () => {
+    const el = scroller.current;
+    if (!el) return;
+    atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 80;
+    if (el.scrollTop < 160) older();
+  };
+
+  // Voice mode on this conversation (Call, item 346b). It reads only what is shown: a request that waits for this person's own
+  // decision (a card with buttons here, not yet answered) stops it listening and reading at once, and what it says goes through
+  // `send`, the one road, with its receipts. A request only someone else may decide (a helper's, waiting for the owner) has no
+  // buttons for this person, so it is not theirs to be told "there is something to approve" about.
+  const asking = items.some((item) => "ask" in item && !item.settled && !answered.has(askId(item.ask.approval)) && mayAnswer(item.ask));
+  const voice = useCall(
+    call,
+    {
+      running: pending.some((one) => one.state === "sending"),
+      asking,
+      answers: (pager?.messages ?? []).filter((one) => one.from !== "owner").map((one) => ({ id: one.key, text: one.text })),
+      send: (text) => send(text),
+    },
+    !!shop && !!pager && live,
+  );
+
+  const when = (ms: number) => whenText(s, new Date(ms).toISOString(), now);
+  const sending = pending.some((one) => one.state === "sending");
+
+  let lead: ReactNode = null;
+  if (!shop) lead = <p className="hint pf-flat" data-testid="companion-no-owned">{w.noOwned}</p>;
+  else if (problem) lead = <div className="banner warn" role="status" data-testid="companion-problem"><span className="grow">{w.why[problem]}</span></div>;
+  else if (!pager) lead = <Loading label={w.loading} />;
+
+  return (
+    <>
+      <div ref={scroller} className="pf-scroll pc-scroll" onScroll={onScroll} data-testid="companion-scroll">
+        <div className="pf-thread" data-style="bubble" data-testid="companion-thread" style={{ overflowWrap: "anywhere" }}>
+          {pager && !pager.done && (
+            <div style={{ display: "flex", justifyContent: "center" }}>
+              <button type="button" className="btn" style={TOUCH} onClick={older} disabled={loadingOlder} aria-busy={loadingOlder || undefined} data-testid="companion-earlier">
+                {loadingOlder ? <Pulse /> : null}
+                {w.earlier}
+              </button>
+            </div>
+          )}
+          {lead}
+          {pager && pager.messages.length === 0 && pending.length === 0 && <p className="hint pf-flat">{w.empty}</p>}
+          {items.map((item) =>
+            "message" in item ? (
+              <Bubble key={item.key} s={s} message={item.message} when={when(item.at)} />
+            ) : item.settled ? (
+              <Settled key={item.key} s={s} ask={item.ask} now={now} />
+            ) : (
+              <div key={item.key} className="pf-ask" data-testid="companion-ask">
+                <AskCard
+                  s={s}
+                  ask={item.ask}
+                  outcome={answered.get(askId(item.ask.approval)) ?? null}
+                  busy={busy?.ask === askId(item.ask.approval) ? busy.effect : null}
+                  live={live}
+                  waiting={busy !== null && busy.ask !== askId(item.ask.approval)}
+                  onAnswer={(effect) => onAnswer(item.ask, effect)}
+                  now={now}
+                  extra={passable(item.ask) ? <PassOn s={s} api={api} ask={item.ask} live={live} onPassedOn={onPassedOn} /> : null}
+                />
+              </div>
+            ),
+          )}
+          {pending.map((one) => (
+            <div key={`p${one.key}`} className="pc-out" data-receipt={one.state} data-testid="companion-outgoing">
+              <article className="pf-you" aria-label={`${w.you}, ${one.state === "sending" ? w.sending : w.notSent}`}>
+                <p className="pf-text" lang={langOf(one.text)}>{one.text}</p>
+              </article>
+              <p className="pc-receipt" role={one.state === "failed" ? "alert" : "status"} data-testid="companion-receipt">
+                {one.state === "sending" ? w.sending : w.notSent}
+                {one.why ? <span className="pc-why">{`. ${w.why[one.why]}`}</span> : null}
+              </p>
+              {one.state === "failed" && one.why !== null && !finalCompanionRefusal(one.why) && (
+                <button type="button" className="btn pc-again" style={TOUCH} disabled={sending} onClick={() => send(one.text, one)} data-testid="companion-again">
+                  {w.tryAgain}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+      {shop && pager && (
+        <footer className="pf-foot">
+          {voice.card}
+          {voice.line}
+          <div className="pf-box">
+            <div className="pf-send">
+              <Composer label={w.messageLabel} sendLabel={w.send} locked={sending || !live} send={(text) => send(text)} mic={{ asking, off: voice.on }} />
+            </div>
+          </div>
+        </footer>
+      )}
+    </>
+  );
+}
+
+/// Whether the person may pass `ask` on: a helper, on a request approval-core keeps for the owner, still waiting and not
+/// passed on already.
+function passable(ask: Ask): boolean {
+  return ask.shop.role === "helper" && !mayAnswer(ask) && ask.approval.passedOn === null && ask.approval.standing.state === "open";
+}
+
+function Bubble({ s, message, when }: { s: AppStrings; message: CompanionMessage; when: string }) {
+  const text = <p className="pf-text" lang={langOf(message.text)}>{message.text}</p>;
+  if (message.from === "owner") {
+    return (
+      <article className="pf-you" aria-label={`${s.companion.you}, ${when}`} data-message={message.key}>
+        {text}
+      </article>
+    );
+  }
+  return (
+    <article className="pf-reply pc-bubbled" aria-label={`${s.shell.manut}, ${when}`} data-message={message.key} data-style="bubble">
+      <div className="pc-bubble">{text}</div>
+    </article>
+  );
+}
+
+/// A request settled elsewhere, at the time it was asked: what it was, and how it was settled, from the shop's record.
+function Settled({ s, ask, now }: { s: AppStrings; ask: Ask; now: number }) {
+  const detail = ask.approval.record.request.detail as { text?: unknown } | undefined;
+  const words = typeof detail?.text === "string" ? detail.text : "";
+  return (
+    <div className="box" style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4 }} data-testid="companion-settled" data-ask={ask.approval.record.request.id}>
+      <span className="mut" style={{ fontSize: 12.5 }}>
+        {ask.shop.name}
+      </span>
+      {words && <span lang={langOf(words)} style={{ whiteSpace: "pre-wrap" }}>{words}</span>}
+      <span className="hint" style={{ margin: 0 }}>
+        {answeredWords(s, ask, now)}
+      </span>
+    </div>
+  );
+}
+
+/// A helper's note to the owner with a request they may not decide. Sending it decides nothing.
+function PassOn({ s, api, ask, live, onPassedOn }: { s: AppStrings; api: PilotApi; ask: Ask; live: boolean; onPassedOn: () => void }) {
+  const w = s.companion;
+  const [note, setNote] = useState("");
+  const [state, setState] = useState<"idle" | "busy" | "done" | "bad_note" | "failed">("idle");
+  const owner = ask.shop.ownerName;
+  const id = `pass-${encodeURIComponent(ask.shop.id)}-${encodeURIComponent(ask.approval.record.request.id)}`;
+  if (state === "done") {
+    return (
+      <p className="hint" role="status" style={{ margin: 0 }} data-testid="companion-passed">
+        {w.passedOn(owner)}
+      </p>
+    );
+  }
+  const submit = async () => {
+    if (state === "busy") return;
+    const trimmed = note.trim();
+    if (trimmed === "" || [...trimmed].length > 500) {
+      setState("bad_note");
+      return;
+    }
+    setState("busy");
+    try {
+      const answer = await api.webPassOn({ shop: ask.shop.id, requestId: ask.approval.record.request.id, note: trimmed });
+      if (answer.status === 200) {
+        setState("done");
+        onPassedOn();
+        return;
+      }
+      setState((answer.body as { error?: unknown } | null)?.error === "bad_note" ? "bad_note" : "failed");
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <form
+      style={{ display: "flex", flexDirection: "column", gap: 8 }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+      data-testid="companion-pass-on"
+    >
+      <label htmlFor={id} className="mut" style={{ fontSize: 13 }}>
+        {w.passOnNote(owner)}
+      </label>
+      <textarea id={id} className="input" rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} style={{ padding: "8px 10px", resize: "vertical", lineHeight: 1.5 }} />
+      {(state === "bad_note" || state === "failed") && (
+        <p className="hint" role="alert" style={{ margin: 0 }}>
+          {state === "bad_note" ? w.passOnBadNote : w.passOnFailed}
+        </p>
+      )}
+      <div>
+        <button type="submit" className="btn" style={TOUCH} disabled={state === "busy" || !live} aria-busy={state === "busy" || undefined}>
+          {state === "busy" ? (
+            <>
+              <Pulse />
+              {w.passingOn}
+            </>
+          ) : (
+            w.passOn(owner)
+          )}
+        </button>
+      </div>
+    </form>
+  );
+}

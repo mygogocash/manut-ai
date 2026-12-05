@@ -1,0 +1,18 @@
+{
+  "name": "@manut/voice",
+  "private": true,
+  "type": "module",
+  "description": "Voice for every app (items 81 and 346a): what is decided before listening, the microphone and voice mode as state machines, the engine interfaces each platform fills, and the rule that voice never answers an ask, as cases each engine's tests run. No dependencies, for the desktop, the phone and the web alike.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

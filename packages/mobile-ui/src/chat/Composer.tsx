@@ -1,0 +1,82 @@
+// The chat's composer (item 338): the shell's pill, 48 points tall, with its send button at 48 (item 335d found the Mac
+// message form's held at 44 by an inline `OWNER_TAP` style; this one is the stylesheet's alone). It is drawn only where the
+// person may send now, and it sends nothing itself: `send` hands the words to the page, which sends them through the chat's
+// `MacRemote` and keeps their receipt (ChatPage.tsx, chat/model.ts).
+//
+// On a phone Return is a new line, as in any messages app; Send is the button. With a hardware keyboard, Command or Control
+// and Return sends too.
+//
+// With `mic` given and a voice engine in the host (item 346b), a microphone sits before Send: the words heard appear in the
+// box after what was typed, and nothing is sent by itself. Typing, Send or Escape ends the listening (Escape and the
+// button keep the words), and while an ask waits in the chat (`mic.asking`) the microphone is not shown.
+import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
+import { SendIcon } from "../frame/icons";
+import { useMic, useVoiceHost } from "../voiceui/useVoice";
+import { MicButton } from "../voiceui/VoiceUi";
+import "./chat.css";
+
+/** The most a message to a coding chat may hold, as the Mac's message form allows (mac/MachineWork.tsx `SendMessage`). */
+export const MESSAGE_MAX = 32000;
+
+export function Composer({ label, sendLabel, locked, send, mic }: {
+  /** The box's name for a screen reader, and its placeholder. */
+  label: string;
+  sendLabel: string;
+  /** Something else is on its way to the Mac (a send, a passkey): the box keeps its words and waits. */
+  locked: boolean;
+  send: (text: string) => void;
+  /** Dictation (item 346b): given where the person may send; `asking` is true while a request waits in this chat. */
+  mic?: { asking: boolean; /** Voice mode runs on this chat: it holds the one microphone, so this one is not shown. */ off?: boolean };
+}) {
+  const [text, setText] = useState("");
+  const id = useId();
+  const ready = text.trim() !== "" && !locked;
+  const hosted = useVoiceHost() !== null;
+  const voice = useMic({ enabled: mic !== undefined, text, setText, asking: mic?.asking ?? false });
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!ready) return;
+    // Sending ends the listening at once; what was heard is already in the box and goes with the message.
+    voice.cancel();
+    send(text);
+    setText("");
+  };
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
+    if (e.key === "Escape" && voice.on) voice.stop();
+  };
+  const form = (
+    <form className="pc-composer" onSubmit={submit} data-testid="chat-composer">
+      <label htmlFor={id} className="k-vh">
+        {label}
+      </label>
+      <textarea
+        id={id}
+        className="pc-input"
+        rows={1}
+        value={text}
+        placeholder={label}
+        maxLength={MESSAGE_MAX}
+        onChange={(e) => {
+          // A key typed ends the listening; the words heard so far stay.
+          voice.cancel();
+          setText(e.target.value);
+        }}
+        onKeyDown={onKey}
+      />
+      {voice.available && !mic?.off && <MicButton on={voice.on} onPress={voice.press} testId="chat-mic" />}
+      <button type="submit" className="pc-send" aria-label={sendLabel} disabled={!ready} data-testid="chat-send">
+        <SendIcon />
+      </button>
+    </form>
+  );
+  // Without voice the form stands alone, as it did before item 346b.
+  if (mic === undefined || !hosted) return form;
+  return (
+    <div className="vu-box">
+      {voice.card}
+      {voice.line}
+      {form}
+    </div>
+  );
+}

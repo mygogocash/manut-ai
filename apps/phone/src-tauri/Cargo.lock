@@ -1717,6 +1717,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-manut-push",
  "tauri-plugin-manut-vault",
+ "tauri-plugin-manut-voice",
 ]
 
 [[package]]
@@ -3102,6 +3103,14 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-manut-vault"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
+name = "tauri-plugin-manut-voice"
 version = "0.1.0"
 dependencies = [
  "tauri",

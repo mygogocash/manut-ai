@@ -84,14 +84,14 @@ export function Picture({ m, remote, message, index, name }: { m: MacStrings; re
 /// New thread (part 5): a project, an agent and the first message, and the machine chip, which names the machine that
 /// will take the thread before Start and is never a silent pick. Start sends exactly what the chip showed, or says the
 /// pick changed (`startShown`).
-export function NewThread({ m, machines, close }: { m: MacStrings; machines: Machines; close: () => void }) {
+export function NewThread({ m, machines, close, message: first = "" }: { m: MacStrings; machines: Machines; close: () => void; /** The first message, where something (Home's microphone, item 346b) already has the words. */ message?: string }) {
   useEffect(() => {
     for (const e of machines.entries) void e.remote.refreshProjects();
     return () => { for (const e of machines.entries) e.remote.clearOperation(); };
   }, [machines]);
   const choices = projectChoices(machines);
   const [key, setKey] = useState<string | null>(choices[0]?.key ?? null), [agent, setAgent] = useState(""), [target, setTarget] = useState("freest");
-  const [title, setTitle] = useState(""), [message, setMessage] = useState(""), [model, setModel] = useState(""), [effort, setEffort] = useState("");
+  const [title, setTitle] = useState(""), [message, setMessage] = useState(first), [model, setModel] = useState(""), [effort, setEffort] = useState("");
   const [busy, setBusy] = useState(false), [note, setNote] = useState<string | null>(null);
   const firstKey = choices[0]?.key;
   useEffect(() => { if (key === null && firstKey) setKey(firstKey); }, [key, firstKey]);

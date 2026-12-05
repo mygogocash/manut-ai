@@ -8,7 +8,7 @@
 //
 // The design's Search and My team rows are left out: the phone has neither page, and a page a person cannot use is left
 // out of their menu, not greyed (the design system's No permission pattern). New chat shows only where a Mac lets this
-// phone start one, which the app's Answer level never does (answerOnly.ts).
+// phone start one: Work, which the app allows since item 342 (apps/phone/src/grantFloor.ts) when the Mac gives it.
 import { BrandMark, Button } from "@manut/ui-kit";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { MacStrings } from "../strings/mac";
@@ -19,7 +19,9 @@ import { useSwipe } from "./hooks";
 import { CloseIcon, MoreIcon, NeedsIcon, NewChatIcon } from "./icons";
 import { byDay, samePlace, type ChatPlace, type PhoneChat } from "./model";
 
-export type Page = { readonly kind: "chat"; readonly place: ChatPlace } | { readonly kind: "home" | "manut" | "needs" | "more" | "new" };
+export type Page = { readonly kind: "chat"; readonly place: ChatPlace } | { readonly kind: "home" | "manut" | "needs" | "more" }
+  /** New chat, with the words Home's microphone heard in its first message, where it heard any (item 346b). */
+  | { readonly kind: "new"; readonly message?: string };
 
 export const placeOf = (chat: PhoneChat): ChatPlace => ({ host: chat.host, chat: chat.row.chat });
 
