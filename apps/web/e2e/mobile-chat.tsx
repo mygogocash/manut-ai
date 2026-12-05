@@ -80,7 +80,7 @@ const view = {
 let redrawPage: () => void = () => undefined;
 /// The stand-in Mac puts a message in the chat as its catch-up would: Queued at once, and Seen once its agent takes it.
 function land(text: string, file: { name: string } | undefined) {
-  const open = (remote.view as { open: { view: { messages: MessageView[] } } }).open;
+  const open = (remote.view as unknown as { open: { view: { messages: MessageView[] } } }).open;
   const id = `u${open.view.messages.length}`;
   const put = (m: MessageView) => { open.view = { ...open.view, messages: [...open.view.messages.filter((x) => x.id !== id), m] }; redrawPage(); };
   const base: MessageView = { id, role: "user", text, ts: Math.floor(Date.now() / 1000), ...(file ? { files: [{ name: file.name }] } : {}) };

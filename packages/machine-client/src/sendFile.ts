@@ -28,8 +28,20 @@ const NAME_REFUSED = /[\p{Cc}\p{Zl}\p{Zp}"]/u;
 
 const charsOf = (text: string): number => [...text].length;
 
-/// Half of a surrogate pair, which JSON can carry and UTF-8 (and so the shell) cannot: no text.
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+/// Whether `text` holds half of a surrogate pair, which JSON can carry and UTF-8 (and so the shell) cannot: no text. A loop
+/// rather than a regular expression with a lookbehind, which the desktop's oldest WebKit (macOS 11) cannot compile
+/// (`bundleCompatibility.test.ts`).
+function loneSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i++;
+      else return true;
+    } else if (c >= 0xdc00 && c <= 0xdfff) return true;
+  }
+  return false;
+}
 
 /// The file as sent, field by field in the order a passkey signs them, or why it is refused. Nothing is trimmed or cut: a
 /// name is taken as it is, so what the person was asked to confirm is what the machine keeps.
@@ -39,8 +51,8 @@ export function readSentFile(value: unknown): { ok: true; file: SentFile } | { o
   if (Object.keys(o).some((k) => k !== "name" && k !== "text")) return { ok: false, why: "bad_file" };
   const { name, text } = o;
   if (typeof name !== "string" || typeof text !== "string") return { ok: false, why: "bad_file" };
-  if (name.trim() === "" || name !== name.trim() || charsOf(name) > SEND_FILE_NAME_MAX_CHARS || NAME_REFUSED.test(name) || LONE_SURROGATE.test(name)) return { ok: false, why: "bad_file" };
-  if (text.trim() === "" || text.includes("\u0000") || text.includes("�") || LONE_SURROGATE.test(text)) return { ok: false, why: "bad_file" };
+  if (name.trim() === "" || name !== name.trim() || charsOf(name) > SEND_FILE_NAME_MAX_CHARS || NAME_REFUSED.test(name) || loneSurrogate(name)) return { ok: false, why: "bad_file" };
+  if (text.trim() === "" || text.includes("\u0000") || text.includes("\uFFFD") || loneSurrogate(text)) return { ok: false, why: "bad_file" };
   if (charsOf(text) > SEND_FILE_MAX_CHARS) return { ok: false, why: "file_too_long" };
   return { ok: true, file: { name, text } };
 }
