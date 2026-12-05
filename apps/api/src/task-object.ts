@@ -4,7 +4,10 @@ import {
   openTransition,
   requestStanding,
   ROLES,
+  settleByAllowance,
   type ApprovalKind,
+  type ApprovalStore,
+  type StandingAllowance,
   type ApprovalOption,
   type ApprovalRecord,
   type DecideResult,
@@ -30,7 +33,7 @@ import { isValidCompanyId } from "./companies";
 import { isValidLinePushProposal, LINE_PUSH_OPERATION, lineReplyText } from "./connectors/line";
 import { isPrunableAction, isPrunableAttempt } from "./retention";
 import { listingOf, MAX_LISTED_ATTEMPTS } from "./task-listing";
-import type { TenantDataEnv } from "./tenant-data";
+import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 type TaskCriterionJSON = {
   id: string;
@@ -326,7 +329,56 @@ export type ActionProposalJSON = {
   /// expires) have no way round. A reply stored before replies carried
   /// requests has none until its first decision stores one.
   requestId?: string;
+  /// What the routine runner says a night reply is about (item 237j), copied into the reply's request `detail` for
+  /// approval-core's `allowanceCovers` to read. Only the runner sets it (`x-routines`, `proposeAction`); a reply proposed
+  /// any other way has none, so no allowance can ever cover it.
+  claim?: ReplyClaim;
 };
+
+/// The routine runner's claim about a night reply: an order status, for an order the shop found, under one routine.
+/// approval-core's `OrderStatusReplyDetail` without the text, which the request takes from the reply itself.
+export type ReplyClaim = { routineId: string; topic: "order_status"; orderId: string; orderFound: true };
+
+/// A claim as the runner sends it, or null for anything else: exactly its four fields, each of its type.
+function replyClaimOf(value: unknown): ReplyClaim | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const claim = value as Record<string, unknown>;
+  const keys = Object.keys(claim);
+  if (keys.length !== 4 || !["routineId", "topic", "orderId", "orderFound"].every((key) => keys.includes(key))) return null;
+  if (typeof claim.routineId !== "string" || !/^rt-[0-9a-z-]{1,64}$/.test(claim.routineId) ||
+      claim.topic !== "order_status" || typeof claim.orderId !== "string" || claim.orderId.trim() === "" ||
+      claim.orderId.length > 128 || claim.orderFound !== true) {
+    return null;
+  }
+  return { routineId: claim.routineId, topic: "order_status", orderId: claim.orderId, orderFound: true };
+}
+
+/// A standing allowance's id as routine-store.ts mints it (`alw-` and a UUID).
+const ALLOWANCE_ID = /^alw-[0-9a-f-]{36}$/;
+
+/// A standing allowance as the routine's own record holds it (routine-store.ts, `GET /routines/allowance`), or null when
+/// it is not one. Checked for shape only: what it covers is approval-core's to decide (`allowanceCovers`).
+function standingAllowanceOf(value: unknown): StandingAllowance | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const a = value as Record<string, unknown>;
+  const window = a.window as Record<string, unknown> | null | undefined;
+  const time = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+  if (typeof a.id !== "string" || !ALLOWANCE_ID.test(a.id) || a.scope !== "order_status_reply" ||
+      typeof a.routineId !== "string" || typeof a.grantedBy !== "string" || a.grantedBy === "" || !time(a.grantedAt) ||
+      (a.revokedAt !== undefined && !time(a.revokedAt)) || window === null || typeof window !== "object" ||
+      typeof window.from !== "string" || typeof window.to !== "string" || typeof window.timeZone !== "string") {
+    return null;
+  }
+  return {
+    id: a.id,
+    scope: "order_status_reply",
+    routineId: a.routineId,
+    window: { from: window.from, to: window.to, timeZone: window.timeZone },
+    grantedBy: a.grantedBy,
+    grantedAt: a.grantedAt as number,
+    ...(a.revokedAt !== undefined ? { revokedAt: a.revokedAt as number } : {}),
+  };
+}
 
 /// Deterministic serialization for hashing: object keys sorted recursively,
 /// so equivalent payloads hash alike regardless of key order.
@@ -543,6 +595,8 @@ function replyRequest(action: ActionProposalJSON): NewApprovalRequest {
       recipient: action.recipients?.[0] ?? null,
       text: lineReplyText(action.payload),
       payloadHash: action.payloadHash,
+      // The runner's claim, when it made one, beside the exact text it is about (item 237j).
+      ...action.claim,
     },
   };
 }
@@ -657,7 +711,7 @@ type SyncAnswer = { status: number; body: unknown };
 /// while a job runs. Reads, the wipe and the prune are left out too: the wipe closes the shop's feed itself, and a prune
 /// only ages out what no screen shows.
 const FEED_ROUTES =
-  /^(PUT \/|POST \/commands|POST \/attempts|POST \/attempts\/sweep|POST \/attempts\/[^/]+\/(finish|end|ask|ask-submit|ask-books|draft)|POST \/actions|POST \/actions\/[^/]+\/(decision|begin|settle)|POST \/requests\/[^/]+\/decision)$/;
+  /^(PUT \/|POST \/commands|POST \/attempts|POST \/attempts\/sweep|POST \/attempts\/[^/]+\/(finish|end|ask|ask-submit|ask-books|draft)|POST \/actions|POST \/actions\/[^/]+\/(decision|begin|settle)|POST \/requests\/[^/]+\/(decision|allowance))$/;
 
 /// Whether a write to this route, once it succeeded, tells the shop's live feed (`FEED_ROUTES`).
 export function touchesFeed(method: string, pathname: string): boolean {
@@ -988,13 +1042,15 @@ export class TaskObject extends DurableObject {
       if (attemptJob[2] === "draft") return this.storeDraft(request, attemptId);
       return this.endAttempt(request, attemptId);
     }
+    if (request.method === "GET" && url.pathname === "/attempts/current") return this.currentAttempt(request);
     if (request.method === "GET" && url.pathname === "/requests") return this.listRequests(request, url);
-    const requestItem = url.pathname.match(/^\/requests\/([^/]+)(\/decision)?$/);
+    const requestItem = url.pathname.match(/^\/requests\/([^/]+)(\/decision|\/allowance)?$/);
     if (requestItem) {
       const requestId = requestItem[1];
       if (!requestId) return Response.json({ error: "invalid_request" }, { status: 400 });
       if (request.method === "GET" && !requestItem[2]) return this.readRequest(request, requestId);
-      if (request.method === "POST" && requestItem[2]) return this.decideRequest(request, requestId);
+      if (request.method === "POST" && requestItem[2] === "/decision") return this.decideRequest(request, requestId);
+      if (request.method === "POST" && requestItem[2] === "/allowance") return this.settleByAllowance(request, requestId);
     }
     return new Response("Method Not Allowed", { status: 405 });
   }
@@ -1536,6 +1592,101 @@ export class TaskObject extends DurableObject {
     }));
   }
 
+  /// `POST /requests/:id/allowance` with `x-routines` and `{ allowanceId }` (item 237j): the routine runner, having opened
+  /// a night reply's ordinary request, asks approval-core's `settleByAllowance` whether the owner's standing allowance
+  /// covers it. This route adds no rule of its own: it gives approval-core a store over this object (`allowanceStore`)
+  /// whose `decide` is the very `settleSync` a person's press goes through, so a covered reply settles once, under every
+  /// rule a press meets, naming the allowance as its decider; anything not covered is left pending for a person, with
+  /// approval-core's reason. Only the runner calls it.
+  ///
+  /// The allowance it settles under is never the runner's copy. It is read here from the routine's own record, for the
+  /// routine the reply's own claim names, as the last thing before the settle, and the id the runner saw must still be
+  /// the one that holds. So an owner's Turn off (or a Turn off and on again, which mints a new id) that the shop's object
+  /// wrote before this read settles nothing: the reply stays pending for the owner (`revoked` or `changed`). Between that
+  /// read and the settle this object does only its own synchronous work, so nothing else it holds can move in between.
+  private async settleByAllowance(request: Request, requestId: string): Promise<Response> {
+    if (request.headers.get("x-routines") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    const parsed = await readJsonBody<Record<string, unknown>>(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+    const seen = parsed.value.allowanceId;
+    if (typeof seen !== "string" || !ALLOWANCE_ID.test(seen)) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    const doc = await this.load();
+    if (!doc) return Response.json({ error: "not_found" }, { status: 404 });
+    const kv = this.ctx.storage.kv;
+    const action = kv.get<ActionProposalJSON>(`action:${requestId}`);
+    if (!action || this.foreignAction(action, request)) return Response.json({ error: "not_found" }, { status: 404 });
+    // A reply with no runner's claim names no routine, so no allowance can cover it.
+    if (!action.claim) return Response.json({ settled: false, reason: "not_covered" });
+    const current = await this.currentAllowance(this.ownerOf(doc, request), action.claim.routineId);
+    if (current === "unavailable") return Response.json({ error: "routines_unavailable" }, { status: 503 });
+    if (current === null) return Response.json({ settled: false, reason: "revoked" });
+    if (current.id !== seen) return Response.json({ settled: false, reason: "changed" });
+    const allowance = current;
+    const now = Date.now();
+    const settled = await settleByAllowance(this.allowanceStore(request), allowance, requestId,
+      { running: { attemptId: this.runningAttemptSync(kv, now / 1000) }, now });
+    const after = kv.get<ActionProposalJSON>(`action:${requestId}`);
+    if (settled.settled) return Response.json({ settled: true, action: after });
+    return Response.json("reason" in settled ? { settled: false, reason: settled.reason }
+      : { settled: false, refused: settled.result.refused });
+  }
+
+  /// The allowance that holds on `routineId` at this instant, read from the routine's own record in the shop's object
+  /// (routine-store.ts, `GET /routines/allowance`): null when there is none (never granted, turned off, or the routine
+  /// gone), and `unavailable` when it cannot be read, which settles nothing either.
+  private async currentAllowance(tenant: string, routineId: string): Promise<StandingAllowance | null | "unavailable"> {
+    try {
+      const response = await tenantCall(this.tenantEnv, tenant,
+        `/routines/allowance?tenant=${encodeURIComponent(tenant)}&routineId=${encodeURIComponent(routineId)}`);
+      if (!response.ok) {
+        await response.body?.cancel();
+        return "unavailable";
+      }
+      const body = (await response.json()) as { allowance?: unknown };
+      if (body.allowance === null) return null;
+      return standingAllowanceOf(body.allowance) ?? "unavailable";
+    } catch {
+      return "unavailable";
+    }
+  }
+
+  /// approval-core's store over this object, for `settleByAllowance` only: it reads a request as a decision reads it
+  /// (`decidingRecordSync`) and decides through `settleSync` in one storage transaction, so the action moves with the
+  /// request exactly as on a person's press. Opening, revising and withdrawing are other routes' work and never asked of
+  /// it, so they refuse rather than act.
+  private allowanceStore(request: Request): ApprovalStore {
+    const storage = this.ctx.storage;
+    const notHere = async (): Promise<never> => {
+      throw new Error("not_supported");
+    };
+    return {
+      open: notHere,
+      revise: notHere,
+      withdraw: notHere,
+      get: async (id) => {
+        const action = storage.kv.get<ActionProposalJSON>(`action:${id}`);
+        return action && !this.foreignAction(action, request) ? this.decidingRecordSync(storage.kv, action) : undefined;
+      },
+      standing: async (id, view) => {
+        const action = storage.kv.get<ActionProposalJSON>(`action:${id}`);
+        const record = action ? this.decidingRecordSync(storage.kv, action) : undefined;
+        return requestStanding(record, { ...view, now: Date.now() });
+      },
+      decide: async (decision) => storage.transactionSync((): DecideResult => {
+        const kv = storage.kv;
+        const doc = kv.get<TaskDocJSON>("task");
+        const action = kv.get<ActionProposalJSON>(`action:${decision.requestId}`);
+        if (!doc || !action || this.foreignAction(action, request)) return { ok: false, refused: "not_found" };
+        const settled = this.settleSync(kv, doc, action, decision, Date.now());
+        // An action that moved on without its request is nothing approval-core may settle: it reads as already decided
+        // would, and nothing is written.
+        return settled.asked ? settled.result : { ok: false, refused: "not_found" };
+      }),
+    };
+  }
+
   /// The requests an attempt asked that still wait for a decision.
   private pendingRequestsSync(kv: SyncKvStorage, attemptId: string): string[] {
     return [...kv.list<ApprovalRecord>({ prefix: "request:" })]
@@ -1603,6 +1754,26 @@ export class TaskObject extends DurableObject {
       return { status: 200, body: this.closeAttemptSync(kv, doc, attempt, outcome, reason, nowS,
         `attempt:end:${attemptId}`) };
     }));
+  }
+
+  /// `GET /attempts/current` with `x-control`: the task's newest claim and whether it runs now, for the owner's Stop
+  /// (jobs-stop.ts), so a client never names an attempt and cannot stop an old one. The fence never leaves: it is the
+  /// worker's alone. `running` is the claim being active with neither its lease nor its deadline lapsed, as
+  /// `runningAttemptSync` reads it, except that a claim waiting for the owner is not running: it does nothing, and what
+  /// it waits on is a request, which only a decision closes. Only the task's own shop reads it: a task with no tenant (the
+  /// operator's) or another shop's answers 404, as a task that is not there does.
+  private async currentAttempt(request: Request): Promise<Response> {
+    if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    const doc = await this.load();
+    const tenant = request.headers.get("x-tenant") ?? "";
+    if (!doc || !tenant || doc.tenantId !== tenant) return Response.json({ error: "not_found" }, { status: 404 });
+    const id = await this.ctx.storage.get<string>("current-attempt");
+    const attempt = id ? await this.ctx.storage.get<AttemptJSON>(`attempt:${id}`) : undefined;
+    if (!attempt) return Response.json({ attempt: null, running: false });
+    const nowS = Date.now() / 1000;
+    const { fence: _fence, ...shown } = attempt;
+    return Response.json({ attempt: shown,
+      running: attempt.status === "active" && attempt.leaseUntil > nowS && attempt.deadline > nowS });
   }
 
   /// `POST /attempts/sweep` with `x-control`: ends every active attempt that stopped reporting (its lease lapsed:
@@ -2064,15 +2235,30 @@ export class TaskObject extends DurableObject {
     if (!doc || this.foreign(doc, request)) return Response.json({ error: "not_found" }, { status: 404 });
     const proposed = await readJsonBody<Record<string, unknown>>(request, MAX_BODY_BYTES);
     if (!proposed.ok) return Response.json({ error: proposed.error }, { status: proposed.status });
-    const checked = await proposalFields(proposed.value);
+    // A `null`, array or scalar body is refused before it is split, as `proposalFields` refuses it.
+    if (proposed.value === null || typeof proposed.value !== "object" || Array.isArray(proposed.value)) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    // A claim comes only from the routine runner, which marks its call `x-routines` (the Worker never passes a client's
+    // headers on), and only on a reply. Anything else naming one is refused rather than stored without it, so a claim
+    // never looks as if it were taken.
+    const { claim: claimed, ...fieldsBody } = proposed.value;
+    let claim: ReplyClaim | null = null;
+    if (claimed !== undefined) {
+      claim = request.headers.get("x-routines") === "1" ? replyClaimOf(claimed) : null;
+      if (!claim) return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    const checked = await proposalFields(fieldsBody);
     if (!checked.ok) return Response.json({ error: checked.error }, { status: 400 });
-    const proposal = newProposal(
+    const made = newProposal(
       crypto.randomUUID(),
       this.ownerOf(doc, request),
       doc.companyId,
       checked.fields,
       new Date().toISOString(),
     );
+    if (claim && !isReply(made)) return Response.json({ error: "invalid_request" }, { status: 400 });
+    const proposal: ActionProposalJSON = claim ? { ...made, claim } : made;
     if (isReply(proposal)) return this.storeReply(request, doc, proposal);
     await this.ctx.storage.put(`action:${proposal.id}`, proposal);
     await this.appendEvent(doc, {

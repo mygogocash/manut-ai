@@ -323,6 +323,9 @@ describe("what a window's entry can reach", () => {
       "code/designPick.ts",
       "code/previewFrame.ts",
       "code/useDesignFrame.ts",
+      // the choice of view (item 251b): its key, its two values and the one question the lane's view asks of them. The window reads the
+      // choice that main keeps and never writes it, so nothing of `code/codeView.ts`, which decides a default from the app's stores, is here.
+      "code/viewChoice.ts",
       "lib/ime.ts",
       "lib/secrets.ts",
       // what a terminal's window adds (item 163j), reached only by a dynamic import when the window's target is a terminal: the display
@@ -347,6 +350,7 @@ describe("what a window's entry can reach", () => {
       "windows/SecondaryView.tsx",
       "windows/TerminalView.tsx",
       "windows/bridge.ts",
+      "windows/codeViewRead.ts",
       "windows/intentRunner.ts",
       "windows/laneActions.ts",
       "windows/menuRequest.ts",

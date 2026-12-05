@@ -12,6 +12,13 @@ export function formatBaht(satang: number): string {
   return Number.isFinite(satang) ? formatSignedMoney(Math.round(satang)) : "฿–";
 }
 
+/// ฿1,204.00 and ฿412.50: baht with two decimals every time, from whole satang, for a figure that sits in a column of figures
+/// (the operator console's Shops table and one shop's spend), where "฿186" beside "฿186.50" would not line up. Never a float: it is
+/// `@manut/format`'s own integer arithmetic. A figure that is not a number is shown as a dash, as `formatBaht` does.
+export function formatBahtFixed(satang: number): string {
+  return Number.isFinite(satang) ? formatSignedMoney(Math.round(satang), { always: true }) : "฿–";
+}
+
 /// Reads "1290", "1,290", "฿1,290.50" or "1290.5" as satang. Anything else, zero or negative is null. The
 /// digits are read as text, never through a float, so 0.29 baht is exactly 29 satang.
 export function parseBahtToSatang(input: string): number | null {
@@ -32,7 +39,8 @@ const dayKeyFormat = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
-/// 14:05
+/// 14:05, in every language. The hour and the minute are read from the parts and joined here, so a language's own pattern
+/// never changes the canvas's 24-hour time: Thai's would write "14:05 น." (the abbreviation for o'clock) after it.
 export function formatClock(iso: string, locale = "en-GB"): string {
   let format = clockFormats.get(locale);
   if (!format) {
@@ -44,7 +52,9 @@ export function formatClock(iso: string, locale = "en-GB"): string {
     });
     clockFormats.set(locale, format);
   }
-  return format.format(new Date(iso));
+  const parts = format.formatToParts(new Date(iso));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("hour")}:${part("minute")}`;
 }
 
 /// 24 November
@@ -53,6 +63,26 @@ export function formatDate(iso: string, locale = "en-GB"): string {
   if (!format) {
     format = new Intl.DateTimeFormat(locale, { timeZone: SHOP_TIME_ZONE, day: "numeric", month: "long" });
     dateFormats.set(locale, format);
+  }
+  return format.format(new Date(iso));
+}
+
+const shortDateFormats = new Map<string, Intl.DateTimeFormat>();
+
+/// 4 Dec 2026, or 4 Dec when `withYear` is false: a day on the shop's calendar for a receipt. The year is the one the locale
+/// tag's calendar counts: a Thai table passes `th-TH-u-ca-gregory`, since the canvas writes the Gregorian year in Thai too
+/// ("Buddhist year only if the system asks", the states board's Thai rules), where a bare `th-TH` would write 2569.
+export function formatShortDate(iso: string, locale = "en-GB", withYear = true): string {
+  const key = `${locale}|${withYear}`;
+  let format = shortDateFormats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, {
+      timeZone: SHOP_TIME_ZONE,
+      day: "numeric",
+      month: "short",
+      ...(withYear ? { year: "numeric" as const } : {}),
+    });
+    shortDateFormats.set(key, format);
   }
   return format.format(new Date(iso));
 }

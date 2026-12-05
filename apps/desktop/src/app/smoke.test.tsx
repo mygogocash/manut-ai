@@ -19,7 +19,7 @@ import { runtimeKind } from "../runtime";
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 
 describe("the app on its default runtime", () => {
-  it("starts with no bridge on the setup's Welcome, then, once it is skipped, draws the side menu and Home, Buddy's chat and the team", async () => {
+  it("starts with no bridge on the setup's Welcome, then, once it is skipped, draws the side menu and Home, Manut's chat and the team", async () => {
     expect(runtimeKind()).toBe("mock");
     setLang("en");
     const store = getStore();
@@ -48,10 +48,10 @@ describe("the app on its default runtime", () => {
     );
     const text = words(html);
     expect(html).toContain('data-testid="sidebar"');
-    expect(html).toContain('aria-label="Manut AI home"');
-    // The design canvas's menu, top to bottom. Home is open, and New marks it.
-    expect(text).toContain("New Needs you Team Code Artifacts Customize History");
-    expect(html).toMatch(/class="nav new" aria-current="page"[^>]*data-testid="menu-new"/);
+    // The chat-first redesign's menu, top to bottom (item 323). Home is open, and New chat marks it.
+    expect(text).toContain("New chat Manut Search Needs you My team");
+    expect(text).toContain("More Code");
+    expect(html).toMatch(/class="nav" aria-current="page"[^>]*data-testid="menu-new"/);
     expect(html.split('aria-current="page"').length - 1).toBe(1);
     // Nothing waits on the person yet, so Needs you has no count, and nobody is working.
     expect(html).not.toContain('class="cnt"');
@@ -72,7 +72,7 @@ describe("the app on its default runtime", () => {
 
     // The whole team is on the Team page.
     const team = renderToString(<TeamPage />);
-    for (const name of ["Buddy", "Nam", "Pim", "Ton", "Kit"]) expect(words(team), name).toContain(name);
+    for (const name of ["Manut", "Nam", "Pim", "Ton", "Kit"]) expect(words(team), name).toContain(name);
 
     // What the runtime does not have is not offered, in the menu, on Home or on Customize.
     const customize = renderToString(<CustomizePage />);
