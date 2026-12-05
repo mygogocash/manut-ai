@@ -44,6 +44,18 @@ test("Codex's chat stops for its terminal, which resumes its thread, and coming 
   expect(s.chatStart.mock.calls[0][3]).toBe(UUID);
 });
 
+test("a refused close of the chat keeps the view on the chat, so no terminal resumes a conversation the chat still writes", async () => {
+  const s = await setup("codex");
+  s.chatClose.mockRejectedValueOnce(new Error("close refused"));
+  await s.ss.setView(s.id, "terminal");
+  expect(s.row().view).toBe("chat");
+  expect(s.row().status).toBe("running");
+  // the chat is still the one that is tracked, so a second try closes it and then switches
+  await s.ss.setView(s.id, "terminal");
+  expect(s.row().view).toBe("terminal");
+  expect(s.chatClose).toHaveBeenCalledTimes(2);
+});
+
 test("an agent whose CLI was not confirmed to resume keeps its chat running and starts its terminal fresh", async () => {
   const s = await setup("grok");
   s.chatStart.mockClear();

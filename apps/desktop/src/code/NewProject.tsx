@@ -10,7 +10,7 @@
 // `NewProjectView` draws a given step so a test can draw each one; `NewProject` keeps the step and talks to the host it is given.
 import { Button } from "@manut/ui-kit";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { cloneFolder, readGithubRepo } from "./cloneFrom";
+import { cloneTarget, readGithubRepo } from "./cloneFrom";
 import { t, type Key } from "../i18n";
 import type { SessionHost } from "../sessions/host";
 import { maskSecrets } from "../lib/secrets";
@@ -28,7 +28,7 @@ export type NewStep =
   | { at: "made"; made: NewProjectMade }
   // an existing project from GitHub (item 258): the address, the folder (`own` once the person has typed or chosen it, so the address stops
   // naming it), and the clone running
-  | { at: "clone"; url: string; path: string; own: boolean; busy: boolean; why: string | null }
+  | { at: "clone"; url: string; path: string; own: boolean; parent?: string; busy: boolean; why: string | null }
   | { at: "cloned"; made: NewProjectMade }
   | { at: "repo"; made: NewProjectMade; name: string; isPublic: boolean; busy: boolean; why: string | null }
   | { at: "ask"; made: NewProjectMade; ask: RepoAsk; busy: boolean; why: string | null }
@@ -186,13 +186,13 @@ export function NewProjectView(p: NewProjectViewProps) {
         <div className="rv-panel" role="group" aria-label={t("proj.fromGithub")} data-testid="np-clone">
           <label>
             <span>{t("proj.cloneUrl")}</span>
-            <input type="text" value={s.url} onChange={(e) => p.onUrl(e.currentTarget.value)} spellCheck={false} autoComplete="off" data-testid="np-clone-url" />
+            <input type="text" value={s.url} disabled={s.busy} onChange={(e) => p.onUrl(e.currentTarget.value)} spellCheck={false} autoComplete="off" data-testid="np-clone-url" />
           </label>
           <p className="mut">{t("proj.cloneUrlHint")}</p>
           <label>
             <span>{t("proj.folder")}</span>
             <span className="np-pick">
-              <input type="text" value={s.path} onChange={(e) => p.onPath(e.currentTarget.value)} spellCheck={false} autoComplete="off" data-testid="np-path" />
+              <input type="text" value={s.path} disabled={s.busy} onChange={(e) => p.onPath(e.currentTarget.value)} spellCheck={false} autoComplete="off" data-testid="np-path" />
               <Button disabled={s.busy} onClick={p.onChoose} testId="np-choose">
                 {t("proj.choose")}
               </Button>
@@ -362,6 +362,8 @@ export interface NewProjectProps {
 export function NewProject({ host, home: given, open, onClose, onMade, onHold }: NewProjectProps) {
   const [step, setStep] = useState<NewStep>({ at: "closed" });
   const asked = useRef<string | null>(null);
+  // which clone the panel is waiting on: a clone that ends after the panel was closed or another clone began is not shown (CodeRabbit on #526)
+  const cloning = useRef(0);
   // the home folder, as the sessions know it, else asked of the host once (the sessions read it only once an agent list is read)
   const [homeRead, setHomeRead] = useState<string | null>(null);
   const home = given ?? homeRead;
@@ -389,6 +391,7 @@ export function NewProject({ host, home: given, open, onClose, onMade, onHold }:
     if (open) setStep((s) => (s.at === "closed" ? { at: "form", path: home ? "~/" : "", busy: false, why: null } : s.at === "form" && s.path === "" && home ? { ...s, path: "~/" } : s));
     else {
       drop();
+      cloning.current++;
       setStep({ at: "closed" });
     }
   }, [open, home, drop]);
@@ -405,6 +408,7 @@ export function NewProject({ host, home: given, open, onClose, onMade, onHold }:
 
   const close = () => {
     drop();
+    cloning.current++;
     setStep({ at: "closed" });
     onClose();
   };
@@ -412,7 +416,7 @@ export function NewProject({ host, home: given, open, onClose, onMade, onHold }:
     if (step.at === "clone") {
       // a folder chosen to hold the clone: the repository's own folder is made in it, as git does
       const picked = await host.pickFolder(expandHome(step.path, home) || home || "/").catch(() => null);
-      if (picked) setStep((s) => (s.at === "clone" ? { ...s, path: cloneFolder(s.url, tildeOf(picked, home)) || tildeOf(picked, home), own: true, why: null } : s));
+      if (picked) setStep((s) => (s.at === "clone" ? { ...s, parent: tildeOf(picked, home), path: cloneTarget(s.url, true, tildeOf(picked, home), s.path, ""), own: true, why: null } : s));
       return;
     }
     if (step.at !== "form") return;
@@ -441,18 +445,20 @@ export function NewProject({ host, home: given, open, onClose, onMade, onHold }:
   };
   // the folder follows the repository's name until the person types or chooses one
   const typeUrl = (url: string) =>
-    setStep((s) => (s.at === "clone" ? { ...s, url, path: s.own ? s.path : cloneFolder(url, "~") || (home ? "~/" : ""), why: null } : s));
+    setStep((s) => (s.at === "clone" ? { ...s, url, path: cloneTarget(url, s.own, s.parent ?? null, s.path, home ? "~/" : ""), why: null } : s));
   const clone = async () => {
     if (step.at !== "clone" || step.busy || !host.projectClone) return;
     const url = step.url.trim();
     const path = expandHome(step.path, home).replace(/\/+$/, "");
+    const mine = ++cloning.current;
     setStep({ ...step, busy: true, why: null });
     try {
       const made = await host.projectClone(url, path);
+      // the folder is listed whichever panel is showing; only the panel's own state belongs to the attempt that is still current
       onMade(made.folder);
-      setStep({ at: "cloned", made });
+      if (cloning.current === mine) setStep({ at: "cloned", made });
     } catch (e) {
-      setStep({ ...step, busy: false, why: e instanceof Error ? e.message : String(e) });
+      if (cloning.current === mine) setStep({ ...step, busy: false, why: e instanceof Error ? e.message : String(e) });
     }
   };
   const github = () => {
@@ -493,7 +499,7 @@ export function NewProject({ host, home: given, open, onClose, onMade, onHold }:
       step={step}
       home={home}
       canClone={!!host.projectClone}
-      onPath={(path) => setStep((s) => (s.at === "form" ? { ...s, path, why: null } : s.at === "clone" ? { ...s, path, own: true, why: null } : s))}
+      onPath={(path) => setStep((s) => (s.at === "form" ? { ...s, path, why: null } : s.at === "clone" ? { ...s, path, own: true, parent: undefined, why: null } : s))}
       onFromGithub={fromGithub}
       onFromFolder={fromFolder}
       onUrl={typeUrl}

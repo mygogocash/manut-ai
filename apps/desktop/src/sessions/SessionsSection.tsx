@@ -17,7 +17,7 @@
 // row dragged onto the open terminal splits it there (splitDrag.ts).
 import { ProjectIcon } from "../code/ProjectIcon";
 import { projectWhy } from "../code/NewProject";
-import { makeScratch, scratchWhen } from "./scratch";
+import { chatScratchFolders, makeScratch, scratchWhen } from "./scratch";
 import { FromBranch } from "../code/FromBranch";
 import { sourceName, type LaneSource } from "../code/laneBranch";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
@@ -1015,13 +1015,15 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   // the ages tick while any terminal runs (as one list-wide clock did before)
   const ticking = terms.some((r) => r.status === "running" || r.status === "starting");
   const added = addedFolders(folders);
-  if (terms.length === 0 && added.length === 0) return <SessionStart />;
+  // a scratch folder with only a chat in it also gets its header, so Keep as a project is reachable (CodeRabbit on #526)
+  const chatScratch = chatScratchFolders(ss.list.filter((r) => !isTerminalRec(ss.agents, r)));
+  if (terms.length === 0 && added.length === 0 && chatScratch.length === 0) return <SessionStart />;
   // pinned rows first in their folder, in the order pinned, then the rest, then the rows set aside as done for now (item 76); a
   // terminal that rang is never set aside (rows.ts `placeOf`)
   const placed = arrange(terms.filter((r) => sessionMatches(r, needle)).map((r) => ({ key: sessionRowKey(r), needs: ss.unseen[r.id] === "bell", r })), marks, Date.now());
   const shown = [...placed.pinned, ...placed.normal, ...placed.settled].map((x) => x.r);
   // an added folder with no session is a group too; a search keeps it only when its path matches
-  const groups = orderFolders(withAdded(folderGroups(shown), needle ? added.filter((c) => c.toLowerCase().includes(needle)) : added), folders.order);
+  const groups = orderFolders(withAdded(folderGroups(shown), needle ? [...added, ...chatScratch].filter((c) => c.toLowerCase().includes(needle)) : [...added, ...chatScratch]), folders.order);
   return (
     <nav ref={navRef} className="bot-list ss-list" aria-label={t("nav.terminals")} data-testid="session-list">
       {needle && groups.length === 0 && (
@@ -1041,6 +1043,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
             index={gi}
             all={all.map((x) => x.cwd)}
             added={added.includes(g.cwd)}
+            chatOnly={g.rows.length === 0 && chatScratch.includes(g.cwd)}
             summary={{ ...folderSummary(g.rows.map((r) => termStatus(r, ss.unseen[r.id], 0))), running: g.rows.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null).length }}
             flowIds={shut ? g.rows.filter((r) => (r.status === "running" || r.status === "starting") && ss.unseen[r.id] !== "bell").map((r) => r.id) : NO_IDS}
           />
@@ -1162,7 +1165,7 @@ const NO_IDS: readonly string[] = [];
  *  their live summary (the spinner while one prints, the amber dot while one waits for you, a red dot when one
  *  failed). Right-click: New terminal here, Collapse others, Show in Finder, New folder…, and for a folder the person
  *  added (`added`) Remove from list. Drag to reorder. */
-function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds }: { cwd: string; home: string | null; shut: boolean; index: number; all: string[]; added: boolean; summary: ReturnType<typeof folderSummary> & { running: number }; flowIds: readonly string[] }) {
+function FolderHead({ cwd, home, shut, index, all, added, chatOnly = false, summary: base, flowIds }: { cwd: string; home: string | null; shut: boolean; index: number; all: string[]; added: boolean; chatOnly?: boolean; summary: ReturnType<typeof folderSummary> & { running: number }; flowIds: readonly string[] }) {
   // the spinner: output flows in one of its running sessions that is not waiting for the person (termStatus's
   // "busy"), followed here and not through the list
   const busy = useAnyFlowing(flowIds);
@@ -1247,6 +1250,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
         </div>
       ) : (
         !shut &&
+        !chatOnly &&
         summary.count === 0 && (
           <div className="tg-empty" title={t("term.folderEmpty")} data-testid="term-group-empty">
             {t("term.folderEmpty")}

@@ -58,24 +58,44 @@ pub fn clone(home: &Path, text: &str, path: &str) -> Result<Made, String> {
 pub(crate) fn clone_from(home: &Path, source: &str, path: &str) -> Result<Made, String> {
     let (p, existed) = new_project::check(home, path)?;
     let git = Git::new(home)?;
+    // Only a folder this call makes is this call's to remove. `create_dir` fails when the folder is there, so a folder another clone
+    // made after the check above is never taken for ours and never removed by a failure here (CodeRabbit on #526).
+    let mut owned = false;
     if !existed {
         if let Some(parent) = p.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("make_failed:{}", tasks::one_line(e.to_string(), 200)))?;
         }
+        match std::fs::create_dir(&p) {
+            Ok(()) => owned = true,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err("not_empty".into()),
+            Err(e) => return Err(format!("make_failed:{}", tasks::one_line(e.to_string(), 200))),
+        }
     }
     // `--` ends the options, so an address can never be read as one; `--template=` copies no hook; submodules are left alone
     let target = p.to_string_lossy().into_owned();
-    let ran = git.run_for(home, &["clone", "--quiet", "--template=", "--no-recurse-submodules", "--", source, &target], CLONE_LIMIT)?;
-    if ran.code != Some(0) {
-        // only a folder this try made is taken away again
-        if !existed {
-            let _ = std::fs::remove_dir_all(&p);
-        }
-        return Err(format!("clone_failed:{}", tasks::error_line(&ran.err)));
-    }
+    let ran = git.run_for(home, &["clone", "--quiet", "--template=", "--no-recurse-submodules", "--", source, &target], CLONE_LIMIT);
+    settle(ran, owned, &p)?;
     let real = p.canonicalize().map_err(|_| "outside_home".to_string())?;
     let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(Made { folder: real.to_string_lossy().into_owned(), name, existed })
+}
+
+/// What a clone's end means: Ok for a clean exit. A failed exit and a run that could not finish (the time limit killed it) both take away
+/// the folder this call made, so a timed-out clone leaves no half-filled folder to block the next try; a folder that was there is kept.
+fn settle(ran: Result<tasks::Ran, String>, owned: bool, p: &Path) -> Result<(), String> {
+    match ran {
+        Ok(r) if r.code == Some(0) => Ok(()),
+        other => {
+            if owned {
+                let _ = std::fs::remove_dir_all(p);
+            }
+            let why = match other {
+                Ok(r) => r.err,
+                Err(e) => e,
+            };
+            Err(format!("clone_failed:{}", tasks::error_line(&why)))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -178,6 +198,26 @@ mod tests {
         assert_eq!(clone_from(&h, origin.to_str().unwrap(), "relative/x"), Err("bad_path".into()));
         let _ = fs::remove_dir_all(h);
         let _ = fs::remove_dir_all(other);
+    }
+
+    #[test]
+    fn a_clone_that_could_not_finish_removes_only_a_folder_this_call_made() {
+        let h = home("settle");
+        let made = h.join("code/half");
+        fs::create_dir_all(&made).unwrap();
+        fs::write(made.join("partial"), "x").unwrap();
+        // the time limit killed it: the run is an Err, and the half-filled folder this call made goes
+        let err = settle(Err("timed out".into()), true, &made).unwrap_err();
+        assert!(err.starts_with("clone_failed:"), "{err}");
+        assert!(!made.exists());
+        // a folder that was not this call's stays, failed exit or not
+        let theirs = h.join("code/theirs");
+        fs::create_dir_all(&theirs).unwrap();
+        assert!(settle(Ok(tasks::Ran { code: Some(128), out: String::new(), err: "fatal".into() }), false, &theirs).is_err());
+        assert!(theirs.is_dir());
+        assert!(settle(Ok(tasks::Ran { code: Some(0), out: String::new(), err: String::new() }), true, &theirs).is_ok());
+        assert!(theirs.is_dir());
+        let _ = fs::remove_dir_all(h);
     }
 
     #[test]

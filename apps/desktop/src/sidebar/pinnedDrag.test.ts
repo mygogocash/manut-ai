@@ -151,9 +151,10 @@ describe("a move says where the row went (item 258)", () => {
     setRowMarks(three());
     const moved = vi.fn();
     keyMovePinned(key("ArrowDown"), [A, B, C], A, moved);
-    expect(moved).toHaveBeenLastCalledWith(1, 3);
+    expect(moved).toHaveBeenLastCalledWith(1, 3, A);
     dropPinned(transfer({ [PINNED_DRAG]: C }), [B, A, C], B, moved);
-    expect(moved).toHaveBeenLastCalledWith(0, 3);
+    // the drop names the dragged row (C), not the row it landed on (B)
+    expect(moved).toHaveBeenLastCalledWith(0, 3, C);
     moved.mockClear();
     keyMovePinned(key("ArrowUp"), [C, B, A], C, moved);
     keyMovePinned(key("ArrowDown"), [C, B, A], A, moved);
@@ -167,7 +168,17 @@ describe("a move says where the row went (item 258)", () => {
       const attrs: Record<string, string> = {};
       return { attrs, className: "", textContent: "", setAttribute: (k: string, v: string) => void (attrs[k] = v) };
     };
-    vi.stubGlobal("document", { body, createElement: make, querySelector: () => els[0] ?? null });
+    const writes: string[] = [];
+    const make2 = () => {
+      const el = make();
+      let text = "";
+      Object.defineProperty(el, "textContent", { get: () => text, set: (v: string) => {
+          text = v;
+          writes.push(v);
+        } });
+      return el;
+    };
+    vi.stubGlobal("document", { body, createElement: make2, querySelector: () => els[0] ?? null });
     vi.useFakeTimers();
     announce("Check the books moved to place 2 of 3 among the pinned chats");
     announce("Check the books moved to place 3 of 3 among the pinned chats");
@@ -175,6 +186,8 @@ describe("a move says where the row went (item 258)", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     expect(els).toHaveLength(1);
+    // the first move was cleared, then replaced before its text was said: only the newer text is ever written
+    expect(writes).toEqual(["", "", "Check the books moved to place 3 of 3 among the pinned chats"]);
     expect(els[0]).toMatchObject({ className: "vh", textContent: "Check the books moved to place 3 of 3 among the pinned chats", attrs: { role: "status", "aria-live": "polite" } });
   });
 });

@@ -19,3 +19,12 @@ export function cloneFolder(text: string, base = "~"): string {
   const r = readGithubRepo(text);
   return r ? `${base.replace(/\/+$/, "")}/${r.repo}` : "";
 }
+
+/** The folder a clone's field shows. A folder typed by hand (`own` with no `parent`) is kept as typed. A parent the person chose is kept
+ *  apart from the address, so the repository's name is put under it whenever it becomes known and the parent itself is never the target
+ *  (CodeRabbit on #526). With neither, the name follows the address under the home folder. */
+export function cloneTarget(url: string, own: boolean, parent: string | null, path: string, homeField: string): string {
+  if (parent) return cloneFolder(url, parent) || parent;
+  if (own) return path;
+  return cloneFolder(url, "~") || homeField;
+}

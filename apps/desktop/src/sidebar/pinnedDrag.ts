@@ -9,11 +9,13 @@
 import type { DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { movePinnedRow } from "./rows";
 
-/** Told where a moved row now is: its 0-based place and how many rows are in the group. */
-export type Moved = (to: number, total: number) => void;
+/** Told where a moved row now is: its 0-based place, how many rows are in the group, and the key of the row that moved (a drop moves the
+ *  dragged row, which is not the row it was dropped on). */
+export type Moved = (to: number, total: number, key: string) => void;
 
 /** The live region that says a move aloud (item 258): one visually hidden `role="status"` on the page, made when first needed. Its text is
  *  cleared and set again on each move so a screen reader says the same words twice when the same row moves twice. */
+let pending: ReturnType<typeof setTimeout> | undefined;
 export function announce(text: string): void {
   if (typeof document === "undefined") return;
   let live = document.querySelector<HTMLElement>('[data-testid="pin-move-live"]');
@@ -27,7 +29,9 @@ export function announce(text: string): void {
   }
   live.textContent = "";
   const el = live;
-  setTimeout(() => (el.textContent = text), 30);
+  // a newer move replaces one still waiting, so an obsolete place is never said after the newer one was asked for
+  clearTimeout(pending);
+  pending = setTimeout(() => (el.textContent = text), 30);
 }
 
 /** The reorder drag's own data type: the row key of the pinned row being moved. */
@@ -61,7 +65,7 @@ export function dropPinned(dt: DataTransfer | null, order: readonly string[], on
   const to = order.indexOf(onKey);
   if (to < 0 || !order.includes(from)) return false;
   movePinnedRow(order, from, to);
-  onMoved?.(to, order.length);
+  onMoved?.(to, order.length, from);
   return true;
 }
 
@@ -73,6 +77,6 @@ export function keyMovePinned(e: Pick<ReactKeyboardEvent, "key" | "altKey" | "ct
   const to = Math.max(0, Math.min(order.length - 1, at + (e.key === "ArrowUp" ? -1 : 1)));
   movePinnedRow(order, key, to);
   // a move past either end changes nothing, and says nothing
-  if (to !== at) onMoved?.(to, order.length);
+  if (to !== at) onMoved?.(to, order.length, key);
   return true;
 }

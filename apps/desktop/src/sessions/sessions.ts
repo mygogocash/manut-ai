@@ -2499,6 +2499,27 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (p.kind === "folder" && p.bot && p.fid) await store().actions.folderClose(p.bot, p.fid).catch(() => undefined);
   };
 
+  /** Close chat `id`'s process and say whether it is closed. A refused close (macOS refuses one it cannot confirm) puts the process back
+   *  and returns false: that chat still records, so a second process must not be started on its conversation. */
+  const closeChatChecked = async (id: string): Promise<boolean> => {
+    const p = procs.get(id);
+    if (!p || p.kind !== "agent" || p.hostId === undefined) {
+      await stopChat(id);
+      return true;
+    }
+    try {
+      await host.chatClose(p.hostId);
+    } catch (error) {
+      note(id, errText(error));
+      return false;
+    }
+    // closed: forget it as stopChat does, without a second close
+    p.stopping = true;
+    procs.delete(id);
+    endLiveTurn(id, "interrupted");
+    return true;
+  };
+
   /**
    * Switch a chat session between its chat and its agent's terminal. Claude Code's and Codex's terminal continue the
    * same conversation (`--resume`, `codex resume`), and coming back continues it in the chat; every other agent's terminal
@@ -2512,7 +2533,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (view === "terminal" && r.agent === "omh" && hermesOnly(state.agents)) return;
     if (SWITCH_KEEPS.includes(r.agent) && r.agentSession) {
       if (view === "terminal") {
-        await stopChat(id);
+        // a refused close leaves the chat running, so the view stays on the chat: two writers must never share one conversation
+        if (!(await closeChatChecked(id))) return;
         disposeTerm(id); // a fresh terminal each time, resuming the conversation as it is now
         patchRec(id, { view });
       } else {

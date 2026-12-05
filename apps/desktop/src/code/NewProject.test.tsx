@@ -53,6 +53,14 @@ describe("the steps", () => {
     expect(words(draw({ at: "cloned", made: { ...MADE, name: "shop-site" } }))).toContain(t("proj.cloned", { name: "shop-site" }));
   });
 
+  it("while a clone runs the address and the folder cannot be edited, so the words name the clone that is running", () => {
+    const step: NewStep = { at: "clone", url: "a/shop-site", path: "~/shop-site", own: false, busy: true, why: null };
+    const html = draw(step);
+    expect(html).toMatch(/<input[^>]*disabled=""[^>]*data-testid="np-clone-url"/);
+    expect(html).toMatch(/<input[^>]*disabled=""[^>]*data-testid="np-path"/);
+    expect(draw({ ...step, busy: false })).not.toMatch(/<input[^>]*disabled=""[^>]*data-testid="np-clone-url"/);
+  });
+
   it("a clone's refusal is said in words, and git's own line is masked", () => {
     expect(projectWhy("not_github")).toBe(t("proj.why.not_github"));
     expect(projectWhy("clone_failed:fatal: repository not found")).toBe(t("proj.why.clone_failed", { error: "fatal: repository not found" }));
