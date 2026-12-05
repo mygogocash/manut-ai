@@ -234,6 +234,7 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
     text: m.text,
     ...(m.reply_to ? { reply: replyOf(m.reply_to) } : {}),
     ...(m.watch ? { watch: m.watch } : {}),
+    ...(m.job && m.role === "assistant" ? { job: { id: m.job.id, draft: m.job.draft, ...(m.job.who ? { who: m.job.who } : {}) } } : {}),
     ...(m.steered && m.role === "user" ? { steered: true, ...(m.steer_reply ? { steerReply: m.steer_reply } : {}) } : {}),
   }));
   // a reopened chat: a row of the person's with any bot row after it reached the bot (read at that row's time; a

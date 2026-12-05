@@ -6,9 +6,10 @@ import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { McpCardsView } from "./Cards";
 import type { McpCard } from "./store";
+import { withoutTags } from "../withoutTags";
 
 // `&amp;` is read last: the text `&quot;` is drawn as `&amp;quot;`, and read first it would come out as `"` (item 203).
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const CURSOR: McpCard = {
   kind: "letIn",

@@ -10,6 +10,11 @@
       "permission": null,
       "passkey": "none"
     },
+    "editor_open": {
+      "level": "work",
+      "permission": "terminal",
+      "passkey": "each"
+    },
     "file_read": {
       "level": "work",
       "permission": null,

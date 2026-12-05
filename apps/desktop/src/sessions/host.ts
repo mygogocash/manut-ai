@@ -26,6 +26,7 @@ import { type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, typ
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { type ImportFound } from "../importPast/offer";
 import { inTauri } from "../lib/tauri";
+import type { OwnKeyHost } from "../runtime/ownKey";
 import { TauriHost } from "./host.tauri";
 import { MockHost } from "./host.mock";
 import type { LaneStart } from "./host.mock";
@@ -148,7 +149,7 @@ export interface TitleRequest {
   agent: string;
   model: string;
   effort: string;
-  purpose: "title" | "pull";
+  purpose: "title" | "pull" | "commit";
   key: string;
   material: string;
 }
@@ -188,6 +189,8 @@ export interface SessionHost extends HistoryHost {
   daemonEnabled?(): Promise<boolean>;
   agents(): Promise<AgentInfo[]>;
   home(): Promise<string>;
+  /** The app's scratch folder, made on the first call (null when it cannot be made): where a chat with no recent folder starts (item 298c). */
+  scratchFolder?(): Promise<string | null>;
   /** Native folder picker; null when the person cancels. */
   pickFolder(defaultPath: string): Promise<string | null>;
   /** Start `agent` in `cwd` in a terminal. Only the agent id goes to the shell: never a command line.
@@ -320,6 +323,11 @@ export interface SessionHost extends HistoryHost {
    *  is not there, with git started in it by the app's own git (no hook, no template). Writes only on this Mac. Rejects with a code
    *  (`bad_path`, `outside_home`, `not_empty`, `not_a_folder`, `link`, `git_missing`, `init_failed:<line>`, ...). */
   projectNew?(path: string): Promise<NewProjectMade>;
+  /** Open an existing project from GitHub (item 258, src-tauri/src/repo_clone.rs): the repository `url` (a GitHub address or
+   *  `owner/repo`), cloned into `path` inside the person's home by the app's own git with a fixed argument list. Rejects with a code
+   *  (`not_github`, the folder's own as `projectNew`'s, `clone_failed:<line>`, `git_missing`). Reads the repository; writes only that
+   *  folder. */
+  projectClone?(url: string, path: string): Promise<NewProjectMade>;
   /** The ask to make the GitHub repository `name` from the new project at `folder`, private unless `isPublic` (review.rs `ask_repo`):
    *  the exact `gh repo create` line. Writes nothing and pushes nothing; a Yes goes through `reviewSettle` like every ask. */
   repoAsk?(folder: string, name: string, isPublic: boolean): Promise<RepoAsk>;
@@ -401,6 +409,10 @@ export interface SessionHost extends HistoryHost {
    *  from `cwd` as the shell found it, or null for one that is missing, a folder, outside `cwd` or a link out of it. Absent on
    *  a shell older than the item: a terminal then has no file links. */
   filesInFolder?(cwd: string, paths: string[]): Promise<(string | null)[]>;
+  /** Save `text` as a CSV file (item 237b): the shell opens its save dialog with `name` as the suggestion and writes only to the
+   *  path the person picks there, so the page never names a path. "cancelled" is the person closing the dialog; a refusal or a
+   *  failed write rejects. Absent on a shell older than the item and in a plain browser: the page then says it cannot save. */
+  saveCsv?(name: string, text: string): Promise<"saved" | "cancelled">;
   /** The recent conversations `agent` keeps for `cwds`, newest first (read-only). */
   pastChats(agent: "claude" | "codex", cwds: string[]): Promise<PastChat[]>;
   /** The last messages of `agent`'s conversation `id` in `cwd`. */
@@ -502,7 +514,7 @@ export { TauriHost } from "./host.tauri";
 export { MockHost } from "./host.mock";
 export type { MockCall, LaneStart, MockGlobals, MockDaemon } from "./host.mock";
 
-let host: (SessionHost & BuddyHost) | null = null;
-export function getHost(): SessionHost & BuddyHost {
+let host: (SessionHost & BuddyHost & OwnKeyHost) | null = null;
+export function getHost(): SessionHost & BuddyHost & OwnKeyHost {
   return (host ??= inTauri() ? new TauriHost() : new MockHost());
 }

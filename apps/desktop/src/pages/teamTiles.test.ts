@@ -268,29 +268,47 @@ describe("the skeleton's tile count", () => {
 describe("a member's menu in the flow's order", () => {
   const item = (action: MemberMenuItem["action"]): MemberMenuItem => ({ action, run: () => {} });
   const actions = (items: MemberMenuItem[]) => items.map((i) => i.action);
+  const on = { paused: false, run: () => {} };
 
   it("is Message, Edit look, Pause, then Pin and Restart, and Remove… last", () => {
     setLang("en");
-    const menu = memberMenu({ own: [item("new"), item("pin"), item("restart")], look: () => {}, pause: true, remove: () => {}, offline: false });
+    const menu = memberMenu({ own: [item("new"), item("pin"), item("restart")], look: () => {}, pause: on, remove: () => {}, offline: false });
     expect(actions(menu)).toEqual(["new", "look", "pause", "pin", "restart", "remove"]);
   });
 
   it("puts Edit look first for a member that offers no new thread, and leaves out what the runtime does not give", () => {
     setLang("en");
-    expect(actions(memberMenu({ own: [item("pin"), item("start")], look: () => {}, pause: true, remove: null, offline: false }))).toEqual(["look", "pause", "pin", "start"]);
+    expect(actions(memberMenu({ own: [item("pin"), item("start")], look: () => {}, pause: on, remove: null, offline: false }))).toEqual(["look", "pause", "pin", "start"]);
     // Manut: no look to change, no pause alone, nothing to remove
-    expect(actions(memberMenu({ own: [item("new"), item("pin")], look: null, pause: false, remove: null, offline: false }))).toEqual(["new", "pin"]);
+    expect(actions(memberMenu({ own: [item("new"), item("pin")], look: null, pause: null, remove: null, offline: false }))).toEqual(["new", "pin"]);
   });
 
-  it("draws Pause with its reason, since no runtime pauses one member alone, and it does nothing when chosen", () => {
+  it("draws Pause with its reason where the runtime cannot pause one member, and it does nothing when chosen", () => {
     setLang("en");
-    const pause = memberMenu({ own: [], look: null, pause: true, remove: null, offline: false })[0];
-    expect(pause.why).toBe("Pausing one member is not built yet. Pause everyone stops the whole team.");
+    const pause = memberMenu({ own: [], look: null, pause: { paused: false, run: null }, remove: null, offline: false })[0];
+    expect(pause).toMatchObject({ action: "pause", why: "Pausing one member is not offered here. Pause everyone stops the whole team." });
+  });
+
+  it("offers Pause for a member at work and Resume for one paused alone, each running what the page gave it", () => {
+    setLang("en");
+    let ran = 0;
+    const entry = (paused: boolean) => memberMenu({ own: [], look: null, pause: { paused, run: () => void ran++ }, remove: null, offline: false })[0];
+    expect(entry(false)).toMatchObject({ action: "pause" });
+    expect(entry(false).why).toBeUndefined();
+    expect(entry(true)).toMatchObject({ action: "resume" });
+    void entry(true).run();
+    expect(ran).toBe(1);
+  });
+
+  it("waits for a connection to Pause or Resume one member, and says why", () => {
+    setLang("en");
+    expect(memberMenu({ own: [], look: null, pause: { paused: false, run: () => {} }, remove: null, offline: true })[0].why).toBe("You're offline");
+    expect(memberMenu({ own: [], look: null, pause: { paused: true, run: () => {} }, remove: null, offline: true })[0]).toMatchObject({ action: "resume", why: "You're offline" });
   });
 
   it("waits for a connection to Remove…, and says why", () => {
     setLang("en");
-    const remove = (offline: boolean) => memberMenu({ own: [], look: null, pause: false, remove: () => {}, offline }).find((i) => i.action === "remove")!;
+    const remove = (offline: boolean) => memberMenu({ own: [], look: null, pause: null, remove: () => {}, offline }).find((i) => i.action === "remove")!;
     expect(remove(true).why).toBe("You're offline");
     expect(remove(false).why).toBeUndefined();
   });

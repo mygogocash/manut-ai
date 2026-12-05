@@ -4,8 +4,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { feed } from "./term-find-helpers";
 import { openCode, startDone, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 test.use({ colorScheme: "dark" });
 
@@ -99,9 +100,9 @@ test("Terminal is the first page under the hood; manut's own two themes lead the
   await settingsFromMenu(page);
   const nav = page.locator(".st-nav button");
   const names = await nav.allTextContents();
-  // General, Appearance (a page of its own since item 326), Shortcuts (item 99) and Voice lead the list (Voice since the chat box
-  // got its microphone, item 81); Terminal opens the developer pages under "Under the hood" (item 85h)
-  expect(names.slice(0, 4)).toEqual(["General", "Appearance", "Shortcuts", "Voice"]);
+  // General, Appearance (a page of its own since item 326), Shortcuts (item 99), Manut's AI (item 304) and Voice lead the list (Voice
+  // since the chat box got its microphone, item 81); Terminal opens the developer pages under "Under the hood" (item 85h)
+  expect(names.slice(0, 5)).toEqual(["General", "Appearance", "Shortcuts", "Manut's AI", "Voice"]);
   expect(names[names.indexOf("Under the hood") + 1]).toBe("Terminal");
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("settings-nav-terminal")).toHaveAttribute("aria-current", "page");

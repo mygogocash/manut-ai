@@ -15,8 +15,9 @@ import { setProjectSource, setSourceSettings } from "../lib/sourceControl";
 import { ReviewFlow, useReviewFlow, type FlowHost } from "./Review";
 import { resetReviewAsks, reviewAskRecord } from "./reviewAsk";
 import type { MergeMark, ReviewAsk, ReviewDone } from "./source";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const WT = "/home/you/.manut/lanes/shop/promptpay-qr";
 

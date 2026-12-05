@@ -6,6 +6,8 @@ import { getAppServersShell, mockAppServersShell, readList, readRefusal, tauriAp
 
 // A made-up value in every place a real one could come from, so a leak says where it was.
 const SECRET = "sk-SECRET-never-on-the-page";
+/** What the shell says a server is now: 64 hex digits, as `mcp_servers::recipient` writes one. */
+const DIGEST = "ab".repeat(32);
 
 const SERVER = {
   name: "shop-db",
@@ -18,10 +20,18 @@ const SERVER = {
   on: true,
   added: 1000,
   changed: 1001,
+  digest: DIGEST,
 };
 
 function draft(over: Partial<AppDraft> = {}): AppDraft {
-  return { adding: true, name: "shop-db", kind: "program", program: "npx", args: ["-y"], address: "", bearer: false, secrets: [], ...over };
+  return { adding: true, digest: "", name: "shop-db", kind: "program", program: "npx", args: ["-y"], address: "", bearer: false, secrets: [], ...over };
+}
+
+/** A change of a server the stand-in lists, sent as the page's form sends one: with the digest the list gave the server. */
+function edit(g: MockGlobals, over: Partial<AppDraft> = {}): AppDraft {
+  const name = over.name ?? "shop-db";
+  const listed = g.__manutAppServers?.list.servers.find((s) => s.name === name);
+  return draft({ adding: false, digest: listed?.digest ?? "", ...over });
 }
 
 describe("reading the shell's list", () => {
@@ -54,6 +64,19 @@ describe("reading the shell's list", () => {
     expect(readList({ available: true, readable: false, keychain: true, servers: [] })).toMatchObject({ readable: false });
     expect(readList({ available: true, servers: [] })).toMatchObject({ readable: false });
     expect(readList({ available: true, readable: true, keychain: false, servers: [] })).toMatchObject({ keychain: false });
+  });
+
+  it("keeps why a server is held back only when it is one of the reasons the page has words for", () => {
+    const servers = ["reference", "changed", "earlier", "agent_folder", "unmarked", "other", 5, null].map((withheld, i) => ({ ...SERVER, name: `s${i}`, withheld }));
+    const list = readList({ available: true, readable: true, keychain: true, servers });
+    expect(list.servers.map((s) => s.withheld)).toEqual(["reference", "changed", "earlier", "agent_folder", "unmarked", undefined, undefined, undefined]);
+    expect(list.servers[5]).not.toHaveProperty("withheld");
+  });
+
+  it("keeps a server's digest only when it is 64 lower-case hex digits, as the shell writes one, and an empty one otherwise", () => {
+    const servers = [DIGEST, DIGEST.toUpperCase(), "ab12", `${DIGEST}0`, 5, null, undefined].map((digest, i) => ({ ...SERVER, name: `s${i}`, digest }));
+    const list = readList({ available: true, readable: true, keychain: true, servers });
+    expect(list.servers.map((s) => s.digest)).toEqual([DIGEST, "", "", "", "", "", ""]);
   });
 
   it("keeps at most fifty servers, whatever came", () => {
@@ -90,8 +113,15 @@ describe("the desktop shell's four commands", () => {
     expect(listed.ok && listed.list.servers.map((s) => s.name)).toEqual(["shop-db"]);
     const sent = draft({ secrets: [{ name: "SHOP_KEY", value: SECRET }] });
     await shell.save(sent);
+    await shell.save(sent, "/Users/fon/shop-site");
     await shell.switch("shop-db", false);
-    expect(invoke.mock.calls).toEqual([["mcp_servers_list", undefined], ["mcp_servers_save", { draft: sent }], ["mcp_servers_switch", { name: "shop-db", on: false }]]);
+    // the chosen project goes with a save, so the shell's name check reads that project's own servers too; with none it sends null
+    expect(invoke.mock.calls).toEqual([
+      ["mcp_servers_list", undefined],
+      ["mcp_servers_save", { draft: sent, cwd: null }],
+      ["mcp_servers_save", { draft: sent, cwd: "/Users/fon/shop-site" }],
+      ["mcp_servers_switch", { name: "shop-db", on: false }],
+    ]);
     expect(JSON.stringify(listed)).not.toContain(SECRET);
   });
 
@@ -118,38 +148,75 @@ describe("the browser stand-in", () => {
     const added = await shell.save(draft({ secrets: [{ name: "SHOP_KEY", value: SECRET }] }));
     expect(added.ok && added.list.servers.map((s) => [s.name, s.on, s.secrets])).toEqual([["shop-db", true, [{ name: "SHOP_KEY", kept: true }]]]);
     // an empty value keeps the one that is kept
-    const kept = await shell.save(draft({ adding: false, args: ["--other"], secrets: [{ name: "SHOP_KEY", value: "" }] }));
+    const kept = await shell.save(edit(g, { args: ["--other"], secrets: [{ name: "SHOP_KEY", value: "" }] }));
     expect(kept.ok && kept.list.servers[0]).toMatchObject({ args: ["--other"], secrets: [{ name: "SHOP_KEY", kept: true }] });
     await shell.switch("shop-db", false);
     const off = await shell.list();
     expect(off.ok && off.list.servers[0]!.on).toBe(false);
     // a change keeps the switch as it was
-    const again = await shell.save(draft({ adding: false, secrets: [{ name: "SHOP_KEY", value: "" }] }));
+    const again = await shell.save(edit(g, { secrets: [{ name: "SHOP_KEY", value: "" }] }));
     expect(again.ok && again.list.servers[0]!.on).toBe(false);
     const removed = await shell.remove("shop-db");
     expect(removed.ok && removed.list.servers).toEqual([]);
     expect(g.__manutAppServers!.calls.map((c) => c.op)).toEqual(["save", "save", "switch", "list", "save", "remove"]);
   });
 
+  // item 298c
+  it("forgets a noted folder by the path the row named, and reads that path only with the folder reason", async () => {
+    const invoke = vi.fn(async (cmd: string) =>
+      cmd === "mcp_servers_forget_folder"
+        ? { available: true, readable: true, keychain: true, servers: [{ ...SERVER, withheld: "agent_folder", heldIn: "/Users/fon" }, { ...SERVER, name: "other", withheld: "changed", heldIn: "/Users/fon" }, { ...SERVER, name: "far", heldIn: "/x".repeat(3000), withheld: "agent_folder" }] }
+        : { available: true, readable: true, keychain: true, servers: [] },
+    );
+    const shell = tauriAppServersShell(async () => ({ invoke: invoke as never }));
+    const out = await shell.forgetFolder("/Users/fon");
+    expect(invoke.mock.calls).toEqual([["mcp_servers_forget_folder", { folder: "/Users/fon" }]]);
+    expect(out.ok && out.list.servers.map((s) => [s.name, s.heldIn])).toEqual([["shop-db", "/Users/fon"], ["other", undefined], ["far", undefined]]);
+  });
+
+  it("the stand-in forgets a folder: what it alone held back is handed again, and a folder not noted is refused", async () => {
+    const { g, shell } = fresh();
+    await shell.save(draft());
+    await shell.save(draft({ name: "shop-api" }));
+    g.__manutAppServers!.list.servers[0] = { ...g.__manutAppServers!.list.servers[0]!, withheld: "agent_folder", heldIn: "/Users/fon" };
+    g.__manutAppServers!.list.servers[1] = { ...g.__manutAppServers!.list.servers[1]!, withheld: "agent_folder", heldIn: "/Users/fon/shop" };
+    expect(await shell.forgetFolder("/nowhere")).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
+    const out = await shell.forgetFolder("/Users/fon");
+    expect(out.ok && out.list.servers.map((s) => [s.name, s.withheld, s.heldIn])).toEqual([["shop-db", undefined, undefined], ["shop-api", "agent_folder", "/Users/fon/shop"]]);
+    expect(g.__manutAppServers!.calls.filter((c) => c.op === "forget").map((c) => c.folder)).toEqual(["/nowhere", "/Users/fon"]);
+    expect(await shell.forgetFolder("/Users/fon")).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
+  });
+
   it("refuses as the real one does: a name already listed, a name not listed, a new secret with no value", async () => {
-    const { shell } = fresh();
+    const { g, shell } = fresh();
     await shell.save(draft());
     expect(await shell.save(draft())).toEqual({ ok: false, refusal: { field: "name", why: "listed" } });
     expect(await shell.save(draft({ adding: false, name: "nobody" }))).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
-    expect(await shell.save(draft({ adding: false, secrets: [{ name: "NEW_ONE", value: "" }] }))).toEqual({ ok: false, refusal: { field: "secrets", why: "value_missing", with: "1" } });
+    expect(await shell.save(edit(g, { secrets: [{ name: "NEW_ONE", value: "" }] }))).toEqual({ ok: false, refusal: { field: "secrets", why: "value_missing", with: "1" } });
     expect(await shell.switch("nobody", true)).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
     expect(await shell.remove("nobody")).toEqual({ ok: false, refusal: { field: "form", why: "not_listed" } });
   });
 
+  it("asks for each kept value again for a server changed outside the app or saved earlier, and a save mends it", async () => {
+    for (const withheld of ["changed", "earlier"] as const) {
+      const { g, shell } = fresh();
+      g.__manutAppServers!.list.servers.push({ ...SERVER, kind: "program", withheld });
+      expect(await shell.save(edit(g, { secrets: [{ name: "SHOP_KEY", value: "" }] })), withheld).toEqual({ ok: false, refusal: { field: "secrets", why: "value_again", with: "1" } });
+      const typed = await shell.save(edit(g, { secrets: [{ name: "SHOP_KEY", value: SECRET }] }));
+      expect(typed.ok && typed.list.servers[0], withheld).not.toHaveProperty("withheld");
+      expect(JSON.stringify(typed)).not.toContain(SECRET);
+    }
+  });
+
   it("changes how an address signs in with nothing kept across the change, and a bearer token is the one secret named bearer", async () => {
-    const { shell } = fresh();
+    const { g, shell } = fresh();
     await shell.save(draft({ name: "shop-api", kind: "address", program: "", args: [], address: "https://mcp.shop.example/mcp", secrets: [{ name: "X-Key", value: "header" }] }));
     // a header's value was not the bearer token: with no value there is nothing to keep
-    expect(await shell.save(draft({ adding: false, name: "shop-api", kind: "address", program: "", args: [], address: "https://mcp.shop.example/mcp", bearer: true, secrets: [{ name: "", value: "" }] }))).toEqual({
+    expect(await shell.save(edit(g, { name: "shop-api", kind: "address", program: "", args: [], address: "https://mcp.shop.example/mcp", bearer: true, secrets: [{ name: "", value: "" }] }))).toEqual({
       ok: false,
       refusal: { field: "secrets", why: "value_missing", with: "1" },
     });
-    const ok = await shell.save(draft({ adding: false, name: "shop-api", kind: "address", program: "", args: [], address: "https://mcp.shop.example/mcp", bearer: true, secrets: [{ name: "anything", value: "tok.en" }] }));
+    const ok = await shell.save(edit(g, { name: "shop-api", kind: "address", program: "", args: [], address: "https://mcp.shop.example/mcp", bearer: true, secrets: [{ name: "anything", value: "tok.en" }] }));
     expect(ok.ok && ok.list.servers[0]).toMatchObject({ bearer: true, secrets: [{ name: "bearer", kept: true }] });
   });
 
@@ -165,6 +232,42 @@ describe("the browser stand-in", () => {
     expect(token.ok && token.list.servers[0]!.secrets).toEqual([{ name: "bearer", kept: true }]);
     const variable = await shell.save(draft({ name: "shop-db", secrets: [{ name: "bearer", value: "v" }] }));
     expect(variable.ok).toBe(true);
+  });
+
+  // The lead's call on CodeRabbit's second review of #321: a change sent from a form loaded before the server was saved again elsewhere is
+  // refused, as the shell refuses it, and nothing changes; a switch elsewhere leaves the form good, since it changes nothing a form sends.
+  it("refuses a change whose digest is not the server's now, and gives the server a new digest at each save", async () => {
+    const { g, shell } = fresh();
+    const added = await shell.save(draft({ secrets: [{ name: "SHOP_KEY", value: SECRET }] }));
+    const first = added.ok ? added.list.servers[0]!.digest : "";
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    const loaded = edit(g, { secrets: [{ name: "SHOP_KEY", value: "" }] });
+    // another window saves the server
+    const elsewhere = await shell.save(edit(g, { args: ["--elsewhere"], secrets: [{ name: "SHOP_KEY", value: "" }] }));
+    expect(elsewhere.ok && elsewhere.list.servers[0]!.digest).not.toBe(first);
+    const before = structuredClone(g.__manutAppServers!.list);
+    expect(await shell.save(loaded)).toEqual({ ok: false, refusal: { field: "form", why: "list_changed" } });
+    expect(g.__manutAppServers!.list).toEqual(before);
+    // a form loaded now, then a switch elsewhere: the form still saves
+    const now = edit(g, { secrets: [{ name: "SHOP_KEY", value: "" }] });
+    await shell.switch("shop-db", false);
+    expect((await shell.save(now)).ok).toBe(true);
+    // a server a spec lists with no digest has the empty one, which a form sends back
+    g.__manutAppServers!.list.servers.push({ ...SERVER, kind: "program", name: "from-a-spec", digest: undefined as unknown as string });
+    const listed = await shell.list();
+    expect(listed.ok && listed.list.servers.find((s) => s.name === "from-a-spec")!.digest).toBe("");
+    expect((await shell.save(draft({ adding: false, name: "from-a-spec", secrets: [{ name: "SHOP_KEY", value: "" }] }))).ok).toBe(true);
+  });
+
+  // CodeRabbit on #398: two shells on one list must not hand out the same digest, or a stale form passes the other's check
+  it("gives distinct digests to saves made through two shells on one list", async () => {
+    const { g, shell } = fresh();
+    const other = mockAppServersShell(g);
+    const added = await shell.save(draft({ secrets: [{ name: "SHOP_KEY", value: SECRET }] }));
+    const loaded = edit(g, { secrets: [{ name: "SHOP_KEY", value: "" }] });
+    const changed = await other.save(edit(g, { args: ["--other"], secrets: [{ name: "SHOP_KEY", value: "" }] }));
+    expect(changed.ok && added.ok && changed.list.servers[0]!.digest).not.toBe(added.ok && added.list.servers[0]!.digest);
+    expect(await shell.save(loaded)).toEqual({ ok: false, refusal: { field: "form", why: "list_changed" } });
   });
 
   it("refuses the next call with what a spec set, once", async () => {

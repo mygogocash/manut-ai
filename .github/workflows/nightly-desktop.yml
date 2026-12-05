@@ -199,6 +199,8 @@ jobs:
           # The public half again, for the shell and the page to bake in as the Alpha channel's key (item 111f): since
           # then every check names its key itself, so the config's key above is not what an Alpha check reads.
           NIGHTLY_UPDATER_PUBKEY: ${{ needs.decide.outputs.pubkey }}
+          # The API address a nightly carries (item 305), the dev API's while the owner sets it so: unset, none.
+          MANUT_API_ORIGIN: ${{ vars.MANUT_NIGHTLY_API_ORIGIN }}
         with:
           projectPath: apps/desktop
           tagName: ${{ needs.decide.outputs.tag }}

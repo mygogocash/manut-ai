@@ -6,14 +6,15 @@
 // (item 91), as it would for a file written by hand. Item 271b: the same form edits a workflow already in the folder. An edit
 // keeps the file's name and replaces its text only while the file is still what the card was drawn from; the new text has
 // another digest, so the card asks the person to read the steps and allow it again.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
 import type { AgentInfo } from "../sessions/agents";
-import { checkDraft, draftOf, emptyDraft, saveChecked, saveEdit, touched, withDay, withNewStep, withoutStep, withStep, type Checked, type Draft, type ScheduleKind } from "./form";
+import { checkDraft, draftOf, emptyDraft, saveChecked, saveEdit, settleSave, touched, withDay, withNewStep, withoutStep, withStep, type Checked, type Draft, type ScheduleKind } from "./form";
 import { STEPS_MAX, type Workflow, type WorkflowFile } from "./file";
 import { HOOK_EVENTS } from "./hooks";
 import { getHost } from "../sessions/host";
 import { getWorkflowsHost, type WriteWhy } from "./host";
+import { getWorkflows } from "./runner";
 import { dayName, fileWhyWords } from "./words";
 
 const KINDS: ScheduleKind[] = ["none", "daily", "weekly", "monthly"];
@@ -196,6 +197,14 @@ export function WorkflowForm(p: { agents: AgentInfo[] | null; files: WorkflowFil
   const [draft, setDraft] = useState<Draft>(() => (p.editing ? draftOf(p.editing) : emptyDraft()));
   const [failed, setFailed] = useState<WriteWhy | null>(null);
   const [busy, setBusy] = useState(false);
+  // false once this form is closed, so a save that finishes later cannot close a newer form
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const checked = checkDraft(draft, p.files, p.editing?.file);
   const change = (d: Draft) => {
     setFailed(null);
@@ -230,7 +239,7 @@ export function WorkflowForm(p: { agents: AgentInfo[] | null; files: WorkflowFil
         const saving = p.editing ? saveEdit(checked, p.editing, getWorkflowsHost()) : saveChecked(checked, getWorkflowsHost());
         void saving.then((r) => {
           setBusy(false);
-          if (r.ok) p.onSaved(r.file, !!p.editing);
+          if (r.ok) settleSave(open.current, r.file, (file) => p.onSaved(file, !!p.editing), () => void getWorkflows().refresh());
           else setFailed(r.why);
         });
       }}

@@ -19,4 +19,6 @@ export const conn = {
   "conn.err.vaultKey": "The vault is not ready yet, so nothing was saved. Ask your operator to set it up.",
   "conn.err.noChange": "Nothing changed: that is the account and the addresses it has now.",
   "conn.err.passwordAgain": "Type the password again: a new account or a new address needs it, so the vault never types the saved one somewhere new.",
+  "conn.err.tooManyOwn": "You already have {max} sign-ins, the most the vault keeps. Remove one you no longer use, then add this one.",
+  "conn.err.vaultKeyOwn": "The vault isn't ready yet, so nothing was saved. Try again in a few minutes. If it keeps happening, send a report from Settings › Report a problem.",
 };

@@ -45,6 +45,9 @@ const DELETION_DOMAIN = "manut-ai/pilot-deletion/v1.";
 const INVITE_DOMAIN = "manut-ai/pilot-invite/v1.";
 const EMAIL_CODE_DOMAIN = "manut-ai/email-code/v1.";
 const EMAIL_SOURCE_DOMAIN = "manut-ai/email-code-source/v1.";
+/// Where makes of a workspace of one's own come from (self-serve.ts) is counted under a domain of its own too, so a
+/// source's tag for sign-in codes and its tag for makes can never be matched up.
+const MAKE_SOURCE_DOMAIN = "manut-ai/self-serve-source/v1.";
 /// A secret shorter than this is treated as unset. HMAC accepts any length,
 /// but a short secret is a guessable one, and a guessed secret approves
 /// anything.
@@ -253,6 +256,16 @@ export async function macCodeSource(secret: string | undefined, group: string, a
   if (!usableSecret(secret)) throw new Error("approval_link_secret_unset");
   const mac = await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"),
     new TextEncoder().encode(EMAIL_SOURCE_DOMAIN + JSON.stringify([1, account ?? null, group])));
+  return base64url(new Uint8Array(mac));
+}
+
+/// What a source of self-serve makes is counted as (shops-store.ts, `SELF_SERVE_MAKES_PER_SOURCE_DAY`): an HMAC under the
+/// secret of its source group, as `macCodeSource` is, so the day's record of makes never holds an address. Throws when
+/// the secret is unusable.
+export async function macMakeSource(secret: string | undefined, group: string): Promise<string> {
+  if (!usableSecret(secret)) throw new Error("approval_link_secret_unset");
+  const mac = await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"),
+    new TextEncoder().encode(MAKE_SOURCE_DOMAIN + JSON.stringify([1, group])));
   return base64url(new Uint8Array(mac));
 }
 
