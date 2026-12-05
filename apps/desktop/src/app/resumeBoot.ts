@@ -10,7 +10,7 @@
 // life, as before; the next boot restores from whichever of the two is newer (`joinResume`).
 import { getStore, heldDrafts, type AppState } from "../state/store";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
-import { allDrafts, loadDrafts, onDraftChange } from "./drafts";
+import { allDrafts, allUnsentWords, leftOutKeys, loadDrafts, onDraftChange } from "./drafts";
 import { buildResume, joinResume, leavesListToCore, onResumeFlush, parseResume, RESUME_KEY, viewOnly, type ResumeSnap, type SavedMsg } from "./resume";
 import { readCoreSessions, shellCoreSessions, type CoreSessionsPort } from "./coreSessions";
 
@@ -131,6 +131,8 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
       runId: st.ui.runId,
       // a held message (steer queue) lives only in memory: it comes back in its chat's box, never lost
       drafts: heldDrafts(st, allDrafts()),
+      leftOut: leftOutKeys(),
+      unsent: allUnsentWords(),
       sessions: list.map((r) => ({
         id: r.id,
         ...(r.linkId ? { linkId: r.linkId } : {}),
@@ -283,7 +285,7 @@ function restoreFrom(snap: ResumeSnap | null): void {
   // whether the update marker made this boot start nothing, so that its removal is owed once this boot's own snapshot is saved
   let manual = false;
   if (previous) {
-    loadDrafts(previous.drafts);
+    loadDrafts(previous.drafts, previous.leftOut, previous.unsent);
     // A remote restart restores each running row as paused; no agent, terminal or folder chat starts by itself.
     try { manual = localStorage.getItem(MACHINE_UPDATE_HOLD) === "1"; } catch { manual = true; }
     if (listUnknown) getSessions().restore(previous.sessions, manual, previous.at, false);

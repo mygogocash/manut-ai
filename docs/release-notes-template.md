@@ -31,7 +31,7 @@ lines for a platform whose file is not in the release. Write it for the people w
 ### Updates
 
 The Mac, Windows and Linux AppImage builds update themselves from inside the app. The `.deb` does not: download the next
-one. In Settings > General > Updates you can choose the Nightly channel, which gets a new, less tested build most nights.
+one. In Settings > Updates you can choose the Nightly channel, which gets a new, less tested build most nights.
 ```
 
 The file names above are the ones Tauri 2 gives its bundles (`<productName>_<version>_<arch>.<ext>`); check them against

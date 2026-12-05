@@ -49,7 +49,8 @@ import { isDaemonId, KEPT_GONE, KEPT_UNREACHABLE, type DaemonHeld } from "./term
 import type { TermOwner } from "./termOwner";
 import type { AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, DiffFile, EventOf, Msg } from "../lib/protocol";
 import { settleApproval } from "../chat/cards/respond";
-import { afterBranchRead, beforeBranchRead, dialVerdict, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
+import { afterBranchRead, beforeBranchRead, dialVerdict, gitDecides, kitAnswer, noteChange, savesAlone } from "../code/kitAsks";
+import type { GitSettings } from "../code/command";
 import { askReachedWithoutDial, replayEnded } from "../measures/dial";
 import type { DialVerdict } from "../measures/shell";
 import { chatContinues, chatNotContinuing, chatSpoke } from "../measures/start";
@@ -421,6 +422,20 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       clearTimeout(timer);
     }
   };
+  /** What the person's git settings make a git step in `dir` do, as git reads them now (item 234b), or null when they cannot
+   *  be read in time, or by a shell older than the read: every step they decide then asks. */
+  const gitNow = async (dir: string): Promise<GitSettings | null> => {
+    if (!host.gitSettings) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((done) => (timer = setTimeout(() => done(null), SAVED_READ_MS)));
+    try {
+      return await Promise.race([host.gitSettings(dir).catch(() => null), late]);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   /** A lane's own working folder (src/code/laneBranch.ts). As a chat session starts, Kit makes a branch of its own for it from
    *  the branch the developer's folder is on, checked out in a folder of its own (a git worktree under `~/.manut/lanes`), and
    *  the session's agent works there: several lanes work at once without touching each other's files, and the developer's
@@ -625,15 +640,21 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (why !== null) tellIfOpen();
       return why;
     };
-    if (savesAlone(ask, ctx)) {
+    const saves = savesAlone(ask, ctx);
+    if (saves || gitDecides(ask, ctx)) {
       // a commit or a push the dial would let go alone: what it saves is read first (item 117), and a key there, or a read not
-      // made whole and in time, leaves it to the person, who is then told of it as of any ask
+      // made whole and in time, leaves it to the person, who is then told of it as of any ask. A git step the person's git
+      // settings decide (a push, a diff, a log) waits for a read of them too (item 234b), and one not made in time asks.
       const dir = ctx.root;
       return async () => {
         // the branch is read again from disk as the step arrives (item 120): one a job left running or a project's own
         // code switched since the last read is the one a push that names no branch sends
-        const [saved, branch] = await Promise.all([readSaved(() => (host.laneKeys ? host.laneKeys(dir) : Promise.resolve(null))), branchNow(dir)]);
-        const a = kitAnswer(ask, { ...ctx, branch }, Date.now(), saved);
+        const [saved, branch, git] = await Promise.all([
+          saves ? readSaved(() => (host.laneKeys ? host.laneKeys(dir) : Promise.resolve(null))) : Promise.resolve(undefined),
+          saves ? branchNow(dir) : Promise.resolve(ctx.branch),
+          gitNow(dir),
+        ]);
+        const a = kitAnswer(ask, { ...ctx, branch, git }, Date.now(), saved);
         if (a) return settle(a.choice);
         tellIfOpen();
       };

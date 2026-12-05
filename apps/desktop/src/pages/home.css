@@ -1,6 +1,6 @@
-/* Home (HomePage.tsx), as the design canvas draws it (Main.dc.html): the canvas's rules from
-   packages/ui-kit/app.css (.hero, .lockup, .wide, .chips, .chip, .btn, .lk, .think, .dotst and the touch
-   targets of .btn and .chip) copied and scoped under Home's root class, .home, as menu.css scopes the menu's.
+/* Home (HomePage.tsx), the new-chat screen since item 324, after the design canvas's Main.dc.html: the canvas's rules from
+   packages/ui-kit/app.css (.hero, .wide, .btn, .lk, .think, .dotst and the touch targets of .btn) copied and scoped under
+   Home's root class, .home, as menu.css scopes the menu's.
    The canvas's ask box (.ask, .askin, .askrow, .send) is not drawn here any more: the box is the chat's own
    (HomeBox.tsx, item 248), which chat.css and box.css style, and only its column and dress are Home's. menuPages.css already gives the page's frame, bands, rows, tags and empty
    state under .mpage. The canvas's short token names map onto the desktop's (src/theme/tokens.css): --bg is
@@ -17,35 +17,103 @@
   gap: 18px;
   padding: 64px 20px 32px;
 }
-.home .lockup {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  margin-bottom: 6px;
-  font-size: 36px;
-  line-height: 1.1;
-  font-weight: 600;
-  letter-spacing: -0.04em;
+
+/* ---- The new-chat screen (item 324, docs/design/redesign/flows/chat.md "Start a new chat"; the redesign's screen
+   chat-first-redesign.html draws its .empty) ----------------------------------------------------------------------------
+   One centred column with no top bar: the brand mark, the greeting, the strip, the box and three starter cards, then what
+   else is waiting. The column measures itself, so the cards stack when the pane is narrow, whatever the window is. */
+.home.nc {
+  container-type: inline-size;
+  gap: 14px;
+  padding: max(48px, 12vh) 20px 40px;
 }
-.home .lockup svg {
+.nc-banner {
+  width: 100%;
+  max-width: 696px;
+  margin-bottom: 6px;
+}
+.nc-mark svg {
   display: block;
   border-radius: 12px;
 }
-.home .lockup .mut {
-  color: var(--aui-muted);
-  font-weight: 400;
+/* The greeting is the page's h1: 26px, never more than two lines (a name over 24 characters is already cut, greeting.ts). */
+.nc-hi {
+  margin: 0;
+  max-width: 696px;
+  font-size: 26px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
-/* The desktop's own: the shop's name, one quiet line tucked under the brand (the hero's gap would set it apart). A long
-   name wraps rather than widen the column. */
-.home .for {
-  margin: -14px 0 0;
+/* A helper reads whose shop this is, quietly, under the greeting. */
+.nc-for {
+  margin: -6px 0 0;
   max-width: 696px;
   color: var(--aui-muted);
-  font-size: var(--fs-15);
+  font-size: var(--fs-14);
   text-align: center;
   overflow-wrap: anywhere;
+}
+.nc-strip {
+  margin-top: 4px;
+}
+/* Three cards in a row under the box; a card's edge darkens on hover. They stack under 760px. */
+.nc-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  max-width: 696px;
+}
+.nc-card {
+  min-height: 60px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--tr-hover);
+}
+.nc-card:hover {
+  border-color: var(--line-strong);
+}
+.nc-card:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.nc-card-skel {
+  cursor: default;
+}
+@container (max-width: 760px) {
+  .nc-cards {
+    grid-template-columns: 1fr;
+  }
+  .nc-card {
+    min-height: 0;
+  }
+}
+/* The flow's No permission: one sentence and who to ask, where the box would be. */
+.nc-off {
+  width: 100%;
+  max-width: 696px;
+  margin-top: 12px;
+}
+/* What else waits sits a little apart from the cards. */
+.home.nc > .drafts,
+.home.nc > .part {
+  margin-top: 18px;
 }
 
 /* The ask box (item 248): the chat's own box, in the brand's column. It keeps the chat box's parts and takes the canvas's
@@ -70,104 +138,10 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-/* The mode at the top left, as ChatGPT names its model there (ModePicker.tsx, the owner's ask of 27 Nov 2026): the brand,
-   the mode in the second-line grey and a chevron, in one quiet button; its menu names each mode with what it does. */
-.mpick {
-  position: relative;
-}
-.mpick-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 0 8px;
-  margin-left: -8px;
-  border: 0;
-  border-radius: var(--rad);
-  background: transparent;
-  color: var(--ink);
-  font-size: var(--fs-17);
-  font-weight: 600;
-  cursor: pointer;
-}
-.mpick-btn:hover,
-.mpick-btn[aria-expanded="true"] {
-  background: var(--hov);
-}
-.mpick-mode {
-  color: var(--muted);
-  font-weight: 500;
-}
-.mpick-menu {
-  display: flex;
-  flex-direction: column;
-  padding: 4px;
-}
-.mpick-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: var(--rad);
-  background: transparent;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-}
-.mpick-item:hover {
-  background: var(--hov);
-}
-.mpick-text {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-}
-.mpick-name {
-  font-size: var(--fs-14);
-  font-weight: 500;
-}
-.mpick-what {
-  font-size: var(--fs-12-5);
-  color: var(--muted);
-}
-/* The suggestions under the box. */
+/* The lists under the cards take the box's column. */
 .home .wide {
   width: 100%;
   max-width: 696px;
-}
-.home .sugg {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.home .sugg-h {
-  margin: 0;
-  color: var(--aui-muted);
-  font-size: var(--fs-13);
-}
-.home .chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.home .chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: var(--rad);
-  border: 1px solid var(--line);
-  background: var(--aui-surface);
-  color: var(--ink);
-  font-size: var(--fs-13);
-  white-space: nowrap;
-}
-.home .chip:hover {
-  background: var(--hov);
 }
 
 /* Buttons and the quiet text link of a band. */
@@ -205,21 +179,23 @@
   color: var(--aui-muted);
   text-decoration: underline;
 }
-.mpage .btn:disabled,
-.home .chip:disabled {
+.mpage .btn:disabled {
   opacity: 0.45;
   pointer-events: none;
 }
+/* A primary that cannot be used is outlined and faint, never a grey filled block that reads as a dead primary (item 307). */
+.mpage .btn.dark:disabled {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--ink);
+  opacity: 0.4;
+}
 /* The canvas's larger touch targets: each control reaches a few pixels past its top and bottom. */
 .mpage .btn::after,
-.home .chip::after,
 .home .lk::after {
   content: "";
   position: absolute;
   inset: -5px 0;
-}
-.home .chip::after {
-  inset: -6px 0;
 }
 
 /* Needs you and Working now: a band over its rows. */
@@ -254,6 +230,16 @@
   overflow-wrap: anywhere;
   max-height: 160px;
   overflow-y: auto;
+}
+/* A customer's message or a draft reply (item 306): words, so the reading face at 15px on the same quiet ground with a rule at its
+   left, as a quote. A command stays mono above. */
+.home .act.quote {
+  font-family: var(--font-read);
+  font-size: var(--fs-15);
+  line-height: 1.55;
+  padding: 8px 12px;
+  border-left: 3px solid var(--line-strong);
+  border-radius: var(--rad-sm);
 }
 /* A browser write's sentence is read whole before Approve, as its card shows it (cards.css .card-cmd.whole): no height
    it is cut at, nothing scrolled out of sight. */
