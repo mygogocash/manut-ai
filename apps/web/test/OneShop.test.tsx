@@ -1012,6 +1012,26 @@ describe("the approvals waiting, one row each", () => {
     expect(screen.getByText(NOTHING_LOADED)).toBeTruthy();
   });
 
+  it("does not count the arrival of an answer that is not on screen in the offline note's time", async () => {
+    // The first press's answer is held up, and a Refresh shows the third attempt sent in the meantime: the answer is the older card, it
+    // does not stand, and the row shows the read's card. Its arrival, three minutes later, is not the time of anything shown, so the
+    // note says when the shown card was read.
+    const held = deferred<OwnerCard>();
+    const listActions = vi.fn().mockResolvedValueOnce([waiting(OLDER, FAILED)]).mockResolvedValueOnce([waiting(OLDER, { ...SENT, attempts: 3 })]);
+    const { rerender } = show(reads({ listActions, retryOwnerCard: vi.fn(() => held.promise) }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("Card sent to Fon on LINE at 13:55.");
+
+    vi.setSystemTime(NOW + 3 * 60_000);
+    await act(async () => {
+      held.resolve({ state: "failed", attempts: 2, lastTriedAt: new Date(NOW).toISOString(), reason: "provider_403" });
+    });
+    expect(screen.getByText("Card sent to Fon on LINE at 13:55.")).toBeTruthy();
+    rerender({ online: false });
+    expect(screen.getByText("Offline. Showing shops as of 14:00. Actions are off.")).toBeTruthy();
+  });
+
   it("keeps the card a send answered with when a later press of it fails, rather than the older one the list was read with", async () => {
     // LINE refused the card again on the first press, with another reason, and the second press could not reach the API.
     const refusedAgain: OwnerCard = { state: "failed", attempts: 2, lastTriedAt: new Date(NOW).toISOString(), reason: "provider_403" };

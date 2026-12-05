@@ -102,6 +102,7 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
   const offlineId = useId();
   const cardLine = useRef<HTMLSpanElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const errorLine = useRef<HTMLSpanElement>(null);
   /// The row as it is drawn now. An answer is about the newest read there is when it arrives, so it is kept against that read, and
   /// not the one the press was made on: a read that came in meanwhile may show the card as it was being pushed by this very press.
   const latest = useRef(reply);
@@ -112,7 +113,8 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
   const [sending, setSending] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   /// Where focus goes once an answer is drawn, when the keyboard was on this row's button (or the browser dropped it there when the
-  /// button was switched off): to what the card now is, so a screen reader reads it, or back to the button after a failure.
+  /// button was switched off): to what the card now is, so a screen reader reads it, or back to the button after a failure, or to the
+  /// words of the failure where the button is still off (the browser went offline meanwhile) and cannot take it.
   const focusTo = useRef<"card" | "button" | null>(null);
   /// False once the row is gone, with the page or the key. An answer that comes after is not drawn, and a refusal of the old key is not
   /// passed on to a console that may by now hold another.
@@ -129,8 +131,12 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
     const target = focusTo.current;
     if (target === null) return;
     focusTo.current = null;
+    // The operator may have moved on between the answer being queued and this row being drawn (a Tab, a click on Refresh): focus is
+    // only taken from where it was left, on the button or nowhere, and never from a control they chose. The target is cleared either way.
+    if (!focusWasHere()) return;
     if (target === "card") cardLine.current?.focus();
-    else button.current?.focus();
+    else if (button.current && !button.current.disabled) button.current.focus();
+    else errorLine.current?.focus();
   });
 
   // What a press came to was kept against one read. The words of a failed send are about the trouble that read showed, so a newer read
@@ -168,8 +174,12 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
       if (!live.current) return;
       if (focusWasHere()) focusTo.current = "card";
       const on = latest.current;
-      setOutcome({ on, answer: { card: answered, pressedOn }, error: null });
-      onCardAnswered(on, Date.now());
+      const next: Outcome = { on, answer: { card: answered, pressedOn }, error: null };
+      setOutcome(next);
+      // The page counts the time of a card it shows (the offline note says when the screen was read), so only an answer that stands
+      // for the read the row is drawn from is told to it: a held-up answer for an older attempt is not on screen, and its arrival is not
+      // the time of anything that is.
+      if (answerStands(next, on) !== null) onCardAnswered(on, Date.now());
     } catch (failure) {
       if (!live.current) return;
       if (isAuthError(failure)) {
@@ -217,7 +227,7 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
         </span>
       ) : null}
       {error !== null ? (
-        <span className="help err" role="alert">
+        <span ref={errorLine} className="help err" role="alert" tabIndex={-1}>
           {error}
         </span>
       ) : null}
