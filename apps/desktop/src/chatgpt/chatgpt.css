@@ -68,7 +68,7 @@
 }
 .gpt-fact .gpt-err {
   grid-column: 1 / -1;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
 }
 .gpt-failed li {
   padding: 2px 0;
@@ -102,7 +102,7 @@
 }
 .gpt-who {
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   font-weight: 560;
 }
 .gpt-text {
@@ -112,7 +112,7 @@
 }
 .gpt-files {
   color: var(--muted);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
 }
 /* History's row for an imported chat: a quiet round mark in place of a member's face */
 .hist-gpt {
