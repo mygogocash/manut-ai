@@ -30,6 +30,7 @@
 
 import { buildRequest, type Job as PromptJob } from "@manut/agent-prompts";
 import { dailySummary, type DailySummary, type Flag } from "@manut/books";
+import { maskSecrets } from "@manut/mask-secrets";
 import { decide, newConnection, type Connection } from "@manut/member-grants";
 import { emptyState } from "@manut/shop-memory";
 import type { AuditActor } from "./audit-log";
@@ -136,8 +137,12 @@ export type WorkerRunInput = {
   tenant: string;
   member: WorkerMember;
   job: WorkerJob;
-  /// Who started the job, for the log: the operator, by their Access identity.
+  /// Who started the job, for the log: the operator, by their Access identity, or the owner.
   startedBy: AuditActor;
+  /// The job done again on its own task (item 238g, jobs-redo.ts): the task, the day its job is about (Ton's summary is of
+  /// the day it first ran for, not of yesterday again), and the owner's note, which the model reads as the owner's words.
+  /// No new task is made: the run is a new attempt on this one.
+  again?: { taskId: string; day: string; note: string };
 };
 
 /// How a job went. `member` is who did it: the member asked, or the one it was passed to, with `passedFrom` naming
@@ -155,7 +160,7 @@ export type WorkerRun =
   | Refused;
 
 /// What the job reads before anything is created for it.
-type Inputs = { shop: PilotShopRecord; message: InboundMessage | null; day: string };
+type Inputs = { shop: PilotShopRecord; message: InboundMessage | null; day: string; note?: string };
 
 /// Runs one job for a shop. See the module note for the order of things.
 export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options: JobOptions): Promise<WorkerRun> {
@@ -172,9 +177,11 @@ export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options:
     if (read === null) return { ok: false, status: 404, error: "message_not_found" };
     message = read;
   }
-  const inputs: Inputs = { shop, message, day: bangkokYesterday(Date.now()) };
-  const taskId = `worker-task-${crypto.randomUUID()}`;
-  if (!(await createTask(env, tenant, taskId, job, inputs.day))) {
+  const { again } = input;
+  const inputs: Inputs = { shop, message, day: again ? again.day : bangkokYesterday(Date.now()),
+    ...(again ? { note: again.note } : {}) };
+  const taskId = again ? again.taskId : `worker-task-${crypto.randomUUID()}`;
+  if (!again && !(await createTask(env, tenant, taskId, job, inputs.day))) {
     return { ok: false, status: 503, error: "task_unavailable" };
   }
 
@@ -313,7 +320,9 @@ async function work(
       const payments = await readPayments(env, tenant);
       if (!payments) return fail("payments_unavailable");
       const summary = dailySummary(entriesOf(payments), inputs.day);
-      if (summary.sales.count === 0 && summary.refunds.count === 0 && summary.flags.length === 0) {
+      // A quiet day needs no model, but a redo's note may ask for something the fixed line cannot give (the summary in Thai, say), so a
+      // job done again with a note goes on to the model.
+      if (summary.sales.count === 0 && summary.refunds.count === 0 && summary.flags.length === 0 && inputs.note === undefined) {
         return keep(`No sales were recorded on ${inputs.day}.`, { about });
       }
       promptJob = { member: "ton", numbers: numbersOf(summary) };
@@ -329,6 +338,9 @@ async function work(
     job: promptJob,
     model: WORKER_MODEL,
     maxOutputTokens: JOBS[job.kind].maxOutputTokens,
+    // The owner's note on a job done again: the owner's words, masked by the app's one masker, in the system prompt and never
+    // in a customer's message (@manut/agent-prompts).
+    ...(inputs.note !== undefined ? { ownerNote: inputs.note, mask: maskSecrets } : {}),
   });
   if (!built.ok) return fail(built.reason);
   const answered = await port.callModel(built.request);
@@ -493,6 +505,11 @@ export function taskTitle(job: WorkerJob, day: string): string {
   }
 }
 
+/// Pim's objective is written around the topic, and a job done again reads the topic back from it (`jobToRedo`), since the
+/// task keeps the topic nowhere else. The same two pieces write it and read it.
+const POST_GOAL_HEAD = "Draft a post about ";
+const POST_GOAL_TAIL = ", for the owner to read.";
+
 function kindOfTitle(title: unknown): WorkerJob["kind"] | null {
   if (title === TITLE_REPLY) return "reply";
   if (title === TITLE_POST) return "post";
@@ -508,7 +525,7 @@ async function createTask(env: JobFlowEnv, tenant: string, taskId: string, job: 
   const named = {
     title: taskTitle(job, day),
     objective: job.kind === "reply" ? "Draft a reply to a customer's message for the owner to read."
-      : job.kind === "post" ? `Draft a post about ${job.topic}, for the owner to read.`
+      : job.kind === "post" ? `${POST_GOAL_HEAD}${job.topic}${POST_GOAL_TAIL}`
         : job.kind === "books_sheet"
           ? `Append the books for ${job.month} to the owner's Google Sheet, once the owner approves the rows.`
           : `Write the owner a short summary of the sales recorded on ${day}.`,
@@ -622,6 +639,63 @@ async function readJob(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId:
   } catch {
     return undefined;
   }
+}
+
+/// A job as the owner would do it again (item 238g, jobs-redo.ts): how it stands now, read as the console reads it, and the job
+/// rebuilt from its own task, with the day it is about. `job` is null when the task no longer holds enough to rebuild it: a
+/// reply whose attempts never kept a draft naming the customer's message. Null for no job of this shop, undefined when the
+/// task cannot be read.
+export type JobToRedo = { entry: WorkerJobEntry; job: WorkerJob | null; day: string };
+
+export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId: string, nowMs: number):
+  Promise<JobToRedo | null | undefined> {
+  if (!JOB_TASK.test(taskId)) return null;
+  let exported: TaskExport;
+  try {
+    const response = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request("https://task/export",
+      { headers: { "x-tenant": tenant } }));
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return null;
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      return undefined;
+    }
+    exported = (await response.json()) as TaskExport;
+  } catch {
+    return undefined;
+  }
+  const entry = jobOf(taskId, exported, nowMs);
+  const title = exported.task?.title ?? "";
+  const objective = exported.task?.objective ?? "";
+  if (!entry) return null;
+  // The day a summary is about is in its title; any other job keeps the day it started, which nothing reads.
+  const day = entry.job === "daily_summary" ? title.slice(TITLE_SUMMARY.length) : entry.at.slice(0, 10);
+  let job: WorkerJob | null = null;
+  switch (entry.job) {
+    case "reply": {
+      // The newest draft that names the message it answers, of any attempt.
+      const named = [...(exported.drafts ?? [])].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+        .map((draft) => draft.about?.messageId).find((id): id is string => typeof id === "string" && id.length > 0);
+      job = named && named.length <= MAX_MESSAGE_ID ? { kind: "reply", messageId: named } : null;
+      break;
+    }
+    case "post": {
+      const topic = objective.startsWith(POST_GOAL_HEAD) && objective.endsWith(POST_GOAL_TAIL)
+        ? objective.slice(POST_GOAL_HEAD.length, objective.length - POST_GOAL_TAIL.length).trim() : "";
+      job = topic.length > 0 && [...topic].length <= MAX_TOPIC ? { kind: "post", topic } : null;
+      break;
+    }
+    case "daily_summary":
+      job = /^\d{4}-\d{2}-\d{2}$/.test(day) ? { kind: "daily_summary" } : null;
+      break;
+    case "books_sheet":
+      job = isBooksMonth(title.slice(TITLE_BOOKS.length)) ? { kind: "books_sheet", month: title.slice(TITLE_BOOKS.length) }
+        : null;
+      break;
+  }
+  return { entry, job, day };
 }
 
 function jobOf(taskId: string, exported: TaskExport, nowMs: number): WorkerJobEntry | null {

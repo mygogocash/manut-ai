@@ -15,7 +15,7 @@ import type { ActivityEvent, ActivityKind, Job, JobRow, JobStage, JobStep, TeamS
 import { isAsk } from "./approvals";
 import { shownTasks } from "./older";
 import { ROSTER_ORDER, type ShopAction, type ShopAttempt, type ShopSnapshot, type ShopTask } from "./shop";
-import { actionText, attemptLive, memberName, memberOf, taskRunning, titleOf } from "./view";
+import { actionText, attemptLive, memberName, memberOf, taskRunning, TEAM, titleOf } from "./view";
 
 const sec = (ms: number) => ms / 1000;
 
@@ -157,6 +157,24 @@ export function jobOf(s: ShopSnapshot, id: string): Job | null {
     tookSeconds: live || !spans.length || spans.includes(null) ? null : Math.round(spans.reduce<number>((n, x) => n + (x ?? 0), 0) / 1000),
     trace: task.attempts.map((a) => traceStep(a, s.readAt)),
   };
+}
+
+/** The tasks the API's runner makes for a member's job (apps/api/src/workers.ts `JOB_TASK`), the only ones `POST /v1/jobs/redo` does
+ *  again. */
+const WORKER_TASK = /^worker-task-./;
+/** Ton's append to Google Sheets, titled so by the runner (`TITLE_BOOKS`), which calls no model and is asked for again by month. */
+const BOOKS_TITLE = "Books to Google Sheets for ";
+
+/** Why the job named `id` cannot be done again with a note, as the API would refuse it, or null when it can: `not_found` for no
+ *  such job in the read, `running` while its newest run can act or waits on the owner's answer, `not_redoable` for a task that is
+ *  not a member's job, and for Ton's append. Whether the person owns the shop is the host's to check. */
+export function redoRefusal(s: ShopSnapshot, id: string, nowMs: number): "not_found" | "running" | "not_redoable" | null {
+  const task = shownTasks(s).find((x) => x.id === id);
+  if (!task) return "not_found";
+  if (!WORKER_TASK.test(task.id) || memberOf(task) === TEAM || task.title.startsWith(BOOKS_TITLE)) return "not_redoable";
+  const last = task.attempts.at(-1);
+  if (taskRunning(task, nowMs) || last?.outcome === "awaiting_owner") return "running";
+  return null;
 }
 
 // ---- the activity log ---------------------------------------------------------------------------------------------
