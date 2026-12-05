@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 6, ready to build 43, waiting on another item 15, waiting on the owner 34, later 18, parked 4.
+In flight 8, ready to build 40, waiting on another item 28, waiting on the owner 34, later 18, parked 4.
 
-## In flight (6)
+## In flight (8)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -17,17 +17,20 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 111f | `` | An opt-in Alpha channel (the owner, 4 Dec 2026: "offer users to use alpha version as well ... as opt-in"): Settings > General > Updates offers Stable and "Alpha (early ... | Opus |
 | 234b | `` | The asking rules' remaining holes, second slice (item 234's first slice put the everyday reads on option allow-lists; docs/decisions/234-ask-holes.md): a push read by ... | Opus |
 | 235 | `fix/workflow-holes` | Workflows' two safety holes (`docs/code-editor.md:3304-3306`): the workflow allowance kept where only the app writes it (the shell's own file or the keychain), not in ... | Opus |
+| 260b | `feat/agent-signin-rest` | Sign-in marks, meters and versions for every agent, slice 2 (row 260, #362's "Left"): one-press sign-in for Claude Code and Codex when a session needs one (a Rust ... | Opus |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
 | 299b | `chore/ci-spend` | CI that spends minutes only on what merges (the lead's CI review, 4 Dec: 61% of a morning's 6,341 job-minutes went to helpers' push runs later cancelled, 14% to alpha ... | Opus |
 | 303 | `feat/text-size-all` | Text size for the whole app, and chat text that meets contrast (the lead's UX cross-check, 4 Dec 2026): Settings > Look > Text size moves every font size from 9px to ... | Sonnet |
+| 335a | `feat/mobile-tokens` | Plan sync, shared mobile design tokens, motion and hover hygiene (mobile redesign Phase 0, Gate G1 approved 5 Dec 2026 in ... | Opus |
 
-## Ready to build (43)
+## Ready to build (40)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
 | 205a | What 205 left in masking (`docs/decisions/205-mask-in-rust.md`): key blocks with `\r\n` line ends, which both the package and the core show unmasked today (with the ... | Opus |
+| 206 | The phone session host in the desktop's Rust core (the owner, 2 Dec): `remote/serve.ts` and `remote/host.ts` (about 1,900 lines in the page) beside `remote_door.rs`, so ... | Opus |
 | 214 | Adopt, do not reset: terminals the page started (item 207): `session_close_all` on load gives way to an adoption, with a ring of each terminal's output and its modes ... | Sonnet |
 | 237b | The activity log's Download CSV saves the file (the canvas's Activity.dc.html; `src/pages/saveFile.ts:1-12`: `saveCsv` answers `not_yet` because ... | Sonnet |
 | 237c | The canvas brought to what the app does on purpose (standing permission 3; the lead, or a helper given the canvas, each board backed up first as row 168 did): Main ... | Sonnet |
@@ -59,19 +62,15 @@ Everything each depends on is done, and nothing waits on the owner.
 | 275 | The outpost's smaller slices (`docs/browser-control.md`, "Next slices" 4): a live row for a step while it runs, then sign-in forms inside frames, typed only on the ... | Opus |
 | 276 | Customize › Connections' left pane (`docs/browser-control.md`, "Next slices" 3): the shop's AI models and renaming a sign-in's site now; the shop's channels when LINE ... | Sonnet |
 | 277 | Another machine's phone simulators on the desktop client, and a machine's status naming its tools, Xcode and Android (`docs/multi-machine.md:1607` ... | Sonnet |
-| 278f | Picking by role, in both clients (part 14): `pickMachine` leaves out a machine kept for other projects or for picking by name and puts first one kept for this project ... | Sonnet |
 | 278k | Open on that machine, in an editor there (part 15): `editor_open` with Work and Terminal and a passkey each time, naming a chat or a listed project and an editor id the ... | Opus |
 | 280 | An editor chosen for one project (`docs/backlog-notes.md:23-24`, `docs/t3code-parity.md:125`): Settings › Developer › Editor holds one choice for all projects ... | Sonnet |
 | 281 | The look's leftovers (`docs/design-audit.md:15`, `:82`, `:94`, `:146`; `docs/motion.md:75`): the 196 font sizes of 10 to 11.5px in 31 stylesheets, and the eleven under ... | Sonnet |
 | 282 | Lane review, Viewed and project-command words in ko, ja and zh (`docs/code-editor.md:1534`; rows 145, 146, 167h): the English copies left in those dictionaries ... | Sonnet |
-| 320 | Manut, not Buddy, in every word a person reads (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | Sonnet |
-| 321 | The approved tokens and controls in ui-kit (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | Opus |
-| 322 | Faces from the logo, with a look editor (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | Opus |
-| 323 | The sidebar: five links, chats, More and the account menu (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | Opus |
-| 331 | Web link pages as single cards (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md` ... | Sonnet |
-| 332 | The operator console restyled, with its states (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | Sonnet |
+| 324 | The chat column and the full box (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md` ... | Opus |
+| 326 | Settings as one window (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md`, brief ... | Sonnet |
+| 327 | My team and people on one page (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md` ... | Sonnet |
 
-## Waiting on another item (15)
+## Waiting on another item (28)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -81,15 +80,28 @@ Everything each depends on is done, and nothing waits on the owner.
 | 257 | What comes into a new lane's folder (`docs/code-editor.md:3319-3320`, `:3334`): the developer's uncommitted changes, or an ask first; other agents' project files ... | 233 | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 273 | Richer workflows (`docs/code-editor.md:3310-3311`): steps that branch, wait or ask the person, and a run on another project's lane settings (a level per workflow, which ... | 271 | Opus |
+| 274b | The webhook-only link on Settings › Sharing and access (the rest of 274): shown there when it is on, with the same turn-off as the webhook card. Size S | 274 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 298c | Program servers after a session in the home folder (#321's folder rule, `docs/decisions/2026-12-03-mcp-servers.md`): a chat with no recent folder starts in a scratch ... | 298b | Sonnet |
-| 324 | The chat column and the full box (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md` ... | 321, 323 | Opus |
 | 325 | The canvas beside the chat, for drafts and jobs (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | 324, 238f, 238g | Opus |
-| 326 | Settings as one window (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md`, brief ... | 321 | Sonnet |
-| 327 | My team and people on one page (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md` ... | 322, 323 | Sonnet |
-| 328 | The Code room: Simple first, Developer restyled (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | 323 | Opus |
 | 329 | First run: a link, one question, the chat (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | 324 | Sonnet |
-| 330 | The phone: opens on chat, drawer, approval sheet (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | 322 | Opus |
+| 335b | Extract `@manut/mobile-ui` and the `MobileHost` adapter (mobile redesign Phase 0, Gate G3): create `packages/mobile-ui` with zero `apps/*` imports and no `fonts.css` ... | 335a | Opus |
+| 335c | Non-secret `MobilePrefsStore` and Swift `manut-prefs` plugin (mobile redesign Phase 0): strictly allowlisted non-secret UI prefs (`theme`, `oledDark`, `textSize` ... | 335b | Sonnet |
+| 335d | Evolve `frameCss.test.ts` into `shellCss.test.ts` (mobile redesign Phase 0): enforce zero hex literals, allowed tokens only, zero custom `@keyframes`, motionless ... | 335a, 335b | Sonnet |
+| 336 | Floating liquid-glass chrome, 3-tab bottom bar and dual-host mount (mobile redesign Phase 1, Gates G2 and G3): floating top buttons, strict 3-tab bar (`Home`, `Manut` ... | 335b, 335c, 335d | Opus |
+| 337 | Mobile Screen 1: Home (mobile redesign Phase 1): time-of-day greeting, stationary non-dismissible `Needs you` Card #1 when approvals wait, stacked swipeable proactive ... | 336 | Sonnet |
+| 338 | Mobile Screen 2: persistent `Manut` companion thread and task chats (mobile redesign Phase 1, Gate G7): floating `@manut/faces` `MANUT_LOOK` rounded-square avatar and ... | 336 | Opus |
+| 339 | Mobile Screens 3 and 4: `More` 2-column bento hub and slide-over `Drawer` (mobile redesign Phase 1): 2-column rounded bento grid (3 to 4 columns on tablet) with synced ... | 335c, 336 | Sonnet |
+| 340 | Mobile Screens 5 and 6: iOS inset-grouped `Settings` modal sheet and bottom-anchored `Search` overlay (mobile redesign Phase 1): `.pf-modal-sheet` Settings (`Workspace` ... | 335c, 336, 339 | Sonnet |
+| 341 | Dual Cloud Shop Bridge (mobile redesign Phase 2): Swift `URLSession` `manut-api` plugin (`apps/phone/src-tauri/api/`) mirroring `api_link.rs` allowlist, zero-redirect ... | 336, 337, 338, 339, 340 | Opus |
+| 342 | Lift `answerOnly.ts`, companion rollover and unified timeline (mobile redesign Phase 2, Gate G4): replace watch-and-answer cap with grant-aware composer in ... | 341 | Opus |
+| 343 | Attachments (`+` sheet), server `pinned` metadata and honest `Seen` receipts (mobile redesign Phase 2): wire Cloud text attachments (up to 20k chars, masked via ... | 341, 342 | Opus |
+| 344 | Live `More` and `Settings` controls (mobile redesign Phase 2): wire Workspace switcher, `Scheduled` routines (including night `order_status_reply` allowance via ... | 341 | Sonnet |
+| 346 | Mobile voice dictation, Voice Mode and Call UI (mobile redesign Phase 3, Gate G6, `docs/voice.md`): Swift `manut-voice` (`SFSpeechRecognizer` and `AVSpeechSynthesizer` ... | 337, 338, 342 | Opus |
+| 347 | Native iOS haptics and camera QR scanner (mobile redesign Phase 3): Swift `manut-haptics` (`UIImpactFeedbackGenerator`, respecting `prefers-reduced-motion`, zero haptics ... | 336, 339 | Sonnet |
+| 348 | Full-text global search API and Mac search RPC (mobile redesign Phase 3): `GET /v1/search` and `/v1/web/search` (rate-limited, tenant and role scoped, masked via ... | 340, 341 | Opus |
+| 349 | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | 341, 243 | Opus |
+| 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 206, 244, 346, 347, 348, 349 | Opus |
 
 ## Waiting on the owner (34)
 
@@ -111,7 +123,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 233 | Project files the other coding agents read, held to asks as Claude Code's are (`docs/code-editor.md:2676-2689`): a project's servers, hooks, rules or allow lists in ... | 184 to try each with a real sign-in |
 | 238i | Buddy's model for each shop (7): `GET /v1/chat/model` and `POST /v1/chat/model` with exactly `{ model }`, a model the gateway prices; the chat calls the shop's model ... | the owner's yes to dearer models |
 | 238j | Pictures and PDFs to Buddy (3): first a short design of the gateway carrying the provider's image and document blocks and holding their worst cost against the cap before ... | 238d; the owner's yes |
-| 243 | Apple accounts and keys for the iPhone app (the owner joined the Apple Developer Program, 3 Dec): the App ID `xyz.manut.ios` with Push Notifications and Associated ... | the owner |
+| 243 | Apple accounts and keys for the iPhone app (the owner joined the Apple Developer Program, 3 Dec): the App ID `co.gogocash.gogocode` (team `N66J8AA6TA`, shipping as the ... | the owner |
 | 263 | The ACP agents, the rest (row 101c, `docs/t3code-parity.md:47`, `docs/code-editor.md:953`): registry entries that need environment variables offered with a card for ... | 293 for the variables |
 | 265 | The second window answers everything main's card does (`docs/second-window.md:255-256`, `:352`): an agent's question (today refused with no effect), Allow for the ... | 191 to try it |
 | 266 | A TERMINALS terminal shown in the second window (`docs/second-window.md:660-664`, "a later item"): a placeholder in main instead of a terminal whose keys are refused ... | 191 to try it |
@@ -138,7 +150,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 79 | Not planned from that list: a pool of device simulators (another company's alpha service), and Jujutsu (not shipped in T3 Code either) |
 | 153k | A daemon key outside the keychain, so an update between unsigned builds keeps terminals: a 0600 file, and only with a defense for threat 2 (a program a lane runs must ... |
 | 190 | The keychain's part on Windows and Linux, for the session and the sealed cache; CI has no Windows runner, so it would be built untested there (the first release is Mac ... |
-| 206 | The phone session host in the desktop's Rust core (the owner, 2 Dec): `remote/serve.ts` and `remote/host.ts` (about 1,900 lines in the page) beside `remote_door.rs`, so ... |
 | 210 | Containers and Linux on the Mac with Colima (the owner, 2 Dec, on OrbStack, which needs a paid licence for a business: "skip it maybe if u need to use docker let's use ... |
 | 217 | The journal (item 207): every event of a session kept by the core with its sequence and a cursor across sessions, bounded in memory and written to a file of its own per ... |
 | 218 | The session list in the core (item 207): the records `sessions.ts` keeps (agent, folder, account, mode, model, conversation id, lane, status, the kept flag) held and ... |
@@ -152,6 +163,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 294 | (the owner, 4 Dec 2026: Windows and Android are not a priority yet, so this waits until the owner asks for Windows) A Windows machine, or a Windows runner in CI, for the ... |
 | 333 | Manut's update feed on the Manut page (redesign; needs proactive updates in the runtime, and a decision on where its items come from). |
 | 334 | The Thai dictionary for the app, from `docs/design/redesign/flows/words.html` after the owner's read as a Thai speaker (redesign). |
+| 345 | Optional Keychain-sealed mobile offline cache (mobile redesign Phase 2, Gate G5 Option A keeps chats RAM-only for Phases 1 and 2; revisit here if Option B is chosen) ... |
 
 ## Parked by the owner (4)
 

@@ -142,6 +142,7 @@ export type Action =
   | { type: "approval.passed"; bot: string; request_id: string; passed: PassedOnNote }
   | { type: "shops"; list: ShopRow[]; current: string | null; left: ShopLeft[] }
   | { type: "shops.dismiss"; id: string }
+  | { type: "shops.switching"; to: string | null }
   | { type: "shop.switched" }
   | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers }
   | { type: "elsewhere"; bot: string; sessions: Away[] }
@@ -803,6 +804,8 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, shops: { ...state.shops, list: a.list, current: a.current, left: a.left, loaded: true } };
     case "shops.dismiss":
       return state.shops.dismissed.includes(a.id) ? state : { ...state, shops: { ...state.shops, dismissed: [...state.shops.dismissed, a.id] } };
+    case "shops.switching":
+      return state.shops.switching === a.to ? state : { ...state, shops: { ...state.shops, switching: a.to } };
     case "shop.switched": {
       // Every page shows another shop now: what the last one's pages showed goes (its chats, threads, schedules, places),
       // and is read again for the new one. Every shop's asks stay, since Needs you is one across the shops.
