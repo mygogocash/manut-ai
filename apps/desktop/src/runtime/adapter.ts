@@ -38,6 +38,10 @@ export interface RuntimeCapabilities {
    *  model the person does not pick: on Connected the API chooses it, under the shop's cap, so there is nothing to pick
    *  and nothing missing. */
   models: boolean;
+  /** Renaming a team member, the name the person reads (`bots.rename`): the look editor's name (item 322). Off on
+   *  Connected, which does not change a member yet (`rt.notYet`), so the editor shows the name as it is, says why, and
+   *  still keeps a look, which lives on this computer. */
+  rename: boolean;
 }
 
 /** A capability by name, for `can()`. */
@@ -60,5 +64,5 @@ export interface RuntimeAdapter {
   onStatus(handler: (s: RuntimeStatus) => void): () => void;
 }
 
-export const ALL_CAPABILITIES: RuntimeCapabilities = { elsewhere: true, automations: true, plugins: true, restart: true, accounts: true, models: true };
-export const NO_CAPABILITIES: RuntimeCapabilities = { elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: false };
+export const ALL_CAPABILITIES: RuntimeCapabilities = { elsewhere: true, automations: true, plugins: true, restart: true, accounts: true, models: true, rename: true };
+export const NO_CAPABILITIES: RuntimeCapabilities = { elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: false, rename: false };

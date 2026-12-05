@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { APPROVAL_KINDS, type ApprovalKind } from "@manut/approval-core";
 import {
   INVITE_LIFETIME_MS, MAX_HELPER_SESSIONS, acceptInvite, addSession, canDecide, clearAway, coverAt, deciders, emptyPeople,
-  endSession, invite, passOn, removeHelper, revokeInvite, sameIdentity, setAway, type Identity, type PeopleState,
+  endSession, HELPER_ACCESS, helperSees, invite, MAX_HELPERS, passOn, placesTaken, removeHelper, revokeInvite, sameIdentity,
+  SEES_NOTHING, setAccess, setAway, type HelperSees, type Identity, type PeopleState,
 } from "../src/index";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -277,3 +278,92 @@ describe("signing out of one device", () => {
 });
 
 function mayHelper(kind: ApprovalKind): boolean { return kind === "message" || kind === "reply"; }
+
+describe("the limit of three helpers (the owner, 4 Dec 2026)", () => {
+  const third: Identity = { kind: "email", address: "ice@shop.example" };
+  const fourth: Identity = { kind: "email", address: "beam@shop.example" };
+  it("counts helpers and the invites that wait, and refuses the fourth place in words the page can say", () => {
+    expect(MAX_HELPERS).toBe(3);
+    const s = invited(team(), "i3", third, 2);
+    expect(placesTaken(s, 2)).toBe(3);
+    expect(invite(s, "i4", fourth, 3)).toEqual({ ok: false, refused: "helper_limit" });
+  });
+  it("frees a place when an invite is cancelled, runs out, or a helper is removed", () => {
+    const s = invited(team(), "i3", third, 0);
+    const cancelled = revokeInvite(s, "i3");
+    expect(cancelled.ok && invite(cancelled.state, "i4", fourth, 1).ok).toBe(true);
+    expect(invite(s, "i4", fourth, 7 * DAY).ok).toBe(true);
+    const removed = removeHelper(s, "h-nam");
+    expect(removed.ok && invite(removed.state, "i4", fourth, 1).ok).toBe(true);
+  });
+  it("says what is true of this person before the limit", () => {
+    const s = invited(team(), "i3", third, 0);
+    expect(invite(s, "i4", nam, 1)).toEqual({ ok: false, refused: "already_helper" });
+    expect(invite(s, "i4", third, 1)).toEqual({ ok: false, refused: "already_invited" });
+  });
+  it("never lets a fourth helper join through an invite made before the limit, and leaves the invite waiting", () => {
+    // Three helpers and an old invite, as a shop could hold from before the limit.
+    const three = joined(invited(team(), "i3", third, 0), "i3", third, "h-ice", "s-ice", 1);
+    const before: PeopleState = { ...three, invites: [...three.invites, { id: "i9", identity: fourth, createdAt: 0, expiresAt: 7 * DAY, status: "pending" }] };
+    expect(acceptInvite(before, "i9", fourth, "h-beam", "s-beam", 2)).toEqual({ answer: "helper_limit" });
+    expect(before.invites.find((i) => i.id === "i9")?.status).toBe("pending");
+    // A stranger holding that link still learns only that it is not theirs.
+    expect(acceptInvite(before, "i9", nam, "h-x", "s-x", 2).answer).toBe("wrong_account");
+  });
+  it("removes nobody from a shop that had more helpers before the limit", () => {
+    const many: PeopleState = { ...team(), helpers: [...team().helpers, { id: "h-a", identity: third, joinedAt: 1, sessions: [] }, { id: "h-b", identity: fourth, joinedAt: 1, sessions: [] }] };
+    expect(many.helpers).toHaveLength(4);
+    expect(invite(many, "i5", { kind: "line", id: "Unew" }, 2)).toEqual({ ok: false, refused: "helper_limit" });
+    expect(setAway(many, "h-b", 10, 2).ok).toBe(true);
+  });
+});
+
+describe("what the owner lets a helper see (the owner, 4 Dec 2026)", () => {
+  it("is nothing until the owner sets it, and nothing for a record holding anything else", () => {
+    const s = team();
+    expect(s.helpers.map(helperSees)).toEqual([SEES_NOTHING, SEES_NOTHING]);
+    expect(helperSees({ sees: { sales: "yes", chats: 1 } as unknown as HelperSees })).toEqual(SEES_NOTHING);
+    expect(HELPER_ACCESS).toEqual(["sales", "chats"]);
+  });
+  it("sets each switch on its own for one helper, and lists what changed", () => {
+    const r = setAccess(team(), "h-pim", "sales", true);
+    expect(r).toMatchObject({ ok: true, sees: { sales: true, chats: false }, changed: [{ access: "sales", on: true }] });
+    if (!r.ok) return;
+    expect(helperSees(r.state.helpers.find((h) => h.id === "h-pim")!)).toEqual({ sales: true, chats: false });
+    // The other helper sees nothing more.
+    expect(helperSees(r.state.helpers.find((h) => h.id === "h-nam")!)).toEqual(SEES_NOTHING);
+    // The other switch keeps what is stored: turning Chats on leaves Sales as it is, and Sales off leaves Chats.
+    const chats = setAccess(r.state, "h-pim", "chats", true);
+    expect(chats).toMatchObject({ ok: true, sees: { sales: true, chats: true }, changed: [{ access: "chats", on: true }] });
+    if (!chats.ok) return;
+    const back = setAccess(chats.state, "h-pim", "sales", false);
+    expect(back).toMatchObject({ ok: true, sees: { sales: false, chats: true }, changed: [{ access: "sales", on: false }] });
+  });
+  it("changes nothing when set to what it is, and refuses someone who is not a helper", () => {
+    const s = team();
+    const same = setAccess(s, "h-pim", "sales", false);
+    expect(same.ok && same.changed).toEqual([]);
+    expect(same.ok && same.state).toBe(s);
+    expect(setAccess(s, "nobody", "sales", true)).toEqual({ ok: false, refused: "not_a_helper" });
+  });
+  it("goes with the helper: one invited again after removal starts with nothing", () => {
+    const sales = setAccess(team(), "h-pim", "sales", true);
+    if (!sales.ok) throw new Error("expected ok");
+    const granted = setAccess(sales.state, "h-pim", "chats", true);
+    if (!granted.ok) throw new Error("expected ok");
+    const removed = removeHelper(granted.state, "h-pim");
+    if (!removed.ok) throw new Error("expected ok");
+    const back = joined(invited(removed.state, "i7", email, 2), "i7", email, "h-pim-2", "s", 3);
+    expect(helperSees(back.helpers.find((h) => h.id === "h-pim-2")!)).toEqual(SEES_NOTHING);
+  });
+  it("adds no power to decide: who may decide each kind is the same whatever is set", () => {
+    const sales = setAccess(team(), "h-pim", "sales", true);
+    if (!sales.ok) throw new Error("expected ok");
+    const granted = setAccess(sales.state, "h-pim", "chats", true);
+    if (!granted.ok) throw new Error("expected ok");
+    for (const kind of APPROVAL_KINDS) {
+      expect(deciders(granted.state, kind, 0)).toEqual(deciders(team(), kind, 0));
+      expect(canDecide(granted.state, "h-pim", kind, 0)).toEqual(canDecide(team(), "h-pim", kind, 0));
+    }
+  });
+});

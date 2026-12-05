@@ -43,13 +43,13 @@
   gap: 8px;
   height: 26px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
   border-bottom: 1px solid var(--line-soft);
 }
 .dv-path {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--body);
   min-width: 0;
   overflow: hidden;
@@ -80,7 +80,7 @@
   overflow: auto;
   padding: 4px 0;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1.55;
   scrollbar-width: thin;
   overscroll-behavior: contain;
@@ -136,7 +136,7 @@
 }
 .dv-n {
   padding-right: 6px;
-  font-size: 11px;
+  font-size: var(--fs-11);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -150,7 +150,7 @@ button.dv-n.dv-open {
   margin: 0;
   padding: 0 6px 0 0;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-variant-numeric: tabular-nums;
   line-height: inherit;
   cursor: pointer;
@@ -207,7 +207,7 @@ button.dv-n.dv-open:focus-visible {
 .pl {
   margin: 4px 0 2px;
   max-width: 560px;
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .pl-head {
   height: 20px;
@@ -228,7 +228,7 @@ button.dv-n.dv-open:focus-visible {
   height: 12px;
   border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent);
   border-radius: 4px;
-  font-size: 9px;
+  font-size: var(--fs-9);
   line-height: 10px;
   text-align: center;
   color: var(--muted);
@@ -244,7 +244,7 @@ button.dv-n.dv-open:focus-visible {
 .pl-row.in_progress .pl-box {
   color: var(--ink);
   border-color: color-mix(in srgb, var(--ink) 70%, transparent);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .pl-t {
   min-width: 0;
@@ -254,7 +254,7 @@ button.dv-n.dv-open:focus-visible {
 /* thinking: one quiet line, closed; a click opens the text */
 .th {
   margin: 1px 0;
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .th-h {
   display: inline-flex;
@@ -265,7 +265,7 @@ button.dv-n.dv-open:focus-visible {
   margin-left: -2px;
   border-radius: var(--r-sm);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .th-h:hover {
   color: var(--body);

@@ -26,6 +26,7 @@ import { isValidTenant } from "./companies";
 import {
   bearer,
   callerOf,
+  callerSees,
   hasExactly,
   isShopSession,
   openHelperSession,
@@ -251,7 +252,9 @@ async function exactBody(request: Request, keys: readonly string[]): Promise<Rec
 /// own session and a person's sign-in for their own tenant, the operator key and no credential with 401.
 ///
 /// All are the owner's. A helper's session is told so (403 `owner_only`), as on the team's routines, rather than that
-/// it ended. Withdrawing consent stops the team's work; it never sends anything, and giving it permits only what each
+/// it ended, with one exception the owner makes per helper (item 237i): a helper the owner let see customer chats and
+/// orders may `GET` the tasks and the attention items (`CHATS_PATHS`), which hold the customers' words and the team's
+/// drafts. Never the export, the schedules or the consent, and never a write. Withdrawing consent stops the team's work; it never sends anything, and giving it permits only what each
 /// approval still asks the owner for. The operator has no route that writes consent, and still has none.
 ///
 /// The export is the answer's body, as the lifted export is: the app reads it with the session in the `Authorization`
@@ -264,11 +267,16 @@ async function exactBody(request: Request, keys: readonly string[]): Promise<Rec
 /// stays closed to a shop session, as on the lifted routes, and these paths answer it 405.
 ///
 /// The order is who is asking (401 or 503), then the role (403), the method (405), and the query and the body (400).
+const CHATS_PATHS: ReadonlySet<string> = new Set(["/v1/tasks", "/v1/inbound/attention"]);
+
 async function shopDataRoute(request: Request, url: URL, env: PeopleEnv & TenantDataEnv): Promise<Response | null> {
   if (!isShopSession(bearer(request))) return null;
   const caller = await callerOf(request, env);
   if (caller instanceof Response) return caller;
-  if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
+  // A helper reads the tasks and the attention items only when the owner let them see customer chats and orders, and
+  // only reads them (item 237i). Every other path here, and any other method, stays the owner's.
+  const helperReads = request.method === "GET" && CHATS_PATHS.has(url.pathname) && callerSees(caller, "chats");
+  if (caller.role !== "owner" && !helperReads) return json({ error: "owner_only" }, 403);
   const consent = url.pathname === "/v1/consent/cloud";
   if (request.method !== "GET" && !(consent && request.method === "PUT")) {
     return json({ error: "method_not_allowed" }, 405);
@@ -284,6 +292,8 @@ async function shopDataRoute(request: Request, url: URL, env: PeopleEnv & Tenant
     case "/v1/inbound/attention":
       return shopAttention(env, caller.shop);
   }
+  // Only the tasks and the attention items are ever a helper's (above), so this is the owner; said again for the types.
+  if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
   return request.method === "GET" ? readConsent(env, caller.shop) : recordConsent(request, env, caller);
 }
 

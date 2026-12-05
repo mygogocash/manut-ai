@@ -27,7 +27,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -42,6 +42,7 @@ use crate::dsh_chat::DshChat;
 use crate::session_files;
 use crate::sessions::{agent, chat_args, cmd_path_arg, coalesce, is_uuid, layout, resume_args, signal_group, unrecognized_program, Mode, ProcessTree, COALESCE_BYTES, COALESCE_WINDOW, INPUT_QUEUE};
 
+mod adopt;
 mod claude;
 mod codex;
 mod live;
@@ -49,8 +50,9 @@ mod live;
 mod daemon;
 mod pi;
 mod subagents;
-pub(crate) use subagents::{call_detail, exit_turn_end, exit_why, last_line, mcp_parts, thinking_event, tool_kind};
+pub(crate) use subagents::{call_detail, command_end, exit_turn_end, exit_why, last_line, mcp_parts, printed_tail, says_nothing, thinking_event, tool_kind};
 pub use claude::{CLAUDE_EFFORTS, Claude};
+pub use adopt::{Listed, Notice};
 pub use live::{ChatOut, ChatSessions};
 pub(crate) use live::command_for;
 use codex::Codex;
@@ -312,6 +314,11 @@ pub trait Adapter: Send {
     fn on_line(&mut self, line: &str) -> Step;
     /// One thing the person did. `Err` = refused (unknown request, nothing running …).
     fn on_input(&mut self, input: Input) -> Result<Step, String>;
+    /// The lines `on_input` just returned for a send could not be written to the agent (its stdin was full or gone): take back
+    /// what that send settled, so nothing waits for a reply that will never come. The default has nothing to take back.
+    fn input_unsent(&mut self) -> Step {
+        Step::default()
+    }
     /// Whether a turn is running (so an exit mid-turn ends it as an error).
     fn in_turn(&self) -> bool;
     /// Native replay filters historical asks against the adapter's final open requests.
@@ -320,6 +327,10 @@ pub trait Adapter: Send {
     }
     /// An idle turn alone does not prove that a background command or helper is finished.
     fn safe_idle(&self) -> bool { false }
+    /// Whether a page that loads may take this chat up again (item 213): only an adapter whose [`Adapter::pending_requests`] is
+    /// every request its agent still waits on, since an adoption replays exactly those asks and no other. An adapter that cannot
+    /// say so keeps today's rule: its chat stops when the page loads.
+    fn adoptable(&self) -> bool { false }
     /// The line to show for an exit reason, from the useful lines of the program's stderr ([`exit_why`]): a missing
     /// login in plain words, else the last line.
     fn explain(&self, err: &str) -> String {
@@ -385,8 +396,21 @@ impl Adapter for Unrecognized {
     fn on_input(&mut self, input: Input) -> Result<Step, String> {
         self.inner.on_input(input)
     }
+    fn input_unsent(&mut self) -> Step {
+        self.inner.input_unsent()
+    }
     fn in_turn(&self) -> bool {
         self.inner.in_turn()
+    }
+    // the asks and the idle state are the agent's own adapter's, which this only watches
+    fn pending_requests(&self) -> Vec<String> {
+        self.inner.pending_requests()
+    }
+    fn safe_idle(&self) -> bool {
+        self.inner.safe_idle()
+    }
+    fn adoptable(&self) -> bool {
+        self.inner.adoptable()
     }
     fn name(&self) -> &str {
         self.inner.name()
@@ -434,8 +458,21 @@ impl Adapter for UsageTap {
     fn on_input(&mut self, input: Input) -> Result<Step, String> {
         self.inner.on_input(input)
     }
+    fn input_unsent(&mut self) -> Step {
+        self.inner.input_unsent()
+    }
     fn in_turn(&self) -> bool {
         self.inner.in_turn()
+    }
+    // the asks and the idle state are the agent's own adapter's, which this only watches
+    fn pending_requests(&self) -> Vec<String> {
+        self.inner.pending_requests()
+    }
+    fn safe_idle(&self) -> bool {
+        self.inner.safe_idle()
+    }
+    fn adoptable(&self) -> bool {
+        self.inner.adoptable()
     }
     fn name(&self) -> &str {
         self.inner.name()

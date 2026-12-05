@@ -1271,6 +1271,7 @@ channel's device id, never by anything the client says.
 | `move_list`, `move_out`, `move_in` | A move | Work | Each move, on each side |
 | `term_open`, `term_input`, `term_resize`, `term_close` | A terminal | Work and Terminal | Each opening |
 | `editor_open` | A lane's chat or a listed project opened in one of 107's editors on the machine's own screen (item 278k, part 15) | Work and Terminal | Each opening |
+| `file_save` | Whole text over one of a remote lane's files, naming the hash it was opened with; never a create, rename, move or delete (item 278i, part 15) | Work and Terminal | As `start` |
 | `update`, `report` | Update itself; the masked report | Work and Manage | `update` only |
 | `pair_code`, `pair_allow`, `set_level` | A device from afar; a level | Work and Manage | Each |
 | `revoke` | Remove a device | Any | Yes, unless it removes itself |
@@ -1838,6 +1839,106 @@ own view, and a copy kept by applying each event, as today's client does, makes 
 copies kept that way had drifted from the machine's view after their replay, which is why the changes are built from
 the order now.
 
+#### What 278d built (4 Dec 2026)
+
+The slow answer, in the shared client (`packages/machine-client/src/session.ts` and `remote.ts`) and the two screens that
+read it. Nothing reaches a machine that a request did not already reach, and the machine is unchanged. "What happens
+today", above, is the code as read on 3 Dec.
+
+- **The wait is the machine's silence.** A request sent with no allowance of its own waits `REQUEST_MS` (20 seconds) from
+  its start and again from each frame the machine sends, and `REQUEST_MAX_MS` (2 minutes) in all, whichever comes first;
+  then the session ends as `lost`, as it did at 20 seconds before. A frame counts once the channel has opened it, so it
+  is the machine's own, and so does each piece of an answer that crosses in several, which is how a long chat arrives (the
+  channel hands over nothing until the last). The relay's `pong` and `host` never reach the session: the relay answers a
+  `ping` itself, so a `pong` proves nothing of the machine. A request that names its own allowance (`ms`: a simulator
+  booting, a project moving) has exactly that, with no silence rule and no frame stretching it.
+- **"Still loading".** `OpenChat.slow` is true while the machine has not answered `open` or `catchup` for the chat on
+  screen in `SLOW_MS` (3 seconds), and goes with the answer, a refusal or the link. Each client draws it under the chat's
+  title: the desktop as `machines.chat.stillLoading` in all four dictionaries, the page as `stillLoading` in its strings.
+  The chat list and a person's own actions have words of their own and do not use it.
+- **Tested** on stand-in timers: `packages/machine-client/test/macSession.test.ts` (frames every 10 seconds keep a request
+  2 minutes and no longer; 20 seconds of silence, counted from the last frame, ends the session; a `pong` or a `host` does
+  not count; the pieces of one answer do; an allowance of its own is left as it was; no timer is left once an answer comes
+  or the session ends) and `macRemote.test.ts` (3 seconds, an answer in time, a catch-up, the link going, another chat),
+  with each screen reading the flag (`apps/desktop/src/machines/slowAnswer.test.tsx`, `apps/web/test/machinesUi.test.tsx`).
+- **Not measured.** Nothing was run on a real weak link. The 3 seconds and the 2 minutes are the design's, and the first
+  long chat read over a phone's signal is what to watch.
+
+#### What 278b built (4 Dec 2026)
+
+Point 1 of "What crosses the wire", in `publish` in `apps/desktop/src/remote/serve.ts`. The decisions are in
+`docs/decisions/278b-chat-in-front.md`. Nothing a person sees changed and no words were added: today's client already
+applies every event only for the chat on its screen and only the `state` of its other chats, and its own channel's
+front is that chat, since it names it by `open`, and by `catchup` after a gap or a redial.
+
+- **By the front.** Each change to a chat a device watches is still numbered in its journal. A `state` event goes by
+  `push` to every channel of the device, a channel that has named no chat included, since a chat's state is its row in
+  the list. Every other event goes by `pushSession` only to the channels whose chat in front it is (the `fronts` 278a
+  keeps), and to none when no channel of the device has it in front.
+- **Shown only when sent.** A device is recorded as shown an ask only when an event carrying it was sent to one of its
+  channels. An ask held back, or a revision of it held back, is refused as `changed` until a `catchup` or an `open`
+  carried it. Recording less than was shown can only make the machine refuse an answer, never take one for an ask the
+  device did not see (R1).
+- **The channel's checks are as they were.** `pushSession` is the host's existing per-stream send (terminals and status
+  use it), over the same sealed stream and the same device check, so the relay and the local door carry the chat in
+  front exactly as they carried the rest.
+
+Tests: `serve.test.ts` (a channel with two chats is sent the other's `state` only and a catch-up brings the rest; an ask
+held back, or changed out of front, cannot be allowed, declined or answered until a catch-up carried it; two channels of
+one device keep their own fronts, a channel with no front gets only states, and a channel's end leaves the other's
+front) and `localRoad.test.ts` (one device by the relay and by the local door, each sent its own chat in front).
+#### What 278c built (4 Dec 2026)
+
+The client's half of "What is kept where", and "What a person sees and does" on the web page and the desktop's sheet,
+in `packages/machine-client/src/remote.ts` (shared by both), `work.ts`, `apps/web/src/app/mac/MacTab.tsx` and
+`apps/desktop/src/machines/MachineChat.tsx`. Sending only `state` events of a chat out of front (point 1) is still
+278b's, and "Still loading" after 3 seconds is 278d's, so a machine that has not got 278b yet still sends every event of
+every chat it watches, and the client takes only the front chat's. The decisions are in
+`docs/decisions/278c-kept-chats.md`.
+
+- **What is kept.** For each machine, `MacRemote` keeps up to `KEPT_CHATS` (8) chats in memory: each one's view, its
+  cursor, when the machine last answered for it, and whether it is `current`. A ninth pushes out the one longest unseen.
+  Going back to the list keeps the chat that was on screen, as switching to another does. The `open` the screens read
+  is made from the front chat's copy, and carries `loaded`, `current` and `asOf` beside what it held; the paired view
+  carries `chatGone`. Nothing is written anywhere.
+- **Going back.** The chat shows at once as it was left. With the link up the client sends `catchup` with the kept
+  cursor, and `compact: true` only when the machine's `status` said `compact: true` (`readMachine` takes only the word
+  `true`). The answer is applied to the chat it names, wherever the person is by then: a whole chat with its cursor, the
+  events since it in order (a gap on the chat on screen asks again, on any other waits), or the changes built by
+  `applyChanges`. Where the changes do not fit the copy, the chat on screen asks for the whole chat with `open`, and any
+  other is let go. An answer that stands behind the cursor kept is let go, so no answer moves a chat backwards.
+- **Only the chat on screen is asked for.** The machine puts in front the chat its newest `open` or `catchup` names, so
+  the client never sends either for a chat out of front. A `state` event of such a chat moves its row and nothing else,
+  never the kept cursor, which moves only past an event applied in order or to an answer's cursor with its view.
+- **Asks wait.** A chat is `current` when it is on screen and the machine has answered for it on the link that is up. It
+  stops being current when the person leaves it and when the link drops, and `allowOnce`, `no` and `answer` send nothing
+  for a chat that is not (`#shown`), so a screen that forgot to hide the buttons would still send nothing. Stop stays.
+- **After a redial** the machine's own words are read first, since they say whether it takes `compact`, then the chat on
+  screen is caught up, then the list.
+- **A coding chat's files** (item 278h) are the screen's own state of the chat on screen, as an ask's busy state is, and not
+  part of a kept chat. They stay through the chat's own events, and go when the person goes to another chat or opens the
+  same chat again; coming back to the chat, the person asks for the list again.
+- **What goes.** The kept chats go with the greyed view 15 minutes after the machine last answered, on Forget, at once
+  when the machine no longer knows this phone (Revoke), and when the page or window closes. A chat gone at the machine
+  (`no_chat`) is dropped and the person is back at the list with "That chat is no longer on your Mac" (the desktop: the
+  sheet says it, with Close).
+- **What a person sees.** A chat come back to shows under "As of 14:32. Bringing it up to date." with its asks as words
+  and "Waiting for your Mac" ("machine" on the desktop) where the buttons were; both go when the machine has answered.
+  With the link down the chat is greyed as before and says as of when the machine last answered for it. A chat nothing
+  of is held shows its title and state from the list with "Loading", or "Not loaded. Your Mac is not connected." while
+  down, and never an empty chat. Six new words are in the four dictionaries (ja, ko and zh in English until translated),
+  and the web page's are English only, as its Mac tab's are.
+
+Tests: `packages/machine-client/test/macKept.test.ts` (a switch back while down shows the kept chat with no ask buttons;
+a switch back while up sends `catchup` with the kept cursor; a message held back and then a `state` event of that chat
+out of front leave the kept cursor where it was, and going back brings the message; a late answer updates the chat it
+names; the 15-minute clear, Forget and Revoke empty it; `compact` only to a machine that says it takes it; changes that
+do not fit, for the chat on screen and for one out of front; a gap; the cap of 8; `no_chat`; the order after a redial),
+`apps/web/test/MacTab.test.tsx` and `apps/desktop/src/machines/keptChats.test.tsx` (what each screen shows),
+`apps/web/test/machineWork.test.ts` (the client against the desktop's real `Server`, with and without `compact`), and
+`apps/web/e2e/machines.spec.ts` (switching between two chats in the four phone engines, with the page's clock held to
+look at the chat before the machine answers). Each guard was taken out in turn and its test seen to fail.
+
 ### 14. Machines kept for a role
 
 T3 Code's documents name no feature like this. The nearest are a desktop that only reaches other machines ("Desktop app
@@ -1927,6 +2028,23 @@ from afar (278g) are not built.
 - **Not yet.** A client that does not know `role` says a refused start as a passkey refusal, because `noteFor` in
   `packages/machine-client/src/remote.ts` words every reason it does not list that way; 278f words `role` and draws the
   chip. `send`, moves, terminals and every start at the machine itself are untouched.
+
+#### What 278f built (4 Dec 2026)
+
+Picking by role, in the desktop and the browser's Mac tab (the phone app has no New thread form). Changing a role from
+afar (278g) is not built.
+
+- **The pick** (`packages/remote-channel/src/machinePick.ts`). `pickMachine` leaves out a machine kept for other projects,
+  and one kept for picking by name unless the person named it; it puts first a machine kept for the thread's project.
+  `leftOutByRole` names the machines that only their role left out.
+- **The clients' side** (`packages/machine-client/src/threads.ts`). `threadOffer` says `kept` for a machine picked
+  because of its role, `roleLeftOut` and `machineOptions` serve the chip and the list, and `startShown` answers `role` when
+  the machine refuses a start for it, after reading that machine's status again. `noteFor` words `role` on its own.
+- **What a person sees** (`src/machines/NewMachineThread.tsx`, `MachineWork.tsx`). The chip says "Freest: Studio Mac, kept
+  for this project", or names the machines left out for their role when none fits; the list greys a machine kept for other
+  projects with its role; a refused start says which machine is now kept for other projects. The machines page puts the
+  role in the line under a machine's name (`MachinesPage.tsx`, `roleWords.ts`).
+- Decisions: `docs/decisions/278f-pick-by-role.md`.
 
 ### 15. A project in an editor, on another machine
 
@@ -2100,6 +2218,35 @@ refusal words. Decisions in `docs/decisions/278k-editor-open.md`.
   binding, every refusal above, the checks after the sheet, a launcher's words never crossing),
   `packages/machine-client/test/editors.test.ts`, `packages/remote-channel/test/editors.test.ts`,
   `apps/desktop/src/machines/Editor.test.tsx`, and the `status` field in `fromMachine.test.ts`.
+
+#### What 278i built (4 Dec 2026)
+
+Saving from afar on the desktop. No create, rename, move or delete request exists; the browser page's editor is 278j's.
+
+- `file_save` (Work and Terminal, the session's passkey) is a row of `REQUEST_TABLE` with its cells in `levels.test.ts`.
+  Its fixed fields are `chat`, `path`, `content` and `hash`; the passkey binds all four as the server built them. Text over
+  256 KiB of UTF-8, text with half a surrogate pair, a hash that is not 64 lower-case hex, a chat that is no lane here and
+  a refused path are each refused before any challenge. After the sheet the lane and the level are checked again, the level
+  last with nothing awaited before the shell writes.
+- The machine writes only through the shell's own `save` (`lane_file_write.rs`, unchanged). It answers `{ t: "done", saved:
+  { status: "saved" | "conflict", hash } }`, and of its refusals only `no_lane`, `path_refused`, `too_large`,
+  `not_editable` and `unwritten` cross. A written save renews Work's 15 minutes, as a send does. It takes one of the four
+  places beside the line, as a read does.
+- The shared client (`remote.ts`: `editFile`, `saveFile`, `overwriteFile`, `keepEditing`, `loadFromMachine`,
+  `discardDraft`, `lookAgain`) keeps the person's edits as `RemoteDraft`s on the paired view, apart from what was read. The
+  greyed view's clear, Back, another chat and a lower level leave them. Discard, Forget, Revoke (the machine's `revoked`
+  end, or this device revoking itself) and the window closing take them. A drop while a save that may have gone waits makes
+  the draft `unknown`, and that save's answer then lands nowhere. A drop while the passkey sheet waits leaves it `editing`.
+  Nothing is sent again by itself. Look again reads the file and compares its hash with SHA-256 of the edits and with the
+  hash they were made against, to say "has your edits", "not on" or "changed" (165's banner).
+- The desktop (`apps/desktop/src/machines/Files.tsx`) opens a file with a hash in item 165's CodeMirror when the device
+  has Terminal, with Save, Copy, Discard and "Not saved on Studio Mac". Without Terminal the file opens read only with
+  part 15's line. A masked or cut file opens read only with 165's reason. Edits of files not open are listed under the card
+  (`MachineDrafts`).
+- Tests: the server's rules (`apps/desktop/src/remote/files.test.ts`); the client's drafts, conflict, drop and Look again
+  (`packages/machine-client/test/files.test.ts`); the card (`Files.test.tsx`); and `e2e/machine-files.spec.ts` in a real
+  browser; and R3's frame scan through the real relay, where a save's text crosses only sealed
+  (`apps/api/test/remote-mac.test.ts`).
 
 ### What this section did not check
 

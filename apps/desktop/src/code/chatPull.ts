@@ -72,6 +72,9 @@ export function opensPull(command: string, where: Where): boolean {
 
 const byChat = new Map<string, ChatPull>();
 const byPull = new Map<string, string>();
+/** How many times each chat has been closed (`forgetChatPull`): a lookup that began before its chat closed must not link it when the
+ *  answer comes back, which would leave a link that nothing takes away. */
+const closed = new Map<string, number>();
 const listeners = changes();
 let version = 0;
 const bump = () => {
@@ -80,9 +83,16 @@ const bump = () => {
 };
 const pullKey = (source: CliSource, repo: string, number: number) => `${source}:${repo.toLowerCase()}:${number}`;
 
+/** `p`'s request no longer names `chat`, unless another chat has taken it over since (two chats can end up on one request, and the
+ *  later one's link is the one `chatOfPull` answers with). */
+function unlink(chat: string, p: ChatPull): void {
+  const key = pullKey(p.source, p.repo, p.number);
+  if (byPull.get(key) === chat) byPull.delete(key);
+}
+
 function link(chat: string, p: ChatPull): void {
   const was = byChat.get(chat);
-  if (was) byPull.delete(pullKey(was.source, was.repo, was.number));
+  if (was) unlink(chat, was);
   byChat.set(chat, p);
   byPull.set(pullKey(p.source, p.repo, p.number), chat);
   bump();
@@ -109,8 +119,8 @@ export const chatOfPull = (source: CliSource, repo: string, number: number): str
 /** Why a command's end linked nothing, for tests: `not_a_pull` (no `gh pr create` the dial read as a push, or it failed, was
  *  refused or was a dry run), `no_address`, `no_remote`, `other_repo` (the address is not the chat's own repository), `fork` (the
  *  branch is not that repository's own), `other_branch` (the request is not made from the chat's own branch, or that branch is
- *  not known), `unread` (the view failed or named another request). */
-export type LinkResult = { linked: ChatPull } | { why: "not_a_pull" | "no_address" | "no_remote" | "other_repo" | "fork" | "other_branch" | "unread" };
+ *  not known), `unread` (the view failed or named another request), `closed` (the chat was closed while the lookup ran). */
+export type LinkResult = { linked: ChatPull } | { why: "not_a_pull" | "no_address" | "no_remote" | "other_repo" | "fork" | "other_branch" | "unread" | "closed" };
 
 /** One event of the coding chat with key `chat`, which works in `where.cwd` on its own branch `where.branch`: a command's end that
  *  opened a pull request links the chat to it, after the checks at the top of this file. Uses only the host it is given. */
@@ -121,6 +131,7 @@ export async function noteChatPull(host: Pick<TaskHost, "remote" | "view">, chat
   if (!command || ev.ok === false || ev.declined === true || !opensPull(command, where)) return { why: "not_a_pull" };
   const at = pullAddress(output);
   if (!at) return { why: "no_address" };
+  const epoch = closed.get(chat) ?? 0;
   const remote = await remoteOf(host, where.cwd || where.root).catch(() => null);
   if (!remote) return { why: "no_remote" };
   if (remote.source !== at.source || remote.repo.toLowerCase() !== at.repo.toLowerCase()) return { why: "other_repo" };
@@ -135,6 +146,8 @@ export async function noteChatPull(host: Pick<TaskHost, "remote" | "view">, chat
   // only a request made from the chat's own branch is the one it opened (item 120)
   if (!where.branch || item.head !== where.branch) return { why: "other_branch" };
   const linked: ChatPull = { source: remote.source, repo: remote.repo, number: at.number, url: item.url || at.url, title: item.title, state: item.state, head: item.head };
+  // the chat was closed while the lookup ran: its link was taken away then, and this answer must not make it again
+  if ((closed.get(chat) ?? 0) !== epoch) return { why: "closed" };
   link(chat, linked);
   return { linked };
 }
@@ -148,12 +161,13 @@ export function useChatPullsVersion(): number {
   return useSyncExternalStore(subscribe, () => version, () => version);
 }
 
-/** The chat was closed: its link goes with it. */
+/** The chat was closed: its link goes with it, and a lookup of its own still in flight links nothing when it comes back. */
 export function forgetChatPull(chat: string): void {
+  closed.set(chat, (closed.get(chat) ?? 0) + 1);
   const p = byChat.get(chat);
   if (!p) return;
   byChat.delete(chat);
-  byPull.delete(pullKey(p.source, p.repo, p.number));
+  unlink(chat, p);
   bump();
 }
 
@@ -161,5 +175,6 @@ export function forgetChatPull(chat: string): void {
 export function resetChatPulls(): void {
   byChat.clear();
   byPull.clear();
+  closed.clear();
   bump();
 }

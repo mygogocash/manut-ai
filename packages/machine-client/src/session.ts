@@ -26,9 +26,14 @@ export function readRoad(message: unknown): Road | null | undefined {
   return { name: m.name, port: TAILNET_PORT };
 }
 
-/// How long the Mac has to answer the session's handshake, and each request.
+/// How long the Mac has to answer the session's handshake.
 export const WELCOME_MS = 10_000;
+/// How long the Mac may say nothing while a request waits (docs/multi-machine.md, part 13). It is counted from the request
+/// and then from each frame the Mac sends, so a slow answer is not a lost one: only silence ends the session.
 export const REQUEST_MS = 20_000;
+/// The longest a request keeps waiting while the Mac's frames keep coming. Past it what the Mac would have said is unknown,
+/// and the session ends as it does for silence, since a Mac that sends and never answers cannot be waited on for ever.
+export const REQUEST_MAX_MS = 120_000;
 
 export type Message = Record<string, unknown>;
 
@@ -58,11 +63,22 @@ export interface MacLink {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
+/// One request the Mac has not answered yet: how to hand it the answer, and the timers that end the wait.
+interface Waiting {
+  readonly resolve: (message: Message | null) => void;
+  /// Set again at each frame from the Mac, and ending the session when `REQUEST_MS` pass with none. Null for a request with
+  /// an allowance of its own, which does not follow the Mac's frames.
+  silence: unknown;
+  /// Never set again: the whole wait, which is `REQUEST_MAX_MS` for a request that follows the Mac's frames and the
+  /// request's own allowance for one that has one.
+  readonly limit: unknown;
+}
+
 export class MacSession implements MacLink {
   readonly #pipe: RelayPipe;
   readonly #channel: Channel;
   readonly #timers: Timers;
-  readonly #pending = new Map<number, { resolve: (message: Message | null) => void; timer: unknown }>();
+  readonly #pending = new Map<number, Waiting>();
   #nextId = 1;
   #reading: Promise<void> = Promise.resolve();
   #sending: Promise<void> = Promise.resolve();
@@ -93,6 +109,10 @@ export class MacSession implements MacLink {
     let message: Message;
     try {
       const opened = await this.#channel.open(frame);
+      // The frame opened under this session's own key, so the Mac sent it, whether or not it finishes a message: the Mac is
+      // there and still sending. It is counted here and nowhere earlier, since the relay's own words (`pong`, `host`) are
+      // dropped by the socket and never get this far, and neither says anything of the Mac.
+      this.#heard();
       if (opened === null) return;
       const value: unknown = JSON.parse(decoder.decode(opened));
       if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("not an object");
@@ -105,7 +125,7 @@ export class MacSession implements MacLink {
     const waiting = id === null ? undefined : this.#pending.get(id);
     if (waiting && id !== null) {
       this.#pending.delete(id);
-      this.#timers.clear(waiting.timer);
+      this.#stop(waiting);
       waiting.resolve(message);
       return;
     }
@@ -120,16 +140,22 @@ export class MacSession implements MacLink {
 
   /// Sends one request and resolves with the Mac's answer to it, or null when the session ended or the Mac did not
   /// answer in time (which ends the session too: what it would have said is unknown).
-  request(message: Message, ms: number = REQUEST_MS): Promise<Message | null> {
+  ///
+  /// With no `ms`, the wait is the Mac's silence and not its slowness (docs/multi-machine.md, part 13): it starts again at
+  /// each frame the Mac sends, so an answer crossing a weak link in pieces arrives, and ends the session after
+  /// `REQUEST_MS` with none, or after `REQUEST_MAX_MS` in all. With `ms`, the request has exactly that long and no more,
+  /// whatever the Mac sends: the callers that pass one (a simulator booting, a project moving) know the Mac says nothing
+  /// meanwhile, and a frame must not stretch what they chose.
+  request(message: Message, ms?: number): Promise<Message | null> {
     if (this.#ended) return Promise.resolve(null);
     const id = this.#nextId++;
     return new Promise((resolve) => {
-      const timer = this.#timers.set(() => {
-        this.#pending.delete(id);
-        resolve(null);
-        this.#end({ why: "lost" });
-      }, ms);
-      this.#pending.set(id, { resolve, timer });
+      const follows = ms === undefined;
+      this.#pending.set(id, {
+        resolve,
+        silence: follows ? this.#timers.set(() => this.#lost(id), REQUEST_MS) : null,
+        limit: this.#timers.set(() => this.#lost(id), ms ?? REQUEST_MAX_MS),
+      });
       const bytes = encoder.encode(JSON.stringify({ ...message, id }));
       this.#sending = this.#sending.then(async () => {
         if (this.#ended) return;
@@ -146,13 +172,40 @@ export class MacSession implements MacLink {
     this.#end({ why: "closed" });
   }
 
+  /// A frame from the Mac opened: each request that follows its frames waits `REQUEST_MS` again from now. The whole wait,
+  /// `REQUEST_MAX_MS` from the request's start, is never moved by a frame.
+  #heard(): void {
+    for (const [id, waiting] of this.#pending) {
+      if (waiting.silence === null) continue;
+      this.#timers.clear(waiting.silence);
+      waiting.silence = this.#timers.set(() => this.#lost(id), REQUEST_MS);
+    }
+  }
+
+  /// A request's wait is over with no answer, by the Mac's silence or by the end of its whole wait. What the Mac would have
+  /// said is unknown, so the session ends and the next one starts over from its cursors (remote.ts), as the 20 seconds
+  /// always did.
+  #lost(id: number): void {
+    const waiting = this.#pending.get(id);
+    if (!waiting) return;
+    this.#pending.delete(id);
+    this.#stop(waiting);
+    waiting.resolve(null);
+    this.#end({ why: "lost" });
+  }
+
+  #stop(waiting: Waiting): void {
+    if (waiting.silence !== null) this.#timers.clear(waiting.silence);
+    this.#timers.clear(waiting.limit);
+  }
+
   #end(end: SessionEnd): void {
     if (this.#ended) return;
     this.#ended = end;
     this.#channel.close();
     this.#pipe.close();
     for (const [, waiting] of this.#pending) {
-      this.#timers.clear(waiting.timer);
+      this.#stop(waiting);
       waiting.resolve(null);
     }
     this.#pending.clear();
