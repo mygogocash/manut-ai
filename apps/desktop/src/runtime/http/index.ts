@@ -186,7 +186,7 @@ export function sharedHttpHost(origin: string): HttpHost {
   let host = hosts.get(origin);
   if (!host) {
     hosts.set(origin, (host = new HttpHost({ session: sessionFor(origin), cache: shopCache(), keeping: () => stillConnectedTo(origin),
-      feed: pageSocket() })));
+      feed: pageSocket(), landInFirst: true })));
   }
   return host;
 }
