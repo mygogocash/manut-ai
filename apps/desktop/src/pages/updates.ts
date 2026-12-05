@@ -10,7 +10,8 @@ import { t, type Key } from "../i18n";
 import { BUDDY, memberName } from "../lib/lead";
 import type { Bot } from "../lib/protocol";
 import type { LaneRow } from "../code/Lanes";
-import type { UpdatePost } from "../runtime/updates";
+import type { SummarySwitch, UpdatePost } from "../runtime/updates";
+import { satangText } from "./job";
 
 /** The newest this many are shown as one list; past it the list is told by day and the rest waits behind Show older. */
 export const UPDATES_SHOWN = 20;
@@ -27,8 +28,24 @@ const num = (v: string | number | undefined): number => (typeof v === "number" ?
 
 /** The one sentence a post says, from the dictionaries, with the member's name and its counts. */
 export function sentence(post: UpdatePost, who: string): string {
+  // A daily summary says Manut's own words (item 333b), which the API masked and capped; every other kind its fixed sentence.
+  if (post.kind === "summary") return post.text ?? "";
   const key = `mfeed.kind.${post.kind}` as Key;
   return t(key, { who, count: num(post.params.count), hours: num(post.params.hours), percent: num(post.params.percent) });
+}
+
+/** The daily summary's line on what it spends (item 333b): the most one day can cost, in baht to the satang, from the call's token
+ *  caps as the API works it out. Without a figure it says only where the money comes from. */
+export function costLine(maxDailySatang: number | null): string {
+  if (maxDailySatang === null) return t("mfeed.summary.costUnknown");
+  return t("mfeed.summary.cost", { cost: satangText(maxDailySatang) });
+}
+
+/** The hours a summary can post at, as the select offers them ("08:00"), with the switch's own time first kept when it is not on the
+ *  hour (a time set elsewhere), so the select always shows what is set. */
+export function hourOptions(sw: Pick<SummarySwitch, "hour" | "minute">): { hour: number; label: string }[] {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return Array.from({ length: 24 }, (_, hour) => ({ hour, label: `${two(hour)}:${hour === sw.hour ? two(sw.minute) : "00"}` }));
 }
 
 /** What an article is named for a screen reader: who it is from, and when. */
