@@ -162,6 +162,7 @@ async function setup(
       files.push({ name, text });
       return { ok: true, path: `/w/.manut/workflows/${name}` };
     },
+    replace: async () => ({ ok: false, why: "unwritable" }),
     read: async () => {
       if (readFails) throw new Error("the folder could not be read");
       return { path: "/w/.manut/workflows", state: "ok", files, more: 0 };
@@ -921,6 +922,7 @@ describe("the clock", () => {
     const host: WorkflowsHost = {
       kind: "mock",
       write: async () => ({ ok: false, why: "unwritable" }),
+      replace: async () => ({ ok: false, why: "unwritable" }),
       read: async () => ({ path: "", state: "missing", files: [], more: 0 }),
       folder: async () => "",
       project: async () => ({ why: "not_repo" }),

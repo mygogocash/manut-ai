@@ -18,7 +18,7 @@ import { getDraft } from "../app/drafts";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { moveInSidebar } from "./order";
 import { LANG_KEY, setLang, t as tr, type Lang } from "../i18n";
-import { flowReduce, ONBOARDED_KEY, startFlow, type FlowEvent } from "../onboarding/flow";
+import { flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
 import { cleanShop, SHOP_KEY, type ShopProfile } from "../onboarding/shop";
 import type {
   LinkPlaces,
@@ -65,7 +65,7 @@ import {
   type AppState,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
-import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState, FACES_KEY } from "./prefs";
+import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, initialState, FACES_KEY } from "./prefs";
 import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, queueReady, mustHold } from "./queue";
@@ -100,7 +100,7 @@ export interface Actions {
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
-  sendWithFiles(text: string, files: OutFile[], how?: FollowUp): Promise<void>;
+  sendWithFiles(text: string, files: OutFile[], how?: FollowUp, bot?: string): Promise<void>;
   /** A message with files in `bot`'s thread `thread`, as `sendWithFiles` sends one in a main chat. */
   threadSendWithFiles(bot: string, thread: string, text: string, files: OutFile[], how?: FollowUp): Promise<void>;
   /** Stops the running turn of `bot`'s chat (the selected bot's by default), as the chat's Stop does. */
@@ -221,13 +221,19 @@ export interface Actions {
   pluginsRemove(bot: string, name: string): Promise<void>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
   setLanguage(lang: Lang): void;
-  /** First-run setup (src/onboarding/flow.ts): one move. A Next that leaves a step keeps what was typed so far on this
+  /** First-run setup (src/onboarding/flow.ts): one move. The name's Continue keeps what was typed so far on this
    *  computer, so quitting halfway loses nothing; Back and typing write nothing. */
   firstRunDo(e: FlowEvent): void;
-  /** Skip for now, and Open Manut AI on the last step: keeps what was typed, marks the setup done so it never opens on
-   *  its own again, and opens Home. */
+  /** Continue or Skip on the setup's last page: makes the workspace (keeps the profile and marks the setup done, so it
+   *  never opens on its own again) and opens Home with Manut's hello. If this computer cannot keep it, the page says so and
+   *  keeps what was typed. */
+  firstRunMake(): Promise<void>;
+  /** Ends the setup as it stands, with no hello: keeps what was typed, marks it done and opens Home. Nothing in the setup's
+   *  own pages calls it (Continue and Skip make the workspace); the app's specs use it to get past a first run. */
   firstRunEnd(): void;
-  /** Settings › General: open the setup again on About you, holding what was saved. */
+  /** The first chat's hello is over (a message went, or the person left Home). */
+  endHello(): void;
+  /** Settings › General: open the setup again on the name, holding what was saved. */
   openFirstRun(): void;
   loadModels(bot?: string): Promise<void>;
   /** Read the chat box's own choices of `bot`'s main chat, or of its thread `thread` (`agent.box`). */
@@ -523,7 +529,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // Moving through history is a view change only, including when a message is waiting in the queue.
     if (a.type !== "ui.navigate") flushQueues();
   };
-  // The first-run setup's profile as it is kept: cleaned (no stray spaces, known kinds and members only), in the state for the
+  // The first-run setup's profile as it is kept: cleaned (no stray spaces, known places only), in the state for the
   // account row and Home, and on this computer for the next start.
   const keepShop = (draft: ShopProfile) => {
     const shop = cleanShop(draft);
@@ -1237,8 +1243,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const b = botArg(bot);
       if (b) dispatch({ type: "reply.set", bot: b, chip });
     },
-    async sendWithFiles(text, files, how) {
-      const bot = state.selectedBot;
+    async sendWithFiles(text, files, how, to) {
+      // A box names its own chat: its send checks the files first, and the person may pick another member meanwhile, so the selection
+      // read now would send this chat's words and files to the wrong one (CodeRabbit, 5 Dec 2026).
+      const bot = to ?? state.selectedBot;
       if (!bot) return;
       return sendFilesIn(bot, text, files, how);
     },
@@ -1443,7 +1451,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
         // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026). Not when the
         // shop moved meanwhile: the roster in the store is then another shop's, which has its own member list read for it (`readShop`), and
-        // a member made in the shop that was left is not listed in it.
+        // a member made in the shop that was left is not listed in it. The sidebar shows only a member the bot list knows, so the list is
+        // read first, for a runtime that sends no `bots.update` for an add; a read that fails leaves that event to bring it, and the add
+        // stands (item 237e).
+        if (shopMoves === at) await reloadBots().catch(() => undefined);
         if (shopMoves === at) {
           listBot(member, true);
           addedAt.set(member, at);
@@ -1564,46 +1575,47 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const next = flowReduce(cur, e);
       if (next === cur) return;
       dispatch({ type: "ui.firstRun", flow: next });
-      // Welcome holds nothing typed, so only a step's own Next keeps anything.
-      if (e.type === "next" && cur.screen !== "welcome" && next.screen !== cur.screen) keepShop(next.draft);
+      // Welcome holds nothing typed, so only the name's own Continue keeps anything: quitting after it resumes with the name kept.
+      if (e.type === "next" && cur.screen === "name" && next.screen === "about") keepShop(next.draft);
+    },
+    async firstRunMake() {
+      const cur = state.ui.firstRun;
+      if (!cur || cur.screen !== "about" || cur.making === "making" || problemsOf("name", cur.draft).length) return;
+      const first = readStored(ONBOARDED_KEY) !== "1";
+      dispatch({ type: "ui.firstRun", flow: { ...cur, making: "making" } });
+      // One turn of the event loop, so the ring on Continue is drawn before the work, which on this computer is a single write.
+      await new Promise((r) => setTimeout(r, 0));
+      const shop = cleanShop(cur.draft);
+      writeStored(SHOP_KEY, JSON.stringify(shop));
+      // The completion marker is written only after the profile reads back: a store that takes the small marker but drops the larger
+      // profile would otherwise skip the setup at the next start with no shop, and a retry would read `first` as false (CodeRabbit).
+      if (readStored(SHOP_KEY) === JSON.stringify(shop)) writeStored(ONBOARDED_KEY, "1");
+      // The workspace exists once this computer holds it. A computer that cannot keep it (no storage, or full) says so and keeps
+      // what was typed, rather than say it was made and ask again at the next start.
+      if (readStored(SHOP_KEY) !== JSON.stringify(shop) || readStored(ONBOARDED_KEY) !== "1") {
+        const now = state.ui.firstRun;
+        if (now) dispatch({ type: "ui.firstRun", flow: { ...now, making: "failed" } });
+        return;
+      }
+      dispatch({ type: "ui.shop", shop });
+      dispatch({ type: "ui.firstRun", flow: null });
+      // The first chat says hello once, after a first run only; Settings opening the setup again goes back to where it was.
+      dispatch({ type: "ui.hello", hello: first ? { asks: unanswered(shop) } : null });
+      // The setup ends on Home, the first chat, wherever the app was behind it.
+      navigation.clear();
+      dispatch({ type: "ui.page", page: "home" }, false);
     },
     firstRunEnd() {
       const cur = state.ui.firstRun;
       if (!cur) return;
       keepShop(cur.draft);
       writeStored(ONBOARDED_KEY, "1");
-      // The members the person chose on Your team (item 300), added where the runtime lets them choose the team (its
-      // team state lists templates) and only those it still offers. Practice's sample team is fixed, so there nothing
-      // is added. Adding sends, posts, pays and deletes nothing (item 237e), so it asks nothing; a refusal leaves the
-      // member on the Team page to add there.
-      // Only the final button on Your team authorizes the additions: "Skip for now" from an earlier screen may hold
-      // choices saved from an earlier run that the person did not see in this one (CodeRabbit, 4 Dec 2026).
-      const chosen = cur.screen === "team" ? cleanShop(cur.draft).members : [];
-      if (chosen.length) {
-        // The host adds to whichever workspace is then viewed, so the additions stop if the person switches workspace
-        // while they are still going on.
-        const where = state.shops.current;
-        void actions
-          .teamState()
-          .then(async (team) => {
-            for (const m of chosen) {
-              if (!team.templates?.includes(m)) continue;
-              if (state.shops.current !== where) return;
-              try {
-                await actions.teamAdd(m);
-              } catch {
-                // One refusal leaves that member on the Team page to add there; the next one is still tried.
-              }
-            }
-          })
-          .catch(() => {});
-      }
       dispatch({ type: "ui.firstRun", flow: null });
-      // The setup ends on Home, as the canvas's Open Manut AI does, wherever the app was behind it.
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
     },
-    openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("about", state.ui.shop) }),
+    endHello: () => dispatch({ type: "ui.hello", hello: null }),
+    openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("name", state.ui.shop) }),
     async peek(sessionId, limit, bot) {
       const b =
         bot ?? Object.keys(state.elsewhere).find((n) => state.elsewhere[n].some((a) => a.id === sessionId)) ?? state.selectedBot;

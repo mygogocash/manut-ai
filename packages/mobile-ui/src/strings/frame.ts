@@ -21,6 +21,10 @@ export const FRAME_WORD_KEYS = [
   "phone.onMachine",
   "phone.practice",
   "phone.practiceNote",
+  "phone.home",
+  "phone.back",
+  "phone.tabs",
+  "phone.exitPractice",
   "phone.morning",
   "phone.afternoon",
   "phone.evening",
@@ -34,6 +38,10 @@ export const FRAME_WORD_KEYS = [
   "phone.showLess",
   "phone.backOnline",
   "phone.answerLater",
+  "phone.sending",
+  "phone.queued",
+  "phone.notSent",
+  "phone.tryAgain",
 ] as const;
 
 export type FrameWordKey = (typeof FRAME_WORD_KEYS)[number];
@@ -49,6 +57,20 @@ export interface MobileWords {
 /** What the shared views read of the app's strings table: the Mac pages' words, and the words for when something happened.
  *  The web app's `AppStrings` is one of these, so either host hands over the table it has. */
 export type MobileStrings = WhenWords & { mac: MacStrings };
+
+/** The shell's words (shell/MobileShell.tsx) from the frame's: the phone hands its dictionaries' `phone` area. */
+export function shellWordsOf(f: FrameWords) {
+  return {
+    home: f["phone.home"],
+    manut: f["phone.manut"],
+    more: f["phone.more"],
+    back: f["phone.back"],
+    menu: f["phone.menu"],
+    tabs: f["phone.tabs"],
+    practice: f["phone.practice"],
+    exitPractice: f["phone.exitPractice"],
+  };
+}
 
 /** A word with its `{slot}`s filled, as the desktop's dictionaries write them. A slot with no value stays as written, so a
  *  missing one shows rather than vanishing. */

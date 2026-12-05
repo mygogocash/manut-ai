@@ -145,7 +145,7 @@ export function readTheme(): Theme {
 }
 
 /** What this computer keeps under `key`, or null when it keeps nothing there or has no storage to read. */
-function readStored(key: string): string | null {
+export function readStored(key: string): string | null {
   try {
     return typeof localStorage !== "undefined" ? localStorage.getItem(key) : null;
   } catch {
@@ -213,6 +213,7 @@ export function initialState(): AppState {
       lang: readLang(),
       shop,
       firstRun: entry ? startFlow(entry, shop) : null,
+      hello: null,
     },
   };
 }
