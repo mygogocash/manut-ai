@@ -19,6 +19,7 @@ import type { DoorEvent, DoorShell } from "./door";
 import { MachineViews } from "./views";
 import { previewViewHost, simulatorViewHost, viewHosts } from "./viewsShell";
 import { machineSimulators } from "./simulators";
+import { simulatorShell } from "../simulators/shell";
 import { MachineTerminals } from "./terminals";
 import { getShellHost } from "../terminal/host";
 import { fromMachine, machineActivity, knownMachineProjects, terminalFolder } from "./fromMachine";
@@ -277,6 +278,13 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
         sessions, store, host: getHost(),
         // What this machine is for (part 14, item 278e): set in Settings, kept in page storage as `manut.remote.role`, and read at each use.
         role: () => readRole(),
+        // Names of the simulator tools only, from the shell's look that starts no tool (item 277); outside the app there is none.
+        // The versions come from the tools' own files and are left out when they cannot be read (item 277b).
+        tools: async () => {
+          const shell = inTauri() ? simulatorShell() : null;
+          const found = await shell?.found();
+          return found ? { ...found, versions: await shell?.versions().catch(() => undefined) } : null;
+        },
         telemetry: async () => {
           // A slow release feed must not hold status past the client's request timeout.
           void updater.refresh();
