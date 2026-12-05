@@ -292,5 +292,7 @@ export function teamStateOf(s: ShopSnapshot): TeamState | null {
     holds: stops ? "jobs" : "routines",
     // The members the owner can still add from their templates (item 237e), in the roster's order.
     templates: ROSTER_ORDER.filter((m) => !s.team!.members.includes(m)),
+    // Who the owner paused alone, in seconds as `since` is. Always present here, empty when nobody is: the API pauses one member.
+    pausedMembers: Object.fromEntries(Object.entries(s.team.pausedMembers ?? {}).map(([m, at]) => [m, sec(at)])),
   };
 }

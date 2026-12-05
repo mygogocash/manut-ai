@@ -5,7 +5,7 @@ import { lang, listText, locale, t, type Key } from "../i18n";
 import { computerZone, withZone } from "../lib/zone";
 import { nextLine } from "../pages/routines";
 import type { Standing } from "./allow";
-import type { Workflow, WorkflowWhy } from "./file";
+import type { Jump, Step, Workflow, WorkflowWhy } from "./file";
 import type { RunRec } from "./history";
 import type { HookRefusal, RunRefusal } from "./runner";
 import { hookKind, type HookEvent } from "./hooks";
@@ -98,3 +98,25 @@ export function runLine(r: RunRec): string {
   if (why) parts.push(why);
   return parts.join(" · ");
 }
+
+/** Where an `if` step goes, in words: "step 4", "the end". */
+const jumpWords = (j: Jump): string => (j === "end" ? t("wfstep.to.end") : t("wfstep.to.step", { n: j }));
+
+/** One step as the card lists it (item 273): a message as written, in full; an ask, a wait and an if each in a sentence, so
+ *  everything the run will do is read before it is allowed. */
+export function stepWords(s: Step): string {
+  switch (s.kind) {
+    case "say":
+      return s.text;
+    case "ask":
+      return t("wfstep.ask", { text: s.text });
+    case "wait":
+      return s.minutes === 1 ? t("wfstep.wait.one") : t("wfstep.wait.many", { n: s.minutes });
+    case "if":
+      return t("wfstep.if", { has: s.has, yes: jumpWords(s.yes), no: jumpWords(s.no) });
+  }
+}
+
+/** The 24-hour time a wait ends, on this computer's clock. */
+export const untilWords = (ms: number): string =>
+  new Intl.DateTimeFormat(lang() === "en" ? "en-GB" : locale(), { timeZone: computerZone() ?? undefined, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
