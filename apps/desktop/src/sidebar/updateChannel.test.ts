@@ -114,7 +114,10 @@ describe("the feed each channel reads", () => {
 
   it("is not offered in the Mac App Store edition, which makes no updater files", () => {
     expect(JSON.parse(shellFile("tauri.appstore.conf.json")).bundle.createUpdaterArtifacts).toBe(false);
-    expect(readFileSync(fileURLToPath(new URL("../settings/Settings.slot.tsx", import.meta.url)), "utf8")).toMatch(/isAppStore\(\) \? \([\s\S]*?\) : \([\s\S]*?<UpdatesRow \/>/);
+    // Settings › Updates (item 326) answers for the store first and returns: the channel row is only drawn after that
+    expect(readFileSync(fileURLToPath(new URL("../settings/UpdatesPage.tsx", import.meta.url)), "utf8")).toMatch(
+      /if \(isAppStore\(\)\)\s*return \([\s\S]*?\);\s*return \([\s\S]*?<ChannelRow \/>/,
+    );
   });
 });
 

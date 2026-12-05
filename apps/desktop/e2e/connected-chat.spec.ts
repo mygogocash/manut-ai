@@ -213,10 +213,14 @@ test("a message to Manut goes to the shop's chat with its owner session, Manut a
   await page.getByTestId("composer").fill("And again?");
   await page.getByTestId("send").click();
   const refused = page.getByTestId("bubble-user").filter({ hasText: "And again?" });
-  await expect(refused.locator(".msg-err")).toContainText("Not sent · Manut takes at most 60 messages an hour. Try again at");
+  await expect(refused.locator(".msg-err")).toContainText("Didn't send · Manut takes at most 60 messages an hour. Try again at");
   // no second answer came for it
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
   await shot(page, "main");
+  // Try again puts the words back in the box for its own Send (item 324): nothing goes again by itself
+  await refused.getByTestId("bubble-retry").click();
+  await expect(page.getByTestId("composer")).toHaveValue("And again?");
+  await expect(page.getByTestId("composer")).toBeFocused();
 
   const sent = (await calls(page)).filter((c) => c.method === "POST" && c.path === "/v1/chat/messages");
   expect(sent.map((c) => [c.bearer, c.body])).toEqual([
@@ -254,7 +258,7 @@ test("while the API works on an answer the chat shows Manut writing, the line th
   await page.getByTestId("send").click();
   await expect(page.getByTestId("typing")).toBeVisible();
   const refused = page.getByTestId("bubble-user").filter({ hasText: "And again?" });
-  await expect(refused.locator(".msg-err")).toContainText("Not sent · Manut takes at most 60 messages an hour.");
+  await expect(refused.locator(".msg-err")).toContainText("Didn't send · Manut takes at most 60 messages an hour.");
   // the bubble goes with the refusal, and nothing says a turn failed: the one line is the first answer's
   await expect(page.getByTestId("typing")).toHaveCount(0);
   await expect(page.getByTestId("activity")).toHaveCount(1);

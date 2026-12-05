@@ -91,4 +91,12 @@ export const set: Record<keyof typeof en, string> = {
   "set.alphaAskYes": "使用 Alpha 版",
   "set.alphaAskNo": "继续用稳定版",
   "set.shortcuts": "快捷键",
+  "set.allBotsNav": "全部成员",
+  "set.groupYou": "我",
+  "set.groupApp": "应用",
+  "set.saving": "正在保存",
+  "set.saveFailed": "无法保存。",
+  "set.saveTry": "请重试。",
+  "set.saveNotKept": "这台电脑没能保存。请重试。",
+  "set.offlineValue": "离线",
 };
