@@ -15,3 +15,6 @@ export { Composer, MESSAGE_MAX } from "../chat/Composer";
 export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
 export { moreWordsOf, type MoreWords } from "../strings/frame";
 export { MacIcon, WorkspaceIcon } from "../frame/icons";
+// The composer's + and its sheet (item 343): a text file or pasted text sent with a message to the workspace's chat with Manut.
+export { AttachedChip, useAttach, type AttachWords } from "../chat/Attach";
+export { attachFile, attachText, FILE_MAX_CHARS, type Attachment, type AttachRefusal } from "../chat/attachRules";

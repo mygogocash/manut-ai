@@ -155,6 +155,8 @@ describe("the composer", () => {
     expect(send.classList.contains("pc-send")).toBe(true);
     // No inline height holds it at 44 (item 335d's finding): its size is the stylesheet's 48 alone.
     expect(send.getAttribute("style")).toBeNull();
+    // A Mac chat takes no attachment (item 343): no request a phone may send a Mac carries one.
+    expect(screen.queryByTestId("chat-attach")).toBeNull();
   });
 
   it("is not there, and the box says so, where the person may not send now", () => {
