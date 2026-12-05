@@ -38,7 +38,8 @@ import type { AppStrings } from "./strings";
 ///
 /// The views stay where the address names them (`#needs`, `#shops`), as without the shell, so a link and the browser's own
 /// Back keep working. A view opened from another (Needs you from Home, Workspaces or Your machines from More) has a Back
-/// button to the page it came from; the three tabs are roots. Nothing here answers an ask: the request cards answer by
+/// button to that view's fixed parent (Needs you to Home, Workspaces and Your machines to More), wherever it was opened from, so
+/// Back is the same from the drawer, from More and from a link; the three tabs are roots. Nothing here answers an ask: the request cards answer by
 /// their own buttons, through the shop's session and approval-core, exactly as before.
 
 /// Where the shell is: a view of the app, or More, which only the shell has.
@@ -126,6 +127,18 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
   useEffect(() => {
     if (wide) setMenu(false);
   }, [wide]);
+  // A drawer closed without going anywhere (Escape, its Close button, a tap outside, a swipe) hands the focus back to the menu
+  // button: shut, it is inert, and the row that had the focus would otherwise drop it to the top of the document.
+  const backToMenu = useRef(false);
+  const closeMenu = () => {
+    backToMenu.current = true;
+    setMenu(false);
+  };
+  useEffect(() => {
+    if (menu || !backToMenu.current) return;
+    backToMenu.current = false;
+    document.querySelector<HTMLElement>("[data-menu]")?.focus();
+  }, [menu]);
 
   const titleOf: Record<ShellView, string> = {
     today: w.home,
@@ -232,7 +245,7 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         modal={drawerOpen}
         testId="app-shell"
         sidebar={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal={false} open close={() => setMenu(false)} id={drawerId} />}
-        drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={() => setMenu(false)} id={drawerId} />}
+        drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} />}
       >
         {homeView ?? (view === "chat" && thread ? (
           // The conversation scrolls in its own scroller, read upwards a page at a time, with the composer at its foot.

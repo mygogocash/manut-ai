@@ -33,7 +33,7 @@ import { agentLabel, folderName, type AgentInfo } from "../sessions/agents";
 import { getSessions, useSessions } from "../sessions/sessions";
 import { getStore, selectAsks, useStore } from "../state/store";
 import type { Workflow, WorkflowFile } from "./file";
-import type { RunRec } from "./history";
+import { canGoOn, type RunRec } from "./history";
 import { getWorkflowsHost } from "./host";
 import { getHost } from "../sessions/host";
 import { standingOf, type Allowances, type Standing } from "./allow";
@@ -153,6 +153,10 @@ export interface WorkflowsViewProps {
   onRunNow: (file: string) => void;
   onOpenLane: (session: string) => void;
   onStopAfter: (file: string) => void;
+  /** item 272b: go on from the step after the one a stopped run did not send again */
+  onGoOn: (file: string, run: string) => void;
+  /** item 272b: a run whose ask marker the storage did not keep never goes on, so it shows no button */
+  isBarred?: (run: string) => boolean;
   /** "Allow this workflow to run": `digest` is the text the card drew */
   onAllow: (file: string, digest: string) => void;
   onDisallow: (file: string) => void;
@@ -596,10 +600,16 @@ export function WorkflowsView(p: WorkflowsViewProps) {
                 <div className="wf-sub">{t("wf.history.none")}</div>
               ) : (
                 <ul>
-                  {runs.map((r) => (
+                  {runs.map((r, i) => (
                     <li key={r.id} className={`wf-run ${r.state}`} data-testid="workflow-run" data-state={r.state}>
                       <span>{runLine(r)}</span>
                       {r.detail && <span className="wf-detail">{r.detail}</span>}
+                      {/* item 272b: only the newest run of a workflow that is not running can be gone on from, and only while on */}
+                      {i === 0 && !l && p.settings.on && standing === "allowed" && canGoOn(r) && r.digest === wf.digest && !p.isBarred?.(r.id) && (
+                        <button type="button" className="st-btn" onClick={() => p.onGoOn(wf.file, r.id)} data-testid="workflow-go-on">
+                          {t("wf.goOn")}
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -753,6 +763,8 @@ export function WorkflowsPage() {
       onRunNow={(file) => void getWorkflows().runNow(file)}
       onOpenLane={(session) => getStore().actions.openSession(session)}
       onStopAfter={(file) => getWorkflows().stopAfterStep(file)}
+      onGoOn={(file, run) => void getWorkflows().goOnFrom(file, run)}
+      isBarred={(run) => getWorkflows().isBarred(run)}
       onAllow={(file, digest) => void getWorkflows().allow(file, digest)}
       onDisallow={(file) => void getWorkflows().disallow(file)}
       hooks={wf.hooks}

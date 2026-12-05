@@ -101,3 +101,13 @@ describe("the shell's places", () => {
     expect(within(screen.getByTestId("shell-row-needs")).getByText("3")).toBeTruthy();
   });
 });
+
+describe("the drawer's focus", () => {
+  it("goes back to the menu button when the drawer is closed without going anywhere", () => {
+    draw("today");
+    const menu = screen.getByTestId("phone-menu");
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByTestId("shell-drawer-close"));
+    expect(document.activeElement).toBe(menu);
+  });
+});
