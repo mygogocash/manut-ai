@@ -1273,7 +1273,7 @@ describe("a run that survives a restart (item 272)", () => {
       const { t, sid } = await closedInStep2(true);
       const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)], onProject: () => during() });
       await t2.settle();
-      during = () => t2.wf.disallow("nightly.json");
+      during = () => void t2.wf.disallow("nightly.json");
       expect(await t2.wf.goOnFrom("nightly.json", t2.runs()[0].id)).toBe(true);
       await t2.settle();
       expect(t2.sent).toEqual([]);
