@@ -161,16 +161,10 @@ test("Code opens on the grey Lanes band and its next step; each coding tool is i
   }
 });
 
+// Team's own panel is gone (item 327): what a pause holds is under the tiles while everyone is paused, and e2e/team-page.spec.ts measures it.
 test("at 900 wide, Customize's right panel follows the list at its own height, its edge on top, with no blank strip", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 820 });
   await start(page);
-  // Team has no right panel until everyone is paused (item 307): its list takes the whole column, so it is not in the loop below.
-  // It is checked first because the last step needs Customize to be the page that is open: the spec once ended on Team and then
-  // waited for the panel of a page that was no longer there. The page is waited for before the panel's absence is read, so the
-  // count of zero is of a drawn page and not of one still loading.
-  await openMenuPage(page, "team");
-  await expect(page.getByTestId("page-team")).toBeVisible();
-  await expect(page.getByTestId("pause-side")).toHaveCount(0);
   for (const [row, list, side] of [["customize", ".brain > .pane", "routines"]] as const) {
     await openMenuPage(page, row);
     await expect(page.getByTestId(side)).toBeVisible();

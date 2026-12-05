@@ -105,7 +105,7 @@ test.describe("in Practice", () => {
       await expect(f.locator("svg.mf")).toHaveAttribute("data-s", m === "nam" ? "ask" : "idle");
       // a member is the logo's own rounded square
       await expect(f.locator("svg.mf clipPath rect")).toHaveAttribute("rx", "115.2");
-      await expect(page.getByTestId(`team-row-${m}`).locator(".tag")).toHaveText(m === "nam" ? "Needs you" : "Idle");
+      await expect(page.getByTestId(`team-row-${m}`).locator(".k-tag")).toHaveText(m === "nam" ? "Waiting for you" : "Free");
     }
     // Manut is the logo itself
     const manut = face(page, "team-buddy", "buddy");
@@ -135,7 +135,7 @@ test.describe("in Practice", () => {
       await expect(f.locator("svg.mf")).toHaveAttribute("data-s", "paused");
       await expect(f.locator("svg.mf > g")).toHaveAttribute("opacity", ".7");
       await expect(ground(f)).not.toHaveAttribute("fill", fill);
-      await expect(page.getByTestId(`team-row-${m}`).locator(".tag")).toHaveText("Paused");
+      await expect(page.getByTestId(`team-row-${m}`).locator(".k-tag")).toHaveText("Paused");
     }
     await page.getByTestId("pause-resume").click();
     await expect(face(page, "team-pim", "pim").locator("svg.mf")).toHaveAttribute("data-s", "idle");
@@ -156,7 +156,8 @@ test.describe("in Practice", () => {
     await page.getByTestId("menu-new").click();
     await expect.poll(() => fit('[data-testid="page-home"] .ui-av[data-face="nam"]')).toEqual([32, 32, 32, 32, 0, 0]);
     await page.getByTestId("menu-team").click();
-    await expect.poll(() => fit('[data-testid="team-nam"] .ui-av')).toEqual([40, 40, 40, 40, 0, 0]);
+    // a tile's face is 44, as the team flow draws it (item 327; the row it replaced had 40)
+    await expect.poll(() => fit('[data-testid="team-nam"] .ui-av')).toEqual([44, 44, 44, 44, 0, 0]);
     await settingsFromMenu(page);
     await page.getByTestId("settings-nav-bot-nam").click();
     await expect.poll(() => fit('[data-testid="settings-nav-bot-nam"] .ui-av')).toEqual([18, 18, 18, 18, 0, 0]);
@@ -359,7 +360,7 @@ test.describe("on the mock bridge, with Kami at work", () => {
     await page.getByTestId("menu-team").click();
     const kami = face(page, "team-kami", "kami");
     await expect(kami.locator("svg.mf")).toHaveAttribute("data-s", "work");
-    await expect(page.getByTestId("team-row-kami").locator(".tag")).toHaveText("Working");
+    await expect(page.getByTestId("team-row-kami").locator(".k-tag")).toHaveText("Working");
     // the one face move on the page is the work bob, looping while the work lasts; the faces at rest stand still
     await expect.poll(() => moves(page)).toEqual([{ name: "mf-type", iterations: Infinity, ms: 1000 }]);
 

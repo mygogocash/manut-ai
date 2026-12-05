@@ -66,11 +66,11 @@ test("rename: pencil, type, Enter saves; the new name shows everywhere and the p
   await expect(page.getByTestId("settings-nav-bot-kami")).toContainText("Kami the Helper");
   await expect(page.locator(".st-row", { hasText: "Internal name" })).toContainText("kami"); // the id is unchanged
   expect((await callsOf("bots.rename")).map((c) => c.params)).toEqual([{ bot: "kami", name: "Kami   the Helper" }]);
-  // the Team page names the member by it, as the sidebar's row did (the member's role follows the name in the same line); the side
-  // menu is behind the Settings window (item 326), so the window is closed first
+  // the Team page names the member by it, as the sidebar's row did (item 327: the name has the tile's first line, and the role its own);
+  // the side menu is behind the Settings window (item 326), so the window is closed first
   await page.getByTestId("settings-close").click();
   await page.getByTestId("menu-team").click();
-  await expect(page.getByTestId("team-kami").locator(".l1")).toHaveText(/^Kami the Helper/);
+  await expect(page.getByTestId("team-kami").locator(".tt-name")).toHaveText("Kami the Helper");
   await botPage(page);
 
   // Escape cancels without a call; empty goes back to the profile's own name
