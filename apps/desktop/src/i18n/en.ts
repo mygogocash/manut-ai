@@ -43,6 +43,7 @@ import { dw } from "./en/dw";
 import { editor } from "./en/editor";
 import { ef } from "./en/ef";
 import { ew } from "./en/ew";
+import { face } from "./en/face";
 import { failed } from "./en/failed";
 import { fb } from "./en/fb";
 import { files } from "./en/files";
@@ -105,6 +106,7 @@ import { paste } from "./en/paste";
 import { pause } from "./en/pause";
 import { peer } from "./en/peer";
 import { people } from "./en/people";
+import { phone } from "./en/phone";
 import { pl } from "./en/pl";
 import { plan } from "./en/plan";
 import { plans } from "./en/plans";
@@ -123,6 +125,7 @@ import { risk } from "./en/risk";
 import { rm } from "./en/rm";
 import { rn } from "./en/rn";
 import { role } from "./en/role";
+import { room } from "./en/room";
 import { routines } from "./en/routines";
 import { row } from "./en/row";
 import { rp } from "./en/rp";
@@ -152,6 +155,7 @@ import { src } from "./en/src";
 import { ss } from "./en/ss";
 import { st } from "./en/st";
 import { stash } from "./en/stash";
+import { states } from "./en/states";
 import { sub } from "./en/sub";
 import { suggest } from "./en/suggest";
 import { tailscale } from "./en/tailscale";
@@ -179,6 +183,7 @@ import { vault } from "./en/vault";
 import { voice } from "./en/voice";
 import { watch } from "./en/watch";
 import { wf } from "./en/wf";
+import { wfform } from "./en/wfform";
 import { win } from "./en/win";
 import { worktrees } from "./en/worktrees";
 import { zone } from "./en/zone";
@@ -226,6 +231,7 @@ export const en = {
   ...editor,
   ...ef,
   ...ew,
+  ...face,
   ...failed,
   ...fb,
   ...files,
@@ -288,6 +294,7 @@ export const en = {
   ...pause,
   ...peer,
   ...people,
+  ...phone,
   ...pl,
   ...plan,
   ...plans,
@@ -306,6 +313,7 @@ export const en = {
   ...rm,
   ...rn,
   ...role,
+  ...room,
   ...routines,
   ...row,
   ...rp,
@@ -335,6 +343,7 @@ export const en = {
   ...ss,
   ...st,
   ...stash,
+  ...states,
   ...sub,
   ...suggest,
   ...tailscale,
@@ -362,6 +371,7 @@ export const en = {
   ...voice,
   ...watch,
   ...wf,
+  ...wfform,
   ...win,
   ...worktrees,
   ...zone,

@@ -1617,6 +1617,24 @@ impl Adapter for Acp {
         self.turn
     }
 
+    /// The cards still open, by the agent's own request id: a kept lane's replay shows these once and no other (item 268).
+    fn pending_requests(&self) -> Vec<String> {
+        self.pending.keys().cloned().collect()
+    }
+
+    /// Idle when a close and a `session/resume` lose nothing: no turn, no card, no message waiting for the conversation or
+    /// for a switch back to an asking mode, and a conversation the agent named and can open again (`session/resume` or
+    /// `session/load`): one that can do neither starts a new conversation on Resume, so closing it would lose this one.
+    fn safe_idle(&self) -> bool {
+        !self.turn
+            && self.pending.is_empty()
+            && self.queued.is_empty()
+            && self.prompt_id.is_none()
+            && !self.mode_pending
+            && self.session.is_some()
+            && (self.can_resume || self.can_load)
+    }
+
     fn explain(&self, err: &str) -> String {
         let low = err.to_ascii_lowercase();
         if low.contains("auth") && (low.contains("required") || low.contains("login")) {
