@@ -131,8 +131,11 @@ describe("app.css's token blocks against tokens.json", () => {
     }
   });
 
-  it("wires the optional dark OLED override and the reduced-transparency glass fallback", () => {
+  it("wires the optional dark OLED override and the reduced-transparency glass fallback for both light and dark", () => {
     expect(appCss).toContain('.r[data-t="dark"][data-oled="true"]{--main:var(--surface-oled);--side:var(--surface-oled)}');
-    expect(appCss).toContain("@media (prefers-reduced-transparency: reduce){.r{--glass-bg:var(--aui-overlay);--glass-border:var(--aui-border)}}");
+    const reduced = '@media (prefers-reduced-transparency: reduce){.r,.r[data-t="dark"]{--glass-bg:var(--aui-overlay);--glass-border:var(--aui-border)}}';
+    expect(appCss).toContain(reduced);
+    // Must appear after .r[data-t="dark"] with matching (0, 2, 0) specificity so dark mode also becomes opaque.
+    expect(appCss.indexOf(reduced)).toBeGreaterThan(appCss.indexOf('\n.r[data-t="dark"]{'));
   });
 });

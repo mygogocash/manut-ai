@@ -53,7 +53,7 @@ background:var(--main);color:var(--ink);font-family:var(--aui-font);font-size:14
 --glass-bg:rgba(38, 38, 36, 0.78);--glass-border:rgba(243, 242, 238, 0.14);--glass-scrim:rgba(0, 0, 0, 0.55);--surface-oled:#000000}
 /* Optional pure-black OLED surface in dark mode (Gate G1) and opaque fallback when the OS asks for reduced transparency. */
 .r[data-t="dark"][data-oled="true"]{--main:var(--surface-oled);--side:var(--surface-oled)}
-@media (prefers-reduced-transparency: reduce){.r{--glass-bg:var(--aui-overlay);--glass-border:var(--aui-border)}}
+@media (prefers-reduced-transparency: reduce){.r,.r[data-t="dark"]{--glass-bg:var(--aui-overlay);--glass-border:var(--aui-border)}}
 
 /* shell */
 .app{min-height:100vh;display:flex;flex-wrap:wrap}
