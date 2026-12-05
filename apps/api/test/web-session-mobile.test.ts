@@ -196,7 +196,9 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["POST", "/v1/web/approvals/req-1/pass-on", { shop: sampleShop, note: "please check" }],
     ["GET", `/v1/web/chat/threads?shop=${encodeURIComponent(sampleShop)}`],
     ["GET", `/v1/web/chat/threads/th-1?shop=${encodeURIComponent(sampleShop)}`],
+    ["GET", `/v1/web/chat/companion?shop=${encodeURIComponent(sampleShop)}`],
     ["POST", "/v1/web/chat/messages", { shop: sampleShop, text: "hello" }],
+    ["POST", "/v1/web/chat/messages", { shop: sampleShop, thread: "companion", text: "hello" }],
     ["POST", "/v1/web/chat/threads/removal", { shop: sampleShop, id: "th-1", title: "Hello" }],
     ["POST", "/v1/web/chat/threads/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
     ["POST", "/v1/web/chat/threads/remove", { shop: sampleShop, id: "th-1", approval: "ap-1" }],
@@ -269,6 +271,7 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
       ["GET", "/v1/web/approvals/req-1/pass-on?shop=pilot%3Ax"],
       ["POST", "/v1/web/chat/threads", { shop: sampleShop }],
       ["POST", "/v1/web/chat/threads/th-1", { shop: sampleShop }],
+      ["POST", "/v1/web/chat/companion", { shop: sampleShop }],
       ["GET", "/v1/web/chat/threads/removal?shop=pilot%3Ax"],
       ["GET", "/v1/web/chat/threads/removal/decision?shop=pilot%3Ax"],
       ["GET", "/v1/web/chat/threads/remove?shop=pilot%3Ax"],
@@ -512,6 +515,30 @@ describe("chat and three-step thread deletion through approval-core", () => {
     expect(read.status).toBe(200);
     expect((read.body.messages as unknown[]).length).toBe(2);
 
+    // The companion (item 342a): none yet, made by the first message to it, then read; the query takes `shop` alone.
+    const companionPath = `/v1/web/chat/companion?shop=${encodeURIComponent(owned.tenant)}`;
+    expect((await browser.send("GET", companionPath)).body).toEqual({ current: null, earlier: [] });
+    expect((await browser.send("GET", `${companionPath}&before=m1`)).status).toBe(400);
+    const toCompanion = await browser.send("POST", "/v1/web/chat/messages",
+      { shop: owned.tenant, thread: "companion", text: "Good morning" }, { env: standInEnv });
+    expect(toCompanion.status).toBe(200);
+    expect(toCompanion.body.thread).toMatchObject({ companion: true, segment: 1 });
+    expect((await browser.send("GET", companionPath)).body).toMatchObject({
+      current: { id: (toCompanion.body.thread as { id: string }).id, companion: true }, earlier: [] });
+    // The drawer's list marks the companion so it can leave it out of Chats.
+    const marked = await browser.send("GET", `/v1/web/chat/threads?shop=${encodeURIComponent(owned.tenant)}`);
+    expect((marked.body.threads as { id: string; companion?: true }[]).map((one) => [one.id, one.companion ?? false]))
+      .toEqual([[(toCompanion.body.thread as { id: string }).id, true], [thread.id, false]]);
+    // Remove the companion segment through the same approval, so the rest of this test sees only the task thread.
+    const companionThread = toCompanion.body.thread as { id: string; title: string };
+    const openedCompanion = await browser.send("POST", "/v1/web/chat/threads/removal",
+      { shop: owned.tenant, id: companionThread.id, title: companionThread.title });
+    const companionAsk = openedCompanion.body.request as { id: string; revision: number };
+    expect((await browser.send("POST", "/v1/web/chat/threads/removal/decision",
+      { shop: owned.tenant, approval: companionAsk.id, seenRevision: companionAsk.revision, approve: true })).status).toBe(200);
+    expect((await browser.send("POST", "/v1/web/chat/threads/remove",
+      { shop: owned.tenant, id: companionThread.id, approval: companionAsk.id })).status).toBe(200);
+
     // Three-step thread deletion settles once through approval-core.
     const opened = await browser.send("POST", "/v1/web/chat/threads/removal", {
       shop: owned.tenant,
@@ -576,6 +603,8 @@ describe("chat and three-step thread deletion through approval-core", () => {
       ["GET", `/v1/web/chat/threads?shop=${encodeURIComponent(helped.tenant)}`],
       ["GET", `/v1/web/chat/threads/${encodeURIComponent(thread.id)}?shop=${encodeURIComponent(helped.tenant)}`],
       ["POST", "/v1/web/chat/messages", { shop: helped.tenant, text: "hi" }],
+      ["GET", `/v1/web/chat/companion?shop=${encodeURIComponent(helped.tenant)}`],
+      ["POST", "/v1/web/chat/messages", { shop: helped.tenant, thread: "companion", text: "hi" }],
       ["POST", "/v1/web/chat/threads/removal", { shop: helped.tenant, id: thread.id, title: "x" }],
       ["POST", "/v1/web/chat/threads/removal/decision", { shop: helped.tenant, approval: request.id, seenRevision: 1, approve: true }],
       ["POST", "/v1/web/chat/threads/remove", { shop: helped.tenant, id: thread.id, approval: request.id }],
