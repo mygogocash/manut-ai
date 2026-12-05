@@ -1,0 +1,49 @@
+/* Share… on a chat (ShareChat.tsx, gap-share-chat): the removal question's card (threads/remove.css), a little wider for the three
+   facts, with the tick under them. The one button that does something is the accent fill; nothing here moves (docs/motion.md). */
+.sh-dlg {
+  width: min(420px, calc(100vw - 48px));
+}
+.sh-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 6px 0 10px;
+}
+.sh-facts dt {
+  color: var(--muted);
+}
+.sh-facts dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.sh-tick {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.sh-tick input {
+  margin-top: 3px;
+}
+.sh-hint {
+  display: block;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.sh-url {
+  width: 100%;
+  margin-top: 8px;
+  padding: 4px 8px;
+  border-radius: var(--r);
+  font: inherit;
+  color: var(--ink);
+  background: var(--raise2);
+  border: 1px solid var(--line-strong);
+}
+.rm-btn.sh-go,
+.rm-btn.sh-go:hover {
+  background: var(--accent);
+  color: var(--aui-surface);
+  box-shadow: none;
+}

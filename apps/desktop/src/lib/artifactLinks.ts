@@ -9,6 +9,9 @@
 // A second switch, Allow sharing skills by link (item 84), also off by default, covers skills: publishing a bundle of the person's
 // own skills as a link, and installing skills from someone else's link (Settings › MCP and Skills). A skill tells a coding agent
 // what to do, so sharing pages does not turn it on: while it is off no bundle is read, published or fetched.
+//
+// A third switch, Allow sharing chats by link (gap-share-chat), also off by default, covers a conversation with Buddy shared as a
+// read-only link for seven days: while it is off, Share… in a chat's menu offers nothing and no chat link is read or made.
 import { useSyncExternalStore } from "react";
 import { changes } from "./changes";
 
@@ -17,9 +20,11 @@ export interface ArtifactSettings {
   publish: boolean;
   /** Allow sharing skills by link: publishing skills and installing skills from a link. */
   skills: boolean;
+  /** Allow sharing chats by link: Share… in a chat's menu, and Settings › Sharing's chat links (gap-share-chat). */
+  chats: boolean;
 }
 
-export const ARTIFACT_DEFAULTS: ArtifactSettings = { publish: false, skills: false };
+export const ARTIFACT_DEFAULTS: ArtifactSettings = { publish: false, skills: false, chats: false };
 
 const KEY = "manut.artifacts";
 
@@ -36,7 +41,7 @@ export function parseArtifactSettings(text: string | null): ArtifactSettings {
   try {
     const v: unknown = text ? JSON.parse(text) : {};
     const saved = !!v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-    return { publish: saved.publish === true, skills: saved.skills === true };
+    return { publish: saved.publish === true, skills: saved.skills === true, chats: saved.chats === true };
   } catch {
     return ARTIFACT_DEFAULTS;
   }

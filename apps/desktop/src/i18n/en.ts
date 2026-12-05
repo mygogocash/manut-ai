@@ -144,6 +144,7 @@ import { set } from "./en/set";
 import { setfind } from "./en/setfind";
 import { several } from "./en/several";
 import { shops } from "./en/shops";
+import { shr } from "./en/shr";
 import { side } from "./en/side";
 import { signin } from "./en/signin";
 import { sims } from "./en/sims";
@@ -335,6 +336,7 @@ export const en = {
   ...setfind,
   ...several,
   ...shops,
+  ...shr,
   ...side,
   ...signin,
   ...sims,

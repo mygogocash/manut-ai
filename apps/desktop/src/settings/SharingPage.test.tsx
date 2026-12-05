@@ -1,0 +1,75 @@
+// Settings › Sharing (gap-share-chat): every live link, the artifacts' and the chats', with its title, who can open it, the time it has
+// left and its opens, and Stop sharing named with its title; "Nothing is shared." when there is none; Stop sharing disabled offline;
+// an artifact's Stop sharing asks first; and where to turn sharing on while both switches are off.
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import { beforeEach, describe, expect, it } from "vitest";
+import { LANGS, setLang, t } from "../i18n";
+import { APP_PAGES } from "./pages";
+import { artifactRows, chatRows, opensWords, SharingView, timeLeft, type SharingViewProps } from "./SharingPage";
+
+const NOW = 1_800_000_000;
+const CHAT = { id: "chl-1", thread: "cht-1", title: "Christmas post", includeDetails: false, createdAt: NOW - 86_400, expiresAt: NOW + 3 * 86_400 + 60, opens: 4, messages: 6 };
+const PAGE = { id: "art-1", title: "Menu", kind: "html" as const, bytes: 100, createdAt: NOW - 60, url: "https://links.example/a/x.y" };
+
+const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
+const draw = (over: Partial<SharingViewProps> = {}) =>
+  renderToString(createElement(SharingView, { off: false, rows: [...chatRows("pilot:a", [CHAT]), ...artifactRows("pilot:a", [PAGE])], error: null,
+    offline: false, busy: null, asking: null, now: NOW, onStop: () => undefined, onConfirm: () => undefined, onKeep: () => undefined, onSettings: () => undefined, ...over }));
+
+beforeEach(() => setLang("en"));
+
+describe("Settings › Sharing", () => {
+  it("is a page of the Shop group", () => {
+    expect(APP_PAGES.find((p) => p.id === "sharing")).toMatchObject({ label: "shr.page", where: "everyday", group: "shop" });
+  });
+
+  it("lists every live link with its title, who can open it, the time left and its opens, and Stop sharing named with its title", () => {
+    const html = draw();
+    const text = words(html);
+    expect(text).toContain("Christmas post Chat · Anyone with the link · 3 days left · 4 opens");
+    // an artifact link has no end and counts no opens
+    expect(text).toContain("Menu Page · Anyone with the link · Until you stop it · Opens not counted");
+    expect(html).toMatch(/aria-label="Stop sharing Christmas post"[^>]*data-testid="sharing-stop"/);
+    expect(html).toMatch(/aria-label="Stop sharing Menu"[^>]*data-testid="sharing-stop"/);
+  });
+
+  it("says Nothing is shared. when there is no link", () => {
+    expect(words(draw({ rows: [] }))).toContain("Nothing is shared.");
+  });
+
+  it("disables Stop sharing offline, with why", () => {
+    const html = draw({ offline: true });
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Needs a connection"[^>]*aria-label="Stop sharing Christmas post"/);
+  });
+
+  it("asks before an artifact link is stopped, since its page is removed for good", () => {
+    const [, page] = [...chatRows("pilot:a", [CHAT]), ...artifactRows("pilot:a", [PAGE])];
+    const text = words(draw({ asking: page! }));
+    expect(text).toContain("Stop sharing “Menu”? Its page is removed and the link stops at once. This can't be undone.");
+    expect(text).toContain("Keep it");
+  });
+
+  it("says where to turn sharing on while both switches are off, and reads nothing", () => {
+    const html = draw({ off: true, rows: null });
+    expect(words(html)).toContain("Sharing chats and artifacts by link is off. Turn it on in Settings › Artifacts.");
+    expect(html).not.toContain('data-testid="sharing-list"');
+  });
+
+  it("says the time left in days, hours or less, and the opens in plain words", () => {
+    expect(timeLeft(NOW + 86_400 + 5, NOW)).toBe("1 day left");
+    expect(timeLeft(NOW + 5 * 3600 + 5, NOW)).toBe("5 hours left");
+    expect(timeLeft(NOW + 60, NOW)).toBe("Less than an hour left");
+    expect(timeLeft(null, NOW)).toBe("Until you stop it");
+    expect([0, 1, 7, null].map(opensWords)).toEqual(["Not opened yet", "1 open", "7 opens", "Opens not counted"]);
+  });
+
+  it("has its words in all four languages", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      for (const key of ["shr.page", "shr.empty", "shr.stop", "shr.stopNamed", "shr.leftDays", "shr.opens", "shr.off"] as const) {
+        expect(t(key, { title: "x", n: 2 }), `${lang} ${key}`).not.toBe(key);
+      }
+    }
+  });
+});
