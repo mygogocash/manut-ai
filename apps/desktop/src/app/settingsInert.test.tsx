@@ -7,8 +7,8 @@ import { App } from "./App";
 import { getStore } from "../state/store";
 import { setLang } from "../i18n";
 
-/** The opening tag of the app's page column. */
-const mainTag = (html: string) => /<main class="main"[^>]*>/.exec(html)?.[0] ?? "";
+/** The opening tag of the box that holds the page, and not the terminal or the pause banner beside it. */
+const mainTag = (html: string) => /<div style="display:contents"[^>]*>/.exec(html)?.[0] ?? "";
 
 describe("the page behind the Settings window", () => {
   it("is inert while Settings is open, and is not once it is closed", async () => {

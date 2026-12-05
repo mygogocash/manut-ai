@@ -166,12 +166,15 @@ export function App() {
       <Sidebar />
       <SideResizer drag={sideDrag} onDrag={setSideDrag} />
       <SideShow />
-      {/* inert under the Settings window as well: the page stays mounted behind it, and a field of it that takes the focus late (a new
-          session's composer, once its folder is read) would otherwise get the keys the window's own Tab handler cannot bring back */}
-      <main className="main" inert={panelMax || settingsOpen} aria-hidden={panelMax || undefined}>
+      <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
         {/* while everyone is paused, on every page, first in the page: Resume is the first thing the keyboard reaches in the page, after the
             side menu, which comes before every page (item 327; docs/design/redesign/flows/team.md, "Keyboard and screen reader") */}
         <PauseBanner />
+        {/* The page is inert under the Settings window: it stays mounted behind it, and a field of it that takes the focus late (a new session's
+            composer, once its folder is read) would otherwise get the keys the window's own Tab handler cannot bring back. The terminal below
+            is left out of it, as before: Settings' GitHub sign-in opens a tab there and the page that asked for it stays open to hear it end.
+            `display: contents` keeps the page's own boxes where they were in the column. */}
+        <div style={{ display: "contents" }} inert={settingsOpen}>
         {MenuPageView ? <MenuPageView /> : shown === "automations" ? (
           <AutomationsPage />
         ) : shown === "plugins" ? (
@@ -187,6 +190,7 @@ export function App() {
             <SessionView />
           </Suspense>
         ) : <Chat />}
+        </div>
         {term.mounted && (
           <Suspense fallback={null}>
             <TerminalPanel />
