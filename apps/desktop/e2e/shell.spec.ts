@@ -63,11 +63,11 @@ test("sidebar lists the mock bots and search filters them", async ({ page }) => 
   for (const id of ["nav-automations", "nav-plugins"]) await expect(side.getByTestId(id)).toBeEnabled();
   // Kami starts running in the mock -> live ring around its face
   await expect(page.getByTestId("bot-kami").getByTestId("live-ring")).toBeVisible();
-  await page.getByLabel("Search bots and terminals").fill("fri");
+  await page.getByLabel("Search team members and terminals").fill("fri");
   await expect(page.getByTestId("bot-friren")).toBeVisible();
   await expect(page.getByTestId("bot-kami")).toHaveCount(0);
   await expect(page.getByTestId("bot-default")).toHaveCount(0);
-  await page.getByLabel("Search bots and terminals").fill("");
+  await page.getByLabel("Search team members and terminals").fill("");
   await expect(page.getByTestId("bot-default")).toBeVisible();
 });
 

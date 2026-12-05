@@ -1,10 +1,10 @@
 import type { ab as en } from "../en/ab";
 
 export const ab: Record<keyof typeof en, string> = {
-  "ab.label": "ボットを追加",
+  "ab.label": "チームメンバーを追加",
   "ab.add": "追加",
   "ab.addOf": "{name} を追加",
-  "ab.allHere": "このコンピューターのボットはすべてここにあります。",
+  "ab.allHere": "このコンピューターのチームメンバーはすべてここにあります。",
   "ab.newHint": "{cmd} で新しく作るとここに出ます。",
   "ab.none": "Hermes プロファイルが見つかりません",
   "ab.ssh": "SSHで接続",

@@ -145,7 +145,7 @@ test("bot page: what the bot has done (sessions per place, skills, routines)", a
   await botPage(page);
   const facts = page.getByTestId("bot-facts");
   await expect(facts).toContainText("141");
-  await expect(facts).toContainText("sessions elsewhere");
+  await expect(facts).toContainText("chats elsewhere");
   await expect(facts).toContainText("134");
   await expect(facts).toContainText("skills");
   await expect(facts).toContainText("2routines");
