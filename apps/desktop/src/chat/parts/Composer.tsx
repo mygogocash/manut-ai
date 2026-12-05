@@ -234,10 +234,12 @@ export function Composer({
    *  and not in it: the draft is what the box shows, and other places read it while the box is open (a Retry puts the failed message
    *  back after it), where the file's words would be shown twice, once in the file and once in the text. Only a restart reads them, and
    *  puts them in front of the draft as leaving the chat does, so a quit or a reload with the file unsent no longer loses them. A file a
-   *  send has taken is the send's (`handedOver`), so its words are not kept while the send is on its way. */
+   *  send has been given (`given`) is the send's, so its words are not kept while the send is on its way. Until the send is given the
+   *  file (while each file is checked by its first byte) nothing else holds them, so they are still kept here. */
+  const given = useRef(new Set<string>());
   const keepUnsent = useCallback(() => {
     const kept = [...asWords.current]
-      .filter(([id]) => latest.current.some((c) => c.id === id) && !handedOver.current.has(id))
+      .filter(([id]) => latest.current.some((c) => c.id === id) && !given.current.has(id))
       .map(([, words]) => words);
     setUnsentWords(bot.name, kept);
   }, [bot.name]);
@@ -899,15 +901,13 @@ export function Composer({
     setSending(true);
     setErr(null);
     for (const c of good) handedOver.current.add(c.id);
-    // The words kept for a restart let go of the files this send took (`keepUnsent`): they are the send's now, and a send that fails
-    // gives them back below.
-    keepUnsent();
     // The words of the files here that Attach as file made. A box that goes while this send is on its way does not put them back as the
     // draft (the send has them, and may go), so a send that then fails has to: nothing went, and the box and its files are gone.
     const madeWords = [...asWords.current].filter(([id]) => good.some((c) => c.id === id)).map(([, words]) => words);
     const releaseFailed = () => {
       for (const c of good) {
         handedOver.current.delete(c.id);
+        given.current.delete(c.id);
         if (!mounted.current && c.url) URL.revokeObjectURL(c.url);
       }
       // the files are the box's again, and so are their words, kept for a restart
@@ -939,6 +939,10 @@ export function Composer({
         );
         return;
       }
+      // From here the send holds the files, so their words leave what is kept for a restart (`keepUnsent`); a send that fails gives
+      // them back (`releaseFailed`).
+      for (const c of good) given.current.add(c.id);
+      keepUnsent();
       if ((await onSendFiles(body, good, how, key)) === false) {
         releaseFailed();
         return;
@@ -953,6 +957,8 @@ export function Composer({
       // the words behind a file made by Attach as file went with it, and a box that stays open need not keep them
       releaseWords(asWords.current, took);
       setChips((cur) => leftAfter(cur, took));
+      // those files have left the box, so nothing need remember that the send was given them
+      for (const id of took) given.current.delete(id);
     } catch (e) {
       releaseFailed();
       setErr(e instanceof Error ? e.message : String(e));

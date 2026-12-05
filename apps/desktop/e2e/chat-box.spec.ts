@@ -353,6 +353,34 @@ test.describe("Manut's chat in Practice", () => {
     await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
   });
 
+  test("while Send checks the files, the file's words are still kept for a restart: nothing has taken them yet", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    const unsent = () =>
+      page.evaluate(async () => ((await import(/* @vite-ignore */ "/src/app/drafts.ts" as string)) as { allUnsentWords(): Record<string, string> }).allUnsentWords());
+    await expect.poll(async () => Object.keys(await unsent())).toEqual(["buddy"]);
+    // a slow disk: each file's first byte is held until the spec lets it go
+    await page.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      (window as unknown as { __letBytesGo: () => void }).__letBytesGo = open;
+      Blob.prototype.arrayBuffer = async function (this: Blob) {
+        await gate;
+        return read.call(this);
+      };
+    });
+    await page.getByTestId("composer").fill("then summarise it");
+    await page.getByTestId("composer").press("Enter");
+    await expect(page.getByTestId("send")).toBeDisabled();
+    // the files are still being checked: a quit now must not lose the words
+    await page.waitForTimeout(200);
+    expect(Object.keys(await unsent())).toEqual(["buddy"]);
+    // once the send has the file and it goes, there is nothing left to keep
+    await page.evaluate(() => (window as unknown as { __letBytesGo: () => void }).__letBytesGo());
+    await expect(page.getByTestId("bubble-user").last()).toContainText("then summarise it");
+    await expect.poll(unsent).toEqual({});
+  });
+
   test("a draft put back short keeps its line through a reload, until the person changes it", async ({ page }) => {
     await pasteAsFile(page, "a");
     await leaveAndReturn(page);
