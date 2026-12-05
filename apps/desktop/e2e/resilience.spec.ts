@@ -1,8 +1,9 @@
 // Inputs the closing verify broke (D2–D4): an offline bot, a blank away label, the bridge dying mid-turn.
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, openChat } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 /** The mock bridge's own reset. A spec before this one in the same worker may leave Kami's turn running (prompt-history's held
  *  prompt does): a message typed then waits in the queue instead of crossing the socket, and the mid-turn test sees no send. */

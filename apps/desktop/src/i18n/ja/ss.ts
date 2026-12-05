@@ -103,6 +103,7 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.paused": "一時停止",
   "ss.newTitle": "新しいセッション",
   "ss.termClaude": "ターミナル表示: Claude Code 自身のターミナルでこの会話を続けます（--resume）。チャットに戻っても続きます。",
+  "ss.termCodex": "ターミナル表示: Codex 自身のターミナルでこの会話を続けます（codex resume）。チャットに戻っても続きます。",
   "ss.termOmh": "ターミナル表示: 新しいターミナルで oh-my-hermes を起動します。このチャットはそのままです。",
   "ss.termFresh": "ターミナル表示: {agent} を自身のターミナルで新しく起動します。このチャットはそのままです。",
   "ss.missing": "このコンピュータに {program} が見つかりません · {how}",

@@ -152,6 +152,8 @@ a log. The workflows print names only.
 | `NIGHTLY_SIGNING_PRIVATE_KEY` | `nightly` | The nightly's own updater signing key, which only nightly builds trust | Below, step 4 | Not added |
 | `NIGHTLY_SIGNING_PRIVATE_KEY_PASSWORD` | `nightly` | That key's password | Same step | Not added |
 | `NIGHTLY_UPDATER_PUBKEY` | a repository variable | The nightly key's public half (`nightly.key.pub`), public by nature | Same step | Not added |
+| `MANUT_API_ORIGIN` | a repository variable | The API address a release build carries (item 305), such as `https://api.example`; unset, a build carries none and opens on Practice as before | Settings, Secrets and variables, Actions, Variables | Not added |
+| `MANUT_NIGHTLY_API_ORIGIN` | a repository variable | The API address a nightly build carries (item 305), the dev API's while the owner wants nightlies on dev | Same place | Not added |
 
 The five `APPLE_` names are the ones Tauri's macOS signing guide uses (https://v2.tauri.app/distribute/sign/macos/). With
 any of the five missing the build still runs, unsigned, and the summary names which are missing.

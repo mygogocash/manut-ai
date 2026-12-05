@@ -63,6 +63,7 @@ import {
   type Look,
   type MenuPage,
   type AppState,
+  type CanvasRef,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
 import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, initialState, FACES_KEY } from "./prefs";
@@ -140,8 +141,13 @@ export interface Actions {
   openTasks(): void;
   /** Open one of the side menu's pages; `find` (the palette's "Search History for ...") also focuses History's search box, with `query` in it. */
   openPage(page: MenuPage, opts?: { find?: boolean; query?: string }): void;
-  /** Open one job's page (`jobs.list`'s id), and the shop's activity log. Each returns to where it was opened from. */
+  /** Open one job (`jobs.list`'s id) as the canvas beside the place shown (item 325), with its steps; `openDraft` opens the
+   *  same job leading with the draft it wrote; `closeCanvas` closes either. The shop's activity log is a page, and returns to
+   *  where it was opened from. */
   openJob(job: string): void;
+  openDraft(job: string): void;
+  openCanvas(canvas: CanvasRef | null): void;
+  closeCanvas(): void;
   openActivity(): void;
   /** Mission Control's reads and Pause everyone, straight from the runtime (never cached in the store: a page keeps its
    *  own copy). They reject with the runtime's own error, as the connected runtime's "not yet" for a team it is not told of
@@ -1415,7 +1421,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
     openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query }),
-    openJob: (job) => dispatch({ type: "ui.job", job }),
+    openJob: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "job", job } }),
+    openDraft: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "draft", job } }),
+    openCanvas: (canvas) => dispatch({ type: "ui.canvas", canvas }),
+    closeCanvas: () => dispatch({ type: "ui.canvas", canvas: null }),
     openActivity: () => dispatch({ type: "ui.activity" }),
     missionJobs: () => bridge.request("jobs.list", {}),
     missionJob: (job) => bridge.request("jobs.get", { job }),

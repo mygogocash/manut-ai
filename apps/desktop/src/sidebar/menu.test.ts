@@ -184,9 +184,8 @@ describe("the Recent list", () => {
 });
 
 describe("the places Mission Control adds", () => {
-  it("lights More for the activity log, More's Activity, and no row for a job's page", () => {
+  it("lights More for the activity log, More's Activity", () => {
     expect(at("activity")).toBe("more");
-    expect(at("job")).toBeNull();
   });
 });
 

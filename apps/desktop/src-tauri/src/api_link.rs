@@ -179,7 +179,7 @@ fn escape_into(out: &mut String, value: &str) {
     }
 }
 
-fn config_line(out: &mut String, key: &str, value: &str) {
+pub(crate) fn config_line(out: &mut String, key: &str, value: &str) {
     out.push_str(key);
     out.push_str(" = \"");
     escape_into(out, value);
@@ -230,7 +230,7 @@ pub fn curl_args() -> Vec<&'static str> {
 }
 
 /// The system's own curl, by full path where the system keeps one.
-fn curl_program() -> PathBuf {
+pub(crate) fn curl_program() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\Windows"));

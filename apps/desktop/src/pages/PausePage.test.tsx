@@ -12,6 +12,7 @@ import { LOADING, type Load } from "./load";
 import { PAUSE_START, pauseStep, type PauseUi } from "./pause";
 import { TeamView, teamRows, type TeamPauseProps, type TeamRow } from "./TeamPage";
 import { createStore } from "../state/store";
+import { withoutTags } from "../withoutTags";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
@@ -19,8 +20,7 @@ const NAMES: Record<string, string> = { buddy: "Buddy", nam: "Nam", pim: "Pim", 
 const nameOf = (bot: string) => NAMES[bot] ?? bot;
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&gt;/g, ">")
