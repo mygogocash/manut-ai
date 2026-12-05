@@ -1,6 +1,8 @@
 // Settings › Shortcuts (item 99), drawn from props with react-dom/server: every action's row with its keys and what each state shows
 // (changed, none, waiting for a key, refused, done), the fixed keys with why they are, and what a key pressed while a row waits comes
 // to (`recordPress`, which sets the key). The keys themselves are app/keys.test.ts's; the page in the app is e2e/keys.spec.ts's.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -40,9 +42,9 @@ const rowOf = (html: string, action: KeyAction) => {
 const text = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 
 describe("the page", () => {
-  it("is one of Settings' everyday pages, right after General", () => {
-    expect(EVERYDAY_PAGES.map((p) => p.id).slice(0, 2)).toEqual(["general", "shortcuts"]);
-    expect(EVERYDAY_PAGES[1]).toMatchObject({ label: "set.shortcuts", icon: "keyboard" });
+  it("is one of Settings' everyday pages, in the You group right after General and Appearance", () => {
+    expect(EVERYDAY_PAGES.map((p) => p.id).slice(0, 3)).toEqual(["general", "appearance", "shortcuts"]);
+    expect(EVERYDAY_PAGES[2]).toMatchObject({ label: "set.shortcuts", icon: "keyboard", group: "you" });
   });
 
   it("lists every action the person can set, by group, and says where their keys are kept", () => {
@@ -405,5 +407,16 @@ describe("review findings on PR 129 (item 99)", () => {
   it("words a Reset that was refused with the key as the row writes it: a family's as its first and its last", () => {
     expect(refusalWords({ ok: false, why: "taken", by: "details", chord: c("KeyK", { meta: true }) }, c("KeyK", { meta: true }), true, "search")).toBe("⌘K is already used for Show or hide Details.");
     expect(refusalWords({ ok: false, why: "taken", by: "search" }, c("Digit1", { ctrl: true }), true, "script")).toBe("⌃1 … ⌃9 is already used for Command palette: go anywhere, do anything.");
+  });
+});
+
+describe("Change and Add a key (item 307)", () => {
+  it("carry the class that shows them on a row's hover and focus, and Set stays shown where there is no key yet", () => {
+    const html = draw({});
+    expect(html).toMatch(/class="st-btn keys-act"[^>]*data-testid="keys-add"/);
+    expect(html).toMatch(/class="st-btn keys-act"[^>]*data-testid="keys-change"/);
+    const css = readFileSync(join(__dirname, "settings.css"), "utf8");
+    expect(css).toMatch(/@media \(hover: hover\) \{\s*\.keys-act:not\(\[aria-pressed="true"\]\) \{\s*opacity: 0;/);
+    expect(css).toMatch(/\.st-row:focus-within \.keys-act/);
   });
 });

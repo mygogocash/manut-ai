@@ -55,7 +55,9 @@ test("imports a VS Code theme, makes and edits one of its own, keeps it, sets th
   await page.goto("/");
   await chatOpen(page);
   const brand = { bg: await tokenColor(page, "--bg"), side: await tokenColor(page, "--side"), body: await tokenColor(page, "--body") };
+  // Appearance is a page of its own in the Settings window (item 326)
   await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-appearance").click();
   await expect(page.getByTestId("appearance")).toBeVisible();
   await expect(page.getByTestId("theme-pick")).toHaveValue("manut");
   await shot(page, "themes-brand", "width-seg");
@@ -79,7 +81,7 @@ test("imports a VS Code theme, makes and edits one of its own, keeps it, sets th
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("term-theme-manut-dark")).toHaveAttribute("title", "Harbor Night");
   await expect(page.getByTestId("term-theme-manut-dark")).toHaveAttribute("aria-checked", "true");
-  await page.getByTestId("settings-nav-general").click();
+  await page.getByTestId("settings-nav-appearance").click();
 
   // a theme whose text cannot be read is refused, with why, and the one in force stays
   await page.getByTestId("theme-file").setInputFiles({
@@ -133,11 +135,13 @@ test("imports a VS Code theme, makes and edits one of its own, keeps it, sets th
   const box = () => page.locator(".cw").first().evaluate((e) => Math.round(e.getBoundingClientRect().width));
   expect(await box()).toBe(696);
   await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("width-seg").getByRole("radio", { name: "Wide" }).click();
   await page.getByRole("button", { name: "Close settings" }).click();
   await expect.poll(box).toBe(880);
   await shot(page, "themes-chat-wide");
   await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("width-seg").getByRole("radio", { name: "Narrow" }).click();
   await page.getByRole("button", { name: "Close settings" }).click();
   await expect.poll(box).toBe(600);
@@ -145,6 +149,7 @@ test("imports a VS Code theme, makes and edits one of its own, keeps it, sets th
 
   // back to the brand's look: its own values, no theme stylesheet
   await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("theme-pick").selectOption("manut");
   await expect(page.locator("html")).toHaveAttribute("data-palette", "manut");
   expect(await tokenColor(page, "--bg")).toBe(brand.bg);
@@ -170,6 +175,7 @@ test("a light theme picked while the app is dark turns the app light, and its co
   await page.goto("/");
   await chatOpen(page);
   await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("theme-file").setInputFiles({
     name: "paper-color-theme.json",
     mimeType: "application/json",

@@ -82,8 +82,8 @@ test("Also notify on errors brings the error notification back", async ({ page }
   await open(page);
   await settingsFromMenu(page);
   const seg = page.getByTestId("notify-errors-seg");
-  await expect(seg.getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
-  await seg.getByRole("radio", { name: "On" }).click();
+  await expect(seg).toHaveAttribute("aria-checked", "false");
+  await seg.click();
   await page.getByRole("button", { name: "Close settings" }).click();
   await watched(page, false);
   await frirenFails(page);

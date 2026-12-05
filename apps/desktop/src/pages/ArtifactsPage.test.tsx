@@ -1,6 +1,8 @@
 // The Artifacts page (item 83), drawn from the state it is given as menuPages.test.tsx draws the menu's pages: why Share cannot be used
 // yet in each case, with nothing to send; the ask, which shows exactly what will be published and that anyone with the link can open
 // it; the list with Open, Copy link and Remove; and Practice, which refuses every link op.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang, t } from "../i18n";
@@ -243,5 +245,23 @@ describe("sharing skills as a link (item 84)", () => {
     expect(html).toContain('data-testid="skl-pick-settings"');
     // while the picker is open, neither share button can start another
     expect(/<button[^>]*disabled=""[^>]*data-testid="art-share-skills"/.test(html)).toBe(true);
+  });
+});
+
+describe("the empty page (item 307)", () => {
+  it("has an icon, one line and one action, like Needs you and History, and the action is Share", () => {
+    const html = draw({});
+    expect(html).toContain('data-testid="artifacts-empty"');
+    expect(words(html.slice(html.indexOf('data-testid="artifacts-empty"')))).toContain("No public links yet");
+    expect(html).toMatch(/<button[^>]*class="btn dark"[^>]*data-testid="art-empty-share"[^>]*>Share a file as a link<\/button>/);
+    // where Share cannot be used the empty page's button is held back as the top bar's is, and says why in the banner
+    expect(/<button[^>]*disabled=""[^>]*data-testid="art-empty-share"/.test(draw({ state: { kind: "ready", shop: "s", publishing: "feature_disabled" } }))).toBe(true);
+  });
+
+  it("draws a button it cannot use outlined and faint, never as a grey filled primary", () => {
+    const css = readFileSync(join(__dirname, "home.css"), "utf8");
+    const rule = /\.mpage \.btn\.dark:disabled \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toContain("background: transparent");
+    expect(rule).toMatch(/opacity: 0\.[1-5]/);
   });
 });

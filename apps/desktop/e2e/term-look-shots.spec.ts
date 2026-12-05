@@ -147,6 +147,9 @@ for (const theme of ["dark", "light"] as const) {
     test.use({ colorScheme: theme });
 
     test(`Settings > Terminal fits at 1280x820 and 900x700 in every language (${theme})`, async ({ page }) => {
+      // Eight page loads in one test: about 15 seconds on a quiet runner, and 30 on a busy shard, where it timed out
+      // inside `open` on 5 Dec 2026 (run 47478755242) with nothing wrong on the page. Triple the usual limit.
+      test.slow();
       for (const lang of ["en", "ko", "ja", "zh"]) {
         for (const size of [{ width: 1280, height: 820 }, { width: 900, height: 700 }]) {
           await page.setViewportSize(size);

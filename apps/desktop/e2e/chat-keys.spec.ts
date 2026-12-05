@@ -99,6 +99,8 @@ test.describe("Home's box", () => {
     const seg = page.getByTestId("set-after-send");
     await expect(seg.getByRole("radio", { checked: true })).toHaveText("Open the chat");
     await seg.getByRole("radio", { name: "Stay on Home" }).click();
+    // the side menu is behind the Settings window (item 326): the window is closed first
+    await page.getByTestId("settings-close").click();
     await page.getByTestId("menu-new").click();
     await ask(page).fill("Reply to waiting customers");
     await ask(page).press("Enter");
