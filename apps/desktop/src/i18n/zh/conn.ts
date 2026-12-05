@@ -21,4 +21,6 @@ export const conn: Record<keyof typeof en, string> = {
   "conn.err.vaultKey": "保险库还没准备好，所以没有保存任何内容。请让运营人员设置。",
   "conn.err.noChange": "没有任何变化：这就是它现在的账户和地址。",
   "conn.err.passwordAgain": "请重新输入密码：新的账户或新的地址需要它，这样保险库就不会把已保存的密码输入到新的地方。",
+  "conn.err.tooManyOwn": "你已有 {max} 个登录信息，已达到保管库的上限。请先删除一个不再使用的，再添加这个。",
+  "conn.err.vaultKeyOwn": "保管库尚未就绪，因此没有保存任何内容。请几分钟后再试。如果一直这样，请在 设置 › 报告问题 中发送报告。",
 };

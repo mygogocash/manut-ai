@@ -1,7 +1,8 @@
 // API-level test of the mock bridge (no page): Node's global WebSocket talks the protocol directly.
 import { expect, test } from "@playwright/test";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const URL = (token: string) => `ws://127.0.0.1:${MOCK}/?token=${token}`;
 
 type Ev = { event: string; bot: string; [k: string]: any };

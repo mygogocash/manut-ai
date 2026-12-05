@@ -7,8 +7,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatOpen, openCode } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 // Screenshots stay out of the repo (FACE_SHOTS dir, else Playwright's ignored test-results).
 const SHOTS = process.env.FACE_SHOTS || "test-results/face-shots";
 const TAG = process.env.FACE_TAG || "after";

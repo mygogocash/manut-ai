@@ -8,6 +8,7 @@ import { dispatchAction } from "../src/broker-actions";
 import { dispatchApproved } from "../src/job-flow";
 import { bangkokMonth } from "../src/model-price";
 import { type Payment } from "../src/pilot-store";
+import { runWorker } from "../src/workers";
 import type { ActionProposalJSON } from "../src/task-object";
 import { CLIENT_ID } from "./google-fake";
 import {
@@ -155,6 +156,77 @@ describe("a month of the books, asked, approved once and sent once", () => {
     expect(entries.filter((entry) => entry.action === "google.sheet_created")).toHaveLength(1);
     holdsNoToken(JSON.stringify(entries));
     holdsNoToken(world.logged.join("\n"));
+  });
+
+  it("leaves the request answerable when Ton is paused alone between asking and reporting", async () => {
+    const { shop, owner } = await readyShop();
+    const month = lastMonth();
+    await paidIn(shop, month, [{ orderRef: "SP-10", amountSatang: 25_000 }]);
+    // The owner pauses Ton the moment its request is stored, before Ton reports the turn complete.
+    let paused = false;
+    const flags = async () => {
+      if (!paused && (await openApprovals(owner.headers)).length > 0) {
+        expect((await sendJson("/v1/team/member/pause", { method: "POST", headers: owner.headers,
+          body: { member: "ton" } })).status).toBe(200);
+        paused = true;
+      }
+      return { officeCloud: true, officeExternalWrites: true };
+    };
+    const run = await runWorker(googleEnv, { tenant: shop.tenant, member: "ton", job: { kind: "books_sheet", month },
+      startedBy: { kind: "operator", email: "ops@manut.test" } }, { flags });
+    expect(run).toMatchObject({ ok: true, member: "ton", outcome: "asked", requestId: expect.any(String) });
+    // The attempt waits for the owner, so the request was not superseded and the owner's yes still sends it once.
+    const [listed] = await openApprovals(owner.headers);
+    expect(listed?.record).toMatchObject({ status: "pending" });
+    expect(await decide(owner.headers, listed!.record.request.id)).toMatchObject({ status: 200,
+      body: { result: { ok: true }, action: "confirmed" } });
+    expect(world.google.appends()).toHaveLength(1);
+  });
+
+  it("reports a cancellation, not a failure, when the owner declines the request and then pauses everyone before the report", async () => {
+    const { shop, owner } = await readyShop();
+    const month = lastMonth();
+    await paidIn(shop, month, [{ orderRef: "SP-11", amountSatang: 25_000 }]);
+    let done = false;
+    const flags = async () => {
+      const open = await openApprovals(owner.headers);
+      if (!done && open.length > 0) {
+        expect((await decide(owner.headers, open[0]!.record.request.id, "decline")).status).toBe(200);
+        expect((await sendJson("/v1/team/pause", { method: "POST", headers: owner.headers, body: {} })).status).toBe(200);
+        done = true;
+      }
+      return { officeCloud: true, officeExternalWrites: true };
+    };
+    const run = await runWorker(googleEnv, { tenant: shop.tenant, member: "ton", job: { kind: "books_sheet", month },
+      startedBy: { kind: "operator", email: "ops@manut.test" } }, { flags });
+    expect(run).toMatchObject({ ok: true, outcome: "cancelled", reason: "team_paused" });
+  });
+
+  it("keeps Ton's open ask answerable while Ton is paused alone, and starts nothing new for Ton until resumed", async () => {
+    // The redesign's "Pause or remove one member": pausing one member holds what it would start, and never answers or
+    // cancels what it already asked.
+    const { shop, owner } = await readyShop();
+    const month = lastMonth();
+    await paidIn(shop, month, [{ orderRef: "SP-9", amountSatang: 25_000 }]);
+    const asked = await askBooks(owner, month);
+    expect(asked.body.outcome).toBe("asked");
+
+    const paused = await sendJson<{ team: { pausedMembers?: Record<string, string> } }>("/v1/team/member/pause",
+      { method: "POST", headers: owner.headers, body: { member: "ton" } });
+    expect(paused.status).toBe(200);
+    expect(Object.keys(paused.body.team.pausedMembers ?? {})).toEqual(["ton"]);
+    expect(await askBooks(owner, month)).toEqual({ status: 409, body: { error: "member_paused" } });
+
+    // The ask is still open, unchanged, and the owner's yes still sends it once.
+    const [listed] = await openApprovals(owner.headers);
+    expect(listed?.record).toMatchObject({ status: "pending", request: { id: asked.body.requestId, revision: 1 } });
+    expect(await decide(owner.headers, asked.body.requestId!)).toMatchObject({ status: 200,
+      body: { result: { ok: true }, action: "confirmed" } });
+    expect(world.google.appends()).toHaveLength(1);
+
+    expect((await sendJson("/v1/team/member/resume", { method: "POST", headers: owner.headers, body: { member: "ton" } }))
+      .status).toBe(200);
+    expect((await askBooks(owner, month)).body.outcome).toBe("asked");
   });
 
   it("makes the sheet once, for two asks in a row and for two at once, and again only when it is gone", async () => {

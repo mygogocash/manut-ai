@@ -1,0 +1,8 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+The phone's voice: read what this phone can recognize, listen (iOS asks for speech recognition and the microphone the
+first time), stop listening, list the voices, read an answer aloud, and stop reading.
+"""
+permissions = ["allow-status", "allow-listen", "allow-stop", "allow-voices", "allow-speak", "allow-hush"]

@@ -134,7 +134,8 @@ function traceStep(a: ShopAttempt, nowMs: number): TraceStep {
     ms: a.claimedAt !== null && end !== null && end >= a.claimedAt ? end - a.claimedAt : -1,
     costSatang: a.costSatang,
     tokens: a.tokens,
-    result: live ? "running" : a.outcome === "done" ? "pass" : a.outcome === "failed" || a.status === "active" ? "fail" : null,
+    // A run a stop ended is neither a pass nor a fail, and is said as such, so the canvas never ticks it as done.
+    result: live ? "running" : a.outcome === "done" ? "pass" : a.outcome === "failed" || a.status === "active" ? "fail" : a.outcome === "cancelled" ? "stopped" : null,
   };
 }
 
@@ -156,6 +157,7 @@ export function jobOf(s: ShopSnapshot, id: string): Job | null {
     costSatang: task.attempts.reduce((n, a) => n + (a.costSatang ?? 0), 0),
     tookSeconds: live || !spans.length || spans.includes(null) ? null : Math.round(spans.reduce<number>((n, x) => n + (x ?? 0), 0) / 1000),
     trace: task.attempts.map((a) => traceStep(a, s.readAt)),
+    ...(task.draft?.text ? { draft: task.draft.text } : {}),
   };
 }
 
@@ -290,5 +292,7 @@ export function teamStateOf(s: ShopSnapshot): TeamState | null {
     holds: stops ? "jobs" : "routines",
     // The members the owner can still add from their templates (item 237e), in the roster's order.
     templates: ROSTER_ORDER.filter((m) => !s.team!.members.includes(m)),
+    // Who the owner paused alone, in seconds as `since` is. Always present here, empty when nobody is: the API pauses one member.
+    pausedMembers: Object.fromEntries(Object.entries(s.team.pausedMembers ?? {}).map(([m, at]) => [m, sec(at)])),
   };
 }

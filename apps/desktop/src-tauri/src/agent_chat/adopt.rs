@@ -1388,4 +1388,59 @@ mod tests {
         assert!(p.listed(1).is_some(), "the page that loaded second can still take the chat up");
         p.adopt(1, &[], p.detaches(), Box::new(|_| {})).unwrap();
     }
+
+    // ---- carried from item 218's branch (its CodeRabbit rounds on #422) ----
+
+    /// CodeRabbit on #422: a chat whose start was still completing when its page began loading another is offered to the page that
+    /// loads, not kept attached to the channel of the page that left.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_started_across_a_page_reload_is_listed_for_the_page_that_loads() {
+        use crate::agent_chat::ChatSessions;
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-reload-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        // the page begins loading another once the chat has started and before its record is kept (alpha's in_start hook)
+        *c.in_start.lock().unwrap() = Some(Box::new(|c| c.detach_pages()));
+        let across = c.start_recorded_mine("claude", &dir.join("project"), "s30", &mine, CHAT_RECORD, |_| {}).unwrap();
+        let same = c.start_recorded_mine("claude", &dir.join("project"), "s31", &mine, CHAT_RECORD, |_| {}).unwrap();
+        let listed: Vec<u32> = c.list().iter().map(|l| l.id).collect();
+        assert_eq!(listed, [across], "the chat the loading page never started is its to take; the one it started itself is not");
+        c.close(across);
+        c.close(same);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// CodeRabbit on #422: an ask the agent raised while another was being answered stays replayable.
+    #[test]
+    fn answering_one_ask_leaves_one_raised_meanwhile() {
+        let (p, _seen, mut sink) = page(CHAT_RECORD);
+        // alpha settles asks by what the adapter still holds ([`Page::keep_asks`]): "a" was answered, "b" was raised meanwhile
+        sink(ask("a"));
+        sink(ask("b"));
+        p.keep_asks(&["b".to_string()]);
+        assert_eq!(p.held().asks.keys().cloned().collect::<Vec<_>>(), ["b"]);
+    }
+
+    /// CodeRabbit on #422: what the terminal helper replays on a reattach is not journaled a second time.
+    #[test]
+    fn a_replayed_event_is_not_journaled_again() {
+        use crate::session_core::journal::{Journal, READ_MAX, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let p = Page::new("claude", Some("s8")).with_journal(Some(j.clone()));
+        let mut sink = p.recorder(|_| {});
+        sink(line("first"));
+        let mut again = ev("message", json!({"text": "first"}));
+        again["replay"] = Value::Bool(true);
+        sink(ChatOut::Event(again));
+        sink(line("second"));
+        assert_eq!(j.read("s8", None, READ_MAX).unwrap().entries.len(), 2);
+    }
 }

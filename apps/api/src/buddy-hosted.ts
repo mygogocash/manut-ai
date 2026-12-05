@@ -1,0 +1,216 @@
+/// Buddy's hosted free allowance (item 304; docs/pilot-api.md, "Buddy's hosted allowance (item 304)"): the desktop's Buddy
+/// answers through Manut AI's own model key by default, inside a small free allowance. Built and OFF: nothing here does
+/// anything until the var `BUDDY_HOSTED` is exactly "on" and the gateway has its provider key, because the allowance's size
+/// and the prices are the owner's decisions, not made yet.
+///
+/// - `GET /v1/buddy/hosted` says whether the hosted choice is available, and how much of the allowance this month is used,
+///   so the desktop can show the choice as "coming soon" or ready.
+/// - `POST /v1/buddy/hosted/chat` makes one call through the model gateway (model-gateway.ts, `callModel`) for the owner's
+///   shop. There is no second meter and no second way to call a provider: the gateway prices the call, holds its worst case
+///   against the shop's monthly cap before the provider is asked, and settles at the provider's own counts.
+///
+/// Where the allowance is enforced. The gateway's cap is one number per shop, so "the smaller of the shop's cap and the
+/// allowance" cannot be handed to it without teaching the meter a second cap, and lowering the default cap in the call's
+/// environment would also make the operator's 80% and 100% alerts fire at the allowance and not at the shop's cap. So the
+/// allowance is a spend check read from the same meter, in the same Bangkok month, immediately before the gateway's own
+/// hold: month's spend plus holds plus this call's worst case must stay within the allowance, or the answer is 402
+/// `allowance_used` and nothing is held or sent. The gateway's hold then guards the shop's cap as it always does. The one
+/// gap is two calls racing past the check at once, which can overshoot the allowance (never the shop's cap) by at most one
+/// call's worst case; that is a few satang of Haiku and is accepted for a free allowance.
+///
+/// The allowance is counted against all of the shop's model spend this month, the team's calls included, because the meter
+/// keeps no per-feature total.
+
+import { readJsonBody } from "./body";
+import { shopConsented } from "./chat";
+import { callModel, type ModelCallResult, type ModelGatewayEnv } from "./model-gateway";
+import type { UsageState } from "./model-meter";
+import {
+  bangkokMonth,
+  ceilSatang,
+  effectiveCap,
+  gatewaySettings,
+  MILLISATANG_PER_SATANG,
+  priceOf,
+  worstCaseMillisatang,
+  type GatewaySettingsEnv,
+} from "./model-price";
+import { modelProvider, type ChatRequest, type ModelProvider } from "./model-provider";
+import { callerOf, readShop, type PeopleEnv } from "./people";
+import { tenantCall } from "./tenant-data";
+
+export const BUDDY_HOSTED_PATH = "/v1/buddy/hosted";
+export const BUDDY_HOSTED_CHAT_PATH = "/v1/buddy/hosted/chat";
+
+/// The free allowance per shop per Bangkok month, in whole satang.
+// TODO(owner): the allowance size is the owner's call (item 304); 0 until set.
+export const BUDDY_FREE_ALLOWANCE_SATANG = 0;
+
+/// Haiku 5.5 is the cheapest model the price table holds (model-price.ts), which is what a free allowance wants, and it is
+/// the model the shop's own chat uses (chat.ts).
+export const BUDDY_HOSTED_MODEL = "claude-haiku-5-5";
+const MAX_OUTPUT_TOKENS = 1_024;
+
+const MAX_BODY_BYTES = 256 * 1024;
+const MAX_SYSTEM_CHARS = 16_000;
+const MAX_MESSAGES = 100;
+const MAX_TEXT_CHARS = 20_000;
+
+export type BuddyHostedEnv = PeopleEnv & ModelGatewayEnv & GatewaySettingsEnv & {
+  /// The switch: exactly "on" turns the hosted allowance on. No environment sets it.
+  BUDDY_HOSTED?: string;
+  /// The allowance in whole satang, a string of digits; the constant above when unset. A value that is not a whole number
+  /// is read as 0, so a typo closes the allowance and never opens it.
+  BUDDY_FREE_ALLOWANCE_SATANG?: string;
+};
+
+export type BuddyHostedOptions = { provider?: ModelProvider; now?: () => number };
+
+function json(data: unknown, status = 200): Response {
+  // What a shop spends is the owner's business: no browser or proxy keeps a copy.
+  return Response.json(data, { status, headers: { "cache-control": "no-store" } });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/// Whether the hosted allowance is switched on.
+export function buddyHostedSwitchedOn(env: Pick<BuddyHostedEnv, "BUDDY_HOSTED">): boolean {
+  return env.BUDDY_HOSTED === "on";
+}
+
+function allowanceSatang(env: Pick<BuddyHostedEnv, "BUDDY_FREE_ALLOWANCE_SATANG">): number {
+  const raw = env.BUDDY_FREE_ALLOWANCE_SATANG;
+  if (raw === undefined) return BUDDY_FREE_ALLOWANCE_SATANG;
+  return typeof raw === "string" && /^\d{1,10}$/.test(raw) ? Number(raw) : 0;
+}
+
+/// On means the switch is on and the gateway could make a call: its settings read and its provider key present.
+function gatewayReady(env: BuddyHostedEnv, provider: ModelProvider): boolean {
+  return gatewaySettings(env).ok && provider.missing === null;
+}
+
+/// The route, or null for any other path. With the switch off or the gateway unconfigured, the GET answers `on: false` and
+/// the POST answers 404 before any session, body or store is read.
+export async function buddyHostedRoute(request: Request, url: URL, env: BuddyHostedEnv, options: BuddyHostedOptions = {}):
+  Promise<Response | null> {
+  if (url.pathname !== BUDDY_HOSTED_PATH && url.pathname !== BUDDY_HOSTED_CHAT_PATH) return null;
+  const chatting = url.pathname === BUDDY_HOSTED_CHAT_PATH;
+  const provider = options.provider ?? modelProvider(env);
+  const on = buddyHostedSwitchedOn(env) && gatewayReady(env, provider);
+  if (!on) {
+    if (chatting) return json({ error: "not_enabled" }, 404);
+    if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+    return json({ on: false, allowanceSatang: null, spentSatang: null });
+  }
+  if (request.method !== (chatting ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405);
+  const caller = await callerOf(request, env);
+  if (caller instanceof Response) return caller;
+  // A helper's call would spend the owner's money, as on the shop's own chat.
+  if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
+  if (url.search !== "") return json({ error: "invalid_request" }, 400);
+  return chatting ? chat(request, env, caller.shop, provider, options) : status(env, caller.shop, options.now ?? Date.now);
+}
+
+type Month = { capSatang: number; spentMillisatang: number; heldMillisatang: number };
+
+/// The shop's month as the meter holds it, or a refusal to send.
+async function readMonth(env: BuddyHostedEnv, shop: string, now: () => number): Promise<Month | Response> {
+  try {
+    // An allowance exists for a pilot shop: a person's own sign-in acts for their own tenant, which has none.
+    const record = await readShop(env, shop);
+    if (!record) return json({ error: "not_found" }, 404);
+    const settings = gatewaySettings(env);
+    if (!settings.ok) return json({ error: "not_configured" }, 503);
+    // The same clock the gateway reads its month with, so the check and the hold count the same month.
+    const month = bangkokMonth(now());
+    const response = await tenantCall(env, record.tenant, `/model/usage?tenant=${encodeURIComponent(record.tenant)}&month=${month}`);
+    if (!response.ok) {
+      await response.body?.cancel();
+      return json({ error: "hosted_unavailable" }, 503);
+    }
+    const state = (await response.json()) as UsageState;
+    return {
+      capSatang: effectiveCap(state.capOverride, settings.settings.defaultCapSatang).capSatang,
+      spentMillisatang: state.totals.spentMillisatang,
+      heldMillisatang: state.holds.reduce((sum, hold) => sum + hold.worstMillisatang, 0),
+    };
+  } catch {
+    return json({ error: "hosted_unavailable" }, 503);
+  }
+}
+
+/// The allowance a call is held to: the smaller of the shop's cap and the free allowance.
+function effectiveAllowance(env: BuddyHostedEnv, month: Month): number {
+  return Math.min(month.capSatang, allowanceSatang(env));
+}
+
+async function status(env: BuddyHostedEnv, shop: string, now: () => number): Promise<Response> {
+  const month = await readMonth(env, shop, now);
+  if (month instanceof Response) return month;
+  return json({ on: true, allowanceSatang: effectiveAllowance(env, month), spentSatang: ceilSatang(month.spentMillisatang) });
+}
+
+/// The conversation as the gateway takes it, or null when the body is not a bounded `{ system, messages }`.
+function chatRequestOf(body: unknown): ChatRequest | null {
+  if (!isRecord(body) || Object.keys(body).length !== 2 || !("system" in body) || !("messages" in body)) return null;
+  const { system, messages } = body;
+  if (typeof system !== "string" || system.trim() === "" || [...system].length > MAX_SYSTEM_CHARS) return null;
+  if (!Array.isArray(messages) || messages.length === 0 || messages.length > MAX_MESSAGES) return null;
+  const turns: ChatRequest["messages"] = [];
+  for (const turn of messages) {
+    if (!isRecord(turn) || Object.keys(turn).length !== 2 || (turn.role !== "user" && turn.role !== "assistant") ||
+        typeof turn.text !== "string" || turn.text.trim() === "" || [...turn.text].length > MAX_TEXT_CHARS) {
+      return null;
+    }
+    turns.push({ role: turn.role, content: turn.text });
+  }
+  // The provider takes turns that start with the person.
+  if (turns[0]!.role !== "user") return null;
+  return { model: BUDDY_HOSTED_MODEL, system, messages: turns, maxOutputTokens: MAX_OUTPUT_TOKENS };
+}
+
+async function chat(request: Request, env: BuddyHostedEnv, shop: string, provider: ModelProvider, options: BuddyHostedOptions):
+  Promise<Response> {
+  const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+  if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+  const built = chatRequestOf(parsed.value);
+  if (!built) return json({ error: "invalid_request" }, 400);
+  // The shop's cloud-work consent, as the shop's own chat requires it (chat.ts), before the meter is read or a provider is
+  // asked: the owner's words leave for a model provider only once the shop has agreed to cloud work.
+  const consented = await shopConsented(env, shop);
+  if (consented === null) return json({ error: "hosted_unavailable" }, 503);
+  if (!consented) return json({ error: "consent_required" }, 403);
+  const price = priceOf(BUDDY_HOSTED_MODEL);
+  const settings = gatewaySettings(env);
+  if (!price || !settings.ok) return json({ error: "not_configured" }, 503);
+
+  // The allowance, checked from the meter before the gateway holds anything. The check and the hold are two steps, so
+  // calls that overlap can read the same snapshot and each pass: the shop cap, which the hold does enforce atomically, is
+  // the hard limit, and the allowance can be passed by the calls in flight at once. Item 304 accepts that while hosted
+  // chat is off by default; moving the allowance into the meter's own hold is a follow-up (docs/buddy-ai.md, "Left").
+  const month = await readMonth(env, shop, options.now ?? Date.now);
+  if (month instanceof Response) return month;
+  const worst = worstCaseMillisatang(price, built, settings.settings.satangPerUsd);
+  if (month.spentMillisatang + month.heldMillisatang + worst > effectiveAllowance(env, month) * MILLISATANG_PER_SATANG) {
+    return json({ error: "allowance_used" }, 402);
+  }
+
+  const answered = await callModel(env, shop, built, { provider, ...(options.now ? { now: options.now } : {}) });
+  if (!answered.ok) return refusal(answered);
+  return json({ text: answered.text });
+}
+
+/// The gateway's own refusals in this route's words. The gateway's cap refusal is the allowance used up, too, and no
+/// refusal names a setting, a model or an amount.
+function refusal(result: Exclude<ModelCallResult, { ok: true }>): Response {
+  switch (result.error) {
+    case "budget_exceeded": return json({ error: "allowance_used" }, 402);
+    case "provider_error": return json({ error: "provider_error", retryable: result.retryable }, result.status);
+    case "not_counted_in": return json({ error: "not_counted_in" }, 403);
+    case "not_configured": return json({ error: "not_configured" }, 503);
+    case "meter_unavailable": return json({ error: "hosted_unavailable" }, 503);
+    default: return json({ error: "hosted_unavailable" }, 503);
+  }
+}

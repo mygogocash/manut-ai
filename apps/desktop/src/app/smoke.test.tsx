@@ -14,9 +14,10 @@ import { CustomizePage } from "../pages/CustomizePage";
 import { getStore } from "../state/store";
 import { setLang } from "../i18n";
 import { runtimeKind } from "../runtime";
+import { withoutTags } from "../withoutTags";
 
 /** The text a person would read: tags and attribute values removed, entities left as they are. */
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/\s+/g, " ");
 
 describe("the app on its default runtime", () => {
   it("starts with no bridge on the setup's Welcome, then, once it is skipped, draws the side menu and Home, Manut's chat and the team", async () => {
