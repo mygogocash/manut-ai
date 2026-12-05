@@ -150,6 +150,12 @@ export const wf: Record<keyof typeof en, string> = {
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "サーバーがこのアドレスの秘密の値を読めなくなったため、届いた配信をすべて断っています。「新しい秘密の値」を押し、新しい値を GitHub の Webhook に貼り付けてください。",
   "wf.hook.unreadable.stripe": "サーバーがこのアドレスの秘密の値を読めなくなったため、届いた配信をすべて断っています。このエンドポイントについて Stripe が表示する署名用の秘密の値を、もう一度貼り付けてください。",
+  // item 273: steps that ask, wait or choose, and a workflow's own level
+  "wf.why.asked": "あなたが質問の途中で終了しました。",
+  "wf.file.stepform": "ステップ {detail} は、メッセージ、質問、1 から 1,440 分の待機、または yes と no を持つ if のいずれでもありません。",
+  "wf.file.first": "ステップ 1 はエージェントへのメッセージにしてください。",
+  "wf.file.jump": "ステップ {detail} は、それより後ではないステップへ進みます。後のステップの番号か \"end\" を使ってください。",
+  "wf.file.level": "レベル: asks_every_time、edits_alone、edits_and_safe_commands のいずれか。",
   // item 274: the webhook-only link
   "wf.hook.only.ask": "Webhook のみ",
   "wf.hook.only.consent": "この Mac はこのアプリのサーバーとの接続を開いたままにし、Webhook の配信はその接続で届きます。この接続からスマートフォンがこの Mac に接続することはできません。どのスマートフォンも入れず、ペアリングもせず、何も伝えません。アプリを再び起動してもオンのままで、ここでオフにするまで続きます。",

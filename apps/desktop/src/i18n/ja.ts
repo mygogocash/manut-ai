@@ -190,6 +190,7 @@ import { voice } from "./ja/voice";
 import { watch } from "./ja/watch";
 import { wf } from "./ja/wf";
 import { wfform } from "./ja/wfform";
+import { wfstep } from "./ja/wfstep";
 import { win } from "./ja/win";
 import { worktrees } from "./ja/worktrees";
 import { zone } from "./ja/zone";
@@ -385,6 +386,7 @@ export const ja: Record<Key, string> = {
   ...watch,
   ...wf,
   ...wfform,
+  ...wfstep,
   ...win,
   ...worktrees,
   ...zone,
