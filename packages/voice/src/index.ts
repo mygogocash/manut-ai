@@ -10,6 +10,7 @@ export {
   onPrefs,
   PREF_KEYS,
   readPrefs,
+  readStoredPrefs,
   REFUSALS,
   refusalOf,
   savePrefs,

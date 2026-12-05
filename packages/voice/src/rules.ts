@@ -57,10 +57,15 @@ const browserStore = (): Store | undefined => (typeof localStorage === "undefine
 const NO_STORE = {};
 const held = new WeakMap<object, VoicePrefs>();
 
-/** The person's voice choices; anything missing or unreadable is the default. */
+/** The person's voice choices; anything missing or unreadable is the default. A choice the storage refused is read from
+ *  memory, so the consent it carried lasts the session. */
 export function readPrefs(store: Store | undefined = browserStore()): VoicePrefs {
-  const kept = held.get(store ?? NO_STORE);
-  if (kept) return kept;
+  return held.get(store ?? NO_STORE) ?? readStoredPrefs(store);
+}
+
+/** Only what the storage itself keeps, which is what the next start will have. A settings page reads this back after a
+ *  save, since readPrefs would answer a refused choice from memory and the row would say "Saved" for it. */
+export function readStoredPrefs(store: Store | undefined = browserStore()): VoicePrefs {
   try {
     const lang = store?.getItem(PREF_KEYS.lang);
     const where = store?.getItem(PREF_KEYS.where);

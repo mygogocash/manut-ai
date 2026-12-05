@@ -13,6 +13,7 @@ export {
   DEFAULT_PREFS,
   onPrefs,
   readPrefs,
+  readStoredPrefs,
   refusalOf,
   savePrefs,
   speakable,

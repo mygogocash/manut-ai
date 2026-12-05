@@ -3,7 +3,7 @@
 // words in the box, and an answer made fit to read aloud. The refusals' words stay in the desktop's own test, with its
 // dictionaries (apps/desktop/src/voice/voice.test.ts).
 import { describe, expect, it, vi } from "vitest";
-import { chunks, decide, DEFAULT_PREFS, onPrefs, readPrefs, refusalOf, REFUSALS, savePrefs, speakable, SPOKEN, withHeard, type HearStatus } from "../src/rules";
+import { chunks, decide, DEFAULT_PREFS, onPrefs, readPrefs, readStoredPrefs, refusalOf, REFUSALS, savePrefs, speakable, SPOKEN, withHeard, type HearStatus } from "../src/rules";
 
 const memory = () => {
   const m = new Map<string, string>();
@@ -46,6 +46,8 @@ describe("the person's voice choices", () => {
     expect(readPrefs(refusing).where).toBe("apple");
     savePrefs({ lang: "en-US" }, refusing);
     expect(readPrefs(refusing)).toMatchObject({ lang: "en-US", where: "apple" });
+    // The storage itself kept nothing, which a settings page needs to know to say it could not save.
+    expect(readStoredPrefs(refusing)).toEqual(DEFAULT_PREFS);
     // another store is not touched by it
     expect(readPrefs({ getItem: () => null, setItem: () => undefined })).toEqual(DEFAULT_PREFS);
   });

@@ -186,6 +186,9 @@ class VoicePlugin: Plugin, AVSpeechSynthesizerDelegate {
       try session.setCategory(.playAndRecord, mode: .measurement, options: [.duckOthers, .defaultToSpeaker])
       try session.setActive(true, options: .notifyOthersOnDeactivation)
     } catch {
+      // Reading aloud may already hold the session, and the utterance hushNow cut short cannot release it through didFinish
+      // (turnOf was cleared), so release it once the cancellation has settled; deactivate keeps its guards for capture and speech.
+      DispatchQueue.main.async { self.deactivate() }
       _ = book.end(id)
       return refuse(invoke, .input)
     }
