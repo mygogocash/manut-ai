@@ -49,7 +49,7 @@ describe("a key the API refuses", () => {
     expect(screen.queryByRole("button", { name: "Forget" })).toBeNull();
     // The two things to do: enter another key, or go to the owner's own app, which is a page of its own.
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Enter another key"]);
-    expect(screen.getByRole("link", { name: "Go to my shop" }).getAttribute("href")).toBe("/app/");
+    expect(screen.getByRole("link", { name: "Go to my workspace" }).getAttribute("href")).toBe("/app/");
     expect(container.textContent).not.toMatch(/Baan Mali|Sabai Tea|Khun/);
   });
 
@@ -60,7 +60,7 @@ describe("a key the API refuses", () => {
     renderWithApi(<OpsConsole />, api);
 
     // The console opens on the Shops table, and a shop's own page, with its own reads, is opened from a row of it.
-    const table = await screen.findByRole("table", { name: "Every shop" });
+    const table = await screen.findByRole("table", { name: "Every workspace" });
     fireEvent.click(await within(table).findByRole("button", { name: "Baan Mali" }));
     expect(await screen.findByRole("heading", { name: NOT_STAFF })).toBeTruthy();
     expect(screen.queryByRole("navigation")).toBeNull();
@@ -72,7 +72,7 @@ describe("a key the API refuses", () => {
     vi.spyOn(api, "getModelUsage").mockRejectedValue(new ApiError(403, "forbidden"));
     renderWithApi(<OpsConsole />, api);
 
-    fireEvent.click(await within(await menu()).findByRole("button", { name: "Shops" }));
+    fireEvent.click(await within(await menu()).findByRole("button", { name: "Workspaces" }));
     expect(await screen.findByRole("heading", { name: NOT_STAFF })).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByRole("navigation")).toBeNull();
@@ -156,13 +156,13 @@ describe("while the browser is offline", () => {
     const api = fakeApi();
     const listShops = vi.spyOn(api, "listShops");
     renderWithApi(<OpsConsole />, api);
-    fireEvent.click(await within(await menu()).findByRole("button", { name: "Shops" }));
-    await screen.findByRole("table", { name: "Every shop" });
+    fireEvent.click(await within(await menu()).findByRole("button", { name: "Workspaces" }));
+    await screen.findByRole("table", { name: "Every workspace" });
 
     setOnline(false);
-    expect(screen.getByRole("status").textContent).toMatch(/^Offline\. Showing shops as of \d\d:\d\d\. Actions are off\.$/);
+    expect(screen.getByRole("status").textContent).toMatch(/^Offline\. Showing workspaces as of \d\d:\d\d\. Actions are off\.$/);
     expect(screen.getByRole("button", { name: "Refresh" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("table", { name: "Every shop" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Every workspace" })).toBeTruthy();
 
     const calls = listShops.mock.calls.length;
     setOnline(true);
@@ -179,8 +179,8 @@ describe("while the browser is offline", () => {
     let calls = 0;
     const listShops = vi.spyOn(api, "listShops").mockImplementation(() => (++calls === 2 ? slow.promise : real()));
     renderWithApi(<OpsConsole />, api);
-    fireEvent.click(await within(await menu()).findByRole("button", { name: "Shops" }));
-    await screen.findByRole("table", { name: "Every shop" });
+    fireEvent.click(await within(await menu()).findByRole("button", { name: "Workspaces" }));
+    await screen.findByRole("table", { name: "Every workspace" });
 
     // A read of the list is on its way when the browser goes offline, and its answer is an empty list.
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -190,12 +190,12 @@ describe("while the browser is offline", () => {
       slow.resolve([]);
     });
     // The page says it is frozen, so the answer does not take the shops away.
-    expect(screen.getByRole("table", { name: "Every shop" })).toBeTruthy();
-    expect(screen.queryByText("No shops yet.")).toBeNull();
+    expect(screen.getByRole("table", { name: "Every workspace" })).toBeTruthy();
+    expect(screen.queryByText("No workspaces yet.")).toBeNull();
 
     setOnline(true);
     await waitFor(() => expect(listShops).toHaveBeenCalledTimes(3));
-    expect(await screen.findByRole("table", { name: "Every shop" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Every workspace" })).toBeTruthy();
   });
 
   it("says so in one line on every other page, whose own actions it cannot switch off, and drops the line when back", async () => {
@@ -234,13 +234,13 @@ describe("the side menu", () => {
         .getAllByRole("button")
         .slice(0, 10)
         .map((button) => button.textContent),
-    ).toEqual(["Shops", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines", "Switches"]);
-    // The console opens on the Shops page, as the spec says, so that page is the one marked and no shop is.
-    expect(within(nav).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBe("page");
+    ).toEqual(["Workspaces", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines", "Switches"]);
+    // The console opens on the Shops page, as the spec says, so that page is the one marked and no workspace is.
+    expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBeNull();
     fireEvent.click(within(nav).getByRole("button", { name: "Pilot gate" }));
     expect(within(nav).getByRole("button", { name: "Pilot gate" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBeNull();
+    expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBeNull();
     // A shop's own entry is marked only on its own page.
     fireEvent.click(within(nav).getByRole("button", { name: "Baan Mali" }));
     expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBe("page");
@@ -253,8 +253,8 @@ describe("the side menu", () => {
     const nav = await menu();
     const main = screen.getByRole("main");
     expect(main.contains(nav)).toBe(false);
-    fireEvent.click(within(nav).getByRole("button", { name: "Shops" }));
-    expect(await within(main).findByRole("heading", { name: "Shops" })).toBeTruthy();
+    fireEvent.click(within(nav).getByRole("button", { name: "Workspaces" }));
+    expect(await within(main).findByRole("heading", { name: "Workspaces" })).toBeTruthy();
   });
 
   it("opens the Shops table from Shops, one shop from its row, and another page on that shop from its Open links", async () => {
@@ -264,8 +264,8 @@ describe("the side menu", () => {
     renderWithApi(<OpsConsole />, api);
     const nav = await menu();
 
-    fireEvent.click(within(nav).getByRole("button", { name: "Shops" }));
-    const table = await screen.findByRole("table", { name: "Every shop" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Workspaces" }));
+    const table = await screen.findByRole("table", { name: "Every workspace" });
     fireEvent.click(within(table).getByRole("button", { name: "Sabai Tea" }));
     expect(await screen.findByRole("heading", { name: "Sabai Tea" })).toBeTruthy();
 
@@ -280,13 +280,13 @@ describe("the side menu", () => {
     renderWithApi(<OpsConsole />, fakeApi());
     const nav = await menu();
 
-    fireEvent.click(within(nav).getByRole("button", { name: "Shops" }));
-    fireEvent.click(within(await screen.findByRole("table", { name: "Every shop" })).getByRole("button", { name: "Sabai Tea" }));
+    fireEvent.click(within(nav).getByRole("button", { name: "Workspaces" }));
+    fireEvent.click(within(await screen.findByRole("table", { name: "Every workspace" })).getByRole("button", { name: "Sabai Tea" }));
     await screen.findByRole("heading", { name: "Sabai Tea" });
-    expect(screen.queryByRole("table", { name: "Every shop" })).toBeNull();
+    expect(screen.queryByRole("table", { name: "Every workspace" })).toBeNull();
 
-    fireEvent.click(within(nav).getByRole("button", { name: "Shops" }));
-    expect(await screen.findByRole("table", { name: "Every shop" })).toBeTruthy();
+    fireEvent.click(within(nav).getByRole("button", { name: "Workspaces" }));
+    expect(await screen.findByRole("table", { name: "Every workspace" })).toBeTruthy();
   });
 });
 
@@ -294,8 +294,8 @@ describe("the Shops page in practice mode", () => {
   it("reads every practice shop into a settled table: each state in words, and nothing left Checking, Loading or unread", async () => {
     signedIn();
     renderWithApi(<OpsConsole />, fakeApi());
-    fireEvent.click(await within(await menu()).findByRole("button", { name: "Shops" }));
-    const table = await screen.findByRole("table", { name: "Every shop" });
+    fireEvent.click(await within(await menu()).findByRole("button", { name: "Workspaces" }));
+    const table = await screen.findByRole("table", { name: "Every workspace" });
 
     await waitFor(() => {
       const rows = within(table).getAllByRole("row").slice(1);

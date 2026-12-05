@@ -166,7 +166,7 @@ describe("a helper's view", () => {
     setLang("ja");
     expect(asksAt(helper, helperDetail())[0]!.command).toContain("オーナー");
     setLang("zh");
-    expect(asksAt(helper, helperDetail())[0]!.command).toContain("店主");
+    expect(asksAt(helper, helperDetail())[0]!.command).toContain("所有者");
   });
 
   it("offers no answer for a request it cannot read either, and offers no pass on for one it cannot show", () => {

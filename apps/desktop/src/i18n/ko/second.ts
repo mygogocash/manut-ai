@@ -39,8 +39,8 @@ export const second: Record<keyof typeof en, string> = {
   "second.noteOpenFailed": "이 레인을 전용 창에서 열지 못해서 여기에 그대로 있어요.",
   "second.noteNotReady": "새 창이 뜨지 않아서 레인이 여기로 돌아왔어요.",
   "second.noteClosed": "창이 닫혔어요. 입력한 내용과 함께 레인이 여기로 돌아왔어요.",
-  "second.noteScope": "숍이나 연결이 바뀌어서 레인이 여기로 돌아왔어요.",
-  "second.switchWait": "레인 창에서 요청한 작업이 아직 끝나지 않아서 숍을 바꾸지 않았어요. 잠시 후 다시 시도해 주세요.",
+  "second.noteScope": "워크스페이스나 연결이 바뀌어서 레인이 여기로 돌아왔어요.",
+  "second.switchWait": "레인 창에서 요청한 작업이 아직 끝나지 않아서 워크스페이스를 바꾸지 않았어요. 잠시 후 다시 시도해 주세요.",
   "second.dismiss": "닫기",
 
   // The pane beside a lane in its own window (item 163h, src/windows/PaneView.tsx).

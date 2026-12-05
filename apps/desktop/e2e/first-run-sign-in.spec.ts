@@ -36,9 +36,9 @@ test.describe("on a fresh install, which runs Practice", () => {
     const first = page.getByTestId("first-run");
     await expect(first).toHaveAttribute("data-screen", "welcome");
     await expect(connectedCard(page).getByRole("heading", { name: "Connected" })).toBeVisible();
-    await expect(connectedCard(page)).toContainText("Your real shop. What your team does for it shows here, and nothing is sent, posted or paid until you approve it.");
+    await expect(connectedCard(page)).toContainText("Your real account, or your business's. What your team does shows here, and nothing is sent, posted or paid until you approve it.");
     await expect(practiceCard(page).getByRole("heading", { name: "Practice" })).toBeVisible();
-    await expect(practiceCard(page)).toContainText("A sample shop to try the app on this computer. Nothing in it reaches a real customer.");
+    await expect(practiceCard(page)).toContainText("A sample workspace to try the app on this computer. Nothing in it reaches anyone real.");
     // no API address is saved, so there is nothing to sign in to: the line says so, and offers no form, not even the pretend one
     await expect(connectedCard(page)).toContainText("Signing in isn't set up on this computer yet. For now, try Practice.");
     await expect(page.getByTestId("dev-email")).toHaveCount(0);
@@ -85,14 +85,14 @@ test.describe("in Settings › General, in Practice", () => {
     await openSettings(page, "general");
     const group = page.getByTestId("set-signin");
     await expect(group).toBeVisible();
-    await expect(group.getByTestId("signin-practice")).toContainText("A sample shop to try the app on this computer. Nothing in it reaches a real customer.");
+    await expect(group.getByTestId("signin-practice")).toContainText("A sample workspace to try the app on this computer. Nothing in it reaches anyone real.");
     await expect(group.getByTestId("signin-practice").getByTestId("signin-on")).toHaveText("On now");
-    await expect(group.getByTestId("signin-connected")).toContainText("Your real shop. What your team does for it shows here");
+    await expect(group.getByTestId("signin-connected")).toContainText("Your real account, or your business's. What your team does shows here");
     await expect(group.getByTestId("signin-connected").getByTestId("signin-on")).toHaveCount(0);
-    await expect(group.getByTestId("signin-noapi")).toContainText("To work on your real shop, choose Connected in Settings › Developer.");
+    await expect(group.getByTestId("signin-noapi")).toContainText("To work on your real account, choose Connected in Settings › Developer.");
     // not Developer's pretend sign-in, which would sign an owner in to nothing
     await expect(page.getByTestId("dev-email")).toHaveCount(0);
-    // the group is under the shop and above the account
+    // the group is under Your workspace and above the account
     const at = async (id: string) => (await page.getByTestId(id).boundingBox())!.y;
     expect(await at("set-shop")).toBeLessThan(await at("set-signin"));
     expect(await at("set-signin")).toBeLessThan(await at("account-group"));
@@ -106,13 +106,13 @@ test.describe("in Settings › General, in Practice", () => {
   test("is found by the search over Settings by what it says", async ({ page }) => {
     await page.goto("/");
     await openSettings(page, "general");
-    await page.getByTestId("settings-search").fill("sample shop");
+    await page.getByTestId("settings-search").fill("sample workspace");
     await expect(page.getByTestId("signin-practice")).toBeVisible();
-    // a row that does not say it is held back while a search is on: Connected says "your real shop", not a sample one
+    // a row that does not say it is held back while a search is on: Connected says "your real account", not a sample one
     await expect(page.getByTestId("signin-connected")).toHaveCount(0);
     await expect(page.getByTestId("set-shop-setup")).toHaveCount(0);
-    // a search finds a row that holds every word typed, wherever they stand in it, so "real shop" would find Practice's line too
-    // ("a sample shop ... a real customer"); "your team" is in Connected's line alone
+    // a search finds a row that holds every word typed, wherever they stand in it, so "real account" would not, and "sample" finds Practice alone
+    // ("a sample workspace ... anyone real"); "your team" is in Connected's line alone
     await page.getByTestId("settings-search").fill("your team");
     await expect(page.getByTestId("signin-connected")).toBeVisible();
     await expect(page.getByTestId("signin-practice")).toHaveCount(0);
@@ -156,7 +156,7 @@ test.describe("where the app runs Connected, over an API that has signing in by 
       expect(await sentToSignIn(page)).toEqual([{ path: "/v1/auth/email/code", body: { email: "fon@example.com" } }]);
       expect(await fits(page)).toBe(true);
 
-      // not signed in, the person can still set the shop up and sign in later, in Settings › General
+      // not signed in, the person can still name the workspace and sign in later, in Settings › General
       await connectedCard(page).getByTestId("frun-continue").click();
       await expect(page.getByTestId("first-run")).toHaveAttribute("data-screen", "name");
     });
