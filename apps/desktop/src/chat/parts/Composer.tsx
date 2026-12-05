@@ -31,7 +31,7 @@ import { keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind
 import { filesOf, stashDraft, takeHanded, takeLoose } from "../../app/stash";
 import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
-import { lengthOf, wordsAsFile } from "./length";
+import { lengthOf, refusesInsert, wordsAsFile } from "./length";
 import { listenInBox } from "./boxNotes";
 
 const MAX_H = 200;
@@ -294,8 +294,9 @@ export function Composer({
 
   // the message's length against the box's limit (item 324, chat/parts/length.ts): null where the box has none
   const len = maxChars ? lengthOf(text, maxChars) : null;
-  // at the limit the box takes no more words: an insertion is refused before it lands, unless it replaces a selection. What
-  // is already there stays whole (a paste past the limit is kept, and offered as a file), so no word is ever cut off.
+  // at the limit the box takes no more words one by one: typing is refused before it lands, unless it replaces a selection. Text that
+  // comes in whole (a paste, a drop) is kept, and so is what is already there (past the limit it is offered as a file), so no word is
+  // ever cut off or turned away without a sign (chat/parts/length.ts `refusesInsert`).
   const fullNow = useRef(false);
   useEffect(() => {
     fullNow.current = !!len?.full;
@@ -304,7 +305,7 @@ export function Composer({
     const el = ref.current;
     if (!el || !maxChars) return;
     const refuse = (e: InputEvent) => {
-      if (fullNow.current && e.cancelable && e.inputType.startsWith("insert") && el.selectionStart === el.selectionEnd) e.preventDefault();
+      if (refusesInsert(fullNow.current, e, el.selectionStart === el.selectionEnd)) e.preventDefault();
     };
     el.addEventListener("beforeinput", refuse);
     return () => el.removeEventListener("beforeinput", refuse);
@@ -719,7 +720,12 @@ export function Composer({
   textNow.current = text;
   useEffect(
     () => () => {
-      const kept = [...asWords.current].filter(([id]) => latest.current.some((c) => c.id === id)).map(([, words]) => words);
+      // A file a send has taken is the send's, not the box's: Home opens the chat it started, and so leaves, before the send ends, and
+      // `latest` still holds the file then. If the send goes, none of its words may come back as a draft, and if it does not, `send`
+      // gives them back (`releaseFailed`), since by then the box and its file are gone.
+      const kept = [...asWords.current]
+        .filter(([id]) => latest.current.some((c) => c.id === id) && !handedOver.current.has(id))
+        .map(([, words]) => words);
       asWords.current.clear();
       // leaving mid-walk through earlier prompts (promptHistory.ts) keeps the text typed before the walk as the draft, not the prompt on
       // show; the same one write puts the files' words in front of it, so neither source is written over by the other
@@ -788,11 +794,16 @@ export function Composer({
     setSending(true);
     setErr(null);
     for (const c of good) handedOver.current.add(c.id);
+    // The words of the files here that Attach as file made. A box that goes while this send is on its way does not put them back as the
+    // draft (the send has them, and may go), so a send that then fails has to: nothing went, and the box and its files are gone.
+    const madeWords = [...asWords.current].filter(([id]) => good.some((c) => c.id === id)).map(([, words]) => words);
     const releaseFailed = () => {
       for (const c of good) {
         handedOver.current.delete(c.id);
         if (!mounted.current && c.url) URL.revokeObjectURL(c.url);
       }
+      // what the person typed is the draft already (it is written as it changes), and the files' words go in front of it
+      if (!mounted.current && madeWords.length) putWordsBack(bot.name, madeWords, getDraft(bot.name));
     };
     try {
       // Each file is asked for one byte first, so one that can no longer be read (taken off the disk since it was chosen) turns its own

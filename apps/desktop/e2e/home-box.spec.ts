@@ -249,6 +249,74 @@ test.describe("Home's box is the chat's own", () => {
     });
   }
 
+  // The words of a long file, made a file by Attach as file (item 324), are put back as the box's draft when the box is left with the
+  // file unsent. A file a send has taken is the send's, so leaving Home as it goes, or while it is on its way, must put none of it back
+  // as a draft, and a send that then fails gives the words back, since nothing went.
+  /** Words past the limit made a file in Home's box: the file is a chip and the box is empty. */
+  async function pasteAsFile(page: Page) {
+    await homeAsk(page).fill("a".repeat(20_001));
+    await box(page).getByTestId("composer-as-file").click();
+    await expect(homeAsk(page)).toHaveValue("");
+    await expect(box(page).getByTestId("attach-chip")).toContainText("message.txt");
+  }
+  /** What Home's draft holds now, read from the module the box writes it with. */
+  const homeDraft = (page: Page) =>
+    page.evaluate(async () => ((await import(/* @vite-ignore */ "/src/app/drafts.ts" as string)) as { getDraft(key: string): string }).getDraft("home"));
+
+  test("a file made by Attach as file that went with a send leaves none of its words behind as Home's draft, or in Drafts (item 324)", async ({ page }) => {
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    await homeAsk(page).press("Enter");
+    await chatOpen(page, "buddy", "Manut");
+    await expect(page.getByTestId("bubble-user").last()).toContainText("Summarise it");
+    // Home shown again: the file and the words went, so the box is empty and Drafts holds nothing
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await expect(page.getByTestId("home-drafts")).toHaveCount(0);
+    expect(await homeDraft(page)).toBe("");
+  });
+
+  test("the same when the person left Home while the send was on its way and it then went", async ({ page }) => {
+    await pickMode(page, "make");
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    await hold(page, "newThread");
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    await openChat(page, "nam", "Nam");
+    await expect(box(page)).toHaveCount(0);
+    await release(page, "newThread");
+    // the send went: neither the words typed nor the file's are left as the draft
+    await expect.poll(() => homeDraft(page)).toBe("");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await expect(page.getByTestId("home-drafts")).toHaveCount(0);
+  });
+
+  for (const failure of ["refuse", "reject"] as const) {
+    test(`the file's words come back as Home's draft, in front of what was typed, when the person left Home and the send then ${failure === "refuse" ? "was refused" : "failed"}`, async ({ page }) => {
+      await pickMode(page, "make");
+      await pasteAsFile(page);
+      await homeAsk(page).fill("Summarise it");
+      await hold(page, "newThread", failure);
+      await homeAsk(page).press("Enter");
+      await expect(homeSend(page)).toBeDisabled();
+      await openChat(page, "nam", "Nam");
+      await expect(box(page)).toHaveCount(0);
+      await release(page, "newThread");
+      // nothing went, and the box with its file is gone: the file's words are the draft, as when a box is left with a file unsent. A
+      // draft holds 20,000 characters, and what was typed takes its room first
+      await expect.poll(async () => (await homeDraft(page)).length).toBe(20_000);
+      await page.getByTestId("menu-new").click();
+      await homeOpen(page);
+      await expect(homeAsk(page)).toHaveValue(/^a{19986}\n\nSummarise it$/);
+      // the file was a character past a draft, so the box says that the end of it was left out
+      await expect(box(page).getByTestId("composer-left-out")).toHaveText("Your text was too long to keep as a draft, so the end of it was left out.");
+    });
+  }
+
   test("a Chat send whose picture cannot be attached opens no chat: Home keeps the words and the picture with the reason, until the same Send goes", async ({ page }) => {
     await addPicture(page);
     await page.evaluate(() => ((window as unknown as { __manutFileSaveError?: string }).__manutFileSaveError = "the disk is full"));

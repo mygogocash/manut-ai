@@ -288,8 +288,10 @@ test.describe("Drafts at the top of Home", () => {
       }));
     });
     await box(page).press("ControlOrMeta+s");
-    // the save is waiting on the copy: more words are typed, and another file is pasted
+    // the save is waiting on the copy: it reads the file first, and asks for the copy after, which is when the hook above is set. More
+    // words are typed, and another file is pasted, once it waits
     await expect(page.getByTestId("send")).toBeDisabled();
+    await page.waitForFunction(() => typeof (window as unknown as { __copied?: unknown }).__copied === "function");
     await box(page).pressSequentially(" And the blue one?");
     await box(page).evaluate((el) => {
       const dt = new DataTransfer();

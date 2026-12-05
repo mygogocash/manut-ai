@@ -1,7 +1,7 @@
 // How long a message may be (item 324): the flow's 20,000 with a counter from 18,000, and Connected's 8,000, counted as the
 // API counts them.
 import { describe, expect, it } from "vitest";
-import { BOX_MAX_CHARS, boxLimit, lengthOf, wordsAsFile } from "./length";
+import { BOX_MAX_CHARS, boxLimit, lengthOf, refusesInsert, wordsAsFile } from "./length";
 import { MAX_CHAT_TEXT } from "../../runtime/http/chat";
 
 describe("boxLimit", () => {
@@ -35,5 +35,25 @@ describe("lengthOf", () => {
     expect(lengthOf("ก".repeat(8_000), 8_000)).toMatchObject({ n: 8_000, full: true, over: false });
     expect(lengthOf("😀".repeat(7_200), 8_000)).toMatchObject({ n: 7_200, near: true });
     expect(lengthOf(`   ${"ก".repeat(8_000)}   `, 8_000)).toMatchObject({ n: 8_000, over: false });
+  });
+});
+
+describe("refusesInsert: what a full box turns away before it lands", () => {
+  const input = (inputType: string, cancelable = true) => ({ inputType, cancelable });
+
+  it("refuses typing: a key, a line break, a new paragraph", () => {
+    for (const type of ["insertText", "insertLineBreak", "insertParagraph"]) expect(refusesInsert(true, input(type), true), type).toBe(true);
+  });
+
+  it("keeps text that comes in whole, a paste (Safari's paste as a quotation too) or a drop, since it goes as a file past the limit", () => {
+    for (const type of ["insertFromPaste", "insertFromPasteAsQuotation", "insertFromDrop"]) expect(refusesInsert(true, input(type), true), type).toBe(false);
+  });
+
+  it("refuses nothing below the limit, over a selection, that cannot be stopped, or that is no insertion", () => {
+    expect(refusesInsert(false, input("insertText"), true)).toBe(false);
+    expect(refusesInsert(true, input("insertText"), false)).toBe(false);
+    expect(refusesInsert(true, input("insertCompositionText", false), true)).toBe(false);
+    expect(refusesInsert(true, input("deleteContentBackward"), true)).toBe(false);
+    expect(refusesInsert(true, input("historyUndo"), true)).toBe(false);
   });
 });

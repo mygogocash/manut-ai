@@ -32,6 +32,16 @@ export interface Length {
   over: boolean;
 }
 
+/** Whether the box, full, refuses an input before it lands (item 324, the flow's "the box stops taking text"): typing, a key or a line
+ *  break, so no more words are added one by one. Text that comes in whole, a paste or a drop, is kept: it lands past the limit, where
+ *  the box keeps every word of it and offers them as a file, while a refused one puts none of its words in and nothing says why, and a
+ *  text dragged within the box, whose removal runs first, would be lost with it. Nor is an insertion over a selection refused (`caret`
+ *  says there is none), one that cannot be stopped (a composition's own steps), or an input that does not insert. */
+export function refusesInsert(full: boolean, input: { inputType: string; cancelable: boolean }, caret: boolean): boolean {
+  if (!full || !caret || !input.cancelable || !input.inputType.startsWith("insert")) return false;
+  return !(input.inputType.startsWith("insertFromPaste") || input.inputType === "insertFromDrop");
+}
+
 /** What the box says about the length of `text` against `max`. */
 export function lengthOf(text: string, max: number): Length {
   const from = Math.floor(max * 0.9);
