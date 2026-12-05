@@ -87,7 +87,7 @@ export function ConsentView({ p }: { p: ConsentProps }) {
   const { state } = p;
   return (
     <div className="st-page" data-testid="consent" aria-busy={state.kind === "loading" || undefined}>
-      <div className="st-gh st-gh0">{t("consent.nav")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("consent.nav")}</div>
       {state.kind === "loading" && <Loading label={t("consent.loading")} testId="consent-loading" strip={false} />}
       {state.kind === "unavailable" && (
         <div data-testid="consent-unavailable">

@@ -23,37 +23,43 @@ export const HOME_MODES: readonly HomeMode[] = ["chat", "make"];
  *  where Team's asks go now. */
 export const FIRST_MODE: HomeMode = "chat";
 
-/** What a mode says on Home: its button, the word beside the brand in the lockup, the box's placeholder, the
- *  suggestions' title (which also names the box) and the four suggestions. */
+/** What a mode says on the new-chat screen (item 324, the chat-first redesign the owner approved on 4 Dec 2026): its name on
+ *  the strip over the box, the box's placeholder, and the starter cards under the box. The name and the placeholder name the
+ *  member who takes the ask, Buddy for Chat and Kit for Make, as the redesign's flow does ("Make with Kit", "What should Kit
+ *  make?"): the owner's word of 3 Dec named Manut there while the mode sat in a menu at the top left, and the redesign gives
+ *  Kit the strip. Kit still takes the ask (`askRoute`). */
 export interface ModeWords {
+  /** the strip's segment; Make's says `{kit}` */
   label: Key;
-  word: Key;
+  /** the box's placeholder, with the member's name as `{name}` (Chat) or `{kit}` (Make) */
   placeholder: Key;
-  title: Key;
-  chips: readonly Key[];
+  /** The starter cards a new workspace sees (the flow's Empty state: "three general ones"): the first three of the canvas's
+   *  suggestions for the mode, which were Home's chips. Cards written from what is waiting need a runtime that writes them. */
+  starters: readonly Key[];
 }
 
-/** The words for each mode, from the canvas's (the `sets` in Main.dc.html's logic; canvas.json only places the board).
- *  Chat's are its Chat and Team made one: the box asks for a question or a job, and its four suggestions are three of
- *  Team's jobs and one of Chat's questions, since both now go to the same place. Make's are its Code words, with "make"
- *  where they said "build", and Manut where they named Kit (the owner, 3 Dec 2026: "Ask Manut to make something"); Kit
- *  still takes the ask (`askRoute`). */
 export const MODE_WORDS: Record<HomeMode, ModeWords> = {
   chat: {
-    label: "home.mode.chat",
-    word: "home.word.chat",
-    placeholder: "home.ph.chat",
-    title: "home.sugg.chat",
-    chips: ["home.chip.chat1", "home.chip.chat2", "home.chip.chat3", "home.chip.chat4"],
+    label: "nc.chat",
+    placeholder: "nc.ph.chat",
+    starters: ["home.chip.chat1", "home.chip.chat2", "home.chip.chat3"],
   },
   make: {
-    label: "home.mode.make",
-    word: "home.word.make",
-    placeholder: "home.ph.make",
-    title: "home.sugg.make",
-    chips: ["home.chip.make1", "home.chip.make2", "home.chip.make3", "home.chip.make4"],
+    label: "nc.make",
+    placeholder: "nc.ph.make",
+    starters: ["home.chip.make1", "home.chip.make2", "home.chip.make3"],
   },
 };
+
+/** A mode's name on the strip: Make names Kit as the team calls Kit (`kit`, Kit's display name). */
+export function modeLabel(mode: HomeMode, kit: string): string {
+  return t(MODE_WORDS[mode].label, { kit });
+}
+
+/** The box's placeholder for a mode, naming the member who takes the ask (`member`, that member's display name). */
+export function modePlaceholder(mode: HomeMode, member: string): string {
+  return t(MODE_WORDS[mode].placeholder, { name: member, kit: member });
+}
 
 /** The member Make talks to. The runtime marks no member as the engineer, so Kit is found by the name that the
  *  canvas's team and the runtime's own team both use. */
@@ -171,6 +177,19 @@ export function askLines(item: ApprovalItem | ClarifyItem): { title: string; act
     action,
     whole: action !== null && !!item.whole,
   };
+}
+
+/** Whether an action is a person's words (a customer's message or a draft reply, as in `Reply to Khun Mali on LINE: "..."`), which
+ *  read in the reading face as a quote (item 306), and not a command, which stays in the mono face. A browser write's sentence is
+ *  always words; any other action is words only when it names its quoted text after a colon, and that colon is not itself inside a
+ *  quoted shell argument (`printf 'Status: "ok"'` is a command, so an open quote before the colon rules the words out). */
+export function isQuote(action: string, whole?: boolean): boolean {
+  return whole || /^[^"'`\u201c\u300c]*:\s*["\u201c\u300c]/.test(action);
+}
+
+/** The class an ask's action is drawn with: `act` (a command, mono), `quote` (words, reading face) and `whole` (never cut). */
+export function actClass(action: string, whole?: boolean): string {
+  return ["act", whole ? "whole" : "", isQuote(action, whole) ? "quote" : ""].filter(Boolean).join(" ");
 }
 
 /** How many open asks Home lists; the rest are a press away on Needs you. Three two-line rows fit, as they did in the

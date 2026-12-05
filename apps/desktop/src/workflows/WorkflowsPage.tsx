@@ -452,7 +452,7 @@ export function WorkflowsView(p: WorkflowsViewProps) {
   const orphans = Object.entries(p.hooks).filter(([, b]) => !readable.some((wf) => wf.file === b.file && wf.webhook));
   return (
     <div className="st-page" data-testid="workflows-page">
-      <div className="st-gh st-gh0">{t("set.workflows")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.workflows")}</div>
       <div className="st-grp">
         <Row title={t("wf.on.title")} hint={t("wf.on.hint")}>
           <Toggle on={p.settings.on} label={t("wf.on.title")} onChange={p.onOn} testId="workflows-on" />
