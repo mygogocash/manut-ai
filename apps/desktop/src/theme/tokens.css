@@ -10,6 +10,7 @@
    Dark is the default (:root); light lives under [data-theme="light"]. The app resolves the "system" preference to
    dark or light in JS and writes the result to <html data-theme>. (The kit's canvas switches with `data-t="dark"`;
    the mechanism differs, the values are the same.) */
+@import "@manut/ui-kit/type-scale.css";
 
 :root {
   color-scheme: dark;
@@ -156,25 +157,13 @@
   /* a line of the box's text: 20px at the board's 15px and at Small; Large below */
   --lh-box: 20px;
 
-  /* The type scale for the whole interface (item 303). Every `font-size` in a stylesheet is one of these, named by its
-     size at "medium", so a page looks as it did and Settings > Look > Text size moves them all by --ui-scale together
-     (small 14/15, large 17/15, the same steps the message sizes above take). Write `var(--fs-12)`, never `12px`;
-     src/theme/typeScale.test.ts fails on a literal size. */
-  --ui-scale: 1;
+  /* The type scale for the whole interface (item 303). Steps --fs-11 through --fs-17 and --ui-scale live in
+     @manut/ui-kit/type-scale.css (imported above) so desktop, phone and web share one scale; only desktop's legacy
+     steps under 11px remain here. Write `var(--fs-12)`, never `12px`; src/theme/typeScale.test.ts fails on literals. */
   --fs-9: calc(9px * var(--ui-scale));
   --fs-9-5: calc(9.5px * var(--ui-scale));
   --fs-10: calc(10px * var(--ui-scale));
   --fs-10-5: calc(10.5px * var(--ui-scale));
-  --fs-11: calc(11px * var(--ui-scale));
-  --fs-11-5: calc(11.5px * var(--ui-scale));
-  --fs-12: calc(12px * var(--ui-scale));
-  --fs-12-5: calc(12.5px * var(--ui-scale));
-  --fs-13: calc(13px * var(--ui-scale));
-  --fs-13-5: calc(13.5px * var(--ui-scale));
-  --fs-14: calc(14px * var(--ui-scale));
-  --fs-15: calc(15px * var(--ui-scale));
-  --fs-16: calc(16px * var(--ui-scale));
-  --fs-17: calc(17px * var(--ui-scale));
 
   /* shape + type */
   --r: var(--rad);
@@ -254,17 +243,16 @@
 }
 
 /* each a step of the Type board's scale (12, 12.5, 13, 14, 15, 17, 20); "medium" is the default above. Large keeps its
-   headings at 20px and lets weight carry them, as the next step (28px) is a figure's size, not a heading's. */
+   headings at 20px and lets weight carry them, as the next step (28px) is a figure's size, not a heading's.
+   --ui-scale itself moves via @manut/ui-kit/type-scale.css imported above. */
 [data-text="small"] {
   --fs-msg: 14px;
-  --ui-scale: 0.9333;
   --fs-read: 15px;
   --fs-read-h: 17px;
   --fs-read-code: 13px;
 }
 [data-text="large"] {
   --fs-msg: 17px;
-  --ui-scale: 1.1333;
   --lh-box: 23px;
   --fs-read: 20px;
   --fs-read-h: 20px;

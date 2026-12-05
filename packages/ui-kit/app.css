@@ -3,6 +3,7 @@
    ask box that switches between Chat, Team and Code, flat hairline surfaces, and a
    follow-up box that stays at the bottom of every thread. Brand stays Manut AI's own:
    Geist, warm neutrals, Buddy blue used sparingly. */
+@import "./type-scale.css";
 *{box-sizing:border-box}
 a{color:inherit;text-decoration:none}a:hover{color:inherit}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0;text-align:inherit}
