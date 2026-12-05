@@ -32,6 +32,12 @@ export type NeedsRead =
   /// The sign-in has ended (`signed_out` when the shops were read again).
   | { ok: false; why: "signed_out" };
 
+/// True only when every shop was read and every entry in them could be read. Home may say "Nothing needs you" only then: a shop
+/// that failed to load, or an entry nothing could show, may be a request that waits.
+export function readInFull(read: NeedsRead | null | undefined): boolean {
+  return read?.ok === true && read.problems.length === 0 && read.unreadable === 0;
+}
+
 /// How many answered requests "Answered lately" shows.
 const RECENT_SHOWN = 6;
 
