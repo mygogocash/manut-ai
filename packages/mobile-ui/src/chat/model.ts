@@ -32,6 +32,14 @@ export function receiptOf(answer: Readonly<Record<string, unknown>> | null | und
   return answer?.t === "done" ? "queued" : "failed";
 }
 
+/** The Mac's refusals that sending the same words again cannot change (item 342): its level for this phone, a passkey the
+ *  phone could not give or the Mac did not accept (a live iPhone has none until item 243), and a Mac that no longer knows
+ *  this phone. Each is shown as the Mac's refusal in its one plain line, with no Try again: the request is never retried,
+ *  here or another way. What may pass (no answer, too late, busy) keeps Try again. */
+const FINAL: ReadonlySet<string> = new Set(["level", "passkey_failed", "passkey_refused", "forgotten"]);
+
+export const finalRefusal = (note: string | null | undefined): boolean => note != null && FINAL.has(note);
+
 /** Whether `out` has arrived in the chat: one of the person's messages with its words that was not there when it was sent. */
 export function landed(out: Outgoing, messages: readonly MessageView[]): boolean {
   return messages.some((m) => m.role === "user" && !out.before.has(m.id) && m.text.trim() === out.text.trim());
