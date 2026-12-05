@@ -13,10 +13,15 @@
 | 5 Dec 2026 | Move CI's short jobs (What changed, Typecheck, Lint, the Playwright summary and CI result) to `depot-ubuntu-24.04`; API, Web, Desktop and Packages tests and browser jobs to `depot-ubuntu-24.04-4`; Linux Rust to `depot-ubuntu-24.04-8`; and both macOS Rust halves to `depot-macos-latest`. Keep eight desktop shards and use three Playwright workers. | Alpha's 5 Dec measurements put each macOS Rust half at 10 to 11 minutes, Linux Rust at 5 to 6, and browser shards at 5 to 8. Depot uses the organisation's spare paid capacity without GitHub-hosted runners' 20-job and 5-macOS caps. Four CPUs preserve the desktop browser budget measured in item 133. Phone browsers also use the requested three-worker budget, down from four. The two macOS halves stay so the runner move can be measured before changing the split. | Claude | Revert this PR. |
 | 5 Dec 2026 | Keep existing cache steps and image-relative paths. | [Depot's runner types](https://depot.dev/docs/github-actions/runner-types) document the requested runner labels and GitHub image software lists. Depot redirects the existing Actions cache integrations to Depot Cache. The shared actions install Node, pnpm, Rust and Linux system dependencies; Playwright's `ImageOS` and `ImageVersion` cache keys have defaults. No workflow hardcodes an Xcode or `/opt/hostedtoolcache` path. The first run's logs must verify actual image and cache compatibility. | Claude | Revert this PR. |
 
-The Rust and pnpm caches that CI jobs restore on Depot are repository-wide. Existing save rules allow only pushes to
-`main`, `alpha` and `pilot/` branches to save them, so entries come from those branches' runs. A branch that edits its
-own workflow could still save an entry. This residual risk is accepted for test jobs because they hold no secrets.
-Jobs with secrets stay on GitHub when they restore caches, as the regression guard enforces.
+The Rust and pnpm caches that CI jobs restore on Depot are repository-wide. The Rust cache saves only on pushes to
+`main`, `alpha` and `pilot/` branches, but the pnpm store cache (`cache: true` in `setup-workspace`) restores and saves on
+every CI run, with no event or ref condition, so a branch that edits its own workflow, or a fork pull request if Depot
+accepts its writes (not established here), could save an entry that later runs restore. The frozen lockfile fixes which
+packages install; it does not say who may fill the cache. This residual risk is accepted only because the jobs that
+restore these caches on Depot hold no secrets; jobs with secrets stay on GitHub when they restore caches, as the
+regression guard enforces. Enforcing a writer policy for the pnpm cache (a restore-only setup for untrusted runs) is left
+to the owner. Nightly `decide`, `feed` and Promote alpha's `promote`, and Deploy dev's `deploy`, stay on GitHub-hosted
+runners.
 
 Reverting this PR needs no Depot runner. A pull request's CI runs the workflow files of its own head, so a revert's
 run already uses GitHub's runners.
