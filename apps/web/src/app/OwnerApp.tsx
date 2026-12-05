@@ -353,6 +353,8 @@ export function OwnerApp() {
             notes={offlineNote ? <div className="pf-notes">{offlineNote}</div> : null}
             body={phase.name === "starting" ? <Loading label={s.opening} /> : shellBody}
             mac={mac}
+            asks={needs?.ok ? needs.asks : []}
+            {...(phase.name === "in" ? { account: shellAccount(phase.shops, online && !offline, signingOut, signOutError, () => void signOut()) } : {})}
           />
         </Suspense>
       </div>
@@ -660,4 +662,15 @@ function Shops({ s, shops, signingOut, signOutError, onSignOut, live }: SignedIn
       )}
     </>
   );
+}
+
+/// What Settings shows of the person in the mobile shell: their name and workspace (the first workspace they own, else the
+/// first they are in), and signing out, which is left out while offline as the Workspaces view disables its button then.
+function shellAccount(shops: WebShop[], live: boolean, busy: boolean, error: string | null, run: () => void) {
+  const shop = shops.find((one) => one.role === "owner") ?? shops[0];
+  return {
+    name: shop?.you ?? (shop?.role === "owner" ? shop.ownerName : ""),
+    ...(shop ? { workspace: shop.name } : {}),
+    ...(live ? { signOut: { run, busy, error } } : {}),
+  };
 }

@@ -15,6 +15,8 @@ import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-ki
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
+import { SearchOverlay } from "../settings/SearchOverlay";
+import { SettingsSheet } from "../settings/SettingsSheet";
 import { MobileShell, PracticePill, type PracticeNote } from "../shell/MobileShell";
 import { pinTab, popOff, pushOnto, rootOf, topOf, type Stack, type TabId } from "../shell/model";
 import { shellWordsOf, type MobileStrings, type MobileWords } from "../strings/frame";
@@ -22,7 +24,8 @@ import { AskSheet } from "./AskSheet";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
 import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
-import { NewChatIcon } from "./icons";
+import { NewChatIcon, SearchIcon, SettingsIcon } from "./icons";
+import { searchSourcesOf } from "./searchSources";
 import {
   EDGE_PX,
   chatLive,
@@ -112,8 +115,9 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const m = s.mac;
   const f = words.frame;
   const shellWords = shellWordsOf(f);
+  const sw = words.settings;
   const machines = useMachines(backend);
-  const { YourMac, pinnedTabs, start } = useMobileHost();
+  const { YourMac, pinnedTabs, start, settings } = useMobileHost();
   const wide = useWide();
   const keyboard = useKeyboardInset();
   const now = useNow(clock);
@@ -124,6 +128,9 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const [sheet, setSheet] = useState<{ place: ChatPlace; ask: string } | null>(null);
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
   const [patient, setPatient] = useState(false);
+  // Settings (a page sheet) or Search (a full-screen overlay), opened from More and the drawer (item 340). Either is modal: the page
+  // under it is out of reach, and closing it only closes it.
+  const [top, setTop] = useState<"settings" | "search" | null>(null);
   const frame = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   // Where the focus goes after the next render: the page's title when a page was opened (so a screen reader says where it
@@ -183,13 +190,13 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   // menu left open when the screen widened neither holds a sheet back nor makes the page modal; and the open state is let go
   // of at the widening, or narrowing again would bring back a drawer that nobody opened, over whatever is in front by then.
   const drawerOpen = modal && menu;
-  const modalOpen = drawerOpen || sheetOn;
+  const modalOpen = drawerOpen || sheetOn || top !== null;
   useEffect(() => {
     if (wide) setMenu(false);
   }, [wide]);
   useEffect(() => {
-    if (!sheetOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
-  }, [sheetOn, candidateId, chatHost, chatId, drawerOpen]);
+    if (!sheetOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
+  }, [sheetOn, candidateId, chatHost, chatId, drawerOpen, top]);
   const sheetRemote = sheet ? (entries.find((e) => e.id === sheet.place.host)?.remote ?? null) : null;
   const sheetView = sheetRemote?.view ?? null;
   // The sheet goes by itself once its ask is settled (by this phone's answer, or at the Mac), or its Mac is gone; a closed or
@@ -225,6 +232,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     setSheet(null);
     setStack(next);
     setMenu(false);
+    setTop(null);
   };
   /** A drawer row and a page's link open a root; a card (`again`) opens its chat on top of the page it is on, with Back, and
    *  puts the chat's waiting approval up again even if it was closed before. */
@@ -244,6 +252,10 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       return;
     }
     moveTo(rootOf(target));
+  };
+  const openSearch = () => {
+    setMenu(false);
+    setTop("search");
   };
   const closeMenu = () => {
     refocus.current = "menu";
@@ -331,10 +343,23 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       back={back}
       menu={modal ? { open: menu, controls: drawerId, onOpen: () => setMenu(true) } : null}
       action={
-        canStart ? (
+        sw && page?.kind === "more" ? (
+          // Settings sits at the top right of More (Gate G2's chrome); New chat is a drawer row there.
+          <Button kind="icon" label={sw["phone.set.title"]} className="ps-round" onClick={() => setTop("settings")} testId="phone-settings">
+            <SettingsIcon />
+          </Button>
+        ) : canStart ? (
           <Button kind="icon" label={f["phone.newChat"]} className="ps-round" onClick={() => go({ kind: "new" })} testId="phone-new">
             <NewChatIcon />
           </Button>
+        ) : null
+      }
+      pill={
+        sw && page?.kind === "more" ? (
+          <button type="button" className="pm-launch" onClick={() => setTop("search")} data-testid="phone-search-pill">
+            <SearchIcon />
+            <span>{sw["phone.find.search"]}</span>
+          </button>
         ) : null
       }
       practice={pill}
@@ -344,8 +369,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       modal={modalOpen}
       rootRef={frame}
       rootProps={edge}
-      sidebar={<Drawer m={m} words={f} chats={chats} page={page} now={now} canStart={canStart} multi={multi} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn} />}
-      drawer={<Drawer m={m} words={f} chats={chats} page={page} now={now} canStart={canStart} multi={multi} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
+      sidebar={<Drawer m={m} words={f} chats={chats} page={page} now={now} canStart={canStart} multi={multi} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn} {...(sw ? { search: openSearch, searchLabel: sw["phone.find.search"] } : {})} />}
+      drawer={<Drawer m={m} words={f} chats={chats} page={page} now={now} canStart={canStart} multi={multi} go={go} modal open={menu} close={closeMenu} id={drawerId} {...(sw ? { search: openSearch, searchLabel: sw["phone.find.search"] } : {})} />}
       overlay={
         <>
           {sheet && sheetRemote && sheetView?.phase === "paired" && sheetView.open && sheetAskView?.kind === "approval" && (
@@ -360,6 +385,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
               close={closeSheet}
             />
           )}
+          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={settings ?? { version: "" }} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={() => setTop(null)} />}
+          {sw && top === "search" && <SearchOverlay words={sw} sources={searchSourcesOf(machines, chats, { multi, canStart, go })} close={() => setTop(null)} />}
           <ToastShelf notes={toasts.notes} onGone={toasts.gone} />
         </>
       }

@@ -17,6 +17,7 @@
       "@manut/approval-core": ["../../packages/approval-core/src/index.ts"],
       "@manut/faces": ["../../packages/faces/src/index.ts"],
       "@manut/format": ["../../packages/format/src/index.ts"],
+      "@manut/mask-secrets": ["../../packages/mask-secrets/src/index.ts"],
       "@manut/machine-client": ["../../packages/machine-client/src/index.ts"],
       "@manut/mobile-ui": ["../../packages/mobile-ui/src/index.ts"],
       "@manut/mobile-ui/frame": ["../../packages/mobile-ui/src/frame/index.ts"],

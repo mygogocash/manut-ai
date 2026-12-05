@@ -2,8 +2,8 @@
 // test run (src/app/shellSwitch.ts), so OwnerApp.test.tsx keeps checking `/app/` exactly as it is without the shell. Here the
 // app's views sit in the shell's places: Today and Needs you under Home, Chat under Manut, Workspaces and Your machines
 // under More, with Back from a view opened from another, and the words name a workspace, never a shop.
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { practiceBackend } from "../src/app/mac/practice";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
 import { OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
@@ -82,7 +82,83 @@ describe("the shell's places", () => {
   it("keeps the drawer's rows, with what waits counted on Needs you", () => {
     draw("today");
     const rows = [...screen.getByTestId("shell-drawer").querySelectorAll("[data-testid^=shell-row-]")].map((el) => el.getAttribute("data-testid"));
-    expect(rows).toEqual(["shell-row-today", "shell-row-needs", "shell-row-chat", "shell-row-shops", "shell-row-mac"]);
+    // Search is the last row since item 340; Settings is on More's top right.
+    expect(rows).toEqual(["shell-row-today", "shell-row-needs", "shell-row-chat", "shell-row-shops", "shell-row-mac", "shell-row-search"]);
     expect(within(screen.getByTestId("shell-row-needs")).getByText("3")).toBeTruthy();
+  });
+});
+
+describe("Settings and Search in the shell (item 340)", () => {
+  function drawMore(account?: Parameters<typeof OwnerShell>[0]["account"]) {
+    const pretend = practiceBackend();
+    return render(
+      <OwnerShell
+        s={s}
+        view="more"
+        signedIn
+        waiting={0}
+        practice={null}
+        body={null}
+        mac={{ backend: pretend, practice: pretend }}
+        {...(account ? { account } : {})}
+      />,
+    );
+  }
+
+  it("opens Settings from More's top right, over the page, and shows the person, the language and the disclosure", async () => {
+    drawMore({ name: "Fon", workspace: "Khao Soi Noi", signOut: { run: () => undefined, busy: false, error: null } });
+    fireEvent.click(screen.getByTestId("shell-settings"));
+    const sheet = await screen.findByTestId("settings-sheet");
+    expect(within(screen.getByTestId("settings-person")).getByText("Fon")).toBeTruthy();
+    expect(within(screen.getByTestId("settings-workspace")).getByText("Khao Soi Noi")).toBeTruthy();
+    expect(screen.getByTestId("settings-language").textContent).toContain("English");
+    expect(screen.getByTestId("settings-storage").textContent).toBe(s.settings["phone.set.storageBody"]);
+    // the web has no budget read, look prefs store or Face ID yet, so those rows are not drawn
+    for (const id of ["budget-used", "theme", "faceid"]) expect(screen.queryByTestId(`settings-${id}`)).toBeNull();
+    expect(document.querySelector("main.pf-main")?.hasAttribute("inert")).toBe(true);
+    expect(sheet.getAttribute("role")).toBe("dialog");
+  });
+
+  it("switches workspace through the Workspaces view it already has, and signs out through the app's own sign-out", async () => {
+    const run = vi.fn();
+    drawMore({ name: "Fon", workspace: "W", signOut: { run, busy: false, error: null } });
+    fireEvent.click(screen.getByTestId("shell-settings"));
+    fireEvent.click(await screen.findByTestId("settings-out"));
+    expect(run).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("settings-switch"));
+    expect(window.location.hash).toBe("#shops");
+    await waitFor(() => expect(screen.queryByTestId("settings-sheet")).toBeNull());
+  });
+
+  it("draws no person, switch or sign-out while signed out", async () => {
+    drawMore();
+    fireEvent.click(screen.getByTestId("shell-settings"));
+    await screen.findByTestId("settings-sheet");
+    for (const id of ["person", "switch", "out"]) expect(screen.queryByTestId(`settings-${id}`)).toBeNull();
+  });
+
+  it("opens Search from More's pill and from the drawer, with its empty state above the pill", async () => {
+    drawMore();
+    fireEvent.click(screen.getByTestId("shell-search-pill"));
+    await screen.findByTestId("search-overlay");
+    expect(screen.getByTestId("search-empty").textContent).toBe(s.settings["phone.find.empty"]);
+    fireEvent.click(screen.getByTestId("search-close"));
+    fireEvent.click(screen.getByTestId("shell-row-search"));
+    expect(await screen.findByTestId("search-overlay")).toBeTruthy();
+  });
+
+  it("writes nothing to storage while Settings and Search are used", async () => {
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    drawMore({ name: "Fon" });
+    fireEvent.click(screen.getByTestId("shell-settings"));
+    await screen.findByTestId("settings-sheet");
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(screen.getByTestId("shell-search-pill"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "x" } });
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("never says shop in the words of the two screens", () => {
+    for (const [key, text] of Object.entries(s.settings)) expect(text, key).not.toMatch(/\bshops?\b/i);
   });
 });

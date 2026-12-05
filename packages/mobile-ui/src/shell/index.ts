@@ -7,5 +7,7 @@ export { MobileShell, PracticePill, type MobileShellProps, type PracticeNote, ty
 export { ShellDrawer, type DrawerRow } from "./ShellDrawer";
 export { MAX_PINNED, ROOT_TABS, canGoBack, pinTab, pinnedOf, popOff, pushOnto, rootOf, topOf, tucked, type PinnedTab, type RootTab, type Stack, type TabId } from "./model";
 export { useKeyboardInset, useWide } from "../frame/hooks";
-export { HomeIcon, MoreIcon, NeedsIcon } from "../frame/icons";
+export { HomeIcon, MoreIcon, NeedsIcon, SearchIcon, SettingsIcon } from "../frame/icons";
 export { MemberFace } from "../frame/Face";
+// Settings and Search (item 340), the sheet and the overlay the shell's hosts open.
+export * from "../settings";

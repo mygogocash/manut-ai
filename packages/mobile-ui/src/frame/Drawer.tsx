@@ -6,7 +6,7 @@
 // stylesheet's one panel-sliding transition (`--tr-slide`, docs/motion.md) and with reduced motion simply is or is not
 // there. Closed, it is inert: nothing in it can be reached by touch, Tab or a screen reader.
 //
-// The design's Search and My team rows are left out: the phone has neither page, and a page a person cannot use is left
+// The design's My team row is left out, and Search is a row only where the host gave its words (item 340): the phone has no team page, and a page a person cannot use is left
 // out of their menu, not greyed (the design system's No permission pattern). New chat shows only where a Mac lets this
 // phone start one, which the app's Answer level never does (answerOnly.ts).
 import { BrandMark, Button } from "@manut/ui-kit";
@@ -16,7 +16,7 @@ import { fill, type FrameWords } from "../strings/frame";
 import { keepTab } from "./AskSheet";
 import { MemberFace } from "./Face";
 import { useSwipe } from "./hooks";
-import { CloseIcon, MoreIcon, NeedsIcon, NewChatIcon } from "./icons";
+import { CloseIcon, MoreIcon, NeedsIcon, NewChatIcon, SearchIcon } from "./icons";
 import { byDay, samePlace, type ChatPlace, type PhoneChat } from "./model";
 
 export type Page = { readonly kind: "chat"; readonly place: ChatPlace } | { readonly kind: "home" | "manut" | "needs" | "more" | "new" };
@@ -52,7 +52,7 @@ function Row({ icon, label, name, current, badge, onClick, testId }: {
   );
 }
 
-export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
+export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal, open, close, id, inert = false, search, searchLabel }: {
   m: MacStrings;
   words: FrameWords;
   chats: readonly PhoneChat[];
@@ -69,6 +69,9 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
   close: () => void;
   /** The element's id, which the menu button names (`aria-controls`). */
   id: string;
+  /** Search (item 340): a row that opens it, where the host has its words. */
+  search?: (() => void) | undefined;
+  searchLabel?: string | undefined;
   /** Out of reach, as a sidebar is behind an approval sheet: it is outside the page's own `main`, which the sheet makes inert,
    *  so it is made so on its own. A drawer over the page has its own rule (inert while it is shut). */
   inert?: boolean;
@@ -98,6 +101,11 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
         {canStart && (
           <li>
             <Row icon={<NewChatIcon />} label={words["phone.newChat"]} current={page?.kind === "new"} onClick={() => go({ kind: "new" })} testId="phone-row-new" />
+          </li>
+        )}
+        {search && searchLabel !== undefined && (
+          <li>
+            <Row icon={<SearchIcon />} label={searchLabel} current={false} onClick={search} testId="phone-row-search" />
           </li>
         )}
         <li>

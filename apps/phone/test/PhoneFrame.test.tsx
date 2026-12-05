@@ -291,9 +291,10 @@ describe("the drawer", () => {
     expect(drawer().getAttribute("aria-modal")).toBe("true");
     await waitFor(() => expect(document.activeElement?.closest("[data-testid=phone-drawer]")).toBe(drawer()));
     const rows = [...drawer().querySelectorAll("[data-testid^=phone-row-]")].map((el) => el.getAttribute("data-testid"));
-    // this phone neither starts a chat nor searches nor has a team page, so those rows are left out, not greyed
-    expect(rows).toEqual(["phone-row-manut", "phone-row-needs", "phone-row-more"]);
-    expect(drawer().textContent).not.toMatch(/Search|My team/);
+    // this phone neither starts a chat nor has a team page, so those rows are left out, not greyed; Search is a row since
+    // item 340, first, where the reference puts it
+    expect(rows).toEqual(["phone-row-search", "phone-row-manut", "phone-row-needs", "phone-row-more"]);
+    expect(drawer().textContent).not.toMatch(/My team/);
     const needs = screen.getByTestId("phone-row-needs");
     expect(needs.getAttribute("aria-label")).toBe(fill(f["phone.needsYouCount"], { count: 1 }));
     expect(within(needs).getByText("1")).toBeTruthy();

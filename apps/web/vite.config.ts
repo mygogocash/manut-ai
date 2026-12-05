@@ -39,6 +39,7 @@ export default defineConfig({
     alias: {
       "@manut/approval-core": workspace("../../packages/approval-core/src/index.ts"),
       "@manut/format": workspace("../../packages/format/src/index.ts"),
+      "@manut/mask-secrets": workspace("../../packages/mask-secrets/src/index.ts"),
       // The client of the person's machines, shared with the desktop app (src/app/mac/, packages/machine-client).
       "@manut/machine-client": workspace("../../packages/machine-client/src/index.ts"),
       // The mobile shell (item 336), which `/app/` loads only with its switch on (src/app/shellSwitch.ts). Before the

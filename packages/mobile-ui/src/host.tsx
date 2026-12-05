@@ -6,6 +6,7 @@
 // each as a field of its own when it is built.
 import type { Machines } from "@manut/machine-client";
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
+import type { HostSettings } from "./settings/model";
 import type { PinnedTab } from "./shell/model";
 
 /** What the frame hands the host's Your Mac page. */
@@ -37,6 +38,9 @@ export interface MobileHost {
   pinnedTabs?: readonly PinnedTab[];
   /** One starting place, read when the shell first opens (a notification's tap). */
   start?: ShellStart;
+  /** What Settings (item 340) shows that only the host knows: the person, the look prefs, the budget, Face ID, signing out.
+   *  Each is given only where it works now; with none given the sheet shows what the Macs say and the storage note. */
+  settings?: HostSettings;
 }
 
 const HostContext = createContext<MobileHost | null>(null);

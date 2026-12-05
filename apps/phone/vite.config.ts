@@ -21,6 +21,7 @@ export default defineConfig({
       "@manut/faces/faces.css": workspace("../../packages/faces/src/faces.css"),
       "@manut/faces": workspace("../../packages/faces/src/index.ts"),
       "@manut/format": workspace("../../packages/format/src/index.ts"),
+      "@manut/mask-secrets": workspace("../../packages/mask-secrets/src/index.ts"),
       "@manut/machine-client": workspace("../../packages/machine-client/src/index.ts"),
       // The shared mobile views (item 335b): the frame first, since a name is matched as the start of an import.
       "@manut/mobile-ui/frame": workspace("../../packages/mobile-ui/src/frame/index.ts"),
