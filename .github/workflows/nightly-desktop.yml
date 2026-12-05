@@ -54,6 +54,8 @@ env:
 jobs:
   decide:
     name: Did alpha change
+    # The decision gates the whole night, so like the feed it stays on GitHub: a Depot outage must not silently skip a
+    # nightly build (#490, 5 Dec 2026).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -131,6 +133,7 @@ jobs:
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
             extra: ',"bundle":{"macOS":{"signingIdentity":"-"}}'
+          # Ubuntu 22.04 keeps the AppImage's glibc floor compatible with its current users (ticket 490).
           - label: Linux
             os: ubuntu-22.04
             target: ""
@@ -141,6 +144,8 @@ jobs:
             target: ""
             args: --bundles nsis
             extra: ""
+    # Secrets plus cache restores stay on GitHub's branch-scoped cache, as release-desktop.yml does.
+    # Depot Cache is repository-wide, so any branch could poison this signing build's cache (#490, 5 Dec 2026).
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     # The nightly key is a secret of this environment, which only runs of `main` may use, so a branch pushed with its own
@@ -210,6 +215,8 @@ jobs:
     name: Publish the nightly feed
     needs: [decide, build]
     if: ${{ needs.build.result == 'success' }}
+    # The feed must publish whenever the GitHub-hosted builds have published, so a Depot outage cannot leave a prerelease
+    # without its updater feed (#490, 5 Dec 2026).
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
