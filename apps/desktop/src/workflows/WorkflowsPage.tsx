@@ -176,6 +176,8 @@ export interface WorkflowsViewProps {
   onOpenSharing: () => void;
   /** item 274: the relay link is on for webhooks alone */
   hooksOnly: boolean;
+  /** item 274b: phone sharing is on, so the link already carries webhooks and the webhook-only choice would change nothing */
+  phonesOn: boolean;
   /** item 274: the person accepted the webhook-only sheet */
   onHooksOnly: () => void;
   onHooksOnlyOff: () => void;
@@ -315,7 +317,7 @@ function HookPanel(props: {
   const askSecret = kind === "stripe" && !!hit && !other && (!hit.binding.kept || changing || unreadable);
   // item 274: the webhook-only link's sheet, open after the person pressed Webhooks only
   const [askingOnly, setAskingOnly] = useState(false);
-  const offerOnly = relay === "down" && !p.hooksOnly && !other;
+  const offerOnly = relay === "down" && !p.hooksOnly && !p.phonesOn && !other;
   let status: string | null = null;
   if (other) status = t("wf.hook.mismatch");
   else if (relay === "down") status = t(p.hooksOnly ? "wf.hook.only.waiting" : "wf.hook.needsLink");
@@ -783,6 +785,7 @@ export function WorkflowsPage() {
       onCopy={(text) => void navigator.clipboard?.writeText(text).catch(() => undefined)}
       onOpenSharing={() => getStore().actions.openSettings("remote")}
       hooksOnly={remote.hooksOnly === true}
+      phonesOn={remote.on === true}
       onHooksOnly={() => void acceptHooksOnlyAndTurnOn().catch(() => undefined)}
       onHooksOnlyOff={turnHooksOnlyOff}
     />

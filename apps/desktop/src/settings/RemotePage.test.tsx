@@ -61,7 +61,7 @@ describe("Settings › Sharing and access", () => {
   it("starts off, says so, and offers no pairing until it is on and the relay answers", () => {
     const html = view({});
     expect(html).toContain('aria-checked="false"');
-    expect(words(html)).toContain("Off. Nothing outside this Mac can reach it.");
+    expect(words(html)).toContain("Off. No phone can reach this Mac.");
     expect(words(html)).toContain("Turn on Reach this Mac from your phone first.");
     expect(html).toMatch(/data-testid="remote-pair"[^>]*disabled|disabled=""[^>]*data-testid="remote-pair"/);
     expect(words(html)).toContain("No phones are paired.");
@@ -354,5 +354,37 @@ describe("the local network road (item 108j)", () => {
     expect(plain(html)).toContain("Anyone on this network can try to reach this machine. It answers only devices you paired. Do not turn this on over Wi-Fi your customers use.");
     expect(plain(html)).toContain("never a web page");
     expect(plain(html)).toContain("turning this off closes every connection");
+  });
+});
+
+describe("the webhook-only link on this page (item 274b)", () => {
+  const find = (node: ReactNode, pick: (e: ReactElement<Record<string, any>>) => boolean): ReactElement<Record<string, any>>[] => {
+    if (Array.isArray(node)) return node.flatMap((n) => find(n, pick));
+    if (!isValidElement<Record<string, any>>(node)) return [];
+    return [...(pick(node) ? [node] : []), ...find(node.props.children, pick)];
+  };
+
+  it("says the link is on for webhooks only, with a Turn off, and only while it is", () => {
+    const html = view({ on: false, hooksOnly: true, link: "ready" });
+    expect(html).toContain('data-testid="remote-hooks-only"');
+    expect(words(html)).toContain("on for webhooks only. No phone can reach this Mac over it.");
+    expect(words(html)).toContain("Turn off");
+    expect(view({ on: false, link: "stopped" })).not.toContain("remote-hooks-only");
+    expect(view({ on: true, link: "ready" })).not.toContain("remote-hooks-only");
+  });
+
+  it("calls the same turn-off the webhook card does", () => {
+    const noop = () => undefined;
+    let off = 0;
+    const tree = RemoteView({ snapshot: { on: false, hooksOnly: true, link: "ready", pairing: { phase: "idle" }, phones: [], tailscale: { state: "off" } }, consenting: false, now: NOW, copied: false,
+      onSwitch: noop, onAccept: noop, onDecline: noop, onPair: noop, onCancel: noop, onCopy: noop, onCode: noop, onUnpair: noop, onHooksOnlyOff: () => off++ });
+    const buttons = find(tree, (e) => e.props["data-testid"] === "remote-hooks-only-off");
+    expect(buttons).toHaveLength(1);
+    buttons[0]!.props.onClick();
+    expect(off).toBe(1);
+  });
+
+  it("has its words in every language", () => {
+    for (const l of LANGS) for (const key of ["rm.hooks.on", "rm.hooks.off"] as const) expect(DICT[l][key], `${l} ${key}`).toBeTruthy();
   });
 });
