@@ -470,7 +470,7 @@ describe("the job's steps on the canvas", () => {
     expect(html).toContain('<ol class="cv-steps" data-testid="canvas-steps">');
     const states = [...html.matchAll(/data-state="([a-z]+)" data-testid="canvas-step"/g)].map((m) => m[1]);
     expect(states).toEqual(["done", "done", "current"]);
-    expect(words(html)).toContain("Done: 3 customers asked about weekend orders");
+    expect(words(html)).toContain("Done: 3 clients asked about project dates");
     expect(words(html)).toContain("Now: 1 of 3 accepted");
     // the step under way is announced politely, and nothing else is
     expect(words(after(html, "canvas-live"))).toMatch(/^Now: 1 of 3 accepted/);

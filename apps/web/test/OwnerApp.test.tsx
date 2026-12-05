@@ -263,7 +263,7 @@ describe("the other tabs", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "482915" } });
     expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
-    fireEvent.click(await screen.findByRole("link", { name: "Shops" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Workspaces" }));
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     expect((await screen.findByLabelText("Email") as HTMLInputElement).value).toBe("");
   });
