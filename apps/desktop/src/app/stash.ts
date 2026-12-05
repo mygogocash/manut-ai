@@ -16,6 +16,7 @@ import { useSyncExternalStore } from "react";
 import type { OutFile } from "../state/store";
 import { blobType, bytesOf } from "../sessions/attach";
 import { getHost } from "../sessions/host";
+import { cutDraft } from "./draftCut";
 import { getDraft, setDraft } from "./drafts";
 import { changes } from "../lib/changes";
 
@@ -24,7 +25,9 @@ export const STASH_KEY = "manut.drafts.new";
 export const STASH_MAX = 5;
 /** How long the Undo for a draft let go stays offered before its files go. */
 export const UNDO_MS = 10_000;
-const MAX_TEXT = 20_000;
+// A draft's words are cut as a chat's draft is (draftCut.ts `cutDraft`): at 20,000 code points, which is where the box stops taking
+// words, and not at 20,000 UTF-16 units. An emoji is two units, so 12,000 of them, which the box takes whole, would lose their last
+// 2,000 here, and Set aside empties the box as it keeps them. Set aside does not offer words past the cut (Composer `putAside`).
 
 /** One file of a draft: its saved copy's path, and what the box needs to show it again. */
 interface DraftFile {
@@ -82,7 +85,7 @@ export function parseStash(raw: string | null): Stashed[] {
     const kept = e.files.filter(isFile);
     if (!e.text.trim() && !kept.length) continue;
     if (out.some((o) => o.id === e.id)) continue;
-    out.push({ id: e.id, text: e.text.slice(0, MAX_TEXT), files: kept, at: e.at, folder: typeof e.folder === "string" ? e.folder : null, from: typeof e.from === "string" ? e.from : "home" });
+    out.push({ id: e.id, text: cutDraft(e.text), files: kept, at: e.at, folder: typeof e.folder === "string" ? e.folder : null, from: typeof e.from === "string" ? e.from : "home" });
   }
   return out.sort((a, b) => b.at - a.at);
 }
@@ -180,7 +183,7 @@ export function undoLetGo(): void {
  * asked can keep its draft.
  */
 export async function stashDraft(d: { text: string; files?: readonly OutFile[]; from: string }, now = Date.now()): Promise<Stashed | null> {
-  const text = d.text.slice(0, MAX_TEXT);
+  const text = cutDraft(d.text);
   const outs = d.files ?? [];
   if (!text.trim() && !outs.length) return null;
   const folder = outs.length ? newFolder() : null;

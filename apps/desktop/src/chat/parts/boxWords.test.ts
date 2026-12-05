@@ -1,7 +1,7 @@
 // Words handed to a chat's open box reach that box and no other, nothing is taken when none is open, and a box that holds them in front
 // of its text writes its draft from the two apart, so what the person typed keeps its room first.
 import { describe, expect, it } from "vitest";
-import { frontAfter, handWords, leaveWords, listenForWords, typedAfter } from "./boxWords";
+import { frontAfter, handWords, leaveWords, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
 describe("words handed to a chat's open box", () => {
   it("reach the box open for that chat, and only that one", () => {
@@ -81,6 +81,24 @@ describe("the words in front of a box's text when more are put in front", () => 
   it("forget the earlier ones once the text has stopped beginning with them", () => {
     expect(frontAfter("earlier", "Earlier\n\ntyped", "put")).toBe("put");
     expect(frontAfter("earlier", "", "put")).toBe("put");
+  });
+});
+
+describe("the words behind a file once the file has gone from the box", () => {
+  it("are let go with it, and every other file keeps its own", () => {
+    const made = new Map([
+      ["chip-1", "sent words"],
+      ["chip-2", "words of a file still in the box"],
+      ["chip-3", "set aside words"],
+    ]);
+    releaseWords(made, new Set(["chip-1", "chip-3"]));
+    expect([...made]).toEqual([["chip-2", "words of a file still in the box"]]);
+  });
+
+  it("let go nothing for a file that never had any, and a file added since is not touched", () => {
+    const made = new Map([["chip-9", "added while the send was on its way"]]);
+    releaseWords(made, ["chip-4"]);
+    expect([...made]).toEqual([["chip-9", "added while the send was on its way"]]);
   });
 });
 

@@ -123,6 +123,26 @@ test("Resume everyone brings the team back and then puts the name in", async ({ 
   await expect(page.getByTestId("pause-open")).toBeVisible();
 });
 
+test("Add a member takes the lone @ out for good: it is not back when the person returns from My team", async ({ page }) => {
+  // a team of one, so the list has nobody to offer and its one row says where to add a member
+  await page.evaluate(async () => {
+    const mod = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as {
+      getStore(): { getState(): { bots: { name: string }[] }; dispatch(a: unknown): void };
+    };
+    const store = mod.getStore();
+    store.dispatch({ type: "bots", bots: store.getState().bots.filter((b) => b.name === "buddy") });
+  });
+  await composer(page).fill("Hello @");
+  await expect(page.getByTestId("mention-option")).toHaveCount(0);
+  await expect(page.getByTestId("mention-add")).toBeVisible();
+  await page.getByTestId("mention-add").click();
+  // My team opens and the box goes with the chat; its words were written as the draft before it did, without the @
+  await expect(page.getByTestId("composer")).toHaveCount(0);
+  await openChat(page, "buddy", "Manut");
+  await expect(composer(page)).toHaveValue("Hello ");
+  await expect(page.getByTestId("mention-add")).toHaveCount(0);
+});
+
 test("typing on drops the offer, and the box keeps what was typed", async ({ page }) => {
   await pauseTeam(page);
   await composer(page).fill("ask @");

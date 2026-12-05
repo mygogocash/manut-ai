@@ -12,6 +12,7 @@ import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillToke
 import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
+import { cutDraft } from "../../app/draftCut";
 import { draftLeftOut, getDraft, leftOfDraft, putWordsBack, setDraft } from "../../app/drafts";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
@@ -33,7 +34,7 @@ import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
 import { lengthOf, refusesInsert, wordsAsFile } from "./length";
 import { listenInBox } from "./boxNotes";
-import { frontAfter, handWords, leaveWords, listenForWords, typedAfter } from "./boxWords";
+import { frontAfter, handWords, leaveWords, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
 const MAX_H = 200;
 
@@ -214,11 +215,20 @@ export function Composer({
    *  typed whole, but the draft holds 20,000 characters, and what the person typed has its room first there (`putWordsBack`): the words
    *  give way, as they do when a box is left with the file unsent. A box that was never handed words writes its text as it is. */
   const front = useRef("");
+  /** Writes `shown`, the words the box holds, as this chat's draft. A box that is shown words with some in front of them writes the two
+   *  apart, so what was typed has its room first (`front` above). The box does it as each text draws (the effect below), and a change that
+   *  takes the person off the page in the same task writes it by hand, as the box may be gone before it draws. */
+  const keepDraft = useCallback(
+    (shown: string) => {
+      const typed = typedAfter(front.current, shown);
+      if (typed === null) setDraft(bot.name, shown);
+      else putWordsBack(bot.name, [front.current], typed);
+    },
+    [bot.name],
+  );
   useEffect(() => {
-    const typed = typedAfter(front.current, text);
-    if (typed === null) setDraft(bot.name, text);
-    else putWordsBack(bot.name, [front.current], typed);
-  }, [bot.name, text]);
+    keepDraft(text);
+  }, [keepDraft, text]);
   const [chips, setChips] = useState<Chip[]>([]);
   /** The toasts this box says (the design system's Toast: 4 seconds, held while the pointer or the focus is on one): "Already attached",
    *  and what the chat's answers say here, which is "Copied" (boxNotes.ts). */
@@ -489,7 +499,11 @@ export function Composer({
     if (!mFrag || caret === null) return;
     placeCaret.current = mFrag.start;
     setCaret(mFrag.start);
-    edit(text.slice(0, mFrag.start) + text.slice(caret));
+    const next = text.slice(0, mFrag.start) + text.slice(caret);
+    edit(next);
+    // My team opens in the same task, and the box may be gone before it draws `next`, so its draft is still the text with the `@` in it:
+    // the person would find the `@`, and this row, again on coming back. The draft is written now, as it is written when the text draws.
+    keepDraft(next);
     onAddMember?.();
   };
   /** Add context › Mention: an `@` at the caret, which opens the menu as typing one does. */
@@ -555,19 +569,34 @@ export function Composer({
     m.scrollTop = el.scrollTop;
   }, []);
 
-  useLayoutEffect(() => {
+  /** The field is as tall as its words, up to `boxMaxHeight()`, and scrolls inside that. */
+  const fit = useCallback(() => {
     const el = ref.current;
     if (!el) return;
     const max = boxMaxHeight();
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, max)}px`;
     el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    fit();
     if (placeCaret.current !== null) {
       el.setSelectionRange(placeCaret.current, placeCaret.current);
       placeCaret.current = null;
     }
     syncMirror();
-  }, [text, tokens, syncMirror]);
+  }, [text, tokens, fit, syncMirror]);
+
+  // The most the field may take is a share of the window's height (`boxMaxHeight`), and a window made shorter or taller changes it with no
+  // change to the words, so the field is fitted again then: left alone it would stay as tall as it was drawn, past the new cap. The
+  // observer below follows the field's own size, so it sees the result (the mirror moves with it) and needs no call from here.
+  useEffect(() => {
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [fit]);
 
   useEffect(() => {
     const el = ref.current;
@@ -703,6 +732,12 @@ export function Composer({
   const putAside = async () => {
     if (!has || sending || offline) return;
     const body = full();
+    // A Drafts row holds what a draft holds (app/draftCut.ts), and a box keeps a paste past that whole. Set aside empties the box, so
+    // words the row would cut are not set aside: they stay where they are, and the line says why nothing was kept.
+    if (cutDraft(body) !== body) {
+      setErr(t("stash.tooLong"));
+      return;
+    }
     // what this save takes from the box, to tell it from what is put in meanwhile
     const taken = text;
     const saved = good;
@@ -716,6 +751,8 @@ export function Composer({
       // the saved files let go of their local copies with their chips; any other chip stays (a red one was never saved)
       for (const c of saved) if (c.url) URL.revokeObjectURL(c.url);
       const took = new Set(saved.map((c) => c.id));
+      // the words behind a file made by Attach as file are in Drafts now, and no longer the box's to give back
+      releaseWords(asWords.current, took);
       setChips((cur) => leftAfter(cur, took));
       setAside(true);
     } catch (e) {
@@ -869,6 +906,8 @@ export function Composer({
       // only the files this send took leave. Red chips stay, as they were never sent, and so does a picture pasted or a file
       // dropped while it was on its way: the box stayed open, and those are the next message's
       const took = new Set(good.map((c) => c.id));
+      // the words behind a file made by Attach as file went with it, and a box that stays open need not keep them
+      releaseWords(asWords.current, took);
       setChips((cur) => leftAfter(cur, took));
     } catch (e) {
       releaseFailed();
@@ -1145,7 +1184,9 @@ export function Composer({
   /** Attach as file: the words past the limit go as a text file among the box's chips, and the box is empty for a line about
    *  it. Until that file is sent its words are still this chat's: leaving the chat puts them back as its draft (above). */
   const asFile = () => {
-    const [chip] = chipsFor([new File([text], "message.txt", { type: "text/plain" })], chips.filter((c) => !c.reason).length);
+    // The files already in the box are counted from `latest`, which `add` keeps ahead of the render: a file added in the task before this
+    // press has not drawn yet, and counted from the last draw the box would make a twenty-first.
+    const [chip] = chipsFor([new File([text], "message.txt", { type: "text/plain" })], latest.current.filter((c) => !c.reason).length);
     // A box that already holds its twenty files turns the new one away, and a file that is turned away goes with no message. The words
     // made into it would go nowhere, and Send, no longer held back by the limit, would send what is left without them. So nothing is
     // made: the words stay in the box, past the limit as before, and the reason is said where a refused file's is. Taking a file out
@@ -1159,6 +1200,8 @@ export function Composer({
     for (const id of asWords.current.keys()) if (!latest.current.some((c) => c.id === id)) asWords.current.delete(id);
     asWords.current.set(chip.id, text);
     setErr(null);
+    // ahead of the render, as `add` does, so a file added or made in this same task counts this one
+    latest.current = [...latest.current, chip];
     setChips((cur) => [...cur, chip]);
     edit("");
     ref.current?.focus();

@@ -44,6 +44,13 @@ export function frontAfter(front: string, held: string, put: string): string {
   return typedAfter(front, held) === null ? put : `${put}\n\n${front}`;
 }
 
+/** The words behind the files Attach as file made (the box's map of a file's id to its words), once the files `gone` have left the box
+ *  for good: a send took them, or Set aside saved them. Their entries go, so a large paste is not held in memory by a box that stays open
+ *  after it. Every other entry stays: a file still in the box, or one whose send may yet fail, is given its words back from it. */
+export function releaseWords(made: Map<string, string>, gone: Iterable<string>): void {
+  for (const id of gone) made.delete(id);
+}
+
 /** What a box that is left puts back as its chat's draft: the words in front of its text, if there are any (`front`, while `all` begins
  *  with them), before the words of the files it still holds, all of them before what the person typed. */
 export function leaveWords(front: string, all: string, files: readonly string[]): { words: readonly string[]; typed: string } {

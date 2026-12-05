@@ -188,11 +188,20 @@ test("a red chip among ten or more is never hidden in the one chip, and the row 
 });
 
 test("while the files are read each one shows a small ring, the row is busy and Send waits; then they go", async ({ page }) => {
-  // a slow disk: the page's reader takes its time, so the ring can be seen
+  // a slow disk: the page's reader holds every read until the spec lets them go, so the ring is there for as long as the checks below take
+  // (a timer would let the files go while they run, on a slow machine, and the chips with them)
   await page.evaluate(() => {
     const read = FileReader.prototype.readAsDataURL;
+    const held: (() => void)[] = [];
+    let open = false;
+    (window as unknown as { __letReadsGo: () => void }).__letReadsGo = () => {
+      open = true;
+      for (const go of held.splice(0)) go();
+    };
     FileReader.prototype.readAsDataURL = function (blob: Blob) {
-      window.setTimeout(() => read.call(this, blob), 900);
+      const go = () => read.call(this, blob);
+      if (open) go();
+      else held.push(go);
     };
   });
   await dropMany(page, 2);
@@ -213,7 +222,8 @@ test("while the files are read each one shows a small ring, the row is busy and 
   await expect(chips(page).first()).toHaveAttribute("data-reading", "true");
   await expect(page.getByTestId("send")).toBeDisabled();
   await shot(page, "reading");
-  // read and sent: the chips go with the message, and the ring with them
+  // the disk answers: the files are read and sent, the chips go with the message, and the ring with them
+  await page.evaluate(() => (window as unknown as { __letReadsGo: () => void }).__letReadsGo());
   await expect(chips(page)).toHaveCount(0, { timeout: 10_000 });
   await expect.poll(async () => (await sendOps()).map((c) => c.op)).toEqual(["chat.attach", "chat.attach", "chat.attach", "chat.send"]);
 });
@@ -243,4 +253,27 @@ test("Attach as file with twenty files already in the box makes no file and keep
   await expect(page.getByTestId("attach-error")).toHaveCount(0);
   await expect(page.getByTestId("attach-many")).toHaveText(/^20 files · \d/);
   await expect(chips(page).filter({ hasText: "message.txt" })).toHaveCount(1);
+});
+
+test("Attach as file pressed in the task after a file was added counts that file too, so the box never holds a twenty-first", async ({ page }) => {
+  await dropMany(page, 19);
+  await expect(page.getByTestId("attach-many")).toHaveText(/^19 files · \d/);
+  const box = page.getByTestId("composer");
+  const words = "a".repeat(20_001);
+  await box.fill(words);
+  await expect(page.getByTestId("composer-as-file")).toBeVisible();
+  // One task, so the box has not drawn between the two: the twentieth file dropped, and Attach as file pressed on what the box drew before it
+  await page.evaluate(() => {
+    const d = new DataTransfer();
+    d.items.add(new File(["twentieth"], "f20.txt", { type: "text/plain", lastModified: 1020 }));
+    const pane = document.querySelector(".pane")!;
+    for (const type of ["dragenter", "dragover", "drop"]) pane.dispatchEvent(new DragEvent(type, { dataTransfer: d, bubbles: true, cancelable: true }));
+    document.querySelector<HTMLButtonElement>("[data-testid=composer-as-file]")!.click();
+  });
+  // the twenty are the twenty: no file was made for the words (it would have been the twenty-first), and they are still in the box
+  await expect(page.getByTestId("attach-many")).toHaveText(/^20 files · \d/);
+  await expect(page.getByTestId("attach-error")).toHaveText("Over 20 files");
+  await expect(box).toHaveValue(words);
+  await expect(page.getByTestId("send")).toBeDisabled();
+  expect(await sendOps()).toEqual([]);
 });

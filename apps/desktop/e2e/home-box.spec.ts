@@ -146,6 +146,35 @@ test.describe("Home's box is the chat's own", () => {
     expect((await sentToBuddy(page)).filter((i) => i?.kind === "send")).toEqual([]);
   });
 
+  // item 324: Drafts holds what a chat's draft holds, 20,000 characters as the box counts them, and a box keeps a paste past that whole
+  test("Cmd+S does not take words past what a draft holds: they stay in the box with the reason, and nothing goes to Drafts", async ({ page }) => {
+    const words = "a".repeat(20_001);
+    await homeAsk(page).fill(words);
+    await homeAsk(page).press("ControlOrMeta+s");
+    await expect(box(page).getByTestId("attach-error")).toHaveText("Not put aside · Too long for Drafts to keep. Shorten it first.");
+    // the box was not emptied, so the end of the words was not lost with it
+    await expect(homeAsk(page)).toHaveValue(words);
+    await expect(page.getByTestId("home-drafts")).toHaveCount(0);
+    // as many as a draft holds are put aside, whole, by the same press
+    await homeAsk(page).fill("a".repeat(20_000));
+    await homeAsk(page).press("ControlOrMeta+s");
+    await expect(homeAsk(page)).toHaveValue("");
+    await expect(box(page).getByTestId("attach-error")).toHaveCount(0);
+    await expect(page.getByTestId("home-draft")).toHaveCount(1);
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue("a".repeat(20_000));
+  });
+
+  test("Cmd+S keeps whole the words the box takes whole: 12,000 emoji are 12,000 characters to the box, though 24,000 UTF-16 units", async ({ page }) => {
+    const emoji = "\u{1F600}".repeat(12_000);
+    await homeAsk(page).fill(emoji);
+    await homeAsk(page).press("ControlOrMeta+s");
+    await expect(homeAsk(page)).toHaveValue("");
+    await expect(box(page).getByTestId("attach-error")).toHaveCount(0);
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue(emoji);
+  });
+
   test("a suggestion fills the box once: sent, and Home left and shown again, the box is empty", async ({ page }) => {
     // the starter cards under the box (item 324) are Home's suggestions
     const chip = page.getByTestId("nc-starter").first();
@@ -287,7 +316,12 @@ test.describe("Home's box is the chat's own", () => {
     await openChat(page, "nam", "Nam");
     await expect(box(page)).toHaveCount(0);
     await release(page, "newThread");
-    // the send went: neither the words typed nor the file's are left as the draft
+    // the send went, and with the file: the thread it made opens with the words as its first message and message.txt in it. Waiting for
+    // that is what makes the draft below the draft of a send that went, and not of one that never did
+    const first = page.getByTestId("thread-chat").getByTestId("bubble-user").first();
+    await expect(first).toContainText("Summarise it");
+    await expect(first.getByTestId("sent-files")).toContainText("message.txt");
+    // so neither the words typed nor the file's are left as the draft
     await expect.poll(() => homeDraft(page)).toBe("");
     await page.getByTestId("menu-new").click();
     await homeOpen(page);

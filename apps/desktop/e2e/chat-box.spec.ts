@@ -291,6 +291,26 @@ test.describe("Manut's chat in Practice", () => {
     await expect(page.getByTestId("attach-chip")).toContainText("message.txt");
   });
 
+  test("the field is fitted again when the window is made shorter or taller, with the words as they were (item 324)", async ({ page }) => {
+    const field = page.getByTestId("composer");
+    const drawn = () => field.evaluate((e) => ({ height: (e as HTMLTextAreaElement).style.height, overflow: (e as HTMLTextAreaElement).style.overflowY }));
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    // more lines than any cap holds: the field is as tall as the cap, 40% of the window, and scrolls inside it
+    await field.fill(Array.from({ length: 80 }, (_, i) => `line ${i + 1}`).join("\n"));
+    await expect.poll(drawn).toEqual({ height: "400px", overflow: "auto" });
+    // the window made shorter changes the cap and not the words: the field comes down to it
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await expect.poll(drawn).toEqual({ height: "240px", overflow: "auto" });
+    // and taller: it goes up to the new cap, since the words are still more than it holds
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect.poll(drawn).toEqual({ height: "360px", overflow: "auto" });
+    // a window so tall that the words fit under the cap: the field is as tall as they are, with nothing to scroll
+    await field.fill("one line");
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await expect.poll(async () => (await drawn()).overflow).toBe("hidden");
+    expect(parseInt((await drawn()).height)).toBeLessThan(100);
+  });
+
   /** A paste past the limit, made a file by Attach as file: the box is empty again and the file is a chip above it. */
   async function pasteAsFile(page: Page, letter: string) {
     const field = page.getByTestId("composer");

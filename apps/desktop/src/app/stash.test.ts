@@ -148,6 +148,28 @@ describe("keeping and dropping a draft with its files", () => {
     expect(stashed()).toEqual([]);
   });
 
+  // item 324: the box counts code points, so a text it takes whole must be kept whole here, across a restart too
+  it("keeps whole a text the box takes whole: 12,000 emoji are 24,000 UTF-16 units and one each to the box", async () => {
+    const w = world();
+    const emoji = "\u{1F600}".repeat(12_000);
+    const d = (await stashDraft({ text: emoji, from: "kami" }))!;
+    expect(d.text).toBe(emoji);
+    reloadStash();
+    expect(stashed()[0].text).toBe(emoji);
+    expect(JSON.parse(w.store.get(STASH_KEY)!)[0].text).toBe(emoji);
+  });
+
+  it("cuts at the 20,000th code point, as a chat's draft is cut, and never in the middle of a pair", async () => {
+    world();
+    const emoji = "\u{1F600}";
+    const d = (await stashDraft({ text: emoji.repeat(20_001), from: "kami" }))!;
+    // 20,000 emoji of two units each: the cut falls between two of them, never between the halves of one
+    expect(d.text).toBe(emoji.repeat(20_000));
+    expect(d.text.length).toBe(40_000);
+    // a list saved with more than that is read back cut the same way
+    expect(parseStash(JSON.stringify([{ ...d, text: emoji.repeat(20_001) }]))[0].text).toBe(emoji.repeat(20_000));
+  });
+
   it("a sixth lets the oldest go with an Undo; Undo brings it back, files and all", async () => {
     const w = world();
     const first = (await stashDraft({ text: "oldest", files: [out("a.png", "A")], from: "kami" }, 1))!;
