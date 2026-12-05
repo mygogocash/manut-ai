@@ -37,6 +37,17 @@ const byId = (p: KeptLanesProps, id: string) => drawn(KeptLanesView(p)).filter((
 const html = (p: KeptLanesProps) => renderToString(createElement(KeptLanesView, p));
 const press = (p: KeptLanesProps, id: string) => (byId(p, id)[0].props.onClick as () => void)();
 
+/** A button held by work in flight, as the kit draws one (packages/ui-kit, `Button` with `busy`): still in the tab order, so a keyboard
+ *  user who pressed it keeps their place, marked busy for a screen reader, and refusing a second press itself. The browser's own
+ *  `disabled` would take it out of the tab order, and the focus with it (CodeRabbit on #476). */
+function heldByWork(button: ReactElement<Record<string, unknown>>, pressed: ReturnType<typeof vi.fn>) {
+  expect(button.props.disabled).toBeUndefined();
+  expect(button.props["aria-busy"]).toBe(true);
+  expect(button.props["aria-disabled"]).toBe(true);
+  (button.props.onClick as (e: { preventDefault: () => void }) => void)({ preventDefault: vi.fn() });
+  expect(pressed).not.toHaveBeenCalled();
+}
+
 afterEach(() => setLang("en"));
 
 describe("Kit's folders kept", () => {
@@ -110,7 +121,13 @@ describe("Kit's folders kept", () => {
     // the row's Remove closes an open panel
     press(p, "kept-remove");
     expect(p.onCancel).toHaveBeenCalled();
-    expect(byId(props({ open: opened({ busy: true }) }), "kept-confirm-remove")[0].props.disabled).toBe(true);
+    // while the removal runs the press is the kit's busy button: it keeps its place in the tab order and takes no second press
+    const running = props({ open: opened({ busy: true }) });
+    heldByWork(byId(running, "kept-confirm-remove")[0], running.onConfirm as ReturnType<typeof vi.fn>);
+    // and idle it is a plain press, neither busy nor held
+    const idle = byId(p, "kept-confirm-remove")[0];
+    expect(idle.props["aria-busy"]).toBeUndefined();
+    expect(idle.props["aria-disabled"]).toBeUndefined();
   });
 
   it("says when what is in it changed since, when it could not be removed, and when the branch stayed", () => {
@@ -247,8 +264,10 @@ describe("Kit's folders kept: several in one go and past the newest twenty (item
     expect(p.onBatchConfirm).toHaveBeenCalledTimes(1);
     press(p, "kept-batch-cancel");
     expect(p.onBatchCancel).toHaveBeenCalledTimes(1);
-    // the press is off while it runs
-    expect(byId(props({ batch: { ...batch, busy: true } }), "kept-batch-remove")[0].props.disabled).toBe(true);
+    // the press is the kit's busy button while it runs: in the tab order, marked busy, and it takes no second press
+    const running = props({ rows: [kept(), other], batch: { ...batch, busy: true }, onBatchConfirm: vi.fn(), onBatchCancel: vi.fn() });
+    heldByWork(byId(running, "kept-batch-remove")[0], running.onBatchConfirm as ReturnType<typeof vi.fn>);
+    expect(byId(p, "kept-batch-remove")[0].props["aria-busy"]).toBeUndefined();
   });
 
   it("says how many went and how many stayed, even when the list is now empty", () => {

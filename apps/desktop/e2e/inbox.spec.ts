@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -117,7 +117,7 @@ for (const theme of ["light", "dark"] as const) {
     test("the Working group is off by default; on, a working chat waits there and is back on top when it finishes", async ({ page }) => {
       await begin(page, theme);
       // off by default: Settings says so, and a working chat stays in Recent
-      await page.getByTestId("nav-settings").click();
+      await settingsFromMenu(page);
       await expect(page.getByTestId("set-inbox")).toBeVisible();
       await expect(page.getByTestId("set-working")).toHaveAttribute("aria-checked", "false");
       await turn(page, "The spring launch teaser", true);
@@ -177,7 +177,7 @@ for (const theme of ["light", "dark"] as const) {
 
     test("a chat quiet for three days settles by itself, says why, and is back when opened", async ({ page }) => {
       await begin(page, theme);
-      await page.getByTestId("nav-settings").click();
+      await settingsFromMenu(page);
       await expect(page.getByTestId("set-quiet-days")).toBeVisible();
       await page.getByTestId("set-inbox").scrollIntoViewIfNeeded();
       await shot(page, `settle-settings-${theme}`);

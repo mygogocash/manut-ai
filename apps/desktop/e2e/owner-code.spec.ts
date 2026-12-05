@@ -9,6 +9,7 @@
 // The codes here are made up, in the API's alphabet (Crockford base 32), and name nobody's account.
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
+import { settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 /** Where the page's clock starts, and from where it runs on: Thursday 3 December 2026, 03:00 UTC. */
@@ -49,7 +50,7 @@ test.beforeEach(async ({ page }) => {
 /** Settings › People as a person gets there: the account row, then People under Shop. `ready` is what the page shows once it has read. */
 async function openPeople(page: Page, ready: string) {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-people").click();
   await expect(page.getByTestId(ready)).toBeVisible();
   await expect(page.getByTestId("people-code")).toBeVisible();

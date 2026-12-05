@@ -220,9 +220,15 @@ describe("the panel", () => {
     const [again] = byId(busy, "running-stop", onStop);
     expect(again.props["aria-busy"]).toBe(true);
     expect(again.props["aria-disabled"]).toBe(true);
-    (again.props.onClick as () => void)();
+    // the kit's busy button refuses the press itself: it cancels the click's default and never calls the page
+    const refused = vi.fn();
+    (again.props.onClick as (e: { preventDefault(): void }) => void)({ preventDefault: refused });
+    expect(refused).toHaveBeenCalledTimes(1);
     expect(onStop).toHaveBeenCalledTimes(1);
     expect(html(busy)).toContain("Stopping");
+    // and it is the kit's secondary button, not the old one
+    expect(html(busy)).toMatch(/<button[^>]*data-testid="running-stop"[^>]*class="k-btn"/);
+    expect(html(busy)).not.toContain('class="btn"');
   });
 
   it("says when a command would not stop", () => {

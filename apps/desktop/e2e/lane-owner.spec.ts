@@ -8,7 +8,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, openSettings } from "./start";
+import { openCode, openSettings, settingsFromMenu } from "./start";
 
 const ROOT = "/home/you/code/northlight-portal";
 const REPO = "you/northlight-portal";
@@ -215,7 +215,7 @@ test.describe("the main window's lane", () => {
       await button(page).click();
       await panel(page).getByTestId("review-ask-button").click();
       await expect(panel(page).getByTestId("review-ask")).toBeVisible();
-      await page.getByTestId("nav-settings").click();
+      await settingsFromMenu(page);
       await expect(page.getByTestId("settings-view")).toBeVisible();
       await expect.poll(async () => page.evaluate(async () => {
         const host = ((await import(/* @vite-ignore */ "/src/sessions/host.ts" as string)) as { getHost(): { asks: Map<string, { state: string }> } }).getHost();

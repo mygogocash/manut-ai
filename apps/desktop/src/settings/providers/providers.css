@@ -59,6 +59,11 @@
 .prov-ver {
   font-family: var(--mono);
 }
+/* item 260b: a version older than the one Manut AI was checked with, in the same quiet warning colour as "Not signed in" */
+.prov-ver.old,
+.prov-old {
+  color: var(--warn, var(--ink));
+}
 .prov-s {
   font-size: var(--fs-13);
   color: var(--aui-muted);

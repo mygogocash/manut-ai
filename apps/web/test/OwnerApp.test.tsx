@@ -121,6 +121,15 @@ describe("signing in", () => {
     fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "111111" } });
     expect(await screen.findByText("That code does not match. 2 tries left. Check the newest email from Manut AI.")).toBeTruthy();
   });
+
+  it("keeps the owner's app in English whatever language the browser is set to, though the link pages follow the browser", async () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["th-TH", "ja"]);
+    const { api } = twoShops({ webShops: async () => ({ signedIn: false, emailSignIn: true }) });
+    renderWithApi(<OwnerApp />, api);
+    expect(await screen.findByLabelText("Email")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send code" })).toBeTruthy();
+    expect(document.documentElement.lang).not.toBe("th");
+  });
 });
 
 describe("what waits across the workspaces", () => {

@@ -1,8 +1,14 @@
 import { inTauri } from "../lib/tauri";
+import { sha256Hex } from "../runtime/http/sha256";
+import { allowancesOf, type Allowances } from "./allow";
 // Where the workflow files are read (item 77b). In the desktop app: the shell's `workflows_read`, which reads `~/.manut/workflows/`
 // and never changes a file there, `workflows_write` (item 271), which only ever adds a new file, and `workflows_folder`, which makes the folder for Show folder (src-tauri/src/workflows.rs). In a plain
 // browser (dev, e2e against the mock bridge) there is no shell: a mock lists the files a test puts in
 // `window.__manutMockWorkflows`.
+//
+// Item 235: what the person allowed is kept by the shell too (`workflows_allowed`, `workflows_allow`, `workflows_disallow`),
+// in its own file, and the page only asks: the shell reads a file again and checks its project itself before it keeps an
+// allowance (allow.ts).
 
 /** One file as the shell lists it: its text, or why it did not read it. */
 export interface ShellFile {
@@ -42,6 +48,20 @@ export function readProjectCheck(v: unknown): ProjectCheck {
   return { why: projectWhy(o.why) };
 }
 
+/** Item 235: why the shell kept no allowance. `changed`: the file is not now the text whose digest the page sent, or not a file
+ *  the folder lists; the project's own reason; `unkept`: the shell could not keep it (its record is a link, or could not be
+ *  written), or said something this page does not know. */
+export type AllowWhy = "changed" | ProjectWhy | "unkept";
+export type AllowAnswer = { ok: true } | { ok: false; why: AllowWhy };
+
+/** A shell's refusal of Allow as a reason; one this page does not know is `unkept`, which allows nothing. */
+export function allowWhy(e: unknown): AllowWhy {
+  const code = e instanceof Error ? e.message : typeof e === "string" ? e : "";
+  if (code === "changed") return "changed";
+  const why = projectWhy(code);
+  return why === "unchecked" ? "unkept" : why;
+}
+
 /** Why the shell did not write a new workflow file (item 271); anything it says that is not here is `unwritable`. */
 export type WriteWhy = "name" | "too_big" | "link" | "exists" | "unwritable";
 export type WriteResult = { ok: true; path: string } | { ok: false; why: WriteWhy };
@@ -64,6 +84,15 @@ export interface WorkflowsHost {
   folder(): Promise<string>;
   /** Item 91: whether `project` is a folder a run may start in, as the disk has it now. */
   project(project: string): Promise<ProjectCheck>;
+  /** Item 235: what the person allowed, as the shell keeps it. Rejects when the shell cannot read its record: nothing is then
+   *  allowed. */
+  allowed(): Promise<Allowances>;
+  /** Item 235: "Allow this workflow to run", kept by the shell only as it checks it: `file` as the folder holds it now must be
+   *  the text whose digest is `digest`, and `project` (the file's, as the page read it) a folder a run may start in, whose real
+   *  path is what is kept. */
+  allow(file: string, digest: string, project: string): Promise<AllowAnswer>;
+  /** Item 235: "Stop allowing". Rejects when the shell could not change its record, which may then still hold the allowance. */
+  disallow(file: string): Promise<void>;
 }
 
 const STATES: readonly FolderState[] = ["ok", "missing", "link", "unreadable"];
@@ -113,6 +142,23 @@ export class TauriWorkflowsHost implements WorkflowsHost {
       return { why: projectWhy(e) };
     }
   }
+  async allowed(): Promise<Allowances> {
+    const { invoke } = await this.core();
+    return allowancesOf(await invoke<unknown>("workflows_allowed"));
+  }
+  async allow(file: string, digest: string, project: string): Promise<AllowAnswer> {
+    const { invoke } = await this.core();
+    try {
+      await invoke<unknown>("workflows_allow", { file, digest, project });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, why: allowWhy(e) };
+    }
+  }
+  async disallow(file: string): Promise<void> {
+    const { invoke } = await this.core();
+    await invoke<unknown>("workflows_disallow", { file });
+  }
 }
 
 /** What `window.__manutMockWorkflows` gives a test (mock host only). */
@@ -125,6 +171,11 @@ export interface MockWorkflowsControl {
   /** What the stand-in shell says of a project folder; one not named here is its own real path when the stand-in sessions shell
    *  knows it as a repository (`__manutBranches`, as src/sessions/host.ts's mock), else not a repository. */
   projects?: Record<string, ProjectCheck>;
+  /** Item 235: what the stand-in shell keeps of the person's allowances, as its own file would hold them, by file. */
+  allowed?: Allowances;
+  /** Item 235: the stand-in shell cannot read or write that record (a link stands where it should be): nothing is allowed, and
+   *  neither Allow nor Stop allowing changes it. */
+  allowBroken?: boolean;
 }
 
 type MockGlobals = { __manutMockWorkflows?: MockWorkflowsControl; __manutBranches?: Record<string, string> };
@@ -163,6 +214,26 @@ export class MockWorkflowsHost implements WorkflowsHost {
   async folder() {
     if (this.control.state === "missing") this.control.state = "ok";
     return this.control.path;
+  }
+  async allowed(): Promise<Allowances> {
+    if (this.control.allowBroken) throw new Error("allow_store");
+    return allowancesOf(this.control.allowed ?? {});
+  }
+  /** As the shell keeps an allowance: the file as the folder holds it now, hashed here, and the project checked here. */
+  async allow(file: string, digest: string, project: string): Promise<AllowAnswer> {
+    if (this.control.allowBroken) return { ok: false, why: "unkept" };
+    const f = this.control.state === "ok" ? this.control.files.find((x) => x.name === file) : undefined;
+    if (typeof f?.text !== "string" || sha256Hex(f.text) !== digest) return { ok: false, why: "changed" };
+    const check = await this.project(project);
+    if ("why" in check) return { ok: false, why: check.why };
+    this.control.allowed = { ...this.control.allowed, [file]: { digest, project: check.real, at: Date.now() } };
+    return { ok: true };
+  }
+  async disallow(file: string): Promise<void> {
+    if (this.control.allowBroken) throw new Error("allow_store");
+    const next = { ...this.control.allowed };
+    delete next[file];
+    this.control.allowed = next;
   }
 }
 

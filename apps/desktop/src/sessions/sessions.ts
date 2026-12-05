@@ -35,6 +35,7 @@ import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./t
 import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
+import { foldJournal, journalHeldIds, olderThan } from "./journalFold";
 import { getHost, type ChatEvent, type ChatInput, type HeldChat, type PastChat, type SessionHost } from "./host";
 import { heldByCore, noticeEvent } from "./turnNotice";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
@@ -94,6 +95,7 @@ import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
 import { folderGroups, getFolderPrefs, orderFolders, pathKey } from "./folders";
 import { broughtBackNote, REWINDS, rewoundNote, TurnBook, turnTitle } from "./rewind";
 import { NO_RULES, signedOutSaid, errText } from "./sessionErrors";
+import { reportSignin, reportTurnSignin } from "./providerSignins";
 import { accountFor, TERM_REOPENS, termComesBack } from "./sessionPure";
 export { ACCOUNT_CLI, accountFor } from "./sessionPure";
 import { readRecent, readTitles, titleKey, TITLED, readOpens } from "./sessionBooks";
@@ -438,12 +440,23 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }
       // the project's own choices where it set them (item 99), every project's elsewhere
       const ws = worktreeSettings(r.cwd);
-      const plan = planLaneBranch({ title: r.title || r.promptTitle || "", current, prefix: ws.prefix });
-      if (plan.kind === "none") return false;
-      // a workflow's lane made with nobody there is the app's own doing (item 114): the shell reads the repository's config first
-      const start = { ...startOf(ws), ...(r.laneSource ? { source: r.laneSource } : {}), ...(unattended.has(id) ? { unattended: true } : {}) };
+      const title = r.title || r.promptTitle || "";
+      const plan = planLaneBranch({ title, current, prefix: ws.prefix });
+      // a workflow's lane is asked of the shell even when no branch could be read (item 235, CodeRabbit on #280): a project
+      // swapped since its run checked it, for a link leading nowhere, has none either, and only the shell's own look tells that
+      // from a folder that is no repository (`swapped`). No answer but a lane starts anything
+      if (plan.kind === "none" && !r.workflow) return false;
+      // a workflow's lane made with nobody there is the app's own doing (item 114): the shell reads the repository's config first.
+      // And every workflow's lane is made only from the folder its run checked (item 235): its cwd is that folder's real path,
+      // which the shell looks at again once git has made the lane's folder
+      const start = {
+        ...startOf(ws),
+        ...(r.laneSource ? { source: r.laneSource } : {}),
+        ...(unattended.has(id) ? { unattended: true } : {}),
+        ...(r.workflow ? { checked: r.cwd } : {}),
+      };
       if (machineStarts.get(id)?.()) return false;
-      const made = await host.laneWorktree(r.cwd, plan.names, start);
+      const made = await host.laneWorktree(r.cwd, plan.kind === "make" ? plan.names : laneBranchNames(title, 9, ws.prefix), start);
       if (!rec(id)) {
         // closed while its folder was made: the folder goes as a close takes it (nothing is in it yet)
         void letLaneGo({ name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree }, r.cwd);
@@ -477,6 +490,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (r.laneSource) patchRec(id, { error: tr("lane.from.failed", { error: code }) });
       // the repository's own config names a program or another address, and nobody is there (item 114): the run says which
       if (unattended.has(id) && code.startsWith("config:")) laneConfig.set(id, code.slice("config:".length));
+      // the project's folder was swapped for a link as the lane was made (item 235): the run says so
+      if (r.workflow && code === "swapped") laneSwapped.add(id);
       const key = keys.get(id);
       if (key && /^root_|^bad_root$/.test(code)) {
         store().dispatch({ type: "system.note", bot: key, text: `${tr("worktrees.root.chat")} ${tr(`worktrees.root.${code}` as Key)}`, now: Date.now() });
@@ -865,6 +880,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           const login = typeof ev.login === "string" ? ev.login : "";
           proc.noChat = tr("ss.signedOut", { agent: agentDef(agent).label, cmd: login });
           proc.signedOut = true;
+          // the + menu and Settings › Providers say so for an agent with no status command of its own (item 260b)
+          reportSignin(agent, false);
           patchLive(id, { signin: login });
           const key = keys.get(id);
           if (!key || !store().getState().chats[key]?.turn) endSignedOut(id, proc);
@@ -985,6 +1002,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           if (tasks && w) void noteChatPull(tasks, keys.get(id) ?? "", ev, { cwd: w.root, root: w.root, ...(w.home ? { home: w.home } : {}), ...(own ? { branch: own } : {}) }).catch(() => undefined);
         }
         if (ev.event === "turn.end") afterTurn(id, ev.outcome === "interrupted");
+        // a turn the agent answered says it is signed in, for the agents the app has no other way to ask (item 260b)
+        if (ev.event === "turn.end") reportTurnSignin(rec(id)?.agent ?? "", ev, proc.signedOut === true);
         // the files as the turn left them: what changes before the next turn reads as changed by hand (rewind.ts)
         if (ev.event === "turn.end") turns.afterTurn(id);
         // a turn began, the person's or the agent's own: the rewind before it can no longer be brought back
@@ -1147,6 +1166,23 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       patchRec(id, { status: "failed", error });
       tellEnd(id, "failed", { error });
     }
+  };
+
+  /** Item 217: put above session `id`'s chat the messages its journal holds from before the first one the chat shows, so a chat the
+   *  app started again draws the whole conversation and not only the snapshot's last 40 messages. The journal is the app's process's
+   *  (`session_core/journal.rs`), folded by the store's own reducer on a chat of its own (`journalFold.ts`); what goes above is
+   *  messages only, through `chat.older`, so nothing automatic runs. Ids keep the `r-` of a restored message, which a new run of the
+   *  agent never gives. A host with no journal, a read that fails, or a journal with nothing older changes nothing. */
+  const fillFromJournal = async (id: string) => {
+    if (!host.journalRead) return;
+    const got = await host.journalRead(id).catch(() => null);
+    const key = keys.get(id);
+    const chat = key ? store().getState().chats[key] : undefined;
+    if (!key || !chat || !got?.entries.length) return;
+    // every restore's prefix goes, however many restarts the message has been through (a restore keeps one, see `restore`)
+    const held = journalHeldIds(chat.messages.map((m) => m.id));
+    const older = olderThan(foldJournal(got.entries), held);
+    if (older.length) store().dispatch({ type: "chat.older", bot: key, messages: older.map((m) => ({ ...m, id: `r-${m.id}` })), older: null });
   };
 
   /** Take up chat `hostChat` of the app's own process, which the page before this one started for session `id` (item 213): its record
@@ -1625,7 +1661,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * have. `unattended` (item 114): nobody is there, so the shell reads the repository's own config before it makes anything;
    * when that names a program or another address the answer is `{ why: "config", setting }`, with nothing started either.
    * `still` (item 109) is asked after the branch is read and again before the agent starts: once it says no, no folder is
-   * made, or no agent starts in the one made, the session goes, and the answer is `withdrawn`.
+   * made, or no agent starts in the one made, the session goes, and the answer is `withdrawn`. `cwd` is the project's real
+   * path as the run checked it, and the shell makes the lane only from that folder as it still is (item 235): when it was
+   * swapped for a link meanwhile, nothing is made or started and the answer is `swapped`.
    */
   const startWorkflowLane = async (p: {
     agent: AgentId;
@@ -1635,7 +1673,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     unattended?: boolean;
     made?: (id: string) => void;
     still?: () => boolean;
-  }): Promise<"started" | "failed" | "no_lane" | "withdrawn" | { why: "config"; setting: string }> => {
+  }): Promise<"started" | "failed" | "no_lane" | "withdrawn" | "swapped" | { why: "config"; setting: string }> => {
     // an agent that cannot ask before a tool runs has no lane of the app's (item 139); the runner offers none, so this only holds
     if (!asksFirst(p.agent)) return "failed";
     const id = `s${++seq}`;
@@ -1663,11 +1701,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     });
     const setting = laneConfig.get(id);
     laneConfig.delete(id);
+    const swapped = laneSwapped.delete(id);
     if (withdrawn.delete(id)) {
       laneless.delete(id);
       return "withdrawn";
     }
-    if (laneless.delete(id)) return setting !== undefined ? { why: "config", setting } : "no_lane";
+    if (laneless.delete(id)) return setting !== undefined ? { why: "config", setting } : swapped ? "swapped" : "no_lane";
     const key = keys.get(id);
     if (started && key) store().dispatch({ type: "system.note", bot: key, text: tr("wf.lane.note", { name: p.workflow }), now: Date.now() });
     return started ? "started" : "failed";
@@ -2211,6 +2250,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Workflow lanes being made with nobody there (item 114), and, for those the shell refused, the setting it named. */
   const unattended = new Set<string>();
   const laneConfig = new Map<string, string>();
+  /** Item 235: workflow lanes the shell refused because their project's folder was not the one their run checked. */
+  const laneSwapped = new Set<string>();
   /** Item 109: workflow lanes whose run is asked at each wait of its start whether it is still wanted (a webhook's delivery whose
    *  address the person may stop meanwhile), and those it no longer was: they made no lane folder, or started no agent in the one
    *  made, and are gone. A lane with no such question starts as it always did. */
@@ -2593,6 +2634,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const again: { id: string; resume: string }[] = [];
     // chats the app's process still runs from the page before this one, taken up again (item 213)
     const takeUps: string[] = [];
+    // chats drawn again from the journal once the shell answers (item 217): every chat row but those taken up or kept, whose replay
+    // brings their history itself
+    const fills: string[] = [];
+    const opened: Promise<void>[] = [];
     // issue lanes that were waiting for a place when the app closed: they wait again, in their saved order (item 259)
     const waiting: (SavedQueued & { id: string })[] = [];
     // generic ACP agents the shell has not described yet (it answers after this): whether they continue by themselves
@@ -2739,10 +2784,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           for (const message of s.messages ?? []) localSeq = Math.max(localSeq, Number(/^local-[sa](\d+)$/.exec(message.id)?.[1]) || 0);
         }
         // fresh ids: the agent's own message ids start over in its new process
-        const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts }));
-        if (sentFiles.has(s.id)) void openWithFiles(s.id, s.model ?? "", msgs);
+        // one `r-` however many restarts: a message already restored once keeps the prefix it has, so its id still matches the journal's
+        const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id.replace(/^(?:r-)+/, "")}`, role: m.role, text: m.text, ts: m.ts }));
+        // the journal fill below waits for these, since it finds the chat in the store only once it was opened
+        if (sentFiles.has(s.id)) opened.push(openWithFiles(s.id, s.model ?? "", msgs));
         else openChat(s.id, s.model ?? "", msgs);
       }
+      if (mode !== "terminal" && !takeUp && !s.daemonKept) fills.push(s.id);
       if (takeUp) takeUps.push(s.id);
       else if (auto) again.push({ id: s.id, resume: (s.forkFrom ?? s.agentSession)! });
       if (termAuto) termAgain.add(s.id);
@@ -2781,6 +2829,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // the saved copies of sessions that are gone go; the ones kept show again in their bubbles
     const ids = list.map((r) => r.id);
     void ready().then(() => host.pruneFiles([...ids, ...draftFolders()]).catch(() => undefined));
+    // and the journals of sessions that are gone, then each chat kept is filled in from its own (item 217)
+    void ready().then(async () => {
+      await host.journalPrune?.(ids).catch(() => undefined);
+      await Promise.allSettled(opened);
+      await Promise.all(fills.map((id) => fillFromJournal(id)));
+    });
     // and the kept turns of sessions that are gone
     void ready().then(() => turns.prune(ids));
     // the kept history of terminals that are gone goes (the bottom panel's tabs keep theirs)
@@ -2840,6 +2894,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // for Resume, as every chat's did after a load before, and what the shell may still keep of it stops
         if (rec(id)?.status === "starting" && !procs.has(id)) patchRec(id, { status: "exited", exitCode: null, paused: true });
         chatNotContinuing(id);
+        // its history then comes from the journal, as for any chat the app started again (item 217)
+        void fillFromJournal(id);
         await closeKept(id);
       }));
     });

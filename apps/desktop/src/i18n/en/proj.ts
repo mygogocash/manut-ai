@@ -2,6 +2,8 @@ export const proj = {
   // New project on the Code page (item 100b, code/NewProject.tsx)
   "proj.new": "New project",
   "proj.newTip": "Make a new folder with git started in it, and list it here",
+  // the reason on the top bar's New project button while GitHub's step is working: closing the panel then would lose what it shows (CodeRabbit on #476)
+  "proj.hold": "New project is still working with GitHub. You can close it when it is done.",
   "proj.folder": "Folder",
   "proj.folderHint": "A new folder, or an empty one, in your home folder. Git starts in it, with nothing else added.",
   "proj.choose": "Choose…",
