@@ -99,11 +99,13 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       // A person who left Home while a send was still checking its files has kept nothing in Drafts (the send goes on and may go), so
       // nothing owns those words if the app then closes. This box stays their owner past its unmount: its close listener stays until
       // the check ends. A check that fails puts the words back as Home's draft (Composer `releaseFailed`), as it always did, and a
-      // send that went has emptied it. Home's draft is not in the restart snapshot, so the words a failed check put back are kept in
-      // Drafts before the listener goes, or a close after that would drop them (CodeRabbit, 5 Dec 2026); a send that went left nothing.
+      // send that went has emptied it. Home's draft is not in the restart snapshot, so while the words a failed check put back are
+      // still the draft and no new box holds it, the close listener stays attached: a close after that keeps them in Drafts instead
+      // of dropping them (CodeRabbit, 5 Dec 2026). They are not moved to Drafts at the end of the check, they stay Home's draft, where
+      // the next Home box finds them. A send that went left nothing, and a new box has its own listener, so those detach.
       if (checking.current) {
         afterCheck.current = () => {
-          if (mountedBoxes === 0) keep(false);
+          if (mountedBoxes === 0 && getDraft(HOME_BOX).trim()) return;
           detach();
         };
       } else {

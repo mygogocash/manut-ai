@@ -4,7 +4,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearDrafts, setDraft } from "../app/drafts";
+import { clearDrafts, getDraft, setDraft } from "../app/drafts";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { createStore } from "../state/store";
 import { HOME_BOX } from "./home";
@@ -58,7 +58,7 @@ describe("a Home box left during a file check", () => {
     expect(stash.stashDraft).not.toHaveBeenCalled();
   });
 
-  it("still stashes the restored words when no box replaced it", async () => {
+  it("leaves the restored words as Home's draft, and keeps them in Drafts only if the page then closes", async () => {
     act(() => root.render(draw()));
     const old = composer.props!;
     act(() => old.onSendingFiles(true));
@@ -66,6 +66,13 @@ describe("a Home box left during a file check", () => {
     await act(async () => root.render(null));
     await act(async () => {
       old.onSendingFiles(false);
+      await Promise.resolve();
+    });
+    // the words are Home's draft for the next box to find, not a Drafts row yet
+    expect(stash.stashDraft).not.toHaveBeenCalled();
+    expect(getDraft(HOME_BOX)).toBe("restored");
+    await act(async () => {
+      window.dispatchEvent(new Event("pagehide"));
       await Promise.resolve();
     });
     expect(stash.stashDraft).toHaveBeenCalledWith(expect.objectContaining({ text: "restored" }));
