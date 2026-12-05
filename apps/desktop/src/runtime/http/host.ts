@@ -274,7 +274,7 @@ const TEAM_CHANGES = new Set(["team.pause", "team.resume", "team.add", "team.rem
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is: a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
-const CHAT_WRITES = new Set(["chat.send", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
+const CHAT_WRITES = new Set(["chat.send", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
 
 export class HttpHost {
   readonly session: ApiSession;
@@ -535,6 +535,8 @@ export class HttpHost {
     if (!left.length) return;
     this.feeds?.drop(left.map((l) => l.shop));
     const was = this.snapshot;
+    // when the shop shown is one the person left, another is shown instead, and a file held at it is dropped as at a switch
+    if (left.some((l) => l.shop === (was?.viewing ?? this.viewing))) this.chat.dropFiles();
     for (const { shop, departure } of left) {
       const row = partOf(was, shop)?.shop ?? listed.find((r) => r.id === shop) ?? { id: shop, name: "", owner: "", role: "helper" as const };
       this.departed = [{ shop: row, departure }, ...this.departed.filter((d) => d.shop.id !== shop)];
@@ -965,6 +967,8 @@ export class HttpHost {
     const part = partOf(snapshot, shop);
     if (!snapshot?.shops || !part) throw notFound();
     if (snapshot.viewing === shop) return {};
+    // a file held for Manut's next message was attached at the shop shown until now, and never goes to another's chat
+    this.chat.dropFiles();
     this.viewing = shop;
     this.snapshot = this.atShops(snapshot.shops, snapshot.unreadable, snapshot.readAt);
     this.emit({ event: "shops.update", bot: TEAM });
@@ -984,6 +988,8 @@ export class HttpHost {
     if (p.template !== null && !isShopTemplateId(p.template)) throw new OpError("unknown_template", t("make.fail.unknown_template"));
     const made = await this.shopSessions.make({ name, ownerName, template: p.template });
     if (made.kind === "made") {
+      // the made shop is shown from now on, so a file held at the shop shown until now never goes to its chat
+      this.chat.dropFiles();
       this.viewing = made.shop.id;
       await this.refresh().catch(() => undefined);
       return { shop: made.shop, ...(made.teamWaits ? { teamWaits: true as const } : {}) };
@@ -1673,7 +1679,8 @@ export class HttpHost {
       // An answer to one of Buddy's first-week questions, with the owner session of the question's own shop (questions.ts, item 238a).
       "clarify.respond": (p) => (member(p), this.answerQuestion(p)),
       "chat.set_model": notYet,
-      "chat.attach": notYet,
+      // A text file held for Manut's next message, which `chat.send` names in `files` (chat.ts, item 238d). A member has no chat on the API.
+      "chat.attach": (p) => (member(p), p.bot === TEAM ? this.chat.attach(p) : notYet()),
       "folder.open": notYet,
       "folder.close": notYet,
       "folder.resume": notYet,

@@ -140,7 +140,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | --- | --- | --- |
 | Working on your plan: "Costs nothing from the AI budget." | Part (item 252): a working lane says it under its row; the model menu names "Your Claude Code plan" | `code/Lanes.tsx`, `sessions/SessionView.tsx` |
 | Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
-| Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`); Cursor and Antigravity too since item 260, from `sessions/providerSignins.ts` |
+| Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is; a Claude Code or Codex session offers Sign in, which starts the CLI's own login with fixed arguments and hears back only yes or no (item 260b); oh-my-pi, OpenCode, DeepSeek Harness and the ACP agents are marked from what their last chat said, else "sign-in unknown" (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`); Cursor and Antigravity too since item 260, from `sessions/providerSignins.ts`; `sessions/OnePressSignIn.tsx`, `src-tauri/src/agent_signin.rs` |
 | Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm). The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) but handed to no agent until slice b, so its section is off behind a Developer switch | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
 
 ### Watching it run
@@ -2050,7 +2050,22 @@ another's files or the developer's folder.
   ignores (`node_modules`, build output, `.env`) is copied or linked: a link would let the lane's install write into the
   developer's folder, and a copy could be of other versions than the lane's lock file says. One named exception (item 72,
   `src-tauri/src/lane_config.rs`): the project's own agent settings that git does not hold, so the agent in the lane has the
-  same MCP servers, skills, commands and local settings as in the project. See [MCP servers and skills](#mcp-servers-and-skills). No hook runs while a folder is made or
+  same MCP servers, skills, commands and local settings as in the project. See [MCP servers and skills](#mcp-servers-and-skills).
+  Since item 257 that is every agent's that keeps them in the project, not only Claude Code's and Codex's: Gemini CLI's
+  (`GEMINI.md`, `.gemini/settings.json`, `.gemini/commands`, `.gemini/skills`) and OpenCode's (`opencode.json(c)`,
+  `.opencode/opencode.json(c)`, `.opencode/skills`, `.opencode/commands`, `.opencode/agents`), each where its own
+  documentation names it. OpenCode's plugins and tools stay (programs whose packages a lane does not have), and so does
+  `.gemini/.env`, as every `.env` does. A copy gives the agent in the lane nothing it would not have in the developer's
+  folder: it is held at the agent's start as the developer's own file is (OpenCode's `OPENCODE_DISABLE_PROJECT_CONFIG` in a
+  chat, item 233's `project_files.rs` for the agents it covers), and Gemini's project settings are as open in a lane as
+  in the developer's folder (the table under "The other agents, by agent": whether its folder trust holds under `--acp`
+  is not documented). A skill that is a link (to a folder of skills shared
+  between projects) or a nested repository (a skill cloned into the skills folder) comes resolved: its plain files are
+  copied under the skill's name, never the link and never the nested repository's `.git`, read with no git (a nested
+  repository's own config could name a program git would run) and no link followed inside it. It comes only when the
+  folder it resolves to has a `SKILL.md` of its own and is not the project or a folder above it, and whole or not at all
+  (1 MiB a file, the lane's limits of 200 files and 8 MiB in all); a name starting with `.` (`.git`, `.env`),
+  `node_modules`, a link inside it and anything six folders down are left out. Any other link still stays. No hook runs while a folder is made or
   removed (git's `core.hooksPath` points at a folder that is never made), so nothing a project sets up on checkout (an
   install, a generated file) happens by itself. The chat says it as the lane starts: where Kit works, how many of the
   developer's changed files did not come along, and that nothing is installed there yet. The app installs nothing; Kit may,
@@ -3055,18 +3070,24 @@ user settings. Not confirmed by running Claude Code: whether a folder's local-sc
 connect (the SDK page says the file is always read), and whether output styles or Claude Code workflows in the project are
 held by the source list (neither can run a program or allow a tool on its own).
 
-**The other agents, by agent.** Each one's project files read from its own help and documentation (no agent was run):
+**The other agents, by agent.** Each one's project files read from its own help and documentation (no agent was run).
+Since item 233 one module, `src-tauri/src/project_files.rs`, decides for each agent it holds, called from the one chat start
+every chat and lane's chat passes (`agent_chat::live`): a **switch** that leaves the project's files out, or, where the agent
+has none, a **refusal** of a folder that holds them, which names what it found and points to a terminal session of that agent,
+where it asks its own questions (`ss.projectFiles`). The third way, a **guard**, is Kit's dial: a change to any of these agents'
+folders asks at every level (`src/code/command/protected.ts`). Nothing new is asked: approvals still settle once through
+approval-core. Adding an agent is one row of `project_files::ROWS`.
 
 | Agent | Project files that can allow a tool or run a program | Switch | Here |
 | --- | --- | --- | --- |
-| Codex | `.codex/config.toml` (approval, sandbox, MCP servers, hooks), loaded only for a project the person trusted in Codex | none that leaves out the project layer; `-c` sets single keys | the thread's mode is named (above). Open: a project the person trusted in Codex still starts its MCP servers and hooks |
+| Codex | `.codex/config.toml` (approval, sandbox, MCP servers, hooks), `.codex/hooks.json` and exec policies, each `.codex` folder from the session's up to the project root a layer "loaded but disabled when untrusted" (its source, `codex-rs/config/src/loader/mod.rs`) | `-c projects={...}`: each folder's own trust entry is read first, from the configuration merged with `-c` before trust is decided | item 233: every chat starts with `-c projects={'<folder>'={trust_level='untrusted'},...}` for every folder from its own up, as given and as its real path, for that session alone (the person's `config.toml` is not written), so a project they trusted brings no config, MCP servers, hooks or exec policies into an app chat; a path with `'` or a control character refuses. The thread's mode is named (above) |
 | OpenCode | `opencode.json(c)`, `.opencode/` (permissions, MCP servers, plugins, formatters, agents) | `OPENCODE_DISABLE_PROJECT_CONFIG` | on (above) |
 | Gemini CLI | `.gemini/settings.json` (`tools.allowed`, `general.defaultApprovalMode`, MCP servers, hooks), `.gemini/.env`, `.env` | folder trust (`security.folderTrust.enabled`), which the documentation calls both off and on by default; nothing found that leaves out project settings and keeps the person's | open: whether trust holds under `--acp` is not documented |
-| Qwen Code | `.qwen/settings.json` (`permissions.allow`, `tools.approvalMode`, MCP servers, hooks) | folder trust, off by default | open (not installed here) |
+| Qwen Code | `.qwen/settings.json` (`permissions.allow`, `tools.approvalMode`, MCP servers, hooks) | folder trust, off by default ("every folder counts as trusted"), and only the person's or the system's settings turn it on | item 233: a folder from the chat's up to the project's top (never the home folder) whose `.qwen` holds anything refuses the chat; a plain `.env` is left to Qwen, which refuses its own loader variables from it |
 | Kimi Code | none found: its hooks are user-level only ("there is no project-level hook file") | none needed for hooks | open for MCP and permission files (not installed here) |
 | Copilot CLI | `.github/copilot/settings.json`, part of `.claude/settings.json`, `.github/hooks/*.json` (after workspace admission), `.mcp.json` and `.github/mcp.json` | none found | open (not installed here) |
 | Cline | `.cline/hooks/`, `.clinerules` | none found (`--hooks-dir` only adds) | open |
-| Cursor | `.cursor/cli.json` (`permissions.allow`), `.cursor/hooks.json` (needs workspace trust), `.cursor/mcp.json` (needs approval) | none found; `--trust` is the opposite and is refused | open |
+| Cursor | `.cursor/cli.json` (`permissions.allow`), `.cursor/hooks.json` (needs workspace trust), `.cursor/mcp.json` (needs approval) | none found; `--trust` is the opposite and is refused | item 233: a folder from the chat's up to the project's top (never the home folder) holding any of the three refuses the chat; `.cursor/rules`, words only, stays |
 | Antigravity | not read: its hooks, MCP and project pages were not reached | `--include-default-customizations=false` is untested | open |
 | Grok | `.grok/config.toml` (`[permission]` rules, MCP servers, plugins, and `[env]` in a trusted folder), `.claude/settings.json` and `.claude/settings.local.json` up to the repository's root (permission rules, `defaultMode`), `.mcp.json`, and hooks, project skills and `AGENTS.md` after folder trust | folder trust (`--trust`, `GROK_FOLDER_TRUST`), whose `0` lets all of them in and is refused as a variable; none found that leaves out a project's permission rules | a `defaultMode` that skips asks refuses the start (item 101b); a project's allow rules: open |
 | pi | `.pi/extensions` (code), `.pi/settings.json` (`packages`, `extensions`), loaded after project trust (`defaultProjectTrust`, agent-folder settings only) | none for the rpc mode found | no app-started chat, lane or terminal since item 170; a person's own typing in a Shell row is unchanged |
@@ -3852,9 +3873,8 @@ and a closed lane's conversation in the + menu (Left for later).
   oh-my-pi's accounts (it has none, and pi's went with item 170), and every added account on Windows; the lists of OpenCode,
   Cursor and oh-my-pi on Settings › MCP and Skills (Gemini CLI's and Grok's are there since item 261; each of these reads its own
   files in its own format, which a Mac that has the program must confirm first: see the Settings bullet above for what was
-  looked at); whether Codex, Gemini or Grok connected a server; project files of the other agents
-  (Gemini's `.gemini/`, OpenCode's) in a lane; a skill that is a link, or a nested repository, in the developer's folder,
-  which a lane leaves behind.
+  looked at); whether Codex, Gemini or Grok connected a server. (Gemini's and OpenCode's project files in a lane, and a
+  skill that is a link or a nested repository, come since item 257.)
 - The dial for a session in its own terminal: the shell starting the agent with the permission mode and allowed
   commands the dial gives (Claude Code's `--permission-mode` and `--allowedTools`). That is Rust, and it widens the
   shell's fixed list of arguments, so it wants its own review.
@@ -3868,7 +3888,8 @@ and a closed lane's conversation in the + menu (Left for later).
 - Rewind for a session in its own terminal, or with an agent other than Claude Code and Codex: the first sends no message
   through the app, and the others have no rewind of their own.
 - Bringing the developer's uncommitted changes into a new lane's folder, or asking first: today none come along, and the
-  chat says how many did not.
+  chat says how many did not (left by item 257's first slice; "Try another way from here", item 157, already makes a lane
+  from a folder's current files, and is the path to reuse).
 - Codex in a lane's folder: a worktree keeps its git data in the developer's repository, outside the folder, so a `git
   commit` that Codex runs inside its workspace sandbox may be refused there and ask to run outside it. Not tried with a real
   Codex.
@@ -4567,3 +4588,41 @@ Built on 4 Dec 2026, with its calls in `docs/decisions/251e-owner-code-page.md`.
 - **Not built here.** The lane in the owner's view (251b, 251c), the owner's button (251d), asking Kit from Home (251f) and the host's
   read and rule (251g, 251h) are rows of their own. The header comment of `src/code/codeView.ts` still says that nothing reads the view,
   and is left for one edit after the rows beside this one have landed.
+
+## The Code room (item 328)
+
+Built on 4 Dec 2026 for the chat-first redesign (`docs/design/redesign/flows/code.md`), with its calls in
+`docs/decisions/328-redesign-code.md`. The owner's view of row 251e is the room's Simple view and the developer's its Developer view;
+what each may do is as before, and no lane does anything new.
+
+- **The switch.** "Simple" and "Developer" (`src/code/CodeViewSwitch.tsx`), a radio group named View at the right of the top bar once
+  the first visit is over. It sets the same `manut.code.view` that Settings' Show the code and the first visit's fourth card set. It is
+  one Tab stop whose arrows move and choose; a change keeps the focus on it and opens the other view at its top. While New project cannot
+  safely stop (GitHub's ask is opening, or an answer to it is settling: `cannotStop` in `NewProject.tsx`) the page holds the switch, since the
+  Simple view draws no New project: the options are marked unavailable and stay in the tab order, nothing chooses, and the reason is their
+  tooltip and description (`room.view.hold`). The top bar's New project button and GitHub's step's Cancel wait for the same moments, since
+  closing the panel would end the hold (`proj.hold`). A GitHub ask that waits for the person, and the folder made on this Mac, do not hold it.
+- **The cards.** Kit's work as cards (`src/code/OwnerWork.tsx`, `ownerCard.ts`), first in the room: the title, the mark in an owner's
+  words (Building, Needs you, Ready for you, A check failed, Kit stopped, Taken back, Done), one line, the request's state, and one button,
+  Look at it, which is `openLane`. It is the primary button only when the card wants the person. Building carries "2 of 3" and a bar from
+  the agent's own todo list (`planProgress` in `Lanes.tsx`), and nothing when the agent keeps none. A card never shows a path, a branch
+  or a log; a screen reader hears its title, state and progress, and a polite line when a card comes to rest wanting the person, again the second time.
+- **The box** stands under the cards (`NextStep` with `simple`): with no lane it is the empty room, "Nothing is being built", with three
+  starters that fill it and send nothing; under cards it does not take the focus, so the room opens on the work. Its folder chip names
+  the folder and never its path or branch.
+- **The room's states** (`src/code/roomStates.tsx`): two card-shaped skeletons while the agent look-up the box needs has not answered
+  (after 300 ms), "Couldn't load the Code room. Kit keeps working." with Try again if Kit's panel throws, and "You are offline. Kit needs
+  a connection to keep building." while the window is offline (`src/lib/online.ts`).
+- **Tests.** `code/CodeViewSwitch.test.tsx`, `code/ownerCard.test.ts`, `code/OwnerWork.test.tsx`, `code/roomStates.test.tsx`,
+  `lib/online.test.ts`, `code/NextStep.test.tsx`, `code/KitPanel.test.tsx`, `code/Lanes.test.tsx` (`planProgress`), `code/FirstVisit.test.tsx`,
+  `pages/CodePage.test.tsx`, `code/NewProject.test.tsx` (`cannotStop`), `code/KeptLanes.test.tsx`, `e2e/new-project.spec.ts` (the switch held
+  while GitHub's ask is opening and while an answer to it settles, against a mock shell that is held at each point), `e2e/code-owner-view.spec.ts`
+  and `e2e/code-room.spec.ts` (pictures of both views of the same lanes and of each card under `MANUT_SHOTS`).
+- **The Developer view's controls** are item 321's kit (`@manut/ui-kit`): every action button in the room (the first visit, New project,
+  the ask and its Yes and No, Bring it back, Pull and merge, the kept lanes, what runs, the kept terminals, the phone simulators) is its
+  `Button`, and the starters under the box and the lanes band's List and Board pair are its `Chip`. `code/kitControls.test.ts` fails if a component of the room brings the old
+  `btn` class back or a stylesheet of the room copies its look. A button that is working is its busy one (`busy`: it keeps the focus and
+  refuses a second press), the Remove confirms of the kept lanes among them. The links in a sentence (`.lk`), the dial, the selects and the fields stay
+  as they were, and so does the Design panel (`designFrame.tsx`), which the lane's own window draws too and which may not import the kit.
+- **Not built here.** A commit box with a suggested message, Looks good, Put it online and Live (row 293), Thai (item 334) and the
+  phone's room (item 330).

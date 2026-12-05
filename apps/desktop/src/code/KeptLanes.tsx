@@ -8,6 +8,7 @@
 // it is ticked. `KeptLanesView` takes everything it shows as props and uses no hooks, so a test can draw it; `KeptLanes` reads
 // the shell and the sessions.
 import "./kit.css";
+import { Button } from "@manut/ui-kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
 import { getHost } from "../sessions/host";
@@ -136,12 +137,12 @@ export function RemovePanel({ k, open, home, onBranch, onConfirm, onCancel }: { 
         </p>
       )}
       <div className="chips">
-        <button type="button" className="btn dark" disabled={open.busy} onClick={onConfirm} data-testid="kept-confirm-remove">
+        {/* the press under way is the kit's busy state, not `disabled`: the button the person pressed keeps its place in the tab
+            order and takes no second press itself, so one removal is asked once and a keyboard user is not sent back to the top */}
+        <Button kind="danger" busy={open.busy} onClick={onConfirm} testId="kept-confirm-remove">
           {t("lane.kept.doRemove")}
-        </button>
-        <button type="button" className="btn" onClick={onCancel}>
-          {t("lane.kept.cancel")}
-        </button>
+        </Button>
+        <Button onClick={onCancel}>{t("lane.kept.cancel")}</Button>
       </div>
     </div>
   );
@@ -157,9 +158,9 @@ function BatchPanel({ batch, onConfirm, onCancel }: { batch: KeptBatch; onConfir
         <p>{t("lane.kept.batchDone", { n: batch.done.removed })}</p>
         {batch.done.left > 0 && <p data-testid="kept-batch-left">{t("lane.kept.batchLeft", { n: batch.done.left })}</p>}
         <div className="chips">
-          <button type="button" className="btn" onClick={onCancel} data-testid="kept-batch-close">
+          <Button onClick={onCancel} testId="kept-batch-close">
             {t("lane.kept.batchClose")}
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -171,12 +172,12 @@ function BatchPanel({ batch, onConfirm, onCancel }: { batch: KeptBatch; onConfir
       {total > 0 && <p data-testid="kept-batch-lose">{total === 1 ? t("lane.kept.loseOne") : t("lane.kept.loseMany", { n: total })}</p>}
       <p className="mut">{t("lane.kept.batchBranches")}</p>
       <div className="chips">
-        <button type="button" className="btn dark" disabled={batch.busy} onClick={onConfirm} data-testid="kept-batch-remove">
+        <Button kind="danger" busy={batch.busy} onClick={onConfirm} testId="kept-batch-remove">
           {t("lane.kept.doRemove")}
-        </button>
-        <button type="button" className="btn" onClick={onCancel} data-testid="kept-batch-cancel">
+        </Button>
+        <Button onClick={onCancel} testId="kept-batch-cancel">
           {t("lane.kept.cancel")}
-        </button>
+        </Button>
       </div>
     </div>
   );

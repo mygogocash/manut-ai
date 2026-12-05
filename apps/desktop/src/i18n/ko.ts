@@ -5,6 +5,7 @@ import { acc } from "./ko/acc";
 import { acct } from "./ko/acct";
 import { acpreg } from "./ko/acpreg";
 import { act } from "./ko/act";
+import { addm } from "./ko/addm";
 import { ag } from "./ko/ag";
 import { art } from "./ko/art";
 import { ashare } from "./ko/ashare";
@@ -105,6 +106,7 @@ import { paste } from "./ko/paste";
 import { pause } from "./ko/pause";
 import { peer } from "./ko/peer";
 import { people } from "./ko/people";
+import { phone } from "./ko/phone";
 import { pl } from "./ko/pl";
 import { plan } from "./ko/plan";
 import { plans } from "./ko/plans";
@@ -123,6 +125,7 @@ import { risk } from "./ko/risk";
 import { rm } from "./ko/rm";
 import { rn } from "./ko/rn";
 import { role } from "./ko/role";
+import { room } from "./ko/room";
 import { routines } from "./ko/routines";
 import { row } from "./ko/row";
 import { rp } from "./ko/rp";
@@ -191,6 +194,7 @@ export const ko: Record<Key, string> = {
   ...acct,
   ...acpreg,
   ...act,
+  ...addm,
   ...ag,
   ...art,
   ...ashare,
@@ -291,6 +295,7 @@ export const ko: Record<Key, string> = {
   ...pause,
   ...peer,
   ...people,
+  ...phone,
   ...pl,
   ...plan,
   ...plans,
@@ -309,6 +314,7 @@ export const ko: Record<Key, string> = {
   ...rm,
   ...rn,
   ...role,
+  ...room,
   ...routines,
   ...row,
   ...rp,

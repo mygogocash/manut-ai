@@ -58,7 +58,7 @@
   color: var(--aui-muted);
   white-space: nowrap;
 }
-.ui-mode:hover:not(:disabled) {
+.ui-mode:hover:not(:disabled, [aria-disabled="true"]) {
   color: var(--aui-ink);
 }
 .ui-mode[aria-pressed="true"],
@@ -188,6 +188,7 @@
 .k-link[aria-disabled="true"],
 .k-mi[aria-disabled="true"],
 .k-seg .ui-mode:disabled,
+.k-seg .ui-mode[aria-disabled="true"],
 .k-field[data-disabled] {
   opacity: 0.45;
   cursor: default;
@@ -567,11 +568,14 @@ textarea.k-in {
 .k-seg .ui-mode {
   cursor: pointer;
 }
-.k-seg .ui-mode:hover:not(:disabled, [aria-checked="true"], [aria-pressed="true"]) {
+.k-seg .ui-mode:hover:not(:disabled, [aria-disabled="true"], [aria-checked="true"], [aria-pressed="true"]) {
   background: var(--hov);
   color: var(--aui-ink);
 }
-.k-seg .ui-mode:disabled {
+/* An option that says why it cannot be chosen (the Code room's view switch, held while New project's GitHub step is under way) stays
+   focusable and is marked aria-disabled, and is drawn as a disabled one: no pointer, no hover fill. */
+.k-seg .ui-mode:disabled,
+.k-seg .ui-mode[aria-disabled="true"] {
   cursor: default;
 }
 

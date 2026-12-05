@@ -27,6 +27,7 @@ import {
   ownerLine,
   PEOPLE_START,
   peopleDo,
+  invitePending,
   nextExpiryDelay,
   placesFull,
   accessNotice,
@@ -916,6 +917,17 @@ describe("the link code on the page", () => {
         expect(html, `${lang} state ${n}`).toContain(DICT[lang]["linkcode.title"]);
       }
     }
+  });
+});
+
+describe("whether an invite still waits", () => {
+  it("is the API's word and the clock's together: stored as pending, and its time not yet passed", () => {
+    const a = { ...beam, expiresAt: 100 };
+    // `expiresAt` is in seconds and the clock in milliseconds; the instant it ends is the first at which it no longer waits
+    expect(invitePending(a, 99_999)).toBe(true);
+    expect(invitePending(a, 100_000)).toBe(false);
+    expect(invitePending(a, 100_001)).toBe(false);
+    expect(invitePending({ ...a, state: "expired" }, 0)).toBe(false);
   });
 });
 

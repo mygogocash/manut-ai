@@ -13,7 +13,7 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.waiting1": "1개가 기다려요.",
   "pause.kept": "{who}의 작업은 그대로 보관돼요.",
   "pause.button": "모두 일시중지",
-  "pause.resume": "모두 다시 시작",
+  "pause.resume": "다시 시작",
   "pause.askTitle": "지금 모두 일시중지할까요?",
   "pause.stops": "{names}은(는) 다음 안전한 지점에서 멈춰요.",
   "pause.stops1": "{names}은(는) 다음 안전한 지점에서 멈춰요.",
@@ -43,4 +43,8 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.r.hint": "버튼 하나로 팀의 모든 루틴을 멈춰요. 뭔가 이상해서 먼저 살펴보고 싶을 때 쓰세요.",
   "pause.not1": "이미 보낸 것을 되돌리지는 않아요.",
   "pause.not2": "페이지를 내리지는 않아요.",
+  // what a screen reader hears once when the Paused banner arrives on a page (Banner `say`)
+  "pause.say": "모두 일시중지되었어요.",
+  // Resume, on the banner over every page, while it works (the kit's busy button holds its width)
+  "pause.resuming": "다시 시작하는 중…",
 };

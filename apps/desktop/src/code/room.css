@@ -1,0 +1,91 @@
+/* The Code room (item 328; docs/design/redesign/flows/code.md): Kit's work as cards in the Simple view, and the layout of its two
+   loading cards. Drawn with the approved tokens (src/theme/tokens.css, the --aui-* and short names packages/ui-kit keeps). The switch
+   between the two views, the skeleton's blocks, the offline and error banners, a card's state tag and its button are the kit's controls
+   (packages/ui-kit/controls.css, item 321), drawn by the kit's sheet and not here. Rows and bands are the menu pages' (menuPages.css);
+   only the room's own pieces are here. */
+
+/* Kit's work as cards, two or more across as the column allows, one on a narrow window. The band over the cards is a heading of its
+   own, so the first row stands apart from it as the rows stand apart from each other. */
+.kitp .room-cards {
+  list-style: none;
+  margin: 12px 0 10px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+.kitp .room-card-in {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
+.kitp .room-card-t {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+/* a lane whose turn ended while the person was elsewhere (item 167b): weight 600, the brand's one emphasis, and no colour of its own */
+.kitp .room-card-t.unread {
+  font-weight: 600;
+}
+/* a card's state can be a sentence in some languages, so its tag wraps rather than runs out of the card */
+.kitp .room-card .k-tag {
+  white-space: normal;
+}
+/* the thin bar under Building: the share of the agent's own todo list that is done, in the colour of work in progress */
+.kitp .room-bar {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+  overflow: hidden;
+}
+.kitp .room-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--aui-blue);
+}
+.kitp .room-card-line {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+.kitp .room-card-req {
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-12-5);
+  line-height: 1.4;
+}
+.kitp .room-card .k-btn {
+  margin-top: auto;
+}
+/* a settled lane is quiet, as its row in the Lanes band is */
+.kitp .room-card.settled {
+  opacity: 0.7;
+}
+
+/* Loading: the kit's skeleton blocks (.k-skel, in the Loading move) laid out as two cards, the shape of what is coming. */
+.mpage .room-skel {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+.mpage .room-skel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
