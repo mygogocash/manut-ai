@@ -234,6 +234,7 @@ test("Attach as file with twenty files already in the box makes no file and keep
   await expect(page.getByTestId("composer-too-long")).toBeVisible();
   await expect(page.getByTestId("send")).toBeDisabled();
   expect(await sendOps()).toEqual([]);
+  await shot(page, "as-file-refused");
   // a file taken out makes room, and the same button then makes the file: the words go into it, and the reason goes
   await page.getByTestId("attach-many").click();
   await chips(page).first().getByTestId("attach-remove").click();
