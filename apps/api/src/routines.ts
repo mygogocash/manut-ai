@@ -56,7 +56,15 @@ import {
   teamView,
 } from "./routine-setup";
 import { authCall, tenantCall, type TenantDataEnv } from "./tenant-data";
+import { postUpdate } from "./update-store";
 import { runWorker, type WorkerJob } from "./workers";
+
+/// The night a moment belongs to, as Bangkok's date at its evening: from noon one day to noon the next is one night, so the
+/// replies of one night after midnight still count with those before it.
+export function nightOf(ms: number): string {
+  const BANGKOK_MS = 7 * 3_600_000;
+  return new Date(ms + BANGKOK_MS - 12 * 3_600_000).toISOString().slice(0, 10);
+}
 
 export type { RoutineRun } from "./routine-store";
 export type { RoutinesView, RoutineView, TeamView } from "./routine-setup";
@@ -488,7 +496,7 @@ export async function runRoutineOccurrence(env: RoutineEnv, occurrence: RoutineO
     const job = await jobFor(env, tenant, routine, since);
     if ("skip" in job) return end({ status: "skipped", reason: job.skip });
     if ("fail" in job) return end({ status: "failed", reason: job.fail });
-    const run = await runWorker(env, { tenant, member: routine.member, job: job.job, startedBy: { kind: "system" } }, {
+    const run = await runWorker(env, { tenant, member: routine.member, job: job.job, startedBy: { kind: "system" }, quiet: true }, {
       flags: async () => {
         const current = await flags();
         return { officeCloud: current.officeCloud, officeExternalWrites: current.officeExternalWrites };
@@ -668,6 +676,15 @@ export async function replyUnderAllowance(env: RoutineEnv, tenant: string, routi
   const confirmed = await sendAllowedReply(env, tenant, taskId, settled.action);
   await appendAudit(env, tenant, { actor: { kind: "system" }, action: "reply.allowed",
     subject: { routineId, taskId, actionId, messageId, allowanceId: allowance.id }, outcome: "approved" });
+  // Manut's feed counts the night's replies the owner's allowance sent, one line a night for each routine (update-store.ts,
+  // `merge`): how many, and the routine by its id. Never the customer, the order or the words, which stay in the reply's
+  // own record. It never throws, so the reply above stands whatever happens to the post. Only a reply the send confirmed
+  // is counted: one that failed or whose end is unknown stays in its action's own state, not in "answered".
+  if (confirmed) {
+    const nowMs = Date.now();
+    await postUpdate(env, tenant, { kind: "night.replied", member: "nam", at: nowMs, opens: { routine: routineId },
+      params: { routineId, count: 1 }, merge: `night:${routineId}:${nightOf(nowMs)}` });
+  }
   return { result: "sent", actionId, confirmed };
 }
 

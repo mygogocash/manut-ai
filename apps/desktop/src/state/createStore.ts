@@ -203,6 +203,10 @@ export interface Actions {
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
+  /** Manut's update feed (item 333a): a page of the posts of the shop the switcher shows, newest first, older than `before`. */
+  updatesList(before?: string): Promise<OpMap["updates.list"]["result"]>;
+  /** Opens Manut's updates (pages/UpdatesPage.tsx), which returns to where it was opened from. */
+  openUpdates(): void;
   artifactsPublish(ask: string): Promise<OpMap["artifacts.publish"]["result"]>;
   /** A bundle of skills (item 84), by the id of the ask the person settled with a yes after looking at every file. */
   artifactsPublishSkills(ask: string): Promise<OpMap["artifacts.publishSkills"]["result"]>;
@@ -1510,6 +1514,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
+    updatesList: (before) => bridge.request("updates.list", before === undefined ? {} : { before }),
+    openUpdates: () => dispatch({ type: "ui.updates" }),
     artifactsPublish: (ask) => bridge.request("artifacts.publish", { ask }),
     artifactsPublishSkills: (ask) => bridge.request("artifacts.publishSkills", { ask }),
     artifactsRemoval: (plan) => bridge.request("artifacts.removal", { plan }),

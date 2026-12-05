@@ -89,6 +89,7 @@ import { mention } from "./ja/mention";
 import { menu } from "./ja/menu";
 import { mode } from "./ja/mode";
 import { move } from "./ja/move";
+import { mfeed } from "./ja/mfeed";
 import { mp } from "./ja/mp";
 import { nav } from "./ja/nav";
 import { nc } from "./ja/nc";
@@ -284,6 +285,7 @@ export const ja: Record<Key, string> = {
   ...menu,
   ...mode,
   ...move,
+  ...mfeed,
   ...mp,
   ...nav,
   ...nc,

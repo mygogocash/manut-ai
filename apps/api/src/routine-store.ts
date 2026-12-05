@@ -36,6 +36,7 @@ import { OWNER_SESSION } from "./people";
 import { shopSessionWorks } from "./people-store";
 import { memberRemoval } from "./removal-approval";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";
+import { postSync } from "./update-store";
 import type { WorkerMember } from "./workers";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -443,7 +444,8 @@ const WRITES: Readonly<Record<string, Write>> = {
     if (typeof body.paused !== "boolean" || !isTime(body.nowMs)) return refuse(400, "invalid_request");
     const state = readState(kv, tenant);
     if (state.team.paused === body.paused) return ok({ team: state.team });
-    state.team = { ...state.team, paused: body.paused, since: body.paused ? iso(body.nowMs) : null };
+    if (!body.paused) remindPause(kv, tenant, state.team.since, body.nowMs);
+    state.team ={ ...state.team, paused: body.paused, since: body.paused ? iso(body.nowMs) : null };
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: body.paused ? "team.paused" : "team.resumed", subject: {}, outcome: "ok" });
     return ok({ team: state.team });
@@ -595,6 +597,14 @@ const WRITES: Readonly<Record<string, Write>> = {
     kv.put(key, ended);
     auditPutSync(kv, tenant, { actor: SYSTEM, action: "routine.ran", subject: { routineId, ...(taskId ? { taskId } : {}) },
       outcome: status, ...(reason ? { reason } : {}) }, "routine.ran");
+    // Manut's feed says how a run that did its work ended, from the routine's member, by ids and a code only: never the
+    // routine's name, which the owner typed. A skipped run says nothing there, as it changed nothing. `postSync` never
+    // throws, so the run's own record above stands whatever happens to the post.
+    if (status === "done" || status === "failed") {
+      postSync(kv, tenant, { kind: status === "done" ? "routine.done" : "routine.failed", member: run.member, at: nowMs,
+        opens: { routine: routineId }, params: { routineId, ...(taskId ? { taskId } : {}),
+          ...(status === "failed" && reason ? { reason } : {}) } });
+    }
     return ok({ run: ended });
   },
 
@@ -618,6 +628,30 @@ const WRITES: Readonly<Record<string, Write>> = {
     return ok({ question, fact });
   },
 };
+
+/// How long everyone may be paused before Manut's feed reminds the owner (docs/design/redesign/flows/team.md, Pause
+/// everyone: "A paused team for over 24h reminds you once, quietly, on the Manut page").
+export const PAUSED_REMINDER_MS = 24 * 60 * 60 * 1000;
+
+/// The long pause's reminder, posted when the feed is read (update-store.ts calls it before each read): once for each pause,
+/// keyed by when it began, so a team paused for a week is reminded once, and paused again after a resume, once more. It is
+/// dated when the 24 hours were over, not when it was read, so it sits in the feed where it happened. A pause has no event
+/// at its 24th hour to post from, and the feed is where the reminder is read, so the read is when it is looked for.
+export function pausedReminder(kv: SyncKvStorage, tenant: string, nowMs: number): void {
+  const { team } = readState(kv, tenant);
+  if (team.paused) remindPause(kv, tenant, team.since, nowMs);
+}
+
+/// The reminder for a pause that began at `sinceIso`, if it has lasted 24 hours by `nowMs`. Resume calls it too, before it
+/// forgets when the pause began, so a long pause that ends before anyone reads the feed still leaves its one reminder.
+function remindPause(kv: SyncKvStorage, tenant: string, sinceIso: string | null, nowMs: number): void {
+  if (sinceIso === null) return;
+  const since = Date.parse(sinceIso);
+  if (Number.isNaN(since) || nowMs - since < PAUSED_REMINDER_MS) return;
+  postSync(kv, tenant, { kind: "team.paused_long", member: "manut", at: since + PAUSED_REMINDER_MS, opens: { page: "team" },
+    params: { since: new Date(since).toISOString(), hours: Math.floor((nowMs - since) / 3_600_000) },
+    once: `paused:${since}` });
+}
 
 /// Part of the TenantObject's tenant wipe: the setup and every run.
 export async function wipeRoutineTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {

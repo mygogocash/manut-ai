@@ -4,6 +4,7 @@ import { codeKey, emailAccount, emailTenant } from "../src/email-code";
 import { testOutbox } from "../src/email-sender";
 import worker, { type Env } from "../src/index";
 import { proposeFact } from "../src/memory";
+import { tenantCall } from "../src/tenant-data";
 import { ACCESS_COOKIE, SHOP_COOKIE_PREFIX, SIGN_IN_COOKIE, shopCookieName } from "../src/web-session";
 import { callbackPath, googleEnv, installGoogle, lastMonth, world } from "./google-fixtures";
 import {
@@ -227,6 +228,7 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["POST", "/v1/web/memory/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
     ["POST", "/v1/web/memory/forget", { shop: sampleShop, id: "f-1", approval: "ap-1" }],
     ["GET", `/v1/web/budget?shop=${encodeURIComponent(sampleShop)}`],
+    ["GET", `/v1/web/feed?shop=${encodeURIComponent(sampleShop)}&limit=20`],
     ["GET", `/v1/web/vault/sign-ins?shop=${encodeURIComponent(sampleShop)}`],
     ["POST", "/v1/web/vault/sign-ins", { shop: sampleShop, site: "Shopee", origins: ["https://seller.shopee.co.th"], username: "a", password: "b", members: ["nam"] }],
     ["POST", "/v1/web/vault/sign-ins/password", { shop: sampleShop, signInId: "si-1", password: "b" }],
@@ -278,6 +280,7 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
       ["DELETE", "/v1/web/routines", { shop: sampleShop }],
       ["POST", "/v1/web/schedules", { shop: sampleShop }],
       ["POST", "/v1/web/budget", { shop: sampleShop }],
+      ["POST", "/v1/web/feed", { shop: sampleShop }],
       ["POST", "/v1/web/vault/outposts", { shop: sampleShop }],
       ["POST", "/v1/web/consent/cloud", { shop: sampleShop, enabled: true }],
       ["POST", "/v1/web/tenant/export", { shop: sampleShop }],
@@ -878,6 +881,30 @@ describe("customize and memory", () => {
     ] as [string, string, unknown?][]) {
       const refused = await browser.send(method, path, body);
       expect([method, path, refused.status, refused.body]).toEqual([method, path, 403, { error: "owner_only" }]);
+    }
+  });
+});
+
+describe("Manut's update feed", () => {
+  it("reads the owner's posts a page at a time, shows a helper none of the owner's, and passes on no other query", async () => {
+    const { owned, helped, browser } = await ownerAndHelper();
+    for (const [shop, at] of [[owned.tenant, 1], [helped.tenant, 2]] as const) {
+      const posted = await tenantCall(bindings, shop, "/updates/post", { method: "POST",
+        headers: { "content-type": "application/json", "x-updates": "1" }, body: JSON.stringify({ tenant: shop,
+          kind: "routine.done", member: "ton", at: Date.now() + at, opens: { routine: "rt-a" }, params: { routineId: "rt-a" } }) });
+      expect(posted.status).toBe(200);
+    }
+    const read = await browser.send("GET", `/v1/web/feed?shop=${encodeURIComponent(owned.tenant)}&limit=1`);
+    expect(read.status).toBe(200);
+    expect(read.body).toMatchObject({ posts: [{ kind: "routine.done", member: "ton", opens: { routine: "rt-a" } }],
+      next: null });
+    // At the shop the person only helps at, a routine is the owner's: the helper reads nothing of it, nor of their own
+    // sign-in there.
+    const helping = await browser.send("GET", `/v1/web/feed?shop=${encodeURIComponent(helped.tenant)}`);
+    expect(helping).toMatchObject({ status: 200, body: { posts: [], next: null } });
+    for (const query of ["&tenant=x", "&role=owner", "&since=1"]) {
+      const refused = await browser.send("GET", `/v1/web/feed?shop=${encodeURIComponent(owned.tenant)}${query}`);
+      expect([query, refused.status]).toEqual([query, 400]);
     }
   });
 });

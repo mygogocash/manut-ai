@@ -50,6 +50,7 @@ import { hasExactly } from "./people";
 import { routinesRoute, type RoutineEnv } from "./routines";
 import { signUpsOpen, type SelfServeEnv } from "./self-serve";
 import { budgetRoute, type BudgetEnv } from "./shop-budget";
+import { readUpdates } from "./updates";
 import { shopsRoute } from "./shops";
 import type { VaultEnv } from "./sign-in-vault";
 import { authCall, type TenantDataEnv } from "./tenant-data";
@@ -170,6 +171,8 @@ const callMemory = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessio
   (request, url) => memoryRoute(request, url, env, ctx);
 const callBudget = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => budgetRoute(request, url, env);
+const callUpdates = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => readUpdates(request, url, env);
 const callVault = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => ownerVaultRoute(request, url, env);
 const callGoogle = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
@@ -322,6 +325,9 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
 
   // Budget & limits
   ["/v1/web/budget", { GET: { innerPath: "/v1/budget", query: [], target: callBudget } }],
+
+  // Manut's update feed (item 333a): the posts only. The live socket stays the desktop's, opened with its own ticket.
+  ["/v1/web/feed", { GET: { innerPath: "/v1/feed", query: ["before", "limit"], target: callUpdates } }],
 
   // Vault sign-ins and outposts (owner Connections)
   ["/v1/web/vault/sign-ins", {
