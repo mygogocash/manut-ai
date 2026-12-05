@@ -5,8 +5,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, homeOpen, openChat } from "./start";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string): Promise<void> {

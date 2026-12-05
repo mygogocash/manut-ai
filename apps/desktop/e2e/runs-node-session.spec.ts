@@ -10,8 +10,9 @@ import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatOpen } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const DEMO = "dag:20261110_091904_d4a1c7e2/docs-dark-mode";
 const SHOTS = process.env.MANUT_SHOTS || process.env.MANUT_SHOTS_DIR || "";
 

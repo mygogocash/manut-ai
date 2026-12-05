@@ -5,6 +5,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { RewindPanelView, type RewindPanelProps } from "./RewindPanel";
+import { withoutTags } from "../withoutTags";
 
 const turns = [
   { id: "local-s3", title: "Thai date format" },
@@ -39,7 +40,7 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 }
 const byId = (p: RewindPanelProps, id: string) => drawn(RewindPanelView(p)).filter((e) => e.props["data-testid"] === id);
 const html = (p: RewindPanelProps) => renderToString(createElement(RewindPanelView, p));
-const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
+const text = (s: string) => withoutTags(s).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 
 afterEach(() => setLang("en"));
 

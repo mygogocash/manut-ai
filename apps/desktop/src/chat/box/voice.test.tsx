@@ -9,10 +9,11 @@ import { OFF, type ModeState } from "../../voice/mode";
 import type { MicView } from "../../voice/mic";
 import { answersOf, VoiceAbove, VoiceButtons } from "./Voice";
 import { voiceOffered } from "../../voice/engine";
+import { withoutTags } from "../../withoutTags";
 
 afterEach(() => setLang("en"));
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const off: MicView = { kind: "off" };
 const buttons = (mic: MicView, mode: ModeState, disabled = false) =>
   renderToString(createElement(VoiceButtons, { mic, mode, lang: "th-TH", disabled, onMic: vi.fn(), onMode: vi.fn() }));

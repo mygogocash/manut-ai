@@ -10,8 +10,9 @@
 // (`__manutMockClaudeConvs`) and refuses `--resume` of a conversation it never wrote, as the real one does.
 import { expect, test, type Page } from "@playwright/test";
 import { openCode, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const FOLDER = "/home/you/code/web-app";
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 

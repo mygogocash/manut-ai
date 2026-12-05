@@ -182,8 +182,15 @@ export function historyDays(
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
+  // A job's thread has the job's id (`threadsNotJobs` keeps the one row), so a message found in that thread finds the job. The thread
+  // is listed under Buddy while the job's own bot is the member that ran it, so the hit is looked up by the bot that lists the thread.
+  const jobHits = new Map<string, MessageHit>();
+  for (const e of historyEntries(s.threads, members)) {
+    const hit = hits.get(indexKey(e.bot, e.row.thread));
+    if (hit && !jobHits.has(e.row.thread)) jobHits.set(e.row.thread, hit);
+  }
   const work = jobs
-    .filter((j) => matchWords({ title: j.title, who: nameOf(j.bot) }, query, untitled))
+    .filter((j) => jobHits.has(j.id) || matchWords({ title: j.title, who: nameOf(j.bot) }, query, untitled))
     .map((j) => ({
       ts: j.at,
       row: {
@@ -197,6 +204,7 @@ export function historyDays(
         lane: jobLane(j.bot, who),
         kind: "job" as const,
         tag: stageTag(j.stage),
+        ...(jobHits.has(j.id) ? { line: jobHits.get(j.id)?.line } : {}),
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
