@@ -2,14 +2,15 @@
    4 Dec 2026 (docs/design/redesign/flows/states.html, "Every control, every state"; design-system/components).
 
    Every value is a token. Colours, edges and radii are the kit's own names (tokens.json, app.css: --main, --aui-*,
-   --hov, --rad*), so a theme changes them and nothing here. Text sizes are the type scale (--fs-*, item 303) and every
-   move is a named move (--tr-*, --anim-*, --press-by), which the host page defines: the desktop's src/theme/tokens.css
-   and src/theme/motion.css, whose rule tests (typeScale.test.ts, motionRule.test.ts) read this file as one of their own.
-   No transition here names a time or a curve, and none fades the focus ring.
+   --hov, --rad*), so a theme changes them and nothing here. Text sizes are the shared type scale (--fs-*,
+   @manut/ui-kit/type-scale.css) and every move is a named move (--tr-*, --anim-*, --press-by, @manut/ui-kit/motion.css),
+   which desktop's rule tests (typeScale.test.ts, motionRule.test.ts) read this file against. No transition here names
+   a time or a curve, and none fades the focus ring.
 
    The states, from the board:
    - Hover: a fill one step darker (--hov) on buttons, rows, chips and menu items; the primary dims to 88%; a field's edge
-     darkens. It fades in only (motion.css's one :hover rule) and never moves, grows or lifts the control.
+     darkens. Every :hover rule is gated inside @media (hover: hover) so touch taps never leave sticky highlights. It fades
+     in only (motion.css's one :hover rule) and never moves, grows or lifts the control.
    - Focus: a 2px ring in --aui-focus, 2px away, on keyboard focus only. A field also turns its edge blue.
    - Pressed: a button shrinks to 97% (send 94%), from motion.css's Press list. Rows, chips, tabs and links answer with
      Hover only (docs/motion.md), where the board also presses them.
@@ -32,9 +33,11 @@
   color: var(--aui-muted);
   flex: none;
 }
-.ui-ib:hover {
-  background: var(--aui-surface);
-  color: var(--aui-ink);
+@media (hover: hover) {
+  .ui-ib:hover {
+    background: var(--aui-surface);
+    color: var(--aui-ink);
+  }
 }
 /* The one segmented switch (Modes.tsx, and Home's ask box): the canvas's .modes and .mode, a 28px pill per choice in a
    pill that holds them. The chosen one is lifted on the surface with a hairline, never a colour. Settings marks it
@@ -58,8 +61,10 @@
   color: var(--aui-muted);
   white-space: nowrap;
 }
-.ui-mode:hover:not(:disabled, [aria-disabled="true"]) {
-  color: var(--aui-ink);
+@media (hover: hover) {
+  .ui-mode:hover:not(:disabled, [aria-disabled="true"]) {
+    color: var(--aui-ink);
+  }
 }
 .ui-mode[aria-pressed="true"],
 .ui-mode[aria-checked="true"] {
@@ -229,25 +234,31 @@
   position: absolute;
   inset: -5px 0;
 }
-.k-btn:hover {
-  background: var(--hov);
+@media (hover: hover) {
+  .k-btn:hover {
+    background: var(--hov);
+  }
 }
 .k-btn.k-primary {
   background: var(--aui-primary);
   border-color: var(--aui-primary);
   color: var(--aui-on-primary);
 }
-.k-btn.k-primary:hover {
-  opacity: 0.88;
+@media (hover: hover) {
+  .k-btn.k-primary:hover {
+    opacity: 0.88;
+  }
 }
 .k-btn.k-quiet {
   background: transparent;
   border-color: transparent;
   color: var(--aui-muted);
 }
-.k-btn.k-quiet:hover {
-  background: var(--hov);
-  color: var(--aui-ink);
+@media (hover: hover) {
+  .k-btn.k-quiet:hover {
+    background: var(--hov);
+    color: var(--aui-ink);
+  }
 }
 /* Red is only for deleting. The board draws it in --aui-red with white words, which read 3.9 to 1; a shade deeper (88%
    of the red, 12% black) reads 4.9 to 1 and still reads as the same red, and hover goes one step deeper (5.7 to 1).
@@ -258,34 +269,36 @@
   border-color: var(--k-danger);
   color: #fff;
 }
-.k-btn.k-danger:hover {
-  --k-danger: color-mix(in srgb, var(--aui-red) 80%, #000);
-}
-/* a button that can't be pressed, or is busy, does not answer the pointer: it keeps its resting fill */
-.k-btn:disabled:hover,
-.k-btn[aria-disabled="true"]:hover {
-  background: var(--aui-surface);
-}
-.k-btn.k-primary:disabled:hover,
-.k-btn.k-primary[aria-disabled="true"]:hover {
-  background: var(--aui-primary);
-}
-.k-btn.k-primary:disabled:hover,
-.k-btn.k-primary[aria-disabled="true"]:not([aria-busy="true"]):hover {
-  opacity: 0.45;
-}
-.k-btn.k-primary[aria-busy="true"]:hover {
-  opacity: 1;
-}
-.k-btn.k-quiet:disabled:hover,
-.k-btn.k-quiet[aria-disabled="true"]:hover {
-  background: transparent;
-  color: var(--aui-muted);
-}
-.k-btn.k-danger:disabled:hover,
-.k-btn.k-danger[aria-disabled="true"]:hover {
-  --k-danger: color-mix(in srgb, var(--aui-red) 88%, #000);
-  background: var(--k-danger);
+@media (hover: hover) {
+  .k-btn.k-danger:hover {
+    --k-danger: color-mix(in srgb, var(--aui-red) 80%, #000);
+  }
+  /* a button that can't be pressed, or is busy, does not answer the pointer: it keeps its resting fill */
+  .k-btn:disabled:hover,
+  .k-btn[aria-disabled="true"]:hover {
+    background: var(--aui-surface);
+  }
+  .k-btn.k-primary:disabled:hover,
+  .k-btn.k-primary[aria-disabled="true"]:hover {
+    background: var(--aui-primary);
+  }
+  .k-btn.k-primary:disabled:hover,
+  .k-btn.k-primary[aria-disabled="true"]:not([aria-busy="true"]):hover {
+    opacity: 0.45;
+  }
+  .k-btn.k-primary[aria-busy="true"]:hover {
+    opacity: 1;
+  }
+  .k-btn.k-quiet:disabled:hover,
+  .k-btn.k-quiet[aria-disabled="true"]:hover {
+    background: transparent;
+    color: var(--aui-muted);
+  }
+  .k-btn.k-danger:disabled:hover,
+  .k-btn.k-danger[aria-disabled="true"]:hover {
+    --k-danger: color-mix(in srgb, var(--aui-red) 88%, #000);
+    background: var(--k-danger);
+  }
 }
 /* A button that can be busy holds both of its faces in one cell, the idle words and the busy ring with the ongoing
    verb, and shows one: so it is as wide busy as idle, and nothing beside it moves when it starts working. */
@@ -311,14 +324,16 @@
   color: var(--aui-muted);
   cursor: pointer;
 }
-.ui-ib.k-icon:hover {
-  background: var(--hov);
-  color: var(--aui-ink);
-}
-.ui-ib.k-icon:disabled:hover,
-.ui-ib.k-icon[aria-disabled="true"]:hover {
-  background: transparent;
-  color: var(--aui-muted);
+@media (hover: hover) {
+  .ui-ib.k-icon:hover {
+    background: var(--hov);
+    color: var(--aui-ink);
+  }
+  .ui-ib.k-icon:disabled:hover,
+  .ui-ib.k-icon[aria-disabled="true"]:hover {
+    background: transparent;
+    color: var(--aui-muted);
+  }
 }
 /* The send button: the round primary, its arrow heavier than the 1.4 line (2), pressing to 94% (motion.css). */
 .ui-ib.k-send {
@@ -330,17 +345,19 @@
   color: var(--aui-on-primary);
   cursor: pointer;
 }
-.ui-ib.k-send:hover {
-  background: var(--aui-primary);
-  color: var(--aui-on-primary);
-  opacity: 0.85;
-}
-.ui-ib.k-send[aria-busy="true"]:hover {
-  opacity: 1;
-}
-.ui-ib.k-send:disabled:hover,
-.ui-ib.k-send[aria-disabled="true"]:not([aria-busy="true"]):hover {
-  opacity: 0.45;
+@media (hover: hover) {
+  .ui-ib.k-send:hover {
+    background: var(--aui-primary);
+    color: var(--aui-on-primary);
+    opacity: 0.85;
+  }
+  .ui-ib.k-send[aria-busy="true"]:hover {
+    opacity: 1;
+  }
+  .ui-ib.k-send:disabled:hover,
+  .ui-ib.k-send[aria-disabled="true"]:not([aria-busy="true"]):hover {
+    opacity: 0.45;
+  }
 }
 .ui-ib.k-send svg {
   stroke-width: 2;
@@ -386,8 +403,10 @@ textarea.k-in {
 .k-in::placeholder {
   color: var(--aui-placeholder);
 }
-.k-in:hover:not(:disabled) {
-  border-color: var(--aui-ink);
+@media (hover: hover) {
+  .k-in:hover:not(:disabled) {
+    border-color: var(--aui-ink);
+  }
 }
 .k-in:focus {
   border-color: var(--aui-focus);
@@ -499,8 +518,10 @@ textarea.k-in {
   background: var(--aui-surface);
   cursor: pointer;
 }
-.k-check:hover:not(:disabled) {
-  border-color: var(--aui-ink);
+@media (hover: hover) {
+  .k-check:hover:not(:disabled) {
+    border-color: var(--aui-ink);
+  }
 }
 .k-check:checked {
   background: var(--aui-primary);
@@ -547,32 +568,38 @@ textarea.k-in {
   position: absolute;
   inset: -8px 0;
 }
-.k-chip:hover {
-  background: var(--hov);
+@media (hover: hover) {
+  .k-chip:hover {
+    background: var(--hov);
+  }
 }
 .k-chip[aria-pressed="true"] {
   background: var(--aui-primary);
   border-color: var(--aui-primary);
   color: var(--aui-on-primary);
 }
-.k-chip[aria-pressed="true"]:hover {
-  opacity: 0.88;
-}
-.k-chip:disabled:hover {
-  background: var(--aui-surface);
-}
-.k-chip[aria-pressed="true"]:disabled:hover {
-  background: var(--aui-primary);
-  opacity: 0.45;
+@media (hover: hover) {
+  .k-chip[aria-pressed="true"]:hover {
+    opacity: 0.88;
+  }
+  .k-chip:disabled:hover {
+    background: var(--aui-surface);
+  }
+  .k-chip[aria-pressed="true"]:disabled:hover {
+    background: var(--aui-primary);
+    opacity: 0.45;
+  }
 }
 
 /* ---- Segmented: the one segmented switch (Modes) with the board's hover --------------------------------------------- */
 .k-seg .ui-mode {
   cursor: pointer;
 }
-.k-seg .ui-mode:hover:not(:disabled, [aria-disabled="true"], [aria-checked="true"], [aria-pressed="true"]) {
-  background: var(--hov);
-  color: var(--aui-ink);
+@media (hover: hover) {
+  .k-seg .ui-mode:hover:not(:disabled, [aria-disabled="true"], [aria-checked="true"], [aria-pressed="true"]) {
+    background: var(--hov);
+    color: var(--aui-ink);
+  }
 }
 /* An option that says why it cannot be chosen (the Code room's view switch, held while New project's GitHub step is under way) stays
    focusable and is marked aria-disabled, and is drawn as a disabled one: no pointer, no hover fill. */
@@ -656,9 +683,13 @@ textarea.k-in {
   white-space: nowrap;
   cursor: pointer;
 }
-.k-mi:hover:not([aria-disabled="true"]),
 .k-mi:focus-visible {
   background: var(--hov);
+}
+@media (hover: hover) {
+  .k-mi:hover:not([aria-disabled="true"]) {
+    background: var(--hov);
+  }
 }
 .k-mi[data-danger] {
   color: var(--aui-danger);
@@ -729,8 +760,10 @@ textarea.k-in {
   text-decoration: underline;
   cursor: pointer;
 }
-.k-toast-act:hover {
-  background: color-mix(in srgb, var(--aui-on-primary) 14%, transparent);
+@media (hover: hover) {
+  .k-toast-act:hover {
+    background: color-mix(in srgb, var(--aui-on-primary) 14%, transparent);
+  }
 }
 
 /* ---- Banner: a state that lasts, at the top of the column it affects ------------------------------------------------ */
@@ -841,8 +874,10 @@ textarea.k-in {
   font-size: var(--fs-13);
   cursor: pointer;
 }
-.k-tab:hover:not(:disabled) {
-  color: var(--aui-ink);
+@media (hover: hover) {
+  .k-tab:hover:not(:disabled) {
+    color: var(--aui-ink);
+  }
 }
 .k-tab[aria-selected="true"] {
   border-bottom-color: var(--aui-ink);
@@ -860,11 +895,13 @@ textarea.k-in {
   text-underline-offset: 2px;
   cursor: pointer;
 }
-.k-link:hover {
-  text-decoration-thickness: 2px;
-}
-.k-link[aria-disabled="true"]:hover {
-  text-decoration-thickness: auto;
+@media (hover: hover) {
+  .k-link:hover {
+    text-decoration-thickness: 2px;
+  }
+  .k-link[aria-disabled="true"]:hover {
+    text-decoration-thickness: auto;
+  }
 }
 
 /* ---- Reduced motion: motion.css ends every move at once; this says what the still frame looks like ---------------- */

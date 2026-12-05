@@ -12,6 +12,9 @@ import { parseCss, splitTop, type CssRule } from "./cssRules";
 const SRC = join(__dirname, "..");
 const FACES_CSS = parseCss(readFileSync(join(SRC, "..", "..", "..", "packages", "faces", "src", "faces.css"), "utf8"));
 const MOTION_FILE = "theme/motion.css";
+/** The shared motion foundation (packages/ui-kit/motion.css, item 335a), imported by theme/motion.css so desktop,
+ *  phone and web share one set of curves, timings, keyframes and reduced-motion rules. */
+const KIT_MOTION = "@manut/ui-kit/motion.css";
 
 /** The kit's controls (packages/ui-kit/controls.css, item 321) are drawn in the desktop with its motion.css, so they keep
  *  the rule as one of its own stylesheets do, read under this name. */
@@ -22,10 +25,12 @@ const PATHS = new Map<string, string>([
     .map((f) => f.split("\\").join("/"))
     .map((f): [string, string] => [f, join(SRC, f)]),
   [KIT_CONTROLS, join(SRC, "..", "..", "..", "packages", "ui-kit", "controls.css")],
+  [KIT_MOTION, join(SRC, "..", "..", "..", "packages", "ui-kit", "motion.css")],
 ]);
 const files = [...PATHS.keys()].sort();
 const sheets = new Map(files.map((f) => [f, parseCss(readFileSync(PATHS.get(f)!, "utf8"))]));
-const MOTION = sheets.get(MOTION_FILE)!;
+const MOTION = sheets.get(KIT_MOTION)!;
+const DESKTOP_MOTION = sheets.get(MOTION_FILE)!;
 
 /** The named moves' keyframes (motion.css's own), and which of them may loop: only work in progress loops. */
 const NAMED = new Set(MOTION.keyframes.map((k) => k.name));
@@ -191,12 +196,13 @@ describe("every stylesheet moves only by the Motion board", () => {
   it("reads all of them", () => {
     expect(files.length).toBeGreaterThan(50);
     expect(files).toContain(MOTION_FILE);
+    expect(files).toContain(KIT_MOTION);
     expect(files).toContain(KIT_CONTROLS);
     expect(NAMED).toEqual(new Set(["rise", "pop", "grow", "shim", "pulse", "roll6", "spin", "leave"]));
     expect([...FACE_MOVES].sort()).toEqual(["mf-cheer-l", "mf-cheer-r", "mf-type", "mf-wave"]);
   });
 
-  for (const file of files.filter((f) => f !== MOTION_FILE)) {
+  for (const file of files.filter((f) => f !== KIT_MOTION)) {
     it(file, () => {
       const problems = problemsIn(file, readFileSync(PATHS.get(file)!, "utf8"));
       expect(problems, problems.join("\n")).toEqual([]);
@@ -262,12 +268,15 @@ describe("every stylesheet moves only by the Motion board", () => {
   });
 
   it("presses every button: each class named like one is in motion.css's Press", () => {
-    const press = MOTION.rules.find((r) => r.decls.some((d) => d.prop === "scale" && d.value === "var(--press-by)"))!;
-    const round = MOTION.rules.find((r) => r.decls.some((d) => d.prop === "scale" && d.value === "var(--press-by-round)"))!;
-    const listed = new Set([...`${press.selector} ${round.selector}`.matchAll(/\.([\w-]+)/g)].map((m) => m[1]));
+    const motionRules = [...MOTION.rules, ...DESKTOP_MOTION.rules];
+    const press = motionRules.filter((r) => r.decls.some((d) => d.prop === "scale" && d.value === "var(--press-by)"));
+    const round = motionRules.filter((r) => r.decls.some((d) => d.prop === "scale" && d.value === "var(--press-by-round)"));
+    expect(press.length).toBeGreaterThan(0);
+    expect(round.length).toBeGreaterThan(0);
+    const listed = new Set([...[...press, ...round].map((r) => r.selector).join(" ").matchAll(/\.([\w-]+)/g)].map((m) => m[1]));
     const named = new Set<string>();
     for (const [file, sheet] of sheets) {
-      if (file === MOTION_FILE) continue;
+      if (file === MOTION_FILE || file === KIT_MOTION) continue;
       for (const r of sheet.rules)
         for (const m of r.selector.matchAll(/\.([a-z][\w-]*)/g))
           if (/^(btn|ib|send)$|-(btn|ib|send|plus|x)$|[a-z]btn$/.test(m[1])) named.add(m[1]);
