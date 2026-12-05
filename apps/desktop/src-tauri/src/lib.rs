@@ -1456,7 +1456,8 @@ async fn skill_install_withdraw(installs: State<'_, Arc<skill_links::Installs>>,
 
 /// Settings › MCP and Skills, "Manut AI's servers" (mcp_servers.rs, slice a of docs/mcp-servers.md): the app's own list of MCP
 /// servers, each secret by name and by whether the keychain holds a value, never the value. Reads `~/.manut/mcp/servers.json` and
-/// asks the keychain whether an item is there; it runs no program and hands the list to no agent yet.
+/// asks the keychain whether an item is there; it runs no program. Each session reads the list again as it starts
+/// (`mcp_servers::hand_over`, slice b).
 #[tauri::command]
 async fn mcp_servers_list() -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
@@ -1466,12 +1467,14 @@ async fn mcp_servers_list() -> Result<mcp_servers::Listing, mcp_servers::Refusal
 /// Adds a server to the list or changes one (`adding` says which) after the shell's own checks. A refusal names the part of the
 /// form and a code, never a word of what was typed. Secret values go straight to the keychain and are written to no file, log or
 /// answer. The draft arrives as bare JSON so that one that does not read is refused by `read_draft` with no echo: serde's own error
-/// names the value that did not fit, and a key can be typed into the wrong box.
+/// names the value that did not fit, and a key can be typed into the wrong box. `cwd` is the project folder the page has chosen,
+/// whose own servers a new name must be new to as well.
 #[tauri::command]
-async fn mcp_servers_save(draft: serde_json::Value) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+async fn mcp_servers_save(draft: serde_json::Value, cwd: Option<String>) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
     let draft = mcp_servers::read_draft(draft)?;
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
-    tauri::async_runtime::spawn_blocking(move || mcp_servers::save(&mcp_servers::Context::system(home), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
+    let cx = move || mcp_servers::Context::system(home).in_project(cwd.map(PathBuf::from));
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::save(&cx(), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
 }
 
 /// Switches server `name` of the app's own list on or off for every agent. The keychain is not asked.
@@ -1486,6 +1489,22 @@ async fn mcp_servers_switch(name: String, on: bool) -> Result<mcp_servers::Listi
 async fn mcp_servers_remove(name: String) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
     tauri::async_runtime::spawn_blocking(move || mcp_servers::remove(&mcp_servers::Context::system(home), &name)).await.map_err(|_| mcp_servers::Refusal::failed())?
+}
+
+/// Settings › MCP and Skills: the person trusts folder `folder` again (item 298c), one of the folders the list's own file notes
+/// (`Shown::held_in` names it). A server held back only by it is handed again until a session starts there again.
+#[tauri::command]
+async fn mcp_servers_forget_folder(folder: String) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+    let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::forget_folder(&mcp_servers::Context::system(home), &folder)).await.map_err(|_| mcp_servers::Refusal::failed())?
+}
+
+/// The folder a chat with no recent folder starts in (item 298c): `~/.manut/scratch`, made for this account alone. None when it
+/// cannot be made, and then the page starts nothing in the home folder instead.
+#[tauri::command]
+async fn sessions_scratch_folder() -> Option<String> {
+    let home = user_home().ok()?;
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::scratch_folder(&mcp_servers::Context::system(home))).await.ok().flatten()
 }
 
 /// Settings › Workflows (item 77b): the workflow files in `~/.manut/workflows/`, read now (workflows.rs). Only reads: a file
@@ -3063,6 +3082,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         mcp_servers_save,
         mcp_servers_switch,
         mcp_servers_remove,
+        mcp_servers_forget_folder,
+        sessions_scratch_folder,
         lane_release,
         lane_clean_merged,
         source_pull,

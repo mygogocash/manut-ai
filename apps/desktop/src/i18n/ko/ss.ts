@@ -121,6 +121,9 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.newConversation": "이전 대화를 찾지 못해 여기서 새 대화를 시작했어요.",
   "ss.turnEndedReloading": "이 턴은 Manut AI가 다시 불러오는 동안 끝나서, 다른 후속 작업은 실행되지 않았을 수 있어요.",
   "ss.mcpDiffers": "이 레인에서는 시작하지 않았어요: {names}. 레인의 .mcp.json 항목이 프로젝트 폴더에서 승인한 것과 달라요.",
+  // Manut AI's own servers a chat was not handed because there was no room for them as its agent started (agent_chat/live.rs, `left_note`)
+  "ss.mcpAppLeft": "이 채팅에는 넘기지 않았어요: {names}. 에이전트가 시작할 때 이 서버들을 넣을 공간이 없었어요. 필요 없는 서버는 설정 › MCP와 스킬에서 꺼 주세요.",
+  "ss.mcpAppUnwritten": "이 채팅에는 넘기지 않았어요: {names}. 앱이 이 채팅을 위해 준비하지 못했어요(홈 폴더의 채팅에는 준비하지 않아요). 사용하려면 프로젝트 폴더에서 채팅을 여세요.",
   "ss.mcpLaneFiles": "이 레인에서는 시작하지 않았어요: {names}. 레인 자체 폴더의 파일을 실행할 수 있는데, 그 파일은 레인의 에이전트가 바꿀 수 있어요. 프로젝트 폴더의 채팅에서는 시작돼요.",
   "ss.notes.read": "이 프로젝트의 {names}을(를) 읽었어요.",
   "ss.notes.left": "읽지 않은 파일: {items}.",

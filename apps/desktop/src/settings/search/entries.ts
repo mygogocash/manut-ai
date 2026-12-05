@@ -254,8 +254,6 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
       ...under("make.title", ["make.name", "make.nameHint"], ["make.owner", "make.ownerHint"]),
       // the second window's switch (item 163n), off by default
       ...under("dev.secondWindow", ["dev.secondWindow", "dev.secondWindowHint"]),
-      // the switch that shows Manut AI's own MCP servers (slice a of docs/mcp-servers.md), off by default
-      ...under("dev.appServers", ["dev.appServers", "dev.appServersHint"]),
     ],
   },
   report: {
