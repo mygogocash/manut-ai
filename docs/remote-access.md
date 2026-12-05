@@ -187,12 +187,30 @@ GitHub's delivery log shows.
   name: `stays_on_mac` for Always allow, the session, a folder, the dial, a mode, pairing, Unpair, the switch, the
   consent, a road, a sign-in, the vault and Settings (`STAYS_ON_MACHINE` in `levels.ts` since item 108b), and since item
   110 erasing a phone simulator (`sim_erase`, `docs/phone-simulators.md`);
-  `unknown_request` for the rest. Since item 108b each phone holds a level in its record: Watch may `list`, `open`,
-  `catchup`, say No, `stop` and send `notify`; Answer, which every phone paired before then holds and every new pairing
+  `unknown_request` for the rest. Since item 348b a phone may also send `search` (`q`, and `limit` from 1 to 50, 20 when
+  absent); the Mac answers `found` with `hits` and `partial` (see "Search" below). Since item 108b each phone holds a level in its record: Watch may `list`, `open`,
+  `catchup`, `search`, say No, `stop` and send `notify`; Answer, which every phone paired before then holds and every new pairing
   gets, may also `allow` and answer; Work (from item 108c on) may also start lanes, message coding chats, view a preview or a
   phone simulator and move a project, and with the Terminal or Manage permission open a terminal or look after the machine. A request the phone's level does not cover is refused whole as `level`, with no challenge and nothing settled (`docs/multi-machine.md`, part 11). The challenge binds the device, `["<chat>","<ask>"]` as JSON, the revision and the
   choice: `once` for an Allow, and for an answer `answer:` with a digest of the exact words (the package's
   `answerOption`), so the words sent, the words challenged and the words the passkey signed must all be the same.
+- **Search** (item 348b): `{"t":"search","id",q,limit?}` finds words in the Mac's chats as the asking phone may already
+  read them. It is a Watch request with no passkey, in `levels.ts`, the compiled `remote_gate_table.json` and the Rust
+  gate alike, and nothing in `STAYS_ON_MACHINE` is reachable through it. What it reads is exactly what `open` would show
+  that phone, built by the same functions (`searchTexts` in `src/remote/project.ts`): each chat's masked title, the
+  newest 100 messages its view carries, and the asks its view carries (every open one and the newest 20 settled) as their
+  cards show them, so a command the card keeps on the Mac is not searched. The query is 1 to 100 characters once
+  trimmed. Matching is the API's (item 348a): composed, each character folded (NFKC, lower case), found anywhere with no
+  word boundaries, for Thai. Each text is masked by the app's one masker before the match is looked for, and the snippet
+  (40 characters each side) is masked again once cut, so a search never confirms that a key is written somewhere. The
+  answer is `{"t":"found","id",hits,partial}`, each hit `{chat, kind: "title"|"message"|"ask", ref, ts, snippet,
+  waiting?}`: waiting asks first, newest first, then everything else newest first, merged across chats by time. One
+  search reads at most 2,000 texts, 400,000 characters of them (a text searched in its first 20,000) and 150 ms by the
+  Mac's clock; stopping at a bound with texts unread says `partial: true`, and filling `limit` does not
+  (`docs/decisions/348b-mac-search.md` has the arithmetic). The words are answered and forgotten: never logged, kept,
+  put in the journal, a push, a record or a revision. The client's `MacRemote.search(q, opts)` sends only a query the
+  Mac takes, and only to a Mac whose `status` lists `search`; Practice mode's pretend Mac answers it with its own chats.
+  Item 340's Search overlay does not use it yet: a later slice joins it with the API's search (item 348a).
 - **Answers need Face ID too** (third review, 26 Nov 2026). An answer to a question steers the agent as much as an
   Allow does, so it takes the same one-use challenge, for a typed answer and a picked choice alike. Only No to an
   approval and Stop go without one: they can only hold something back.
@@ -722,7 +740,8 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   a shell that cannot answer refuses. What it does not yet stop is a script in the page that never asks it: the
   channel's keys and every act are still in the page, and moving them into the shell is the rest of item 206, after
   which a paired phone's session also survives the page reloading.
-- **A lost or stolen phone** can read the chats, say No and Stop. It cannot Allow, or answer an agent's question,
+- **A lost or stolen phone** can read the chats, search them (item 348b: only what it could read by opening each, masked),
+  say No and Stop. It cannot Allow, or answer an agent's question,
   without Face ID or the passcode.
   Unpair on the Mac sends `revoke`: the relay closes that phone's door and the Mac deletes its K. A copied token opens
   only the relay's door, never the session.
