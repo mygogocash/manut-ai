@@ -196,6 +196,17 @@ describe("a night reply under the allowance", () => {
     const log = await auditEntries(shop.tenant);
     expect(log.find((entry) => entry.action === "reply.allowed")).toMatchObject({ actor: { kind: "system" },
       subject: { routineId: routine.id, allowanceId, actionId: reply!.actionId, messageId }, outcome: "approved" });
+    // Manut's feed (item 333a) counts the night's reply on one line from Nam, and the routine's run on its own; neither
+    // carries the customer's words, the order or the reply. Read on today's clock, where the owner's session still works.
+    vi.spyOn(Date, "now").mockRestore();
+    const posts = await asSession<{ posts: { kind: string; member: string; params: Record<string, unknown> }[] }>(owner,
+      "GET", "/v1/feed");
+    expect(posts.body.posts.map((one) => [one.kind, one.member, one.params])).toEqual([
+      ["routine.done", "nam", { routineId: routine.id, taskId: expect.stringMatching(/^worker-task-/) }],
+      ["night.replied", "nam", { routineId: routine.id, count: 1 }],
+    ]);
+    const said = JSON.stringify(posts.body);
+    for (const words of ["ORD-1042", "Where is my order", reply!.replyText]) expect(said).not.toContain(words);
   });
 
   it("sends nothing once the owner turned it off: the reply stays a draft, as before", async () => {
