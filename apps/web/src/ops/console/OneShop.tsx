@@ -62,7 +62,7 @@ function memberState(team: Team, member: WorkerMember): { label: string; classNa
 /// own card again, to the owner, where it may not have arrived (`WaitingReplies`, the owner's choice of 5 Dec 2026). Each fact is
 /// read by itself, so a slow or failed one never hides another, and a fact is a bar while it is read and "Could not be read" when it
 /// could not be, never a zero or an OK that nobody said.
-export function OneShop({ shop, online, onBack, onOpen, onRefused, onReloadShop }: {
+export function OneShop({ shop, online, onBack, onOpen, onRefused, onReloadShop, recordStale }: {
   shop: Shop;
   online: boolean;
   onBack: () => void;
@@ -72,6 +72,8 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused, onReloadShop 
   /// Reads the shop record again. Refresh asks for it with the rest because the owner may have linked LINE while this page was open,
   /// and the first send of a card is offered only for an owner linked on the record this page was given.
   onReloadShop?: () => void;
+  /// That read failed: the record shown is the one from before.
+  recordStale?: boolean;
   onRefused: () => void;
 }) {
   const api = useApi();
@@ -291,6 +293,11 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused, onReloadShop 
         {couldntRead ? (
           <ReadBanner tone="warn" tryAgain={W.oneShop.tryAgain} onTryAgain={refresh} disabled={!online}>
             {unsure || done !== null || teamIsPaused ? W.oneShop.couldntLoadNeutral : W.oneShop.couldntLoad}
+          </ReadBanner>
+        ) : null}
+        {recordStale ? (
+          <ReadBanner tone="warn" tryAgain={W.oneShop.tryAgain} onTryAgain={() => onReloadShop?.()} disabled={!online}>
+            {W.oneShop.recordStale}
           </ReadBanner>
         ) : null}
 

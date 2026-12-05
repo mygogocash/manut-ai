@@ -825,6 +825,19 @@ describe("the approvals waiting, one row each", () => {
     expect(retryOwnerCard).toHaveBeenCalledTimes(1);
   });
 
+  it("says so when the shop record could not be read again, and offers to read it again", async () => {
+    // Refresh reads the record with the rest. If that read failed, the page still holds the old record, and what it says about LINE
+    // may be out of date, so the page says that, and its button asks for the record again.
+    const onReloadShop = vi.fn();
+    const { rerender } = show(reads(), { onReloadShop });
+    await screen.findAllByText(/Waiting since/);
+    expect(screen.queryByText(/record again/)).toBeNull();
+    rerender({ recordStale: true, onReloadShop });
+    expect(screen.getByText("Couldn't read this shop's record again, so what it says about LINE may be out of date.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onReloadShop).toHaveBeenCalledTimes(1);
+  });
+
   it("offers the first send of a card once Refresh shows the owner linked, which the shop record said not a moment before", async () => {
     // The owner links LINE while this page is open. The reply has no card yet, and the page was given a shop with no owner link, so it
     // offers nothing; Refresh asks the Shops page to read the record again, and the send appears when the record says linked.

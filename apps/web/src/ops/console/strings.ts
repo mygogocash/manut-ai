@@ -119,6 +119,9 @@ export type ConsoleStrings = {
     /// The same banner beside a pause: while a failed pause has not been followed by a good read of the team (what became of it is not
     /// known), and once a pause is confirmed or the team is found paused (something was changed), so it does not say that nothing was.
     couldntLoadNeutral: string;
+    /// The shop's own record could not be read again (Refresh asks for it with the rest), so what is drawn from it, whether LINE is linked,
+    /// may be out of date.
+    recordStale: string;
     tryAgain: string;
   };
 
@@ -236,6 +239,7 @@ export const consoleStrings: ConsoleStrings = {
     loading: "Loading this shop",
     couldntLoad: "Couldn't read all of this shop. Nothing was changed.",
     couldntLoadNeutral: "Couldn't read all of this shop.",
+    recordStale: "Couldn't read this shop's record again, so what it says about LINE may be out of date.",
     tryAgain: "Try again",
   },
 
