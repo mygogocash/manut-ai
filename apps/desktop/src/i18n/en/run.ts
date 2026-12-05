@@ -8,6 +8,7 @@ export const run = {
   "run.stopAria": "Stop {command}",
   "run.stopFailed": "Could not stop it. Try again.",
   "run.none": "Nothing started here is still running.",
+  "run.here": "Running in this session",
   "run.port": "port {ports}",
   "run.ports": "ports {ports}",
   "run.unnamed": "A command",
