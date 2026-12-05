@@ -23,7 +23,7 @@ interface Heard {
   exit: (c: number | null) => void;
 }
 
-function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { adopted?: Partial<DaemonAdopted>; before?: (heard: Heard) => void; gone?: boolean; refused?: string; held?: DaemonHeld[]; enabled?: boolean; bare?: boolean; resizeFails?: boolean } = {}) {
+function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { adopted?: Partial<DaemonAdopted>; before?: (heard: Heard) => void; gone?: boolean; refused?: string; held?: DaemonHeld[]; enabled?: boolean; bare?: boolean; resizeFails?: boolean; localName?: string | null } = {}) {
   const calls: string[] = [];
   const acks: [number, number][] = [];
   const sizes: [number, number, number][] = [];
@@ -44,6 +44,8 @@ function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { 
       status++;
       return opts.enabled === false ? { enabled: false, state: "off", version: null, sessions: 0, quit: "ask", held: [] } : { enabled: true, state: "running", version: "0.1.1", sessions: 1, quit: "ask", held: opts.held ?? [] };
     },
+    // item 214: the shell's name for a terminal the app keeps itself across a page load (null for one it does not)
+    sessionLocalName: async (id: number) => (opts.localName !== undefined && calls.push(`name:${id}`), opts.localName ?? null),
     ack: (id: number, bytes: number) => void acks.push([id, bytes]),
     resize: async (id: number, cols: number, rows: number) => {
       sizes.push([id, cols, rows]);
@@ -57,6 +59,7 @@ function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { 
   if (opts.bare) {
     delete (host as { daemonAdopt?: unknown }).daemonAdopt;
     delete (host as { daemonStatus?: unknown }).daemonStatus;
+    delete (host as { sessionLocalName?: unknown }).sessionLocalName;
   }
   const adopts = new Map<string, Adoptable>(adopt ? [["s9", adopt]] : []);
   const ended: unknown[] = [];
@@ -249,6 +252,54 @@ describe("a terminal the page started", () => {
     await flush();
     expect(s.calls).toEqual(["start:claude"]);
     expect(s.rec().daemon).toBe(ID);
+  });
+
+  // Item 214: a terminal the helper does not hold is the app's own, and the app keeps it through a page load under a name of its own.
+  const LOCAL = "local-00000001deadbeef";
+  it("learns the app's own name for it when the helper does not hold it, so a page load can take it up", async () => {
+    const s = setup({}, null, { held: [started(8)], localName: LOCAL });
+    await s.start();
+    await flush();
+    expect(s.calls).toEqual(["start:claude", "name:7"]);
+    expect(s.rec().daemon).toBe(LOCAL);
+  });
+
+  it("learns the app's own name with the helper off, and the helper's name wins when it holds the terminal", async () => {
+    const off = setup({}, null, { enabled: false, localName: LOCAL });
+    await off.start();
+    await flush();
+    expect(off.rec().daemon).toBe(LOCAL);
+    const helper = setup({}, null, { held: [started(7)], localName: LOCAL });
+    await helper.start();
+    await flush();
+    expect(helper.rec().daemon).toBe(ID);
+    expect(helper.calls).toEqual(["start:claude"]);
+  });
+
+  it("saves no name the shell does not make, nor one that is not a name at all", async () => {
+    const none = setup({}, null, { localName: null });
+    await none.start();
+    await flush();
+    expect(none.rec().daemon).toBeUndefined();
+    const odd = setup({}, null, { localName: "../../etc" });
+    await odd.start();
+    await flush();
+    expect(odd.rec().daemon).toBeUndefined();
+  });
+
+  it("takes up a terminal the app kept under its own name through the one adoption path, and says nothing of a helper", async () => {
+    const s = setup({}, { daemon: LOCAL, auto: false }, { enabled: false });
+    await s.start();
+    await flush();
+    expect(s.calls).toEqual([`adopt:${LOCAL}`]);
+    expect(s.screen()).toContain("first line");
+    expect(s.rec()).toMatchObject({ status: "running", daemon: LOCAL });
+    // a terminal the app no longer holds (a restart of the app) is `gone`, and the row does what a restart always did
+    const gone = setup({}, { daemon: LOCAL, auto: false }, { gone: true, enabled: false });
+    await gone.start();
+    await flush();
+    expect(gone.calls).toEqual([`adopt:${LOCAL}`]);
+    expect(gone.rec()).toMatchObject({ status: "exited", paused: true });
   });
 
   it("learns nothing when the helper holds a different terminal, or when the switch is off, and then asks no more", async () => {

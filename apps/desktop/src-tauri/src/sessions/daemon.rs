@@ -208,6 +208,7 @@ impl Sessions {
             remote.client.close(&remote.record.id);
             closed.insert(remote.record.id.clone());
         }
+        self.held.lock().unwrap().clear();
         let client = self
             .daemon
             .lock()

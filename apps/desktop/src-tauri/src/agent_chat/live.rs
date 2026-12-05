@@ -537,13 +537,15 @@ impl ChatSessions {
     pub fn adopt<F>(&self, id: u32, session: &str, out: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         let page = self.pages.lock().unwrap().get(&id).cloned().filter(|p| p.session().as_deref() == Some(session)).ok_or("no such chat to take up")?;
+        // read before the wait for the adapter's lock: a page load that begins during the wait makes this adoption stale
+        let detaches = page.detaches();
         let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone()).ok_or("no such chat to take up")?;
         let a = adapter.lock().unwrap();
         // what the agent still waits on, and the core has not decided (item 216): an ask decided whose delivery failed is
         // never put to a page again, and one the adapter let go of without the core seeing it is withdrawn there now
         let pending = self.asks.reconcile(id, &a.pending_requests());
         // a chat a page listens to already is refused ([`super::adopt::Page::adopt`]): its asks go to one page only
-        page.adopt(id, &pending, Box::new(out))?;
+        page.adopt(id, &pending, detaches, Box::new(out))?;
         drop(a);
         Ok(id)
     }

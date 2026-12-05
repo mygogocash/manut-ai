@@ -156,7 +156,10 @@ export interface SessionHost extends HistoryHost {
   readonly kind: "tauri" | "mock";
   /** Stop anything an earlier page load left running (a webview reload keeps the shell alive), except the chats named in `keep`
    *  by their SESSIONS id, which this page takes up again with `chatAdopt` (item 213). */
-  reset(keep?: string[]): Promise<void>;
+  reset(keep?: string[], terminals?: string[]): Promise<void>;
+  /** The name under which a later page can take up terminal `id` with `daemonAdopt`, when the app keeps it through a page load
+   *  itself (item 214), else null. `reset`'s `terminals` names the ones this page takes up; every other ends. */
+  sessionLocalName?(id: number): Promise<string | null>;
   /** The chats an earlier page load left running that this page may take up again (item 213). A host without it has none. */
   chatList?(): Promise<HeldChat[]>;
   /** Take up chat `id`, started for SESSIONS id `session`: its record comes first on `onEvent` as a replay (153h's markers, each

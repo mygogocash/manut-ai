@@ -281,6 +281,17 @@ test("helper lanes, other agents and a restart that starts nothing are not named
   expect(t.adopted).toEqual([]);
 });
 
+// The page's counter for its own message ids starts at 0 after a load, while the chat it takes up still holds the `local-s1` it sent
+// before: the reducer updates every user message with the id an event names, so a reused id would show the new message's queued or
+// failed state on the old row.
+test("a message sent after a chat is taken up never reuses the id of a retained one", async () => {
+  const t = await rig({ saved: [saved({ messages: [{ id: "local-s1", role: "user", text: "before the load", ts: 1 }, { id: "local-s2", role: "user", text: "and this", ts: 2 }] })] });
+  await t.sessions.send("s1", "after the load");
+  const sent = t.inputs().map((c) => ("input" in c ? c.input : undefined)).filter((i) => i && "id" in i && typeof i.id === "string").map((i) => (i as { id: string }).id);
+  expect(sent).toHaveLength(1);
+  expect(["local-s1", "local-s2"]).not.toContain(sent[0]);
+});
+
 // CodeRabbit on #422: main's start calls the store's reset before the restore has named the chats to keep. That reset must wait for the
 // restore, or it stops the very chats the restore then tries to take up.
 test("a reset asked for before the restore waits for it, and keeps the chats the restore names", async () => {

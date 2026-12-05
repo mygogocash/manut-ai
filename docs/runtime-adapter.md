@@ -33,8 +33,9 @@ Settings › Developer has a Runtime row: Practice or Connected. Connected asks 
 or plain `http://` to this computer only (`localhost`, `127.0.0.1`, `[::1]`), with no path and no user name
 (`src/runtime/setting.ts`). The choice is kept on this computer in `manut.runtime` (the mode and the origin, never a
 token) and applies at the next start, because the store is built around one runtime. The page offers Restart to
-apply; like any reload, that stops the terminals the app runs and its chats of agents other than Claude Code and Codex,
-whose chats (a helper's lane excepted, which a restart stops) the new page takes up and which carry on (item 213), and the page says so. Saving
+apply; like any reload, that stops the bottom panel's terminals and its chats of agents other than Claude Code and Codex.
+The terminals in Terminals and the chats of Claude Code and Codex (a helper's lane excepted, which a restart stops) are
+taken up by the new page and carry on (items 213 and 214), and the page says so. Saving
 Practice, or another origin, also deletes the last read of the shop that was kept for offline use (`saveRuntimeChoice`
 in `src/runtime/link.ts` is the only code that saves the choice, and a test keeps it so).
 

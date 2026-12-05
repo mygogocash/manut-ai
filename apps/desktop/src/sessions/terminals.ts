@@ -23,6 +23,7 @@ import { onTermSettings, readTermSettings } from "./term/settings";
 import { restoredText, trackHistory } from "./term/history";
 import { attachFromDaemon } from "./term/daemon-attach";
 import { daemonFeedOf } from "./term/daemonFeed";
+import { isDaemonId } from "./term/daemon";
 import { termTheme } from "./term/themes";
 import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
@@ -317,13 +318,24 @@ export function createTerminals(d: TerminalsDeps) {
     return true;
   };
 
-  /** A program this page started is the helper's when the helper holds it: learn its name, so the resume snapshot can save it. */
+  /** A program this page started is the helper's when the helper holds it: learn its name, so the resume snapshot can save it.
+   *  One the helper does not hold is the app's own, which a page load keeps (item 214): the shell names it, and the next page takes
+   *  it up under that name. */
   const learnKept = async (id: string, t: Term, hostId: number) => {
-    if (!host.daemonStatus) return;
-    const feed = daemonFeedOf(host);
-    if (!(await feed.on())) return;
-    const held = (await feed.refresh())?.held.find((h) => h.local === hostId);
-    if (held && terms.get(id) === t && t.hostId === hostId && !t.closed) patchRec(id, { daemon: held.id });
+    const still = () => terms.get(id) === t && t.hostId === hostId && !t.closed;
+    if (host.daemonStatus) {
+      const feed = daemonFeedOf(host);
+      if (await feed.on()) {
+        const held = (await feed.refresh())?.held.find((h) => h.local === hostId);
+        if (held) {
+          if (still()) patchRec(id, { daemon: held.id });
+          return;
+        }
+      }
+    }
+    // the panel's shell, a script and a sign-in have no such name, and the shell answers null for them
+    const name = await host.sessionLocalName?.(hostId).catch(() => null);
+    if (name && isDaemonId(name) && still()) patchRec(id, { daemon: name });
   };
 
   /**
