@@ -1,0 +1,7 @@
+# Fix: the iPad keeps one way to move between tabs
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 6 Dec 2026 | Where the shell draws its sidebar (`wide` and a `sidebar` given, 600px and wider), `MobileShell` leaves the floating tab bar out of the page. It is not rendered, rather than hidden, so nothing unseen can take focus or be read by VoiceOver. | The sidebar already holds the places the tabs open, so the bar was a second way round. `docs/design/redesign/` says nothing about tablets and tab bars, so the brief's call stands. The bar returns exactly when the sidebar goes (same condition), so a Split View or Slide Over under 600px is unchanged. | Claude | `sideShown` in `packages/mobile-ui/src/shell/MobileShell.tsx` |
+| 6 Dec 2026 | With the sidebar shown, the Practice pill sits in the title's row, after the title and before the page's button, and takes no row of its own. Narrow widths keep it on its own row under the title. | It was a second row at the top of the iPad's content. The pill is compact (Practice and Exit), so it fits beside a title at 600px and wider. | Claude | the `ps-slot-practice` slot in `MobileShell.tsx` and its rule in `shell.css` |
+| 6 Dec 2026 | The Playwright check resizes a phone project's viewport to 820, 420, 599 and 600 wide instead of adding an iPad project to the config. | The config has no iPad project, and a new project would run every spec in the suite again at a width none of them were written for. | Claude | `apps/web/e2e/shell.spec.ts`, the last test |
