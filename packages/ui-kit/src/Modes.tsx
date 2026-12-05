@@ -9,11 +9,24 @@
 // for Tab and is chosen with a click, Enter or Space. The keys stay off there because some of these switches set a
 // policy: an arrow on Settings' machine role would change the role as focus moved, and leaving "These projects only"
 // empties its list. A page that moves to Segmented decides that per switch.
+//
+// One choice can be off on its own, with the reason (item 324: the new chat's "Make with Kit" needs a connection). It keeps
+// its place in the Tab order and says why, as the kit's Button does with `why` (aria-disabled, not native disabled, so a
+// keyboard or screen-reader user can still reach it and learn the reason); a press or an arrow key never chooses it.
 import type { KeyboardEvent } from "react";
+
+export interface ModesOption {
+  value: string;
+  label: string;
+  /** This choice cannot be taken now; the others still can. */
+  disabled?: boolean;
+  /** Why it cannot: read with it by a screen reader and shown to the pointer. */
+  why?: string;
+}
 
 export interface ModesProps {
   value: string;
-  options: { value: string; label: string }[];
+  options: ModesOption[];
   onChange: (value: string) => void;
   /** what is being chosen, read out for the group */
   label: string;
@@ -29,6 +42,7 @@ export interface ModesProps {
 const STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
 export function Modes({ value, options, onChange, label, disabled, testId, className, arrows }: ModesProps) {
+  const off = (o: ModesOption | undefined) => !o || !!disabled || !!o.disabled;
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     if (disabled || e.altKey || e.ctrlKey || e.metaKey) return;
     const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>(".ui-mode")];
@@ -36,9 +50,22 @@ export function Modes({ value, options, onChange, label, disabled, testId, class
     const at = from >= 0 ? from : options.findIndex((o) => o.value === value);
     const n = options.length;
     const step = STEP[e.key];
-    const next = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : step !== undefined ? (at + step + n) % n : -1;
+    // Home and End go to the first and last choice that can be taken; an arrow steps over a choice that is off, as a radio
+    // group steps over a disabled radio
+    let next = -1;
+    if (e.key === "Home") next = options.findIndex((o) => !off(o));
+    else if (e.key === "End") next = options.length - 1 - [...options].reverse().findIndex((o) => !off(o));
+    else if (step !== undefined) {
+      for (let i = 1; i <= n; i++) {
+        const k = (at + step * i + n * i) % n;
+        if (!off(options[k])) {
+          next = k;
+          break;
+        }
+      }
+    }
     const o = options[next];
-    if (!o) return;
+    if (!o || off(o)) return;
     e.preventDefault();
     buttons[next]?.focus();
     if (o.value !== value) onChange(o.value);
@@ -47,6 +74,9 @@ export function Modes({ value, options, onChange, label, disabled, testId, class
     <div className={className ? `ui-modes ${className}` : "ui-modes"} role="radiogroup" aria-label={label} data-testid={testId} onKeyDown={arrows ? move : undefined}>
       {options.map((o) => {
         const on = o.value === value;
+        // only this choice is off: it stays reachable and says why (the group's own `disabled` still turns every choice off)
+        const alone = !disabled && !!o.disabled;
+        const whyId = alone && o.why && testId ? `${testId}-${o.value}-why` : undefined;
         return (
           <button
             key={o.value}
@@ -55,9 +85,22 @@ export function Modes({ value, options, onChange, label, disabled, testId, class
             aria-checked={on}
             className="ui-mode"
             disabled={disabled}
-            onClick={() => !on && onChange(o.value)}
+            aria-disabled={alone || undefined}
+            aria-describedby={whyId}
+            title={alone ? o.why : undefined}
+            onClick={() => !on && !off(o) && onChange(o.value)}
           >
-            {o.label}
+            {/* the label alone unless a reason is read with it, so a choice that is not off is drawn as it always was */}
+            {whyId ? (
+              <>
+                {o.label}
+                <span id={whyId} className="k-vh">
+                  {o.why}
+                </span>
+              </>
+            ) : (
+              o.label
+            )}
           </button>
         );
       })}

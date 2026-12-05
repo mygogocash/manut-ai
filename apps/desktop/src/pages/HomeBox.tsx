@@ -14,15 +14,18 @@
 // leaves Home or the app closes go to Drafts, as they always did, so the next new chat starts from an empty box.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Composer } from "../chat/parts/Composer";
-import { AgentBoxTools, pickFolder, teammates, useAgentBox } from "../chat/box/AgentBox";
+import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
-import { getDraft, leftOfDraft, onDraftChange, setDraft } from "../app/drafts";
+import { dropUnsentWords, getDraft, leftOfDraft, onDraftChange, setDraft, unsentWordsOf, wordsBack } from "../app/drafts";
 import { stashDraft } from "../app/stash";
+import { onNewChat } from "../app/newChat";
+import type { Away } from "../app/connection";
+import { boxLimit } from "../chat/parts/length";
 import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
 import { getStore, useStore, type BoxChange, type OutFile } from "../state/store";
-import { HOME_BOX, liveChoice, MODE_WORDS, newChatBox, sendAsk, type AskRoute, type HomeMode, type Sent } from "./home";
+import { HOME_BOX, liveChoice, modePlaceholder, newChatBox, sendAsk, type AskRoute, type HomeMode, type Sent } from "./home";
 
 export interface HomeBoxProps {
   mode: HomeMode;
@@ -30,16 +33,21 @@ export interface HomeBoxProps {
   route: AskRoute | null;
   /** what Enter does here (Settings › General › Chat box); Cmd+Enter does the other */
   after: AfterSend;
+  /** No connection (item 324, the flow's Offline; app/connection.ts): the box still takes words, kept as this box's draft, and
+   *  Send waits for the connection, with a chip that says so once the app is offline. */
+  away?: Away;
   /** a send begins: the line that said where the last one went is no longer news */
   onBegin?: () => void;
   /** an ask went: where, its words, and whether the person stayed on Home (Cmd+Enter, or Enter when Settings says so) */
   onSent: (sent: Sent, words: string, stay: boolean) => void;
 }
 
-export function HomeBox({ mode, route, after, onBegin, onSent }: HomeBoxProps) {
+export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: HomeBoxProps) {
   const s = useStore();
-  const words = MODE_WORDS[mode];
   const member = route ? s.bots.find((b) => b.name === route.bot) : undefined;
+  // who takes the ask, by the name the team uses: the box says "Ask Buddy anything" and is read as "Message Buddy". With nobody
+  // to take it yet the box names the app, as the flow's "Ask Manut anything" does.
+  const who = member?.display_name ?? t("home.brand");
   // Buddy's box (the model, its effort and the approval level), read from its main chat; none for a member whose chat answers
   // through no coding agent of the person's (Kit), which shows no controls here as its own chat shows none
   const box = useAgentBox(route ? route.bot : null);
@@ -49,6 +57,10 @@ export function HomeBox({ mode, route, after, onBegin, onSent }: HomeBoxProps) {
   const [sendError, setSendError] = useState<string | null>(null);
   // a send is on its way: its words are going, not left, so leaving Home meanwhile keeps nothing of them as a draft
   const going = useRef(false);
+  // a send with files is checking them before it hands them here (Composer `onSendingFiles`): its words are not left either
+  const checking = useRef(false);
+  // what an unmounted box still does when its check ends (see the cleanup of the effect below)
+  const afterCheck = useRef<(() => void) | null>(null);
   // an error line goes as soon as the person types again
   const typed = useSyncExternalStore(onDraftChange, () => getDraft(HOME_BOX), () => "");
   useEffect(() => setSendError(null), [typed]);
@@ -56,18 +68,39 @@ export function HomeBox({ mode, route, after, onBegin, onSent }: HomeBoxProps) {
   // Words left unsent in this box are a new chat's draft: leaving Home, or the app closing, keeps them in Drafts at the top of
   // this page (app/stash.ts), so the next new chat starts from an empty box and nothing typed is lost.
   useEffect(() => {
-    const keep = () => {
-      if (going.current) return;
-      const text = getDraft(HOME_BOX);
+    const keep = (closing: boolean) => {
+      // A send already handed here (`going`) holds these words: none of them are left. A send still checking its files (`checking`)
+      // holds them only while the person is leaving Home, where it goes on and may go. A page that closes takes the send with it, and
+      // nothing has been given the files yet, so the typed words and the file's words are all that is left of it and go to Drafts.
+      if (going.current || (checking.current && !closing)) return;
+      // The app closing with a file made by Attach as file in the box: the file goes with the page, so its words go to Drafts in front
+      // of what was typed. Home's draft is not in the restart snapshot, so Drafts is where they come back from. Leaving Home takes none
+      // of the kept words: the box's own cleanup has put its files' words in the draft already, and any still kept are a send's.
+      const unsent = closing ? unsentWordsOf(HOME_BOX) : "";
+      const text = unsent ? wordsBack([unsent], getDraft(HOME_BOX)).text : getDraft(HOME_BOX);
+      if (closing) dropUnsentWords(HOME_BOX);
       if (!text.trim()) return;
       setDraft(HOME_BOX, "");
       void stashDraft({ text, from: HOME_BOX }).catch(() => undefined);
     };
-    window.addEventListener("pagehide", keep);
+    const closing = () => keep(true);
+    const detach = () => {
+      window.removeEventListener("pagehide", closing);
+      afterCheck.current = null;
+    };
+    window.addEventListener("pagehide", closing);
     return () => {
-      window.removeEventListener("pagehide", keep);
+      // A person who left Home while a send was still checking its files has kept nothing in Drafts (the send goes on and may go), so
+      // nothing owns those words if the app then closes. This box stays their owner past its unmount: its close listener stays until
+      // the check ends. A check that fails puts the words back as Home's draft (Composer `releaseFailed`), as it always did, and a
+      // send that went has emptied it, so the end of the check needs nothing more than to let the listener go.
+      if (checking.current) {
+        afterCheck.current = detach;
+      } else {
+        detach();
+      }
       // after the box's own cleanup, which puts the text typed before an up-arrow walk back as the draft (Composer.tsx)
-      queueMicrotask(keep);
+      queueMicrotask(() => keep(false));
     };
   }, []);
 
@@ -104,25 +137,37 @@ export function HomeBox({ mode, route, after, onBegin, onSent }: HomeBoxProps) {
     }
   };
 
-  const bot: Bot = { name: HOME_BOX, display_name: member?.display_name ?? t("home.title"), is_default: false, model: "", provider: "", description: "", status: "online", running: false };
+  // ⌘N and ⌘⇧O (item 301, app/newChat.ts): a new chat is this box with the cursor in it, wherever the person was. The box is found by its
+  // own wrapper, so a second textarea on the page is never the one that takes it.
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => onNewChat(() => wrap.current?.querySelector("textarea")?.focus()), []);
+
+  const bot: Bot = { name: HOME_BOX, display_name: who, is_default: false, model: "", provider: "", description: "", status: "online", running: false };
   const shown = box && fresh ? newChatBox(box, picks) : box;
   return (
-    <div className="hbox" data-testid="home-box">
+    <div className="hbox" data-testid="home-box" ref={wrap}>
       <Composer
         bot={bot}
         running={false}
         offline={false}
+        away={away}
+        maxChars={boxLimit()}
         steers={false}
         rows
+        // ⌘N and the app's start put the cursor here (app/newChat.ts); a page opened another way leaves it where it was
         autoFocus={false}
         // nobody to take the ask: the box keeps what is typed and Send waits, as the old box did
         canSend={!!route}
-        // the box is named for where the ask goes, so each mode's name reaches a screen reader too
-        placeholder={t(words.placeholder)}
-        label={t(words.title)}
+        // the placeholder names who takes the ask; the field is read as "Message Buddy" (the Composer's own name for it)
+        placeholder={modePlaceholder(mode, who)}
         sendTitle={t(after === "stay" ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })}
         onSend={(text, _how, key) => go(text, [], key)}
         onSendFiles={(text, files, _how, key) => go(text, files, key)}
+        onSendingFiles={(on) => {
+          checking.current = on;
+          // after the Composer's own failure handling, which has put a failed send's words back as the draft
+          if (!on) queueMicrotask(() => afterCheck.current?.());
+        }}
         onStop={() => undefined}
         tools={
           shown && route ? (
@@ -144,13 +189,17 @@ export function HomeBox({ mode, route, after, onBegin, onSent }: HomeBoxProps) {
           ) : undefined
         }
         onFolder={box ? pickFolder : undefined}
-        mentions={box && route ? teammates(s.bots, route.bot) : undefined}
+        mentions={box && route ? teammates(s.bots, route.bot, stateOf(s)) : undefined}
+        onAddMember={() => s.openPage("team")}
+        onResumeMember={() => resumeTeam(s)}
         // a note or another chat's context made in this shop goes only to this shop's chats (item 97)
         scope={chatScope(HOME_BOX, s.shops.current, null, null)}
+        // a send that did not go says so in the chat's own words (item 324, the flow's "Didn't send"); the words stay in the box,
+        // so its Send is the way to try again
         foot={
           sendError ? (
             <p className="err" role="alert" data-testid="home-send-error">
-              {t("card.notSent", { error: sendError })}
+              {t("ans.didntSend")} · {sendError}
             </p>
           ) : undefined
         }
