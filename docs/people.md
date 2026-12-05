@@ -105,11 +105,23 @@ that one shop: a bearer token `mhs1.<shop, base64url>.<64 hex characters>`. The 
 shop's people record, with the helper's id, the session's id and its end, 30 days on. Opening the shop again, with the
 same signed-in identity, gives a new one.
 
-- **Scoped to the shop, as a helper.** It is accepted only by the approval routes (list, decide, pass on) for its own
-  shop. The owner's routes that take a shop session (the team's routines, what the team knows, the shop's consent,
-  export and people) answer it 403 `owner_only`, so the helper's app does not read its session as ended. The lifted
-  AuthObject has no record of it, so every other session route (tasks, deletion, connections, schedules) answers 401 to
-  it, and no helper can act as the shop.
+- **Scoped to the shop, as a helper.** It is accepted by the approval routes (list, decide, pass on) for its own shop,
+  and by the reads the owner opened to that one helper ("What the owner lets a helper see", below). The owner's other
+  routes that take a shop session (the team's routines, what the team knows, the shop's tasks, schedules, attention
+  items, consent, export and people, its budget) answer it 403 `owner_only` (the budget, tasks and attention reads only while the
+  owner's switch for that helper is off; see below), so the helper's app does not read its
+  session as ended. The lifted AuthObject has no record of it, so every other session route (deletion, connections)
+  answers 401 to it, and no helper can act as the shop.
+- **What the owner lets a helper see** (item 237i, the owner's "ok" of 4 Dec 2026). Two switches per helper, both off
+  until the owner turns them on from their own session (`POST /v1/people/access` with exactly `{ helperId, access,
+  on }`, one switch at a time so the other keeps what is stored; the operator has no route for it). `sales`, "See sales, the AI budget and the plan", opens `GET /v1/budget`:
+  the shop's AI spend and budget this Bangkok month, in whole satang (the app keeps no sales or plan a person chose, so
+  that is what there is). `chats`, "See customer chats and orders", opens `GET /v1/tasks` and `GET /v1/inbound/attention`:
+  the customers' words and the team's drafts the shop keeps (it keeps no orders of its own yet). Each opens reads only,
+  to that helper's session only; the session check reads the switches with the session, so turning one off holds from
+  the helper's next request. They go with the helper: one removed and invited again starts with both off. They change
+  nothing a helper may approve, which is approval-core's `mayDecide` alone. The helper's own desktop does not show these
+  yet: for a shop it helps at it still reads only the requests (row 237i).
 - **Removing a helper signs them out on every device at once.** `removeHelper` names every session of theirs, and the
   same storage write that removes the helper marks each one ended. From then on a request with any of their tokens
   answers 401 `removed` with the time, so their app can say "Fon removed you on Sunday 22 November", and a decision
@@ -133,6 +145,14 @@ owner turns signing in by email on.) The token is an HMAC-SHA256 under
 expiry, so no approval or deletion link can pass for an invite, and the reverse. Minting is deterministic, so the
 console shows the same link again for a pending invite.
 
+**At most three helpers** (item 237i; the owner kept the People board's "Helpers are free, up to 3" on 4 Dec 2026).
+Helpers and invites that still wait share the three places (`MAX_HELPERS` in `@manut/people-rules`), so an invite past
+them is refused 409 `helper_limit`, whoever makes it, after the refusals about the person themselves (`already_helper`,
+`already_invited`). Cancelling an invite, one running out or removing a helper frees a place. An invite made before the
+limit cannot seat a fourth helper either: opening it answers 409 `{ answer: "helper_limit" }` and leaves it waiting, and
+the join page says the shop already has 3 helpers. A shop that had more before keeps them. Nothing is charged, and no
+price but "free" is shown.
+
 Accepting needs a signed-in session whose verified identity matches. The answers are `@manut/people-rules`':
 
 - `joined`: the helper's id, the shop, and the device's first helper session;
@@ -144,6 +164,13 @@ Accepting needs a signed-in session whose verified identity matches. The answers
 every environment today asking for a code answers `email_not_configured`, and the page says "Joining by email isn't on
 yet" and asks the person to have the shop's owner try again later. Once it is on:
 
+- **One centred card, in the browser's language** (item 331, `docs/design/redesign/flows/weblinks.md`): the Manut mark,
+  one heading, the facts and one primary button, with a card for each ending (joined, wrong email, wrong LINE account,
+  expired, cancelled, already used, shop full, unknown, checking, cannot be checked, signing in off). The words are in
+  English, Thai, Japanese, Korean or Chinese (`apps/web/src/join/strings.<language>.ts`), the first of the browser's
+  languages the page has, else English; an invite carries no language of its own, so the flow's "in the inviter's
+  language until the visitor picks another" and "returns to the same place after sign-in" are not built. The owner's web
+  app, which shares the sign-in words, stays in English.
 - **The first screen names no shop**, because the API names the shop and its owner only to a signed-in accept. It says,
   in the canvas's voice, that the person was invited to help with a shop on Manut AI and asks them to sign in with the
   email the invite was sent to.
@@ -187,8 +214,9 @@ wherever the shop's approvals are listed and in the operator's people list. A re
 Every change writes one entry, metadata only: the actor (the owner's linked account by its id when the owner made the
 change from their session, the operator's Access identity, or the helper's id), a fixed
 action (`invite.created`, `invite.revoked`, `helper.joined`, `helper.session_opened`, `helper.session_ended` when a
-device signs out, `helper.removed`, `away.set`, `away.cleared`, `request.passed_on`) and ids (`inviteId`, `helperId`,
-`requestId`, `taskId`). Never a name, a note or an identity's value. A decision from a session is the job flow's
+device signs out, `helper.removed`, `away.set`, `away.cleared`, `request.passed_on`, and `helper.access_granted` or
+`helper.access_revoked`, one for each of a helper's switches that changed) and ids (`inviteId`, `helperId`,
+`requestId`, `taskId`, and `access`, the switch: `sales` or `chats`). Never a name, a note or an identity's value. A decision from a session is the job flow's
 `approval.decided` entry, naming the owner or the helper.
 
 ## A helper's new device
@@ -236,7 +264,13 @@ changes, for the shop the switcher shows, with that shop's own owner session (`d
   joined, the account they signed in with and on how many devices (and "Covering" while the cover is theirs); then the invites
   that wait, each with Copy link and Cancel invite, and the ones that ran out, marked Expired, with neither (the API gives no link
   for them and refuses to cancel them). An invite that was used is a helper now, and one that was cancelled is gone, so neither
-  is listed.
+  is listed. Under the heading: "Helpers are free, up to 3. An invite that waits counts as one.", and once every place is taken,
+  "This shop has its 3 helpers. Remove a helper or cancel an invite to invite someone else.", with Invite a helper turned off.
+  The API's `helper_limit` is said in words too, and the list is read again.
+- **What each helper can see.** Under each helper's row, "What Mint can see" and two switches, "See sales, the AI budget and
+  the plan" and "See customer chats and orders", each off until the owner turns it on. A change is sent at once, the row shows
+  what the API answered it now holds, and the page says it ("Mint can now see customer chats and orders."). Nothing can be
+  switched while another change is on its way or a question is open.
 - **Only the owner.** A shop the person only helps at has a People page that says whose it is ("Only Noi can see and change who
   can use Manut AI for Ran Pa Noi. Ask Noi if someone should be added or removed.") and nothing else: nothing is read for it and
   nothing sent, so a helper's session never carries a name, a LINE ID or an email to the API (it would answer 403 `owner_only`).
@@ -257,12 +291,12 @@ changes, for the shop the switcher shows, with that shop's own owner session (`d
   helper (`not_a_helper`). Cover adds no power: money, public posts and settings still wait, as the line under the heading says.
 - **What each role can do.** Only rows that are true of the app as built. The four approval rows are read from approval-core's
   `mayDecide`, so they cannot drift from it: a helper approves messages and replies, and asks the owner about money, public posts
-  and payments. A helper's session reads the requests that wait and nothing of what the team knows, its past work, the team, its
-  routines, the connections, the consent, the export or the people (403 `owner_only`), which are the last three rows. The canvas's
-  "Helpers are free, up to 3 (example)", "Use Code", "See sales, the AI budget and the plan", "See customer chats and orders" and
-  "Usually online 18:00 to 22:00" are not there: pricing and limits are the owner's call, Code is on the person's own computer
-  whatever their role, the app shows no sales or plan yet, a helper sees requests and not chats or orders, and the API does not
-  know when a helper is online.
+  and payments. A helper's session reads the requests that wait; "See sales, the AI budget and the plan" and "See customer chats
+  and orders" say "If you allow" for a helper, with a line saying that is set in each helper's row, is off until turned on, and
+  only lets them look; and a helper reads nothing of what the team knows, its past work, the team, its routines, the connections,
+  the consent, the export or the people (403 `owner_only`), which are the last two rows. The canvas's "Use Code" and "Usually
+  online 18:00 to 22:00" are not there: Code is on the person's own computer whatever their role, and the API does not know when a
+  helper is online. Its "(example)" after "free, up to 3" is gone: the limit is the owner's, and nothing is priced.
 - **Sign-in and safety.** "Everyone signs in with their own Apple ID. Nobody shares a password. Signing in with LINE is not
   available yet." and "Every approval is recorded with who made it." The canvas's row about a helper's devices being listed in
   Security is gone (there is no Security page; each helper's row says on how many devices they are signed in). Signing in by an
@@ -291,3 +325,7 @@ changes, for the shop the switcher shows, with that shop's own owner session (`d
   "Approved by Mint at 19:42." and "Mint approved this at 19:42", from `decidedByHelper` in `docs/pilot-api.md`.)
 - (Built since, 24 Nov 2026: the join page an invite link opens, as in "Invites" above. It is off until signing in by email
   is on, which needs the owner. Not built: signing in there with Apple or LINE, and a web session that outlasts the visit.)
+- (Built since, 4 Dec 2026, item 237i: at most three helpers, and the owner's two switches per helper, as in "Invites" and
+  "What the owner lets a helper see" above. Not built: the helper's own desktop showing what the owner opened to them (for a
+  shop it helps at it reads only the requests), "Usually online 18:00 to 22:00" (the API does not know), and a Security page
+  that lists a helper's devices.)

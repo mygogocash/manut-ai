@@ -62,3 +62,51 @@ for (const theme of ["dark", "light"] as const) {
     expect(await asked(page)).toEqual(["files_list", "file_read src/cart.ts", "close", "file_read README.md", "close", "file_read public/logo.png", "close", "file_read fonts/shop.woff2", "close", "file_read data/prices.csv"]);
   });
 }
+
+// Item 278i: with Terminal a whole text opens in item 165's editor. Typing makes a draft marked not saved on the machine, Save
+// writes it, a changed file shows 165's banner, and a save the link cut says it is not known and offers Look again.
+for (const theme of ["dark", "light"] as const) {
+  test(`edits and saves a file, shows the banner, and a save that is not known (${theme})`, async ({ page }) => {
+    await page.goto(`/e2e/machine-files.html?theme=${theme}&save=1`);
+    const card = page.getByRole("region", { name: "Files" }).first();
+    await card.getByRole("button", { name: "Show files" }).click();
+    await page.getByLabel("Find a file by name").fill("cart");
+    await page.getByTestId("machine-files-list").getByRole("button", { name: "src/cart.ts" }).click();
+    const editor = page.getByTestId("machine-file-edit");
+    await expect(editor.getByRole("textbox")).toBeVisible();
+    await expect(page.getByTestId("machine-file-save")).toBeDisabled();
+    await editor.getByRole("textbox").click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" // paid");
+    await expect(page.getByTestId("machine-file-unsaved")).toHaveText("Not saved on Studio Mac");
+    await shot(page, `files-edit-${theme}`);
+    await page.getByTestId("machine-file-save").click();
+    await expect(page.getByTestId("machine-file-unsaved")).toHaveCount(0);
+
+    await page.evaluate(() => { (window as unknown as { __next: string }).__next = "conflict"; });
+    await editor.getByRole("textbox").click();
+    await page.keyboard.type(" again");
+    await page.getByTestId("machine-file-save").click();
+    await expect(page.getByTestId("machine-file-conflict")).toContainText("This file changed on Studio Mac since you opened it.");
+    await expect(page.getByTestId("machine-file-overwrite")).toBeVisible();
+    await shot(page, `files-conflict-${theme}`);
+    await page.getByTestId("machine-file-keep").click();
+    await expect(page.getByTestId("machine-file-conflict")).toHaveCount(0);
+
+    await page.evaluate(() => { (window as unknown as { __next: string }).__next = "unknown"; });
+    await page.getByTestId("machine-file-save").click();
+    await expect(page.getByTestId("machine-draft-unknown")).toHaveText("Not known whether this was saved on Studio Mac. Look again when it is back.");
+    await expect(page.getByTestId("machine-file-save")).toHaveCount(0);
+    await shot(page, `files-unknown-${theme}`);
+    await page.getByTestId("machine-file-look").click();
+    await expect(page.getByTestId("machine-draft-found")).toHaveText("Studio Mac has your edits.");
+
+    // Back to the files: the edits stay, listed with Copy and Discard.
+    await card.getByRole("button", { name: "Back to the files" }).click();
+    await expect(page.getByTestId("machine-draft")).toContainText("src/cart.ts");
+    await shot(page, `files-drafts-${theme}`);
+    await page.getByTestId("machine-draft-discard").click();
+    await expect(page.getByTestId("machine-drafts")).toHaveCount(0);
+    expect(await asked(page)).toEqual(["files_list", "file_read src/cart.ts", "file_save src/cart.ts", "file_save src/cart.ts", "file_save src/cart.ts", "look src/cart.ts", "close"]);
+  });
+}

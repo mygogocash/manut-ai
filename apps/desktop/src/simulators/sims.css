@@ -32,7 +32,7 @@
 .mpage .sims-name small {
   display: block;
   color: var(--aui-muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .mpage .sims-acts {
   display: flex;
@@ -52,13 +52,13 @@
 .mpage .sims-ask p {
   flex: 1 1 240px;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .mpage .sims-note {
   margin: 0;
   padding: 0 10px 6px;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .mpage .sims-note[data-tone="err"] {
   color: var(--aui-danger);
@@ -88,7 +88,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .mpage .sims-type .input {
   flex: 1 1 200px;

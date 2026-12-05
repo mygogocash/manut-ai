@@ -16,7 +16,7 @@
   background: var(--pop);
   color: var(--ink);
   box-shadow: var(--pop-shadow);
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1.4;
   --rise-by: 0px;
   animation: var(--anim-arrive);

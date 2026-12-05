@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLang } from "../i18n";
+import { DICT, LANGS, setLang } from "../i18n";
 import type { DiffFile } from "../lib/protocol";
+import { getStore } from "../state/store";
 import type { LaneReview } from "./laneFolder";
 import type { PaneScopes } from "./PaneDiff";
 import { newestFirst } from "./changes";
@@ -35,7 +36,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-const { LanePaneView, ownFolderOf, commitWordsFor } = await import("./LanePane");
+const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor } = await import("./LanePane");
 type LanePaneProps = Parameters<typeof LanePaneView>[0];
 
 const KEY = "sk-FAKE0000000000000000TEST";
@@ -104,7 +105,12 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(drawn);
   if (!isValidElement(node)) return [];
   const el = node as ReactElement<Record<string, unknown>>;
-  if (typeof el.type === "object" && "type" in el.type) return drawn((el.type as { type: (props: unknown) => ReactNode }).type(el.props));
+  if (typeof el.type === "object" && "type" in el.type) {
+    const inner = (el.type as { type: (props: unknown) => ReactNode }).type;
+    // Every kit button is drawn inside one memo component that holds the `useId` of its reason (packages/ui-kit, `Reasoned`). It is
+    // passed over to the button in its children, as a Fragment is, since a hook cannot be called outside a render.
+    return drawn(inner.name === "Reasoned" ? (el.props.children as ReactNode) : inner(el.props));
+  }
   if (typeof el.type === "function") return drawn((el.type as (props: unknown) => ReactNode)(el.props));
   return [...(typeof el.type === "string" ? [el] : []), ...drawn(el.props.children as ReactNode)];
 }
@@ -186,6 +192,61 @@ describe("the pane's four chips", () => {
   });
 });
 
+// item 251b: the canvas's Code board ends on this line, which says what the owner's view is and links to the setting that chooses it. The
+// pane is the developer's view, so the line is the way to the other.
+describe("the board's last line under the chips", () => {
+  const marked = (out: string, id: string) => out.indexOf(`data-testid="${id}"`);
+
+  it("is drawn once, between the chips and the view they pick, in the pane's own quiet text", () => {
+    const out = html(props());
+    expect(out.match(/data-testid="lane-pane-hint"/g)).toHaveLength(1);
+    expect(marked(out, "lane-chip-files")).toBeLessThan(marked(out, "lane-pane-hint"));
+    expect(marked(out, "lane-pane-hint")).toBeLessThan(marked(out, "lane-view-diff"));
+    expect(out).toMatch(/<p class="mut lp-hint" data-testid="lane-pane-hint">/);
+    expect(words(props())).toContain("An owner sees only Kit's note. A developer gets the Diff, the Preview and the Tests.");
+  });
+
+  it("is under every chip, since the chips are one group and the line belongs to the pane", () => {
+    for (const view of ["diff", "preview", "tests", "files"] as const) expect(html(props({ view })), view).toContain('data-testid="lane-pane-hint"');
+  });
+
+  it("has no link until the pane is told where it goes, and then one, a button that submits nothing and sends the person there once", () => {
+    expect(byId(props(), "lane-pane-hint-link")).toHaveLength(0);
+    expect(html(props())).not.toContain("Change what you see in Settings");
+    const onSettings = vi.fn();
+    const link = byId(props({ onSettings }), "lane-pane-hint-link");
+    expect(link).toHaveLength(1);
+    expect(link[0].type).toBe("button");
+    expect(link[0].props.type).toBe("button");
+    expect(link[0].props.className).toBe("lk");
+    expect(link[0].props.children).toBe("Change what you see in Settings");
+    (link[0].props.onClick as () => void)();
+    expect(onSettings).toHaveBeenCalledTimes(1);
+    // the link ends the line it belongs to
+    expect(words(props({ onSettings }))).toContain("the Tests. Change what you see in Settings");
+  });
+
+  it("goes to Settings › Under the hood › Code, where Show the code is", () => {
+    openCodeSettings();
+    const { ui } = getStore().getState();
+    expect(ui.view).toBe("settings");
+    expect(ui.settingsPage).toBe("code");
+  });
+
+  it("is said in each language with that language's own words, line and link", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const out = words(props({ onSettings: vi.fn() }));
+      expect(out, lang).toContain(DICT[lang]["lane.pane.viewHint"]);
+      expect(out, lang).toContain(DICT[lang]["lane.pane.viewLink"]);
+      if (lang !== "en") {
+        expect(DICT[lang]["lane.pane.viewHint"], lang).not.toBe(DICT.en["lane.pane.viewHint"]);
+        expect(DICT[lang]["lane.pane.viewLink"], lang).not.toBe(DICT.en["lane.pane.viewLink"]);
+      }
+    }
+  });
+});
+
 describe("Diff", () => {
   it("says Kit has changed no file yet when it has changed none", () => {
     const out = words(props());
@@ -243,7 +304,9 @@ describe("Diff", () => {
 describe("Preview", () => {
   const preview = (over: Partial<LanePaneProps> = {}) => props({ view: "preview", ...over });
   const withRun = (r: Partial<PreviewRun>, over: Partial<PreviewRecord> = {}) => preview({ preview: previewOf({ record: record({ run: run(r), ...over }) }) });
-  const press = (p: LanePaneProps, id: string) => (byId(p, id)[0].props.onClick as () => void)();
+  // a press is handed the click as React hands it: the kit's button, held while it works, turns that click away with it
+  const click = { preventDefault: () => undefined };
+  const press = (p: LanePaneProps, id: string) => (byId(p, id)[0].props.onClick as (e: typeof click) => void)(click);
   const ids = (p: LanePaneProps) => drawn(LanePaneView(p)).map((e) => e.props["data-testid"]).filter(Boolean);
 
   it("names the exact command before anything runs, with Start, which is what starts it", () => {
@@ -394,7 +457,12 @@ describe("Preview", () => {
     const p = withRun({ phase: "stopping", id: 3 });
     const stop = byId(p, "lane-preview-stop")[0];
     expect(stop.props["aria-busy"]).toBe(true);
-    expect(stop.props.children).toBe("Stopping");
+    // still focusable, so the keyboard is not thrown out of the place it was in, and unavailable to assistive technology
+    expect(stop.props["aria-disabled"]).toBe(true);
+    expect(stop.props.disabled).toBeUndefined();
+    // the kit's button holds both of its faces and shows the one that is not hidden: the verb, as the hand-built one said it
+    const shown = drawn(stop.props.children as ReactNode).filter((e) => e.props.className === "k-face" && e.props["aria-hidden"] === undefined);
+    expect(shown.map((f) => renderToString(f).replace(/<[^>]*>/g, ""))).toEqual(["Stopping"]);
     press(p, "lane-preview-stop");
     expect(p.preview.onStop).not.toHaveBeenCalled();
     expect(byId(p, "lane-preview-start")).toHaveLength(0);
