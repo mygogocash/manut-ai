@@ -486,7 +486,7 @@ export function TeamView({
         {t("pause.resume")}
       </Button>
     ) : (
-      <Button kind="quiet" className="tt-act tt-act-wide" disabled={loading || drawn.ui.busy || offline} onClick={drawn.onAsk} testId="pause-open">
+      <Button kind="quiet" className="tt-act tt-act-wide" disabled={loading || drawn.ui.busy || offline} title={t(pauseWords(state).hint)} onClick={drawn.onAsk} testId="pause-open">
         {t("pause.button")}
       </Button>
     ));
