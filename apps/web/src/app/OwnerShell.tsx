@@ -70,7 +70,7 @@ export interface OwnerShellProps {
   /// The requests that wait, for Search to look through (Search reads what is loaded and asks for nothing).
   asks?: readonly Ask[];
   /// What Settings shows of the person: who is signed in and their workspace, and signing out. Nothing while signed out.
-  account?: { name: string; workspace?: string; signOut?: { run: () => void; busy: boolean; error: string | null } };
+  account?: { name?: string; workspace?: string; signOut?: { run: () => void; busy: boolean; error: string | null } };
 }
 
 /// The web's MobileHost: its Your Mac tab, with its own words, backend and Practice mode. No pinned tabs yet (item 335c's
@@ -122,7 +122,7 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
   const hostSettings: HostSettings = {
     version: VERSION,
     language: "English",
-    ...(account ? { person: { name: account.name, ...(account.workspace === undefined ? {} : { workspace: account.workspace }) } } : {}),
+    ...(account ? { person: { ...(account.name === undefined ? {} : { name: account.name }), ...(account.workspace === undefined ? {} : { workspace: account.workspace }) } } : {}),
     ...(account && signedIn ? { switchWorkspace: () => { setTop(null); go("shops"); } } : {}),
     ...(account?.signOut ? { signOut: account.signOut } : {}),
   };

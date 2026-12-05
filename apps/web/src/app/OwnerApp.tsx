@@ -669,7 +669,8 @@ function Shops({ s, shops, signingOut, signOutError, onSignOut, live }: SignedIn
 function shellAccount(shops: WebShop[], live: boolean, busy: boolean, error: string | null, run: () => void) {
   const shop = shops.find((one) => one.role === "owner") ?? shops[0];
   return {
-    name: shop?.you ?? (shop?.role === "owner" ? shop.ownerName : ""),
+    // `you` is the person's id in the workspace, not a name to show; the owner's name is the one the API sends.
+    ...(shop?.role === "owner" ? { name: shop.ownerName } : {}),
     ...(shop ? { workspace: shop.name } : {}),
     ...(live ? { signOut: { run, busy, error } } : {}),
   };

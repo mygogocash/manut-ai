@@ -33,7 +33,7 @@ export interface HostSettings {
   /** The app's version, under the info button. */
   version: string;
   /** Who is signed in and their workspace, where there is a sign-in (`/app/`; the phone has none yet). */
-  person?: { name: string; workspace?: string };
+  person?: { name?: string; workspace?: string };
   /** The existing way to change workspace, where there is one. */
   switchWorkspace?: () => void;
   prefs?: SettingsPrefs;

@@ -159,10 +159,10 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
             </p>
           )}
 
-          {person && (
+          {(person?.name !== undefined || person?.workspace !== undefined || host.switchWorkspace) && (
             <Group id={`${id}-you`}>
-              <Row label={w["phone.set.you"]} value={person.name} testId="settings-person" />
-              {person.workspace !== undefined && <Row label={w["phone.set.workspace"]} value={person.workspace} testId="settings-workspace" />}
+              {person?.name !== undefined && <Row label={w["phone.set.you"]} value={person.name} testId="settings-person" />}
+              {person?.workspace !== undefined && <Row label={w["phone.set.workspace"]} value={person.workspace} testId="settings-workspace" />}
               {host.switchWorkspace && <Row label={w["phone.set.switchWorkspace"]} onClick={host.switchWorkspace} testId="settings-switch" />}
             </Group>
           )}
