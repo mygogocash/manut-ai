@@ -22,7 +22,7 @@ const KNOWN = "What your team knows";
 // The waiting group's name for assistive technology and its list; the band shows the board's two parts, "Waiting for your
 // OK" and "Not used until you confirm".
 const WAITING = "Waiting for your OK: not used until you confirm";
-const TELL = "Tell Buddy something to remember";
+const TELL = "Tell Manut something to remember";
 
 // Baan Mali's sample facts, the board's own: two a customer said, which wait, and two of the five the team knows.
 const CLOSED = "Closed on Mondays";
@@ -115,14 +115,14 @@ describe("the Memory page", () => {
 
   it("has nothing waiting, and no waiting group, for a shop whose team knows nothing yet", async () => {
     memoryView(fakeApi(), SHOPS, "shop_sabaitea");
-    expect(await screen.findByText("Nothing yet. Tell Buddy something to remember below.")).toBeTruthy();
+    expect(await screen.findByText("Nothing yet. Tell Manut something to remember below.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: KNOWN })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Waiting for your OK" })).toBeNull();
     expect(screen.getByRole("form", { name: TELL })).toBeTruthy();
   });
 });
 
-describe("telling Buddy something to remember", () => {
+describe("telling Manut something to remember", () => {
   it("counts the characters, saves the owner's fact, clears the box and lists it first", async () => {
     const api = memoryView();
     const remember = vi.spyOn(api, "rememberFact");
@@ -349,7 +349,7 @@ describe("what goes wrong", () => {
     await waitFor(() => expect(texts(KNOWN)).toHaveLength(6));
 
     fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "shop_sabaitea" } });
-    expect(await screen.findByText("Nothing yet. Tell Buddy something to remember below.")).toBeTruthy();
+    expect(await screen.findByText("Nothing yet. Tell Manut something to remember below.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: WAITING })).toBeNull();
   });
 

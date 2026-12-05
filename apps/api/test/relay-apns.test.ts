@@ -677,10 +677,10 @@ describe("the Live Activity request", () => {
     expect(JSON.parse(start.body)).toEqual({
       aps: {
         timestamp: now, event: "start", "content-state": { status: "working", needsYou: 0, working: 3 }, "stale-date": now + 900,
-        "attributes-type": "ManutActivityAttributes", attributes: {}, "input-push-token": 1, alert: { title: { "loc-key": "Buddy is working" } },
+        "attributes-type": "ManutActivityAttributes", attributes: {}, "input-push-token": 1, alert: { title: { "loc-key": "Manut is working" } },
       },
     });
-    expect(JSON.parse(liveActivityRequest(config, target, "a.b.c", "start", needs, now)!.body).aps.alert).toEqual({ title: { "loc-key": "Buddy needs you" } });
+    expect(JSON.parse(liveActivityRequest(config, target, "a.b.c", "start", needs, now)!.body).aps.alert).toEqual({ title: { "loc-key": "Manut needs you" } });
     expect(liveActivityRequest(config, target, "a.b.c", "start", done, now)).toBeNull();
   });
 
@@ -731,14 +731,14 @@ describe("the Live Activity request", () => {
       ["a chat's title in the content", (b) => { b.aps["content-state"]!.title = "Refund for order 1042"; }],
       ["another status", (b) => { b.aps["content-state"]!.status = "Refund for order 1042"; }],
       ["a count in the alert", (b) => { (b.aps.alert!.title as Record<string, unknown>)["loc-args"] = ["2"]; }],
-      ["a body in the alert", (b) => { b.aps.alert!.body = { "loc-key": "Buddy is working" }; }],
+      ["a body in the alert", (b) => { b.aps.alert!.body = { "loc-key": "Manut is working" }; }],
       ["another alert key", (b) => { (b.aps.alert!.title as Record<string, unknown>)["loc-key"] = "Refund for order 1042"; }],
       ["attributes", (b) => { b.aps.attributes!.chat = "Refund"; }],
       ["data beside aps", (b) => { b.data = {}; }],
       ["a time that is no number", (b) => { b.aps["stale-date"] = "soon" as never; }],
       ["an event inside an array", (b) => { b.aps.event = ["start"] as never; }],
       ["a status inside an array", (b) => { b.aps["content-state"]!.status = ["working"]; }],
-      ["an alert key inside an array", (b) => { (b.aps.alert!.title as Record<string, unknown>)["loc-key"] = ["Buddy needs you"]; }],
+      ["an alert key inside an array", (b) => { (b.aps.alert!.title as Record<string, unknown>)["loc-key"] = ["Manut needs you"]; }],
     ];
     for (const [name, change] of changes) {
       const body = structuredClone(good);
@@ -1131,7 +1131,7 @@ describe("the Live Activity through the relay", () => {
     expect(first!.headers.get("apns-priority")).toBe("10");
     await checkBearer(first!, key);
     expect(JSON.parse(first!.body).aps).toMatchObject({ event: "start", "content-state": { status: "working", needsYou: 0, working: 2 },
-      alert: { title: { "loc-key": "Buddy is working" } } });
+      alert: { title: { "loc-key": "Manut is working" } } });
     const pushedAt = (await stored(host.hostID)).devices![phone.device]!.livePushed!;
     expect(pushedAt).toBeGreaterThan(nowSeconds() - 5);
     // Its activity's token has not come: a change sends nothing, and no second start.

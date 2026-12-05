@@ -3,7 +3,7 @@ import { ApiError } from "../api";
 import { CODE_LENGTH, normalizeEmail } from "../api/email";
 import type { PilotApi } from "../api/types";
 import { codeFrom, waitWords } from "../join/code";
-import type { JoinStrings } from "../join/strings";
+import type { SignInStrings } from "../join/strings";
 
 /// Signing in with a code sent by email, as a page shows it: an address, then the code (docs/pilot-api.md, "Signing in by
 /// email"). The join page (`/join/{token}`) and the owner's app (`/app/`) both sign in this way, with the same steps, waits
@@ -32,7 +32,7 @@ export type CodeSignInOptions = {
   onOff: () => void;
 };
 
-export function useCodeSignIn(s: JoinStrings, options: CodeSignInOptions) {
+export function useCodeSignIn(s: SignInStrings, options: CodeSignInOptions) {
   const [step, setStep] = useState<CodeStepState>({ name: "email" });
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -189,7 +189,7 @@ function isOff(err: unknown): boolean {
 
 /// What a refusal of asking for a code says. Only the API's own codes have words of their own; anything else is the
 /// API not answering as it should, said plainly.
-function sendFailure(s: JoinStrings, err: unknown): string {
+function sendFailure(s: SignInStrings, err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 0) return s.offline;
     if (err.code === "too_many_codes") return s.tooManyCodes(waitWords(err.retryAfter ?? 60, s));
@@ -200,7 +200,7 @@ function sendFailure(s: JoinStrings, err: unknown): string {
 }
 
 /// What a refusal of a code says, whether it is the code's fault, and whether the code has ended.
-function codeFailure(s: JoinStrings, err: unknown): CodeError {
+function codeFailure(s: SignInStrings, err: unknown): CodeError {
   if (err instanceof ApiError) {
     if (err.status === 0) return { text: s.offline, invalid: false, ended: false };
     if (err.code === "wrong_code") {

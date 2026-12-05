@@ -14,7 +14,7 @@ export const look: Record<keyof typeof en, string> = {
   "look.solidHint": "내 메시지는 강조색으로",
   "look.openHint": "봇은 페이지에 바로 쓰고, 내 말만 말풍선에",
   "look.size": "글자 크기",
-  "look.sizeHint": "메시지와 입력창",
+  "look.sizeHint": "앱에서 읽는 모든 글자",
   "look.small": "작게",
   "look.medium": "보통",
   "look.large": "크게",
@@ -75,4 +75,8 @@ export const look: Record<keyof typeof en, string> = {
   "look.widthHint": "대화 열의 너비",
   "look.narrow": "좁게",
   "look.wide": "넓게",
+  // Faces move (item 322): the switch on Appearance, off while the system asks for less motion
+  "look.faces": "얼굴 움직임",
+  "look.facesHint": "멤버가 일하는 동안 얼굴이 움직이고, 합류하면 손을 흔듭니다",
+  "look.facesReduced": "컴퓨터에서 동작 줄이기가 켜져 있어 꺼져 있습니다",
 };

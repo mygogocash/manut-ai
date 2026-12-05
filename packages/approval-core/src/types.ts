@@ -28,7 +28,9 @@ export type Role = (typeof ROLES)[number];
 /// What choosing an option does. It is kept apart from the label so the record says whether the
 /// action was approved without anyone parsing a label, which may be in any language. There is
 /// deliberately no "approve always" effect: every decision covers exactly one request at one
-/// revision, so a standing approval cannot be expressed, let alone slip through.
+/// revision, so a standing approval cannot be expressed, let alone slip through. The one standing
+/// permission there is, the owner's night order-status allowance (`allowance.ts`), is not an
+/// option: it is a grant on a routine that still settles each request once through `decide`.
 export const OPTION_EFFECTS = ["approve", "decline"] as const;
 export type OptionEffect = (typeof OPTION_EFFECTS)[number];
 
@@ -67,7 +69,8 @@ export interface ApprovalRequest extends Stamp {
   /// until it is decided or withdrawn.
   readonly expiresAt?: number;
   /// What the person is shown: the text of a post, an amount, a recipient. The rules never read
-  /// it. It must be plain JSON data: Durable Object storage keeps it by structured clone, but it
+  /// it, except `allowanceCovers`, which reads an order-status claim and its text only to decide
+  /// whether the owner's allowance covers it. It must be plain JSON data: Durable Object storage keeps it by structured clone, but it
   /// travels to every surface as JSON (`wire.ts`), so a `Date`, a `Map`, a `BigInt`, `NaN` or an
   /// `undefined` inside it would not arrive as it was stored, and a `BigInt` would stop the
   /// encoding. `null` means no detail.

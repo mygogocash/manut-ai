@@ -4,8 +4,10 @@
 //     accounts.rs `fixed_args`), asked for each account every minute by the Accounts watcher.
 //   - Grok: whether the account's own folder holds Grok's `auth.json` (a stat, never opened; accounts.rs `signed_in_here`),
 //     the same reading the Accounts page words as "Not signed in".
-// Every other agent (oh-my-pi, OpenCode, DeepSeek Harness, the ACP agents, a person's own) is one the app cannot tell, and
-// shows nothing; pi and OmO are offered nowhere since item 170, and pi has no accounts since then. The knowledge can be stale
+// Cursor and Antigravity (item 260): the read Settings › Providers makes of their own status command (providerSignins.ts).
+// Every other agent (oh-my-pi, OpenCode, DeepSeek Harness, the other ACP agents, a person's own) has no command the app can
+// ask, so since item 260b it is told only by what its last chat in this run said (`reportSignin` in providerSignins.ts), and
+// shows nothing before one; pi and OmO are offered nowhere since item 170, and pi has no accounts since then. The knowledge can be stale
 // (someone signs in from a terminal a moment ago), so the row stays pickable: this only says what the app last read.
 import type { AccountGroup } from "../lib/protocol";
 import type { LoginStatus } from "../settings/accounts/native";
@@ -13,6 +15,8 @@ import { accountForNewSessions, mergeRow } from "../settings/accounts/rules";
 import { t } from "../i18n";
 import type { AgentId } from "./agents";
 import { SESSION_CLI } from "./sessionCli";
+import { providerSignedOut } from "./providerSignins";
+import type { SignIn } from "../settings/providers/model";
 
 /** What the app has read about accounts: `groups` and `status` as `useAccounts()` keeps them. */
 export interface SignInKnowledge {
@@ -27,9 +31,10 @@ const LOGIN_COMMAND: Partial<Record<AgentId, string>> = { claude: "claude auth l
 
 /** True only when the app has read that the account a new session of `agent` runs as is not signed in. False for "signed
  *  in" and for "cannot tell" alike, so nothing new shows where the app does not know. */
-export function agentSignedOut(known: SignInKnowledge, agent: AgentId): boolean {
+export function agentSignedOut(known: SignInKnowledge, agent: AgentId, own: Readonly<Record<string, SignIn>> = {}): boolean {
   const cli = SESSION_CLI[agent];
-  if (!cli) return false;
+  // Cursor and Antigravity have no account here: their own status command's read (item 260) is the only one there is
+  if (!cli) return providerSignedOut(own, agent);
   const account = accountForNewSessions(known.groups, cli);
   if (!account) return false;
   return !mergeRow(account, known.status[`${cli}:${account.id}`]).signedIn;
