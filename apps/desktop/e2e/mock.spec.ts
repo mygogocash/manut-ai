@@ -451,9 +451,11 @@ test("mock.startDelay is how long a message taken off the queue waits before its
   await c.ok("chat.send", { bot: "friren", text: "first" });
   await c.ok("chat.send", { bot: "friren", text: "second" });
   await c.ok("mock.hold", { on: false });
-  await c.waitFor((e) => e.event === "turn.end" && e.bot === "friren");
-  expect(turnsStarted("friren")).toHaveLength(1);
   await c.waitFor(() => turnsStarted("friren").length === 2);
+  // the wait is read from the bridge, which measured it, and not from when this worker happened to look (CodeRabbit, 5 Dec 2026)
+  const { ms, waited } = await c.ok("mock.startDelay");
+  expect(ms).toBe(300);
+  expect(waited).toBeGreaterThanOrEqual(300);
 });
 
 test("a message taken off the queue starts no turn for a member who was taken off the team and put back before it was due: it left with the member's lane", async () => {
@@ -486,8 +488,11 @@ test("a message sent after another was taken off the queue and before that one's
   const { session } = await c.ok("folder.open", { bot: "friren", cwd: "/tmp/shop" });
   const answered = () => c.events.filter((e) => e.event === "message" && e.session === session).map((e) => String(e.text).split(": ").pop());
   await c.ok("mock.startHold", { on: true });
+  // the first turn is held until both are sent, so it cannot end in between and leave the second to start directly (CodeRabbit, 5 Dec 2026)
+  await c.ok("mock.hold", { on: true });
   await c.ok("chat.send", { bot: "friren", session, text: "first" });
   await c.ok("chat.send", { bot: "friren", session, text: "second", queued: true });
+  await c.ok("mock.hold", { on: false });
   // the first turn ends by itself, which takes the second off the queue, and its start waits at the gate
   await expect.poll(startsWaiting).toBe(1);
   await c.ok("chat.send", { bot: "friren", session, text: "third", queued: true });
@@ -520,8 +525,11 @@ const behindOneInAFolder = async (kind: "folder" | "thread") => {
   const opened = kind === "folder" ? await c.ok("folder.open", { bot: "friren", cwd: "/tmp/shop" }) : await c.ok("thread.create", { bot: "friren", title: "Count the candles" });
   const session = (kind === "folder" ? opened.session : opened.thread) as string;
   await c.ok("mock.startHold", { on: true });
+  // held while both are sent, as above, so the first cannot end before the second is queued
+  await c.ok("mock.hold", { on: true });
   await c.ok("chat.send", { bot: "friren", session, text: "first" });
   await c.ok("chat.send", { bot: "friren", session, text: "second", queued: true });
+  await c.ok("mock.hold", { on: false });
   await expect.poll(startsWaiting).toBe(1);
   return session;
 };
@@ -620,11 +628,16 @@ test("mock.hold, mock.startHold and mock.startDelay: a reset lifts both holds an
   expect((await c.req("mock.startDelay", { ms: 1.5 })).error.code).toBe("bad_request");
   await c.ok("mock.reset");
   c.events.length = 0;
-  // a message taken off a queue starts by itself, after the 50 ms it has again and with no gate: a start still held, or still 5 seconds off, would not
+  // the delay is back to 50 ms, read from the bridge: a test that only waited for the start would pass a kept 5 seconds too (CodeRabbit, 5 Dec 2026)
+  expect(await c.ok("mock.startDelay")).toEqual({ ms: 50, waited: null });
+  // and a message taken off a queue starts by itself, with no gate, after about that
+  await c.ok("mock.hold", { on: true });
   await c.ok("mock.answer", { bot: "friren", text: "Done." });
   await c.ok("chat.send", { bot: "friren", text: "first" });
   await c.ok("chat.send", { bot: "friren", text: "second" });
+  await c.ok("mock.hold", { on: false });
   await c.waitFor(() => turnsStarted("friren").length === 2);
+  expect((await c.ok("mock.startDelay")).waited).toBeLessThan(5000);
   // a turn that is not held runs to its end by itself
   await c.ok("chat.send", { bot: "kami", text: "check the gateway logs" });
   await c.waitFor((e) => e.event === "turn.end" && e.bot === "kami");

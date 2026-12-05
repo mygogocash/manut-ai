@@ -44,15 +44,21 @@ const store = async () => {
 };
 
 describe("the first step: pick a role", () => {
-  it("is a dialog named Add a member, on step 1 of 3, with each ready role a radio in one group", async () => {
+  it("is a dialog named Add a member, on step 1 of 3, with each ready role a button in one named group, none marked chosen yet", async () => {
     await store();
     const html = draw(offer());
     expect(html).toMatch(/role="dialog"[^>]*aria-modal="true"[^>]*aria-labelledby="[^"]+"/);
     expect(html).toContain('data-step="role"');
     expect(words(html)).toContain("Add a member");
     expect(words(html)).toContain("Step 1 of 3");
-    expect(html).toMatch(/role="radiogroup"[^>]*aria-label="Ready roles"/);
-    for (const name of ["nam", "pim", "ton"]) expect(html, name).toMatch(new RegExp(`role="radio"[^>]*aria-checked="false"[^>]*data-testid="addm-role-${name}"`));
+    expect(html).toMatch(/role="group"[^>]*aria-label="Ready roles"/);
+    // a press picks the role and moves on, so each is a plain button (CodeRabbit, 5 Dec 2026)
+    expect(html).not.toMatch(/role="radio/);
+    for (const name of ["nam", "pim", "ton"]) {
+      const tile = html.match(new RegExp(`<button[^>]*data-testid="addm-role-${name}"[^>]*>`))?.[0] ?? "";
+      expect(tile, name).toMatch(/type="button"/);
+      expect(tile, name).not.toContain("aria-current");
+    }
     expect(words(html)).toContain("Drafts posts and captions for your shop");
   });
 
@@ -81,7 +87,7 @@ describe("the first step: pick a role", () => {
     expect(html).toContain('data-testid="addm-none"');
     expect(words(html)).toContain("Every ready role is already on your team.");
     expect(html).toContain('data-testid="addm-scratch"');
-    expect(html).not.toContain('role="radiogroup"');
+    expect(html).not.toMatch(/aria-label="Ready roles"/);
   });
 
   it("says the roles did not load, in the flow's empty state, when they could not be read", async () => {

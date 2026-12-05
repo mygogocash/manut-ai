@@ -449,14 +449,16 @@ describe("what the dialog says of an add that did not go through (CodeRabbit, 5 
     expect(text).not.toContain("Nothing was created");
   });
 
-  it("says each in the other languages too, with the member's name in it", () => {
-    for (const lang of ["ja", "ko", "zh"] as const) {
+  it("says each in the other languages too, in that language's own words, so a dictionary that fell back to English is caught (CodeRabbit, 5 Dec 2026)", () => {
+    const said = {
+      ja: ["Maliを追加できませんでした。何も作られていません。", "Maliが追加されたかどうか確認できませんでした。チームを確認してから、もう一度試してください。"],
+      ko: ["Mali을(를) 추가하지 못했어요. 아무것도 만들어지지 않았어요.", "Mali이(가) 추가되었는지 확인하지 못했어요. 팀을 확인한 뒤 다시 시도해 주세요."],
+      zh: ["无法添加 Mali。没有创建任何东西。", "无法确认 Mali 是否已添加。请先查看团队，再重试。"],
+    };
+    for (const [lang, [refused, unsure]] of Object.entries(said) as [keyof typeof said, string[]][]) {
       setLang(lang);
-      const refused = addFailureText(new Error("x"), "Mali");
-      const unsure = addFailureText(new AddUnsure(null), "Mali");
-      expect(refused, lang).toContain("Mali");
-      expect(unsure, lang).toContain("Mali");
-      expect(unsure, lang).not.toBe(refused);
+      expect(addFailureText(new Error("x"), "Mali"), lang).toBe(refused);
+      expect(addFailureText(new AddUnsure(null), "Mali"), lang).toBe(unsure);
     }
   });
 });

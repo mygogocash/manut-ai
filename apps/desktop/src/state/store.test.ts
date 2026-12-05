@@ -1181,18 +1181,20 @@ describe("store", () => {
       const late = gate();
       io.listGate = late;
       const first = a.switchShop("b");
-      while (!io.listWaiting) await tick();
+      await expect.poll(() => io.listWaiting).toBe(true);
       // The person goes back to a, which is answered and listed at once, and presses b again: a switch the runtime has not answered yet.
       await a.switchShop("a");
       expect(store.getState().shops).toMatchObject({ current: "a", switching: null });
       io.holdSwitch = true;
       const again = a.switchShop("b");
-      while (switches.length === 0) await tick();
-      // The slow list answers now, naming b from before the runtime went back to a. The runtime shows a, so the switch on its way keeps its hold.
+      await expect.poll(() => switches.length).toBe(1);
+      // The slow list answers now, naming b from before the runtime went back to a. The runtime shows a, so the switch on its way keeps its hold,
+      // and the shop on the screen stays a: a newer list already said where the runtime is (CodeRabbit, 5 Dec 2026).
       late.open();
       await first;
       expect(io.shop).toBe("a");
       expect(store.getState().shops.switching).toBe("b");
+      expect(store.getState().shops.current).toBe("a");
       await expect(a.teamResume()).rejects.toMatchObject({ code: "shop_switching" });
       expect(teamCalls(f)).toEqual([]);
       // Once that switch is answered and listed, the team ops go, and to the shop the runtime shows.
@@ -1203,6 +1205,48 @@ describe("store", () => {
       expect(teamCalls(f).map((c) => c.op)).toEqual(["team.resume"]);
     });
 
+    it("does not put back a shop named by a list asked before a switch, once a list after the switch has said where the runtime is (CodeRabbit, 5 Dec 2026)", async () => {
+      const { f, store, io } = await shops();
+      const a = store.actions;
+      // A list asked while a is shown (the runtime said its shops changed), which is slow: it will name a.
+      const late = gate();
+      io.listGate = late;
+      f.emit({ event: "shops.update", bot: "buddy" });
+      await expect.poll(() => io.listWaiting).toBe(true);
+      // The person switches to b, which is answered and listed: b is shown and the hold is gone.
+      await a.switchShop("b");
+      expect(store.getState().shops).toMatchObject({ current: "b", switching: null });
+      // The old list answers now, naming a. It is dropped: b stays on the screen, and a Pause goes to b, the shop the runtime shows.
+      late.open();
+      await expect.poll(() => io.listWaiting).toBe(false);
+      await tick();
+      expect(store.getState().shops.current).toBe("b");
+      expect(await a.teamPause()).toEqual(teamOf("b"));
+    });
+
+    it("keeps the shop on the screen for a list asked before a switch that answers while the switch is still on its way (CodeRabbit, 5 Dec 2026)", async () => {
+      const { f, store, io, switches } = await shops();
+      const a = store.actions;
+      // The runtime moves to b by itself, and the list that says so is slow.
+      io.shop = "b";
+      const late = gate();
+      io.listGate = late;
+      f.emit({ event: "shops.update", bot: "buddy" });
+      await expect.poll(() => io.listWaiting).toBe(true);
+      // The person presses c; the runtime has not answered yet.
+      io.holdSwitch = true;
+      const going = a.switchShop("c");
+      await expect.poll(() => switches.length).toBe(1);
+      // The old list answers, naming b: what the runtime showed before the switch. The screen keeps a until the switch's own list says.
+      late.open();
+      await expect.poll(() => io.listWaiting).toBe(false);
+      await tick();
+      expect(store.getState().shops).toMatchObject({ current: "a", switching: "c" });
+      switches[0]!.open();
+      await going;
+      expect(store.getState().shops).toMatchObject({ current: "c", switching: null });
+    });
+
     it("does not rename a member just added once the runtime has shown another shop by itself since the add answered: no hold covers that", async () => {
       const { f, store, io } = await shops();
       const a = store.actions;
@@ -1210,7 +1254,7 @@ describe("store", () => {
       // the shop in view left, say: the runtime shows b without a press of the switcher, and says so
       io.shop = "b";
       f.emit({ event: "shops.update", bot: "buddy" });
-      while (store.getState().shops.current !== "b") await tick();
+      await expect.poll(() => store.getState().shops.current).toBe("b");
       await expect(a.teamRename("kami", "Nok")).rejects.toMatchObject({ code: "shop_moved" });
       expect(teamCalls(f).map((c) => c.op)).toEqual(["team.add"]);
     });

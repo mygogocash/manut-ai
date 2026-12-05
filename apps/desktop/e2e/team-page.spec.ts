@@ -315,7 +315,7 @@ test.describe("Add a member", () => {
     await expect(dialog).toHaveAttribute("data-step", "role");
     await expect(page.getByTestId("addm-step")).toHaveText("Step 1 of 3");
     // the three ready roles, the first with the focus, and Start from scratch last, drawn and held with its reason
-    await expect(page.getByRole("radiogroup", { name: "Ready roles" }).getByRole("radio")).toHaveCount(3);
+    await expect(page.getByRole("group", { name: "Ready roles" }).getByRole("button")).toHaveCount(3);
     await expect(page.getByTestId("addm-role-nam")).toBeFocused();
     await expect(page.getByTestId("addm-scratch")).toHaveAttribute("aria-disabled", "true");
     await expect(page.getByTestId("addm-scratch-why")).toHaveText("Starting from scratch is not available yet. Pick a ready role.");
@@ -359,7 +359,8 @@ test.describe("Add a member", () => {
     // Back keeps the role; Next goes to the sign-in step, which asks nothing until a button is pressed
     await page.getByTestId("addm-back").click();
     await expect(dialog).toHaveAttribute("data-step", "role");
-    await expect(page.getByTestId("addm-role-pim")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("addm-role-pim")).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("addm-role-nam")).not.toHaveAttribute("aria-current", "true");
     // the same role again keeps the name typed for it; another role starts from its own, and a name typed for one is not carried to another
     await page.getByTestId("addm-role-pim").click();
     await expect(name).toHaveValue("Nok");
@@ -412,7 +413,25 @@ test.describe("Add a member", () => {
     await expect(page.locator('[data-testid="team-row-ton"]')).toHaveCount(1);
   });
 
-  test("a refused add says so in the dialog, keeps what was chosen and adds on Try again", async ({ page }) => {
+  test("a Later that is refused keeps both choices, and Later again adds the member without opening Customize (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    await mock("mock.teamRefuse", { which: "team.add", code: "internal", message: "The team could not take another member." });
+    await page.getByTestId("team-add-open").click();
+    await page.getByTestId("addm-role-nam").click();
+    await page.getByTestId("addm-add").click();
+    await page.getByTestId("addm-later").click();
+    await expect(page.getByTestId("addm-error")).toContainText("Couldn't add Nam. Nothing was created.");
+    // neither button turns into a Try again that would choose for the owner
+    await expect(page.getByTestId("addm-later")).toHaveAccessibleName("Later");
+    await expect(page.getByTestId("addm-connect")).toHaveAccessibleName("Connect a sign-in");
+    await page.getByTestId("addm-later").click();
+    await expect(page.getByTestId("addm")).toHaveCount(0);
+    await expect(page.getByTestId("team-row-nam")).toBeVisible();
+    await expect(page.getByTestId("page-customize")).toHaveCount(0);
+    expect(await calls("team.add")).toHaveLength(2);
+  });
+
+  test("a refused add says so in the dialog, keeps what was chosen and adds on the same choice again", async ({ page }) => {
     await openTeam(page);
     await mock("mock.teamRefuse", { which: "team.add", code: "internal", message: "The team could not take another member." });
     await page.getByTestId("team-add-open").click();
@@ -425,8 +444,10 @@ test.describe("Add a member", () => {
     await expect(error).toContainText("Couldn't add Mali. Nothing was created.");
     await expect(error).toContainText("The team could not take another member.");
     await expect(page.getByTestId("addm")).toBeVisible();
-    // the kit's Button holds its idle and busy faces in one cell and reads only the shown one, so the name is what says it
-    await expect(page.getByTestId("addm-connect")).toHaveAccessibleName("Try again");
+    // the kit's Button holds its idle and busy faces in one cell and reads only the shown one, so the name is what says it: each choice keeps
+    // its own words, and the alert says what went wrong
+    await expect(page.getByTestId("addm-connect")).toHaveAccessibleName("Connect a sign-in");
+    await expect(page.getByTestId("addm-later")).toHaveAccessibleName("Later");
     await expect(page.getByTestId("team-row-nam")).toHaveCount(0);
     await shot(page, "add-error");
     // the refusal was for one call; the same press now adds the same member
@@ -480,7 +501,7 @@ test.describe("Add a member", () => {
     await expect(page.getByTestId("addm-role-nam")).toHaveCount(0);
   });
 
-  test("an add that got no reply, with the team not readable to say whether it went through, says it is not known, keeps what was chosen and adds on Try again (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+  test("an add that got no reply, with the team not readable to say whether it went through, says it is not known, keeps what was chosen and adds on the same choice again (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
     await openTeam(page);
     await page.getByTestId("team-add-open").click();
     await page.getByTestId("addm-role-nam").click();
@@ -496,10 +517,10 @@ test.describe("Add a member", () => {
     // the dialog may not say what it does not know
     await expect(error).not.toContainText("Nothing was created");
     await expect(error).toContainText("No reply from the API. Checking whether it changed.");
-    await expect(page.getByTestId("addm-connect")).toHaveAccessibleName("Try again");
+    await expect(page.getByTestId("addm-connect")).toHaveAccessibleName("Connect a sign-in");
     await shot(page, "add-unsure");
     expect(await calls("team.add")).toHaveLength(1);
-    // the refusals were for one call each: Try again adds the same member, which was not made, and Connect goes on to Customize
+    // the refusals were for one call each: Connect again adds the same member, which was not made, and goes on to Customize
     await page.getByTestId("addm-connect").click();
     await expect(page.getByTestId("page-customize")).toBeVisible();
     expect(await calls("team.add")).toHaveLength(2);

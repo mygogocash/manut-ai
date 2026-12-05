@@ -612,7 +612,7 @@
 .am-role:hover {
   border-color: var(--aui-border-strong);
 }
-.am-role[aria-checked="true"] {
+.am-role[aria-current="true"] {
   border-color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--ink);
 }

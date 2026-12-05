@@ -910,6 +910,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  answer is not taken for this one's (`whileShown`, `teamAdd`). A count, not a comparison of shops, so a switch to another shop and back
    *  while the op was out is a move too. */
   let shopMoves = 0;
+  /** The lists of shops asked for (`loadShops`), counted, and the count of the newest one whose shop was put on the screen: an older list
+   *  that answers after it is dropped. */
+  let listsAsked = 0;
+  let listShown = 0;
   /** The members just added, each with the count of moves (`shopMoves`) its add was answered at: the custom name that follows goes out only
    *  while the shop shown is still that one (`teamRename`). */
   const addedAt = new Map<string, number>();
@@ -958,6 +962,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const loadShops = async (): Promise<void> => {
     // The switch this list is read after, once the runtime has answered it: whatever shop the list names is then the one the runtime shows.
     const asked = switching?.answered ? switching : null;
+    const seq = ++listsAsked;
     let r: OpMap["shops.list"]["result"];
     try {
       r = await bridge.request("shops.list", {});
@@ -969,8 +974,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
       return;
     }
+    // A list asked before one that has already said where the runtime is says nothing newer: the runtime may have moved between the two (a
+    // switch away and back), and the older shop it names would go back on the screen while the team ops act on the one the runtime shows.
+    if (seq < listShown) return;
+    // While a switch's end is unseen, only a list read after its answer says which shop the runtime shows; one asked before that is taken for
+    // its shops and not for the shop it names, which keeps the one on the screen until the switch is over (CodeRabbit, 5 Dec 2026).
+    const sure = switching === null || switching === asked;
+    if (sure) listShown = seq;
     const before = state.shops;
-    dispatch({ type: "shops", list: Array.isArray(r.shops) ? r.shops : [], current: r.current ?? null, left: Array.isArray(r.left) ? r.left : [] });
+    dispatch({ type: "shops", list: Array.isArray(r.shops) ? r.shops : [], current: sure ? (r.current ?? null) : before.current, left: Array.isArray(r.left) ? r.left : [] });
     // The app now shows the shop the runtime shows, if the list was read after the switch on its way was answered: that switch is over,
     // whichever shop the list names (the runtime refused it, or kept to where it was). A list asked before then lifts nothing, whatever it names.
     if (switching !== null && switching === asked) holdSwitch(null);

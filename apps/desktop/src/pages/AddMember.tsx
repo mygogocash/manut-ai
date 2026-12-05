@@ -43,10 +43,12 @@ export function AddMember(props: AddMemberProps) {
 /** What a failed add says: the runtime's own words when it gave any. */
 const reasonOf = (e: unknown): string => (e instanceof Error ? e.message : typeof (e as { message?: unknown })?.message === "string" ? String((e as { message: string }).message) : "");
 
-/** One ready role as a tile: its face, its name and what it does in one line. */
+/** One ready role as a tile: its face, its name and what it does in one line. A press picks the role and goes on to its next step, so the
+ *  tile is a plain button and not a radio, which would promise arrow keys and a choice set without moving on; the role picked before, when
+ *  the person comes Back, is the one marked current (CodeRabbit, 5 Dec 2026). */
 function RoleTile({ role, on, onPick, first }: { role: AddRole; on: boolean; onPick: () => void; first: ((el: HTMLButtonElement | null) => void) | undefined }) {
   return (
-    <button type="button" role="radio" aria-checked={on} className="am-role" ref={first} onClick={onPick} data-testid={`addm-role-${role.name}`}>
+    <button type="button" aria-current={on || undefined} className="am-role" ref={first} onClick={onPick} data-testid={`addm-role-${role.name}`}>
       <Avatar bot={role.name} size={36} />
       <span className="am-role-n">{role.displayName}</span>
       <span className="am-role-l">{role.role}</span>
@@ -185,7 +187,7 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
         {step === "role" && (
           <div className="am-body">
             {offer.roles.length > 0 ? (
-              <div role="radiogroup" aria-label={t("addm.roles")} className="am-roles">
+              <div role="group" aria-label={t("addm.roles")} className="am-roles">
                 {offer.roles.map((r, i) => (
                   <RoleTile key={r.name} role={r} on={role === r.name} onPick={() => pick(r)} first={i === 0 ? (el) => void (roleFocus.current = el) : undefined} />
                 ))}
@@ -307,7 +309,9 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
               </Button>
               <span ref={(el) => void (connectFocus.current = el?.querySelector("button") ?? null)}>
                 <Button kind="primary" busy={busy} busyLabel={t("addm.adding")} why={blocked ?? undefined} onClick={() => void add(true)} testId="addm-connect">
-                  {failed && !goneText ? t("addm.again") : t("addm.connect.yes")}
+                  {/* Both choices keep their words after a refusal, which the alert explains: a Try again here would repeat Connect even
+                      for an owner who had pressed Later, and open Customize they did not ask for (CodeRabbit, 5 Dec 2026). */}
+                  {t("addm.connect.yes")}
                 </Button>
               </span>
             </>

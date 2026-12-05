@@ -58,7 +58,7 @@
 // is now, which chat.set_model moves),
 // mock.hold {on} (a scripted turn's steps wait while it is on, so a spec can act before the turn goes on, whatever the machine's speed: a
 // step of a turn that ended meanwhile never runs, and the steps that waited run in the order they fell due when it is lifted; a reset lifts
-// it), mock.startDelay {ms} (how long a message taken off the queue waits after the turn before it ends, 50 by default, before its own turn
+// it), mock.startDelay {ms} (sets, or with no ms reads, with the wait the last start had; how long a message taken off the queue waits after the turn before it ends, 50 by default, before its own turn
 // starts, and then only if the member's roster record is still the one it was taken under: a member removed and put back by Undo is another
 // record; a reset puts the 50 back) and mock.startHold {on} (a gate for that start: while it is on, a message whose delay is over waits for
 // it, so a spec can read or change what it has to between the moment the message is taken off the queue and the moment its turn starts,
@@ -644,6 +644,9 @@ let restartNext, restartRefused, pluginLoadNext;
 let team; // My team: null while the team ops are off, else { paused, since, removals: Map, refuse: Map }
 let held = false; // mock.hold: scripted steps wait while it is on (see `schedule`)
 let startDelayMs = 50; // mock.startDelay: how long a message taken off the queue waits before its own turn starts (see `endTurn`)
+// How long the last message taken off a queue waited, measured here, before its turn started: `mock.startDelay` with no `ms` answers it, so a
+// spec reads the wait from the bridge and not from when its own worker happened to look (CodeRabbit, 5 Dec 2026). Null before any.
+let lastStartWaitedMs = null;
 let startHeld = false; // mock.startHold: a message whose delay is over waits for the gate while it is on (see `endTurn`)
 // The steps that fell due while `held` was on, waiting for it to end (see `schedule`).
 const parked = [];
@@ -808,6 +811,7 @@ function acctFind(p) {
 function reset() {
   held = false;
   startDelayMs = 50;
+  lastStartWaitedMs = null;
   startHeld = false;
   // the steps that waited belong to turns that are about to be dropped, so they are forgotten, not run
   parked.length = 0;
@@ -2222,10 +2226,14 @@ const OPS = {
     if (!held) releaseSteps();
     return {};
   },
+  // With `ms`, sets the delay; with none, only reads it. Either way it answers the delay now and how long the last message taken off a queue
+  // waited before its turn started (`lastStartWaitedMs`).
   "mock.startDelay": (p) => {
-    if (!Number.isInteger(p.ms) || p.ms < 0) throw new OpError("bad_request", "ms must be a whole number of milliseconds");
-    startDelayMs = p.ms;
-    return {};
+    if (p.ms !== undefined) {
+      if (!Number.isInteger(p.ms) || p.ms < 0) throw new OpError("bad_request", "ms must be a whole number of milliseconds");
+      startDelayMs = p.ms;
+    }
+    return { ms: startDelayMs, waited: lastStartWaitedMs };
   },
   // The gate for a message taken off the queue: its turn starts when its delay is over and the gate is open. Lifting it starts what waited,
   // inside this call, so the events of those turns are on the socket before the answer. `waiting` is how many messages wait at the gate now.
@@ -2466,11 +2474,13 @@ function endTurn(bot, outcome, { drop = false } = {}) {
   // free in between, a message sent in that moment started at once, before the one that was taken off the queue before it, and the start of
   // that one then came on top of it (CodeRabbit, 5 Dec 2026). So a send meanwhile queues behind it (`laneBusy`), and every path that drops
   // what a lane has waiting drops this too (`dropLane`); a reset clears it.
+  const takenAt = Date.now();
   const reservation = {
     due: false,
     timer: null,
     start: () => {
       starting.delete(bot);
+      lastStartWaitedMs = Date.now() - takenAt;
       if (bots[owner] === record) startTurn(bot, next, session !== undefined ? folders.get(session) : undefined);
     },
   };

@@ -119,6 +119,15 @@ describe("the team's own read, refused on an open connection (CodeRabbit, 5 Dec 
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
+  it("says the failed read to a screen reader, politely, since the page still works (CodeRabbit, 5 Dec 2026)", () => {
+    setLang("en");
+    for (const page of [TeamView({ members: [lead, member()], load: "unread", onRetry: noop, pause: pause(refused), add }), TeamView({ members: [], load: "error", onRetry: noop, pause: pause(LOADING) })]) {
+      const [banner] = drawn(page).filter((e) => e.props.testId === "team-load-error");
+      expect(banner?.props.say).toBe("Couldn't load the team.");
+      expect(banner?.props.urgent).toBeFalsy();
+    }
+  });
+
   it("offers no Try again that nothing runs, and draws no such banner for a team that was read", () => {
     const html = draw(<TeamView members={[lead, member()]} load="unread" pause={pause(refused)} add={add} />);
     expect(html).toContain('data-testid="team-load-error"');

@@ -681,6 +681,9 @@ export function TeamView({
     <Banner
       tone="bad"
       icon={<Icon name="circle-alert" />}
+      // The kit's Banner reads out only `say`, not its words: without it a read that fails after the page opened is silent to a screen
+      // reader. Polite, since the tiles and Try again still work (CodeRabbit, 5 Dec 2026).
+      say={`${t("team.load.errorTitle")}.`}
       action={
         onRetry && (
           <Button kind="secondary" onClick={onRetry} testId="team-retry">
