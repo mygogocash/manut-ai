@@ -29,7 +29,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   white-space: nowrap;
   flex: none;
@@ -53,7 +53,7 @@
 }
 .ew-sec {
   padding: 12px 16px 4px;
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.07em;
@@ -96,7 +96,7 @@
   align-items: center;
 }
 .ew-ss .st {
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -125,7 +125,7 @@
   background: var(--raise);
   color: var(--body);
   font: inherit;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
@@ -172,7 +172,7 @@ div.ew-ss {
 .ew-ss .t2 .ew-go {
   margin-left: auto;
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
 }
 .ew-live {
   flex: none;
@@ -186,7 +186,7 @@ div.ew-ss {
   width: 100%;
   text-align: left;
   padding: 6px 8px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   border-radius: var(--r);
 }
@@ -202,7 +202,7 @@ div.ew-ss {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--r);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   line-height: 1.5;
   color: var(--body);
 }
@@ -211,6 +211,6 @@ div.ew-ss {
 }
 .ew-empty {
   padding: 4px 16px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }

@@ -13,6 +13,19 @@ const shots = process.env.MANUT_CHAT_SHOTS;
 async function scaleText(page: Page, factor: number): Promise<void> {
   await page.evaluate((f) => document.documentElement.style.setProperty("--ui-scale", String(f)), factor);
   await setTextScale(page, factor);
+  // Larger text makes a wrapped title taller, and the shell measures the floating top with a ResizeObserver, which
+  // reports in the next frame (MobileShell.tsx `useTopHeight`, `--ps-top-h`). The page is measured once the height it was
+  // handed is the top's own, as a person sees it, never in the frame between (CI found that frame on 5 Dec 2026, item 342b).
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const top = document.querySelector(".ps-top");
+        const holder = document.querySelector<HTMLElement>("[style*='--ps-top-h']");
+        if (!top || !holder) return true;
+        return holder.style.getPropertyValue("--ps-top-h") === `${Math.ceil(top.getBoundingClientRect().height)}px`;
+      }),
+    )
+    .toBe(true);
 }
 
 /// As e2e/shell.spec.ts does: the shell is as tall as the screen and its thread scrolls inside it, so for the measuring only

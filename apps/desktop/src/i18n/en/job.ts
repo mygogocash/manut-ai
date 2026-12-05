@@ -23,7 +23,8 @@ export const job = {
   "job.result.pass": "pass",
   "job.result.fail": "fail",
   "job.result.running": "running",
-  // the job view (src/pages/JobPage.tsx)
+  "job.result.stopped": "stopped",
+  // the job view, the canvas beside the chat since item 325 (src/canvas/JobCanvas.tsx)
   "job.title": "Job",
   "job.loading": "Loading the job…",
   "job.unavailable": "This job cannot be shown",

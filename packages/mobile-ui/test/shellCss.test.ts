@@ -330,7 +330,7 @@ const modalSheetSlidesByTrSlide: Check = (sheet) =>
 const modalSheetUsed = sheets.some((s) => s.rules.some((r) => r.selector.includes(".pf-modal-sheet")));
 
 /** The classes that are a button or a link in the markup, so a rule for them is a touch target as much as `button` is. */
-const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".pc-composer", ".pc-input", ".pc-send", ".pc-again"]);
+const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".ps-tab", ".ps-practice-exit", ".pc-composer", ".pc-input", ".pc-send", ".pc-again", ".mh-tile", ".mh-open", ".mh-more", ".mh-item", ".mh-choice", ".mh-search", ".pf-act", ".pf-act-sr", ".pf-new", ".pf-join-btn"]);
 const COMPOSER_CLASSES = [".pf-pill", ".pf-round", ".pf-send", ".pf-box", ".pc-composer", ".pc-input", ".pc-send"];
 const TOUCH_TOKEN = /^var\(--touch(?:-[\w-]+)?\)$/;
 
@@ -597,6 +597,9 @@ describe("every stylesheet under src/, as item 336's will be", () => {
     expect(touchTargets(sheetOf("button { min-height: 44px; max-height: 20px }"))).toEqual([]);
     expect(touchTargets(sheetOf(".pf-pill { height: 44px; min-height: 48px }"))).toEqual([]);
     expect(touchTargets(sheetOf(".pf-pill { height: 44px }"))).toHaveLength(1);
+    // the shell's own native buttons are held to it too
+    expect(touchTargets(sheetOf(".ps-tab { height: 30px }"))).toHaveLength(1);
+    expect(touchTargets(sheetOf(".ps-practice-exit { height: 30px }"))).toHaveLength(1);
     expect(touchTargets(sheetOf("button { height: 44px; min-height: 30px }"))).toEqual([]);
     expect(touchTargets(sheetOf(".footer button { min-height: 44px } .footer button:active { padding: 0 }"))).toEqual([]);
     expect(touchTargets(sheetOf("button { min-height: 44px } .footer button:active { padding: 0 }"))).toEqual([]);

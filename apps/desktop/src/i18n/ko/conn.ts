@@ -21,4 +21,6 @@ export const conn: Record<keyof typeof en, string> = {
   "conn.err.vaultKey": "금고가 아직 준비되지 않아서 아무것도 저장되지 않았어요. 운영자에게 설정을 요청하세요.",
   "conn.err.noChange": "바뀐 것이 없어요. 지금의 계정과 주소 그대로예요.",
   "conn.err.passwordAgain": "비밀번호를 다시 입력하세요. 새 계정이나 새 주소에는 비밀번호가 필요해요. 그래야 금고가 저장된 비밀번호를 새로운 곳에 입력하지 않아요.",
+  "conn.err.tooManyOwn": "로그인 정보가 이미 {max}개로, 보관함에 저장할 수 있는 최대치입니다. 쓰지 않는 것을 하나 삭제한 뒤 이것을 추가하세요.",
+  "conn.err.vaultKeyOwn": "보관함이 아직 준비되지 않아 아무것도 저장되지 않았습니다. 몇 분 뒤 다시 시도하세요. 계속 그렇다면 설정 › 문제 신고에서 신고를 보내 주세요.",
 };
