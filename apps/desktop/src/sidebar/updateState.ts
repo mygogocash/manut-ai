@@ -46,7 +46,12 @@ export function noteVersion(
   let seen: { version?: unknown; since?: unknown; updated?: unknown } = {};
   try {
     const raw = storage?.getItem(SEEN_KEY);
-    if (raw) seen = JSON.parse(raw) as typeof seen;
+    if (raw) {
+      // `null` is JSON too, so it parses where text that is not JSON throws, and it has no fields to read, which would throw below, outside
+      // this `try`, and lose the version the shell just gave. A number or a string has none either: a value that is not an object is no note.
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed !== null && typeof parsed === "object") seen = parsed as typeof seen;
+    }
   } catch {
     // an unreadable note is the same as none
   }

@@ -59,6 +59,17 @@ describe("noteVersion", () => {
     expect(noteVersion("1.7.2", now, null)).toBeNull();
   });
 
+  // `null` is valid JSON, so it parses where text that is not JSON does not, and it has no fields to read (CodeRabbit on #478): a note that
+  // is not an object is no note, as one that cannot be read is none.
+  it("reads a note that parses to a value that is not an object, the JSON text null among them, as no note: a first run", () => {
+    for (const raw of ["null", "7", '"1.7.2"', "true", "[]"]) {
+      const s = noteStore(raw);
+      expect(noteVersion("1.7.2", now, s), raw).toBeNull();
+      // it was a first run, so the version is remembered for the next start
+      expect(JSON.parse(s.kept.get(NOTE)!), raw).toEqual({ version: "1.7.2", since: now, updated: false });
+    }
+  });
+
   it("does not fail when the note cannot be written, and still says whether it was an update", () => {
     const full = {
       getItem: () => JSON.stringify({ version: "1.7.2", since: now - 1, updated: false }),
@@ -203,6 +214,16 @@ describe("the shared state", () => {
     await mount();
     expect(view.version).toBe("1.7.2");
     expect(view.updatedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it("still reads the version running when the note kept on this computer is the JSON text null, which is no note", async () => {
+    localStorage.setItem(NOTE, "null");
+    withHost({ version: async () => "1.7.2" });
+    await mount();
+    // the callback that reads the version threw before it recorded it, so the page lost the version and said nothing of why
+    expect(view.version).toBe("1.7.2");
+    expect(view.updatedAt).toBeNull();
+    expect(JSON.parse(localStorage.getItem(NOTE)!)).toMatchObject({ version: "1.7.2", updated: false });
   });
 
   it("leaves the version out when the shell cannot say it", async () => {
