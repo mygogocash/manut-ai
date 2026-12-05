@@ -24,6 +24,10 @@
 	<string>Manut AI uses the camera only while you scan the code on your Mac to pair this phone. Nothing is recorded or kept.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Manut AI uses Face ID to unlock the Macs this phone is paired with.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Manut AI listens only while you use the microphone or voice mode in a chat, to turn what you say into text. Nothing is recorded or kept.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Manut AI turns what you say into a chat message with the phone's own speech recognition. For a language this phone cannot recognize by itself, Apple's servers do it, and Manut AI asks you first.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
