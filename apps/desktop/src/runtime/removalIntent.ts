@@ -10,6 +10,11 @@ export class RemovalIntent {
   private approved = false;
   private cancelled = false;
   private busy = false;
+  private openFailed = false;
+
+  /** True once opening the request failed. Nothing was asked and nothing is approved, so the owner's next press needs a new
+   *  intent rather than this one's cached failure. A failure after the yes was sent is not this: that intent keeps its approval. */
+  get failedToOpen(): boolean { return this.openFailed; }
 
   constructor(private readonly actions: {
     open(): Promise<RemovalApproval>;
@@ -46,7 +51,10 @@ export class RemovalIntent {
     this.busy = true;
     try {
       const opened = await this.opening;
-      if (!opened.ok) throw opened.error;
+      if (!opened.ok) {
+        this.openFailed = true;
+        throw opened.error;
+      }
       if (!this.approved) {
         await this.actions.decide(opened.approval, true);
         this.approved = true;
