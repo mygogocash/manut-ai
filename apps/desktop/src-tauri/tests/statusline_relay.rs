@@ -25,6 +25,7 @@ fn run(home: &std::path::Path, args: &[&str], input: &str) -> (Vec<u8>, i32) {
 fn main_runs_the_relay_before_the_app_and_prints_the_person_s_line() {
     let home = std::env::temp_dir().join(format!("manut-relay-main-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join(".manut/accounts/claude/work")).unwrap();
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     let input = r#"{"workspace":{"project_dir":"/nonexistent-manut"},"rate_limits":{"seven_day":{"used_percentage":6,"resets_at":4102444800}}}"#;
     // no status line of their own: nothing printed, exit 0, the record written

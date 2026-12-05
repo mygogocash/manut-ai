@@ -280,6 +280,20 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.show.diff": "Diff 보기",
   "lane.show.preview": "미리보기 보기",
   "lane.show.tests": "테스트 보기",
+  // item 256: a lane's folder from its own row, several at once, and a note when a closed lane's folder is kept
+  "lane.folder.remove": "Remove this lane's folder…",
+  "lane.folder.gone": "The folder is removed. This chat stays listed, but it has no folder to work in now.",
+  "lane.folder.unread": "Could not read the folder: {error}",
+  "lane.kept.pick": "Pick the folder for {branch}",
+  "lane.kept.removePicked": "Remove {n} picked folders…",
+  "lane.kept.batchConfirm": "Remove Kit's folders for {n} lanes?",
+  "lane.kept.batchBranches": "The branches stay, with their commits.",
+  "lane.kept.batchDone": "Removed {n} folders.",
+  "lane.kept.batchLeft": "{n} stayed: what is in them changed since, or git would not take them. Look at them again.",
+  "lane.kept.batchClose": "Close",
+  "lane.kept.closedNote": "Kit's folder for {branch} is kept.",
+  "lane.kept.closedWhere": "It is listed on the Code page under Kit's folders kept.",
+  "lane.kept.dismiss": "Dismiss",
   // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
   "lane.pane.viewHint": "주인에게는 Kit의 메모만 보입니다. 개발자에게는 Diff, 미리보기, 테스트도 보입니다.",
   "lane.pane.viewLink": "보이는 내용을 설정에서 바꾸기",
@@ -287,4 +301,8 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.owner.previewStarting": "Preview starting",
   "lane.owner.previewRunning": "Preview running",
   "lane.owner.previewStop": "Stop",
+  "lane.fix": "Ask Kit to fix it",
+  "lane.fixTip": "Send Kit a message to look at the failing check. Anything it then pushes asks you first.",
+  "lane.fixAsk": "The checks on pull request #{n} failed. Please read what failed, fix it, and tell me what you changed.",
+  "lane.free": "Costs nothing from the AI budget."
 };

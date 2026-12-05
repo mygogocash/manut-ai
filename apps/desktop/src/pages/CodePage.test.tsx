@@ -128,18 +128,27 @@ const has = (html: string, ...ids: string[]) => ids.map((id) => html.includes(`d
 const DEVELOPER_ONLY = ["np-open", "helper-card", "side-sessions", "session-new", "tasks-bar", "simulators-band", "code-plans", "usage-stand-in", "outside-use-stand-in", "running-panel", "lanes", "lane-new", "remote-machines"];
 
 describe("the Code page in the owner's view", () => {
-  it("is Kit's panel alone: the box that asks what Kit should build, the lanes as rows of work, then the dial", () => {
+  it("is Kit's panel alone: the lanes as cards, the box that asks what Kit should build under them, then the dial", () => {
     const html = page("owner");
     expect(html).toContain('<div class="col" data-view="owner">');
     expect(html).toContain('data-testid="kit-panel" data-view="owner"');
-    const order = ['data-testid="next-step"', "What should Kit build?", 'data-testid="owner-work"', 'data-testid="kit-dial"', "Going live always asks, at every level."].map((s) => html.indexOf(s));
+    const order = ['data-testid="owner-work"', 'data-testid="next-step"', "What should Kit build?", 'data-testid="kit-dial"', "Going live always asks, at every level."].map((s) => html.indexOf(s));
     expect(order.every((i) => i > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // both lanes are rows of work, the one that asks with the mark that says so
+    // both lanes are cards, the one that asks with the mark that says so and the primary button
     expect(has(html, "owner-lane-asking", "owner-lane-calm")).toEqual([true, true]);
-    expect(html.slice(html.indexOf('data-testid="owner-lane-asking"')).match(/data-testid="owner-lane-state"[^>]*>([^<]*)</)![1]).toBe("Needs you");
+    const asking = html.slice(html.indexOf('data-testid="owner-lane-asking"')).split("</li>")[0];
+    // the state is the kit's tag, whose words follow its hidden dot; the one button is the kit's primary one, marked as the card's want
+    expect(asking.match(/data-testid="owner-lane-state"[^>]*><i aria-hidden="true"><\/i>([^<]*)</)![1]).toBe("Needs you");
+    const open = asking.match(/<button[^>]*data-testid="owner-lane-open"[^>]*>[^<]*/)![0];
+    expect(open).toMatch(/class="k-btn k-primary"/);
+    expect(open).toContain('data-primary="true"');
+    expect(open).toMatch(/>Look at it$/);
     expect(html).toContain("Fix the totals");
     expect(html).toContain("Add PromptPay");
+    // the box speaks to an owner, and the room has lanes, so it is not the empty room
+    expect(html).toContain("Say what to make or change.");
+    expect(html).not.toContain("Nothing is being built");
   });
 
   it("draws none of the developer's page", () => {
@@ -183,6 +192,58 @@ describe("the Code page in the developer's view", () => {
     for (const id of ["side-sessions", "tasks-bar"]) expect(html, id).toContain(`data-testid="${id}"`);
     // New project waits for the first visit to end, as it always did
     expect(has(html, "np-open")).toEqual([false]);
+  });
+});
+
+describe("the switch between the room's two views (item 328)", () => {
+  it.each(["owner", "developer"] as const)("sits at the right of the top bar in the %s's view, with the view in it chosen", (view) => {
+    const html = page(view);
+    const acts = html.slice(html.indexOf('<div class="acts">'));
+    expect(html.indexOf('<div class="acts">')).toBeGreaterThan(-1);
+    expect(acts).toMatch(/^<div class="acts"><div class="ui-modes k-seg" role="radiogroup" aria-label="View" data-testid="code-view-switch" data-view="/);
+    expect(acts).toContain(`data-view="${view}"`);
+    const simple = acts.match(/<button[^>]*data-testid="code-view-simple"[^>]*>/)![0];
+    const developer = acts.match(/<button[^>]*data-testid="code-view-developer"[^>]*>/)![0];
+    expect(simple).toContain(`aria-checked="${view === "owner"}"`);
+    expect(developer).toContain(`aria-checked="${view === "developer"}"`);
+    // one Tab stop for the pair: the chosen one
+    expect(view === "owner" ? simple : developer).toContain('tabindex="0"');
+    expect(view === "owner" ? developer : simple).toContain('tabindex="-1"');
+  });
+
+  it("stands before New project in the developer's view, which keeps its button", () => {
+    const html = page("developer");
+    expect(html.indexOf('data-testid="code-view-switch"')).toBeLessThan(html.indexOf('data-testid="np-open"'));
+    // and it is the kit's secondary button, which says whether the panel it opens is shown
+    const open = html.match(/<button[^>]*data-testid="np-open"[^>]*>/)![0];
+    expect(open).toMatch(/class="k-btn"/);
+    expect(open).toContain('aria-expanded="false"');
+    expect(open).not.toMatch(/class="btn/);
+  });
+
+  it("is not drawn while the first visit lasts, since its fourth card asks the same", () => {
+    visit(false);
+    for (const view of ["owner", "developer"] as const) expect(page(view), view).not.toContain("code-view-switch");
+  });
+});
+
+describe("the room offline (item 328)", () => {
+  it.each(["owner", "developer"] as const)("says so at the top of the column in the %s's view while the window has no connection, and draws the lanes as they are", (view) => {
+    vi.stubGlobal("navigator", { onLine: false });
+    const html = page(view);
+    // the kit's warn banner, first in the column
+    expect(html).toMatch(/<div class="col" data-view="[a-z]+"><div class="k-banner" data-tone="warn" data-testid="room-offline"><span class="k-banner-text">You are offline. Kit needs a connection to keep building.<\/span>/);
+    // nothing is held back by it: the lanes are drawn, and the one that asks still says so
+    expect(html).toContain("Fix the totals");
+    expect(html).toContain("Needs you");
+  });
+
+  it("is not there while the window is online, nor where nothing says either way", () => {
+    vi.stubGlobal("navigator", { onLine: true });
+    expect(page("owner")).not.toContain("room-offline");
+    vi.unstubAllGlobals();
+    world();
+    expect(page("owner")).not.toContain("room-offline");
   });
 });
 

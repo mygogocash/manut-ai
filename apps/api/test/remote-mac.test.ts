@@ -381,7 +381,7 @@ describe("the Mac and a phone through the real relay", () => {
     }
   });
 
-  it("a remote lane's paths and a file read from it cross only sealed (item 278h)", async () => {
+  it("a remote lane's paths and a file read from it and a save to it cross only sealed (items 278h and 278i)", async () => {
     const carried: Carried[] = [];
     const LANE = "agent:fix-cart";
     const PATH = "src/private-path-marker.ts";
@@ -397,6 +397,11 @@ describe("the Mac and a phone through the real relay", () => {
       read: async (_chat, path, may) => {
         const denied = may();
         return denied ? { ok: false, why: denied } : { ok: true, value: { path, kind: "text", content: "const secretWord = \"private-file-marker\";\n", cut: false, hash: "a".repeat(64) } };
+      },
+      // Item 278i: a save, written while the session may, as the shell's own save answers one.
+      save: async (_chat, _path, _content, _hash, may) => {
+        const denied = may();
+        return denied ? { ok: false, why: denied } : { ok: true, value: { status: "saved", hash: "b".repeat(64) } };
       },
     };
     const { remote } = await macOnRelay(carried, undefined, undefined, undefined, undefined, files);
@@ -427,6 +432,11 @@ describe("the Mac and a phone through the real relay", () => {
       authenticatorData: toB64Url(proof.authenticatorData), signature: toB64Url(proof.signature) } });
     expect(opened).toMatchObject({ t: "done", file: { path: PATH, kind: "text", cut: false } });
     expect(String((opened.file as { content: string }).content)).toContain("private-file-marker");
+    // Item 278i: with Terminal, a save inside the fifteen minutes the read began writes with no sheet, and its text crosses sealed.
+    const save = { t: "file_save", chat: LANE, path: PATH, content: "const secretWord = \"private-save-marker\";\n", hash: "a".repeat(64) };
+    expect(await session.request(save)).toMatchObject({ t: "refused", reason: "level" });
+    await remote.setTerminal(id, true);
+    expect(await session.request(save)).toMatchObject({ t: "done", saved: { status: "saved", hash: "b".repeat(64) } });
     session.close();
     remote.turnOff();
 
@@ -434,7 +444,7 @@ describe("the Mac and a phone through the real relay", () => {
     expect(carried.length).toBeGreaterThan(10);
     for (const { data } of carried) {
       const frame = typeof data === "string" ? new TextEncoder().encode(data) : data;
-      for (const marker of ["private-path-marker", "private-file-marker"]) {
+      for (const marker of ["private-path-marker", "private-file-marker", "private-save-marker"]) {
         const raw = new TextEncoder().encode(marker);
         for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
       }

@@ -28,6 +28,8 @@ import type { SessionQueue } from "../chat/parts/Timeline";
 import { ownSetting } from "./ownSetting";
 import type { Bot } from "../lib/protocol";
 import { AgentMark } from "./AgentMark";
+import { OnePressSignIn } from "./OnePressSignIn";
+import { getHost } from "./host";
 import { fgName, TermRowMark } from "./TermRowMark";
 import { terminalMark, TerminalStateMark } from "./terminalState";
 import { SessionFace } from "./SessionFace";
@@ -692,6 +694,9 @@ function Ended({ rec }: { rec: SessionRec }) {
         {!signin && why ? ` · ${why}` : ""}
         {isShell(rec.agent) && <> {tr("ss.shellReturn", { key: enterName(isMac()) })}</>}
       </span>
+      {/* Claude Code and Codex: their own sign-in in one press, the browser opening as from a terminal (item 260b) */}
+      {/* keyed by session and account so another session never inherits this one's "done" */}
+      {signin && <OnePressSignIn key={`${rec.id}:${rec.account ?? ""}`} host={getHost()} agent={rec.agent} account={rec.account} label={agentDef(rec.agent).label} />}
       {signin && rec.cwd && (
         <button type="button" className="ss-restart" onClick={() => void getSessions().openTerminal(rec.id)} data-testid="session-signin-terminal">
           {tr("ss.menu.terminal")}
@@ -825,6 +830,10 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
       }
       notes={
         <>
+          {/* the session runs on the developer's own sign-in, so the menu says whose plan it is (item 252) */}
+          <div className="mp-note" data-testid="model-plan">
+            {tr("ss.plan", { agent: label })}
+          </div>
           {rec.modelNext && !note && (
             <div className="mp-note" role="status" data-testid="model-next-note">
               {tr("ss.modelNextTip", { model: rec.model ?? "" })}
@@ -872,7 +881,7 @@ export function SessionView() {
   }, [shown, unseen]);
   // The palette's Open this session in <editor>: the session's own folder (a lane's when it has one), through the store's host
   const editable = rec?.cwd ? shown : null;
-  const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable) } : null), [editable]);
+  const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable), folder: rec?.cwd } : null), [editable, rec?.cwd]);
   usePlace("editorSession", editorAction);
   // Quick open lists the lane's files to open one in the pane (`pickLaneFile`), and the owner's view has no pane to open it in
   const filesDir = rec?.view !== "terminal" && showsCode(codeView) ? rec?.lane?.dir : null;
