@@ -20,6 +20,15 @@ export function useFocusBack(open: boolean, find: () => HTMLElement | null): voi
     was.current = open;
     if (!closed) return;
     if (document.activeElement && document.activeElement !== document.body) return;
-    where.current()?.focus();
+    const opener = where.current();
+    if (!opener) return;
+    // A native disabled button (Pause everyone while the connection is lost) ignores focus(), so the keyboard would fall to the
+    // page. It goes to the first control on the page that can take it instead (CodeRabbit, 5 Dec 2026).
+    if (!opener.matches(":disabled")) {
+      opener.focus();
+      return;
+    }
+    const root = opener.closest("main") ?? document;
+    root.querySelector<HTMLElement>('button:not(:disabled), a[href], [tabindex="0"]')?.focus();
   }, [open]);
 }
