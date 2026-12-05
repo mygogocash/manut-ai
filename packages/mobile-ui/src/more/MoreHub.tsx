@@ -23,8 +23,9 @@ import "./more.css";
 export type Hue = "mali" | "kit" | "nok" | "ploy" | "arm" | "t1" | "t2";
 
 export interface MoreTile {
-  /** The id the tab is pinned by: one of the store's pinnable tabs (`needs`, `machines`, `shops`). */
-  id: PinnableTab;
+  /** The id the tab is pinned by: one of the store's pinnable tabs (`needs`, `machines`, `shops`). A tile whose id is not one (Sites,
+   *  item 344b) only opens: it has no hold, no menu and no pin, since the store would not keep it. */
+  id: PinnableTab | "sites";
   title: string;
   hue: Hue;
   icon: ReactNode;
@@ -57,6 +58,7 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
 
   const save = (tabs: readonly string[]) => update({ pinnedTabs: tabs.filter(isPinnableTab) });
   const toggle = (tile: MoreTile) => {
+    if (!isPinnableTab(tile.id)) return;
     const next = toggleTab(pinned, tile.id);
     if (next.kind === "choose") {
       back.current = document.activeElement as HTMLElement | null;
@@ -99,7 +101,7 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
 
   const press = (tile: MoreTile) => ({
     onPointerDown: (e: React.PointerEvent) => {
-      if (e.button !== 0 || !e.isPrimary) return;
+      if (e.button !== 0 || !e.isPrimary || !isPinnableTab(tile.id)) return;
       fired.current = false;
       rest();
       const timer = setTimeout(() => {
@@ -128,7 +130,7 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
     onContextMenu: (e: MouseEvent) => {
       // The menu key, Shift+F10 and a right click open the tile's own menu; a long press on a phone must not open the system's.
       e.preventDefault();
-      if (!fired.current) setMenu(tile.id);
+      if (!fired.current && isPinnableTab(tile.id)) setMenu(tile.id);
     },
   });
 
@@ -137,7 +139,7 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
       <div className="pf-page mh-page">
         <ul className="mh-grid" data-testid="more-grid" inert={choosing !== null || undefined}>
           {tiles.map((tile) => {
-            const on = pinned.includes(tile.id);
+            const on = isPinnableTab(tile.id) && pinned.includes(tile.id);
             const open = menu === tile.id;
             return (
               <li key={tile.id} className="mh-cell" data-menu-of={tile.id} data-hue={tile.hue}>
@@ -155,7 +157,7 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
                       fired.current = false;
                       if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
                         e.preventDefault();
-                        setMenu(tile.id);
+                        if (isPinnableTab(tile.id)) setMenu(tile.id);
                       }
                     }}
                   >
@@ -175,17 +177,19 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
                         <PinIcon />
                       </span>
                     )}
-                    <button
-                      type="button"
-                      className="mh-more"
-                      aria-label={fill(words.options, { name: tile.title })}
-                      aria-haspopup="menu"
-                      aria-expanded={open}
-                      data-testid={`more-options-${tile.id}`}
-                      onClick={() => setMenu(open ? null : tile.id)}
-                    >
-                      <DotsIcon />
-                    </button>
+                    {isPinnableTab(tile.id) && (
+                      <button
+                        type="button"
+                        className="mh-more"
+                        aria-label={fill(words.options, { name: tile.title })}
+                        aria-haspopup="menu"
+                        aria-expanded={open}
+                        data-testid={`more-options-${tile.id}`}
+                        onClick={() => setMenu(open ? null : tile.id)}
+                      >
+                        <DotsIcon />
+                      </button>
+                    )}
                   </div>
                 </div>
                 {open && (
@@ -251,7 +255,7 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
               {pinned.map((id) => {
                 const tile = byId.get(id as PinnableTab);
                 return tile ? (
-                  <button key={id} type="button" className="mh-choice" data-testid={`more-replace-${id}`} onClick={() => replace(tile.id)}>
+                  <button key={id} type="button" className="mh-choice" data-testid={`more-replace-${id}`} onClick={() => replace(id as PinnableTab)}>
                     {fill(words.replaceWith, { name: tile.title })}
                   </button>
                 ) : null;

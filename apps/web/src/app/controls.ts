@@ -16,12 +16,12 @@ import { ALLOWANCE_SCOPES, decodeDecision, decodeRequest, grantAllowance, toKnow
 import type { ControlsWords, CustomizeApi, Done, FactItem, ForgetAsk, RoutineItem, ScheduledApi } from "@manut/mobile-ui/shell";
 import type { PilotApi, WebAnswer, WebShopRoute } from "../api";
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
+export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
 /** One call, as a `Done`: a 200 whose body `read` can read is the value, anything else is the API's own error code (or `bad_response`,
  *  or `network` for no answer at all). */
-async function call<T>(api: PilotApi, shop: string, route: WebShopRoute, fields: Record<string, unknown> | undefined, read: (body: unknown) => T | null): Promise<Done<T>> {
+export async function call<T>(api: PilotApi, shop: string, route: WebShopRoute, fields: Record<string, unknown> | undefined, read: (body: unknown) => T | null): Promise<Done<T>> {
   let answer: WebAnswer;
   try {
     answer = await api.webShop({ shop, route, ...(fields ? { fields } : {}) });

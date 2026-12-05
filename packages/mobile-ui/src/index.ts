@@ -12,4 +12,5 @@ export { useMachines } from "./mac/useMachines";
 export type { HostSettings, SettingsPrefs, TextSize, Theme } from "./settings/model";
 export { SEARCH_WORD_KEYS, SETTINGS_WORD_KEYS, settingsWordsOf, type SettingsWords } from "./settings/words";
 export type { ControlsWords } from "./controls/words";
+export type { DataWords, SitesWords } from "./controls/dataWords";
 export type { MobilePrefsStore } from "./prefsSchema";

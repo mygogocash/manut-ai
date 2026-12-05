@@ -111,3 +111,35 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+
+/* Sites and Data controls (item 344b: SitesPage.tsx and DataPage.tsx): each page is sections of the cards above, with a heading
+   each, and the same kit fields, buttons and asks. */
+.pc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.pc-heading {
+  margin: 8px 0 0;
+  color: var(--ink);
+  font-size: var(--fs-17);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pc-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+/* The link to Google's consent page: a whole line to press, as tall as a button. */
+.pc-go {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}

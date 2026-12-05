@@ -7,7 +7,9 @@ import { MobileHostProvider, useMachines, type HostSettings, type MobileHost, ty
 import {
   CustomizeIcon,
   CustomizePage,
+  DataPage,
   HomeIcon,
+  LockIcon,
   MacIcon,
   MemberFace,
   MobileShell,
@@ -21,6 +23,7 @@ import {
   SearchOverlay,
   SettingsSheet,
   ShellDrawer,
+  SitesPage,
   WorkspaceIcon,
   pinTab,
   useKeyboardInset,
@@ -36,6 +39,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import type { ApiMode, PilotApi, WebShop } from "../api";
 import { detailOf } from "./asks";
 import { customizeApi, readBudget, scheduledApi } from "./controls";
+import { dataApi, sitesApi } from "./sites";
 import { MacTab } from "./mac/MacTab";
 import type { Ask } from "./needs";
 import { createWebPrefsStore } from "./prefs";
@@ -53,17 +57,19 @@ import type { AppStrings } from "./strings";
 /// their own buttons, through the shop's session and approval-core, exactly as before.
 
 /// Where the shell is: a view of the app, or More, which only the shell has.
-export type ShellView = "today" | "needs" | "chat" | "shops" | "mac" | "more" | "scheduled" | "customize";
+export type ShellView = "today" | "needs" | "chat" | "shops" | "mac" | "more" | "scheduled" | "customize" | "sites" | "data";
 
-/// The page each view was opened from, for its Back button. A tab's root has none.
-const PARENT: Partial<Record<ShellView, ShellView>> = { needs: "today", shops: "more", mac: "more", scheduled: "more", customize: "more" };
+/// The page each view was opened from, for its Back button. A tab's root has none. Data controls is opened from Settings, which is
+/// over the page rather than a page, so its Back goes to More, where Settings is.
+const PARENT: Partial<Record<ShellView, ShellView>> = { needs: "today", shops: "more", mac: "more", scheduled: "more", customize: "more", sites: "more", data: "more" };
 
 /// The pinned tabs this app can open (item 339, 344a), by the store's names, each the view it opens. A pin the person made on another
 /// device or build that is not here is left out of the bar. Scheduled and Customize are the owner's: a pin of one is left out of the
 /// bar while the workspace being worked on has none of them (`pinnedViews` below).
 const PINNABLE: Readonly<Record<string, ShellView>> = { needs: "needs", shops: "shops", machines: "mac", scheduled: "scheduled", customize: "customize" };
 const PIN_OF: Partial<Record<ShellView, string>> = { needs: "needs", shops: "shops", mac: "machines", scheduled: "scheduled", customize: "customize" };
-const OWNER_VIEWS: ReadonlySet<string> = new Set(["scheduled", "customize"]);
+const OWNER_VIEWS: ReadonlySet<string> = new Set(["scheduled", "customize", "sites", "data"]);
+const NO_SHOPS: readonly WebShop[] = [];
 
 /// The workspace the controls work on until the person chooses another: the first they own, else the first they are in (the one
 /// Settings has always named).
@@ -106,6 +112,8 @@ export interface OwnerShellProps {
   /// The person's workspaces and the client that reads and changes them (item 344a), once signed in: Settings switches between them,
   /// and Scheduled, Customize and Budget work on the one chosen.
   workspaces?: { shops: readonly WebShop[]; api: PilotApi };
+  /// Called once the account is deleted from Data controls (item 344b): the API has cleared every cookie, and the app signs out.
+  onAccountDeleted?: () => void;
 }
 
 /// Settings (item 340), with the list of Macs made when it opens: the Macs' status and this browser's Web Push switch are the
@@ -177,12 +185,13 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = [], account, workspaces, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = [], account, workspaces, onAccountDeleted, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
   // The workspace Scheduled, Customize and Budget work on (item 344a): the one the person chose in Settings, else the first they own.
   // It is this page's own state and sends nothing; a workspace the person is no longer in falls back to the default.
   const [chosen, setChosen] = useState<string | null>(null);
-  const shops = workspaces?.shops ?? [];
+  // One empty list for a page with no workspaces, so what follows the list does not change at every drawing.
+  const shops = workspaces?.shops ?? NO_SHOPS;
   const active = shops.find((one) => one.id === chosen) ?? defaultWorkspace(shops);
   // Scheduled and Customize are the owner's: the API refuses a helper every one of their routes, so a helper's workspace has no tile,
   // no pin and no page for them, and is never shown them greyed.
@@ -192,6 +201,15 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = 
   const scheduled = useMemo(() => (owns && api && activeId ? scheduledApi(api, activeId) : null), [owns, api, activeId]);
   const customize = useMemo(() => (owns && api && activeId ? customizeApi(api, activeId, s.controls) : null), [owns, api, activeId, s.controls]);
   const budget = useMemo(() => (api && activeId && signedIn ? () => readBudget(api, activeId) : undefined), [api, activeId, signedIn]);
+  // Sites and Data controls (item 344b), the owner's too, and only in a workspace they own. The account's deletion names every
+  // workspace the person owns, so it is given the whole list.
+  const sites = useMemo(() => (owns && api && activeId ? sitesApi(api, activeId) : null), [owns, api, activeId]);
+  const deleted = useRef(onAccountDeleted);
+  deleted.current = onAccountDeleted;
+  const data = useMemo(
+    () => (owns && api && activeId ? dataApi(api, activeId, shops, { onDeleted: () => deleted.current?.() }) : null),
+    [owns, api, activeId, shops],
+  );
   // An address that names an owner's page, in a workspace that has none, goes to More instead of showing another page's body.
   useEffect(() => {
     if (signedIn && workspaces !== undefined && OWNER_VIEWS.has(view) && !owns) go("more");
@@ -215,6 +233,17 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = 
       : {}),
     ...(account && signedIn ? { switchWorkspace: () => { setTop(null); go("shops"); } } : {}),
     ...(account?.signOut ? { signOut: account.signOut } : {}),
+    ...(data
+      ? {
+          data: {
+            label: s.data.data,
+            open: () => {
+              setTop(null);
+              go("data");
+            },
+          },
+        }
+      : {}),
   };
 
   // A view opened takes the focus on its title, so a screen reader says where it is, and the drawer closes behind it.
@@ -240,6 +269,8 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = 
     more: w.more,
     scheduled: s.controls.scheduled,
     customize: s.controls.customize,
+    sites: s.sites.sites,
+    data: s.data.data,
   };
   const tab = tabOfView(view, pinnedViews);
   // A pinned view is a root of its own: no Back.
@@ -302,6 +333,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = 
       ? ([
           { id: "scheduled", title: s.controls.scheduled, hue: "mali", icon: <ScheduledIcon />, open: openFromMore("scheduled") },
           { id: "customize", title: s.controls.customize, hue: "ploy", icon: <CustomizeIcon />, open: openFromMore("customize") },
+          { id: "sites", title: s.sites.sites, hue: "t1", icon: <LockIcon />, open: openFromMore("sites") },
         ] satisfies MoreTile[])
       : []),
     { id: "machines", title: s.tabs.mac, hue: "kit", icon: <MacIcon />, open: openFromMore("mac") },
@@ -362,6 +394,18 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, mac, asks = 
           <div className="pf-scroll">
             <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
               <CustomizePage key={activeId} words={s.controls} api={customize} />
+            </div>
+          </div>
+        ) : view === "sites" && sites ? (
+          <div className="pf-scroll">
+            <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
+              <SitesPage key={activeId} words={s.sites} api={sites} />
+            </div>
+          </div>
+        ) : view === "data" && data ? (
+          <div className="pf-scroll">
+            <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
+              <DataPage key={activeId} words={s.data} api={data} />
             </div>
           </div>
         ) : (
