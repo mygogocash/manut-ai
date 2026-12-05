@@ -381,6 +381,38 @@ test.describe("Manut's chat in Practice", () => {
     await expect.poll(unsent).toEqual({});
   });
 
+  test("left while Send checks the files, the box keeps their words for a restart, and the box opened again keeps its own when the send goes", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    const unsent = () =>
+      page.evaluate(async () => ((await import(/* @vite-ignore */ "/src/app/drafts.ts" as string)) as { allUnsentWords(): Record<string, string> }).allUnsentWords());
+    await page.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      (window as unknown as { __letBytesGo: () => void }).__letBytesGo = open;
+      Blob.prototype.arrayBuffer = async function (this: Blob) {
+        await gate;
+        return read.call(this);
+      };
+    });
+    await page.getByTestId("composer").press("Enter");
+    await expect(page.getByTestId("send")).toBeDisabled();
+    // away and back while the first byte is still being read: nothing has taken the words yet, so they are still kept for a restart
+    await leaveAndReturn(page);
+    expect((await unsent()).buddy).toMatch(/^a+\.?$/);
+    // the box opened again makes a file of its own
+    await page.evaluate(() => {
+      Blob.prototype.arrayBuffer = function (this: Blob) {
+        return new Response(this).arrayBuffer();
+      };
+    });
+    await pasteAsFile(page, "b");
+    await expect(page.getByTestId("attach-chip")).toHaveCount(1);
+    // the first send is given its file and goes: its words leave, and the new box's stay
+    await page.evaluate(() => (window as unknown as { __letBytesGo: () => void }).__letBytesGo());
+    await expect.poll(async () => (await unsent()).buddy ?? "").toMatch(/^b+\.?$/);
+  });
+
   test("a draft put back short keeps its line through a reload, until the person changes it", async ({ page }) => {
     await pasteAsFile(page, "a");
     await leaveAndReturn(page);

@@ -2,7 +2,7 @@
 // own bookkeeping both ask it, so words typed while a slow send was on its way are never cleared with the ones that went.
 import { afterEach, describe, expect, it } from "vitest";
 import { cutDraft } from "./draftCut";
-import { allDrafts, allUnsentWords, clearDrafts, draftLeftOut, getDraft, leftOfDraft, leftOutKeys, loadDrafts, MAX_DRAFT, putWordsBack, setDraft, setUnsentWords, unsentWordsOf, wordsBack } from "./drafts";
+import { allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, getDraft, leftOfDraft, leftOutKeys, loadDrafts, MAX_DRAFT, putWordsBack, setDraft, setUnsentWords, unsentWordsOf, wordsBack } from "./drafts";
 
 describe("leftOfDraft", () => {
   it("is empty when nothing was typed since: the send took everything", () => {
@@ -214,6 +214,17 @@ describe("unsent words: a file made by Attach as file, unsent when the app goes 
     clearDrafts();
     loadDrafts({}, [], spaces);
     expect(draftLeftOut("kami")).toBe(false);
+  });
+
+  it("are each box's own: a box opened later for the same chat neither writes over nor takes away the words of one that was left", () => {
+    setUnsentWords("kami", ["checking"], "old box");
+    setUnsentWords("kami", ["new file"], "new box");
+    expect(unsentWordsOf("kami")).toBe("checking\n\nnew file");
+    // the old box's send is given its file: only the old box's entry goes
+    setUnsentWords("kami", [], "old box");
+    expect(allUnsentWords()).toEqual({ kami: "new file" });
+    dropUnsentWords("kami");
+    expect(allUnsentWords()).toEqual({});
   });
 
   it("do not touch a draft typed in this page load before the snapshot was read", () => {

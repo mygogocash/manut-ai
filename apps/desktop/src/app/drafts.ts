@@ -80,27 +80,38 @@ export function allDrafts(): Record<string, string> {
 /** The words of the files made by Attach as file that are in a chat's box unsent (item 324), by chat key, kept beside its draft and not
  *  in it (the box shows its draft, and a file's words in it would be shown twice). The restart snapshot keeps them, and a restart puts
  *  them in front of the draft as leaving the chat does (`loadDrafts`), so a quit or a reload with such a file unsent does not lose them.
- *  Each is kept to what a draft holds, and a sign past it when words after that were left out (draftCut.ts `boundWords`). */
-const unsent = new Map<string, string>();
+ *  Each is kept to what a draft holds, and a sign past it when words after that were left out (draftCut.ts `boundWords`).
+ *
+ *  Each box keeps its own entry under its chat (`owner`). A box that was left while its send was still checking its files keeps the words
+ *  of those files until the send is given them, and a box for the same chat may open meanwhile and make files of its own: neither may
+ *  write over or take away the other's words. */
+const unsent = new Map<string, Map<string, string>>();
 
-/** What chat `key`'s box holds now in files made by Attach as file, unsent, in the order they were made; none when there are none. */
-export function setUnsentWords(key: string, words: readonly string[]): void {
-  const joined = words.filter((w) => w.trim()).join("\n\n");
-  const kept = boundWords(joined);
-  if ((unsent.get(key) ?? "") === kept) return;
-  if (kept) unsent.set(key, kept);
+/** What box `owner` of chat `key` holds now in files made by Attach as file, unsent, in the order they were made; none when none. */
+export function setUnsentWords(key: string, words: readonly string[], owner = ""): void {
+  const kept = boundWords(words.filter((w) => w.trim()).join("\n\n"));
+  const mine = unsent.get(key) ?? new Map<string, string>();
+  if ((mine.get(owner) ?? "") === kept) return;
+  if (kept) mine.set(owner, kept);
+  else mine.delete(owner);
+  if (mine.size) unsent.set(key, mine);
   else unsent.delete(key);
   fns.emitSnapshot();
 }
 
-/** The words kept for chat `key` by `setUnsentWords`, for its own box's leaving (Home's, which keeps them in Drafts). */
+/** Every box's words kept for chat `key`, the earlier box's first, as one text: what a restart puts in front of the chat's draft. */
 export function unsentWordsOf(key: string): string {
-  return unsent.get(key) ?? "";
+  return boundWords([...(unsent.get(key)?.values() ?? [])].join("\n\n"));
+}
+
+/** Takes every box's words kept for chat `key` away, once they have gone somewhere else (Home's, which keeps them in Drafts). */
+export function dropUnsentWords(key: string): void {
+  if (unsent.delete(key)) fns.emitSnapshot();
 }
 
 /** Every chat's unsent words, for the restart snapshot. */
 export function allUnsentWords(): Record<string, string> {
-  return Object.fromEntries(unsent);
+  return Object.fromEntries([...unsent.keys()].map((k) => [k, unsentWordsOf(k)]));
 }
 
 /** The chats whose draft is still the one put back short (`draftLeftOut`), for the restart snapshot. */

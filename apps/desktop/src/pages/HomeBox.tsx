@@ -17,7 +17,7 @@ import { Composer } from "../chat/parts/Composer";
 import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
-import { getDraft, leftOfDraft, onDraftChange, setDraft, setUnsentWords, unsentWordsOf, wordsBack } from "../app/drafts";
+import { dropUnsentWords, getDraft, leftOfDraft, onDraftChange, setDraft, unsentWordsOf, wordsBack } from "../app/drafts";
 import { stashDraft } from "../app/stash";
 import { onNewChat } from "../app/newChat";
 import type { Away } from "../app/connection";
@@ -71,7 +71,7 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       // kept then). Home's draft is not in the restart snapshot, so Drafts is where they come back from.
       const unsent = unsentWordsOf(HOME_BOX);
       const text = unsent ? wordsBack([unsent], getDraft(HOME_BOX)).text : getDraft(HOME_BOX);
-      setUnsentWords(HOME_BOX, []);
+      dropUnsentWords(HOME_BOX);
       if (!text.trim()) return;
       setDraft(HOME_BOX, "");
       void stashDraft({ text, from: HOME_BOX }).catch(() => undefined);

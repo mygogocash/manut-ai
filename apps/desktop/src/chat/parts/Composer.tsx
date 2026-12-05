@@ -50,6 +50,10 @@ export function boxMaxHeight(windowHeight: number = typeof window === "undefined
 // A set mutated in place, not a variable reassigned during render (react/globals); a draft object is new each time, so never taken twice.
 const takenDrafts = new WeakSet();
 
+// Each box's own name among its chat's kept words (app/drafts.ts `setUnsentWords`). Not `useId`, which gives a box opened again in the
+// same place the same name as the one that was left there, and so the same entry.
+let boxSeq = 0;
+
 /** Autosizing textarea with a + at its left edge for files (menu, drop on the chat, paste). Enter sends,
  * Shift+Enter breaks the line, Stop interrupts. Files go first (`chat.attach`), then
  * the text; if one fails nothing is sent and the chips stay. A "Reply there" chip sits above the text: the
@@ -237,12 +241,14 @@ export function Composer({
    *  send has been given (`given`) is the send's, so its words are not kept while the send is on its way. Until the send is given the
    *  file (while each file is checked by its first byte) nothing else holds them, so they are still kept here. */
   const given = useRef(new Set<string>());
+  // this box's own entry among its chat's kept words (app/drafts.ts): a box for the same chat opened later keeps its own beside it
+  const [owner] = useState(() => `box-${++boxSeq}`);
   const keepUnsent = useCallback(() => {
     const kept = [...asWords.current]
       .filter(([id]) => latest.current.some((c) => c.id === id) && !given.current.has(id))
       .map(([, words]) => words);
-    setUnsentWords(bot.name, kept);
-  }, [bot.name]);
+    setUnsentWords(bot.name, kept, owner);
+  }, [bot.name, owner]);
   // as the chips change: a file made, sent, set aside or taken out
   useEffect(() => keepUnsent(), [keepUnsent, chips]);
   /** The toasts this box says (the design system's Toast: 4 seconds, held while the pointer or the focus is on one): "Already attached",
@@ -829,9 +835,12 @@ export function Composer({
       const kept = [...asWords.current]
         .filter(([id]) => latest.current.some((c) => c.id === id) && !handedOver.current.has(id))
         .map(([, words]) => words);
+      // The words of files a send is still checking (taken by it, not yet given to it) are held by nothing but this entry: they stay kept
+      // for a restart until the send is given the files, or puts them back if it fails (`send`). Every other file's words go into the
+      // draft below, and the draft is kept for a restart.
+      const checking = [...asWords.current].filter(([id]) => handedOver.current.has(id) && !given.current.has(id)).map(([, words]) => words);
       asWords.current.clear();
-      // they are in the draft from here on, and kept for a restart there (`keepUnsent`)
-      setUnsentWords(bot.name, []);
+      setUnsentWords(bot.name, checking, owner);
       // leaving mid-walk through earlier prompts (promptHistory.ts) keeps the text typed before the walk as the draft, not the prompt on
       // show; the same one write puts the files' words in front of it, so neither source is written over by the other. Words a failed
       // send handed this box (`front`) are words too: they go before the files' and give way, as those do, to what was typed. The text is
@@ -840,7 +849,7 @@ export function Composer({
       if (words.length) putWordsBack(bot.name, words, typed);
       else if (recall.current) setDraft(bot.name, typed);
     },
-    [bot.name],
+    [bot.name, owner],
   );
 
   const overlay = useDropZone(wrap, !offline && !!onSendFiles, add);
@@ -912,6 +921,8 @@ export function Composer({
       }
       // the files are the box's again, and so are their words, kept for a restart
       if (mounted.current) return keepUnsent();
+      // the box has gone: its entry held only this send's words, which go back below as the draft or to the box open now
+      setUnsentWords(bot.name, [], owner);
       if (!madeWords.length) return;
       // A box for this chat that opened again while the send was on its way read its draft before these words were in it, and does not
       // read it again (its next edit would write what it holds over them), and what it holds may be longer than a draft: so it is
@@ -942,7 +953,9 @@ export function Composer({
       // From here the send holds the files, so their words leave what is kept for a restart (`keepUnsent`); a send that fails gives
       // them back (`releaseFailed`).
       for (const c of good) given.current.add(c.id);
-      keepUnsent();
+      // only this box's own entry changes: a box for the same chat opened meanwhile keeps its words. A box that has gone keeps nothing more.
+      if (mounted.current) keepUnsent();
+      else setUnsentWords(bot.name, [], owner);
       if ((await onSendFiles(body, good, how, key)) === false) {
         releaseFailed();
         return;
