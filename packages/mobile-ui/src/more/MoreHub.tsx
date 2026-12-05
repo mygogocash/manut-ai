@@ -141,47 +141,53 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
             const open = menu === tile.id;
             return (
               <li key={tile.id} className="mh-cell" data-menu-of={tile.id} data-hue={tile.hue}>
-                <button
-                  type="button"
-                  className="mh-tile"
-                  data-testid={`more-tile-${tile.id}`}
-                  data-pinned={on || undefined}
-                  aria-label={tile.name}
-                  {...press(tile)}
-                  onKeyDown={(e: KeyboardEvent) => {
-                    fired.current = false;
-                    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
-                      e.preventDefault();
-                      setMenu(tile.id);
-                    }
-                  }}
-                >
-                  <span className="mh-title">{tile.title}</span>
-                  <span className="mh-foot" aria-hidden="true">
-                    <span className="mh-icon">{tile.icon}</span>
+                {/* The tile is a card, not a button: the button that opens it holds its title and spreads over the whole card (more.css),
+                    and the tile's own menu button sits in the card's foot, so no button lies over another. */}
+                <div className="mh-tile">
+                  <button
+                    type="button"
+                    className="mh-open"
+                    data-testid={`more-tile-${tile.id}`}
+                    data-pinned={on || undefined}
+                    aria-label={tile.name}
+                    {...press(tile)}
+                    onKeyDown={(e: KeyboardEvent) => {
+                      fired.current = false;
+                      if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                        e.preventDefault();
+                        setMenu(tile.id);
+                      }
+                    }}
+                  >
+                    <span className="mh-title">{tile.title}</span>
+                    {tile.badge ? (
+                      <span className="mh-badge" aria-hidden="true">
+                        {tile.badge}
+                      </span>
+                    ) : null}
+                  </button>
+                  <div className="mh-foot">
+                    <span className="mh-icon" aria-hidden="true">
+                      {tile.icon}
+                    </span>
                     {on && (
-                      <span className="mh-pin">
+                      <span className="mh-pin" aria-hidden="true">
                         <PinIcon />
                       </span>
                     )}
-                  </span>
-                  {tile.badge ? (
-                    <span className="mh-badge" aria-hidden="true">
-                      {tile.badge}
-                    </span>
-                  ) : null}
-                </button>
-                <button
-                  type="button"
-                  className="mh-more"
-                  aria-label={fill(words.options, { name: tile.title })}
-                  aria-haspopup="menu"
-                  aria-expanded={open}
-                  data-testid={`more-options-${tile.id}`}
-                  onClick={() => setMenu(open ? null : tile.id)}
-                >
-                  <DotsIcon />
-                </button>
+                    <button
+                      type="button"
+                      className="mh-more"
+                      aria-label={fill(words.options, { name: tile.title })}
+                      aria-haspopup="menu"
+                      aria-expanded={open}
+                      data-testid={`more-options-${tile.id}`}
+                      onClick={() => setMenu(open ? null : tile.id)}
+                    >
+                      <DotsIcon />
+                    </button>
+                  </div>
+                </div>
                 {open && (
                   <ul
                     className="mh-menu"
