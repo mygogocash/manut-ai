@@ -19,6 +19,7 @@ import { askOpen } from "../../state/selectors";
 import type { AnswerRun } from "../../state/createStore";
 import type { ApprovalItem, AppState, AskExpiry, ClarifyItem, Store } from "../../state/store";
 import { askDisplay } from "../../windows/askDisplay";
+import { questionParts } from "../../windows/laneProjection";
 import { personAnswered } from "../../measures/dial";
 
 /** The words of a settled approval's line, by the choice that settled it. */
@@ -321,7 +322,9 @@ function judgeQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, "id">
   const { item: now, items } = questionOf(store, bot, item.id);
   if (!now) return elsewhere("gone", t("card.notAnswered"));
   if (now.answer !== undefined || now.expired || !askOpen(items, now)) return closedQuestion(now);
-  if ((opts.from === "card" || opts.from === "home" || opts.from === "notification") && askDisplay(bot) === "elsewhere") return { kind: "refused", why: "held_elsewhere", words: t("card.heldElsewhere") };
+  // Only a question the window draws as buttons is its to answer: one it shows as words (a multi-pick, an interview) has no way to be
+  // answered there, so main's card stays the way to answer it.
+  if ((opts.from === "card" || opts.from === "home" || opts.from === "notification") && askDisplay(bot) === "elsewhere" && questionParts(now) !== null) return { kind: "refused", why: "held_elsewhere", words: t("card.heldElsewhere") };
   if (opts.shop !== undefined && store.getState().shops?.current !== opts.shop) return { kind: "refused", why: "stale_shop", words: t("card.notTaken") };
   if (opts.seen && opts.seen(now) !== null) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };
   return now;

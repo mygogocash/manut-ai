@@ -262,7 +262,7 @@ Kit's No, Allow once and Always allow in this project, with Kit's words under th
 card's `data-choice` (`always` for Always allow); main finds the button by it and refuses any other. Always allow settles Allow once through
 the same `settleApprovalOutcome`, then keeps Kit's rule, as the card does, only once the runtime took it and only while Kit still offers that
 very rule (`windows/owner.ts`); the rule is part of the ask's print, so a changed one refuses the old receipt. A question with one answer
-(`ClarifyItem` without `multi` or several `questions`) is an `ask` row with `askKind` `clarification`: its words as the title, a button
+(`ClarifyItem` without `multi` or several `questions`, with fewer than 16 choices and each choice's label within 1024 bytes; past either limit it stays words, with no buttons) is an `ask` row with `askKind` `clarification`: its words as the title, a button
 for each of the agent's choices named `c0`, `c1` and so on, and the option `other` (`OWN_WORDS`) for the person's own words, which the
 window draws as a field and an Answer button. A `clarification-response` carries the receipt and the option; main sends the agent's own
 string for a choice (never the window's copy), the trimmed words only for `other`, and refuses words sent with a choice or empty words. It

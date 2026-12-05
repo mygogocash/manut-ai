@@ -9,7 +9,7 @@ import { forgetPane, paneState, paneView, setPaneView, togglePane } from "../cod
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createSessions, type SessionsStore } from "../sessions/sessions";
 import { settleApproval, settleQuestion } from "../chat/cards/respond";
-import { kitProjects, projectOf, resetKitProjects } from "../code/project";
+import { kitProjects, projectOf, resetKitProjects, setLevel, updateKitProjects } from "../code/project";
 import { createStore, type ApprovalItem, type BridgeLike, type ClarifyItem, type Store } from "../state/store";
 import { askDisplay, resetAskDisplay } from "./askDisplay";
 import { ownerLaneAccess, ownerPanePort } from "./owner";
@@ -22,7 +22,7 @@ import type { Intent, ViewItem } from "./protocol";
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const DEV = "/w/baanmali-preorder";
 
-async function setup() {
+async function setup(during?: () => void) {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   // each chat the shell started, by the id it answered with, and everything the page told it
   const inputs: { chat: number; input: ChatInput }[] = [];
@@ -39,7 +39,11 @@ async function setup() {
       sinks.set(session ?? "", on);
       return sinks.size;
     },
-    chatInput: async (chat: number, input: ChatInput) => void inputs.push({ chat, input }),
+    chatInput: async (chat: number, input: ChatInput) => {
+      inputs.push({ chat, input });
+      // a test's own move made while the runtime is being awaited
+      if (input.kind === "approve") during?.();
+    },
     chatClose: async () => {},
     removeFiles: async () => {},
     pruneFiles: async () => {},
@@ -301,6 +305,21 @@ describe("answering a lane's ask from its window", () => {
     expect(approves(t)).toHaveLength(1);
     expect(approves(t)[0].input).toMatchObject({ request_id: "r2", choice: "once" });
     expect(projectOf(kitProjects(), DEV).rules).toEqual([expect.objectContaining({ words: ["pnpm", "add"] })]);
+    w.binding.stop();
+    resetKitProjects();
+  });
+
+  it("keeps no rule when Kit stopped offering it while the runtime was being awaited (CodeRabbit on #551)", async () => {
+    vi.useFakeTimers();
+    resetKitProjects();
+    // the dial moves to where Kit does this alone, so the card no longer offers Always allow for it
+    const t = await setup(() => updateKitProjects((p) => setLevel(p, DEV, "everything_in_project")));
+    const a = await t.start("Add a package");
+    [...t.sinks.values()][0]({ event: "approval.request", request_id: "r2", title: "Run this command?", command: "pnpm add qrcode", cwd: DEV, choices: ["deny", "once", "session"] } as never);
+    const w = await windowOf(t, a);
+    expect(await w.answer("always")).toMatchObject({ state: "accepted", reason: "completed" });
+    expect(approves(t)).toHaveLength(1);
+    expect(projectOf(kitProjects(), DEV).rules).toEqual([]);
     w.binding.stop();
     resetKitProjects();
   });

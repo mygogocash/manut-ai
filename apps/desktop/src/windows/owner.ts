@@ -175,8 +175,11 @@ export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsSto
       if (keep && (!kit?.always || JSON.stringify(kit.always) !== keep.rule)) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };
       const settled = await settleApprovalOutcome(store, key, item, choice, undefined, { from: "window", ...how });
       if (settled.kind === "accepted" && kit?.always) {
+        // Kit is read again now the runtime has answered: the person may have moved the dial or taken the rule off while it was awaited,
+        // and a rule Kit no longer offers is not one to keep (the accepted answer stands either way).
         const rule = kit.always;
-        updateKitProjects((p) => addRule(p, kit.root, rule));
+        const still = kitCardNow(key, item, sessions)?.always;
+        if (still && JSON.stringify(still) === JSON.stringify(rule)) updateKitProjects((p) => addRule(p, kit.root, rule));
       }
       return settled;
     },

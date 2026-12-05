@@ -105,6 +105,9 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     }
   })();
   let shownPane = -1;
+  // What main's card read for each approval when the page was last published: Kit's dial or rule can change without the lane's items,
+  // the pending asks or the pane changing, and the window's buttons must follow it.
+  let shownCards = "";
   // Set when the display is being given back (quiesce): no further request is taken from the shell and no further words go out.
   let closing = false;
   // The receipt of the operation main ran last, until the shell has it. An unknown one is told once and then kept: the shell holds
@@ -155,7 +158,8 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     const asking = [...pending].sort().join("\n");
     // Read before the page is, so a change made while it is read is seen by the next one.
     const paneRevision = pane?.revision() ?? 0;
-    if (last && current && same(last, lane) && asking === showing && paneRevision === shownPane) return { ok: true, value: undefined };
+    const cards = access.card ? JSON.stringify(lane.items.flatMap((i) => (i.kind === "approval" ? [[i.id, cardOf(i) ?? null]] : []))) : "";
+    if (last && current && same(last, lane) && asking === showing && paneRevision === shownPane && cards === shownCards) return { ok: true, value: undefined };
     // A pane that fails to say what it shows leaves the conversation as it was: an ask never waits on a pane.
     let side: ReturnType<PaneOwner["side"]>;
     try {
@@ -190,6 +194,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     last = lane;
     showing = asking;
     shownPane = paneRevision;
+    shownCards = cards;
     return { ok: true, value: undefined };
   }
 

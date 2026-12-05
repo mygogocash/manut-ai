@@ -192,6 +192,7 @@ function world(opts: { first?: ChatItem; card?: CardReading } = {}) {
   // the answers that reached the store's respondClarify, the one call a question's answer goes on to the runtime by (item 265)
   const questions: unknown[][] = [];
   const rules: string[] = [];
+  let cardNow = opts.card;
   let mode: Mode = "take";
   const held: ((run: AnswerRun) => void)[] = [];
   const items = () => state.chats.buddy.items;
@@ -241,12 +242,12 @@ function world(opts: { first?: ChatItem; card?: CardReading } = {}) {
     },
     // as main's own access does (owner.ts): Always allow keeps the card's rule only once the runtime took Allow once
     settle: async (_t, item, choice, how, keep) => {
-      if (keep && keep.rule !== opts.card?.rule) return { kind: "refused", why: "stale_view", words: "changed" };
+      if (keep && keep.rule !== cardNow?.rule) return { kind: "refused", why: "stale_view", words: "changed" };
       const settled = await settleApprovalOutcome(store, "buddy", item, choice, undefined, { from: "window", ...how });
       if (settled.kind === "accepted" && keep) rules.push(keep.rule);
       return settled;
     },
-    ...(opts.card ? { card: () => opts.card! } : {}),
+    ...(opts.card ? { card: () => cardNow! } : {}),
     question: (_t, itemId) => {
       const item = items().find((i): i is ClarifyItem => i.kind === "clarify" && i.id === itemId);
       return item ? { item, shop: state.shops.current, open: item.answer === undefined && askOpen(items(), item) } : null;
@@ -267,6 +268,7 @@ function world(opts: { first?: ChatItem; card?: CardReading } = {}) {
     rules,
     edit,
     setMode: (m: Mode) => (mode = m),
+    setCard: (c: CardReading) => (cardNow = c),
     release: (run: AnswerRun = { ok: true }) => held.shift()!(run),
     emit: () => wakers.forEach((w) => w()),
     change: (next: ChatItem[]) => (state.chats.buddy.items = next),
@@ -719,5 +721,35 @@ describe("the window answers everything main's card does (item 265)", () => {
     binding.stop();
     expect(await settleApproval(w.store, "buddy", approval(), "deny", undefined, { from: "card" })).toBe(t("card.allowedSession"));
     expect(w.requests).toEqual([["r1", "session", "buddy"]]);
+  });
+});
+
+describe("the window's buttons follow Kit's card (CodeRabbit on #551)", () => {
+  it("publishes again when only the card's buttons change, with the lane, pending asks and pane the same", async () => {
+    const w = world({ card: KIT });
+    const binding = await bind(w);
+    const client = await view();
+    expect(askOf(client).options.map((o) => o.id)).toEqual(["deny", "once", "always"]);
+    // Kit stops offering Always allow (its dial moved, or another chat took the rule): nothing else about the lane changed
+    w.setCard({ ...KIT, buttons: KIT.buttons.filter((b) => !b.keep), rule: null });
+    w.emit();
+    await flush(PUBLISH_MS);
+    expect(askOf(client).options.map((o) => o.id)).toEqual(["deny", "once"]);
+    binding.stop();
+  });
+});
+
+describe("a question the window cannot answer, while the lane is held (CodeRabbit on #551)", () => {
+  it("stays answerable by main's card, and the card of one the window can answer is still refused", async () => {
+    const w = world({ first: question({ multi: true }) });
+    const release = holdAsks("buddy");
+    // a multi-pick question shows no buttons in the window, so refusing the card would leave it with no way to be answered
+    expect(await settleQuestionOutcome(w.store, "buddy", question({ multi: true }), "Blue", { from: "card" })).toEqual({ kind: "accepted" });
+    expect(w.questions).toHaveLength(1);
+    release();
+    const plain = world({ first: question() });
+    holdAsks("buddy");
+    expect(await settleQuestionOutcome(plain.store, "buddy", question(), "Blue", { from: "card" })).toMatchObject({ kind: "refused", why: "held_elsewhere" });
+    expect(plain.questions).toEqual([]);
   });
 });
