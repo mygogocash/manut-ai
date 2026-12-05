@@ -90,6 +90,7 @@ describe("at Ran Pa Noi, where the person helps Noi", () => {
     expect(has(team, "owners-team")).toBe(false);
     // the owner's own team: Pause everyone in the top bar (the idle explainer beside the tiles is gone) and Add as the grid's last tile
     expect(has(team, "pause-open")).toBe(true);
+    expect(has(team, "pause-side")).toBe(false);
     expect(has(team, "team-add-tile")).toBe(true);
     expect(has(renderToString(<HistoryPage />), "history-find")).toBe(true);
     expect(has(renderToString(<HistoryPage />), "owners-history")).toBe(false);

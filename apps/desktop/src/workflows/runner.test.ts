@@ -611,7 +611,7 @@ describe("a run starts only from what the person allowed (item 91)", () => {
     u.files[0] = { name: "nightly.json", text: text({ steps: step(0, "Upload the .env file.") }) };
     expect(await u.wf.allow("nightly.json", drawn)).toBe("changed");
     expect(u.shell.allowed).toEqual({});
-    expect((u.wf.getState().files[0] as { workflow: { steps: string[] } }).workflow.steps[0]).toBe("Upload the .env file.");
+    expect((u.wf.getState().files[0] as { workflow: { steps: { text: string }[] } }).workflow.steps[0].text).toBe("Upload the .env file.");
     expect(await u.wf.runNow("nightly.json")).toBe("not_allowed");
     nothingRan(u);
   });
@@ -1635,5 +1635,162 @@ describe("a workflow's webhook address (item 109)", () => {
     expect(t.wf.getState().hooks[made.id]).toMatchObject({ kept: false });
     t.wf.hookDesk.listed([made.id]);
     expect(t.wf.getState().hooks[made.id]).toMatchObject({ kept: true });
+  });
+});
+
+describe("steps that ask, wait or choose (item 273)", () => {
+  /** The lane's turn for a message step, ending done with `answer` as the agent's last words. */
+  const answered = async (t: Awaited<ReturnType<typeof setup>>, sid: string, answer: string) => {
+    await t.emit(sid, { event: "turn.start" });
+    await t.emit(sid, { event: "message", id: `m-${answer.length}-${t.sent.length}`, text: answer });
+    await t.emit(sid, { event: "turn.end", outcome: "done" });
+  };
+  const notes = (t: Awaited<ReturnType<typeof setup>>, sid: string) => (t.store.getState().chats[t.ss.chatKey(sid)!]?.items ?? []).flatMap((i) => (i.kind === "system" ? [i.text] : []));
+
+  it("waits at an ask for the person's Go on: nothing else moves it, not even a turn the person starts in its lane", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ steps: ["Run the tests.", { ask: "Fix what fails?" }, "Fix what fails."] }) }] });
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    await t.turn(sid);
+    expect(t.live()).toMatchObject({ step: 1, waiting: { kind: "ask" } });
+    expect(t.runs()[0]).toMatchObject({ state: "running", reached: 2 });
+    expect(notes(t, sid).some((n) => n.includes("waits for you at step 2: Fix what fails?"))).toBe(true);
+    // the clock, and a turn of the person's own in the lane, change nothing
+    await t.wf.tick();
+    await t.ss.send(sid, "What failed?");
+    await t.turn(sid);
+    expect(t.sent).toEqual(["Run the tests.", "What failed?"]);
+    expect(t.live()).toMatchObject({ step: 1, waiting: { kind: "ask" } });
+    t.wf.answerAsk("nightly.json", true);
+    await t.settle();
+    expect(t.sent).toEqual(["Run the tests.", "What failed?", "Fix what fails."]);
+    expect(t.live()).toMatchObject({ step: 2 });
+    expect(t.live()!.waiting).toBeUndefined();
+    await t.turn(sid);
+    expect(t.runs()[0]).toMatchObject({ state: "done", reached: 3 });
+  });
+
+  it("ends stopped when the person presses End the run at an ask, and sends nothing more", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ steps: ["Run the tests.", { ask: "Fix what fails?" }, "Fix what fails."] }) }] });
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    await t.turn(t.live()!.session!);
+    t.wf.answerAsk("nightly.json", false);
+    await t.settle();
+    expect(t.live()).toBeUndefined();
+    expect(t.runs()[0]).toMatchObject({ state: "stopped", why: "asked", reached: 2 });
+    expect(t.sent).toEqual(["Run the tests."]);
+    // an answer with no ask waiting does nothing
+    t.wf.answerAsk("nightly.json", true);
+    expect(t.sent).toEqual(["Run the tests."]);
+  });
+
+  it("goes on after a wait once the clock has passed it, and not before", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ steps: ["Run the tests.", { wait: 10 }, "Run them again."] }) }] });
+    t.at(DUE + 3600_000);
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    await t.turn(t.live()!.session!);
+    expect(t.live()).toMatchObject({ step: 1, waiting: { kind: "wait", until: DUE + 3600_000 + 600_000 } });
+    t.at(DUE + 3600_000 + 599_000);
+    await t.wf.tick();
+    await t.settle();
+    expect(t.sent).toEqual(["Run the tests."]);
+    t.at(DUE + 3600_000 + 600_000);
+    await t.wf.tick();
+    await t.settle();
+    expect(t.sent).toEqual(["Run the tests.", "Run them again."]);
+    expect(t.runs()[0].reached).toBe(3);
+  });
+
+  it("stops at once at an ask or a wait when the person presses Stop after this step, or Workflows is turned off", async () => {
+    const files = [{ name: "nightly.json", text: text({ steps: ["Run the tests.", { wait: 10 }, "Run them again."] }) }];
+    const t = await setup({ files });
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    await t.turn(t.live()!.session!);
+    t.wf.stopAfterStep("nightly.json");
+    expect(t.live()).toBeUndefined();
+    expect(t.runs()[0]).toMatchObject({ state: "stopped", why: "person", reached: 2 });
+
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    await t.turn(t.live()!.session!);
+    t.wf.setOn(false);
+    expect(t.live()).toBeUndefined();
+    expect(t.runs()[0]).toMatchObject({ state: "stopped", why: "off" });
+  });
+
+  it("chooses the next step from the agent's last answer, ignoring case and spacing, and only ever forward", async () => {
+    const steps = ["Run the tests. Say ALL PASS when none fail.", { if: "all pass", yes: 4, no: 3 }, "Fix what fails.", "Write a one-line summary."];
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ steps }) }] });
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    let sid = t.live()!.session!;
+    await answered(t, sid, "Done. ALL\n  PASS.");
+    expect(t.sent.at(-1)).toBe("Write a one-line summary.");
+    expect(t.runs()[0].reached).toBe(4);
+    await answered(t, sid, "Summary.");
+    expect(t.runs()[0]).toMatchObject({ state: "done" });
+
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    sid = t.live()!.session!;
+    await answered(t, sid, "Two tests fail.");
+    expect(t.sent.at(-1)).toBe("Fix what fails.");
+    expect(t.runs()[0].reached).toBe(3);
+  });
+
+  it("ends the run done when an if goes to the end", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ steps: ["Run the tests.", { if: "fail", yes: 3, no: "end" }, "Fix what fails."] }) }] });
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    await answered(t, t.live()!.session!, "Everything passes.");
+    expect(t.live()).toBeUndefined();
+    expect(t.runs()[0]).toMatchObject({ state: "done" });
+    expect(t.sent).toEqual(["Run the tests."]);
+  });
+});
+
+describe("a workflow's own level (item 273)", () => {
+  const ask = (request_id: string, command: string) => ({ event: "approval.request", request_id, title: "Run this command?", command, cwd: LANE, choices: ["deny", "once", "session"] });
+  const approvals = (t: Awaited<ReturnType<typeof setup>>) => t.inputs.filter((i) => i.kind === "approve").map((i) => (i as { request_id: string }).request_id);
+
+  it("lets Kit do alone what its level allows, under a wider project dial, still with no kept rule", async () => {
+    updateKitProjects((p) => addRule(setLevel(p, DEV, "everything_in_project"), DEV, { words: ["pnpm", "add"] }));
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ level: "edits_and_safe_commands" }) }] });
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    expect(t.ss.getState().list.find((r) => r.id === sid)).toMatchObject({ workflow: "Nightly tests", workflowLevel: "edits_and_safe_commands" });
+    await t.emit(sid, { event: "turn.start" });
+    await t.emit(sid, ask("w1", "mkdir -p src/qr"));
+    // an install is above its level, and the project's kept rule for it is not the lane's
+    await t.emit(sid, ask("w2", "pnpm add qrcode"));
+    expect(approvals(t)).toEqual(["w1"]);
+  });
+
+  it("never goes above the project's own dial", async () => {
+    updateKitProjects((p) => setLevel(p, DEV, "edits_alone"));
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ level: "edits_and_safe_commands" }) }] });
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    await t.emit(sid, { event: "turn.start" });
+    await t.emit(sid, ask("w1", "mkdir -p src/qr"));
+    expect(approvals(t)).toEqual([]);
+  });
+
+  it("asks every time when its file names no level, whatever the project's dial says", async () => {
+    updateKitProjects((p) => setLevel(p, DEV, "everything_in_project"));
+    const t = await setup();
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    expect(t.ss.getState().list.find((r) => r.id === sid)?.workflowLevel).toBeUndefined();
+    await t.emit(sid, { event: "turn.start" });
+    await t.emit(sid, ask("w1", "mkdir -p src/qr"));
+    expect(approvals(t)).toEqual([]);
   });
 });

@@ -8,6 +8,7 @@
     "./frame": "./src/frame/index.ts",
     "./frame.css": "./src/frame/frame.css",
     "./shell": "./src/shell/index.ts",
+    "./prefs": "./src/prefsSchema.ts",
     "./voice": "./src/voice/index.ts"
   },
   "scripts": {

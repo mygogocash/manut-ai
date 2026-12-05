@@ -44,6 +44,18 @@ export type AppStrings = {
     workspacesTitle: string;
     youOwnWorkspace: string;
     workspaceNotReady: string;
+    /// More's grid and its pins (item 339).
+    moreHint: string;
+    pin: string;
+    unpin: string;
+    options: string;
+    replaceTitle: string;
+    replaceWith: string;
+    cancel: string;
+    pinned: string;
+    unpinned: string;
+    search: string;
+    settings: string;
     /// Home (item 337), under the keys the phone's dictionaries use (`phone.greetNamed` and the rest).
     greetNamed: string;
     homeAsk: string;
@@ -249,6 +261,17 @@ export const en: AppStrings = {
     workspacesTitle: "Your workspaces",
     youOwnWorkspace: "You own this workspace",
     workspaceNotReady: "Manut AI could not open this workspace just now. Its requests show once it can.",
+    moreHint: "Tap and hold an item to pin it to the tab bar",
+    pin: "Pin to tab bar",
+    unpin: "Unpin from tab bar",
+    options: "Options for {name}",
+    replaceTitle: "The tab bar holds two pinned items. Replace which one?",
+    replaceWith: "Replace {name}",
+    cancel: "Cancel",
+    pinned: "{name} is pinned to the tab bar.",
+    unpinned: "{name} is no longer pinned.",
+    search: "Search",
+    settings: "Settings",
     greetNamed: "{greeting}, {name}",
     homeAsk: "What would you like to work on?",
     cannotStart: "Chatting with Manut is not available yet. It comes once the team's AI model is switched on.",

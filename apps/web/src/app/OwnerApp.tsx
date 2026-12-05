@@ -373,6 +373,7 @@ export function OwnerApp() {
                 : null
             }
             mac={mac}
+            mode={mode}
           />
         </Suspense>
       </div>

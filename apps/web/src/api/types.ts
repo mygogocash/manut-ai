@@ -697,7 +697,7 @@ export type RoutineTrigger =
 export type RoutineAction = "brief" | "draft" | "reply" | "send" | "pay" | "delete";
 
 /// How one run of a routine stands. `running` is a run that started and whose end was not written down. `reason` is a code
-/// (`routine_paused`, `team_paused`, `member_off`, `not_counted_in`, `routines_off`, `cloud_off`, `consent_required`,
+/// (`routine_paused`, `team_paused`, `member_off`, `member_paused`, `not_counted_in`, `routines_off`, `cloud_off`, `consent_required`,
 /// `nothing_to_answer`, or the job's own reason for failing), which this console puts in words and shows as it is when it does
 /// not know the code yet, so it is kept a string.
 export type RoutineRun = {
