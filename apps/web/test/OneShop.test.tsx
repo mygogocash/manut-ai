@@ -550,9 +550,13 @@ describe("the approvals waiting, one row each", () => {
   it("sends the owner's card again once on a press, naming the shop and the reply alone, and says where the card stands after", async () => {
     const answer = deferred<OwnerCard>();
     const retryOwnerCard = vi.fn((_tenant: string, _actionId: string, _options?: ReadOptions) => answer.promise);
-    const api = reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED)]), retryOwnerCard });
+    // Two replies wait with a failed card each, so a Send wired to the wrong row is noticed: the press is made on the second row.
+    const FAILED_NEWER: OwnerCard = { state: "failed", attempts: 1, lastTriedAt: NEWER, reason: "provider_429" };
+    const api = reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED), waiting(NEWER, FAILED_NEWER)]), retryOwnerCard });
     show(api, { shop: LINKED });
-    const send = await screen.findByRole("button", { name: "Send the card again" });
+    const sends = await screen.findAllByRole("button", { name: "Send the card again" });
+    expect(sends).toHaveLength(2);
+    const send = sends[1]!;
     // Pressed from the keyboard, as a screen reader's user would: the button has focus.
     send.focus();
     fireEvent.click(send);
@@ -561,7 +565,7 @@ describe("the approvals waiting, one row each", () => {
     expect(retryOwnerCard).toHaveBeenCalledTimes(1);
     // The shop and the reply, and nothing else but the means to take the request back (the deadline of a send, below).
     const [tenant, actionId, options] = retryOwnerCard.mock.calls[0]!;
-    expect([tenant, actionId]).toEqual(["t1", `a-${OLDER}`]);
+    expect([tenant, actionId]).toEqual(["t1", `a-${NEWER}`]);
     expect(Object.keys(options ?? {})).toEqual(["signal"]);
     const busy = screen.getByRole("button", { name: "Sending" });
     expect(busy.hasAttribute("disabled")).toBe(true);
@@ -570,9 +574,13 @@ describe("the approvals waiting, one row each", () => {
     await act(async () => {
       answer.resolve(SENT_NOW);
     });
-    expect(waitingRows()).toEqual([["Waiting since 12:00 · link works until 5 December 12:00", "Card sent to Fon on LINE at 14:00."]]);
+    // The second row took the answer, and the first is as it was, with its own send still on offer.
+    expect(waitingRows()).toEqual([
+      ["Waiting since 12:00 · link works until 5 December 12:00", "The card to Fon did not go out: LINE refused it (provider_429).", "Send the card again"],
+      ["Waiting since 13:55 · link works until 5 December 13:55", "Card sent to Fon on LINE at 14:00."],
+    ]);
     // The button went with the card's trouble, and focus is not dropped with it: it is on what the card now is.
-    expect(screen.queryByRole("button", { name: /^Send the card/ })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Send the card/ })).toHaveLength(1);
     expect(document.activeElement?.textContent).toBe("Card sent to Fon on LINE at 14:00.");
     expect(retryOwnerCard).toHaveBeenCalledTimes(1);
     // The answer says where the card stands, so the list is not read again for it.
@@ -698,7 +706,8 @@ describe("the approvals waiting, one row each", () => {
     const listActions = vi.fn(async () => [waiting(OLDER, card)]);
     const retryOwnerCard = vi.fn()
       .mockResolvedValueOnce(SENT_NOW)
-      .mockRejectedValueOnce(new ApiError(503, "owner_line_unavailable"));
+      // The route's own code when it could not record the outcome after asking LINE to push the card (apps/api/src/owner-line.ts).
+    .mockRejectedValueOnce(new ApiError(503, "card_unavailable"));
     show(reads({ listActions, retryOwnerCard }), { shop: LINKED });
     fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
     await screen.findByText("Card sent to Fon on LINE at 14:00.");
@@ -734,11 +743,15 @@ describe("the approvals waiting, one row each", () => {
     await screen.findByText("Card sent to Fon on LINE at 14:00.");
 
     await act(async () => {
-      slow.resolve([waiting(OLDER, FAILED)]);
+      // A second reply that only this read holds, so a Refresh that was ignored altogether is noticed.
+      slow.resolve([waiting(OLDER, FAILED), waiting(NEWER)]);
     });
     // The read is a newer object than the one the answer was kept against, but it is older than the card: the row does not say the
-    // card failed again, and does not offer the send for a card that went.
-    expect(waitingRows()).toEqual([["Waiting since 12:00 · link works until 5 December 12:00", "Card sent to Fon on LINE at 14:00."]]);
+    // card failed again, and does not offer the send for a card that went. The reply the read added is drawn.
+    expect(waitingRows()).toEqual([
+      ["Waiting since 12:00 · link works until 5 December 12:00", "Card sent to Fon on LINE at 14:00."],
+      ["Waiting since 13:55 · link works until 5 December 13:55", "No card was sent to Fon on LINE.", "Send the card"],
+    ]);
     expect(retryOwnerCard).toHaveBeenCalledTimes(1);
   });
 
@@ -865,8 +878,11 @@ describe("the approvals waiting, one row each", () => {
     await screen.findByText("Card sent to Fon on LINE at 14:00.");
 
     await act(async () => {
-      slow.resolve([waiting(OLDER, { state: "sending", attempts: 2, lastTriedAt: new Date(NOW).toISOString() })]);
+      // The second reply is only in this read: its row appearing shows the read was applied, not ignored.
+      slow.resolve([waiting(OLDER, { state: "sending", attempts: 2, lastTriedAt: new Date(NOW).toISOString() }), waiting(NEWER)]);
     });
+    expect(waitingRows()).toHaveLength(2);
+    expect(screen.getByText("Waiting since 13:55 · link works until 5 December 13:55")).toBeTruthy();
     expect(screen.getByText("Card sent to Fon on LINE at 14:00.")).toBeTruthy();
     expect(screen.queryByText("Sending the card to Fon on LINE.")).toBeNull();
   });
