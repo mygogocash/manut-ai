@@ -79,14 +79,14 @@ describe("loading", () => {
 });
 
 describe("the error", () => {
-  it("says the team did not load and that the members are still working, with Try again that runs the retry", () => {
+  it("says the team did not load and that only the reading failed, with Try again that runs the retry", () => {
     setLang("en");
     const onRetry = vi.fn();
     const html = draw(<TeamView members={[]} load="error" onRetry={onRetry} pause={pause(LOADING)} />);
     expect(html).toMatch(/class="k-banner" data-tone="bad"[^>]*data-testid="team-load-error"|data-tone="bad" data-testid="team-load-error"/);
     const said = after(html, 'data-testid="team-load-error"');
     expect(said).toContain("Couldn't load the team");
-    expect(said).toContain("Your members are still working. Only this page failed.");
+    expect(said).toContain("Only this page failed to read the team. Nothing about your team was changed.");
     expect(html).toContain('data-testid="team-retry"');
     // the button sits in the banner's action, which a walk of the children does not open: take the banner, require the button in its
     // action, press it, and the handler given runs once (CodeRabbit, 5 Dec 2026)
@@ -109,11 +109,11 @@ describe("the team's own read, refused on an open connection (CodeRabbit, 5 Dec 
     setLang("en");
     const onRetry = vi.fn();
     const html = draw(<TeamView members={[lead, member()]} load="unread" onRetry={onRetry} pause={pause(refused)} add={add} />);
-    // the members are the store's and still working, so their tiles are there, under the one banner that says only the team failed
+    // the members are the store's, so their tiles are there, under the one banner that says only the reading of the team failed
     expect(html).toContain('data-testid="team-row-nam"');
     expect(count(html, 'data-testid="team-load-error"')).toBe(1);
     expect(after(html, 'data-testid="team-load-error"')).toContain("Couldn't load the team");
-    expect(after(html, 'data-testid="team-load-error"')).toContain("Your members are still working. Only this page failed.");
+    expect(after(html, 'data-testid="team-load-error"')).toContain("Only this page failed to read the team. Nothing about your team was changed.");
     expect(html.indexOf('data-testid="team-load-error"')).toBeLessThan(html.indexOf('data-testid="team-row-nam"'));
     pressRetry(TeamView({ members: [lead, member()], load: "unread", onRetry, pause: pause(refused), add }));
     expect(onRetry).toHaveBeenCalledTimes(1);
@@ -305,6 +305,20 @@ describe("pause everyone, in the top bar", () => {
     const html = draw(<TeamView members={[lead, member()]} pause={{ ...ready(), ui: { ...PAUSE_START, busy: true } }} add={add} />);
     expect(tag(html, "pause-open")).toMatch(/disabled/);
   });
+
+  // The question opens before the connection can go, and a press of its confirm then could only fail (CodeRabbit, 5 Dec 2026).
+  it("holds the question's confirm while offline, with the reason beside it, and leaves Keep working pressable", () => {
+    setLang("en");
+    const asking = { ...ready(), ui: { ...PAUSE_START, ask: true } };
+    const off = draw(<TeamView members={[lead, member()]} load="offline" pause={asking} add={add} />);
+    expect(tag(off, "pause-confirm")).toMatch(/disabled/);
+    expect(after(off, 'data-testid="pause-confirm-offline"')).toContain("You're offline");
+    expect(tag(off, "pause-keep")).not.toMatch(/disabled/);
+    // connected, the confirm is pressable and no reason is drawn
+    const on = draw(<TeamView members={[lead, member()]} pause={asking} add={add} />);
+    expect(tag(on, "pause-confirm")).not.toMatch(/disabled/);
+    expect(on).not.toContain('data-testid="pause-confirm-offline"');
+  });
 });
 
 describe("a member's menu", () => {
@@ -404,6 +418,18 @@ describe("the notices", () => {
     const both = draw(<TeamView members={[lead]} saved error="Not yet" pause={ready()} />);
     expect(both).toContain('data-testid="team-action-error"');
     expect(both).not.toContain('data-testid="team-look-saved"');
+  });
+
+  it("holds the removal's confirm while offline, with the reason beside it, and leaves Keep pressable (CodeRabbit, 5 Dec 2026)", () => {
+    setLang("en");
+    const removing = { name: "nam", displayName: "Nam" };
+    const off = draw(<TeamView members={[lead, member()]} roster={{ busy: false, offline: true, removing, onRemove: noop, onKeep: noop }} pause={ready()} />);
+    expect(tag(off, "team-remove-confirm")).toMatch(/disabled/);
+    expect(after(off, 'data-testid="team-remove-offline"')).toContain("You're offline");
+    expect(tag(off, "team-remove-keep")).not.toMatch(/disabled/);
+    const on = draw(<TeamView members={[lead, member()]} roster={{ busy: false, removing, onRemove: noop, onKeep: noop }} pause={ready()} />);
+    expect(tag(on, "team-remove-confirm")).not.toMatch(/disabled/);
+    expect(on).not.toContain('data-testid="team-remove-offline"');
   });
 
   it("asks before removing, over the tiles, and the removal's own busy state holds both answers", () => {

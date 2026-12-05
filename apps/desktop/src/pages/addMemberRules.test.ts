@@ -53,6 +53,16 @@ describe("a member's name", () => {
     expect(nameProblem("ฝ้าย", ["ฝ้าย"])).toBe("taken");
   });
 
+  it("compares names in one normal form: a listed name with a combining mark is the typed name with the one character (CodeRabbit, 5 Dec 2026)", () => {
+    const composed = "Caf\u00e9"; // what is typed: made NFC as it goes
+    const combining = "Cafe\u0301"; // what a runtime may list for the same name
+    expect(composed).not.toBe(combining);
+    expect(nameProblem(composed, [combining])).toBe("taken");
+    expect(nameProblem(combining, [composed])).toBe("taken");
+    // a name that only looks near is another name
+    expect(nameProblem("Cafe", [combining])).toBeNull();
+  });
+
   it("counts Thai at the limit by the characters a person sees typed: twenty, then twenty-one", () => {
     expect(nameProblem("ก".repeat(20), [])).toBeNull();
     expect(nameProblem("ก".repeat(21), [])).toBe("long");
@@ -227,10 +237,13 @@ describe("adding the member", () => {
   });
 
   it("never renames where the runtime cannot: the member goes by its template's name", async () => {
-    const rename = async () => {
+    // a spy and not a stub that throws: a call that was made and refused would be caught by the rule that keeps the member under its own
+    // name, and the test would pass over it (CodeRabbit, 5 Dec 2026)
+    const rename = vi.fn(async () => {
       throw new Error("must not be called");
-    };
+    });
     const out = await addTeamMember({ member: pim, typed: "Nok", renames: false, add: async () => team, rename });
+    expect(rename).not.toHaveBeenCalled();
     expect(out.displayName).toBe("Pim");
   });
 

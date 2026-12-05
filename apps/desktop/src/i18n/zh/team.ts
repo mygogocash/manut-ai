@@ -51,7 +51,7 @@ export const team: Record<keyof typeof en, string> = {
   "team.menu.remove": "移除…",
   "team.menu.removeAria": "移除 {name}，会打开确认",
   "team.load.errorTitle": "无法加载团队",
-  "team.load.errorLine": "成员仍在工作，只有这个页面加载失败。",
+  "team.load.errorLine": "只有这个页面没能读取团队，你的团队没有任何变动。",
   "team.load.retry": "重试",
   "team.loading": "正在加载团队。",
   "team.first.suggest": "大多数店铺从这些开始：",
@@ -67,6 +67,8 @@ export const team: Record<keyof typeof en, string> = {
   "team.members.restored": "{name} 回到团队了。",
   "team.undoFailed": "无法让 {name} 回来。你可以重新添加 {name}。",
   "team.undoElsewhere": "{name} 是从另一家店铺移除的。请切换回那家店铺，再让 {name} 回来。",
+  "team.add.firstJobElsewhere": "{name} 加入了另一家店铺的团队。请切换回那家店铺，再给 {name} 安排第一项工作。",
+  "team.shopSwitching": "正在切换店铺。请稍后再试。",
   // 卡片下面的“人员”部分（“邀请别人来帮忙”和“帮手的权限和时间”）
   "team.people": "人员",
   "team.people.saved": "已保存",

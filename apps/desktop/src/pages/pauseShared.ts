@@ -4,7 +4,8 @@
 // no banner is drawn for a state nobody has read.
 //
 // A team is a shop's. A person who owns more than one shop switches between them, and the runtime's team ops (`team.state`,
-// `team.pause`, `team.resume`, `team.add`, `team.remove`) name no shop: each acts on the shop the runtime shows when it answers. So
+// `team.pause`, `team.resume`, `team.add`, `team.remove`) name no shop: each acts on the shop the runtime shows when it takes the request. The
+// runtime shows a shop before the app does, so while a switch is on its way the store refuses a team write (state/createStore.ts `whileShown`). So
 // what is kept here is kept for the shop it was read for (`shops.current`, null where the runtime shows no shops), and a place asks
 // for the shop it is drawing: the banner of one shop is never drawn over another, and a late answer for the shop that was left
 // cannot take the place of the one now shown (CodeRabbit, 5 Dec 2026).

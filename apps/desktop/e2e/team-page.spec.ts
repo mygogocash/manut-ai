@@ -41,9 +41,10 @@ async function bridgeGoes(): Promise<void> {
 }
 async function bridgeComes(): Promise<void> {
   if (gone === null) return;
-  const port = gone;
+  // `gone` is cleared only once the bridge has answered: a restore that could not open its socket leaves the moved listener up, and the first
+  // port then destroys every connection, so the next test's setup tries this again before it asks that port for anything (CodeRabbit, 5 Dec 2026)
+  await mockAt(gone, "mock.move", { on: false });
   gone = null;
-  await mockAt(port, "mock.move", { on: false });
 }
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
@@ -86,6 +87,7 @@ const tiles = (page: Page) => page.locator('[data-testid="page-team"] ul.tgrid >
 const toasts = (page: Page) => page.getByTestId("toasts").locator(".k-toast");
 
 test.beforeEach(async () => {
+  await bridgeComes();
   await mock("mock.reset");
   await mock("mock.team", { on: true });
 });
@@ -228,6 +230,44 @@ test.describe("See the team", () => {
     await expect(page.getByTestId("team-add-tile")).not.toHaveAttribute("aria-disabled", "true");
   });
 
+  test("a question that was open when the connection went holds its confirm, says why, and sends nothing; Keep still answers it (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    // the two questions are open before the connection goes: Pause everyone's, and a removal's
+    await page.getByTestId("pause-open").click();
+    await expect(page.getByTestId("pause-dialog")).toBeVisible();
+    await bridgeGoes();
+    await expect(page.getByTestId("team-offline")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("pause-confirm")).toBeDisabled();
+    await expect(page.getByTestId("pause-confirm-offline")).toHaveText("You're offline");
+    await expect(page.getByTestId("pause-keep")).toBeEnabled();
+    await shot(page, "pause-ask-offline");
+    // the safe answer settles the question as it did, and the held confirm sent nothing to the runtime
+    await page.getByTestId("pause-keep").click();
+    await expect(page.getByTestId("pause-dialog")).toHaveCount(0);
+    await bridgeComes();
+    await expect(page.getByTestId("team-offline")).toHaveCount(0, { timeout: 30_000 });
+    expect(await calls("team.pause")).toHaveLength(0);
+  });
+
+  test("a removal's question that was open when the connection went holds its Remove and says why, and Keep answers it (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    await page.getByTestId("team-more-friren").click();
+    await page.getByTestId("team-menu-remove-friren").click();
+    await expect(page.getByTestId("team-remove-dialog")).toBeVisible();
+    await bridgeGoes();
+    await expect(page.getByTestId("team-offline")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("team-remove-confirm")).toBeDisabled();
+    await expect(page.getByTestId("team-remove-offline")).toHaveText("You're offline");
+    await expect(page.getByTestId("team-remove-keep")).toBeEnabled();
+    await page.getByTestId("team-remove-keep").click();
+    await expect(page.getByTestId("team-remove-dialog")).toHaveCount(0);
+    await bridgeComes();
+    await expect(page.getByTestId("team-offline")).toHaveCount(0, { timeout: 30_000 });
+    // the held Remove sent nothing: no removal reached the runtime, offline or when the connection came back
+    expect(await calls("team.remove")).toHaveLength(0);
+    await expect(page.getByTestId("team-row-friren")).toBeVisible();
+  });
+
   test("a team of Manut alone suggests the three ready roles, and one opens the Add dialog already on it", async ({ page }) => {
     await openAlone(page);
     await expect(tiles(page).filter({ has: page.getByTestId("team-default") })).toHaveCount(1);
@@ -351,12 +391,16 @@ test.describe("Add a member", () => {
     await chatOpen(page, "pim", "Nok");
   });
 
-  test("a member that is added and its Add dialog never go twice: Enter in the name adds once, and the member appears once", async ({ page }) => {
+  test("Enter in the name goes on to the sign-in step and adds nobody, and Later pressed twice adds the member once, which appears once (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
     await openTeam(page);
     await page.getByTestId("team-add-open").click();
     await page.getByTestId("addm-role-ton").click();
-    await page.getByTestId("addm-add").click(); // Next: Ton works through a sign-in, so the last step is the third
+    // Enter in the name field is Next, as in a form: Ton works through a sign-in, so the last step is the third, and nothing is added yet
+    await expect(page.getByTestId("addm-name")).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(page.getByTestId("addm")).toHaveAttribute("data-step", "connect");
+    expect(await calls("team.add")).toHaveLength(0);
+    // the last step is pressed twice at once: the second press finds the add under way and does nothing
     await page.getByTestId("addm-later").dblclick();
     await expect(page.getByTestId("team-row-ton")).toBeVisible();
     expect(await calls("team.add")).toHaveLength(1);
@@ -577,6 +621,60 @@ test.describe("Pause everyone", () => {
     expect((await calls("team.resume")).length).toBe(1);
   });
 
+  test("in Practice, where every answer comes in the same turn, Pause and Resume settle and the page and the banner do not hand the team back and forth (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    // The page takes the team another place settled and publishes the team it reads itself. When both change in one commit, each must go by
+    // the shared place as it is then: going by the one the render saw, the two swapped their teams for ever, until the page said it did not load.
+    await page.addInitScript(() => {
+      (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+    });
+    await page.goto("/");
+    await expect(page.getByTestId("page-home")).toBeVisible();
+    await page.getByTestId("menu-team").click();
+    await expect(page.getByTestId("page-team")).toBeVisible();
+    await page.getByTestId("pause-open").click();
+    await page.getByTestId("pause-confirm").click();
+    await expect(page.getByTestId("pause-banner")).toBeVisible();
+    await expect(page.getByTestId("pause-side")).toBeVisible();
+    await expect(page.getByText("This page did not load.")).toHaveCount(0);
+    // the banner's Resume ends it for the page too
+    await page.getByTestId("pause-banner-resume").click();
+    await expect(page.getByTestId("pause-banner")).toHaveCount(0);
+    await expect(page.getByTestId("pause-side")).toHaveCount(0);
+    await expect(page.getByTestId("pause-open")).toBeVisible();
+    await expect(page.getByText("This page did not load.")).toHaveCount(0);
+  });
+
+  test("each announcement of a change of status is a new element of the live region, so words that repeat are heard again (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    const say = page.getByTestId("team-say");
+    await expect(say.locator("span")).toHaveCount(0);
+    await page.getByTestId("pause-open").click();
+    await page.getByTestId("pause-confirm").click();
+    await expect(say).toContainText("Friren: Paused");
+    const first = await say.locator("span").elementHandle();
+    expect(first).not.toBeNull();
+    await page.getByTestId("pause-resume").click();
+    await expect(say).toContainText("Friren: Free");
+    // the region holds the one announcement now, in a new element: the first was taken out and not written over
+    expect(await first!.evaluate((el) => el.isConnected)).toBe(false);
+    await expect(say.locator("span")).toHaveCount(1);
+  });
+
+  test("the banner's Resume on My team is followed by the page: a pause that flags no member does not leave its details and Resume there (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    // the pause holds routines alone, so no member's status changes when it ends and nothing makes the page read the team again
+    await mock("mock.team", { on: true, paused: true, holds: "routines" });
+    await openTeam(page);
+    await expect(page.getByTestId("pause-banner")).toBeVisible();
+    await expect(page.getByTestId("pause-side")).toBeVisible();
+    await expect(page.getByTestId("pause-open")).toHaveCount(0);
+    await page.getByTestId("pause-banner-resume").click();
+    await expect(page.getByTestId("pause-banner")).toHaveCount(0);
+    // the page took the team the banner settled: the details and their Resume are gone, and Pause everyone is offered again
+    await expect(page.getByTestId("pause-side")).toHaveCount(0);
+    await expect(page.getByTestId("pause-open")).toBeVisible();
+    expect((await calls("team.resume")).length).toBe(1);
+  });
+
   test("a team that is already paused opens paused: the banner is there from the first page, whichever it is", async ({ page }) => {
     await mock("mock.team", { on: true, paused: true });
     await page.goto("/");
@@ -640,7 +738,7 @@ test.describe("Pause everyone", () => {
     const note = page.getByTestId("team-load-error");
     await expect(note).toBeVisible();
     await expect(note).toContainText("Couldn't load the team.");
-    await expect(note).toContainText("Your members are still working. Only this page failed.");
+    await expect(note).toContainText("Only this page failed to read the team. Nothing about your team was changed.");
     await shot(page, "read-refused");
     // the members are the app's own and are still on the page, which is not the empty state of a team that could not be reached at all
     await expect(tiles(page)).toHaveCount(5);
@@ -811,6 +909,18 @@ test.describe("two shops of one owner", () => {
     await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: name }).click();
     await expect(page.getByTestId("shop-switch")).toContainText(name);
   }
+  /** Waits until the app has read the team since the last switch of shops: a `team.state` the bridge recorded after its last `shops.switch`,
+   *  which it answered for the shop then shown. A banner that is absent says something only once that read is in, and not before it has
+   *  begun (CodeRabbit, 5 Dec 2026). */
+  async function teamReadSinceSwitch() {
+    await expect
+      .poll(async () => {
+        const ops = ((await mock("mock.calls")).calls as Call[]).map((c) => c.op);
+        const at = ops.lastIndexOf("shops.switch");
+        return at >= 0 && ops.indexOf("team.state", at) !== -1;
+      })
+      .toBe(true);
+  }
   /** The app, started in Baan Mali with its whole start done, so a switch is not racing it. */
   async function openApp(page: Page) {
     await page.goto("/");
@@ -833,6 +943,8 @@ test.describe("two shops of one owner", () => {
     const banner = page.getByTestId("pause-banner");
     await expect(banner).toBeVisible();
     await switchTo(page, DOK.name);
+    // Ran Dok's own team was read, and it is not paused: only now does the banner's absence say so
+    await teamReadSinceSwitch();
     await expect(banner).toHaveCount(0);
     await switchTo(page, MALI.name);
     await expect(banner).toBeVisible();
@@ -849,6 +961,7 @@ test.describe("two shops of one owner", () => {
     await switchTo(page, DOK.name);
     await expect(banner).toBeVisible();
     await switchTo(page, MALI.name);
+    await teamReadSinceSwitch();
     await expect(banner).toHaveCount(0);
     // the one Resume went to the runtime while it showed Baan Mali
     expect(await calls("team.resume")).toHaveLength(1);
@@ -878,8 +991,45 @@ test.describe("two shops of one owner", () => {
     // the person moves to their other shop before the 8 seconds are up, and the toast is still there, as a toast outlives its page
     await switchTo(page, DOK.name);
     await removed.getByRole("button", { name: "Undo" }).click();
-    await expect(toasts(page).filter({ hasText: "Friren was removed from another shop. Switch back to that shop to bring Friren back." })).toHaveCount(1);
+    const elsewhere = toasts(page).filter({ hasText: "Friren was removed from another shop. Switch back to that shop to bring Friren back." });
+    await expect(elsewhere).toHaveCount(1);
     expect(await calls("team.add")).toHaveLength(0);
     expect(await calls("team.remove")).toHaveLength(1);
+    // The words promise the way back, so they carry an Undo of their own, for the same removal: pressed in the shop that made it, it brings
+    // Friren back, and in the runtime's own record the add came after the switch back, while it showed Baan Mali (CodeRabbit, 5 Dec 2026)
+    await switchTo(page, MALI.name);
+    await elsewhere.getByRole("button", { name: "Undo" }).click();
+    await expect(toasts(page).filter({ hasText: "Friren is back on the team." })).toHaveCount(1);
+    await page.getByTestId("menu-team").click();
+    await expect(page.getByTestId("team-row-friren")).toBeVisible();
+    const record = (await mock("mock.calls")).calls as Call[];
+    const lastSwitch = record.map((c) => c.op).lastIndexOf("shops.switch");
+    expect(record[lastSwitch]!.params).toEqual({ shop: MALI.id });
+    expect(record.slice(lastSwitch + 1).filter((c) => c.op === "team.add").map((c) => c.params)).toEqual([{ member: "friren" }]);
+    expect(await calls("team.add")).toHaveLength(1);
+    // the one Undo is for the one removal: the elsewhere toast is gone from the shelf once it has been used
+    await expect(elsewhere).toHaveCount(0);
+  });
+
+  test("a first job is offered in the shop that added the member: pressed from another, the toast says where to go and nobody is opened (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    await startDone(page);
+    await page.getByTestId("team-add-open").click();
+    await page.getByTestId("addm-role-pim").click();
+    await page.getByTestId("addm-add").click();
+    await page.getByTestId("addm-later").click();
+    await expect(page.getByTestId("team-row-pim")).toBeVisible();
+    const joined = toasts(page).filter({ hasText: "Pim is here" });
+    await expect(joined).toHaveCount(1);
+    // the person moves to their other shop before the 8 seconds are up: a bot is named by its id alone, so the same id there is another member
+    await switchTo(page, DOK.name);
+    await joined.getByRole("button", { name: "Give a first job" }).click();
+    await expect(toasts(page).filter({ hasText: "Pim joined your team in another shop. Switch back to that shop to give Pim a first job." })).toHaveCount(1);
+    // and no member was opened: the one chosen in the store is still the one that was
+    const chosen = await page.evaluate(async () => {
+      const store = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { getState(): { selectedBot: string | null } } };
+      return store.getStore().getState().selectedBot;
+    });
+    expect(chosen).not.toBe("pim");
   });
 });

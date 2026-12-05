@@ -784,6 +784,168 @@ describe("store", () => {
       expect(f.calls.some((c) => c.op === "team.state")).toBe(false);
       expect(store.getState().ui.roster).toEqual(["friren"]);
     });
+
+    // The runtime's team ops name no shop: they act on the one it shows, so after a switch a team it reads, or an add it answers, is
+    // another shop's than the one the add was made in (CodeRabbit, 5 Dec 2026).
+    describe("when the shop in view moves meanwhile", () => {
+      const tick = () => new Promise((r) => setTimeout(r, 0));
+      const held = () => {
+        let open!: () => void;
+        const wait = new Promise<void>((r) => (open = r));
+        return { wait, open };
+      };
+      /** Two shops with `a` in view; `team.add` and `team.state` each wait for a gate the test opens, so a switch can be made at either point. */
+      async function twoShops(add: "answers" | "refused") {
+        const f = fakeBridge();
+        const inner = f.bridge.request as unknown as (op: string, params: Record<string, unknown>) => Promise<unknown>;
+        const gates = { add: held(), read: held() };
+        let shop = "a";
+        f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+          if (op === "team.add") {
+            f.calls.push({ op, params });
+            await gates.add.wait;
+            if (add === "refused") throw { code: "unavailable", message: "No reply from the API. Checking whether it changed." };
+            return roster(["kami"]);
+          }
+          if (op === "team.state") {
+            f.calls.push({ op, params });
+            await gates.read.wait;
+            return roster(["kami"]);
+          }
+          if (op === "shops.list") return { shops: [{ id: "a", name: "A", owner: "Fon", role: "owner" }, { id: "b", name: "B", owner: "Fon", role: "owner" }], current: shop, left: [] };
+          if (op === "shops.switch") {
+            shop = String(params.shop);
+            return {};
+          }
+          return inner(op, params);
+        }) as unknown as typeof f.bridge.request;
+        const store = createStore(f.bridge, { now: () => T0, resume: () => resume, hiddenBots: () => [] });
+        await store.actions.init();
+        expect(store.getState().shops.current).toBe("a");
+        return { f, store, gates };
+      }
+
+      it("does not take the team read after a switch for the add's own: the other shop's member says nothing of this one", async () => {
+        const { f, store, gates } = await twoShops("refused");
+        const adding = store.actions.teamAdd("kami");
+        gates.add.open();
+        await tick(); // the reply was lost and the team is being read
+        expect(f.calls.filter((c) => c.op === "team.state")).toHaveLength(1);
+        await store.actions.switchShop("b");
+        expect(store.getState().shops.current).toBe("b");
+        gates.read.open();
+        await expect(adding).rejects.toBeInstanceOf(AddUnsure);
+        expect(store.getState().ui.roster).not.toContain("kami");
+      });
+
+      it("reads nothing when the switch was made before the lost reply came, and says it is not known", async () => {
+        const { f, store, gates } = await twoShops("refused");
+        const adding = store.actions.teamAdd("kami");
+        await tick();
+        await store.actions.switchShop("b");
+        gates.add.open();
+        await expect(adding).rejects.toBeInstanceOf(AddUnsure);
+        expect(f.calls.some((c) => c.op === "team.state")).toBe(false);
+      });
+
+      it("counts a switch to another shop and back while the read was out as a move: the shop may have shown the other one's team", async () => {
+        const { store, gates } = await twoShops("refused");
+        const adding = store.actions.teamAdd("kami");
+        gates.add.open();
+        await tick();
+        await store.actions.switchShop("b");
+        await store.actions.switchShop("a");
+        expect(store.getState().shops.current).toBe("a");
+        gates.read.open();
+        await expect(adding).rejects.toBeInstanceOf(AddUnsure);
+      });
+
+      it("does not list an answered add's member in the roster of the shop in view now, and still hands the team to the caller", async () => {
+        const { store, gates } = await twoShops("answers");
+        const adding = store.actions.teamAdd("kami");
+        await tick();
+        await store.actions.switchShop("b");
+        gates.add.open();
+        await expect(adding).resolves.toEqual(roster(["kami"]));
+        expect(store.getState().ui.roster).not.toContain("kami");
+      });
+
+      it("lists the member as before when the shop did not move", async () => {
+        const { store, gates } = await twoShops("answers");
+        const adding = store.actions.teamAdd("kami");
+        gates.add.open();
+        await expect(adding).resolves.toEqual(roster(["kami"]));
+        expect(store.getState().ui.roster).toContain("kami");
+      });
+    });
+  });
+
+  // The runtime shows the new shop as soon as it takes `shops.switch`, and the app shows it only once `shops.list` has said so; the team ops
+  // name no shop, so a write pressed in the shop still on the screen would act on the other one (CodeRabbit, 5 Dec 2026).
+  describe("team writes while a shop switch is on its way (CodeRabbit, 5 Dec 2026)", () => {
+    const resume = { v: 1 as const, at: T0, bot: "friren", view: "chat" as const, session: null, panelOpen: false, panelTab: "details" as const, runsFull: false, runId: null, drafts: {}, sessions: [] };
+    const roster = { paused: false, since: null, members: ["kami"], routines: 0, running: [], holds: "team" as const, templates: [] };
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    /** Two shops with `a` in view; `shops.switch` waits for `release`, or is refused when `refuse` is set. */
+    async function twoShops(refuse = false) {
+      const f = fakeBridge();
+      const inner = f.bridge.request as unknown as (op: string, params: Record<string, unknown>) => Promise<unknown>;
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      let shop = "a";
+      f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+        if (op.startsWith("team.")) {
+          f.calls.push({ op, params });
+          return roster;
+        }
+        if (op === "shops.list") return { shops: [{ id: "a", name: "A", owner: "Fon", role: "owner" }, { id: "b", name: "B", owner: "Fon", role: "owner" }], current: shop, left: [] };
+        if (op === "shops.switch") {
+          await held;
+          if (refuse) throw { code: "internal", message: "Could not switch" };
+          shop = String(params.shop);
+          return {};
+        }
+        return inner(op, params);
+      }) as unknown as typeof f.bridge.request;
+      const store = createStore(f.bridge, { now: () => T0, resume: () => resume, hiddenBots: () => [] });
+      await store.actions.init();
+      const writes = (a = store.actions) => [() => a.teamPause(), () => a.teamResume(), () => a.teamAdd("kami"), () => a.teamRemoval("kami"), () => a.teamRemovalDecision({ id: "ap1", revision: 1 }, true), () => a.teamRemove("kami", "ap1")];
+      return { f, store, release, writes };
+    }
+    const teamCalls = (f: { calls: { op: string }[] }) => f.calls.filter((c) => c.op.startsWith("team."));
+
+    it("refuses every team write, in words and without asking the runtime, until the switch is answered and the shop shown", async () => {
+      const { f, store, release, writes } = await twoShops();
+      const switching = store.actions.switchShop("b");
+      await tick();
+      for (const write of writes()) await expect(write()).rejects.toMatchObject({ code: "shop_switching" });
+      expect(teamCalls(f)).toHaveLength(0);
+      release();
+      await switching;
+      expect(store.getState().shops.current).toBe("b");
+      for (const write of writes()) await expect(write()).resolves.toEqual(roster);
+      expect(teamCalls(f)).toHaveLength(6);
+    });
+
+    it("does not hold a read of the team, which writes nothing", async () => {
+      const { store, release } = await twoShops();
+      const switching = store.actions.switchShop("b");
+      await tick();
+      await expect(store.actions.teamState()).resolves.toEqual(roster);
+      release();
+      await switching;
+    });
+
+    it("lifts the hold when the runtime refuses the switch: the shop in view is the one it was", async () => {
+      const { store, release, writes } = await twoShops(true);
+      const switching = store.actions.switchShop("b");
+      await tick();
+      await expect(store.actions.teamPause()).rejects.toMatchObject({ code: "shop_switching" });
+      release();
+      await switching;
+      expect(store.getState().shops.current).toBe("a");
+      for (const write of writes()) await expect(write()).resolves.toEqual(roster);
+    });
   });
 
   it("roster: bots hidden before the roster never enter it", async () => {

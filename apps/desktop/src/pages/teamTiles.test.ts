@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { MemberMenuItem, MemberStatus } from "./team";
 import type { TeamLine } from "./teamLine";
-import { MANY_MEMBERS, TILE_TONE, columnsOf, keepTileCount, lastTileCount, memberMenu, mendsByRetry, nextTile, offlineLine, orderTiles, removable, sameNames, teamLoad, tileDetail, tileName, tileSentence, tileWord } from "./teamTiles";
+import { MANY_MEMBERS, TILE_TONE, columnsOf, keepTileCount, lastTileCount, memberMenu, mendsByRetry, nextTile, offlineLine, orderTiles, removable, sameNames, saidChanges, teamLoad, tileDetail, tileName, tileSentence, tileWord } from "./teamTiles";
 
 const NOW = new Date(2026, 11, 5, 12, 0, 0).getTime();
 const at = (h: number, m: number, day = 5) => new Date(2026, 11, day, h, m).getTime() / 1000;
@@ -317,5 +317,29 @@ describe("a tile's name", () => {
     const twice = sameNames(rows);
     expect(tileName(rows[0], twice)).toBe("Kit");
     expect(tileName(rows[1], twice)).toBe("Kit · Builds things");
+  });
+});
+
+describe("what a screen reader is told when statuses change (CodeRabbit, 5 Dec 2026)", () => {
+  it("names a member as its tile does: two members who share a name are told apart by their roles, so two changes are two announcements", () => {
+    setLang("en");
+    const rows = [
+      { displayName: "Nok", description: "Sales", status: "Working" },
+      { displayName: "Nok", description: "Content", status: "Working" },
+    ];
+    const said = saidChanges(rows, sameNames(rows));
+    expect(said).toBe("Nok · Sales: Working. Nok · Content: Working");
+    // the same words twice would be one announcement heard once: here they differ
+    const [first, second] = said.split(". ");
+    expect(first).not.toBe(second);
+  });
+
+  it("is the name alone for a member whose name is its own, and says every change in one sentence", () => {
+    setLang("en");
+    const rows = [
+      { displayName: "Mali", description: "Customer replies", status: "Paused" },
+      { displayName: "Arm", description: "Orders", status: "Free" },
+    ];
+    expect(saidChanges(rows, sameNames(rows))).toBe("Mali: Paused. Arm: Free");
   });
 });

@@ -36,13 +36,15 @@ export const finalName = (raw: string): string => typedName(raw).trim();
 export const nameLength = (name: string): number => Array.from(name).length;
 
 /** What is wrong with a name, if anything: nothing typed, more than 20 characters, or the name of a member the team already has
- *  (compared without regard to case, since "mali" and "Mali" are one person to the owner). */
+ *  (compared without regard to case, since "mali" and "Mali" are one person to the owner, and in the one normal form: a typed name is
+ *  made NFC as it is typed, so a member the runtime lists as "Cafe" and a combining acute is the same name as the typed "Café",
+ *  CodeRabbit, 5 Dec 2026). */
 export function nameProblem(name: string, onTeam: readonly string[]): "empty" | "long" | "taken" | null {
   const clean = finalName(name);
   if (!clean) return "empty";
   if (nameLength(clean) > MAX_MEMBER_NAME) return "long";
   const key = clean.toLowerCase();
-  return onTeam.some((n) => n.trim().toLowerCase() === key) ? "taken" : null;
+  return onTeam.some((n) => n.normalize("NFC").trim().toLowerCase() === key) ? "taken" : null;
 }
 
 /** One power as the dialog's second step shows it: what it is in words, what the member does with it today (`standing`), and

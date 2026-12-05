@@ -51,7 +51,7 @@ export const team: Record<keyof typeof en, string> = {
   "team.menu.remove": "내보내기…",
   "team.menu.removeAria": "{name} 내보내기, 확인 창이 열려요",
   "team.load.errorTitle": "팀을 불러오지 못했어요",
-  "team.load.errorLine": "멤버들은 계속 일하고 있어요. 이 페이지만 실패했어요.",
+  "team.load.errorLine": "팀을 불러오지 못한 것은 이 페이지뿐이에요. 팀에는 아무것도 바뀌지 않았어요.",
   "team.load.retry": "다시 시도",
   "team.loading": "팀을 불러오는 중이에요.",
   "team.first.suggest": "대부분의 가게는 이렇게 시작해요:",
@@ -67,6 +67,8 @@ export const team: Record<keyof typeof en, string> = {
   "team.members.restored": "{name}이(가) 다시 팀에 돌아왔어요.",
   "team.undoFailed": "{name}을(를) 되돌리지 못했어요. {name}을(를) 다시 추가할 수 있어요.",
   "team.undoElsewhere": "{name}은(는) 다른 가게에서 뺐어요. {name}을(를) 되돌리려면 그 가게로 바꿔 주세요.",
+  "team.add.firstJobElsewhere": "{name}은(는) 다른 가게의 팀에 합류했어요. {name}에게 첫 일을 맡기려면 그 가게로 바꿔 주세요.",
+  "team.shopSwitching": "가게를 바꾸는 중이에요. 잠시 후 다시 시도해 주세요.",
   // 타일 아래 '사람' 섹션("도와줄 사람 초대"와 "도우미의 권한과 시간")
   "team.people": "사람",
   "team.people.saved": "저장됨",

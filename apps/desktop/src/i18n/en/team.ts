@@ -49,7 +49,7 @@ export const team = {
   "team.menu.remove": "Remove…",
   "team.menu.removeAria": "Remove {name}, opens a confirmation",
   "team.load.errorTitle": "Couldn't load the team",
-  "team.load.errorLine": "Your members are still working. Only this page failed.",
+  "team.load.errorLine": "Only this page failed to read the team. Nothing about your team was changed.",
   "team.load.retry": "Try again",
   "team.loading": "Loading the team.",
   "team.first.suggest": "Most shops start with:",
@@ -67,6 +67,8 @@ export const team = {
   "team.undoFailed": "Couldn't bring {name} back. You can add {name} again.",
   // Undo pressed after another shop was shown: the runtime adds to the shop it shows, so nothing is asked of it (item 327)
   "team.undoElsewhere": "{name} was removed from another shop. Switch back to that shop to bring {name} back.",
+  "team.add.firstJobElsewhere": "{name} joined your team in another shop. Switch back to that shop to give {name} a first job.",
+  "team.shopSwitching": "Switching shops. Try again in a moment.",
   // the People section under the tiles (the redesign's "Invite a person to help" and "A helper's powers and hours")
   "team.people": "People",
   "team.people.saved": "Saved",

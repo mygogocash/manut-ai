@@ -239,12 +239,17 @@ test("a member taken off the team stops its turn and what waits behind it, so no
   await c.ok("mock.team", { on: true });
   // a recorded answer that, 320 ms into its turn, makes a thread for the bot: a call that needs the bot to be on the roster
   await c.ok("mock.answer", { bot: "friren", text: 'Splitting this off.\n```manut-thread {"title":"Count the candles","task":"Count what is left"}```' });
+  // the turn is held where it is until the removal is made, so its 320 ms step cannot fall due first on a slow machine, and the spec then
+  // says the same on every one (CodeRabbit, 5 Dec 2026)
+  await c.ok("mock.hold", { on: true });
   await c.ok("chat.send", { bot: "friren", text: "split" });
   await c.ok("chat.send", { bot: "friren", text: "and then this" }); // behind the first
   await approvedRemoval("friren");
   const end = await c.waitFor((e) => e.event === "turn.end" && e.bot === "friren");
   expect(end.outcome).toBe("interrupted");
-  // past the moment the scripted turn would have made its thread, and past the moment the queued message would have started its own
+  // the hold ends, and a step of the turn that ended would now be due: past the moment the scripted turn would have made its thread, and
+  // past the moment the queued message would have started its own
+  await c.ok("mock.hold", { on: false });
   await new Promise((r) => setTimeout(r, 800));
   // the bridge still serves (a timer that threw would have stopped it), the member is not on the roster, and nothing ran for it after the stop
   expect(((await c.ok("bots.list")).bots as any[]).map((b) => b.name)).not.toContain("friren");
@@ -276,6 +281,82 @@ test("a member taken off the team comes back as it left, with its own model; onl
   await approvedRemoval("pim");
   await c.ok("team.add", { member: "pim" });
   expect((await botNamed("pim")).model).toBe("Opus 5.5");
+});
+
+test("a member made from its template starts on the lead's model as it is now, which chat.set_model moves, not the one the lead began with", async () => {
+  await c.ok("mock.team", { on: true });
+  const began = (await botNamed("default")).model;
+  const moved = began === "Opus 5.5" ? "Sonnet 5.5" : "Opus 5.5";
+  await c.ok("chat.set_model", { bot: "default", model: moved });
+  expect((await botNamed("default")).model).toBe(moved);
+  await c.ok("team.add", { member: "pim" });
+  expect((await botNamed("pim")).model).toBe(moved);
+  expect((await botNamed("pim")).model).not.toBe(began);
+});
+
+// A turn that ends by itself takes the next message off the queue and starts it a moment later (`mock.startDelay`). An interrupt is not that:
+// it drops what waits, as a person pressing Stop does. So these specs let the first turn end on its own, with the hold on until both
+// messages are in and the first has its short recorded answer, and the removal and the Undo are made inside the delay.
+const queuedBehindOne = async (member: string, delayMs: number) => {
+  await c.ok("mock.startDelay", { ms: delayMs });
+  await c.ok("mock.hold", { on: true });
+  await c.ok("mock.answer", { bot: member, text: "Done." });
+  await c.ok("chat.send", { bot: member, text: "first" });
+  await c.ok("chat.send", { bot: member, text: "second" }); // behind the first
+  await c.ok("mock.hold", { on: false });
+  // the first turn runs to its end, which takes the second off the queue to start `delayMs` on
+  await c.waitFor((e) => e.event === "turn.end" && e.bot === member);
+};
+const turnsStarted = (member: string) => c.events.filter((e) => e.event === "turn.start" && e.bot === member);
+
+test("a message taken off the queue starts its own turn after the start delay while its member stays on the team", async () => {
+  await queuedBehindOne("friren", 150);
+  expect(turnsStarted("friren")).toHaveLength(1);
+  await c.waitFor(() => turnsStarted("friren").length === 2);
+});
+
+test("a message taken off the queue starts no turn for a member who was taken off the team and put back before it was due: it was for the record that left", async () => {
+  await c.ok("mock.team", { on: true });
+  await queuedBehindOne("friren", 400);
+  await approvedRemoval("friren");
+  await c.ok("team.add", { member: "friren" }); // Undo: the member is back, as another record
+  await new Promise((r) => setTimeout(r, 900));
+  expect(turnsStarted("friren")).toHaveLength(1);
+  // the bridge still serves, and the member is on the team as the Undo left it
+  expect(await botNamed("friren")).toBeDefined();
+});
+
+test("a message taken off the queue starts no turn for a member who is off the team when it is due", async () => {
+  await c.ok("mock.team", { on: true });
+  await queuedBehindOne("friren", 400);
+  await approvedRemoval("friren");
+  await new Promise((r) => setTimeout(r, 900));
+  expect(turnsStarted("friren")).toHaveLength(1);
+  expect(await botNamed("friren")).toBeUndefined();
+});
+
+test("mock.hold keeps a scripted turn where it is, past the moment its steps are due, and the turn goes on when the hold ends", async () => {
+  await c.ok("mock.answer", { bot: "friren", text: "Done." });
+  await c.ok("mock.hold", { on: true });
+  await c.ok("chat.send", { bot: "friren", text: "hello" });
+  await c.waitFor((e) => e.event === "turn.start" && e.bot === "friren");
+  await new Promise((r) => setTimeout(r, 600)); // past the 320 ms the recorded answer ends at
+  expect(c.events.some((e) => ["delta", "message", "turn.end"].includes(e.event) && e.bot === "friren")).toBe(false);
+  await c.ok("mock.hold", { on: false });
+  await c.waitFor((e) => e.event === "turn.end" && e.bot === "friren");
+  expect(c.events.some((e) => e.event === "message" && e.bot === "friren")).toBe(true);
+});
+
+test("mock.hold and mock.startDelay: a reset lifts the hold and puts the delay back, and a delay is a whole number of milliseconds", async () => {
+  await c.ok("mock.hold", { on: true });
+  await c.ok("mock.startDelay", { ms: 5000 });
+  expect((await c.req("mock.startDelay", { ms: -1 })).error.code).toBe("bad_request");
+  expect((await c.req("mock.startDelay", { ms: 1.5 })).error.code).toBe("bad_request");
+  await c.ok("mock.reset");
+  c.events.length = 0;
+  // a turn that is not held runs to its end by itself
+  await c.ok("chat.send", { bot: "kami", text: "check the gateway logs" });
+  await c.waitFor((e) => e.event === "turn.end" && e.bot === "kami");
 });
 
 test("an add whose reply is lost makes the member and then refuses, once; a second add of the member is refused as it is there (CodeRabbit, 5 Dec 2026)", async () => {

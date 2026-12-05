@@ -51,7 +51,7 @@ export const team: Record<keyof typeof en, string> = {
   "team.menu.remove": "外す…",
   "team.menu.removeAria": "{name}を外す。確認が開きます",
   "team.load.errorTitle": "チームを読み込めませんでした",
-  "team.load.errorLine": "メンバーは作業を続けています。失敗したのはこのページだけです。",
+  "team.load.errorLine": "チームを読み込めなかったのはこのページだけです。チームには何も変更していません。",
   "team.load.retry": "もう一度試す",
   "team.loading": "チームを読み込んでいます。",
   "team.first.suggest": "多くのお店はここから始めます:",
@@ -67,6 +67,8 @@ export const team: Record<keyof typeof en, string> = {
   "team.members.restored": "{name}がチームに戻りました。",
   "team.undoFailed": "{name}を戻せませんでした。もう一度{name}を追加できます。",
   "team.undoElsewhere": "{name}は別のお店から外しました。{name}を戻すには、そのお店に切り替えてください。",
+  "team.add.firstJobElsewhere": "{name}は別のお店のチームに加わりました。{name}に最初の仕事を頼むには、そのお店に切り替えてください。",
+  "team.shopSwitching": "お店を切り替えています。少し待ってから、もう一度お試しください。",
   // タイルの下の「メンバー」セクション（「手伝う人を招待」と「ヘルパーの権限と時間」）
   "team.people": "メンバー",
   "team.people.saved": "保存しました",

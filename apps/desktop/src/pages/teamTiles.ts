@@ -219,6 +219,13 @@ export function sameNames(rows: readonly { displayName: string }[]): Set<string>
   return twice;
 }
 
+/** The sentence a screen reader hears when members' statuses change, in the names the tiles use: two members called Nok are told apart
+ *  by their roles here as on the tiles, so "Nok · Sales: Working" and "Nok · Content: Working" are two announcements and not one
+ *  repeated (CodeRabbit, 5 Dec 2026). `status` is the word for each member's new status (`tileWord`). */
+export function saidChanges(changed: readonly { displayName: string; description: string; status: string }[], twice: ReadonlySet<string>): string {
+  return changed.map((r) => t("team.say.changed", { name: tileName(r, twice), status: r.status })).join(". ");
+}
+
 /** What a tile calls a member: the name, and after it the role when another member has the same name (the flow's edge case:
  *  "Two members with the same name get their role after the name everywhere"). A member without a role is the name alone. */
 export function tileName(row: { displayName: string; description: string }, twice: ReadonlySet<string>): string {

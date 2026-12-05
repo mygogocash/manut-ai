@@ -50,7 +50,7 @@ import { LookEditor } from "./LookEditor";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
 import { goneOut, jobsLine, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, routinesLine, type PauseUi } from "./pause";
-import { sharedPause } from "./pauseShared";
+import { sharedPause, useSharedPause } from "./pauseShared";
 import { useJobs } from "./RecentWork";
 import { asksOf, memberActions, memberStatus, tryAction, type MemberAction, type MemberMenuItem, type MemberStatus } from "./team";
 import { teamLine, type TeamLine } from "./teamLine";
@@ -65,6 +65,7 @@ import {
   offlineLine,
   orderTiles,
   removable,
+  saidChanges,
   sameNames,
   teamLoad,
   TILE_TONE,
@@ -194,7 +195,9 @@ function PauseSide({ p, state }: { p: TeamPauseProps; state: TeamState }) {
   );
 }
 
-function PauseQuestion({ p, state }: { p: TeamPauseProps; state: TeamState }) {
+/** The question before everyone is paused. It opens before the connection can go, so its confirm waits while the page is offline, with the
+ *  reason beside it: a press then could only fail. Keep working changes nothing and stays pressable (CodeRabbit, 5 Dec 2026). */
+function PauseQuestion({ p, state, offline }: { p: TeamPauseProps; state: TeamState; offline: boolean }) {
   const gone = goneOut(state.running);
   const names = memberNames(state.members, p.nameOf);
   const words = pauseWords(state);
@@ -215,8 +218,13 @@ function PauseQuestion({ p, state }: { p: TeamPauseProps; state: TeamState }) {
         </ul>
       )}
       <p className="mut small">{t(words.keeps)}</p>
+      {offline && (
+        <p className="mut small" role="status" data-testid="pause-confirm-offline">
+          {t("team.why.offline")}
+        </p>
+      )}
       <div className="chips">
-        <button type="button" className="btn danger solid" disabled={p.ui.busy} onClick={p.onPause} data-testid="pause-confirm">
+        <button type="button" className="btn danger solid" disabled={p.ui.busy || offline} onClick={p.onPause} data-testid="pause-confirm">
           {t("pause.button")}
         </button>
         {/* The safe answer has the focus, so a stray Enter keeps the team working. */}
@@ -260,6 +268,8 @@ function itemLabel(action: MemberAction): string {
 export interface TeamRosterProps {
   /** a member being added or removed, or a removal settling: every button waits */
   busy: boolean;
+  /** the connection is down: the question that is open holds its Remove, since a press could only fail (Keep and Escape stay) */
+  offline?: boolean;
   /** the member whose removal is being asked about */
   removing: { name: string; displayName: string } | null;
   onRemove: () => void;
@@ -286,8 +296,13 @@ function RemoveQuestion({ r }: { r: TeamRosterProps }) {
     <div className="dialog" role="dialog" aria-labelledby="team-remove-title" onKeyDown={(e) => e.key === "Escape" && r.onKeep()} data-testid="team-remove-dialog">
       <h3 id="team-remove-title">{t("team.members.removeQ", { name })}</h3>
       <p>{t("team.members.removeBody", { name })}</p>
+      {r.offline && (
+        <p className="mut small" role="status" data-testid="team-remove-offline">
+          {t("team.why.offline")}
+        </p>
+      )}
       <div className="chips">
-        <button type="button" className="btn danger solid" disabled={r.busy} onClick={r.onRemove} data-testid="team-remove-confirm">
+        <button type="button" className="btn danger solid" disabled={r.busy || !!r.offline} onClick={r.onRemove} data-testid="team-remove-confirm">
           {r.busy ? t("team.removing") : t("team.members.removeYes", { name })}
         </button>
         <button type="button" className="btn" autoFocus onClick={r.onKeep} data-testid="team-remove-keep">
@@ -322,19 +337,21 @@ function RestartWait({ name, start }: { name: string; start: boolean }) {
 
 /** Tells the person, politely and once, when a member's status changes: "Mali: Working". Nothing is said as the page opens, and
  *  a member that appears or goes is the toast's to say. The words go into one live region that is already on the page. */
-function TeamSay({ rows }: { rows: readonly { name: string; displayName: string; status: MemberStatus }[] }) {
+function TeamSay({ rows }: { rows: readonly { name: string; displayName: string; description: string; status: MemberStatus }[] }) {
   const seen = useRef<Map<string, MemberStatus> | null>(null);
-  const [said, setSaid] = useState("");
+  // Each announcement is a new element of the region: a region whose text does not change says nothing, so one that repeats the one
+  // before (the same words twice) would not be heard the second time (CodeRabbit, 5 Dec 2026).
+  const [said, setSaid] = useState<{ n: number; text: string }>({ n: 0, text: "" });
   useEffect(() => {
     const before = seen.current;
     seen.current = new Map(rows.map((r) => [r.name, r.status]));
     if (!before) return;
     const changed = rows.filter((r) => before.has(r.name) && before.get(r.name) !== r.status);
-    if (changed.length) setSaid(changed.map((r) => t("team.say.changed", { name: r.displayName, status: tileWord(r.status) })).join(". "));
+    if (changed.length) setSaid((s) => ({ n: s.n + 1, text: saidChanges(changed.map((r) => ({ ...r, status: tileWord(r.status) })), sameNames(rows)) }));
   }, [rows]);
   return (
     <div role="status" aria-live="polite" className="vh" data-testid="team-say">
-      {said}
+      {said.n > 0 && <span key={said.n}>{said.text}</span>}
     </div>
   );
 }
@@ -719,7 +736,7 @@ export function TeamView({
               {pause.ui.error}
             </div>
           )}
-          {state && !paused && pause.ui.ask && <PauseQuestion p={pause} state={state} />}
+          {state && !paused && pause.ui.ask && <PauseQuestion p={pause} state={state} offline={offline} />}
           {state && !paused && pause.ui.back && (
             <div className="banner ok" role="status" data-testid="pause-back">
               {t("pause.back")}
@@ -878,13 +895,19 @@ function ShopTeam({ shop }: { shop: string | null }) {
       settled(done.team);
       setJoined(name);
       sayToast(t("team.members.restored", { name: displayName }));
-    } else sayToast(t(done.kind === "elsewhere" ? "team.undoElsewhere" : "team.undoFailed", { name: displayName }));
+    } else if (done.kind === "elsewhere") {
+      // The toast that was pressed is gone, and the words promise the way back: they carry an Undo of their own, for the same removal and
+      // under the same key, so it works once the person has switched back to the shop that made it (CodeRabbit, 5 Dec 2026).
+      sayToast(t("team.undoElsewhere", { name: displayName }), () => void undoRemove(name, displayName), undoKey(shop, name));
+    } else sayToast(t("team.undoFailed", { name: displayName }));
   };
   const roster: TeamRosterProps | undefined = templates && {
     busy,
+    offline: !online,
     removing,
     onRemove: () => {
-      if (!removing) return;
+      // a question that was open when the connection went is not answered into it, whatever the button's state (CodeRabbit, 5 Dec 2026)
+      if (!removing || !online) return;
       const { name, displayName, intent } = removing;
       let after: TeamState | null = null;
       void changeTeam(async () => {
@@ -940,6 +963,19 @@ function ShopTeam({ shop }: { shop: string | null }) {
   useEffect(() => {
     if (state.kind === "ready") sharedPause.set(state.value, shop);
   }, [state, shop]);
+  // And the other way: what another place settles or reads for this shop's team, the banner's Resume above all, is the team as the runtime
+  // has it, and the page takes it. A pause that holds routines alone flags no member, so no flag changes to make the page read again, and it
+  // would go on showing Resume and the paused details after the banner had resumed the team (CodeRabbit, 5 Dec 2026).
+  const shared = useSharedPause(shop);
+  useEffect(() => {
+    // The shared place as it is now, not as this render saw it: when the page's own team has changed too, the effect above has just put it
+    // there, and the older team this render saw would be handed back to the page, for that effect to put there again, for ever. Practice's
+    // Pause everyone did exactly that, until the page said it did not load.
+    const latest = sharedPause.get(shop);
+    if (latest && state.kind === "ready" && latest !== state.value) setState({ kind: "ready", value: latest });
+    // only when the shared team changes: the page's own state is copied out above, and taking it back on every change of that would loop
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shared]);
 
   // How the read of the team stands. The team is the store's: it is read when the app starts and kept by the bridge's events, so
   // the page is loading until that first read, an error when the runtime was never reached, and offline once the connection is
@@ -964,6 +1000,8 @@ function ShopTeam({ shop }: { shop: string | null }) {
   usePlace("pause", pausePlace);
 
   const run = async (resuming: boolean) => {
+    // the question can be open when the connection goes: nothing is sent into it (CodeRabbit, 5 Dec 2026)
+    if (!online) return;
     dispatch({ type: "begin" });
     const step = await pauseStep(() => (resuming ? s.teamResume() : s.teamPause()), resuming);
     if (step.state) settled(step.state);
@@ -1037,9 +1075,17 @@ function ShopTeam({ shop }: { shop: string | null }) {
             // The member is back on this shop's team, so the Undo of its removal has nothing left to offer: pressed, it would add a member
             // that is there, and the owner would be told it could not be restored (CodeRabbit, 5 Dec 2026).
             withdrawToast(undoKey(shop, name));
+            // The toast outlives this page and a switch of shops, and a bot is named by its id alone, so the action opens the member only in
+            // the shop that added it: in another it would open a member of the same name there (CodeRabbit, 5 Dec 2026).
             sayToast(t("team.add.here", { name: displayName }), {
               say: t("team.add.joined", { name: displayName }),
-              action: { label: t("team.add.firstJob"), run: () => void s.selectBot(name) },
+              action: {
+                label: t("team.add.firstJob"),
+                run: () => {
+                  if (getStore().getState().shops.current === shop) void s.selectBot(name);
+                  else sayToast(t("team.add.firstJobElsewhere", { name: displayName }));
+                },
+              },
             });
             if (later) sayToast(t("team.add.later", { name: displayName }));
           }}

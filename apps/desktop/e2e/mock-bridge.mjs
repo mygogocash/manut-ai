@@ -54,7 +54,12 @@
 // the next `times` calls (one by default) of the team op `which` refuse with that code (`which`, since the frame's own `op` already says it
 // is mock.teamRefuse); with `after: true` (team.add only) the add is made and then refused, as a reply lost on its way back is. A member
 // taken off keeps its template, its own record, its model and its history, so it can be added again as it was;
-// its turns and what waits behind them stop as it goes),
+// its turns and what waits behind them stop as it goes; a member made from its template for the first time starts on the lead's model as it
+// is now, which chat.set_model moves),
+// mock.hold {on} (a scripted turn's steps wait while it is on, so a spec can act before the turn goes on, whatever the machine's speed: a
+// step of a turn that ended meanwhile never runs; a reset lifts it) and mock.startDelay {ms} (how long a message taken off the queue waits
+// after the turn before it ends, 50 by default, before its own turn starts, and then only if the member's roster record is still the one it
+// was taken under: a member removed and put back by Undo is another record; a reset puts the 50 back),
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
 import http from "node:http";
@@ -624,6 +629,8 @@ let automations, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
 let team; // My team: null while the team ops are off, else { paused, since, removals: Map, refuse: Map }
+let held = false; // mock.hold: scripted steps wait while it is on (see `schedule`)
+let startDelayMs = 50; // mock.startDelay: how long a message taken off the queue waits before its own turn starts (see `endTurn`)
 const STANDALONE = new Set(["omh-tui"]);
 const gatewayOf = (name) => (STANDALONE.has(name) ? name : "default");
 const gatewayBots = (gw) => Object.values(bots).filter((x) => gatewayOf(x.name) === gw);
@@ -779,6 +786,8 @@ function acctFind(p) {
 }
 
 function reset() {
+  held = false;
+  startDelayMs = 50;
   shops = { shops: [], current: null, left: [] };
   usageFixture = "default";
   skillsLater = { add: [], after: 0 };
@@ -910,7 +919,8 @@ function teamAdd(member) {
   const lose = needTeam("team.add");
   teamTemplate(member, false);
   const t = templateOf(member);
-  const lead = bots.default;
+  // the lead's model as it is now: `chat.set_model` moves `models.default`, and `bots.list` reports that, not the record the bot began with
+  const lead = models.default;
   // A member the runtime kept comes back as it left (its own record, its own model, its history): that is what Undo on a removal is
   // for, and a bridge that handed it the lead's model would hide a restore that changes the member (CodeRabbit, 5 Dec 2026). Only a
   // member made from its template for the first time takes the lead's model.
@@ -2143,6 +2153,15 @@ const OPS = {
     reset();
     return {};
   },
+  "mock.hold": (p) => {
+    held = p.on === true;
+    return {};
+  },
+  "mock.startDelay": (p) => {
+    if (!Number.isInteger(p.ms) || p.ms < 0) throw new OpError("bad_request", "ms must be a whole number of milliseconds");
+    startDelayMs = p.ms;
+    return {};
+  },
   "mock.move": (p) => {
     unmove();
     if (!p.on) return {};
@@ -2305,13 +2324,22 @@ const ev = (bot, event, fields = {}) => {
 };
 const hangul = /[\u3131-\u318e\uac00-\ud7a3]/;
 
+// mock.hold {on}: while it is on, a scripted step that falls due waits (it looks again every 20 ms) and does not run, so a spec can do what it
+// has to before the turn goes on, whatever the speed of the machine. A step of a turn that has ended by then never runs. mock.startDelay {ms}
+// is how long a queued message waits after the turn before it ends before its own turn starts (50 ms by default). Both are declared with the
+// other fixture state, above the first `reset()`, which puts them back.
 function schedule(bot, steps) {
   const t = turns[bot];
   for (const [ms, fn] of steps) {
-    const h = setTimeout(() => {
-      if (turns[bot] === t) fn();
-    }, ms);
-    t.timers.push(h);
+    const run = () => {
+      if (turns[bot] !== t) return;
+      if (held) {
+        t.timers.push(setTimeout(run, 20));
+        return;
+      }
+      fn();
+    };
+    t.timers.push(setTimeout(run, ms));
   }
 }
 
@@ -2327,9 +2355,11 @@ function endTurn(bot, outcome, { drop = false } = {}) {
   ev(bot, "bot.status", { status: bots[bot]?.status, running: false });
   const next = queues[bot]?.shift();
   const [owner, session] = bot.split("\u0000");
-  // a message that was taken off the queue a moment ago still starts its turn, unless its bot has left the roster since (a member taken
-  // off the team): a turn for a bot that is not there would call into a roster it is not in
-  if (next !== undefined) setTimeout(() => bots[owner] && startTurn(bot, next, session !== undefined ? folders.get(session) : undefined), 50);
+  // A message that was taken off the queue a moment ago still starts its turn, unless the roster record that was there when it was taken is
+  // not there now: a member taken off the team has left (a turn for a bot that is not there would call into a roster it is not in), and one
+  // put back by Undo is another record, which an old message must not start a turn for (CodeRabbit, 5 Dec 2026).
+  const record = bots[owner];
+  if (next !== undefined && record) setTimeout(() => bots[owner] === record && startTurn(bot, next, session !== undefined ? folders.get(session) : undefined), startDelayMs);
 }
 
 function say(bot, text) {

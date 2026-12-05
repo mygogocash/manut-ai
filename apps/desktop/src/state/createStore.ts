@@ -878,6 +878,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     await Promise.allSettled([...loaded.map(loadChat), ...threaded.map(loadThreads), ...peekUnlisted(), loadElsewhere(), loadRoutines(), loadAutomations(), loadShops()]);
   };
 
+  /** The shop a switch is on its way to, from the moment `shops.switch` is sent until the app shows it. The runtime shows the new shop as soon
+   *  as it takes the switch, and the app only when `shops.list` has said so, and the team ops name no shop (they act on the one the runtime
+   *  shows), so a team write made in that gap, pressed in the shop still on the screen, would act on the other one. They are refused
+   *  meanwhile (`whileShown`), with the words for it (CodeRabbit, 5 Dec 2026).
+   *
+   *  `shopMoves` counts the times the shop in view moved or began to: a switch sent, and a shop shown that was not the one before. A write
+   *  that was made before a move and is answered, or read again, after it was made in the shop that was shown, and what the runtime then
+   *  says is another shop's: it is not taken for this one's (`teamAdd`). A count, not a comparison of shops, so a switch to another shop and
+   *  back while the read was out is a move too. */
+  let switchingTo: string | null = null;
+  let shopMoves = 0;
+  const whileShown = <T>(write: () => Promise<T>): Promise<T> =>
+    switchingTo === null ? write() : Promise.reject(Object.assign(new Error(tr("team.shopSwitching")), { code: "shop_switching" }));
+
   /** The person's shops (`shops.list`), for the switcher in the account row. A runtime with no shops to show (or one
    *  that does not know the op) lists none. When the shop every page shows is not the one it was, every page is read
    *  again for it (`shop.switched`), whoever moved it: the switcher, or a runtime whose viewed shop left. */
@@ -895,12 +909,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
     const before = state.shops;
     dispatch({ type: "shops", list: Array.isArray(r.shops) ? r.shops : [], current: r.current ?? null, left: Array.isArray(r.left) ? r.left : [] });
+    if (switchingTo !== null && state.shops.current === switchingTo) switchingTo = null;
     if (before.loaded && before.current !== state.shops.current) await showShop();
   };
 
   /** Reads every page again for the shop now shown, as the start reads them: the team, the chat open with its asks, the
    *  other members' chats and threads, and the lists. */
   const showShop = async (): Promise<void> => {
+    shopMoves += 1;
     dispatch({ type: "shop.switched" });
     // the lists went with the shop: the sidebar's quiet bars stand in for them until the reads below end, however they end
     dispatch({ type: "threads.loading", on: true });
@@ -1244,12 +1260,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // another shop (item 163m, docs/second-window.md "Runtime changes, sign-out or shop switch"). Every press waits for an operation a
       // return gave up while it runs, for at most `SWITCH_HOLD_MS` (display.ts, item 163n). With no second window it is true at once.
       if (!(await returnBeforeScopeChange())) return dispatch({ type: "error", message: tr("second.switchWait") });
+      shopMoves += 1;
+      switchingTo = shop;
       try {
         await bridge.request("shops.switch", { shop });
       } catch (e) {
+        switchingTo = null;
         return fail(e);
       }
-      await loadShops();
+      try {
+        await loadShops();
+      } finally {
+        // whatever the list said, a switch that has been answered is over: writes must not wait on a shop the list never named
+        switchingTo = null;
+      }
     },
     dismissShopNotice(id) {
       dispatch({ type: "shops.dismiss", id });
@@ -1298,25 +1322,38 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     missionActivity: () => bridge.request("activity.list", {}),
     missionOlder: () => bridge.request("jobs.older", {}),
     teamState: () => bridge.request("team.state", {}),
-    teamPause: () => bridge.request("team.pause", {}),
-    teamResume: () => bridge.request("team.resume", {}),
-    teamAdd: async (member) => {
-      let team: TeamState;
-      try {
-        team = await bridge.request("team.add", { member });
-      } catch (e) {
-        // A reply that did not come is not a member that was not made: the team is read again before the add is called refused, and a
-        // member it lists is one the add made, so the dialog goes on and the roster below lists it (teamAdd.ts) (CodeRabbit, 5 Dec 2026).
-        team = await settledAdd(member, e, () => bridge.request("team.state", {}));
-      }
-      // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
-      // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026).
-      listBot(member, true);
-      return team;
-    },
-    teamRemoval: (member) => bridge.request("team.removal", { member }),
-    teamRemovalDecision: (approval, approve) => bridge.request("team.removalDecision", { approval, approve }),
-    teamRemove: (member, approval) => bridge.request("team.remove", { member, approval }),
+    teamPause: () => whileShown(() => bridge.request("team.pause", {})),
+    teamResume: () => whileShown(() => bridge.request("team.resume", {})),
+    teamAdd: (member) =>
+      whileShown(async () => {
+        // the shop the add is made in, to know it again when the add is answered or the team is read after it was not
+        const at = shopMoves;
+        let team: TeamState;
+        try {
+          team = await bridge.request("team.add", { member });
+        } catch (e) {
+          // A reply that did not come is not a member that was not made: the team is read again before the add is called refused, and a
+          // member it lists is one the add made, so the dialog goes on and the roster below lists it (teamAdd.ts) (CodeRabbit, 5 Dec 2026).
+          // The team read has to be the shop's the add was made in: the runtime answers for the shop it shows, so after a switch a member
+          // it lists may be another shop's, and the add is then not known to have gone through. Any failure of the read is `AddUnsure`
+          // (settledAdd), so a move before or during it says that, with the add's own words (CodeRabbit, 5 Dec 2026).
+          team = await settledAdd(member, e, async () => {
+            if (shopMoves !== at) throw new Error("shop moved", { cause: e });
+            const read = await bridge.request("team.state", {});
+            if (shopMoves !== at) throw new Error("shop moved", { cause: e });
+            return read;
+          });
+        }
+        // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
+        // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026). Not when the
+        // shop moved meanwhile: the roster in the store is then another shop's, which has its own member list read for it (`readShop`), and
+        // a member made in the shop that was left is not listed in it.
+        if (shopMoves === at) listBot(member, true);
+        return team;
+      }),
+    teamRemoval: (member) => whileShown(() => bridge.request("team.removal", { member })),
+    teamRemovalDecision: (approval, approve) => whileShown(() => bridge.request("team.removalDecision", { approval, approve })),
+    teamRemove: (member, approval) => whileShown(() => bridge.request("team.remove", { member, approval })),
     memoryList: () => bridge.request("memory.list", {}),
     memoryRemember: (shop, text) => bridge.request("memory.remember", { shop, text }),
     memoryConfirm: (shop, fact) => bridge.request("memory.confirm", { shop, fact }),
