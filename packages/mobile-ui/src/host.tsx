@@ -7,6 +7,7 @@
 import type { Machines } from "@manut/machine-client";
 import type { VoiceEngines } from "@manut/voice";
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
+import type { CloudTransport } from "./cloud/client";
 import type { PinnedTab } from "./shell/model";
 
 /** What the frame hands the host's Your Mac page. */
@@ -38,6 +39,10 @@ export interface MobileHost {
    *  (`@manut/mobile-ui/voice`). None, or null, where the platform cannot listen: the views then show no microphone. The
    *  screens that draw it are items 337 and 338. */
   voice?: VoiceEngines | null;
+  /** The way to Manut AI's cloud (item 341c): the web's fetch on the API's origin, or the phone's `manut-api` plugin. The
+   *  frame's account card signs in and lists the workspaces through it, beside the Your Mac page. Null where there is no
+   *  cloud to reach: a build with no API, and practice, which reaches nothing. */
+  cloud?: CloudTransport | null;
   /** The tabs the person pinned beside Home, Manut and More, at most two (Gate G2). None by default: item 335c's store
    *  keeps them and item 339's long-press sets them. */
   pinnedTabs?: readonly PinnedTab[];

@@ -24,7 +24,7 @@ it is named for the device's role, not one platform.
 | `src/voice.ts` | The phone's voice (item 346a): `@manut/voice`'s Ears and Mouth over the voice plugin, which the host hands the views as `MobileHost.voice` |
 | `src/haptics.ts` | The haptics the shell's screens will call (item 347): `impact`, `notification`, `selection`, none under reduced motion or while busy, never throwing and never awaited. A haptic follows what happened and never stands in for it |
 | `src/scanner.ts` | The camera QR reader (item 347): `nativeScanner()` (`available`, `scan(signal)`) and `pairingFromScan`, the one place a scanned text is read, by `readPairingLink`. Wired into no screen yet (items 336 and 339) |
-| `src/api.ts` | The page's side of the API plugin (item 341a): `request`, `clear` and `signedIn`, the web app's `/v1/web/*` contract with no host, header or cookie in the page; wired into the screens by items 336 and 342 |
+| `src/api.ts` | The page's side of the API plugin (item 341a): `request`, `clear` and `signedIn`, the web app's `/v1/web/*` contract with no host, header or cookie in the page, and `phoneTransport`, the shared cloud client's transport over it (item 341c), through which the account card on the pairing screen and More signs in, lists the workspaces and signs out |
 | `src/answerOnly.ts` | Watch and Answer only (the design's question 6), at the one road every request takes |
 | `src/passkeys.ts` | The passkey seam that item 243 fills |
 | `src/strings.ts` | The app's words, and the pages' few words about a browser or a tab said for the app |

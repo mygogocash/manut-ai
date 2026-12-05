@@ -6,6 +6,8 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import machinesCss from "../../web/src/app/mac/machines.css?raw";
 import { PRACTICE_DIGITS } from "../../web/src/app/mac/practice";
+import { cloudEn } from "@manut/mobile-ui";
+import { phoneApi, type PhoneApi } from "../src/api";
 import { memoryKeychain, type KeptDocument } from "../src/keychain";
 import frameCss from "../../../packages/mobile-ui/src/frame/frame.css?raw";
 import { PhoneApp } from "../src/PhoneApp";
@@ -38,7 +40,7 @@ const ONE_MAC: KeptDocument = {
   spent: [],
 };
 
-function show(options: { apiOrigin?: string | undefined; keychain?: ReturnType<typeof memoryKeychain> } = {}) {
+function show(options: { apiOrigin?: string | undefined; keychain?: ReturnType<typeof memoryKeychain>; api?: PhoneApi } = {}) {
   const watch = new VaultWatch();
   const keychain = options.keychain ?? memoryKeychain();
   const setup = phoneSetup({
@@ -49,6 +51,7 @@ function show(options: { apiOrigin?: string | undefined; keychain?: ReturnType<t
     watch,
     keychain,
     connect: neverOpens,
+    ...(options.api ? { api: options.api } : {}),
   });
   const view = render(<PhoneApp s={s} words={w} setup={setup} watch={watch} />);
   return { keychain, view };
@@ -152,6 +155,77 @@ describe("the app's screen", () => {
     }
     expect(m.revokeEverywhereAsked(2, 1)).toBe("Asked 2 machines to remove this phone. 1 machine was not connected and still lists it.");
     expect(m.failed.no_passkeys).toMatch(/Safari/);
+  });
+});
+
+describe("signing in to Manut AI's cloud", () => {
+  const SECRET = "mat1.never-on-the-page";
+
+  /** A stand-in plugin: the API's answers by route, a jar the plugin keeps, and every command heard. */
+  function stand() {
+    const jar = { signedIn: false };
+    const heard: string[] = [];
+    const api = phoneApi(async (command, args) => {
+      heard.push(`${command} ${String(args?.path ?? "")}`.trim());
+      if (command.endsWith("signed_in")) return { signedIn: jar.signedIn };
+      if (command.endsWith("clear")) {
+        jar.signedIn = false;
+        return undefined;
+      }
+      switch (args?.path) {
+        case "/v1/auth/email/code":
+          return { status: 200, body: JSON.stringify({ sent: true, expiresIn: 600, resendIn: 60 }) };
+        case "/v1/web/sign-in":
+          jar.signedIn = true;
+          return { status: 200, body: JSON.stringify({ signedIn: true, accessToken: SECRET }) };
+        case "/v1/web/shops":
+          return { status: 200, body: JSON.stringify({ shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o", ready: true, token: SECRET }] }) };
+        case "/v1/web/sign-out":
+          return { status: 200, body: JSON.stringify({ signedOut: true, shopsEnded: 1 }) };
+        default:
+          return { error: "failed" };
+      }
+    });
+    return { api, jar, heard };
+  }
+
+  it("is offered on the pairing screen beside Try without a Mac, and signs in, lists the workspaces and signs out", async () => {
+    const { api, jar, heard } = stand();
+    const { view } = show({ api });
+    const card = await screen.findByTestId("cloud-account");
+    expect(await screen.findByTestId("phone-try")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: m.scanTitle })).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: cloudEn.start }));
+    fireEvent.change(within(card).getByLabelText(cloudEn.emailLabel), { target: { value: "fon@example.com" } });
+    fireEvent.click(within(card).getByRole("button", { name: cloudEn.sendCode }));
+    fireEvent.change(await within(card).findByLabelText(cloudEn.codeLabel), { target: { value: "123456" } });
+    expect(await within(card).findByText("Baan Mali")).toBeTruthy();
+    expect(jar.signedIn).toBe(true);
+    // Neither the token an answer carried, nor the used code, is anywhere on the page.
+    expect(view.container.innerHTML).not.toContain(SECRET);
+    expect(view.container.innerHTML).not.toContain("123456");
+    fireEvent.click(within(card).getByRole("button", { name: cloudEn.signOut }));
+    expect(await within(card).findByRole("button", { name: cloudEn.start })).toBeTruthy();
+    expect(jar.signedIn).toBe(false);
+    expect(heard.slice(-2)).toEqual(["plugin:manut-api|request /v1/web/sign-out", "plugin:manut-api|clear"]);
+    // Pairing and practice are still there, as before.
+    expect(screen.getByTestId("phone-try")).toBeTruthy();
+    expect(dialled).toEqual([]);
+  });
+
+  it("is not offered in practice, nor in a build with no API", async () => {
+    const { api, heard } = stand();
+    const { view } = show({ api });
+    await screen.findByTestId("cloud-account");
+    fireEvent.click(within(await screen.findByTestId("phone-try")).getByRole("button", { name: w.tryWithoutMac }));
+    expect(await screen.findByText(m.practice)).toBeTruthy();
+    expect(screen.queryByTestId("cloud-account")).toBeNull();
+    view.unmount();
+    heard.length = 0;
+    show({ apiOrigin: undefined, api });
+    expect(await screen.findByTestId("phone-practice-only")).toBeTruthy();
+    expect(screen.queryByTestId("cloud-account")).toBeNull();
+    expect(heard).toEqual([]);
   });
 });
 

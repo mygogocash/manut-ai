@@ -2,7 +2,9 @@
 // (src-tauri/api). The page's own fetch cannot reach the API, which answers no CORS, so it asks the plugin, which sends
 // the request over URLSession to the one API this build reaches and keeps the owner's session cookies on its side. The
 // page speaks the web app's `/v1/web/*` contract (docs/pilot-api.md, "The web app's session") and reads a status and a
-// body; it never names a host or a header, and never sees a cookie. Items 336 and 342 wire it into the screens.
+// body; it never names a host or a header, and never sees a cookie. Item 341c hands it to the shared cloud client
+// (`phoneTransport`), whose account card signs in through it.
+import type { CloudTransport } from "@manut/mobile-ui";
 import { invoke } from "@tauri-apps/api/core";
 
 /** Tauri's `invoke`, or a test's stand-in. */
@@ -93,4 +95,25 @@ export function phoneApi(call: PluginCall = invoke): PhoneApi {
 /** Whether a result is an answer rather than a failure. */
 export function answered(result: ApiResult): result is ApiAnswer {
   return "status" in result;
+}
+
+/** The phone's way to Manut AI's cloud (item 341c): the shared cloud client's transport over the plugin. A request's query
+ *  goes on its path (the plugin takes one only on a GET); the answer's body is read as JSON, and one that is not JSON is
+ *  `failed`, as on the web. Forgetting the session empties the plugin's jar, and the jar's own word on whether it holds a
+ *  sign-in spares a phone that never signed in a request to the API. The cookies stay in the plugin throughout. */
+export function phoneTransport(api: PhoneApi = phoneApi()): CloudTransport {
+  return {
+    send: async (request) => {
+      const query = request.query && request.method === "GET" ? `?${new URLSearchParams(request.query).toString()}` : "";
+      const result = await api.request(request.method, `${request.path}${query}`, request.body);
+      if (!answered(result)) return { error: result.error };
+      try {
+        return { status: result.status, body: JSON.parse(result.body) as unknown };
+      } catch {
+        return { error: "failed" };
+      }
+    },
+    forget: () => api.clear(),
+    mayHaveSession: () => api.signedIn(),
+  };
 }

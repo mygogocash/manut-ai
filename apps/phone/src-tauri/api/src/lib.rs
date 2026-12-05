@@ -81,6 +81,7 @@ mod tests {
         assert_eq!(checked_origin(Some("https://dev.manut.xyz")).as_deref(), Some("https://dev.manut.xyz"));
         assert_eq!(checked_origin(Some("https://manut.xyz/")).as_deref(), Some("https://manut.xyz"));
         assert_eq!(checked_origin(Some(" https://DEV.manut.xyz ")).as_deref(), Some("https://dev.manut.xyz"));
+        assert_eq!(checked_origin(Some("https://dev.manut.xyz:443/")).as_deref(), Some("https://dev.manut.xyz"));
         assert_eq!(checked_origin(Some("https://dev.manut.xyz:443")).as_deref(), Some("https://dev.manut.xyz"));
     }
 
