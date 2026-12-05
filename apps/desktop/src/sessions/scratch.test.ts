@@ -1,6 +1,6 @@
 // A coding chat with no project (item 258): the scratch folder's name and how it is made through New project's own step.
 import { describe, expect, it, vi } from "vitest";
-import { makeScratch, SCRATCH_DIR, scratchPath } from "./scratch";
+import { chatScratchFolders, makeScratch, SCRATCH_DIR, scratchPath, scratchWhen } from "./scratch";
 
 const NOW = new Date(2026, 11, 4, 9, 5, 30);
 
@@ -55,5 +55,26 @@ describe("makeScratch", () => {
     expect(await makeScratch({ projectNew }, null, NOW)).toEqual({ ok: false, why: "no_home" });
     expect(await makeScratch({}, "/h", NOW)).toEqual({ ok: false, why: "no_host" });
     expect(projectNew).not.toHaveBeenCalled();
+  });
+});
+
+describe("scratchWhen", () => {
+  it("reads the minute a scratch folder was made from its name, so the list can say which chat it is", () => {
+    expect(scratchWhen("/Users/fon/manut-scratch/chat-2026-12-04-0905")).toBe("2026-12-04 09:05");
+    expect(scratchWhen("/Users/fon/manut-scratch/chat-2026-12-04-0905-2/")).toBe("2026-12-04 09:05 (2)");
+    expect(scratchWhen(scratchPath("/h", NOW)!)).toBe("2026-12-04 09:05");
+  });
+
+  it("is null for any other folder, even one named alike elsewhere", () => {
+    for (const p of ["/h/code/chat-2026-12-04-0905", "/h/manut-scratch/notes", "/h/manut-scratch/chat-2026-12-04-0905/sub", "/h/manut-scratch"]) expect(scratchWhen(p), p).toBeNull();
+  });
+});
+
+describe("chatScratchFolders", () => {
+  it("lists each scratch folder a chat is in once, and no folder that is not one of ours", () => {
+    const a = "/h/manut-scratch/chat-2026-12-04-0905";
+    const b = "/h/manut-scratch/chat-2026-12-04-0905-2";
+    expect(chatScratchFolders([{ cwd: a }, { cwd: "/h/code/site" }, { cwd: b }, { cwd: a }])).toEqual([a, b]);
+    expect(chatScratchFolders([])).toEqual([]);
   });
 });

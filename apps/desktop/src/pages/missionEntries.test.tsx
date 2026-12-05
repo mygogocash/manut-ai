@@ -10,6 +10,7 @@ import { createStore, type Store } from "../state/store";
 import { HistoryView, historyDays } from "./HistoryPage";
 import { HomeView, type HomeViewProps } from "./HomePage";
 import { MemberWorkView, RecentWorkList, recentRows, type RecentRow } from "./RecentWork";
+import { withoutTags } from "../withoutTags";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
@@ -17,8 +18,7 @@ const NAMES: Record<string, string> = { buddy: "Buddy", nam: "Nam", pim: "Pim", 
 const nameOf = (bot: string) => NAMES[bot] ?? bot;
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
@@ -87,12 +87,12 @@ describe("History's jobs", () => {
     expect(historyDays(store.getSnapshot(), "", NOW, jobs).flatMap((d) => d.rows).filter((r) => r.title === "A reply to a customer")).toHaveLength(1);
   });
 
-  it("opens the job's page from its row, to return to History", async () => {
+  it("opens the job from its row as the canvas beside History, which stays shown (item 325)", async () => {
     const { store, jobs } = await demo();
     store.actions.openPage("history");
     const row = historyDays(store.getSnapshot(), "", NOW, jobs).flatMap((d) => d.rows).find((r) => r.title === "Replies about late parcels");
     row?.open();
-    expect(store.getState().ui).toMatchObject({ view: "job", job: "late-parcels", back: "history" });
+    expect(store.getState().ui).toMatchObject({ view: "history", canvas: { kind: "job", job: "late-parcels" } });
   });
 
   it("draws a job's row with its stage and no Job tag while every row is a job, and the Activity log button beside the search", async () => {

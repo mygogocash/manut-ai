@@ -45,7 +45,7 @@ test("the everyday pages come first; the developer pages wait under one entry, w
   await expect(page.getByTestId("settings-hood-list")).toHaveCount(0);
   await expect(page.getByTestId("settings-nav-terminal")).toHaveCount(0);
   const names = await page.locator(".st-nav button").allTextContents();
-  expect(names.slice(0, 4)).toEqual(["General", "Appearance", "Shortcuts", "Voice"]);
+  expect(names.slice(0, 5)).toEqual(["General", "Appearance", "Shortcuts", "Manut's AI", "Voice"]);
   expect(names.at(-1)).toBe("Under the hood");
 
   // the chevron turns with the Switch move, as the kit's accordion's does

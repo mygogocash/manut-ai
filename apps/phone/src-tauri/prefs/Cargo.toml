@@ -1,0 +1,18 @@
+[package]
+name = "tauri-plugin-manut-prefs"
+version = "0.1.0"
+description = "Non-secret UI preferences for the iPhone and iPad app (item 335c): strictly allowlisted display and pin choices in iOS UserDefaults, separate from the Face ID vault."
+edition = "2021"
+publish = false
+# Tauri's plugin build links the Swift package under this name.
+links = "tauri-plugin-manut-prefs"
+
+[lib]
+name = "tauri_plugin_manut_prefs"
+path = "src/lib.rs"
+
+[dependencies]
+tauri = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

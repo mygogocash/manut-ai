@@ -103,6 +103,7 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.paused": "已暂停",
   "ss.newTitle": "新建会话",
   "ss.termClaude": "终端视图：在 Claude Code 自己的终端里继续这段对话（--resume）。回到聊天也会接着继续。",
+  "ss.termCodex": "终端视图：在 Codex 自己的终端里继续这段对话（codex resume）。回到聊天也会接着继续。",
   "ss.termOmh": "终端视图：在新终端中启动 oh-my-hermes，这个聊天保持不变。",
   "ss.termFresh": "终端视图：在 {agent} 自己的终端里重新启动，这个聊天保持不变。",
   "ss.missing": "本机没有找到 {program} · {how}",

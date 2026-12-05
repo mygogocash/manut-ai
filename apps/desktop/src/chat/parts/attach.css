@@ -90,7 +90,7 @@
   border-radius: 5px;
   display: grid;
   place-items: center;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   font-weight: 600;
   color: #fff;
 }
@@ -104,7 +104,7 @@
 .att-chev {
   margin-left: auto;
   font-family: inherit;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .att-chev {
@@ -194,7 +194,7 @@
   display: grid;
   place-items: center;
   color: var(--muted);
-  font-size: 8.5px;
+  font-size: var(--fs-12);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -214,7 +214,7 @@
   display: grid;
   place-items: center;
   color: #fff;
-  font-size: var(--fs-9);
+  font-size: var(--fs-12);
   text-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
 }
 .att-name {
@@ -227,7 +227,7 @@
 .att-size {
   flex: none;
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
 }
 .att-chip.bad .att-size,
 .att-chip.bad .att-badge {
@@ -312,7 +312,7 @@
   }
 }
 .att-err {
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--danger);
   padding: 0 2px;
 }

@@ -87,6 +87,12 @@ describe("where a job stands", () => {
     expect(running).toMatchObject({ stage: "working", tookSeconds: null });
     expect(running?.trace[0]).toMatchObject({ result: "running", ms: 10_000 });
   });
+
+  it("says a run a stop ended is stopped, neither passed nor failed, so the canvas never ticks it (item 325)", () => {
+    const job = jobOf(snap([task({ attempts: [attempt({ id: "a0", claimedAt: T - 20_000 }), attempt({ outcome: "cancelled" })] })]), "t1");
+    expect(job?.stage).toBe("cancelled");
+    expect(job?.trace.map((s) => s.result)).toEqual(["pass", "stopped"]);
+  });
 });
 
 describe("the team's state", () => {

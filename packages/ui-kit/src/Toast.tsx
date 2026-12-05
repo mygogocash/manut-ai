@@ -30,7 +30,15 @@ export const TOAST_UNDO_MS = 8000;
 
 /** The note without the full stop it may end with. The dictionary's sentence joins the note to "Undo available" with a stop of
  *  its own (how the two join is the language's), so a note that ends with one would be read with a double stop. */
-const withoutStop = (text: string) => text.replace(/[.。]+\s*$/u, "");
+export function withoutStop(text: string): string {
+  // Whitespace goes only when a stop stands before it: a note with none is returned as it came. A loop and not a pattern
+  // (`/[.。]+\s*$/u`), which backtracks over a long run of stops that a letter ends (CodeQL alert 65, js/polynomial-redos).
+  const end = text.trimEnd().length;
+  if (end === 0 || (text[end - 1] !== "." && text[end - 1] !== "。")) return text;
+  let cut = end;
+  while (cut > 0 && (text[cut - 1] === "." || text[cut - 1] === "。")) cut--;
+  return text.slice(0, cut);
+}
 
 /** The notes on show and how to add and remove one; a host keeps one list near its root and one shelf to draw it. */
 export function useToasts() {

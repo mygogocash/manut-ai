@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { practiceBackend } from "../../web/src/app/mac/practice";
 import { answerOnly } from "../src/answerOnly";
+import { createMemoryPrefsStore } from "@manut/mobile-ui/prefs";
 import { PhoneFrame, type PhoneFrameProps } from "../src/host";
 import { phoneStrings, phoneWords } from "../src/strings";
 
@@ -48,7 +49,7 @@ function recording(backend: MacBackend, sent: Message[]): MacBackend {
 const ANSWERING = new Set(["allow", "reply", "stop", "start", "send"]);
 const answers = (sent: readonly Message[]) => sent.filter((message) => ANSWERING.has(String(message.t)));
 
-function show(extra: Partial<Pick<PhoneFrameProps, "start" | "pinnedTabs">> = {}) {
+function show(extra: Partial<Pick<PhoneFrameProps, "start" | "pinnedTabs" | "prefs">> = {}) {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
   const pretend = practiceBackend({ paired: true });
@@ -78,7 +79,7 @@ describe("the shell around the frame", () => {
   it("opens on the chat that needs the person, under the Manut tab, with the tab bar and no opaque top bar", async () => {
     show();
     await sheetOf();
-    expect(title()).toBe("Shop launch plan");
+    expect(title()).toBe("October launch plan");
     expect(current()).toBe("manut");
     expect(document.querySelector(".pf-bar")).toBeNull();
     expect(screen.getByRole("navigation", { name: f["phone.tabs"] })).toBeTruthy();
@@ -87,32 +88,37 @@ describe("the shell around the frame", () => {
     expect(screen.queryByTestId("shell-back")).toBeNull();
   });
 
-  it("goes to Home, with what waits on top, and to More, with the Macs", async () => {
+  it("goes to Home, with what waits on top, and to More, whose Your Mac tile has the Macs", async () => {
     show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("shell-tab-home"));
     expect(title()).toBe(f["phone.home"]);
     expect(current()).toBe("home");
     const waits = screen.getByTestId("phone-home-needs");
-    expect(within(waits).getAllByRole("button").map((b) => b.getAttribute("data-chat"))).toEqual(["launch"]);
+    // Home's first card is one stationary button: the count and the oldest ask's line
+    expect(waits.tagName).toBe("BUTTON");
+    expect(waits.getAttribute("data-count")).toBe("1");
+    expect(waits.textContent).toContain("October launch plan");
     // what waits comes before the greeting
-    expect(waits.compareDocumentPosition(document.querySelector(".pf-hello")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(waits.compareDocumentPosition(screen.getByTestId("home-greeting")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByTestId("shell-tab-more"));
     expect(title()).toBe(f["phone.more"]);
     expect(current()).toBe("more");
+    expect(screen.getByTestId("more-grid")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("more-tile-machines"));
     expect(document.querySelector(".pf-more .machines-layout")).toBeTruthy();
     // and back to the chat under Manut
     fireEvent.click(screen.getByTestId("shell-tab-manut"));
-    await waitFor(() => expect(title()).toBe("Shop launch plan"));
+    await waitFor(() => expect(title()).toBe("October launch plan"));
   });
 
   it("opens a chat from Home's card on top of Home, puts its approval up again, and Back returns to Home", async () => {
     const { sent } = show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("shell-tab-home"));
-    fireEvent.click(within(screen.getByTestId("phone-home-needs")).getByText("Shop launch plan").closest("button")!);
+    fireEvent.click(screen.getByTestId("phone-home-needs"));
     await sheetOf();
-    expect(title()).toBe("Shop launch plan");
+    expect(title()).toBe("October launch plan");
     expect(current()).toBe("home");
     fireEvent.click(screen.getByTestId("phone-sheet-later"));
     await waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
@@ -140,7 +146,7 @@ describe("a deep link", () => {
     show({ start: { host: MAC, chat: "launch" } });
     const sheet = await sheetOf();
     expect(within(sheet).getByRole("heading", { name: "Send a LINE broadcast" })).toBeTruthy();
-    expect(title()).toBe("Shop launch plan");
+    expect(title()).toBe("October launch plan");
     expect(current()).toBe("home");
     fireEvent.click(screen.getByTestId("phone-sheet-later"));
     await waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
@@ -181,14 +187,107 @@ describe("an ask's sheet", () => {
   });
 });
 
+describe("More and its pins (item 339)", () => {
+  const toMore = async () => {
+    await dismissSheet();
+    fireEvent.click(screen.getByTestId("shell-tab-more"));
+  };
+  const pin = (id: string) => {
+    fireEvent.click(screen.getByTestId(`more-options-${id}`));
+    fireEvent.click(screen.getByTestId(`more-pin-${id}`));
+  };
+
+  it("holds a tile each for Needs you, with its count, and Your Mac, the hint, and no gear or Search until item 340", async () => {
+    show();
+    await toMore();
+    const grid = screen.getByTestId("more-grid");
+    expect([...grid.querySelectorAll(".mh-title")].map((t) => t.textContent)).toEqual([f["phone.needsYou"], f["phone.yourMac"]]);
+    expect(within(screen.getByTestId("more-tile-needs")).getByText("1")).toBeTruthy();
+    expect(screen.getByTestId("more-hint").textContent).toBe("Tap and hold an item to pin it to the tab bar");
+    expect(screen.queryByTestId("more-settings")).toBeNull();
+    expect(screen.queryByTestId("more-search")).toBeNull();
+    expect(grid.textContent).not.toMatch(/shop/i);
+  });
+
+  it("opens a tile's page on top of More, with Back to More", async () => {
+    show();
+    await toMore();
+    fireEvent.click(screen.getByTestId("more-tile-machines"));
+    expect(title()).toBe(f["phone.yourMac"]);
+    expect(current()).toBe("more");
+    fireEvent.click(screen.getByTestId("shell-back"));
+    expect(title()).toBe(f["phone.more"]);
+    fireEvent.click(screen.getByTestId("more-tile-needs"));
+    expect(title()).toBe(f["phone.needsYou"]);
+    fireEvent.click(screen.getByTestId("shell-back"));
+    expect(title()).toBe(f["phone.more"]);
+  });
+
+  it("pins a tile as a tab of the bar, kept in the store, and the pinned tab is a root with no Back", async () => {
+    const prefs = createMemoryPrefsStore();
+    show({ prefs });
+    await toMore();
+    pin("machines");
+    expect(prefs.get().pinnedTabs).toEqual(["machines"]);
+    const tab = screen.getByTestId("shell-tab-pin:machines");
+    expect(tab.textContent).toBe(f["phone.yourMac"]);
+    fireEvent.click(tab);
+    expect(title()).toBe(f["phone.yourMac"]);
+    expect(current()).toBe("pin:machines");
+    expect(screen.queryByTestId("shell-back")).toBeNull();
+    // and a pinned Needs you carries its count on the bar
+    fireEvent.click(screen.getByTestId("shell-tab-more"));
+    pin("needs");
+    expect(within(screen.getByTestId("shell-tab-pin:needs")).getByText("1")).toBeTruthy();
+    expect(prefs.get().pinnedTabs).toEqual(["machines", "needs"]);
+  });
+
+  it("unpins from the tile's menu, which takes the tab off the bar and keeps the other", async () => {
+    const prefs = createMemoryPrefsStore({ pinnedTabs: ["needs", "machines"] });
+    show({ prefs });
+    await toMore();
+    expect(screen.getByTestId("shell-tab-pin:needs")).toBeTruthy();
+    expect(screen.getByTestId("shell-tab-pin:machines")).toBeTruthy();
+    pin("needs");
+    expect(prefs.get().pinnedTabs).toEqual(["machines"]);
+    expect(screen.queryByTestId("shell-tab-pin:needs")).toBeNull();
+    expect(screen.getByTestId("shell-tab-pin:machines")).toBeTruthy();
+  });
+
+  it("keeps the pins for the next time the app opens", async () => {
+    const prefs = createMemoryPrefsStore({ pinnedTabs: ["machines"] });
+    show({ prefs });
+    await dismissSheet();
+    expect(screen.getByTestId("shell-tab-pin:machines")).toBeTruthy();
+  });
+
+  it("sends nothing to the Mac to pin or open a tile, and answers no ask", async () => {
+    const { sent } = show();
+    await toMore();
+    const before = sent.length;
+    pin("needs");
+    fireEvent.click(screen.getByTestId("more-tile-machines"));
+    expect(answers(sent)).toEqual([]);
+    expect(sent.slice(before).filter((message) => ANSWERING.has(String(message.t)))).toEqual([]);
+  });
+
+  it("writes nothing to localStorage or sessionStorage", async () => {
+    show();
+    await toMore();
+    pin("needs");
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+  });
+});
+
 describe("reselecting the Manut tab", () => {
   it("leaves the chat that is open as the root", async () => {
     show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("shell-tab-manut"));
-    await waitFor(() => expect(title()).toBe("Shop launch plan"));
+    await waitFor(() => expect(title()).toBe("October launch plan"));
     fireEvent.click(screen.getByTestId("shell-tab-manut"));
-    expect(title()).toBe("Shop launch plan");
+    expect(title()).toBe("October launch plan");
     expect(current()).toBe("manut");
   });
 });

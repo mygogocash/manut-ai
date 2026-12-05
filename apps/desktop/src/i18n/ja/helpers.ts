@@ -51,6 +51,7 @@ export const helpers: Record<keyof typeof en, string> = {
   // the Helpers card once the round runs (item 102h, src/jobs/HelperRunCard.tsx)
   "helpers.run.label": "このラウンドのヘルパーレーン",
   "helpers.run.summary": "ヘルパーレーン: 実行中 {running} · 待機中 {waiting} · 完了 {back}",
+  "helpers.run.progress": "Helper lanes back",
   "helpers.run.cap": "この Mac で同時に {n} つまで",
   "helpers.run.link": "ヘルパー {n}: {title}",
   "helpers.run.open": "ヘルパー {n} のチャットを開く",

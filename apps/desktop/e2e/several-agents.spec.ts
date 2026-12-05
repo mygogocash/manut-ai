@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openCode } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 const ROOT = "/home/you/code/baanmali-preorder";
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -204,7 +205,7 @@ test("SAFETY: an ask answered in a column is decided in Needs you and in the lan
 
 // ---- the gathered answers (item 102c) ------------------------------------------------------------------------------------
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 /**
  * The calls the stand-in bridge has logged for `op` (member and thread chats go through it). The bridge is the worker's
  * for the whole run and this file never resets it, so its log also holds what earlier spec files in the same worker
