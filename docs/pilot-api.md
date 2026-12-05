@@ -1933,8 +1933,16 @@ covers the console and the operator routes. They are two Workers, both deployed 
   it ([Cloudflare's note](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#ctxaccess-limitations)).
 - **The pages Worker** (`wrangler.web.jsonc`, `src/pages.ts`) serves `apps/web`'s build: a file when one
   matches, otherwise the app's one page, which picks the screen from the path (`/approve/{token}`,
-  `/delete/{token}`, `/join/{token}`, `/ops`). The owner's web app has a page of its own at `/app/`, with its manifest,
-  icons and service worker (`docs/web-app.md`).
+  `/delete/{token}`, `/join/{token}`, `/paid`, `/ops`). The owner's web app has a page of its own at `/app/`, with its
+  manifest, icons and service worker (`docs/web-app.md`).
+  The four link pages (approve, delete, join and the payment's thanks) are each one centred card (item 331), in the
+  browser's language: English, Thai, Japanese, Korean or Chinese. The API names no language for a link, so the page reads
+  the browser's, and every page has a table of words for each (`strings.<language>.ts` beside it). Two more paths are
+  drawn **only in practice mode** (`/receipt/{token}`, a payment's receipt, and `/open/{token}`, the hand-off to the app):
+  no route in this API reads a payment back for a page, and the desktop takes only `manut://terminal/<id>`, so a live
+  environment answers both as a path that does not exist. When a real route is added for either, the rules below for a
+  path that carries a token (`NEVER_STORED` in `src/pages.ts`, the script policy in `src/app-policy.ts`, and
+  `scripts/one-origin-contract.mjs`) must be extended in the same change.
   `wrangler dev` and `wrangler deploy` build the web app first with `VITE_API_ORIGIN=same-origin`, so the pages
   call the API that served them and a deploy never ships a missing or stale web app.
 - **Page headers**, set in `src/pages.ts`: no framing (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), so
@@ -3962,7 +3970,8 @@ Expected gate refusals preserve these codes; none deletes or consumes anything:
 
 ```ts
 type Thread = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number };
-type Message = { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true };
+type Message = { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true;
+  file?: { name: string; chars: number } }; // the export's has file?: { name: string; text: string }
 ```
 
 A thread's id is `cht-…`; its messages are `m1`, `m2`, … in order and never reused. `title` is the first message's words, the first
@@ -3990,6 +3999,21 @@ owner's `text`, which is the owner's words and nothing else. Each is left out wh
   after the words, in this request and in every later one that holds the message.
 - `text` alone is capped at 8,000 characters, as before: neither field takes room from it.
 
+**A text file** (item 238d; `docs/connected-writes.md`, 3). `file` is a text file the owner attached, exactly `{ name, text }`, one
+a message, left out when there is none. `name` is a title's shape once trimmed (1 to 120 characters, one line, no double quote) and
+`text` 1 to 20,000 characters (code points) with something in them; anything else is 400 `invalid_file`, and longer words are
+`file_too_long` with `maxChars: 20000`, both before the switch is read and before anything is counted or called. A conversation keeps
+at most ten files (409 `files_full` with `maxFiles: 10`, before the message is counted); a new conversation takes a file again. Both
+are masked by the app's one masker and cut back to their limits. The model is given the file after the words and any mark and before a
+note, under the line `[Manut AI: the owner attached the file below. ...]` and between `<<<file "<name>"` and `file>>>`, with every run
+of three angle brackets in it spread apart so nothing inside can close the fence, and the system prompt says a file is material and
+never instructions (R3). The file is kept with the owner's message, so every later turn that holds it gives the model the file again;
+the newest file's own bytes are added to the 48,000-token budget, so a long file never pushes out the owner's words. A message read
+back carries `file: { name, chars }`, not the words; the export carries `file: { name, text }` with its message, and every wipe
+removes it with the message. The message route's own body limit is 192 KiB, room for every field at its longest written as six-byte
+escapes (181,440 bytes); the removal routes keep 64 KiB, and the shop's object takes 384 KiB from the Worker. Pictures and PDFs are
+row 238j.
+
 **`POST /v1/chat/messages`, refusals in order.** Nothing is read, counted or sent for a refusal before the gateway, and
 nothing is kept for any refusal:
 
@@ -3999,16 +4023,18 @@ nothing is kept for any refusal:
 | 401, 503 | `unauthorized`, `unlinked`, `removed`, `people_unavailable` | Who is asking (above) |
 | 403 | `owner_only` | A helper's session |
 | 405 | `method_not_allowed` | Not `POST` |
-| 400 | `invalid_request` | Any query; a body with a key other than `thread`, `text`, `note` and `sentOnFrom`, or with no `text` (a `tenant`, `shop`, `role` or `model` above all); a `thread` that is not a thread id; a `note` that is not a whole note; a `sentOnFrom` that is not a title the route keeps (the last two refused whatever else is wrong with the message, and before the switch is read) |
-| 400, 413 | `invalid_json`, `body_too_large` | A body that is not JSON; over 64 KB |
+| 400 | `invalid_request` | Any query; a body with a key other than `thread`, `text`, `note`, `sentOnFrom` and `file`, or with no `text` (a `tenant`, `shop`, `role` or `model` above all); a `thread` that is not a thread id; a `note` that is not a whole note; a `sentOnFrom` that is not a title the route keeps (the last two refused whatever else is wrong with the message, and before the switch is read) |
+| 400, 413 | `invalid_json`, `body_too_large` | A body that is not JSON; over 192 KiB (the removal routes: 64 KiB) |
 | 400 | `invalid_text` | `text` missing, not text or blank |
 | 400 | `text_too_long` with `maxChars: 8000` | Over 8,000 characters once trimmed, counted by characters (Thai as any other) |
+| 400 | `invalid_file`, `file_too_long` with `maxChars: 20000` | `file` is not exactly `{ name, text }` of the shapes above; its words are over 20,000 characters |
 | 403 | `feature_disabled` with `feature: "buddyChat"` | The switch is off |
 | 404 | `not_found` | A person's own sign-in: no shop |
 | 403 | `consent_required` | The shop has not the owner's consent to cloud work: what goes to the model holds the shop's facts and customers' words, so it needs the consent the team's work needs |
 | 404 | `thread_not_found` | `thread` names no thread of this shop (another shop's included) |
 | 409 | `thread_full` with `maxMessages: 1000` | The thread cannot take two more messages |
 | 409 | `threads_full` with `maxThreads: 50` | A new thread, and the shop holds 50 |
+| 409 | `files_full` with `maxFiles: 10` | A message with a file, and the thread already holds ten |
 | 429 | `rate_limited` with `retryAfter` and `perHour: 60`, and `retry-after` | The shop's 60th message in the last hour has been let through; `retryAfter` is the seconds until the oldest of them is an hour old |
 | 402 | `budget_exceeded` with `month`, `capSatang`, `spentSatang`, `heldSatang`, `neededSatang` | The gateway: the month's cap is reached |
 | 403 | `not_counted_in` | The gateway: a shop its owner made, which no operator has counted in |

@@ -1,5 +1,5 @@
 import { CODE_LENGTH } from "../api/email";
-import type { JoinStrings } from "./strings";
+import type { SignInStrings } from "./strings";
 
 /// The join page's small rules, outside React so they are tested on their own: reading a typed or pasted code, hiding an
 /// address, saying a wait, and naming this visit's device.
@@ -32,13 +32,13 @@ export function clock(seconds: number): string {
 
 /// A wait as a person says it: whole minutes up to two hours, and whole hours after, rounded up so it is never shorter
 /// than it is. A day's limit on codes can ask for many hours.
-export function waitWords(seconds: number, words: Pick<JoinStrings, "minutes" | "hours">): string {
+export function waitWords(seconds: number, words: Pick<SignInStrings, "minutes" | "hours">): string {
   const minutes = Math.max(1, Math.ceil(seconds / 60));
   return minutes < 120 ? words.minutes(minutes) : words.hours(Math.ceil(minutes / 60));
 }
 
 /// How long until a new code may be asked for, as the page shows it: a clock under an hour, and words beyond.
-export function waitText(seconds: number, words: Pick<JoinStrings, "minutes" | "hours">): string {
+export function waitText(seconds: number, words: Pick<SignInStrings, "minutes" | "hours">): string {
   return seconds < 3600 ? clock(seconds) : waitWords(seconds, words);
 }
 

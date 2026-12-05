@@ -1,20 +1,22 @@
-/// Every word on the join page, in one table, as the owner's pages keep theirs (approve/strings.ts). English for now; a
-/// Thai table is a second object of the same type. Sentences that hold a name or a number are functions, because Thai
-/// puts them in a different place. Copy rules from the canvas: plain words, sentence case, no exclamation marks, no emoji,
-/// no em dashes. The sign-in words are the canvas's ("States: sign-in, files and forms"), and the invite's are its people
-/// board's, without the names the page cannot know: the API names the shop and its owner only after a signed-in accept,
-/// and never the account an invite is for.
+import { linkLocale, type LinkLocale } from "../ui/locale";
+import { ja } from "./strings.ja";
+import { ko } from "./strings.ko";
+import { th } from "./strings.th";
+import { zh } from "./strings.zh";
 
-export type JoinStrings = {
-  locale: string;
-  documentTitle: string;
-  brand: string;
-  practiceMode: string;
-  /// Practice sends no email, so the page says the code aloud.
+/// Every word on the join page, in one table, as the owner's pages keep theirs (approve/strings.ts): one table for each
+/// language (strings.th.ts, .ja.ts, .ko.ts and .zh.ts beside this one), all of this type. Sentences that hold a name or a number are functions, because Thai puts them in a different
+/// place. Copy rules from the canvas: plain words, sentence case, no exclamation marks, no emoji, no em dashes. The
+/// sign-in words are the canvas's ("States: sign-in, files and forms"), and the invite's are its people board's, without
+/// the names the page cannot know: the API names the shop and its owner only after a signed-in accept, and never the
+/// account an invite is for. The endings and the checking state are the redesign's (docs/design/redesign/flows/weblinks.md,
+/// "Join link"), in the code's own words where they say what the flow says.
+
+/// What the sign-in steps say, which the join page and the owner's app (`/app/`) share. The app keeps its own words in
+/// English, so it reads this table in English only (`joinStrings("en")`).
+export type SignInStrings = {
   practiceCode: (code: string) => string;
 
-  inviteTitle: string;
-  inviteBody: string;
   emailLabel: string;
   emailHelp: string;
   sendCode: string;
@@ -45,17 +47,26 @@ export type JoinStrings = {
   failed: string;
   minutes: (n: number) => string;
   hours: (n: number) => string;
+};
+
+export type JoinStrings = SignInStrings & {
+  /// The tab's title while the page asks for the address and the code. Each ending has its own (its heading).
+  documentTitle: string;
+  practiceMode: string;
+
+  inviteTitle: string;
+  inviteBody: string;
 
   offTitle: string;
   offBody: string;
 
   signedInAs: (email: string) => string;
-  joining: string;
+  /// The card the page shows while the invite is being answered: it never goes blank.
+  checking: string;
   sessionEnded: string;
   joinFailedTitle: string;
   joinFailed: string;
   tryAgain: string;
-  trying: string;
 
   joinedTag: string;
   joinedTitle: (shop: string) => string;
@@ -63,10 +74,14 @@ export type JoinStrings = {
   nextTitle: string;
   nextBody: (email: string, shop: string) => string;
   joinedHint: string;
+  /// The owner's web app (`/app/`), where a helper can carry on from this phone or computer.
+  continueInBrowser: string;
 
-  wrongEmailTitle: (shop: string, email: string) => string;
+  /// The wrong account's heading. Who is signed in is a line of its own under it (`signedInAs`), so a heading stays one
+  /// short sentence.
+  wrongEmailTitle: (shop: string) => string;
   wrongEmailHint: (owner: string) => string;
-  wrongLineTitle: (shop: string, email: string) => string;
+  wrongLineTitle: (shop: string) => string;
   wrongLineHint: (owner: string) => string;
   switchAccount: string;
 
@@ -76,6 +91,7 @@ export type JoinStrings = {
   revokedBody: string;
   usedTitle: string;
   usedBody: string;
+  openManut: string;
   /// The shop already has its three helpers (item 237i), so the invite cannot be used now; it stays as it was.
   fullTitle: string;
   fullBody: string;
@@ -84,9 +100,7 @@ export type JoinStrings = {
 };
 
 export const en: JoinStrings = {
-  locale: "en-GB",
   documentTitle: "Join a shop",
-  brand: "Manut AI",
   practiceMode: "Practice mode. This page uses sample data and sends no email.",
   practiceCode: (code) => `Practice mode: no email was sent. Your code is ${code}.`,
 
@@ -128,12 +142,11 @@ export const en: JoinStrings = {
   offBody: "Manut AI can't sign you in with an email code yet, so this invite can't be used today. Ask the shop's owner to try again later.",
 
   signedInAs: (email) => `Signed in as ${email}`,
-  joining: "Joining the shop",
+  checking: "Checking your link…",
   sessionEnded: "Your sign-in ended before you joined. Sign in again.",
-  joinFailedTitle: "You have not joined yet",
-  joinFailed: "We could not reach Manut AI to answer the invite. Check your connection and try again.",
+  joinFailedTitle: "Couldn't check this link",
+  joinFailed: "We could not confirm whether you joined. Check your connection and try again.",
   tryAgain: "Try again",
-  trying: "Trying again",
 
   joinedTag: "Joined",
   joinedTitle: (shop) => `You've joined ${shop}.`,
@@ -142,10 +155,11 @@ export const en: JoinStrings = {
   nextTitle: "What comes next",
   nextBody: (email, shop) => `Open Manut AI on a Mac and sign in with ${email}. ${shop} is listed there, ready to open.`,
   joinedHint: "This page has signed you out, so you can close it.",
+  continueInBrowser: "Continue in the browser",
 
-  wrongEmailTitle: (shop, email) => `This invite to ${shop} is for another email address. You signed in as ${email}.`,
+  wrongEmailTitle: (shop) => `This invite to ${shop} is for another email address`,
   wrongEmailHint: (owner) => `Sign in with the address ${owner} sent the invite to, or ask ${owner} for a new one.`,
-  wrongLineTitle: (shop, email) => `This invite to ${shop} is for a LINE account. You signed in as ${email}.`,
+  wrongLineTitle: (shop) => `This invite to ${shop} is for a LINE account`,
   wrongLineHint: (owner) => `Manut AI can't sign you in with LINE yet. Ask ${owner} to invite your email address instead.`,
   switchAccount: "Switch account",
 
@@ -156,12 +170,16 @@ export const en: JoinStrings = {
   usedTitle: "This invite has already been used",
   usedBody:
     "Each invite works once. If you joined with it, open Manut AI on a Mac and sign in with that email. If not, ask the shop's owner for a new one.",
+  openManut: "Open Manut AI",
   fullTitle: "This shop already has 3 helpers",
   fullBody: "A shop can have up to 3 helpers. Ask the shop's owner to remove one, then open this link again.",
   unknownTitle: "This invite link does not work",
   unknownBody: "It may be cut short or changed. Ask the shop's owner to send it again.",
 };
 
-export function joinStrings(): JoinStrings {
-  return en;
+const TABLES: Record<LinkLocale, JoinStrings> = { en, th, ja, ko, zh };
+
+/// The table for `locale`: the person's own language (`linkLocale`), or the one a caller names.
+export function joinStrings(locale: LinkLocale = linkLocale()): JoinStrings {
+  return TABLES[locale];
 }

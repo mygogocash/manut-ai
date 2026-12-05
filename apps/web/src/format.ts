@@ -39,7 +39,8 @@ const dayKeyFormat = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
-/// 14:05
+/// 14:05, in every language. The hour and the minute are read from the parts and joined here, so a language's own pattern
+/// never changes the canvas's 24-hour time: Thai's would write "14:05 น." (the abbreviation for o'clock) after it.
 export function formatClock(iso: string, locale = "en-GB"): string {
   let format = clockFormats.get(locale);
   if (!format) {
@@ -51,7 +52,9 @@ export function formatClock(iso: string, locale = "en-GB"): string {
     });
     clockFormats.set(locale, format);
   }
-  return format.format(new Date(iso));
+  const parts = format.formatToParts(new Date(iso));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("hour")}:${part("minute")}`;
 }
 
 /// 24 November
@@ -60,6 +63,26 @@ export function formatDate(iso: string, locale = "en-GB"): string {
   if (!format) {
     format = new Intl.DateTimeFormat(locale, { timeZone: SHOP_TIME_ZONE, day: "numeric", month: "long" });
     dateFormats.set(locale, format);
+  }
+  return format.format(new Date(iso));
+}
+
+const shortDateFormats = new Map<string, Intl.DateTimeFormat>();
+
+/// 4 Dec 2026, or 4 Dec when `withYear` is false: a day on the shop's calendar for a receipt. The year is the one the locale
+/// tag's calendar counts: a Thai table passes `th-TH-u-ca-gregory`, since the canvas writes the Gregorian year in Thai too
+/// ("Buddhist year only if the system asks", the states board's Thai rules), where a bare `th-TH` would write 2569.
+export function formatShortDate(iso: string, locale = "en-GB", withYear = true): string {
+  const key = `${locale}|${withYear}`;
+  let format = shortDateFormats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, {
+      timeZone: SHOP_TIME_ZONE,
+      day: "numeric",
+      month: "short",
+      ...(withYear ? { year: "numeric" as const } : {}),
+    });
+    shortDateFormats.set(key, format);
   }
   return format.format(new Date(iso));
 }
