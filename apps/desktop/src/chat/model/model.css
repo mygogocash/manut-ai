@@ -76,7 +76,7 @@
 }
 
 .mp-h {
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.07em;
@@ -102,7 +102,7 @@
 /* keyboard focus ring for the chips and rows: 2px ink at 40%, 2px off the edge */
 .mp-chip:focus-visible,
 .mp-opt:focus-visible,
-.mp-pop .mseg button:focus-visible,
+.mp-pop .ui-mode:focus-visible,
 .mp-link:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--ink) 40%, transparent);
   outline-offset: 2px;
@@ -137,7 +137,7 @@
   padding: 0 7px;
   border-radius: var(--r-sm);
   border: 1px solid var(--line-strong);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -161,7 +161,7 @@
   margin: 0 -4px;
 }
 .mp-g {
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
   padding: 6px 6px 2px;
 }
@@ -206,11 +206,11 @@
 .mp-opt.on .mp-ck {
   visibility: visible;
 }
-.mp-pop .mseg {
+.mp-pop .ui-modes {
   margin: 4px 6px 2px;
 }
 .mp-note {
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   padding: 6px 6px 0;
 }
@@ -218,47 +218,13 @@
   border-top: 1px solid var(--line);
   margin-top: 8px;
   padding: 7px 6px 2px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .mp-link {
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--body);
   text-decoration: underline;
   text-underline-offset: 2px;
   padding: 0;
-}
-
-/* segmented control (also used by settings) */
-.mseg {
-  display: flex;
-  gap: 2px;
-  background: var(--raise);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  padding: 2px;
-}
-.mseg button {
-  flex: 1;
-  height: 22px;
-  border-radius: var(--r-sm);
-  font-size: var(--fs-11-5);
-  color: var(--muted);
-}
-.mseg button:hover:not(:disabled) {
-  color: var(--ink);
-}
-.mseg button:disabled {
-  opacity: 0.6;
-}
-.mseg button.on {
-  background: var(--seg-on);
-  color: var(--ink);
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.12);
-  opacity: 1;
-}
-.mseg.sm {
-  flex: none;
-  width: 200px;
 }

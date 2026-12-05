@@ -165,12 +165,9 @@
   --py-box: 2px;
 
   /* The type scale for the whole interface (item 303). Steps --fs-11 through --fs-17 and --ui-scale live in
-     @manut/ui-kit/type-scale.css (imported above) so desktop, phone and web share one scale; only desktop's legacy
-     steps under 11px remain here. Write `var(--fs-12)`, never `12px`; src/theme/typeScale.test.ts fails on literals. */
-  --fs-9: calc(9px * var(--ui-scale));
-  --fs-9-5: calc(9.5px * var(--ui-scale));
-  --fs-10: calc(10px * var(--ui-scale));
-  --fs-10-5: calc(10.5px * var(--ui-scale));
+     @manut/ui-kit/type-scale.css (imported above) so desktop, phone and web share one scale. Write `var(--fs-12)`, never
+     `12px`; src/theme/typeScale.test.ts fails on literals. Nothing on the desktop is under 12px (item 281,
+     typeFloor.test.ts), so no step below --fs-12 is used here and none is defined. */
 
   /* shape + type */
   --r: var(--rad);
