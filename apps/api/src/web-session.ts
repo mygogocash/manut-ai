@@ -448,7 +448,7 @@ export async function webSessionRoute(request: Request, url: URL, env: WebSessio
 /// The refusal for a request this app's page did not make, or null. The header is needed on every route, reads included,
 /// so no plain link or form can reach one; a request that names its origin must name this one; and a change must name
 /// it, as every browser does on a POST or PUT.
-function fromThisApp(request: Request, url: URL): Response | null {
+export function fromThisApp(request: Request, url: URL): Response | null {
   if (request.headers.get(WEB_HEADER) !== "1") return answer({ error: "csrf_required" }, 403);
   const origin = request.headers.get("origin");
   if (origin !== null && origin !== url.origin) return answer({ error: "origin_forbidden" }, 403);
@@ -940,10 +940,17 @@ async function accountDeletion(request: Request, url: URL, env: WebSessionEnv, j
   const body = parsed.value;
   if (!isRecord(body) || !hasExactly(body, ["owned"])) return answer({ error: "invalid_request" }, 400);
   const cookies: string[] = [];
-  const response = await withPersonSession(env, jar, cookies, (access) => {
-    const del = inner(url, "/v1/account/deletion", "POST", access, body);
-    return accountRoute(del.request, del.url, env);
-  });
+  let response: Response | null;
+  try {
+    response = await withPersonSession(env, jar, cookies, (access) => {
+      const del = inner(url, "/v1/account/deletion", "POST", access, body);
+      return accountRoute(del.request, del.url, env);
+    });
+  } catch {
+    // The sign-in may have been rotated just before AUTH failed: the new cookies must reach the browser, or its old
+    // grant is already spent and the next try answers signed_out although nothing was deleted.
+    return answer({ error: "web_unavailable" }, 503, cookies);
+  }
   if (!response) return signedOut(env, jar);
   const result = await jsonOf(response);
   if (response.ok) return answer(result, response.status, clearAll(jar));

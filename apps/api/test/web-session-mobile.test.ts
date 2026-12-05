@@ -318,6 +318,55 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     expect(chatLimited.status).toBe(429);
   });
 
+  it("refuses a cross-site web request before it is charged to the ingress bucket", async () => {
+    const ip = freshIp();
+    const raw = async (headers: Record<string, string>): Promise<Response> => {
+      const context = createExecutionContext();
+      const response = await worker.fetch(new Request(`${API}/v1/web/chat/threads?shop=pilot%3Ax`, {
+        headers: { "cf-connecting-ip": ip, ...headers },
+      }), bindings, context);
+      await waitOnExecutionContext(context);
+      return response;
+    };
+    // Far more than the bucket holds: none of these may count against the person's own source group.
+    for (let i = 0; i < 70; i++) expect((await raw({})).status).toBe(403);
+    const browser = new Browser();
+    expect((await browser.send("GET", "/v1/web/chat/threads?shop=pilot%3Ax", undefined, { ip })).status).toBe(401);
+  });
+
+  it("answers a limiter failure on a web route with 503 and no-store", async () => {
+    const browser = new Browser();
+    const missing = await browser.send("GET", "/v1/web/chat/threads?shop=pilot%3Ax", undefined,
+      { env: { ...bindings, CHAT_LIMITER: undefined } as unknown as Env });
+    expect([missing.status, missing.body]).toEqual([503, { error: "rate_limit_unavailable" }]);
+    const throwing = await browser.send("GET", "/v1/web/chat/threads?shop=pilot%3Ax", undefined,
+      { env: { ...bindings, CHAT_LIMITER: { limit: () => Promise.reject(new Error("down")) } } as unknown as Env });
+    expect([throwing.status, throwing.body]).toEqual([503, { error: "rate_limit_unavailable" }]);
+  });
+
+  it("keeps the refreshed cookies when account deletion fails before it starts", async () => {
+    const browser = new Browser();
+    expect((await browser.signIn(address())).status).toBe(200);
+    browser.jar.delete(ACCESS_COOKIE);
+    // AUTH answers the refresh, then rejects whatever the deletion asks next.
+    const real = bindings.AUTH;
+    const flaky = {
+      ...bindings,
+      AUTH: {
+        idFromName: (name: string) => real.idFromName(name),
+        get: (id: DurableObjectId) => {
+          const stub = real.get(id);
+          return { fetch: (request: Request) => new URL(request.url).pathname === "/refresh" ? stub.fetch(request)
+            : Promise.reject(new Error("auth down")) };
+        },
+      },
+    } as unknown as Env;
+    const failed = await browser.send("POST", "/v1/web/account/deletion", { owned: [] }, { env: flaky });
+    expect([failed.status, failed.body]).toEqual([503, { error: "web_unavailable" }]);
+    expect(failed.cookies.some((line) => line.startsWith(`${ACCESS_COOKIE}=`))).toBe(true);
+    expect(failed.cookies.some((line) => line.startsWith(`${SIGN_IN_COOKIE}=`))).toBe(true);
+  });
+
   it("refuses non-JSON mutation bodies with 415 json_required, no-store and zero CORS headers", async () => {
     for (const [method, path] of [
       ["POST", "/v1/web/chat/messages"],

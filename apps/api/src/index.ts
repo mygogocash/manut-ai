@@ -54,7 +54,7 @@ import { TenantObject } from "./tenant-object";
 import { testWorker } from "./test-origin";
 import { isValidCompanyId, isValidSharedItemId, isValidTenant, GRANTS } from "./companies";
 import { workersAdminRoute } from "./workers";
-import { isWebChatPath, WEB_ACCOUNT_DELETION_PATH, webSessionRoute } from "./web-session";
+import { fromThisApp, isWebChatPath, WEB_ACCOUNT_DELETION_PATH, webSessionRoute } from "./web-session";
 
 export { ApnsTokenObject, AuthObject, CompanyObject, CredObject, HookIndexObject, HookObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
 
@@ -325,20 +325,22 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   else if (relay) binding = relay.role === "socket" ? env.RELAY_HOST_LIMITER : env.RELAY_PHONE_LIMITER;
   else return null;
 
-  if (!binding || !key) return json({ error: "rate_limit_unavailable" }, 503);
+  // The web contract: every answer under /v1/web/ is no-store, the limiter's own failures included.
+  const noStore = pathname.startsWith("/v1/web/") ? { "cache-control": "no-store" } : {};
+  if (!binding || !key) return Response.json({ error: "rate_limit_unavailable" }, { status: 503, headers: noStore });
   try {
     const { success } = await binding.limit({ key });
     if (success === true) return null;
     if (success === false) {
       return Response.json({ error: "rate_limited" }, {
         status: 429,
-        headers: { "retry-after": "60", ...(pathname.startsWith("/v1/web/") ? { "cache-control": "no-store" } : {}) },
+        headers: { "retry-after": "60", ...noStore },
       });
     }
   } catch {
     // No request data or error text is logged: failure denies work safely.
   }
-  return json({ error: "rate_limit_unavailable" }, 503);
+  return Response.json({ error: "rate_limit_unavailable" }, { status: 503, headers: noStore });
 }
 
 type RequestContext =
@@ -816,6 +818,12 @@ export default {
     // Before the limits, so a request another site makes a browser send never spends that visitor's bucket.
     const typeDenial = jsonBodyRefusal(request, url.pathname);
     if (typeDenial) return typeDenial;
+    // Likewise for the web app's browser checks: a cross-site request with no header must not fill a bucket that the
+    // person's own page shares (webSessionRoute runs the same check again, which is cheap and keeps it self-contained).
+    if (url.pathname.startsWith("/v1/web/")) {
+      const notThisApp = fromThisApp(request, url);
+      if (notThisApp) return notThisApp;
+    }
     const rateDenial = await ingressRateGate(request, url.pathname, env);
     if (rateDenial) return rateDenial;
     const adminDenial = adminGate(request, url.pathname, env, ctx);
