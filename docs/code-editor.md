@@ -1835,7 +1835,9 @@ thing it starts is the lane's preview, when the person presses Start.
   the tests.") says what the owner's own view is, which the app does not have (the row above says Lacks), so it is not drawn.
 - **What it does not know.** A lane's events are of this run: after a restart the lane starts again, and the pane with it, unless
   the terminal helper kept the lane (item 267): its replay brings the events back, the last test run with them, and Tests says that
-  run finished before the lane was taken up again, since the replay keeps no time. The same holds after a reconnect in the same run.
+  run finished before the lane was taken up again, since the replay keeps no time (a replayed turn's end leaves the finish time
+  unknown, so the row shows the last message's time). The same holds after a reconnect in the same run. A lane whose history
+  passed the helper's 16 MiB limit is replayed without its history: it runs without history, and its Tests pane has no restored run.
   After the agent's own rewind of the last message (not Rewind), the chat drops that turn and its files stay where they were,
   so the list holds what the chat still holds. A subagent's own edits come as `subagent` events, not `tool.diff`, and are not
   listed.

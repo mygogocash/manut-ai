@@ -15,3 +15,7 @@ export function KeptHistory({ stop, resume, reconnecting }: { stop(): void; resu
     <button type="button" className="ss-restart" onClick={resume} data-testid="session-kept-resume">{t("resume.resume")}</button>
   </div>;
 }
+
+/** Whether the chat box shows a Stop for the turn the row holds. While the shell reconnects (item 267) the lane takes no input, a
+ *  Stop included, so a Stop the box drew would press into nothing; it comes back with the replay, or with the row's own Stop. */
+export const boxStops = (turning: boolean, reconnecting?: boolean): boolean => turning && !reconnecting;

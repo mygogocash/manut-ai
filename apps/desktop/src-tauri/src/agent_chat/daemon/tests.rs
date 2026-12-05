@@ -1325,3 +1325,65 @@ fn item_267_without_a_reconnect_the_lane_says_at_once_that_it_runs_without_histo
         other.close(&r.id);
     }
 }
+
+/// A client whose connection has already ended, as one the helper hung up on before the app used it.
+fn ended_client() -> Arc<Client> {
+    let (app, helper) = std::os::unix::net::UnixStream::pair().unwrap();
+    let client = Client::from_stream(app).unwrap();
+    drop(helper);
+    until("the connection to end", || !client.alive());
+    client
+}
+fn lost_state(home: &Path) -> Arc<Mutex<State>> {
+    let seed = Seed::new("claude", home, None, None, false, "s270").unwrap().with_account(&[]);
+    Arc::new(Mutex::new(State::new(seed, true).unwrap().0))
+}
+
+/// Item 267 review: a lane the helper released to another attach (a `detach` frame) is never one to reconnect, even when the
+/// connection also ends while that is delivered; a lane that merely lost its connection is.
+#[test]
+fn item_267_a_lane_the_helper_released_is_not_reconnected_when_the_connection_ends_too() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("released");
+    let client = ended_client();
+    client.on_end_once(|| {});
+    assert!(client.watched() && !client.alive());
+    for (output, lost) in [(LaneOut::Released, false), (LaneOut::Unavailable, true)] {
+        let seen: Seen = Arc::new(Mutex::new(vec![]));
+        let state = lost_state(&home.0);
+        receive(&state, &collect(seen.clone()), &client, "x", output);
+        assert_eq!(state.lock().unwrap().lost, lost);
+        let kept = kept_events(&seen);
+        assert_eq!(kept.last().unwrap()["reconnecting"] == true, lost, "{kept:?}");
+    }
+}
+
+/// Item 267 review: a connection that ends after a lane attaches and before the lane is listed has already run its one reconnect
+/// hook against an empty list. Listing the lane asks again, so the row does not say "reconnecting" with nothing ever coming.
+#[test]
+fn item_267_a_connection_that_ended_before_its_lane_was_listed_still_reconnects_it() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("unlisted");
+    let helper = crate::term_daemon::terminals::TestHelper::new();
+    let first = helper.connect();
+    let chats = ChatSessions::new();
+    *chats.redial_window.lock().unwrap() = Some(Duration::from_millis(100));
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(first.clone(), || None));
+    let live: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &first, &home.0, "s271", "IFS= read -r init; : > ready; exec sleep 30", live.clone());
+    home.wait("ready");
+    let record = chats.remote.lock().unwrap().get(&id).unwrap().record.clone();
+    // the lane's connection ended, and was told so, before the lane reached the list
+    let dead = ended_client();
+    let (state, seen) = (lost_state(&home.0), Arc::new(Mutex::new(vec![])));
+    state.lock().unwrap().lost = true;
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(dead.clone(), || None));
+    chats.publish(77, Remote { record, client: dead, state: state.clone(), sink: collect(seen.clone()) });
+    until("the lane to be taken up or given up", || !state.lock().unwrap().lost);
+    until("the row to say it runs without history", || kept_events(&seen).last().is_some_and(|e| e["history_missing"] == true && e.get("reconnecting").is_none()));
+    chats.close_all();
+    let other = helper.connect();
+    for r in other.list().unwrap() {
+        other.close(&r.id);
+    }
+}

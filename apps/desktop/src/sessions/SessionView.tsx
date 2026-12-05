@@ -33,7 +33,7 @@ import { getHost } from "./host";
 import { fgName, TermRowMark } from "./TermRowMark";
 import { terminalMark, TerminalStateMark } from "./terminalState";
 import { SessionFace } from "./SessionFace";
-import { KeptHistory } from "./KeptHistory";
+import { boxStops, KeptHistory } from "./KeptHistory";
 import { agentDef, agentLabel, asksFirst, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec, isShell } from "./agents";
 import { pickTitle } from "./titles";
 import { t as tr, tx, type Key } from "../i18n";
@@ -242,7 +242,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
       <Composer
         key={chatKey}
         bot={bot}
-        running={!!chat?.turn}
+        running={boxStops(!!chat?.turn, rec.reconnecting)}
         asking={asksIn(s, chatKey).length > 0}
         offline={rec.status !== "running" || !!rec.historyMissing}
         offlineText={offlineText}

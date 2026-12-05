@@ -177,9 +177,10 @@ export function noteLane(lane: LaneRecord, ev: LaneEvent, now: number, where?: L
       // chat did not come back, and its line says so
       return lane.revertedAt === undefined ? lane : { ...lane, revertedAt: undefined, revertedFiles: undefined, backAt: now };
     case "turn.end": {
-      // A replayed end keeps no time (item 267), so it leaves the one the lane had: the row then says the last message's time,
-      // which is near it, and never that a turn from before the restart ended just now.
-      const endedAt = ev.replay === true ? lane.endedAt : now;
+      // A replayed end has no time of its own (item 267), and the one the lane had belongs to an earlier turn, so it is made unknown:
+      // the row then says the last message's time, which is near it, and never that a turn from before the restart ended just now,
+      // nor an earlier turn's end beside this turn's state.
+      const endedAt = ev.replay === true ? undefined : now;
       // a run still in flight when its turn ended (Stop) has no end that counts, and no command is in flight after it
       if (Object.keys(lane.steps).length === 0 && lane.shells === undefined && lane.edited === undefined) {
         return lane.endedAt === endedAt ? lane : { ...lane, endedAt };

@@ -781,14 +781,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         return;
       }
       // A reconnect (item 267) says so first, and its replay's own `session.kept` then clears it, or a plain one if it failed.
-      const reconnecting = ev.history_missing === true && ev.reconnecting === true;
-      patchRec(id, { daemonKept: true, historyMissing: ev.history_missing === true || undefined, reconnecting: reconnecting || undefined, paused: undefined });
+      // A replay that follows a reconnect keeps the row offline until its `session.live`: between the two the chat box would take a
+      // message that `input` refuses and marks as not sent. A reconnect that failed says history_missing again, which ends it here.
+      const holding = rec(id)?.reconnecting === true && ev.history_missing !== true;
+      const reconnecting = (ev.history_missing === true && ev.reconnecting === true) || holding;
+      patchRec(id, { daemonKept: true, historyMissing: ev.history_missing === true || holding || undefined, reconnecting: reconnecting || undefined, paused: undefined });
       // an issue lane taken up again that the helper says is idle has no first turn to end: its place is back (item 259)
       if (ev.idle === true) giveBack(id);
       return;
     }
     if (ev.event === "session.live") {
       proc.replaying = false;
+      // the replay of a reconnect is over: the row is live again and takes input (item 267)
+      if (rec(id)?.reconnecting) patchRec(id, { historyMissing: undefined, reconnecting: undefined });
       // Only asks that survived the replay belong in the bounded table. Historical asks must never evict a waiting ask.
       const key = keys.get(id);
       if (key) {

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createStore, type BridgeLike } from "../state/store";
 import { createSessions } from "./sessions";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
-import { KeptHistory } from "./KeptHistory";
+import { boxStops, KeptHistory } from "./KeptHistory";
 import { MockHost, type ChatEvent } from "./host";
 import type { AgentId } from "./agents";
 import { buildResume, parseResume, type SavedMsg, type SavedSession } from "../app/resume";
@@ -279,6 +279,8 @@ test("item 267: a lane whose connection ended says it is reconnecting, takes no 
   expect(t.calls().filter((c) => c.op === "chat.close")).toEqual([]);
   // the replay on the new connection: its own `session.kept`, then the lane's events again and `session.live`
   t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  // still offline while the replay runs: the chat box takes nothing until `session.live`
+  expect(t.sessions.getState().list[0]).toMatchObject({ historyMissing: true, reconnecting: true });
   for (const ev of lines) t.host.keptEvent(hostId, { ...ev, replay: true });
   t.host.keptEvent(hostId, { event: "session.live" });
   const row = t.sessions.getState().list[0]!;
@@ -291,6 +293,12 @@ test("item 267: a lane whose connection ended says it is reconnecting, takes no 
   // the message typed while it reconnected stays the person's to send: nothing sends it by itself when the lane is live again
   expect(t.calls().filter((c) => c.op === "chat.start")).toHaveLength(1);
   expect(t.inputs()).toEqual([]);
+});
+
+test("item 267: the chat box draws no Stop while the row reconnects, and does for a live turn", () => {
+  expect(boxStops(true, true)).toBe(false);
+  expect(boxStops(true, undefined)).toBe(true);
+  expect(boxStops(false, undefined)).toBe(false);
 });
 
 test("item 267: a reconnect that fails leaves the lane running without history, with its Stop and Resume", async () => {

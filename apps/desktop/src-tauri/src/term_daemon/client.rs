@@ -33,7 +33,11 @@ pub enum LaneOut {
     Data(Stream, Vec<u8>),
     ReplayEnd { complete: bool },
     Exit(Option<i32>),
+    /// The connection ended under the lane.
     Unavailable,
+    /// The helper let this lane go to another attach (a `detach` frame). Said apart from [`LaneOut::Unavailable`] because a
+    /// connection that happens to end while this is delivered must still not make the lane one to reconnect (item 267).
+    Released,
 }
 type LaneSink = Arc<Mutex<Box<dyn FnMut(LaneOut) + Send>>>;
 type Reply = mpsc::SyncSender<Result<Message, String>>;
@@ -565,7 +569,7 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                     }
                     Message::Detach { id } => {
                         let lane = inner.lanes.lock().unwrap().remove(&id);
-                        if let Some(sink) = lane { (sink.lock().unwrap())(LaneOut::Unavailable); }
+                        if let Some(sink) = lane { (sink.lock().unwrap())(LaneOut::Released); }
                         inner.sinks.lock().unwrap().remove(&id);
                     }
                     Message::Error { .. } => {

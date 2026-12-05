@@ -681,7 +681,7 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
                 }
             }
         }
-        LaneOut::Unavailable => {
+        LaneOut::Unavailable | LaneOut::Released => {
             state.replaying = false;
             state.history_missing = true;
             state.pending.clear();
@@ -689,8 +689,9 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
             state.history.clear();
             // The whole connection ended, and the lanes' reconnect waits for that end (item 267): the row says it is reconnecting,
             // and takes no input meanwhile, as one without history takes none. The reconnect then replays it or, failing, says it
-            // runs without history. A lane the helper let go of alone, on a connection that still serves, says so at once.
-            if !client.alive() && client.watched() {
+            // runs without history. A lane the helper let go of (`Released`) says so at once, whatever became of the connection
+            // meanwhile: it is another attach's now, and taking it up again would be a second reader of one lane.
+            if matches!(output, LaneOut::Unavailable) && !client.alive() && client.watched() {
                 state.lost = true;
                 reconnecting(sink);
             } else {
@@ -789,6 +790,24 @@ impl ChatSessions {
                 }
             });
         });
+    }
+
+    /// Puts a lane in the list under the page's id and asks for its connection's reconnect (item 267). The connection can end
+    /// between the lane's attach and this insert: its end then marked the lane lost and ran the one hook before the lane was in
+    /// the list, so that reconnect found nothing and the row would say "reconnecting" for good. Asking again once the lane is
+    /// listed covers it; a reconnect that has nothing lost to take up returns at once, and they run one at a time.
+    fn publish(&self, id: u32, remote: Remote) {
+        let client = remote.client.clone();
+        self.watch(&client);
+        self.remote.lock().unwrap().insert(id, remote);
+        if !client.alive() {
+            let me = self.me.clone();
+            thread::spawn(move || {
+                if let Some(chats) = me.upgrade() {
+                    chats.reconnect_lanes(&client);
+                }
+            });
+        }
     }
 
     /// The lanes' reconnect (item 267): after the connection `dead` ended, reaches the same helper again ([`Backend::redial`],
@@ -970,16 +989,7 @@ impl ChatSessions {
             return Some(Err(e));
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.watch(&client);
-        self.remote.lock().unwrap().insert(
-            id,
-            Remote {
-                record,
-                client,
-                state,
-                sink,
-            },
-        );
+        self.publish(id, Remote { record, client, state, sink });
         Some(Ok(id))
     }
 
@@ -1080,16 +1090,7 @@ impl ChatSessions {
         emit(&sink, first_events);
         emit(&sink, vec![ev("session.live", json!({}))]);
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.watch(&client);
-        self.remote.lock().unwrap().insert(
-            id,
-            Remote {
-                record,
-                client,
-                state,
-                sink,
-            },
-        );
+        self.publish(id, Remote { record, client, state, sink });
         Ok(id)
     }
 

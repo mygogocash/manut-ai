@@ -163,7 +163,8 @@ describe("what a lane learns from its events", () => {
     expect(live.run?.replayed).toBeUndefined();
     expect(laneTests(live).last?.replayed).toBeUndefined();
     expect(live.endedAt).toBe(1_002);
-    expect(noteLane(live, { event: "turn.end", outcome: "done", replay: true }, 9_999).endedAt).toBe(1_002);
+    // a replayed end after a live one (a reconnect) leaves no time, never the earlier turn's, and never the read time
+    expect(noteLane(live, { event: "turn.end", outcome: "done", replay: true }, 9_999).endedAt).toBeUndefined();
   });
 
   it("ends a run the turn ended on, and ignores that run's late end", () => {
