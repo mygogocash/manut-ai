@@ -192,6 +192,7 @@ export function ShopsView({ shops, list, online, onOpen, onRefused }: {
         onBack={() => setSelected(null)}
         onOpen={(next) => onOpen(chosen.tenant, next)}
         onRefused={onRefused}
+        onReloadShop={list.reload}
       />
     );
   }

@@ -100,9 +100,10 @@ async function drawnFully(seen: { pending: () => number }) {
   });
 }
 
-async function openConsole() {
+async function openConsole(setup?: (fake: PilotApi) => Promise<unknown>) {
   signedIn();
   const fake = fakeApi();
+  await setup?.(fake);
   const words = await customerWords(fake);
   const seen = watched(fake);
   renderWithApi(<OpsConsole />, seen.api);
@@ -188,6 +189,19 @@ describe("the operator console draws no customer's name and no message text", ()
       expect(screen.getByRole("tab", { name }).getAttribute("aria-selected"), name).toBe("true");
       expect(leaksIn(drawn(), words), name).toEqual([]);
     }
+  }, 30_000);
+
+  it("on the First week tab of a shop made from a template, which the other shops do not have", async () => {
+    // The tab holds the owner's answers to the questions the template asks, which are the shop's own record and stay; no customer's
+    // word may come in beside them.
+    const { words, seen, nav } = await openConsole((fake) => fake.createShop({ name: "Sabai Snacks", ownerName: "Dao", template: "food" }));
+    fireEvent.click(await within(nav).findByRole("button", { name: "Sabai Snacks" }));
+    await drawnFully(seen);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([...SHOP_TABS, "First week"]);
+    fireEvent.click(screen.getByRole("tab", { name: "First week" }));
+    await drawnFully(seen);
+    expect(screen.getByRole("tab", { name: "First week" }).getAttribute("aria-selected")).toBe("true");
+    expect(leaksIn(drawn(), words)).toEqual([]);
   }, 30_000);
 
   it("on the pages that read words beside their figures, which still show what is not a customer's", async () => {

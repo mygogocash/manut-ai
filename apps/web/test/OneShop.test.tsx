@@ -727,10 +727,15 @@ describe("the approvals waiting, one row each", () => {
     const listActions = vi.fn().mockResolvedValueOnce([waiting(OLDER, FAILED)]).mockReturnValueOnce(slow.promise);
     const retryOwnerCard = vi.fn().mockResolvedValueOnce(SENT_NOW);
     show(reads({ listActions, retryOwnerCard }), { shop: LINKED });
-    const send = await screen.findByRole("button", { name: "Send the card again" });
+    const heldSend = deferred<OwnerCard>();
+    retryOwnerCard.mockReturnValueOnce(heldSend.promise);
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    await waitFor(() => expect(retryOwnerCard).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(listActions).toHaveBeenCalledTimes(2));
-    fireEvent.click(send);
+    await act(async () => {
+      heldSend.resolve(SENT_NOW);
+    });
     await screen.findByText("Card sent to Fon on LINE at 14:00.");
 
     await act(async () => {
@@ -818,6 +823,20 @@ describe("the approvals waiting, one row each", () => {
     expect(waitingRows()).toEqual([["Waiting since 12:00 · link works until 5 December 12:00", "Card sent to Fon on LINE at 14:00."]]);
     expect(screen.queryByRole("button", { name: /^Send the card/ })).toBeNull();
     expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the first send of a card once Refresh shows the owner linked, which the shop record said not a moment before", async () => {
+    // The owner links LINE while this page is open. The reply has no card yet, and the page was given a shop with no owner link, so it
+    // offers nothing; Refresh asks the Shops page to read the record again, and the send appears when the record says linked.
+    const onReloadShop = vi.fn();
+    const { rerender } = show(reads({ listActions: vi.fn(async () => [waiting(OLDER)]) }), { onReloadShop });
+    await screen.findByText(/Waiting since/);
+    expect(screen.queryByRole("button", { name: /^Send the card/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(onReloadShop).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /^Send the card/ })).toBeNull();
+    rerender({ shop: LINKED, onReloadShop });
+    expect(await screen.findByRole("button", { name: "Send the card" })).toBeTruthy();
   });
 
   it("lets a read of the card mid-push, asked after the press, land after the answer without taking the card back", async () => {

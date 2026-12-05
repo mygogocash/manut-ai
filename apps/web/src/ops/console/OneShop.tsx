@@ -62,13 +62,16 @@ function memberState(team: Team, member: WorkerMember): { label: string; classNa
 /// own card again, to the owner, where it may not have arrived (`WaitingReplies`, the owner's choice of 5 Dec 2026). Each fact is
 /// read by itself, so a slow or failed one never hides another, and a fact is a bar while it is read and "Could not be read" when it
 /// could not be, never a zero or an OK that nobody said.
-export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
+export function OneShop({ shop, online, onBack, onOpen, onRefused, onReloadShop }: {
   shop: Shop;
   online: boolean;
   onBack: () => void;
   /// Opens another of the console's pages on this shop.
   onOpen: (page: ShopPage) => void;
   /// The API refused the key: the console draws nothing more.
+  /// Reads the shop record again. Refresh asks for it with the rest because the owner may have linked LINE while this page was open,
+  /// and the first send of a card is offered only for an owner linked on the record this page was given.
+  onReloadShop?: () => void;
   onRefused: () => void;
 }) {
   const api = useApi();
@@ -223,6 +226,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   }, [teamIsPaused]);
 
   function refresh() {
+    onReloadShop?.();
     routines.reload();
     usage.reload();
     actions.reload();
