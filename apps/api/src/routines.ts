@@ -669,10 +669,13 @@ export async function replyUnderAllowance(env: RoutineEnv, tenant: string, routi
     subject: { routineId, taskId, actionId, messageId, allowanceId: allowance.id }, outcome: "approved" });
   // Manut's feed counts the night's replies the owner's allowance sent, one line a night for each routine (update-store.ts,
   // `merge`): how many, and the routine by its id. Never the customer, the order or the words, which stay in the reply's
-  // own record. It never throws, so the reply above stands whatever happens to the post.
-  const nowMs = Date.now();
-  await postUpdate(env, tenant, { kind: "night.replied", member: "nam", at: nowMs, opens: { routine: routineId },
-    params: { routineId, count: 1 }, merge: `night:${routineId}:${nightOf(nowMs)}` });
+  // own record. It never throws, so the reply above stands whatever happens to the post. Only a reply the send confirmed
+  // is counted: one that failed or whose end is unknown stays in its action's own state, not in "answered".
+  if (confirmed) {
+    const nowMs = Date.now();
+    await postUpdate(env, tenant, { kind: "night.replied", member: "nam", at: nowMs, opens: { routine: routineId },
+      params: { routineId, count: 1 }, merge: `night:${routineId}:${nightOf(nowMs)}` });
+  }
   return { result: "sent", actionId, confirmed };
 }
 

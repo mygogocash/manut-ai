@@ -133,6 +133,8 @@ export class TenantObject extends DurableObject {
         console.error("tenant alarm job failed", job.name, errorCode(error));
       }
     }
+    // A job can post to Manut's feed too (an expired model hold that takes the month past 80%), and no request follows it.
+    if (takeUnheard(this.ctx.storage.kv)) this.feed.touch();
     await this.arm();
   }
 
@@ -159,7 +161,7 @@ export class TenantObject extends DurableObject {
   /// a producer deep in another store needs no way to the feed of its own.
   override async fetch(request: Request): Promise<Response> {
     const response = await this.route(request);
-    if (takeUnheard()) this.feed.touch();
+    if (takeUnheard(this.ctx.storage.kv)) this.feed.touch();
     return response;
   }
 

@@ -150,6 +150,42 @@ describe("the store", () => {
     expect((await post(shop.tenant, { ...budget, at: at + 2_000_000 })).body).toEqual({ posted: false });
   });
 
+  it("places a counted post again by its newest time, and never by an older one recorded late", async () => {
+    const { shop, owner } = await ownedShop();
+    const at = Date.UTC(2026, 11, 5, 15, 0, 0);
+    const night = { kind: "night.replied", member: "nam", opens: { routine: "rt-a" }, params: { routineId: "rt-a", count: 1 },
+      merge: "night:rt-a:2026-12-05" };
+    await post(shop.tenant, { ...night, at });
+    await post(shop.tenant, jobDone(at + 120_000, "worker-task-later"));
+    // A reply recorded after the job but from before it is counted where its night's post already stands.
+    await post(shop.tenant, { ...night, at: at + 60_000 });
+    let posts = (await feed(owner)).body.posts;
+    expect(posts.map((one) => one.kind)).toEqual(["job.done", "night.replied"]);
+    expect(posts[1]).toMatchObject({ at: new Date(at + 60_000).toISOString(), params: { count: 2 } });
+    await post(shop.tenant, { ...night, at: at + 180_000 });
+    await post(shop.tenant, { ...night, at: at + 150_000 });
+    posts = (await feed(owner)).body.posts;
+    expect(posts.map((one) => one.kind)).toEqual(["night.replied", "job.done"]);
+    expect(posts[0]).toMatchObject({ at: new Date(at + 180_000).toISOString(), params: { count: 4 } });
+  });
+
+  it("keeps a once-key only when its post was written, so a post a broken record refused is tried again", async () => {
+    const { shop, owner } = await ownedShop();
+    const budget = { kind: "budget.near", member: "manut", at: Date.UTC(2026, 11, 5), opens: { page: "budget" },
+      params: { percent: 80, month: "2026-12" }, once: "budget:2026-12" };
+    const record = `updates:${enc(shop.tenant)}`;
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+      state.storage.kv.put(record, [null]);
+    });
+    expect((await post(shop.tenant, budget)).body).toEqual({ posted: false });
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+      expect(state.storage.kv.get(`updates-once:${enc(shop.tenant)}`)).toBeUndefined();
+      state.storage.kv.delete(record);
+    });
+    expect((await post(shop.tenant, budget)).body).toEqual({ posted: true });
+    expect((await feed(owner)).body.posts.map((one) => one.kind)).toEqual(["budget.near"]);
+  });
+
   it("goes out with the shop's export and is gone after its wipe", async () => {
     const { shop } = await ownedShop();
     await post(shop.tenant, jobDone(Date.now(), "worker-task-x"));
@@ -295,6 +331,26 @@ describe("the producers", () => {
     // Resumed and paused again, the new pause is reminded of once more when its own 24 hours are over.
     expect((await asSession(owner, "POST", "/v1/team/resume", {})).status).toBe(200);
     expect((await asSession(owner, "POST", "/v1/team/pause", {})).status).toBe(200);
+    expect((await feed(owner)).body.posts).toHaveLength(1);
+  });
+
+  it("still reminds once of a long pause that was resumed before anyone read the feed", async () => {
+    const { shop, owner } = await ownedShop();
+    expect((await asSession(owner, "POST", "/v1/team/pause", {})).status).toBe(200);
+    const since = Date.now() - PAUSED_REMINDER_MS - 2 * 3_600_000;
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+      const key = routineStateKey(shop.tenant);
+      const setup = state.storage.kv.get<{ team: Record<string, unknown> }>(key)!;
+      state.storage.kv.put(key, { ...setup, team: { ...setup.team, since: new Date(since).toISOString() } });
+    });
+    expect((await asSession(owner, "POST", "/v1/team/resume", {})).status).toBe(200);
+    const posts = (await feed(owner)).body.posts;
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ kind: "team.paused_long", params: { hours: 26 } });
+    expect(Date.parse(posts[0]!.at) - since).toBe(PAUSED_REMINDER_MS);
+    // A short pause resumed says nothing.
+    expect((await asSession(owner, "POST", "/v1/team/pause", {})).status).toBe(200);
+    expect((await asSession(owner, "POST", "/v1/team/resume", {})).status).toBe(200);
     expect((await feed(owner)).body.posts).toHaveLength(1);
   });
 

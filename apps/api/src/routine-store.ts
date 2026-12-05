@@ -407,7 +407,8 @@ const WRITES: Readonly<Record<string, Write>> = {
     if (typeof body.paused !== "boolean" || !isTime(body.nowMs)) return refuse(400, "invalid_request");
     const state = readState(kv, tenant);
     if (state.team.paused === body.paused) return ok({ team: state.team });
-    state.team = { ...state.team, paused: body.paused, since: body.paused ? iso(body.nowMs) : null };
+    if (!body.paused) remindPause(kv, tenant, state.team.since, body.nowMs);
+    state.team ={ ...state.team, paused: body.paused, since: body.paused ? iso(body.nowMs) : null };
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: body.paused ? "team.paused" : "team.resumed", subject: {}, outcome: "ok" });
     return ok({ team: state.team });
@@ -581,8 +582,14 @@ export const PAUSED_REMINDER_MS = 24 * 60 * 60 * 1000;
 /// at its 24th hour to post from, and the feed is where the reminder is read, so the read is when it is looked for.
 export function pausedReminder(kv: SyncKvStorage, tenant: string, nowMs: number): void {
   const { team } = readState(kv, tenant);
-  if (!team.paused || team.since === null) return;
-  const since = Date.parse(team.since);
+  if (team.paused) remindPause(kv, tenant, team.since, nowMs);
+}
+
+/// The reminder for a pause that began at `sinceIso`, if it has lasted 24 hours by `nowMs`. Resume calls it too, before it
+/// forgets when the pause began, so a long pause that ends before anyone reads the feed still leaves its one reminder.
+function remindPause(kv: SyncKvStorage, tenant: string, sinceIso: string | null, nowMs: number): void {
+  if (sinceIso === null) return;
+  const since = Date.parse(sinceIso);
   if (Number.isNaN(since) || nowMs - since < PAUSED_REMINDER_MS) return;
   postSync(kv, tenant, { kind: "team.paused_long", member: "manut", at: since + PAUSED_REMINDER_MS, opens: { page: "team" },
     params: { since: new Date(since).toISOString(), hours: Math.floor((nowMs - since) / 3_600_000) },

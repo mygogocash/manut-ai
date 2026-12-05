@@ -186,46 +186,45 @@ const view = ({ merge: _merge, once: _once, ...post }: KeptPost): UpdatePost => 
 function post(kv: SyncKvStorage, tenant: string, draft: UpdateDraft): boolean {
   if (!checkParams(draft.kind, draft.params ?? {})) return false;
   const posts = readPosts(kv, tenant);
-  if (draft.once !== undefined) {
-    const seen = kv.get<string[]>(keys.once(tenant)) ?? [];
-    if (seen.includes(draft.once)) return false;
-    kv.put(keys.once(tenant), [...seen, draft.once].slice(-MAX_ONCE));
-  }
+  const seen = draft.once !== undefined ? (kv.get<string[]>(keys.once(tenant)) ?? []) : [];
+  if (draft.once !== undefined && seen.includes(draft.once)) return false;
   const at = new Date(draft.at).toISOString();
-  if (draft.merge !== undefined) {
-    const index = posts.findIndex((kept) => kept.merge === draft.merge && kept.kind === draft.kind);
-    if (index >= 0) {
-      const kept = posts[index]!;
-      const count = (typeof kept.params.count === "number" ? kept.params.count : 1) +
-        (typeof draft.params?.count === "number" ? draft.params.count : 1);
-      // The counted post moves to where its newest reply is, so the feed stays newest last.
-      posts.splice(index, 1);
-      posts.push({ ...kept, at, params: { ...kept.params, count } });
-      kv.put(keys.posts(tenant), posts);
-      return true;
-    }
+  let next: KeptPost;
+  const index = draft.merge !== undefined ? posts.findIndex((kept) => kept.merge === draft.merge && kept.kind === draft.kind) : -1;
+  if (index >= 0) {
+    const kept = posts[index]!;
+    const count = (typeof kept.params.count === "number" ? kept.params.count : 1) +
+      (typeof draft.params?.count === "number" ? draft.params.count : 1);
+    // The counted post takes the later of its two times and is placed again by it below, so the feed stays in time order
+    // even when a reply is recorded after a newer post of another kind.
+    posts.splice(index, 1);
+    next = { ...kept, at: kept.at > at ? kept.at : at, params: { ...kept.params, count } };
+  } else {
+    next = { id: sortableId("upd", draft.at, 0), kind: draft.kind, member: draft.member, at,
+      opens: draft.opens, params: draft.params ?? {}, ...(draft.merge !== undefined ? { merge: draft.merge } : {}),
+      ...(draft.once !== undefined ? { once: draft.once } : {}) };
   }
-  const kept: KeptPost = { id: sortableId("upd", draft.at, 0), kind: draft.kind, member: draft.member, at,
-    opens: draft.opens, params: draft.params ?? {}, ...(draft.merge !== undefined ? { merge: draft.merge } : {}),
-    ...(draft.once !== undefined ? { once: draft.once } : {}) };
   // Newest last, by when the event happened, so a post written late still sits where it belongs.
   let place = posts.length;
-  while (place > 0 && posts[place - 1]!.at > at) place -= 1;
-  posts.splice(place, 0, kept);
+  while (place > 0 && posts[place - 1]!.at > next.at) place -= 1;
+  posts.splice(place, 0, next);
   kv.put(keys.posts(tenant), posts.slice(-MAX_POSTS));
+  // The once key is kept only after its post is: a post that could not be written (a record it could not read) is tried
+  // again at the next chance rather than lost for good, as `postSync` swallows the error inside its caller's transaction.
+  if (draft.once !== undefined) kv.put(keys.once(tenant), [...seen, draft.once].slice(-MAX_ONCE));
   return true;
 }
 
 /// The shops whose feed has a post its sockets have not been pinged for. The TenantObject takes them after each request it
 /// answers (`takeUnheard`) and pings its feed, so a producer deep in another store (the model meter's crossing) needs no way
-/// to the feed of its own. It is the isolate's, and an isolate may hold more than one shop's object, so a take answers for
-/// any shop: the worst a mix-up costs is a ping for nothing, or a desktop that sees the post at its next one-minute read.
-const unheard = new Set<string>();
+/// to the feed of its own. An isolate may hold more than one shop's object, so the mark is kept by the object's own storage,
+/// which is one object's alone: a request in one shop never takes another shop's ping.
+const unheard = new WeakSet<SyncKvStorage>();
 
-/// Whether any post was written since the last take, and forgets them.
-export function takeUnheard(): boolean {
-  const any = unheard.size > 0;
-  unheard.clear();
+/// Whether a post was written into this object's storage since its last take, and forgets it.
+export function takeUnheard(kv: SyncKvStorage): boolean {
+  const any = unheard.has(kv);
+  unheard.delete(kv);
   return any;
 }
 
@@ -234,7 +233,7 @@ export function takeUnheard(): boolean {
 export function postSync(kv: SyncKvStorage, tenant: string, draft: UpdateDraft): boolean {
   try {
     const posted = post(kv, tenant, draft);
-    if (posted) unheard.add(tenant);
+    if (posted) unheard.add(kv);
     return posted;
   } catch {
     return false;

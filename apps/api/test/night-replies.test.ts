@@ -209,6 +209,27 @@ describe("a night reply under the allowance", () => {
     for (const words of ["ORD-1042", "Where is my order", reply!.replyText]) expect(said).not.toContain(words);
   });
 
+  it("counts no reply in Manut's feed when LINE refused to send it", async () => {
+    const { shop, owner } = await nightShop();
+    await orderPaid(shop, "ORD-1042");
+    const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+    await grant(owner, routine.id);
+    await customerWrites(shop, "Where is my order ORD-1042?");
+    // LINE refuses the push, so the settled reply is not confirmed as sent.
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.line.me/v2/bot/message/push") return Response.json({ message: "refused" }, { status: 400 });
+      return real(input, init);
+    });
+    await runLater(shop, routine.id);
+    const [reply] = await replies(shop);
+    expect(reply?.state).not.toBe("confirmed");
+    vi.spyOn(Date, "now").mockRestore();
+    const posts = await asSession<{ posts: { kind: string }[] }>(owner, "GET", "/v1/feed");
+    expect(posts.body.posts.map((one) => one.kind)).not.toContain("night.replied");
+  });
+
   it("sends nothing once the owner turned it off: the reply stays a draft, as before", async () => {
     const { shop, owner } = await nightShop();
     await orderPaid(shop, "ORD-2001");

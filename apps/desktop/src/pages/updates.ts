@@ -55,14 +55,17 @@ function sameDay(a: number, b: number): boolean {
   return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate();
 }
 
-/** Kit's coding jobs on this Mac, one post for each lane whose last turn ended: done, or stopped on an error. A lane at work or one that
- *  asks says nothing yet, and one with no time it ended is left out. Its title is never said: it can hold what the person typed. */
-export function kitPosts(rows: readonly Pick<LaneRow, "id" | "status" | "finishedAt" | "lastAt">[]): UpdatePost[] {
+/** Kit's coding jobs on this Mac, one post for each lane whose last turn ended: done, or stopped on an error. A lane at work, one
+ *  that asks, and one taken back say nothing. A job is done only when the lane saw its turn end (`endedAt`): a session's start or
+ *  a message's time is no proof that anything finished. A session that ended in an error is itself the proof it stopped, dated by
+ *  the end the lane saw, else its last message. Its title is never said: it can hold what the person typed. */
+export function kitPosts(rows: readonly Pick<LaneRow, "id" | "status" | "endedAt" | "lastAt">[]): UpdatePost[] {
   return rows.flatMap((row) => {
-    if (row.status === "working" || row.status === "needs_you") return [];
-    const at = row.finishedAt ?? row.lastAt;
+    if (row.status === "working" || row.status === "needs_you" || row.status === "reverted") return [];
+    const stopped = row.status === "failed";
+    const at = stopped ? (row.endedAt ?? row.lastAt) : row.endedAt;
     if (at === undefined) return [];
-    return [{ id: `kit:${row.id}`, kind: row.status === "failed" ? "kit.stopped" : "kit.done", member: "kit", at, opens: { lane: row.id },
+    return [{ id: `kit:${row.id}`, kind: stopped ? "kit.stopped" : "kit.done", member: "kit", at, opens: { lane: row.id },
       params: {} } satisfies UpdatePost];
   });
 }
@@ -73,6 +76,14 @@ export function merged(cloud: readonly UpdatePost[], kit: readonly UpdatePost[])
   return [...cloud, ...kit]
     .filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)))
     .sort((a, b) => b.at - a.at);
+}
+
+/** The posts the page may show now: the cloud's read so far, and Kit's only as far back as the oldest cloud post read while the
+ *  API still has older ones. A Kit post older than that edge would otherwise be shown above cloud posts not read yet, which a
+ *  later Show older would then put above it. */
+export function readable(cloud: readonly UpdatePost[], olderInCloud: boolean, kit: readonly UpdatePost[]): UpdatePost[] {
+  const edge = olderInCloud && cloud.length > 0 ? Math.min(...cloud.map((p) => p.at)) : Number.NEGATIVE_INFINITY;
+  return merged(cloud, kit.filter((p) => p.at >= edge));
 }
 
 /** One day's posts, under its heading. */

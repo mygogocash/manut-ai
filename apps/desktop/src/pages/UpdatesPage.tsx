@@ -26,7 +26,7 @@ import {
   kitPosts,
   layout,
   memberOf,
-  merged,
+  readable,
   rememberItWasMe,
   sentence,
   UPDATES_SHOWN,
@@ -48,6 +48,8 @@ export interface UpdatesViewProps {
   shown: number;
   /** an older page is being read */
   reading: boolean;
+  /** the last older page could not be read */
+  olderFailed?: boolean;
   /** the sign-ins the person said were them, by post id */
   seen: ReadonlySet<string>;
   onOpen: (to: Destination) => void;
@@ -110,7 +112,7 @@ export function UpdatesView(p: UpdatesViewProps) {
   const failed = p.load.kind === "unavailable";
   const cloud = p.load.kind === "ready" ? p.load.value.posts : [];
   const olderInCloud = p.load.kind === "ready" && p.load.value.next !== null;
-  const all = merged(cloud, p.kit);
+  const all = readable(cloud, olderInCloud, p.kit);
   const { days, flat, more } = layout(all, p.shown, olderInCloud, p.nowMs);
   return frame(
     <div className="col mfeed" data-testid="updates">
@@ -146,6 +148,12 @@ export function UpdatesView(p: UpdatesViewProps) {
           ))}
         </ul>
       )}
+      {p.olderFailed && (
+        // The posts already read stay; Show older below is the way to try again.
+        <div className="banner err" role="alert" data-testid="upd-older-failed">
+          <span className="grow">{words.failed()}</span>
+        </div>
+      )}
       {more && (
         // aria-disabled, not disabled, while the page is read, so the focus stays on the button the person pressed
         <button type="button" className="btn mfeed-older" aria-disabled={p.reading} aria-busy={p.reading || undefined} onClick={p.onOlder} data-testid="upd-older">
@@ -167,24 +175,39 @@ function open(to: Destination): void {
   else a.openActivity();
 }
 
+/** The shop on screen, and whether the runtime may still be on another one: a read then could answer for the wrong shop. */
+function shopNow(): { shop: string; settled: boolean } {
+  const { shops } = getStore().getState();
+  return { shop: shops.current ?? "", settled: shops.switching === null };
+}
+
 export function UpdatesPage() {
   const s = useStore();
-  const [state, setState] = useState<Load<Feed>>(LOADING);
+  // Each read is kept with the shop it was asked for, so a feed is never shown, or added to, under another shop.
+  const [state, setState] = useState<{ shop: string; load: Load<Feed> }>({ shop: "", load: LOADING });
   const [shown, setShown] = useState(UPDATES_SHOWN);
   const [reading, setReading] = useState(false);
+  const [olderFailed, setOlderFailed] = useState(false);
   const [reads, setReads] = useState(0);
   const [seenTick, setSeenTick] = useState(0);
   const shop = s.shops.current ?? "";
+  const settled = s.shops.switching === null;
   useEffect(() => {
+    // A new shop starts again from its first page; while a switch is on its way nothing is read.
+    setShown(UPDATES_SHOWN);
+    setReading(false);
+    setOlderFailed(false);
+    if (!settled) return;
     let live = true;
     void load(() => getStore().actions.updatesList()).then((r) => {
-      if (live) setState(r);
+      if (live && shopNow().shop === shop) setState({ shop, load: r });
     });
     return () => {
       live = false;
     };
     // a read again for Try again, and for another shop
-  }, [reads, shop]);
+  }, [reads, shop, settled]);
+  const shownLoad: Load<Feed> = state.shop === shop && settled ? state.load : LOADING;
   // Kit's coding jobs, read from the lanes as they are now: the page is read when it opens, as the cloud's posts are, and read
   // again with Try again, which is why `reads` is a dependency though the read does not use it.
   // oxlint-disable-next-line react-hooks/exhaustive-deps
@@ -192,33 +215,42 @@ export function UpdatesPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const seen = useMemo(() => itWasMe(shop), [shop, seenTick]);
   const older = useCallback(async () => {
-    if (reading || state.kind !== "ready") return;
-    const held = merged(state.value.posts, kit).length;
+    const feed = state.load;
+    if (reading || feed.kind !== "ready" || state.shop !== shop || !settled) return;
+    const held = readable(feed.value.posts, feed.value.next !== null, kit).length;
     // Posts already read and not shown come first; only past them is an older page asked for.
-    if (held > shown || state.value.next === null) {
+    if (held > shown || feed.value.next === null) {
       setShown((n) => n + UPDATES_SHOWN);
       return;
     }
     setReading(true);
-    const r = await load(() => getStore().actions.updatesList(state.value.next ?? undefined));
+    setOlderFailed(false);
+    const r = await load(() => getStore().actions.updatesList(feed.value.next ?? undefined));
     setReading(false);
-    if (r.kind !== "ready") return;
-    setState({ kind: "ready", value: { shop: r.value.shop, posts: [...state.value.posts, ...r.value.posts], next: r.value.next } });
+    // A page that came back after the shop changed, or that the runtime answered for another shop, is not this feed's.
+    const now = shopNow();
+    if (now.shop !== shop || !now.settled) return;
+    if (r.kind !== "ready" || r.value.shop !== feed.value.shop) {
+      setOlderFailed(true);
+      return;
+    }
+    setState({ shop, load: { kind: "ready", value: { shop: feed.value.shop, posts: [...feed.value.posts, ...r.value.posts], next: r.value.next } } });
     setShown((n) => n + UPDATES_SHOWN);
-  }, [reading, state, kit, shown]);
+  }, [reading, state, kit, shown, shop, settled]);
   return (
     <UpdatesView
-      load={state}
+      load={shownLoad}
       kit={kit}
       bots={s.bots}
       nowMs={Date.now()}
       shown={shown}
       reading={reading}
+      olderFailed={olderFailed}
       seen={seen}
       onOpen={open}
       onOlder={() => void older()}
       onRetry={() => {
-        setState(LOADING);
+        setState({ shop, load: LOADING });
         setReads((n) => n + 1);
       }}
       onBack={() => s.closeSettings()}

@@ -656,7 +656,8 @@ describe("pings", () => {
     const feed = await openFeed(owner.headers);
     const post = (draft: Record<string, unknown>) => tenantCall(bindings, shop.tenant, "/updates/post", { method: "POST",
       headers: { "content-type": "application/json", "x-updates": "1" }, body: JSON.stringify({ tenant: shop.tenant, ...draft }) });
-    const budget = { kind: "budget.near", member: "manut", at: Date.now(), opens: { page: "budget" },
+    // A fixed December time, before the meter's January one below, so the order checked at the end holds on any day.
+    const budget = { kind: "budget.near", member: "manut", at: Date.UTC(2026, 11, 20), opens: { page: "budget" },
       params: { percent: 80, month: "2026-12" }, once: "budget:2026-12" };
     expect((await post(budget)).status).toBe(200);
     expect(await feed.next()).toEqual(PING);

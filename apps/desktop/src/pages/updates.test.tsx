@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang } from "../i18n";
 import { CLOUD_KINDS, type UpdatePost } from "../runtime/updates";
 import { UpdatesView, type UpdatesViewProps } from "./UpdatesPage";
-import { destinationOf, itWasMe, kitPosts, layout, merged, rememberItWasMe, sentence, UPDATES_SHOWN, whoOf } from "./updates";
+import { destinationOf, itWasMe, kitPosts, layout, merged, readable, rememberItWasMe, sentence, UPDATES_SHOWN, whoOf } from "./updates";
 
 const NOW = new Date(2026, 11, 5, 15, 0).getTime();
 const HOUR = 3_600_000;
@@ -62,13 +62,16 @@ describe("what each post says", () => {
 });
 
 describe("Kit's coding jobs on this Mac", () => {
-  it("are a post for each lane whose turn ended, never its title, and nothing for one at work or asking", () => {
+  it("are a post for each lane whose turn ended, never its title, and nothing for one at work, asking, or only started", () => {
     const rows = [
-      { id: "s1", status: "checked" as const, finishedAt: NOW - 2 * HOUR, title: "Fix Khun Nok's order page" },
+      { id: "s1", status: "checked" as const, endedAt: NOW - 2 * HOUR, lastAt: NOW - HOUR, title: "Fix Khun Nok's order page" },
       { id: "s2", status: "failed" as const, lastAt: NOW - 3 * HOUR },
       { id: "s3", status: "working" as const, lastAt: NOW },
       { id: "s4", status: "needs_you" as const, lastAt: NOW },
       { id: "s5", status: "not_run" as const },
+      // a session that started and whose turn the lane never saw end is no finished job
+      { id: "s6", status: "not_run" as const, lastAt: NOW - 4 * HOUR },
+      { id: "s7", status: "reverted" as const, endedAt: NOW - 4 * HOUR },
     ];
     const kit = kitPosts(rows);
     expect(kit.map((p) => [p.kind, p.member, p.opens, p.at])).toEqual([
@@ -92,6 +95,14 @@ describe("the list", () => {
     expect(told.days!.flatMap((d) => d.posts)).toHaveLength(UPDATES_SHOWN);
     expect(layout(many, 40, false, NOW).more).toBe(false);
     expect(layout(few, UPDATES_SHOWN, true, NOW)).toMatchObject({ more: true });
+  });
+
+  it("holds Kit's posts back past the oldest cloud post read while the API has older ones, so none is shown above a later page", () => {
+    const cloud = [post({ id: "c1", at: NOW - HOUR }), post({ id: "c2", at: NOW - 3 * HOUR })];
+    const kit = kitPosts([{ id: "k1", status: "checked", endedAt: NOW - 2 * HOUR }, { id: "k2", status: "checked", endedAt: NOW - 5 * HOUR }]);
+    expect(readable(cloud, true, kit).map((p) => p.id)).toEqual(["c1", "kit:k1", "c2"]);
+    expect(readable(cloud, false, kit).map((p) => p.id)).toEqual(["c1", "kit:k1", "c2", "kit:k2"]);
+    expect(readable([], false, kit)).toHaveLength(2);
   });
 
   it("opens what each post came from", () => {
@@ -120,7 +131,7 @@ describe("the page's states", () => {
 
   it("says it could not load the updates, with Try again, and still shows Kit's posts from this Mac", () => {
     const pressed: string[] = [];
-    const html = draw({ load: { kind: "unavailable", code: "unavailable", message: "down" }, kit: kitPosts([{ id: "s1", status: "checked", finishedAt: NOW - HOUR }]),
+    const html = draw({ load: { kind: "unavailable", code: "unavailable", message: "down" }, kit: kitPosts([{ id: "s1", status: "checked", endedAt: NOW - HOUR }]),
       onRetry: () => pressed.push("retry") });
     expect(html).toMatch(/role="alert"[^>]*data-testid="upd-failed"/);
     expect(words(html)).toContain("Couldn't load updates");
@@ -143,6 +154,15 @@ describe("the page's states", () => {
     expect(html.match(/data-testid="upd-post"/g)).toHaveLength(UPDATES_SHOWN);
     expect(html).toMatch(/<section class="mfeed-day" aria-labelledby="upd-day-[^"]+"><h2 id="upd-day-[^"]+" class="mfeed-day-h">Today<\/h2>/);
     expect(html).toMatch(/<button type="button" class="btn mfeed-older" aria-disabled="true" aria-busy="true"/);
+    expect(html).not.toContain('data-testid="upd-older-failed"');
+  });
+
+  it("says when an older page could not be read, keeping the posts it has and Show older to try again", () => {
+    const many = Array.from({ length: 25 }, (_, i) => post({ at: NOW - i * 3 * HOUR }));
+    const html = draw({ load: { kind: "ready", value: { shop: "pilot:a", posts: many, next: "upd-x" } }, olderFailed: true });
+    expect(html).toMatch(/role="alert"[^>]*data-testid="upd-older-failed"/);
+    expect(html.match(/data-testid="upd-post"/g)).toHaveLength(UPDATES_SHOWN);
+    expect(html).toContain('data-testid="upd-older"');
   });
 
   it("asks once about a helper's new sign-in, with It was me and Sign it out, then rests", () => {
