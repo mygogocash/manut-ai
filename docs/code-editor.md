@@ -129,7 +129,7 @@ reload and skipping through the cards. Browser execution and visual verification
 
 | State | Desktop | Where |
 | --- | --- | --- |
-| Open an existing project: from GitHub or a folder on this Mac; Kit reads it first and changes nothing | Part: a folder can be added and sessions start in it, and plan mode reads without changing. From GitHub lacks (Owner: a real GitHub account) | `sessions/folders.ts` |
+| Open an existing project: from GitHub or a folder on this Mac; Kit reads it first and changes nothing | Part: a folder can be added and sessions start in it, and plan mode reads without changing. Since item 258, New project's panel also has Open a project from GitHub: a checked GitHub address (or `owner/repo`) cloned by the app's git, with fixed arguments and no shell string, into a new or empty folder inside home, with a running line and git's own words on failure; a private repository needs git's own sign-in. Tried only against a local bare repository, never a real GitHub account (Owner: a real GitHub account; a list of the person's own repositories waits on `gh` signed in) | `sessions/folders.ts`, `src-tauri/src/repo_clone.rs`, `code/NewProject.tsx`, `code/cloneFrom.ts` |
 | The main branch moved: "1 file needs both changes", Let Kit merge, Show me both | Has (this branch): the note "main changed while Kit worked. 1 file needs both changes." sits on the row of each lane whose own base moved, with the files, read in the lane's own folder. Show me both draws what the lane's base changed beside what Kit changed. Let Kit merge sends Kit the ask as a message, to the lane of the row it was pressed on when that lane runs as a chat in the project, else to the project's newest chat (none running: a new session with the ask in its box); Kit's steps then ask through their own cards. The developer's folder keeps a note under Kit's dial, read for the project's default base, while Kit works in it (a session with no folder of its own). See [How the main branch moving is read](#how-the-main-branch-moving-is-read) | `src-tauri/src/git_moved.rs`, `code/moved.ts`, `code/MainMoved.tsx`, `code/useMoved.ts`, `code/Lanes.tsx`, `code/askKit.ts` |
 | A check failed after the pull request: "Pull request 12: lint failed. Tests passed." | Part: Tasks reads a pull request's checks through `gh`, and the lane's top bar says them beside Merge (item 167e) as a count ("2 failing", "1 running", "Checks passed", "No checks"), not each check by name as the board does (Owner: a real GitHub account to try it) | `tasks/TasksPage.tsx`, `tasks/board.ts` (`checksWord`), `code/LaneStep.tsx` |
 | Rewind: pick a turn; the files and the chat go back together | Has (this branch): see [Rewind to before a turn](#rewind-to-before-a-turn) | `sessions/RewindPanel.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs` |
@@ -2052,6 +2052,14 @@ session closed.
   the frame loads, whatever the CSP says, and it also keeps anything from taking the window to another site. It cannot tell the
   frame from the window, so it lets both load loopback pages and the app's own pages: the sandbox keeps the frame from moving the
   window, and the CSP keeps the app's pages out of the frame.
+- **The window told from the frame (item 269).** On macOS each of the two app windows also gets a hook in front of wry's as its
+  webview is made (`frame_hook.rs`, the outpost's navigation delegate lifted out so both use it; lib.rs `app_window_guard`'s
+  `on_webview_ready`). It reads WebKit's navigation action, which names the frame a navigation is for, and asks
+  `app_window_may_load_for`: the window loads only the app's own pages, `about:blank` and, in a debug build, the dev server that
+  serves them (its origin as Tauri's config names it at run time); a frame loads only `about:blank`, `about:srcdoc` and loopback
+  pages by `loopback_url`'s rule with any path, never the app's own pages nor, in a debug build, the dev server's origin. It cancels
+  what that refuses and hands the rest to wry's delegate, which still asks the one rule above, so a navigation goes ahead only when
+  both allow it. On Linux and Windows the hook is not put in place and wry's hook alone judges, as before.
 - **No way into the app.** Tauri (2.12.5) puts its scripts, the invoke key among them, in the main frame only on macOS and Linux
   (WKWebView's and WebKitGTK's main-frame user scripts), so the frame has no `__TAURI_INTERNALS__`. It can still reach wry's `ipc`
   message handler and the `ipc://` scheme, and both reach Tauri, which drops a call without the key unanswered; a call with the key
@@ -2077,10 +2085,12 @@ session closed.
 
 The tests: `previewFrame.test.ts` (the shared table, which address is framed and why not, the sandbox's tokens, the CSP),
 `LanePane.test.tsx` (the frame in each state, Reload, the words why, the four languages), `previewHost.test.ts` (the mock's address,
-the stubbed shell, and that only a plain browser reads it), `preview.rs` (the shared table, and what the app's window may load),
-and lib.rs's tests: every command the page may call, and twelve plugin commands, sent through Tauri's own check from a preview's
-origin are refused and none runs, in Tauri's mock runtime with the app's own capabilities (`tauri`'s `test` feature, for tests
-only), and the window's hook refuses another site in the main window and leaves the outpost's to its own.
+the stubbed shell, and that only a plain browser reads it), `preview.rs` (the shared table, what the app's window may load, and
+what the window and a frame each may load, never more than the one rule lets through), and lib.rs's tests: every command the page
+may call, and twelve plugin commands, sent through Tauri's own check from a preview's origin are refused and none runs, in Tauri's
+mock runtime with the app's own capabilities (`tauri`'s `test` feature, for tests only), the window's hook refuses another site in
+the main window and leaves the outpost's to its own, and the frame hook's decision tells the window from its frames. That the
+delegate is really asked with the frame is not tested in a test: the mock runtime has no WKWebView (see the item 269 pull request).
 
 ### Where a lane works
 
@@ -4051,8 +4061,8 @@ and a closed lane's conversation in the + menu (Left for later).
   startup file leaves running (not seen yet).
 - The preview of a lane, past its second slice: Windows (an environment list of its own and the package manager's `.cmd` shim,
   and for the page in the pane, a frame that does not hold Tauri's scripts, which WebView2 puts in every frame); the page in the
-  pane at `[::1]` (no CSP source names it); the shell's hook telling the frame from the window, so the window could load only the
-  app's own pages and the frame only loopback ones (on macOS the outpost's delegate in front of wry's shows how); a
+  pane at `[::1]` (no CSP source names it); on Linux, the shell's hook telling the frame from the window (macOS has it since item
+  269; WebKitGTK's own decide-policy signal would be the way); a
   preview from the Code page's lane row, where only the session view has one; the owner's own secrets once a vault exists
   (`previewSecrets` already takes them as `added`); an address read from the ports a preview listens on when it prints none; a
   preview kept through a reload or a restart of the app (every one stops); and a lane that runs in its own terminal, which has no
@@ -4696,6 +4706,32 @@ Built on 4 Dec 2026, with its calls in `docs/decisions/251c-kit-note.md`. It sta
 - **Tests.** `chat/activity/kitNote.test.tsx` (a turn with steps, a diff, thinking and a plan drawn in both views, a failed and a stopped
   turn, a turn waiting on an ask, the card's bytes the same in both views, a chat that is not a lane) and `code/kitBox.test.tsx` (the
   chips of each view, and the box reading them).
+
+### Row 251d, built
+
+Built on 4 Dec 2026, with its calls in `docs/decisions/251d-owner-button.md`, on rows 251b and 251g and with row 251h's mark.
+
+- **One function decides.** `ownerStep` (`src/code/ownerStep.ts`) is pure and takes the time as an argument. It starts from `nextStep`'s
+  answer and can only take Merge away: Send for review, a draft and a merged branch are `nextStep`'s as they were. Merge stays only
+  where the request's own read (251g's `readyFor`) is under `PULLS_MAX_AGE` old and says it is ready by the rule under "How a request
+  is known to be ready"; otherwise its `wait` names what the line says, and a mark (the head, and the update time when it judged on an
+  empty list of checks) comes with the button.
+- **Drawn** by `OwnerStepView` (`src/code/ownerButton.tsx`) in `LaneTop`'s header slot in the owner's view: "Send for review" and "Use
+  this change", the line ("Ready to use", or what it waits for) with no number, stack chip or link to Tasks, "Check again" beside a
+  wait, and "Last checked" with the read's time when the read is stale, when it failed, or after a press that read nothing. Over the
+  ask's card, which is the same card in both views, `OwnerWho` says who will see it, never customers.
+- **Reads** go through `readReady`, so under its limit: when the lane shows an open request (as gh's active account), when the window
+  is back (`focus`, `visibilitychange`), and on Check again (`checkAgain`, which reads nothing inside the limit). One timer
+  (`armOwnerTimer`) is set for the moment the button's read turns `PULLS_MAX_AGE` old and only draws again; a newer read sets it again
+  and leaving the lane clears it.
+- **The flow** (`ReviewFlow.owner`, set only by the owner's view): a merge is asked only with the mark (`owner_wait` otherwise, with
+  nothing asked), a GitLab request's method step lists no rebase and starts from the first method it lists, and a `changed` refusal
+  keeps the refused read's time (`refusedRead`) so that read offers nothing again until a later one.
+- **Tests.** `code/ownerStep.test.ts` (every request state, never a button `nextStep` did not offer, unknown fields, the age, empty
+  checks and `headSince`, the refusal), `code/ownerButton.test.tsx` (the words in four languages, the line over the card, Check again
+  under the limit, the timer with fake timers, the flow's guards, and a press to a settle with the app's stand-in shell, a push between
+  the button and the ask, and A to B and back to A), and `e2e/lane-next-step.spec.ts` in both views. Each guard was removed once and a
+  test failed.
 
 ### Row 251e, built
 

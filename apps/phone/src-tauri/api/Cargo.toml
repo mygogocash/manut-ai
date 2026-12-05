@@ -1,0 +1,18 @@
+[package]
+name = "tauri-plugin-manut-api"
+version = "0.1.0"
+description = "The iPhone app's pipe to the API (item 341a): the owner's /v1/web/* routes over URLSession, with the session's cookies in a jar the page never sees, kept in one Keychain item."
+edition = "2021"
+publish = false
+# Tauri's plugin build links the Swift package under this name.
+links = "tauri-plugin-manut-api"
+
+[lib]
+name = "tauri_plugin_manut_api"
+path = "src/lib.rs"
+
+[dependencies]
+tauri = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

@@ -378,6 +378,30 @@ describe("a job that is not the member's", () => {
     ]);
   });
 
+  it("is cancelled, not failed, when Pause everyone stops it at the pass-on", async () => {
+    const s = await shop();
+    // The owner pauses everyone the moment Nam's attempt has ended, before Ton's would start: the switches are read
+    // before each step and before each start, so the pause lands between the two.
+    let paused = false;
+    const flags: JobFlags = async () => {
+      if (!paused && (await jobAudit(s)).some((entry) => entry.action === "attempt.ended")) {
+        const written = await tenantCall(bindings, s.tenant, "/routines/team", { method: "POST",
+          headers: { "content-type": "application/json", "x-routines": "1" },
+          body: JSON.stringify({ tenant: s.tenant, paused: true, nowMs: Date.now(), actor: OPS }) });
+        expect(written.status).toBe(200);
+        paused = true;
+      }
+      return { officeCloud: true, officeExternalWrites: true };
+    };
+    const result = await run(s, "nam", { kind: "daily_summary" }, { flags });
+    expect(result).toEqual({ ok: true, taskId: expect.any(String), member: "ton", passedFrom: "nam",
+      outcome: "cancelled", reason: "team_paused" });
+    if (!result.ok) return;
+    // Nam passed it on and Ton's attempt never started.
+    expect((await taskExport(s, result.taskId)).attempts).toEqual([expect.objectContaining({ executorId: "nam",
+      outcome: "done" })]);
+  });
+
   it("goes to Nam when a reply is asked of Pim", async () => {
     const s = await shop();
     const messageId = await customerWrites(s, "Are you open today?");

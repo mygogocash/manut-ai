@@ -97,7 +97,7 @@ import { folderGroups, getFolderPrefs, orderFolders, pathKey } from "./folders";
 import { broughtBackNote, REWINDS, rewoundNote, TurnBook, turnTitle } from "./rewind";
 import { NO_RULES, signedOutSaid, errText } from "./sessionErrors";
 import { reportSignin, reportTurnSignin } from "./providerSignins";
-import { accountFor, TERM_REOPENS, termComesBack } from "./sessionPure";
+import { accountFor, SWITCH_KEEPS, TERM_REOPENS, termComesBack } from "./sessionPure";
 export { ACCOUNT_CLI, accountFor } from "./sessionPure";
 import { readRecent, readTitles, titleKey, TITLED, readOpens } from "./sessionBooks";
 import "./sessionErrors";
@@ -2533,20 +2533,59 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (p.kind === "folder" && p.bot && p.fid) await store().actions.folderClose(p.bot, p.fid).catch(() => undefined);
   };
 
+  /** Close chat `id`'s process and say whether it is closed. A refused close (macOS refuses one it cannot confirm) puts the process back
+   *  and returns false: that chat still records, so a second process must not be started on its conversation. */
+  const closeChatChecked = async (id: string): Promise<boolean> => {
+    const p = procs.get(id);
+    if (!p || p.kind !== "agent" || p.hostId === undefined) {
+      await stopChat(id);
+      return true;
+    }
+    // The shell ends a mid-turn program's turn as "ended" before its exit, and that would reach the chat ahead of our own
+    // "interrupted": the person switched views, nothing failed. So the process is out of `procs` while it closes (the page hears
+    // nothing from an old process, as after Stop), and a refused close puts it back.
+    p.stopping = true;
+    procs.delete(id);
+    try {
+      await host.chatClose(p.hostId);
+    } catch (error) {
+      p.stopping = false;
+      procs.set(id, p);
+      note(id, errText(error));
+      return false;
+    }
+    // closed: it was forgotten as stopChat does, without a second close
+    endLiveTurn(id, "interrupted");
+    return true;
+  };
+
   /**
-   * Switch a chat session between its chat and its agent's terminal. Claude Code's terminal continues the
-   * same conversation (`--resume`), and coming back continues it in the chat; every other agent's terminal
-   * starts its TUI fresh while its chat stays as it was.
+   * Switch a chat session between its chat and its agent's terminal. Claude Code's and Codex's terminal continue the
+   * same conversation (`--resume`, `codex resume`), and coming back continues it in the chat; every other agent's terminal
+   * starts its TUI fresh while its chat stays as it was (item 258).
    */
+  const switching = new Set<string>();
   const setView = async (id: string, view: "chat" | "terminal") => {
+    // One switch per session at a time: a second click while the first still awaits the chat's close would otherwise finish after a
+    // replacement chat was started and delete it, then switch the view back (CodeRabbit on #526).
+    if (switching.has(id)) return;
+    switching.add(id);
+    try {
+      await switchView(id, view);
+    } finally {
+      switching.delete(id);
+    }
+  };
+  const switchView = async (id: string, view: "chat" | "terminal") => {
     if (rec(id)?.forkFrom) return;
     const r = rec(id);
     if (!r || r.view === view || sessionMode(state.agents, r) === "terminal") return;
     // a Hermes chat without oh-my-hermes has no terminal view: that view would start `omh`
     if (view === "terminal" && r.agent === "omh" && hermesOnly(state.agents)) return;
-    if (r.agent === "claude" && r.agentSession) {
+    if (SWITCH_KEEPS.includes(r.agent) && r.agentSession) {
       if (view === "terminal") {
-        await stopChat(id);
+        // a refused close leaves the chat running, so the view stays on the chat: two writers must never share one conversation
+        if (!(await closeChatChecked(id))) return;
         disposeTerm(id); // a fresh terminal each time, resuming the conversation as it is now
         patchRec(id, { view });
       } else {
@@ -2554,7 +2593,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         patchRec(id, { view, status: "starting" });
         await startAgentChat(id, r.agentSession);
         // Claude Code's own terminal titles the conversation; the chat continues it under that title
-        void readAgentTitle(id);
+        if (r.agent === "claude") void readAgentTitle(id);
       }
       return;
     }

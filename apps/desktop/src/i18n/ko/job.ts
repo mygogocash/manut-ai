@@ -25,7 +25,8 @@ export const job: Record<keyof typeof en, string> = {
   "job.result.pass": "통과",
   "job.result.fail": "실패",
   "job.result.running": "진행 중",
-  // the job view (src/pages/JobPage.tsx)
+  "job.result.stopped": "중지됨",
+  // the job view, the canvas beside the chat since item 325 (src/canvas/JobCanvas.tsx)
   "job.title": "작업",
   "job.loading": "작업을 불러오는 중…",
   "job.unavailable": "이 작업을 보여 줄 수 없어요",

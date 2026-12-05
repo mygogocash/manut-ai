@@ -311,7 +311,7 @@ function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKe
       view={view}
       paneOff={pane.hidden || away}
       // a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes
-      top={rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} />}
+      top={rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} view={view} />}
       chat={<ChatPane rec={rec} chatKey={chatKey} />}
       edge={<PaneEdge width={drag ?? pane.width} onDrag={setDrag} />}
       // A lane keeps its selected chip; a preview runs only in the lane's own folder. A session with no lane of its own works in the
@@ -1056,7 +1056,7 @@ export function SessionView() {
                 aria-pressed={rec.view === "terminal"}
                 aria-label={rec.view === "terminal" ? tr("ss.backToChat") : tr("ss.openTerminal")}
                 title={rec.view === "terminal" ? tr("ss.backToChat") : tr("ss.openTerminal")}
-                aria-description={rec.view === "terminal" ? undefined : terminalNote(rec.agent)}
+                aria-description={rec.view === "terminal" ? undefined : terminalNote(rec.agent, !!rec.agentSession)}
                 onClick={() => void getSessions().setView(rec.id, rec.view === "terminal" ? "chat" : "terminal")}
                 data-testid="session-terminal-toggle"
               >
