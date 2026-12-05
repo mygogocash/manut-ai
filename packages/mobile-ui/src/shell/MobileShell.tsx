@@ -75,6 +75,9 @@ export interface MobileShellProps {
   onTab: (tab: TabId) => void;
   /** Which pinned tabs this host can open. A pinned tab it cannot is left out of the bar. */
   pinnable?: (id: string) => boolean;
+  /** The tabs pinned beside the three, where the page knows them (from the preferences store, item 339), instead of the host's
+   *  `pinnedTabs`. */
+  pinned?: readonly PinnedTab[];
   title: ReactNode;
   titleRef?: Ref<HTMLHeadingElement>;
   /** The page has its own level-one heading, so a screen reader is told the page's and never this one as well. The title stays
@@ -167,7 +170,7 @@ const ROOT_ICON: Record<RootTab, () => ReactNode> = {
 export function MobileShell(props: MobileShellProps) {
   const { words, tab, onTab, wide, keyboard, modal } = props;
   const { pinnedTabs } = useMobileHost();
-  const pinned: PinnedTab[] = pinnedOf(pinnedTabs, props.pinnable);
+  const pinned: PinnedTab[] = pinnedOf(props.pinned ?? pinnedTabs, props.pinnable);
   const kb = tucked(keyboard);
   const float = props.float === true;
   const measured = useTopHeight(float);
