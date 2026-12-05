@@ -16,11 +16,11 @@ import { HomeView, needsYouRows, workingRows, type HomeAskRow, type HomeViewProp
 import { HomeBox, type HomeBoxProps } from "./HomeBox";
 import { DraftsView, draftWords, type DraftRow } from "./HomeDrafts";
 import { HOME_BOX } from "./home";
+import { withoutTags } from "../withoutTags";
 
 /** The text a person would read: tags and attribute values removed, entities decoded where tests compare them. */
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")

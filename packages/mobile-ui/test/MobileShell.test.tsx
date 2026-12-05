@@ -249,8 +249,11 @@ describe("an ask over the shell", () => {
     const frame = screen.getByTestId("phone-frame");
     fireEvent.pointerDown(frame, { pointerId: 3, pointerType: "touch", clientX: 300, clientY: 400, button: 0 });
     fireEvent.pointerUp(window, { pointerId: 3, pointerType: "touch", clientX: 40, clientY: 404 });
+    // Still open straight after the swipe: Home below would clear the sheet and hide a swipe that had already dismissed it.
+    expect(screen.getByTestId("sheet")).toBeTruthy();
     fireEvent.pointerDown(screen.getByTestId("sheet"), { pointerId: 4, pointerType: "touch", clientX: 200, clientY: 500, button: 0 });
     fireEvent.pointerUp(window, { pointerId: 4, pointerType: "touch", clientX: 200, clientY: 700 });
+    expect(screen.getByTestId("sheet")).toBeTruthy();
     // a tab (jsdom does not keep a click out of an inert element, so the handler itself is what is held to it)
     fireEvent.click(screen.getByTestId("shell-tab-home"));
     expect(screen.queryByTestId("sheet")).toBeNull();

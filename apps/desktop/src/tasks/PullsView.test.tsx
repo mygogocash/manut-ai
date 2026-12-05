@@ -7,9 +7,10 @@ import { LANGS, setLang, t } from "../i18n";
 import { checksWord, retainedPull, methodsOf, PullDetailView, PullsListView, reviewWord, rowKey, type PullsListViewProps } from "./PullsView";
 import type { BoardRow } from "./board";
 import type { PullDetail, PullRow } from "./types";
+import { withoutTags } from "../withoutTags";
 
 // `&amp;` is read last: the text `&lt;` is drawn as `&amp;lt;`, and read first it would come out as `<` (item 203).
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const NOW = 2_000_000_000_000;
 const pull = (number: number, over: Partial<PullRow> = {}): PullRow => ({

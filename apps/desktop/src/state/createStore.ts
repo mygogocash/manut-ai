@@ -1451,7 +1451,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
         // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026). Not when the
         // shop moved meanwhile: the roster in the store is then another shop's, which has its own member list read for it (`readShop`), and
-        // a member made in the shop that was left is not listed in it.
+        // a member made in the shop that was left is not listed in it. The sidebar shows only a member the bot list knows, so the list is
+        // read first, for a runtime that sends no `bots.update` for an add; a read that fails leaves that event to bring it, and the add
+        // stands (item 237e).
+        if (shopMoves === at) await reloadBots().catch(() => undefined);
         if (shopMoves === at) {
           listBot(member, true);
           addedAt.set(member, at);

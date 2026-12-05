@@ -30,7 +30,7 @@ test.describe("on a laptop's width", () => {
     await page.goto("/app/?demo=machines#mac");
     const list = page.getByRole("complementary", { name: "Paired machines" });
     await list.getByRole("button", { name: /Practice Mac mini/ }).click();
-    const chat = page.getByRole("button", { name: /Shop launch plan/ });
+    const chat = page.getByRole("button", { name: /October launch plan/ });
     await expect(chat).toBeVisible();
     const [side, main] = [await list.boundingBox(), await chat.boundingBox()];
     expect(side && main).toBeTruthy();
@@ -44,7 +44,7 @@ test("on a phone the machine list and the opened machine share one column", asyn
   await page.goto("/app/?demo=machines#mac");
   const list = page.getByRole("complementary", { name: "Paired machines" });
   await list.getByRole("button", { name: /Practice Mac mini/ }).click();
-  const chat = page.getByRole("button", { name: /Shop launch plan/ });
+  const chat = page.getByRole("button", { name: /October launch plan/ });
   await expect(chat).toBeVisible();
   const [side, main] = [await list.boundingBox(), await chat.boundingBox()];
   expect(side && main).toBeTruthy();
@@ -57,7 +57,7 @@ test("on a phone the machine list and the opened machine share one column", asyn
 test("a picture of a chat shows from memory when asked, and is let go when the chat is left", async ({ page }) => {
   await page.goto("/app/?demo=machines#mac");
   await page.getByRole("complementary", { name: "Paired machines" }).getByRole("button", { name: /Practice Mac mini/ }).click();
-  await page.getByRole("button", { name: /Tidy the shop's website/ }).click();
+  await page.getByRole("button", { name: /Tidy the website/ }).click();
   await page.getByRole("button", { name: "Show picture: website.png", exact: true }).click();
   const image = page.getByRole("img", { name: "website.png", exact: true });
   await expect(image).toBeVisible();
@@ -137,15 +137,15 @@ test("switching between two chats brings the first back at once as of a time, it
   await page.getByRole("complementary", { name: "Paired machines" }).getByRole("button", { name: /Practice Mac mini/ }).click();
   const allow = page.getByRole("button", { name: "Allow once", exact: true });
   const allChats = page.getByRole("button", { name: "All chats", exact: true });
-  await page.getByRole("button", { name: /Shop launch plan/ }).click();
+  await page.getByRole("button", { name: /October launch plan/ }).click();
   await expect(allow).toBeVisible();
   await allChats.click();
-  await page.getByRole("button", { name: /Tidy the shop's website/ }).click();
-  await expect(page.getByRole("heading", { name: "Tidy the shop's website", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Tidy the website/ }).click();
+  await expect(page.getByRole("heading", { name: "Tidy the website", exact: true })).toBeVisible();
   await allChats.click();
   // The page's clock stops here, so the pretend machine's answer waits for it.
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
-  await page.getByRole("button", { name: /Shop launch plan/ }).click();
+  await page.getByRole("button", { name: /October launch plan/ }).click();
   const line = page.getByTestId("mac-catching-up");
   await expect(line).toHaveText(/^As of .+\. Bringing it up to date\.$/);
   await expect(page.getByText("Send a LINE broadcast", { exact: true })).toBeVisible();

@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen } from "./start";
 import { motionDone } from "./motion";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
