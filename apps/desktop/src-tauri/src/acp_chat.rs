@@ -1235,7 +1235,11 @@ impl Acp {
     /// The agent no longer lists a thinking level: forget its option and values and tell the chat box to hide the card.
     fn withdraw_efforts(&mut self, st: &mut Step) {
         self.effort_option = None;
-        self.effort_wanted = None;
+        // A pick made before the conversation opened survives a configuration replayed while it loads, which may leave out
+        // the thinking level; the opening response is the one that decides whether the agent lists it.
+        if self.session.is_some() {
+            self.effort_wanted = None;
+        }
         if !self.efforts.is_empty() {
             self.efforts.clear();
             emit(st, ev("session.efforts", json!({"levels": []})));
@@ -3723,6 +3727,23 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
                 assert_eq!(set[0]["params"]["value"], pick);
             }
         }
+    }
+
+    /// Item 263 review: a configuration replayed while the conversation loads, with no thinking level in it, must not clear
+    /// a level picked before it opened; the opening response still decides whether the agent lists it.
+    #[test]
+    fn a_configuration_replayed_before_the_conversation_opens_keeps_the_picked_level() {
+        let mut a = Acp::new(row("agy"), "/w/proj", None);
+        a.start();
+        a.on_line(&json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1}}).to_string());
+        assert!(a.on_input(Input::Effort { effort: "low".into() }).unwrap().write.is_empty());
+        let replay = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "config_option_update", "configOptions": [{"id": "mode", "category": "mode", "currentValue": "code"}]}}});
+        a.on_line(&replay.to_string());
+        let opts = json!([{"id": "thought_level", "category": "thought_level", "type": "select", "currentValue": "high", "options": [{"value": "low"}, {"value": "high"}]}]);
+        let w = written(&a.on_line(&json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1", "configOptions": opts}}).to_string()));
+        let set: Vec<&Value> = w.iter().filter(|x| x["params"]["configId"] == "thought_level").collect();
+        assert_eq!(set.len(), 1);
+        assert_eq!(set[0]["params"]["value"], "low");
     }
 
     /// A person's own agent, held to the mode its conversation opened in (item 263 review).
