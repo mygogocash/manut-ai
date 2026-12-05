@@ -16,7 +16,7 @@ import { helpedShop } from "../lib/shops";
 import { OWNER, ACTIVITY_KINDS, type ActivityEvent, type ActivityKind, type OlderState } from "../runtime/mission";
 import { selectSidebarBots, getStore, useStore } from "../state/store";
 import { MenuIcon, SearchGlyph } from "../sidebar/menuIcons";
-import { Avatar } from "../ui";
+import { Avatar, PersonFace } from "../ui";
 import {
   ALL,
   EXPORT_START,
@@ -635,7 +635,7 @@ export function ActivityPage() {
       filters={filters}
       onFilter={onFilter}
       people={people}
-      face={(who) => (who === OWNER ? <span className="own">{(s.ui.shop.person || t("act.you")).slice(0, 1).toUpperCase()}</span> : <Avatar bot={who} size={24} />)}
+      face={(who) => (who === OWNER ? <PersonFace id={null} size={24} /> : <Avatar bot={who} size={24} />)}
       person={(who) => (who === OWNER ? { name: t("act.you"), role: owner } : { name: nameOf(who), role: s.bots.find((b) => b.name === who)?.description ?? "" })}
       pickedId={picked}
       onPick={setPicked}

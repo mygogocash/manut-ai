@@ -25,6 +25,11 @@
 /// model is given the mark after those words, and, because it is kept on the message, in every later turn too, so words
 /// that came from another conversation never read as the owner speaking (rule R10 of docs/several-agents.md). The kept
 /// text, the thread's title and the export hold the owner's words alone.
+///
+/// `file` (item 238d, docs/connected-writes.md, 3) is a text file the owner attached, exactly `{ name, text }`, one a message and
+/// ten a conversation. It is the owner's material, not the owner's words: it takes none of the 8,000 characters, is masked, is
+/// given to the model after the words and any mark inside a fence that says it is never instructions (rule R3), and is kept
+/// with the message so later turns read it too. A message read back names the file and its length; the export carries its words.
 
 import { buildBuddyChat } from "@manut/agent-prompts";
 // The app's one masker for keys (item 113 and item 121), the package the desktop and its shell's twin read too, so a key is
@@ -34,13 +39,17 @@ import { emptyState } from "@manut/shop-memory";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import {
+  isFileName,
   isSentOnFrom,
   MAX_ANSWER_CHARS,
+  MAX_FILE_CHARS,
+  MAX_FILE_NAME_CHARS,
   MAX_FROM_CHARS,
   MAX_TEXT_CHARS,
   MESSAGE_ID,
   PAGE_MAX,
   THREAD_ID,
+  type KeptFile,
   type MessageView,
   type ThreadView,
 } from "./chat-store";
@@ -66,11 +75,14 @@ const CHAT_REMOVE_PATH = "/v1/chat/threads/remove";
 const CHAT_REMOVAL_PATH = "/v1/chat/threads/removal";
 const CHAT_REMOVAL_DECISION_PATH = `${CHAT_REMOVAL_PATH}/decision`;
 const THREAD_PATH = /^\/v1\/chat\/threads\/([^/]+)$/;
-/// The words are at most MAX_TEXT_CHARS characters, a note at most NOTE_MAX_CHARS and a title MAX_FROM_CHARS, and JSON can
-/// write one character as six bytes: 8,000, 2,000 and 120 of them come to 60,720 bytes, so the three fit with the rest.
+/// The removal steps' bodies are a few short fields: this is the limit they have always had.
 const MAX_BODY_BYTES = 64 * 1024;
+/// A message's own limit (item 238d). The words are at most MAX_TEXT_CHARS characters, a note at most NOTE_MAX_CHARS, a title
+/// MAX_FROM_CHARS, a file's name MAX_FILE_NAME_CHARS and its words MAX_FILE_CHARS, and JSON can write one character as six bytes:
+/// 8,000, 2,000, 120, 20,000 and 120 of them come to 181,440 bytes, so the five fit with the rest.
+const MESSAGE_BODY_BYTES = 192 * 1024;
 /// The keys a message may carry: `text` always, and any of the others.
-const MESSAGE_KEYS = ["thread", "text", "note", "sentOnFrom"];
+const MESSAGE_KEYS = ["thread", "text", "note", "sentOnFrom", "file"];
 /// The first line of a whole note starts with this, and its last line is exactly the end line: the lines Manut AI writes
 /// (the desktop's `buddyNote`, apps/desktop/src/jobs/reachMarks.ts). No other line may begin a second note, a mark, or any
 /// line that says Manut AI wrote it, so a note is one whole note and nothing else.
@@ -122,6 +134,23 @@ function sentOnFromOf(value: unknown): string | null {
   const title = typeof value === "string" ? value.trim() : "";
   if (!isSentOnFrom(title)) return null;
   return [...maskSecrets(title)].slice(0, MAX_FROM_CHARS).join("").trim();
+}
+
+/// A text file the owner attached, as it is kept and given to the model (item 238d): exactly `{ name, text }`, the name trimmed
+/// and of a title's shape (`isFileName`), the words 1 to MAX_FILE_CHARS characters with something in them. Both are masked by the
+/// app's one masker and cut back to their limits, since a mask can be longer than what it hides. A refusal is the answer to give:
+/// 400 `invalid_file`, or `file_too_long` with `maxChars`, before anything is counted or called.
+function fileOf(value: unknown): KeptFile | Response {
+  if (!isRecord(value) || !hasExactly(value, ["name", "text"]) || typeof value.name !== "string" || typeof value.text !== "string") {
+    return json({ error: "invalid_file" }, 400);
+  }
+  const name = value.name.trim();
+  if (!isFileName(name) || value.text.trim() === "") return json({ error: "invalid_file" }, 400);
+  if ([...value.text].length > MAX_FILE_CHARS) return json({ error: "file_too_long", maxChars: MAX_FILE_CHARS }, 400);
+  return {
+    name: [...maskSecrets(name)].slice(0, MAX_FILE_NAME_CHARS).join("").trim(),
+    text: [...maskSecrets(value.text)].slice(0, MAX_FILE_CHARS).join(""),
+  };
 }
 
 function chatWrite(env: Pick<ChatEnv, "TENANT">, tenant: string, path: string, body: Record<string, unknown>): Promise<Response> {
@@ -195,7 +224,7 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (queryNamesSession(url) || url.search !== "") return json({ error: "invalid_request" }, 400);
-  const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+  const parsed = await readJsonBody<unknown>(request, MESSAGE_BODY_BYTES);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   const body = parsed.value;
   if (!isRecord(body) || !Object.keys(body).every((key) => MESSAGE_KEYS.includes(key)) || !("text" in body)) {
@@ -210,6 +239,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   if (typeof body.text !== "string" || body.text.trim() === "") return json({ error: "invalid_text" }, 400);
   const text = body.text.trim();
   if ([...text].length > MAX_TEXT_CHARS) return json({ error: "text_too_long", maxChars: MAX_TEXT_CHARS }, 400);
+  // `file` is left out when there is none, as `note` is: a field that is there must be a whole file.
+  const file = body.file === undefined ? undefined : fileOf(body.file);
+  if (file instanceof Response) return file;
   if (!(await flags()).buddyChat) return json({ error: "feature_disabled", feature: "buddyChat" }, 403);
 
   const shop = await shopOf(env, caller.shop);
@@ -223,7 +255,8 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
 
   const now = options.now ?? Date.now;
   const sentAtMs = now();
-  const admitted = await chatWrite(env, caller.shop, "/chat/admit", { thread, nowMs: sentAtMs }).catch(() => null);
+  const admitted = await chatWrite(env, caller.shop, "/chat/admit",
+    { thread, nowMs: sentAtMs, ...(file !== undefined ? { withFile: true } : {}) }).catch(() => null);
   if (!admitted || !ANSWERED.has(admitted.status)) {
     await admitted?.body?.cancel();
     return json({ error: "chat_unavailable" }, 503);
@@ -232,13 +265,15 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     const retryAfter = admitted.headers.get("retry-after");
     return json(await admitted.json(), admitted.status, retryAfter ? { "retry-after": retryAfter } : {});
   }
-  const { history } = (await admitted.json()) as { history: { from: "owner" | "buddy"; text: string; sentOnFrom?: string }[] };
+  const { history } = (await admitted.json()) as
+    { history: { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: KeptFile }[] };
   const built = buildBuddyChat({
     shop: { name: shop.name },
     memory: { ...emptyState(), facts: facts.facts },
     history,
     newest: text,
     ...(sentOnFrom !== undefined ? { sentOnFrom } : {}),
+    ...(file !== undefined ? { file } : {}),
     ...(body.note !== undefined ? { note: body.note } : {}),
     model: CHAT_MODEL,
     maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
@@ -257,6 +292,7 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     owner: maskSecrets(text),
     ...(sentOnFrom !== undefined ? { sentOnFrom } : {}),
     ...(body.note !== undefined ? { noted: true } : {}),
+    ...(file !== undefined ? { file } : {}),
     sentAtMs,
     answer: [...maskSecrets(answered.text)].slice(0, MAX_ANSWER_CHARS).join(""),
     stopReason: answered.stopReason,

@@ -9,6 +9,18 @@
 .row-mi.danger:focus-visible {
   color: var(--aui-danger);
 }
+/* Delete… while the API cannot be reached (item 323, chat.md: "Delete is disabled with “Needs a connection”"): quiet, as any
+   disabled entry is, with the reason at its end. */
+.row-mi.danger[aria-disabled="true"] {
+  color: var(--quiet);
+}
+.row-mi-why {
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: var(--fs-12);
+  color: var(--muted);
+  white-space: nowrap;
+}
 .rm-veil {
   position: fixed;
   inset: 0;

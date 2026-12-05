@@ -57,7 +57,7 @@ import {
   SKILL_SEED,
   type BotSeed,
 } from "./seed";
-import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
+import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
 import { PracticePeople, type PeopleResult } from "./people";
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
 import { PracticeConsent } from "./consent";
@@ -1478,6 +1478,10 @@ export class MockHost {
       const changed = this.vault.members(p.signIn, p.members);
       return changed.ok ? { ok: true, value: { signIn: changed.value } } : changed;
     }),
+    "connections.renameSignIn": (p) => this.atVault(p.shop, () => {
+      const renamed = this.vault.renameSignIn(p.signIn, p.site);
+      return renamed.ok ? { ok: true, value: { signIn: renamed.value } } : renamed;
+    }),
     "connections.change": (p) => this.atVault(p.shop, () => {
       const { shop: _shop, signIn, ...fields } = p;
       const changed = this.vault.change(signIn, fields, this.now());
@@ -1563,7 +1567,7 @@ export class MockHost {
     if (this.made.length >= MADE_SHOPS_LIMIT) {
       throw new OpError("too_many_shops", `One account can make ${MADE_SHOPS_LIMIT} shops, and this one has.`);
     }
-    const shop: ShopRow = { id: `practice:made-${this.made.length + 1}`, name, owner: ownerName, role: "owner" };
+    const shop: ShopRow = { id: `${MADE_SHOP}${this.made.length + 1}`, name, owner: ownerName, role: "owner" };
     this.made.push(shop);
     this.shop = shop.id;
     this.soon(() => this.broadcast({ event: "shops.update", bot: "buddy" }));

@@ -71,6 +71,7 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
         ["look.bubbles"],
         ["look.size", "look.sizeHint"],
         ["look.width", "look.widthHint"],
+        ["look.faces", "look.facesHint"],
         ["look.colours", "look.coloursHint"],
         ["lang.title", "lang.hint"],
       ),

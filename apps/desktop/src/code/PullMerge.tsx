@@ -7,6 +7,7 @@
 // Nothing is merged until the person says yes, and no other write is reachable from here.
 //
 // `PullMergeView` draws a given step so a test can draw each one; `PullMerge` keeps the step and talks to the host it is given.
+import { Button } from "@manut/ui-kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { openExternal } from "../lib/openExternal";
@@ -82,9 +83,9 @@ export function PullMergeView(p: PullMergeViewProps) {
           </p>
         )}
         {!p.draft && done?.outcome !== "merged" && (
-          <button type="button" className="btn dark" onClick={p.onStart} title={t("review.merge.startTip")} data-testid="pr-merge-start">
+          <Button kind="primary" onClick={p.onStart} title={t("review.merge.startTip")} testId="pr-merge-start">
             {t("prs.merge")}
-          </button>
+          </Button>
         )}
       </div>
     );
