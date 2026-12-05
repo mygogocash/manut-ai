@@ -1,4 +1,4 @@
-// Open the SESSIONS + menu from elsewhere (⌘N, the first-run card's "New session"). The menu's header registers here.
+// Open the SESSIONS + menu from elsewhere (⌘⇧N, the first-run card's "New session"). The menu's header registers here.
 // Also: the shells this computer offers for a Shell row (the + menu's Shell ▸ list, Settings › Terminal), asked once.
 import { useEffect, useState } from "react";
 import type { AskPick } from "../jobs/ask";
@@ -16,7 +16,7 @@ export interface NewMenuStart {
 }
 
 const openers = new Set<(start?: NewMenuStart) => void>();
-/** A press made while no + menu was on screen. The menu lives on the Code page, so ⌘N elsewhere opens that page
+/** A press made while no + menu was on screen. The menu lives on the Code page, so a button elsewhere opens that page
  *  first, and the header that mounts with it opens its menu at once. */
 let pending: { start?: NewMenuStart } | null = null;
 

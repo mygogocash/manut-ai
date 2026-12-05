@@ -56,9 +56,7 @@ function draw(over: Partial<JobViewProps> & { load: Load<Job> }) {
       replay={REPLAY_START}
       onReplay={noop}
       onOpenReplay={noop}
-      ask=""
-      onAsk={noop}
-      onSubmitAsk={noop}
+      onAsk={async () => true}
       onCopy={noop}
       copy="idle"
       {...over}
@@ -125,16 +123,18 @@ describe("a job that is done: the owner's side", () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("late-parcels") } });
     expect(html).toMatch(/<button[^>]*data-testid="job-wrong"[^>]*>Something was wrong<\/button>/);
     expect(html).toMatch(/<button[^>]*data-testid="job-again"[^>]*>Do this whenever parcels are late<\/button>/);
-    expect(html).toMatch(/<label[^>]*for="job-follow"[^>]*>Ask about this job<\/label>/);
-    expect(html).toMatch(/<input[^>]*id="job-follow"[^>]*placeholder="Ask about this job"[^>]*data-testid="job-ask"/);
-    expect(html).toMatch(/<button type="submit"[^>]*aria-label="Send"[^>]*disabled=""[^>]*data-testid="job-ask-send"/);
+    // the chat's own box (item 306), named for the job, with the chat's Send: not a second form with its own input and button
+    expect(html).toContain('data-testid="job-ask-box"');
+    expect(html).toMatch(/<textarea[^>]*placeholder="Ask about this job"/);
+    expect(html).toMatch(/<button[^>]*class="send"[^>]*data-testid="send"/);
+    expect(html).not.toContain('id="job-follow"');
+    expect(html).not.toContain('data-testid="job-ask-send"');
   });
 
-  it("lets the question be sent once there are words to send, and keeps the words with why the last one did not go", async () => {
+  it("shows why the last question did not go, under the box that keeps its words", async () => {
     const value = await demoJob("late-parcels");
-    expect(draw({ load: { kind: "ready", value }, ask: "Why Tuesday?" })).toMatch(/<button type="submit"[^>]*aria-label="Send"(?![^>]*disabled)[^>]*data-testid="job-ask-send"/);
-    const html = draw({ load: { kind: "ready", value }, ask: "Why Tuesday?", askError: "Not yet: Connected mode only reads for now." });
-    expect(html).toContain('value="Why Tuesday?"');
+    expect(draw({ load: { kind: "ready", value } })).not.toContain('data-testid="job-ask-error"');
+    const html = draw({ load: { kind: "ready", value }, askError: "Not yet: Connected mode only reads for now." });
     expect(html).toMatch(/role="alert"[^>]*data-testid="job-ask-error"[^>]*>Not sent · Not yet: Connected mode only reads for now\./);
   });
 
@@ -397,7 +397,7 @@ describe("what a press does", () => {
     const props: JobViewProps = {
       load: { kind: "ready", value }, who: "Nam", nowMs: NOW, onBack: noop, hood: true, onHood: noop, panel: null, onPanel,
       wrong: WRONG_START, onWrong: noop, routine: ROUTINES_START, routineAdded: false, replay: REPLAY_START, onOpenReplay: noop,
-      ask: "", onAsk: noop, onSubmitAsk: noop, onCopy: noop, copy: "idle", ...others,
+      onAsk: async () => true, onCopy: noop, copy: "idle", ...others,
     };
     const tree = JobView(props);
     for (const [testid, panel] of [["job-again", "again"], ["job-wrong", "wrong"]] as const) {

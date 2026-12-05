@@ -6,7 +6,7 @@
 // nothing; the last block runs on a pick of Wait for it, where Enter holds the message and Cmd+Enter (`how: "steer"`)
 // steers that one in.
 import { describe, expect, it } from "vitest";
-import { answerSlot, createStore, heldDrafts, initialState, reduce, reduceQueue, type AppState, type BridgeLike, type Chat } from "./store";
+import { answerSlot, createStore, heldDrafts, initialState, reduce, reduceQueue, type AppState, type BridgeLike, type Chat, type ReplyChip } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 import { editBack } from "./queue";
@@ -678,5 +678,27 @@ describe("Edit on a held message, in both steer queues", () => {
   it("puts its text back in front of what the person typed since, and alone when the box was empty", () => {
     expect(editBack("Use the blue logo", "")).toBe("Use the blue logo");
     expect(editBack("Use the blue logo", "  and the new font \n")).toBe("Use the blue logo\nand the new font");
+  });
+});
+
+describe("a replay held behind a running turn (item 324)", () => {
+  it("goes out without the Reply there chip when the turn ends, and leaves the chip for the next message typed in the box", async () => {
+    const { f, store, a } = await busy();
+    const chip: ReplyChip = { session_id: "e1", source: "slack", place: "#og-dev", kind: "thread" };
+    a.setReplyTo(chip);
+    // Regenerate and a turn's Try again go by `sendAway` (chat/Chat.tsx); a turn is running here, so the words wait for it to end
+    await a.sendAway("kami", "what is the total?");
+    await tick();
+    expect(f.sends()).toEqual([]);
+    expect(store.getState().replyTo.kami).toEqual(chip);
+    await turn(f);
+    expect(f.calls.filter((c) => c.op === "chat.send").map((c) => c.params)).toEqual([{ bot: "kami", text: "what is the total?", queued: true }]);
+    expect(store.getState().replyTo.kami).toEqual(chip);
+    // the person's own message, typed next, is the one that takes it
+    await start(f);
+    await a.send("and the tax?");
+    await turn(f);
+    expect(f.calls.filter((c) => c.op === "chat.send").at(-1)!.params).toEqual({ bot: "kami", text: "and the tax?", queued: true, reply_to: "e1" });
+    expect(store.getState().replyTo.kami).toBeNull();
   });
 });

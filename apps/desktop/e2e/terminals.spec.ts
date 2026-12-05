@@ -420,11 +420,14 @@ test("a short window keeps one row of tiles", async ({ page }) => {
   expect(h).toBeLessThan(44 * 2);
 });
 
-test("⌘N / ⌘T open the TERMINALS + menu", async ({ page }) => {
+// New session is ⇧⌘N (Ctrl+Shift+N elsewhere) since item 301, and only on the Code page, where the + menu is: ⌘N is a new chat now,
+// and off the Code page the key is left alone.
+test("⇧⌘N / ⌘T open the TERMINALS + menu", async ({ page }) => {
   await open(page);
+  await openCode(page);
   const mod = process.platform === "darwin" ? "Meta" : "Control";
   await page.locator("body").click({ position: { x: 900, y: 450 } });
-  await page.keyboard.press(`${mod}+n`);
+  await page.keyboard.press(`${mod}+Shift+n`);
   await expect(page.getByTestId("session-menu")).toBeVisible();
   await expect(page.getByTestId("session-agent-shell")).toBeVisible();
 });
