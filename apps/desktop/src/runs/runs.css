@@ -67,7 +67,7 @@
   border-radius: var(--r);
   text-align: left;
   color: var(--body);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .rn-row:hover {
   background: var(--hover);
@@ -120,7 +120,7 @@
 }
 .rn-n {
   flex: none;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -132,7 +132,7 @@
   margin: -6px 4px 12px;
   padding: 2px 4px;
   border-radius: var(--r-sm);
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--muted);
 }
 .rn-toggle {
@@ -143,7 +143,7 @@
   height: 24px;
   padding: 0 6px;
   border-radius: var(--r-sm);
-  font-size: 12px;
+  font-size: var(--fs-12);
   letter-spacing: 0;
   text-transform: none;
   color: var(--muted);
@@ -152,7 +152,7 @@
    12px down to the plan */
 .rn > .pn-sec:first-child {
   margin-bottom: 12px;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--muted);
 }
 .rn > .pn-sec:first-child .pn-ref {
@@ -180,7 +180,7 @@
   gap: 4px;
   width: 52px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-11);
 }
 
 /* ---------------------------------------------------------------- the selected run (panel) */
@@ -203,7 +203,7 @@
 .ph {
   --ph-dim: color-mix(in srgb, var(--muted) 60%, var(--quiet));
   min-width: 0;
-  font: 400 12px/17px var(--font);
+  font: 400 var(--fs-12)/17px var(--font);
   color: var(--muted);
 }
 .rn .ph {
@@ -221,7 +221,7 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font: 600 14px/20px var(--font);
+  font: 600 var(--fs-14)/20px var(--font);
   color: var(--ink);
 }
 /* the status line: a 6px state dot, the state word, how far it is; in a narrow panel it wraps between its parts */
@@ -322,7 +322,7 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
   margin-top: 10px;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   line-height: 18px;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -374,7 +374,7 @@
 /* ---------------------------------------------------------------- the graph */
 /* RunGraph.tsx measures text in these two fonts (FONT there): .bv and .bx-title */
 .bv {
-  font: 400 12px / var(--bv-line, 18px) var(--font);
+  font: 400 var(--fs-12) / var(--bv-line, 18px) var(--font);
   color: var(--body);
 }
 .bv-boxes {
@@ -433,7 +433,7 @@
   margin-bottom: 2px;
   overflow: hidden;
   overflow-wrap: anywhere;
-  font: 500 13px/18px var(--font);
+  font: 500 var(--fs-13)/18px var(--font);
   color: var(--ink);
 }
 .bx-ic {
@@ -874,7 +874,7 @@
   border: 1px solid var(--line);
   border-radius: var(--r);
   background: var(--bv-surface);
-  font: 400 11.5px/1 var(--font);
+  font: 400 var(--fs-11-5)/1 var(--font);
   color: var(--muted);
   cursor: default;
 }
@@ -932,7 +932,7 @@
 .rn-dh b {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   line-height: 1.35;
   color: var(--ink);
 }
@@ -942,7 +942,7 @@
   align-items: center;
   gap: 4px 12px;
   margin: 6px 0 0;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--muted);
 }
 .rn-word {
@@ -960,7 +960,7 @@
 }
 .rn-reason {
   margin: 8px 0 0;
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   line-height: 1.45;
   color: var(--muted);
 }
@@ -999,7 +999,7 @@
   margin: 8px 0 0;
   padding: 0;
   list-style: none;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--muted);
 }
 .rn-sum,
@@ -1007,7 +1007,7 @@
   margin: 10px 0 0;
   padding-top: 8px;
   border-top: 1px solid var(--line-soft);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1.5;
   color: var(--body);
   overflow-wrap: anywhere;
@@ -1015,20 +1015,20 @@
 .rn-md h1,
 .rn-md h2,
 .rn-md h3 {
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   margin: 8px 0 4px;
 }
 .rn-md pre {
   overflow-x: auto;
-  font-size: 11px;
+  font-size: var(--fs-11);
 }
 .rn-md code {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-11);
 }
 .rn-none {
   margin: 8px 0 0;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--muted);
 }
 .rn-ask {
@@ -1036,7 +1036,7 @@
   align-items: center;
   gap: 8px;
   margin-top: 12px;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--muted);
 }
 .rn-askb {
@@ -1045,7 +1045,7 @@
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   color: var(--body);
 }
 .rn-askb:hover {
@@ -1057,7 +1057,7 @@
 .act-dag .act-dag-st {
   margin-left: auto;
   padding-left: 12px;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--muted);
 }
 .act-dag .act-dag-st.working {
@@ -1068,14 +1068,14 @@
 }
 .act-dag .act-dag-open {
   flex: none;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--link);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .act-dag code {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-11);
 }
 
 /* a run its record still calls running, quiet for a day: no live dot, the row and its time muted */
@@ -1104,7 +1104,7 @@
 }
 .rn-empty code {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
 }
 .rn-empty > :first-child {
   color: var(--body);

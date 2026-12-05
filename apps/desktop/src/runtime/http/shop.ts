@@ -91,6 +91,10 @@ export interface TeamRoutine {
   next: number | null;
   /** the trigger as the API sent it: a member's Schedule tab says a daily, weekly or monthly one in the app's language */
   trigger: unknown;
+  /** the owner's night-replies allowance on it (item 237j): its window and when it was granted, in ms; null when none or taken back */
+  allowance: { from: string; to: string; timeZone: string; grantedAt: number } | null;
+  /** whether the API would take a grant: a reply routine whose trigger is a window crossing midnight. False when it did not say. */
+  allowable: boolean;
 }
 
 /** One of Buddy's first-week questions the owner has not answered, as an owner session's `GET /v1/routines` lists it (item 238a,
@@ -400,9 +404,20 @@ export function decodeTeamRoutines(json: unknown, unreadable: unknown[]): TeamRo
       paused: v.paused === true,
       next: ms(v.next),
       trigger: isObj(v.trigger) ? v.trigger : null,
+      allowance: decodeAllowance(v.allowance),
+      allowable: v.allowable === true,
     });
   }
   return routines;
+}
+
+/** A routine's night-replies allowance as the API lists it, or null for none, one taken back, one for a scope this build does not
+ *  know, and one it cannot read whole: the page then shows the routine asking first, never an allowance it cannot name the window of. */
+function decodeAllowance(v: unknown): TeamRoutine["allowance"] {
+  if (!isObj(v) || v.scope !== "order_status_reply") return null;
+  const grantedAt = ms(v.grantedAt);
+  if (typeof v.from !== "string" || typeof v.to !== "string" || typeof v.timeZone !== "string" || grantedAt === null) return null;
+  return { from: v.from, to: v.to, timeZone: v.timeZone, grantedAt };
 }
 
 /** The ids the API gives a first-week question (`SHORT_ID` in apps/api routine-store.ts): "q1", "q2", and so on. A question whose id

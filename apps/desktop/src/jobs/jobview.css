@@ -46,7 +46,7 @@
   border: 1px solid var(--line);
   border-radius: var(--rad);
   background: var(--aui-subtle);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 /* a Stop is a quiet button that reads as the careful one only while it can act */
 .jv .jv-stop:not(:disabled) {
@@ -74,7 +74,7 @@
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-13);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -121,7 +121,7 @@
 }
 .jv-model,
 .jv-branch {
-  font-size: 12px;
+  font-size: var(--fs-12);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -143,7 +143,7 @@
   display: flex;
   flex-direction: column;
   border-top: 1px solid var(--line);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .jv-chat .thread {
   padding: 10px 0 12px;

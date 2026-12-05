@@ -52,6 +52,28 @@ describe("the chips", () => {
   });
 });
 
+// item 251b: the design canvas's Code board ends on a line under the chips that says what the owner's view is and where to change it. The
+// window draws the line and no link, since it holds no store to open Settings with; the main window's pane has both (LanePane.test.tsx).
+describe("the board's last line under the chips", () => {
+  it("is drawn once, between the chips and the page, in each language's own words, with nothing to press in it", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const markup = draw(state());
+      expect(markup.match(/data-testid="second-pane-hint"/g), lang).toHaveLength(1);
+      expect(markup, lang).toContain(`>${escaped(DICT[lang]["lane.pane.viewHint"])}</p>`);
+      expect(markup.indexOf('data-testid="second-chip-files"'), lang).toBeLessThan(markup.indexOf('data-testid="second-pane-hint"'));
+      expect(markup.indexOf('data-testid="second-pane-hint"'), lang).toBeLessThan(markup.indexOf('data-testid="second-view-diff"'));
+      // the link's words are the main window's: this window has no way to open Settings, so it does not offer one
+      expect(markup, lang).not.toContain(escaped(DICT[lang]["lane.pane.viewLink"]));
+      if (lang !== "en") expect(DICT[lang]["lane.pane.viewHint"], lang).not.toBe(DICT.en["lane.pane.viewHint"]);
+    }
+  });
+
+  it("is there for every chip, as the chips are", () => {
+    for (const chip of ["diff", "preview", "tests", "files"] as const) expect(draw(state({ chip, page: null })), chip).toContain('data-testid="second-pane-hint"');
+  });
+});
+
 describe("what main published is drawn as text, never as markup", () => {
   const hostile = '<img src=x onerror="window.__pwned=1"> & <script>alert(1)</script>';
   it("holds for a diff, a file's words, a path in the list, an error and a conflict token", () => {

@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { motionDone } from "./motion";
+import { settingsFromMenu } from "./start";
 
 const SHOTS = process.env.SETTINGS_SHOTS;
 
@@ -23,7 +24,7 @@ async function fresh(page: Page, theme: "light" | "dark" = "light") {
 }
 
 async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-view")).toBeVisible();
 }
 

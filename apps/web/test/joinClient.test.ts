@@ -105,6 +105,7 @@ describe("the API client, for the join page", () => {
         invited: "beam@x.test" },
         { answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "email" }],
       [409, { answer: "already_used" }, { answer: "already_used" }],
+      [409, { answer: "helper_limit" }, { answer: "helper_limit" }],
       [410, { answer: "expired" }, { answer: "expired" }],
       [410, { answer: "revoked" }, { answer: "revoked" }],
       [404, { answer: "unknown" }, { answer: "unknown" }],
@@ -170,7 +171,7 @@ describe("the API client, for the join page", () => {
       .toBeGreaterThan(-1);
     const refusals = Object.fromEntries([...peopleSource.slice(start, end).matchAll(/(\w+): (\d{3})/g)]
       .map((match) => [match[1], Number(match[2])]));
-    expect(refusals).toEqual({ expired: 410, revoked: 410, already_used: 409, unknown: 404 });
+    expect(refusals).toEqual({ expired: 410, revoked: 410, already_used: 409, unknown: 404, helper_limit: 409 });
     expect(peopleSource).toContain('json({ answer: "joined", shop: { id: shop.tenant, name: shop.name, ownerName: shop.ownerName }');
     expect(peopleSource).toContain('return json({ answer: "wrong_account", shop: { name: shop.name, ownerName: shop.ownerName }');
   });

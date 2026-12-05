@@ -62,7 +62,7 @@
   scrollbar-color: var(--scrollbar) transparent;
 }
 .tm-gh {
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 600;
   color: var(--aui-muted);
   padding: 8px 10px 4px;
@@ -81,7 +81,7 @@
   /* a row's swatch starts where a group's words do (.st-row) */
   padding: 0 10px;
   border-radius: var(--rad);
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--body);
   text-align: left;
 }
@@ -112,7 +112,7 @@
   content: "Aa";
   margin-right: 3px;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1;
 }
 .tm-sw i {
@@ -131,7 +131,7 @@
 }
 .tm-none {
   padding: 14px 12px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 /* the rows' fields: a font name, and a number with a step either side (the look of the segmented control) */
@@ -143,7 +143,7 @@
   border: 1px solid var(--aui-border-strong);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
   min-height: 40px;
 }
 .tm-font:focus {
@@ -161,7 +161,7 @@
   width: 24px;
   height: 22px;
   border-radius: var(--r-sm);
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1;
   color: var(--muted);
 }
@@ -180,7 +180,7 @@
   border-radius: var(--r-sm);
   background: transparent;
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -224,7 +224,7 @@
 }
 .tm-imp-none {
   padding: 4px 8px 8px;
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .tm-imp {
@@ -239,11 +239,11 @@
   flex-direction: column;
   gap: 2px;
   padding: 2px 12px 6px;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--ink);
 }
 .tm-imp-h span {
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--muted);
 }
 .tm-imp-list {
@@ -270,7 +270,7 @@
 }
 .tm-imp-tag {
   flex: none;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .tm-imp-foot {
@@ -282,7 +282,7 @@
 .tm-imp-font {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--muted);
 }
 .tm-imp-use:not(:disabled) {
@@ -295,6 +295,6 @@
 }
 .tm-imp-done {
   margin: 0 0 8px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
 }
