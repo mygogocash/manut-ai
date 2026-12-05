@@ -45,8 +45,15 @@ export function startMain(): void {
   // This computer's name, once, before any terminal starts: OSC 7 from it counts as local in every terminal.
   void learnThisHost();
   // Then put back what was open before manut last closed (an update restart, a quit, a crash); the sessions that
-  // continue by themselves start once that reset is done.
-  bootResume();
+  // continue by themselves start once that reset is done. In the desktop app the list is read from the app's process first
+  // (item 218), and everything after waits for it, so nothing is drawn or opened before the list is back.
+  const booting = bootResume();
+  if (booting) void booting.then(afterResume, afterResume);
+  else afterResume();
+}
+
+/** The rest of main's start-up, once the SESSIONS list is back. */
+function afterResume(): void {
   // manut://terminal/<id> links opened from outside: the ones waiting, then each new one (after the list is back)
   startTermLinks();
   // the status files bots holding a terminal link read, and the requests they leave (shown as cards, typed only on Allow)

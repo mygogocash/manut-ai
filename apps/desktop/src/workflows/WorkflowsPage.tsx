@@ -33,6 +33,7 @@ import { agentLabel, folderName, type AgentInfo } from "../sessions/agents";
 import { getSessions, useSessions } from "../sessions/sessions";
 import { getStore, selectAsks, useStore } from "../state/store";
 import type { Workflow, WorkflowFile } from "./file";
+import { formCanEdit } from "./form";
 import { canGoOn, type RunRec } from "./history";
 import { getWorkflowsHost } from "./host";
 import { getHost } from "../sessions/host";
@@ -42,7 +43,7 @@ import { bindingOf, hookAddress, hookKind, stripeSecretOk, type HookBinding, typ
 import { acceptHooksOnlyAndTurnOn, remoteMac, turnHooksOnlyOff, useRemote } from "../remote/state";
 import { readRuntimeSetting } from "../runtime/setting";
 import { keptOk, useWorkflowSettings, type WorkflowSettings } from "./settings";
-import { fileWhyWords, hookRefusalWords, hookStartsWords, nextWords, refusedWords, runLine, standingWords, whenWords } from "./words";
+import { fileWhyWords, hookRefusalWords, hookStartsWords, nextWords, refusedWords, runLine, standingWords, stepWords, untilWords, whenWords } from "./words";
 import { Icon } from "../ui/icons";
 
 /** How many runs each workflow shows; the rest stay kept, within the history's bounds. */
@@ -157,6 +158,9 @@ export interface WorkflowsViewProps {
   onRunNow: (file: string) => void;
   onOpenLane: (session: string) => void;
   onStopAfter: (file: string) => void;
+  /** item 273: the person's answer to the ask step a run waits on: Go on (true) or End the run (false). Optional, so a page
+   *  drawn without it offers no answer and the run keeps waiting. */
+  onAnswerAsk?: (file: string, go: boolean) => void;
   /** item 272b: go on from the step after the one a stopped run did not send again */
   onGoOn: (file: string, run: string) => void;
   /** item 272b: a run whose ask marker the storage did not keep never goes on, so it shows no button */
@@ -208,6 +212,10 @@ function folderHint(f: WorkflowsViewProps["folder"]): string {
 function liveWords(l: LiveRun, waiting: boolean): string {
   if (l.step < 0) return t("wf.live.starting");
   const at = { step: l.step + 1, steps: l.steps.length };
+  // item 273: an ask step says its question in full, and a wait when it ends
+  const s = l.steps[l.step];
+  if (l.waiting?.kind === "ask" && s?.kind === "ask") return t("wfstep.live.ask", { ...at, text: s.text });
+  if (l.waiting?.kind === "wait") return t("wfstep.live.wait", { ...at, at: untilWords(l.waiting.until) });
   return waiting ? t("wf.live.waiting", at) : t("wf.live.step", at);
 }
 
@@ -237,11 +245,17 @@ function Look({ wf, standing, agents, onAllow, onDisallow }: { wf: Workflow; sta
           </dd>
           <dt>{t("wf.look.agent")}</dt>
           <dd>{agentLabel(wf.agent, agents)}</dd>
+          {wf.level && (
+            <>
+              <dt>{t("wfstep.level")}</dt>
+              <dd data-testid="workflow-level">{`${t(`kit.level.${wf.level}`)} · ${t("wfstep.level.note")}`}</dd>
+            </>
+          )}
         </dl>
         <ol className="wf-steps">
           {wf.steps.map((s, i) => (
-            <li key={i} data-testid="workflow-step">
-              {s}
+            <li key={i} className={s.kind === "say" ? undefined : "wf-step-flow"} data-testid="workflow-step" data-kind={s.kind}>
+              {stepWords(s)}
             </li>
           ))}
         </ol>
@@ -497,7 +511,7 @@ export function WorkflowsView(p: WorkflowsViewProps) {
         </Row>
       </div>
       <p className="st-note wf-careful" data-testid="workflows-careful">
-        {t("wf.careful")}
+        {`${t("wf.careful")} ${t("wfstep.careful.level")}`}
       </p>
 
       <div className="st-gh">{t("wf.list")}</div>
@@ -545,7 +559,7 @@ export function WorkflowsView(p: WorkflowsViewProps) {
                   {next ? `${whenWords(wf, p.now)} · ${next}` : whenWords(wf, p.now)}
                 </span>
               </div>
-              {p.onEditWorkflow && (
+              {p.onEditWorkflow && formCanEdit(wf) && (
                 <button type="button" className="st-btn" disabled={!!l} aria-label={t("wfform.edit.aria", { name: wf.name })} onClick={() => p.onEditWorkflow?.(wf.file)} data-testid="workflow-edit">
                   {t("wfform.edit")}
                 </button>
@@ -580,9 +594,19 @@ export function WorkflowsView(p: WorkflowsViewProps) {
               />
             )}
             {l && (
-              <div className={`wf-live${p.waiting.includes(wf.file) ? " ask" : ""}`} data-testid="workflow-live">
+              <div className={`wf-live${p.waiting.includes(wf.file) || l.waiting?.kind === "ask" ? " ask" : ""}`} data-testid="workflow-live">
                 <span>{liveWords(l, p.waiting.includes(wf.file))}</span>
                 <span className="st-pair">
+                  {l.waiting?.kind === "ask" && p.onAnswerAsk && (
+                    <>
+                      <button type="button" className="st-btn" onClick={() => p.onAnswerAsk?.(wf.file, true)} data-testid="workflow-ask-go">
+                        {t("wfstep.go")}
+                      </button>
+                      <button type="button" className="st-btn" onClick={() => p.onAnswerAsk?.(wf.file, false)} data-testid="workflow-ask-end">
+                        {t("wfstep.end")}
+                      </button>
+                    </>
+                  )}
                   {l.session && (
                     <button type="button" className="st-btn" onClick={() => p.onOpenLane(l.session!)} data-testid="workflow-open-lane">
                       {t("wf.openLane")}
@@ -797,6 +821,7 @@ export function WorkflowsPage() {
       onRunNow={(file) => void getWorkflows().runNow(file)}
       onOpenLane={(session) => getStore().actions.openSession(session)}
       onStopAfter={(file) => getWorkflows().stopAfterStep(file)}
+      onAnswerAsk={(file, go) => getWorkflows().answerAsk(file, go)}
       onGoOn={(file, run) => void getWorkflows().goOnFrom(file, run)}
       isBarred={(run) => getWorkflows().isBarred(run)}
       onAllow={(file, digest) => void getWorkflows().allow(file, digest)}

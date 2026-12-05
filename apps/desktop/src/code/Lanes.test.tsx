@@ -8,6 +8,7 @@ import { emptyLane, noteLane, type LaneRecord } from "./lane";
 import { sessionRowKey, type RowMarks } from "../sidebar/rows";
 import { LaneLooksView, LanesView, helperGroups, jobGroups, laneBase, laneKey, laneNoteBase, laneRowOf, paneInMain, planProgress, type LaneRow, type LaneRowInput } from "./Lanes";
 import { LOOK_VIEWS } from "./paneState";
+import { withoutTags } from "../withoutTags";
 
 type Ev = { event: string; [k: string]: unknown };
 const feed = (events: Ev[]): LaneRecord => events.reduce((lane, ev, i) => noteLane(lane, ev, 1_000 + i), emptyLane());
@@ -759,7 +760,7 @@ describe("Diff, Preview and Tests from a lane's row (item 249)", () => {
     expect(out.match(/role="menuitem"/g)).toHaveLength(3);
     expect(LOOK_VIEWS).toEqual(["diff", "preview", "tests"]);
     expect(entries().map((b) => b.props["data-testid"])).toEqual(["lane-show-diff", "lane-show-preview", "lane-show-tests"]);
-    expect(out.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()).toBe("Show the Diff Show the Preview Show the Tests");
+    expect(withoutTags(out).replace(/\s+/g, " ").trim()).toBe("Show the Diff Show the Preview Show the Tests");
     // buttons that submit nothing
     expect(entries().every((b) => b.props.type === "button")).toBe(true);
   });
@@ -775,7 +776,7 @@ describe("Diff, Preview and Tests from a lane's row (item 249)", () => {
   it("are named in every language, and offer nothing that sends, merges or removes", () => {
     for (const lang of LANGS) {
       setLang(lang);
-      const text = renderToString(draw()).replace(/<[^>]*>/g, " ");
+      const text = withoutTags(renderToString(draw()));
       for (const key of ["lane.show.diff", "lane.show.preview", "lane.show.tests"] as const) expect(text, `${lang} ${key}`).toContain(t(key));
       expect(text, lang).not.toMatch(/\b(commit|push|discard|merge|remove|delete|send)\b/i);
     }

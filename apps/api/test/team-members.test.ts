@@ -40,14 +40,14 @@ describe("237e: members are added from templates", () => {
   it.each([...templates().map((template) => template.id), null])(
     "starts a shop its owner makes from template %s with no member on, its routines kept", async (template) => {
       const shop = await ownShop(template);
-      expect(await teamOf(shop.owner)).toEqual({ paused: false, since: null, members: [] });
+      expect(await teamOf(shop.owner)).toEqual({ paused: false, since: null, members: [], jobs: "safe_point" });
       const routines = await asSession<{ routines: unknown[] }>(shop.owner, "GET", "/v1/routines");
       expect(routines.body.routines).toHaveLength(templates().find((one) => one.id === template)?.routines.length ?? 0);
     });
 
   it("adds each member once, in the roster's order, and logs it by the member's id", async () => {
     const shop = await ownShop("food");
-    expect(await add(shop.owner, "ton")).toEqual({ status: 200, body: { team: { paused: false, since: null, members: ["ton"] } } });
+    expect(await add(shop.owner, "ton")).toEqual({ status: 200, body: { team: { paused: false, since: null, members: ["ton"], jobs: "safe_point" } } });
     expect((await add(shop.owner, "nam")).body.team.members).toEqual(["nam", "ton"]);
     expect(await add(shop.owner, "nam")).toEqual({ status: 409, body: { error: "already_on" } });
     expect(await teamOf(shop.owner)).toMatchObject({ members: ["nam", "ton"] });
@@ -103,7 +103,7 @@ describe("237e: a member is removed only through the shared removal approval", (
     // A yes for Ton removes Ton and nobody else.
     expect(await remove(shop.owner, "nam", ask.id)).toEqual({ status: 409, body: { error: "approval_mismatch" } });
     expect(await remove(shop.owner, "ton", ask.id)).toEqual({ status: 200,
-      body: { team: { paused: false, since: null, members: ["nam"] } } });
+      body: { team: { paused: false, since: null, members: ["nam"], jobs: "safe_point" } } });
     expect(await remove(shop.owner, "ton", ask.id)).toEqual({ status: 409, body: { error: "approval_consumed" } });
     const routines = await asSession<{ routines: { member: string }[] }>(shop.owner, "GET", "/v1/routines");
     expect(routines.body.routines.filter((routine) => routine.member === "ton").length).toBeGreaterThan(0);
@@ -143,5 +143,25 @@ describe("237e: a member is removed only through the shared removal approval", (
     const other = await ownShop();
     await add(other.owner, "nam");
     expect((await remove(other.owner, "nam", ask.id)).status).toBe(404);
+  });
+});
+
+describe("pausing one member (the redesign's team flow)", () => {
+  const pause = (owner: Headers, member: string, verb = "pause") =>
+    asSession<{ team: Team & { pausedMembers?: Record<string, string> }; error?: string }>(owner, "POST",
+      `/v1/team/member/${verb}`, { member });
+
+  it("pauses only a member on the team, and a removed member's pause goes with it", async () => {
+    const shop = await ownShop();
+    expect(await pause(shop.owner, "nam")).toEqual({ status: 404, body: { error: "not_on_team" } });
+    expect(await pause(shop.owner, "nam", "resume")).toEqual({ status: 404, body: { error: "not_on_team" } });
+    await add(shop.owner, "nam");
+    expect(Object.keys((await pause(shop.owner, "nam")).body.team.pausedMembers ?? {})).toEqual(["nam"]);
+    const ask = await open(shop.owner, "nam");
+    expect((await settle(shop.owner, ask)).status).toBe(200);
+    expect(await remove(shop.owner, "nam", ask.id)).toEqual({ status: 200,
+      body: { team: { paused: false, since: null, members: [], jobs: "safe_point" } } });
+    // Added again, Nam starts at work, as a new member does.
+    expect(await add(shop.owner, "nam")).toEqual({ status: 200, body: { team: { paused: false, since: null, members: ["nam"], jobs: "safe_point" } } });
   });
 });
