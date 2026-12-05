@@ -99,9 +99,9 @@ test("Terminal is the first page under the hood; manut's own two themes lead the
   await settingsFromMenu(page);
   const nav = page.locator(".st-nav button");
   const names = await nav.allTextContents();
-  // General, Shortcuts (item 99) and Voice lead the list (Voice since the chat box got its microphone, item 81); Terminal opens
-  // the developer pages under "Under the hood" (item 85h)
-  expect(names.slice(0, 3)).toEqual(["General", "Shortcuts", "Voice"]);
+  // General, Shortcuts (item 99), Manut's AI (item 304) and Voice lead the list (Voice since the chat box got its microphone,
+  // item 81); Terminal opens the developer pages under "Under the hood" (item 85h)
+  expect(names.slice(0, 4)).toEqual(["General", "Shortcuts", "Manut's AI", "Voice"]);
   expect(names[names.indexOf("Under the hood") + 1]).toBe("Terminal");
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("settings-nav-terminal")).toHaveAttribute("aria-current", "page");

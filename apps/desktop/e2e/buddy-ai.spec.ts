@@ -1,7 +1,8 @@
-// Settings › Buddy's AI (item 304, docs/buddy-ai.md) in a browser, over the stand-in shell: the hosted allowance shows as
+// Settings › Manut's AI (item 304, docs/buddy-ai.md) in a browser, over the stand-in shell: the hosted allowance shows as
 // coming soon, a made-up key of the wrong shape is refused, one of the right shape is kept and tested, the field is emptied
 // once the shell has it, and nothing the page keeps holds the key. BUDDY_AI_SHOT=<file> keeps a picture of the page.
 import { expect, test } from "@playwright/test";
+import { openSettings } from "./start";
 
 const SHOT = process.env.BUDDY_AI_SHOT;
 // made up, and of OpenAI's shape; no real key is ever in a test
@@ -9,8 +10,8 @@ const KEY = "sk-made-up-0000000000000000000000";
 
 test("a pasted key is kept by the shell, tested, and never left on the page", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-ai").click();
+  // Settings is in the account menu under the person's name since item 323, not one press on the sidebar
+  await openSettings(page, "ai");
   const view = page.getByTestId("buddy-ai-page");
   await expect(view).toBeVisible();
   await expect(page.getByTestId("bai-hosted-soon")).toHaveText("Coming soon");
