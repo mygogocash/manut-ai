@@ -2507,15 +2507,20 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       await stopChat(id);
       return true;
     }
+    // The shell ends a mid-turn program's turn as "ended" before its exit, and that would reach the chat ahead of our own
+    // "interrupted": the person switched views, nothing failed. So the process is out of `procs` while it closes (the page hears
+    // nothing from an old process, as after Stop), and a refused close puts it back.
+    p.stopping = true;
+    procs.delete(id);
     try {
       await host.chatClose(p.hostId);
     } catch (error) {
+      p.stopping = false;
+      procs.set(id, p);
       note(id, errText(error));
       return false;
     }
-    // closed: forget it as stopChat does, without a second close
-    p.stopping = true;
-    procs.delete(id);
+    // closed: it was forgotten as stopChat does, without a second close
     endLiveTurn(id, "interrupted");
     return true;
   };
