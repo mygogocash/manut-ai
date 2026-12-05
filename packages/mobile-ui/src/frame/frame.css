@@ -214,6 +214,38 @@
   font-weight: 600;
 }
 
+/* Settings › Storage (item 345): the switch, the size and Clear, then the copy read-only, a list of words with no control
+   but Close. */
+.pf-offline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pf-offline-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pf-offline-list,
+.pf-offline-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pf-offline-list > li,
+.pf-offline-messages > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pf-offline-messages {
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+
 /* Manut's page: the greeting, then what is waiting, then the latest chats. */
 .pf-hello {
   display: flex;

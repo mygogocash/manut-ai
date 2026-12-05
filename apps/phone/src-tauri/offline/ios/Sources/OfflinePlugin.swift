@@ -8,10 +8,12 @@ struct ReasonArgs: Decodable {
   let reason: String
 }
 
-struct ScopeArgs: Decodable {
+struct ReadArgs: Decodable {
   let reason: String
-  let person: String
-  let workspace: String
+  /// The signed-in person and workspace, when the page knows them; offline at launch it does not, and the copy opens under
+  /// the scope it was kept for.
+  let person: String?
+  let workspace: String?
 }
 
 struct PutArgs: Decodable {
@@ -24,6 +26,8 @@ struct PutArgs: Decodable {
 }
 
 struct ReadAnswer: Encodable {
+  let person: String?
+  let workspace: String?
   let snapshot: OfflineSnapshot?
 }
 
@@ -66,9 +70,14 @@ class OfflinePlugin: Plugin {
 
   @objc public func read(_ invoke: Invoke) {
     run(invoke) {
-      let args = try invoke.parseArgs(ScopeArgs.self)
+      let args = try invoke.parseArgs(ReadArgs.self)
       self.keys.context.localizedReason = args.reason
-      return ReadAnswer(snapshot: try self.copy.read(scope: OfflineScope(person: args.person, workspace: args.workspace)))
+      var asked: OfflineScope?
+      if let person = args.person, let workspace = args.workspace {
+        asked = OfflineScope(person: person, workspace: workspace)
+      }
+      let opened = try self.copy.read(scope: asked)
+      return ReadAnswer(person: opened?.scope.person, workspace: opened?.scope.workspace, snapshot: opened?.snapshot)
     }
   }
 

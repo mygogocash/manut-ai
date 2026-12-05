@@ -4,10 +4,11 @@
 // the Live Activity from the push plugin (nativePush.ts, items 241 and 242), and the Watch and Answer floor under every
 // session (answerOnly.ts).
 import { browserConnect, healthOf, liveBackend, phoneName, type MacBackend, type NativePush, type PhoneConnect } from "@manut/machine-client";
-import type { CloudTransport } from "@manut/mobile-ui";
+import type { CloudTransport, OfflineStore } from "@manut/mobile-ui";
 import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
 import { answerOnly } from "./answerOnly";
 import { phoneApi, phoneTransport, type PhoneApi } from "./api";
+import { phoneOffline } from "./offline";
 import { keychainVault, nativeKeychain, type KeychainItem, type VaultRefusal } from "./keychain";
 import { nativePush } from "./nativePush";
 import { noPasskeysYet } from "./passkeys";
@@ -72,6 +73,9 @@ export interface PhoneSetup {
   /** The way to Manut AI's cloud through the API plugin (item 341c), or null when the app was built with no API. Practice
    *  never uses it. */
   readonly cloud: CloudTransport | null;
+  /** The sealed offline copy through the offline plugin (item 345), off until the person turns it on; null with no API,
+   *  since a copy is kept only of what the cloud gave a signed-in person. Practice never uses it. */
+  readonly offline: OfflineStore | null;
   /** A new pretend Mac, forgotten when practice ends. */
   practice(): { backend: MacBackend; practice: PracticeBackend };
 }
@@ -90,6 +94,8 @@ export function phoneSetup(options: {
   push?: NativePush;
   /** The API plugin, except in tests. */
   api?: PhoneApi;
+  /** The offline plugin, except in tests. */
+  offline?: OfflineStore;
 }): PhoneSetup {
   const origin = apiOriginOf(options.apiOrigin);
   const watch = options.watch;
@@ -101,7 +107,7 @@ export function phoneSetup(options: {
     const { push: _push, pushKey: _pushKey, ...asTheAppIs } = pretend;
     return { backend: answerOnly(asTheAppIs), practice: pretend };
   };
-  if (!origin) return { live: null, cloud: null, practice };
+  if (!origin) return { live: null, cloud: null, offline: null, practice };
   const vault = keychainVault(options.keychain ?? nativeKeychain(), {
     reason: options.reason,
     onRefused: (refusal) => watch.refused(refusal),
@@ -123,5 +129,5 @@ export function phoneSetup(options: {
     name: appName(options.userAgent),
     label: options.label,
   });
-  return { live: answerOnly(live), cloud: phoneTransport(options.api ?? phoneApi()), practice };
+  return { live: answerOnly(live), cloud: phoneTransport(options.api ?? phoneApi()), offline: options.offline ?? phoneOffline(), practice };
 }

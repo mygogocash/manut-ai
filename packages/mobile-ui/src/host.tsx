@@ -8,6 +8,7 @@ import type { Machines } from "@manut/machine-client";
 import type { VoiceEngines } from "@manut/voice";
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type { CloudTransport } from "./cloud/client";
+import type { OfflineStore } from "./offline/model";
 import type { PinnedTab } from "./shell/model";
 
 /** What the frame hands the host's Your Mac page. */
@@ -43,6 +44,10 @@ export interface MobileHost {
    *  frame's account card signs in and lists the workspaces through it, beside the Your Mac page. Null where there is no
    *  cloud to reach: a build with no API, and practice, which reaches nothing. */
   cloud?: CloudTransport | null;
+  /** The sealed offline copy (item 345): the iPhone's `manut-offline` plugin (apps/phone/src/offline.ts), which keeps
+   *  nothing until the person turns it on in Settings › Storage. None, or null, where chats live in memory only: the web at
+   *  `/app/`, practice, and a build with no plugin. Signing out clears it. */
+  offline?: OfflineStore | null;
   /** The tabs the person pinned beside Home, Manut and More, at most two (Gate G2). None by default: item 335c's store
    *  keeps them and item 339's long-press sets them. */
   pinnedTabs?: readonly PinnedTab[];

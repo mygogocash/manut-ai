@@ -5,13 +5,19 @@ import Foundation
 /// sealed copy, docs/decisions/345-offline-cache.md). A protocol, so the tests never touch the Mac's own preferences.
 public protocol OfflineSwitch: AnyObject {
   var on: Bool { get set }
+  /// Whose copy is kept: the person and workspace of the last read kept, so the copy can be opened offline at launch,
+  /// when the cloud cannot be asked who is signed in. Nil when nothing is kept.
+  var scope: OfflineScope? { get set }
 }
 
-/// The app's switch: one Boolean in a UserDefaults suite of its own, apart from the prefs plugin's document. It says only
-/// whether a copy may be kept, which is not a secret; the copy itself is never in UserDefaults.
+/// The app's switch: a Boolean and the kept copy's two ids in a UserDefaults suite of its own, apart from the prefs
+/// plugin's document. The ids name whose copy it is and open nothing without the Keychain's key; the copy itself is never
+/// in UserDefaults.
 public final class DefaultsSwitch: OfflineSwitch {
   public static let suite = "xyz.manut.ios.offline"
   public static let key = "xyz.manut.ios.offline.on.v1"
+  public static let personKey = "xyz.manut.ios.offline.person.v1"
+  public static let workspaceKey = "xyz.manut.ios.offline.workspace.v1"
   private let defaults: UserDefaults?
 
   public init(defaults: UserDefaults? = UserDefaults(suiteName: DefaultsSwitch.suite)) {
@@ -21,6 +27,24 @@ public final class DefaultsSwitch: OfflineSwitch {
   public var on: Bool {
     get { defaults?.bool(forKey: Self.key) ?? false }
     set { defaults?.set(newValue, forKey: Self.key) }
+  }
+
+  public var scope: OfflineScope? {
+    get {
+      guard let person = defaults?.string(forKey: Self.personKey), let workspace = defaults?.string(forKey: Self.workspaceKey)
+      else { return nil }
+      let scope = OfflineScope(person: person, workspace: workspace)
+      return scope.valid ? scope : nil
+    }
+    set {
+      if let newValue {
+        defaults?.set(newValue.person, forKey: Self.personKey)
+        defaults?.set(newValue.workspace, forKey: Self.workspaceKey)
+      } else {
+        defaults?.removeObject(forKey: Self.personKey)
+        defaults?.removeObject(forKey: Self.workspaceKey)
+      }
+    }
   }
 }
 
@@ -139,23 +163,30 @@ public final class OfflineCopy {
     let snapshot = try fit(newestFirst, savedAt: now)
     let sealed = try Seal.seal(try Self.encoder.encode(snapshot), scope: scope, key: key)
     try write(sealed)
+    toggle.scope = scope
     return OfflineStatus(on: true, bytes: sealed.count)
   }
 
-  /// The copy for this scope, or nil when there is none, it is another scope's, or it does not open. A file that does not
-  /// open under the scope and key that should open it (changed on the disk, or sealed with a key since wiped) is deleted.
-  public func read(scope: OfflineScope) throws -> OfflineSnapshot? {
+  /// The copy, opened under `scope`, or under the scope it was kept for when none is given (offline at launch); nil when
+  /// there is none, it is another scope's, or it does not open. A file that does not open under the scope it was kept for
+  /// (changed on the disk, or sealed with a key since wiped) is one nothing can ever read, and is deleted.
+  public func read(scope asked: OfflineScope? = nil) throws -> (scope: OfflineScope, snapshot: OfflineSnapshot)? {
     lock.lock()
     defer { lock.unlock() }
     guard toggle.on else { throw OfflineError.off }
-    guard scope.valid else { throw OfflineError.invalid }
+    if let asked, !asked.valid { throw OfflineError.invalid }
     guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-    guard let key = try keys.key(make: false) else {
-      // A file with no key to open it is one nothing can ever read.
+    guard let kept = toggle.scope else {
+      // A file kept for no one (put back from a backup after a Clear) is one nothing can ever read.
       try? FileManager.default.removeItem(at: file)
       return nil
     }
-    return load(scope: scope, key: key)
+    let scope = asked ?? kept
+    guard let key = try keys.key(make: false), let snapshot = load(scope: scope, key: key) else {
+      if scope == kept { try? FileManager.default.removeItem(at: file) }
+      return nil
+    }
+    return (scope, snapshot)
   }
 
   // MARK: - Inside
@@ -178,6 +209,7 @@ public final class OfflineCopy {
     } catch {
       throw OfflineError.failed
     }
+    toggle.scope = nil
     try keys.wipe()
   }
 

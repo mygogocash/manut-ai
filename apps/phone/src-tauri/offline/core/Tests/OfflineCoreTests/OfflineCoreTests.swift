@@ -26,6 +26,7 @@ final class MemoryKeys: SealKeyStore {
 
 final class MemorySwitch: OfflineSwitch {
   var on = false
+  var scope: OfflineScope?
 }
 
 /// The Keychain's answers, for `KeychainSealKey`: one item by service and account, and every call written down.
@@ -157,7 +158,7 @@ final class OfflineCopyTests: XCTestCase {
     let raw = try Data(contentsOf: c.file)
     XCTAssertNil(raw.range(of: Data("first".utf8)), "nothing read is on the disk in plain text")
     _ = try c.put([entry("m2", at: 3), entry("m1", at: 1, body: #"{"text":"edited"}"#)], scope: scope, now: 20)
-    let snapshot = try XCTUnwrap(try c.read(scope: scope))
+    let snapshot = try XCTUnwrap(try c.read(scope: scope)?.snapshot)
     XCTAssertEqual(snapshot.savedAt, 20)
     XCTAssertEqual(snapshot.entries.map(\.id), ["t1", "m2", "m1"])
     XCTAssertEqual(snapshot.entries.last?.body, #"{"text":"edited"}"#)
@@ -169,20 +170,53 @@ final class OfflineCopyTests: XCTestCase {
     _ = try c.turnOn()
     _ = try c.put([entry("m1", at: 1)], scope: scope, now: 1)
     let other = OfflineScope(person: "person_1", workspace: "shop_2")
-    XCTAssertNil(try c.read(scope: other))
+    XCTAssertNil(try c.read(scope: other)?.snapshot)
+    // Asking under another scope does not delete the copy: it is the person's, and only theirs opens it.
+    XCTAssertTrue(FileManager.default.fileExists(atPath: c.file.path))
     _ = try c.put([entry("m9", at: 9)], scope: other, now: 2)
-    XCTAssertEqual(try c.read(scope: other)?.entries.map(\.id), ["m9"])
-    XCTAssertNil(try c.read(scope: scope), "one copy at a time")
+    XCTAssertEqual(try c.read(scope: other)?.snapshot.entries.map(\.id), ["m9"])
+    XCTAssertNil(try c.read(scope: scope)?.snapshot, "one copy at a time")
   }
 
-  func testAChangedFileReadsAsNothing() throws {
+  func testOpensOfflineAtLaunchUnderTheScopeItWasKeptFor() throws {
+    let toggle = MemorySwitch()
+    let c = makeCopy(toggle: toggle)
+    _ = try c.turnOn()
+    XCTAssertNil(try c.read(), "nothing kept yet")
+    _ = try c.put([entry("m1", at: 1)], scope: scope, now: 7)
+    XCTAssertEqual(toggle.scope, scope)
+    let opened = try XCTUnwrap(try c.read())
+    XCTAssertEqual(opened.scope, scope)
+    XCTAssertEqual(opened.snapshot.savedAt, 7)
+    _ = try c.clear()
+    XCTAssertNil(toggle.scope, "Clear forgets whose copy it was too")
+  }
+
+  func testAChangedFileReadsAsNothingAndIsDeleted() throws {
     let c = makeCopy()
     _ = try c.turnOn()
     _ = try c.put([entry("m1", at: 1)], scope: scope, now: 1)
     var raw = try Data(contentsOf: c.file)
     raw[raw.count - 3] ^= 0xff
     try raw.write(to: c.file)
-    XCTAssertNil(try c.read(scope: scope))
+    XCTAssertNil(try c.read()?.snapshot)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: c.file.path))
+  }
+
+  func testTheSwitchKeepsItsIdsInItsOwnSuite() throws {
+    let name = "offline-test-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let toggle = DefaultsSwitch(defaults: defaults)
+    XCTAssertFalse(toggle.on, "off by default")
+    XCTAssertNil(toggle.scope)
+    toggle.on = true
+    toggle.scope = scope
+    XCTAssertTrue(DefaultsSwitch(defaults: defaults).on)
+    XCTAssertEqual(DefaultsSwitch(defaults: defaults).scope, scope)
+    toggle.scope = nil
+    XCTAssertNil(defaults.string(forKey: DefaultsSwitch.personKey))
+    XCTAssertNil(defaults.string(forKey: DefaultsSwitch.workspaceKey))
   }
 
   func testRefusesWhatThePageDoesNotMake() throws {
@@ -207,7 +241,7 @@ final class OfflineCopyTests: XCTestCase {
       _ = try c.put([entry("m\(n)", at: Double(n), body: body)], scope: scope, now: Double(n))
       XCTAssertLessThanOrEqual(try Data(contentsOf: c.file).count, cap)
     }
-    let ids = try XCTUnwrap(try c.read(scope: scope)).entries.map(\.id)
+    let ids = try XCTUnwrap(try c.read(scope: scope)?.snapshot).entries.map(\.id)
     XCTAssertFalse(ids.isEmpty)
     XCTAssertEqual(ids.first, "m39", "the newest is kept")
     // What is kept is a run of the newest, with nothing older than a dropped one.
@@ -220,7 +254,7 @@ final class OfflineCopyTests: XCTestCase {
     _ = try c.turnOn()
     _ = try c.put(
       [entry("huge", at: 9, body: String(repeating: "y", count: 4096)), entry("small", at: 1)], scope: scope, now: 1)
-    XCTAssertEqual(try c.read(scope: scope)?.entries.map(\.id), ["small"])
+    XCTAssertEqual(try c.read(scope: scope)?.snapshot.entries.map(\.id), ["small"])
   }
 
   func testClearAndTurningOffDeleteTheCopyAndWipeTheKey() throws {
@@ -240,7 +274,7 @@ final class OfflineCopyTests: XCTestCase {
     XCTAssertTrue(toggle.on)
     // A copy of the file kept from before (a backup) opens with nothing that is left.
     try before.write(to: c.file)
-    XCTAssertNil(try c.read(scope: scope))
+    XCTAssertNil(try c.read(scope: scope)?.snapshot)
     XCTAssertFalse(FileManager.default.fileExists(atPath: c.file.path), "a file no key opens is deleted")
     // The next read is kept under a new key.
     _ = try c.put([entry("m2", at: 2)], scope: scope, now: 2)
@@ -337,7 +371,7 @@ final class KeychainSealKeyTests: XCTestCase {
     let scope = OfflineScope(person: "p", workspace: "w")
     _ = try c.turnOn()
     _ = try c.put([OfflineEntry(kind: "feed", id: "f1", at: 1, body: "{}")], scope: scope, now: 1)
-    XCTAssertEqual(try c.read(scope: scope)?.entries.count, 1)
+    XCTAssertEqual(try c.read(scope: scope)?.snapshot.entries.count, 1)
     XCTAssertEqual(calls.items.count, 1)
     _ = try c.clear()
     XCTAssertTrue(calls.items.isEmpty)
