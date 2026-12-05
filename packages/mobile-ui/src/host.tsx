@@ -6,6 +6,7 @@
 // each as a field of its own when it is built.
 import type { Machines } from "@manut/machine-client";
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
+import type { PinnedTab } from "./shell/model";
 
 /** What the frame hands the host's Your Mac page. */
 export interface YourMacProps {
@@ -17,12 +18,25 @@ export interface YourMacProps {
   now: () => number;
 }
 
+/** Where the shell opens instead of where it would by itself (item 336): a chat, with its waiting approval up as a sheet, as a
+ *  tap on a notification or the Live Activity asks (apps/phone/src/nativePush.ts). `host` is the Mac's id in `Machines`. A
+ *  chat on a Mac the phone no longer holds is not opened, and the shell opens as it would have. */
+export interface ShellStart {
+  readonly host: string;
+  readonly chat: string;
+}
+
 export interface MobileHost {
   /** The Your Mac page: pairing with a Mac, the Macs paired, and each one's controls. It is the web app's own tab
    *  (apps/web/src/app/mac/MacTab.tsx), which the host draws with its own words, backend and Practice mode, since its
    *  pairing, passkeys, camera and terminal are each the platform's. The frame shows it before any Mac is paired and on
    *  its More page. */
   YourMac: ComponentType<YourMacProps>;
+  /** The tabs the person pinned beside Home, Manut and More, at most two (Gate G2). None by default: item 335c's store
+   *  keeps them and item 339's long-press sets them. */
+  pinnedTabs?: readonly PinnedTab[];
+  /** One starting place, read when the shell first opens (a notification's tap). */
+  start?: ShellStart;
 }
 
 const HostContext = createContext<MobileHost | null>(null);
