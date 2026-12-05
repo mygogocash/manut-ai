@@ -62,6 +62,7 @@ import type { MachineMoves } from "./moves";
 import type { MachineFiles } from "./files";
 import type { MachineWork } from "./work";
 import type { MachineManagement } from "./manage";
+import type { CoreGate } from "./coreGate";
 import { machineText } from "./manage";
 import {
   type HookAnswer,
@@ -111,6 +112,9 @@ export interface RemoteMacDeps {
   /** A remote lane's files, read only, for a device with Work (item 278h, files.ts). */
   readonly files?: MachineFiles;
   readonly manage?: MachineManagement;
+  /** The gate in the desktop's Rust core (item 206, coreGate.ts), which the server asks beside its own checks; the desktop
+   *  app only. */
+  readonly core?: CoreGate;
   now(): number;
   readonly timers?: Timers;
   readonly random?: RandomBytes;
@@ -742,6 +746,7 @@ export class RemoteMac {
         const stream = Number(session), s = this.#streams.get(stream);
         if (s?.state.kind === "open" && s.state.deviceId === device) return this.#send(stream, s, message);
       },
+      core: this.#deps.core,
     });
     this.#pairing = new PairingDoor({
       hostId: identity.hostId,
