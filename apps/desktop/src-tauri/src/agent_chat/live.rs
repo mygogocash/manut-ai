@@ -198,6 +198,25 @@ fn add_dir_args(program: &OsString, dir: &Path) -> Vec<OsString> {
     vec!["--add-dir".into(), dir]
 }
 
+/// Grok's chat (`grok … agent stdio`) takes the person's options in two places (item 234b,
+/// [`crate::providers::grok_chat_split`]): `grok agent`'s own go in here, between `agent` and `stdio`, and the rest come
+/// back to go last of all, as every agent's do. `extra` is `mine` as [`crate::providers::extra_args`] gave it, one for one.
+fn grok_args(argv: &mut Vec<OsString>, extra: Vec<OsString>, mine: &[String]) -> Result<Vec<OsString>, String> {
+    use crate::providers::GrokPlace;
+    let places = crate::providers::grok_chat_split(mine)?;
+    let at = argv.windows(2).position(|w| w[0] == "agent" && w[1] == "stdio").ok_or("Grok has no chat mode")? + 1;
+    let (mut agent, mut last) = (Vec::new(), Vec::new());
+    for (a, place) in extra.into_iter().zip(places) {
+        match place {
+            GrokPlace::Agent => agent.push(a),
+            GrokPlace::Stdio => last.push(a),
+            GrokPlace::Left => {}
+        }
+    }
+    argv.splice(at..at, agent);
+    Ok(last)
+}
+
 /// How long an agent's rule listing ([`RuleProbe`]) may take before the chat is refused.
 const RULES_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -743,6 +762,7 @@ impl ChatSessions {
         }
         // the person's own arguments (Settings › Providers): checked here, and added last of all below
         let extra = crate::providers::extra_args(agent_id, mine, through_cmd)?;
+        let extra = if agent_id == "grok" { grok_args(&mut argv, extra, &mine.args)? } else { extra };
         // The project's own instructions (item 93, crate::project_notes): the switches that keep a project's files from
         // acting also keep Claude Code and OpenCode from reading them, so the app reads them as plain text and hands them
         // over as text appended to the system prompt, in a file of its own that goes when the chat ends (or now, when the
@@ -1874,6 +1894,37 @@ mod tests {
         std::fs::remove_file(proj.join(".claude/settings.json")).unwrap();
         c.start_agent_mine("grok", &proj, None, &env, None, false, &mine, |_| {}).unwrap();
         assert_eq!(seen_lines(&seen)[..4], ["--permission-mode", "default", "agent", "stdio"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 234b: a Grok chat puts the person's options where `grok agent stdio` takes them (`providers::grok_chat_split`):
+    /// the model and the effort between `agent` and `stdio`, `--debug` after it, and `--no-alt-screen`, which only draws
+    /// Grok's own screen, nowhere. One of its screen's limits, which neither place takes, starts nothing, and the refusal
+    /// names it.
+    #[cfg(unix)]
+    #[test]
+    fn a_grok_chat_puts_the_persons_options_where_grok_takes_them() {
+        use crate::providers::Stored;
+        let base = std::env::temp_dir().join(format!("manut-234b-grok-args-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("acct")).unwrap();
+        std::fs::create_dir_all(base.join("proj")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let proj = dir.join("proj");
+        let (prog, seen) = recorder(&dir, "fake-grok");
+        std::fs::write(dir.join("acct/config.toml"), "[ui]\npermission_mode = \"ask\"\n").unwrap();
+        let env = vec![("HOME".to_string(), dir.to_string_lossy().into_owned()), ("GROK_HOME".to_string(), dir.join("acct").to_string_lossy().into_owned())];
+        let c = ChatSessions::default();
+        let with = |args: &[&str]| Stored { path: prog.to_string_lossy().into_owned(), args: args.iter().map(|a| a.to_string()).collect(), ..Stored::default() };
+        let e = c.start_agent_mine("grok", &proj, None, &env, None, false, &with(&["--model=grok-4", "--max-turns=5"]), |_| {}).unwrap_err();
+        assert!(e.ends_with("(why:arg_screen:--max-turns)"), "{e}");
+        thread::sleep(Duration::from_millis(200));
+        assert!(!seen.exists() && c.count() == 0, "Grok started with an option its chat does not take");
+        let mine = with(&["--debug", "--model=grok-4", "--no-alt-screen", "--reasoning-effort=high"]);
+        c.start_agent_mine("grok", &proj, None, &env, None, false, &mine, |_| {}).unwrap();
+        let lines = seen_lines(&seen);
+        assert_eq!(lines[..7], ["--permission-mode", "default", "agent", "--model=grok-4", "--reasoning-effort=high", "stdio", "--debug"]);
+        assert!(!lines.iter().any(|l| l == "--no-alt-screen"), "{lines:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -9,7 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { mock, usePlatform } from "./term-find-helpers";
-import { homeOpen, openCode, startDone } from "./start";
+import { homeOpen, openCode, openHood, startDone } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 const FOLDER = "/home/you/code/web-app";
@@ -116,7 +116,9 @@ test("Settings › Terminal › Default shell: kept, used by the plain Shell row
   await open(page);
   const m = await mac(page);
   await page.keyboard.press(m ? "Meta+," : "Control+,");
-  await page.getByTestId("settings-tab-terminal").or(page.getByRole("button", { name: /^Terminal$/ })).first().click();
+  // Terminal is a developer page, under the window's "Under the hood" entry (item 326)
+  await openHood(page);
+  await page.getByTestId("settings-nav-terminal").click();
   const sel = page.getByTestId("term-default-shell");
   await expect(sel).toBeVisible();
   // the default is today's: the login shell, stored as nothing
@@ -179,7 +181,9 @@ test("shots: light", async ({ page }) => {
   await page.keyboard.press("Escape");
   const m = await mac(page);
   await page.keyboard.press(m ? "Meta+," : "Control+,");
-  await page.getByTestId("settings-tab-terminal").or(page.getByRole("button", { name: /^Terminal$/ })).first().click();
+  // Terminal is a developer page, under the window's "Under the hood" entry (item 326)
+  await openHood(page);
+  await page.getByTestId("settings-nav-terminal").click();
   await page.getByTestId("term-default-shell-row").scrollIntoViewIfNeeded();
   await shot(page, "kshell-setting-light");
 });
@@ -195,7 +199,9 @@ test("shots: dark menu and setting (theme forced)", async ({ page }) => {
   await page.keyboard.press("Escape");
   const m = await mac(page);
   await page.keyboard.press(m ? "Meta+," : "Control+,");
-  await page.getByTestId("settings-tab-terminal").or(page.getByRole("button", { name: /^Terminal$/ })).first().click();
+  // Terminal is a developer page, under the window's "Under the hood" entry (item 326)
+  await openHood(page);
+  await page.getByTestId("settings-nav-terminal").click();
   await page.getByTestId("term-default-shell-row").scrollIntoViewIfNeeded();
   await shot(page, "kshell-setting-dark");
 });

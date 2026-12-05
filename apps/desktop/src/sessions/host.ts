@@ -17,6 +17,7 @@ import { type LaneFolder, type LaneReview } from "../code/laneFolder";
 import { type LaneRemote } from "../code/laneRemote";
 import type { SavedKeys } from "../code/secrets";
 import { type GitView } from "../code/moved";
+import type { GitSettings } from "../code/command";
 import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type ProjectBranch } from "../code/laneBranch";
 import { type AgentConfig } from "../settings/mcp/agentConfig";
 import { type InstallAsk, type InstallDone, type LinkRead, type ReadSkill } from "../runtime/skillBundle";
@@ -231,6 +232,10 @@ export interface SessionHost extends HistoryHost {
   /** The git branch checked out in `cwd` (read from its `.git/HEAD`; no program runs), "" when it is not a
    *  repository, a short commit id when detached. */
   branch(cwd: string): Promise<string>;
+  /** What the person's git settings make a git step in `cwd` do, for Kit's dial (item 234b, the shell's `git_settings.rs`):
+   *  names and yes or no only, never a remote's address; null when git could not list them. Absent in a shell older than
+   *  the read: every step the settings decide then asks. */
+  gitSettings?(cwd: string): Promise<GitSettings | null>;
   /** Make a lane's own working folder (src/code/laneBranch.ts): a git worktree under `~/.manut/lanes`, on the first of
    *  `names` that no branch has yet, made from the commit the folder `cwd` is on. The developer's folder is not touched (its
    *  branch, index, stash and HEAD stay as they are), and nothing is pushed or merged. Rejects with a short code
