@@ -22,6 +22,7 @@ import { readFromProgram } from "../../threadsMcp/list";
 import { ANSWER_FACE } from "./faceSize";
 import { answerKeys } from "./answerKeys";
 import "../box/carry.css";
+import { JobCard } from "../../canvas/JobCard";
 
 /** Messenger bubble, filled on both sides. Bot text renders markdown; user text stays plain. Files the bot
  * sent (`MEDIA:` lines) leave the text and show under it in the same column as the bubble, in order; while
@@ -52,7 +53,7 @@ export const Bubble = memo(function Bubble({
   cost,
   queuedFor,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "partial">;
+  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "job">>;
   streaming?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
   bot?: string;
@@ -284,6 +285,9 @@ export const Bubble = memo(function Bubble({
         {bot && !streaming && paths.length > 0 && <MediaList bot={bot} paths={paths} />}
         {/* an `manut-agent` draft in a finished reply: its Add agent chip (main and folder chats only; `bot` is the chat) */}
         {bot && !streaming && <AgentChips chatKey={bot} text={text} />}
+        {/* an answer about one of the team's jobs: its draft as a card, or See the steps, each opening the canvas beside the chat (item 325) */}
+        {/* the card names the draft's writer when the job says who it is (Connected: Nam's draft in Manut's thread), else the chat's member */}
+        {item.job && !streaming && <JobCard job={item.job} who={item.job.who ?? who ?? ""} />}
         {/* the words kept from a turn the person stopped: marked, so they are never taken for a whole answer */}
         {item.partial === "stopped" && !streaming && (
           <div className="msg-stopped" data-testid="answer-stopped">
