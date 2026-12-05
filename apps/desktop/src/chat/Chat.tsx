@@ -77,7 +77,7 @@ export function Chat() {
           plugins={can("plugins")}
           history={promptsOf(chat?.items)}
           onSend={(text, how) => void s.send(text, how)}
-          onSendFiles={(text, files, how) => s.sendWithFiles(text, files, how)}
+          onSendFiles={(text, files, how) => s.sendWithFiles(text, files, how, bot.name)}
           // Buddy's own coding agent takes no message mid-answer (buddy_chat.rs refuses a steer); a member's chat does
           steers={!box}
           onStop={() => void s.interrupt()}

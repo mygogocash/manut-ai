@@ -45,6 +45,18 @@ describe("turnEnds", () => {
     expect(ends.get("p6")).toMatchObject({ kind: "stopped", allowed: 3 });
   });
 
+  it("still counts an ask allowed before a steer moved the activity row below it", () => {
+    // liveBeside puts the running turn's row under the steered message, so the answered ask now comes before it
+    const ends = turnEnds([user("u1", "post it"), ask("p1", { resolved: "once" }), user("u2", "and also this", { steered: true }), run("t1", "interrupted")]);
+    expect(ends.get("act-t1")).toMatchObject({ kind: "stopped", allowed: 1 });
+  });
+
+  it("does not count an earlier turn's ask a second time when that turn's own row comes first", () => {
+    const ends = turnEnds([user("u1", "one"), run("t1", "interrupted"), ask("p1", { resolved: "once" }), run("t2", "interrupted")]);
+    expect(ends.get("p1")).toMatchObject({ allowed: 1 });
+    expect(ends.get("act-t2")).toMatchObject({ allowed: 0 });
+  });
+
   it("counts asks turn by turn, so one turn's allowed actions never become another's", () => {
     const ends = turnEnds([
       user("u1", "one"),

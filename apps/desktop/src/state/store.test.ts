@@ -1400,6 +1400,17 @@ describe("store", () => {
     expect(f.calls.filter((c) => c.op === "commands.list" && c.params.bot === "friren")).toHaveLength(2);
   });
 
+  it("sendWithFiles goes to the chat the box names, not to the member selected by the time it runs", async () => {
+    const f = fakeBridge();
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    const other = store.getState().bots.find((b) => b.name !== store.getState().selectedBot)!.name;
+    const picked = store.getState().selectedBot;
+    await store.actions.sendWithFiles("for them", [{ name: "a.png", size: 3, kind: "file" as const, url: null, attach: "image" as const, read: async () => "QUJD" }], undefined, other);
+    expect(f.calls.filter((c) => c.op === "chat.attach" || c.op === "chat.send").map((c) => c.params.bot)).toEqual([other, other]);
+    expect(other).not.toBe(picked);
+  });
+
   it("sendWithFiles attaches each file in order, then sends once; a failed attach sends nothing", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0 });

@@ -100,7 +100,7 @@ export interface Actions {
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
-  sendWithFiles(text: string, files: OutFile[], how?: FollowUp): Promise<void>;
+  sendWithFiles(text: string, files: OutFile[], how?: FollowUp, bot?: string): Promise<void>;
   /** A message with files in `bot`'s thread `thread`, as `sendWithFiles` sends one in a main chat. */
   threadSendWithFiles(bot: string, thread: string, text: string, files: OutFile[], how?: FollowUp): Promise<void>;
   /** Stops the running turn of `bot`'s chat (the selected bot's by default), as the chat's Stop does. */
@@ -1241,8 +1241,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const b = botArg(bot);
       if (b) dispatch({ type: "reply.set", bot: b, chip });
     },
-    async sendWithFiles(text, files, how) {
-      const bot = state.selectedBot;
+    async sendWithFiles(text, files, how, to) {
+      // A box names its own chat: its send checks the files first, and the person may pick another member meanwhile, so the selection
+      // read now would send this chat's words and files to the wrong one (CodeRabbit, 5 Dec 2026).
+      const bot = to ?? state.selectedBot;
       if (!bot) return;
       return sendFilesIn(bot, text, files, how);
     },

@@ -183,7 +183,8 @@ export function historyDays(
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
   const work = jobs
-    .filter((j) => matchWords({ title: j.title, who: nameOf(j.bot) }, query, untitled))
+    // a job's thread has the job's id (`threadsNotJobs` keeps the one row), so a message found in that thread finds the job
+    .filter((j) => hits.has(indexKey(j.bot, j.id)) || matchWords({ title: j.title, who: nameOf(j.bot) }, query, untitled))
     .map((j) => ({
       ts: j.at,
       row: {
@@ -197,6 +198,7 @@ export function historyDays(
         lane: jobLane(j.bot, who),
         kind: "job" as const,
         tag: stageTag(j.stage),
+        ...(hits.has(indexKey(j.bot, j.id)) ? { line: hits.get(indexKey(j.bot, j.id))?.line } : {}),
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
