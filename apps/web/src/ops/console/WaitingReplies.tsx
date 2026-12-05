@@ -8,9 +8,10 @@ import { consoleStrings } from "./strings";
 
 const W = consoleStrings;
 
-/// What the last press of a row's send came to, for the read of the list it answers (`on`): the card the API answered with, or the
-/// words of a send that did not go through.
-type Outcome = { on: HeldReply; card: OwnerCard } | { on: HeldReply; error: string };
+/// What the presses of a row's send came to, for the read of the list they answer (`on`): the newest card the API answered with, if
+/// one did, and the words of the last press if it did not go through. A press that fails after one that answered keeps that card,
+/// which is newer than the read's.
+type Outcome = { on: HeldReply; card: OwnerCard | null; error: string | null };
 
 /// The approvals waiting on One shop, one row each, oldest first, under their count. A row says when the reply began to wait, when its
 /// approval link stops working, and where the owner's card about it stands on LINE, and offers to send that card again where it may
@@ -19,13 +20,16 @@ type Outcome = { on: HeldReply; card: OwnerCard } | { on: HeldReply; error: stri
 /// The send is the owner's choice of 5 Dec 2026 (docs/decisions/332-redesign-console.md): it pushes the owner's own card again, to the
 /// owner, from Manut AI's LINE account, through the one guarded route there is for it (`retryOwnerCard`, docs/pilot-api.md, "Owner
 /// messages on LINE"). It approves nothing and sends nothing to a customer; the owner's yes still comes only from the owner.
-export function WaitingReplies({ replies, shop, online, now, onRefused }: {
+export function WaitingReplies({ replies, shop, online, now, onCardAnswered, onRefused }: {
   /// The replies still waiting, oldest first (`waitingRepliesOf`).
   replies: readonly HeldReply[];
   shop: Shop;
   online: boolean;
   /// The page's clock, which stands still while the browser is offline.
   now: number;
+  /// A send answered with a card, at `at` in epoch milliseconds, and the row shows it for as long as `on`, the reply of the read it
+  /// was kept against, is what the row is drawn from. The page says when it last heard anything, offline, and this is a time it heard.
+  onCardAnswered: (on: HeldReply, at: number) => void;
   /// The API refused the key: the console draws nothing more.
   onRefused: () => void;
 }) {
@@ -33,7 +37,8 @@ export function WaitingReplies({ replies, shop, online, now, onRefused }: {
   return (
     <ul className="con-waiting" aria-label={W.oneShop.waitingList}>
       {replies.map((reply) => (
-        <WaitingRow key={reply.actionId} reply={reply} shop={shop} online={online} now={now} onRefused={onRefused} />
+        <WaitingRow key={reply.actionId} reply={reply} shop={shop} online={online} now={now} onCardAnswered={onCardAnswered}
+          onRefused={onRefused} />
       ))}
     </ul>
   );
@@ -48,11 +53,12 @@ function notSentText(error: unknown, owner: string): string {
   return refused ? W.oneShop.cardNotSent(why) : W.oneShop.cardUnsure(why);
 }
 
-function WaitingRow({ reply, shop, online, now, onRefused }: {
+function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
   reply: HeldReply;
   shop: Shop;
   online: boolean;
   now: number;
+  onCardAnswered: (on: HeldReply, at: number) => void;
   onRefused: () => void;
 }) {
   const api = useApi();
@@ -94,8 +100,8 @@ function WaitingRow({ reply, shop, online, now, onRefused }: {
   // What a press came to stands for the read it was kept against. A newer read of the list is another object, and from then on it
   // says where the card stands, and the words of a failed send go with the trouble they were about.
   const current = outcome !== null && outcome.on === reply ? outcome : null;
-  const card = current !== null && "card" in current ? current.card : reply.ownerCard;
-  const error = current !== null && "error" in current ? current.error : null;
+  const card = current?.card ?? reply.ownerCard;
+  const error = current?.error ?? null;
   // A row speaks of a card when one was tried, or when the owner is linked and one can be sent; a reply to an owner who is not linked
   // and was never sent a card has none to speak of. The send is offered where the card may not have arrived (`canRetryCard`, the
   // API's own rule), and the API checks it all again.
@@ -112,21 +118,27 @@ function WaitingRow({ reply, shop, online, now, onRefused }: {
     if (inFlight.current || !online) return;
     inFlight.current = true;
     setSending(true);
-    // The words of a send that failed are about that press, so they go when it is tried again; a card a send answered with stays until
-    // this one answers, so the row does not fall back to an older read while it waits.
-    setOutcome((before) => (before !== null && "error" in before ? null : before));
+    // The words of a send that failed are about that press, so they go when it is tried again; a card a send answered with stays, so
+    // the row does not fall back to an older read while it waits.
+    setOutcome((before) => (before === null || before.error === null ? before : { ...before, error: null }));
     try {
       const answered = await api.retryOwnerCard(shop.tenant, reply.actionId);
       if (!live.current) return;
       if (focusWasHere()) focusTo.current = "card";
-      setOutcome({ on: latest.current, card: answered });
+      const on = latest.current;
+      setOutcome({ on, card: answered, error: null });
+      onCardAnswered(on, Date.now());
     } catch (failure) {
       if (!live.current) return;
       if (isAuthError(failure)) {
         onRefused();
       } else {
         if (focusWasHere()) focusTo.current = "button";
-        setOutcome({ on: latest.current, error: notSentText(failure, shop.ownerName) });
+        // The card an earlier press answered with is kept while it is about the read the row is drawn from: a press that failed
+        // changed nothing that is known about the card.
+        const on = latest.current;
+        const words = notSentText(failure, shop.ownerName);
+        setOutcome((before) => ({ on, card: before !== null && before.on === on ? before.card : null, error: words }));
       }
     } finally {
       inFlight.current = false;

@@ -10,7 +10,7 @@ import { ArrowLeftIcon } from "./icons";
 import { offlineText } from "./offline";
 import { OPEN_ORDER, type ShopPage } from "./pages";
 import { PauseAsk } from "./PauseAsk";
-import { heldReplies } from "./redact";
+import { heldReplies, type HeldReply } from "./redact";
 import { readingOf, spendOf, type Reading } from "./rows";
 import { OfflineBanner, ReadBanner } from "./screens";
 import { consoleStrings } from "./strings";
@@ -105,6 +105,10 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   const [pauseError, setPauseError] = useState<string | null>(null);
   /// Set once the team is paused (see `Done`, and below).
   const [done, setDone] = useState<Done | null>(null);
+  /// The newest card an approval's send answered with: when it came, and the reply of the read it was kept against (`WaitingReplies`).
+  /// The newest is enough: a row shows the card it was answered with until a newer read of the list replaces every reply, so while the
+  /// newest answer is shown no other is newer, and once it is not, none answered before it is shown either.
+  const [cardAnswer, setCardAnswer] = useState<{ on: HeldReply; at: number } | null>(null);
   const routinesOnScreen = useRef(routines.data);
   routinesOnScreen.current = routines.data;
   /// A pause that failed is being checked: the team is read again, and Pause is not offered until that read has answered, so a
@@ -177,6 +181,11 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   const failedRuns = view ? failedRunsOf(view) : [];
   const waiting = actionsRead.status === "ok" ? waitingOf(actionsRead.value, now) : null;
   const waitingReplies = actionsRead.status === "ok" ? waitingRepliesOf(actionsRead.value) : [];
+  // A card a send answered with is on screen while the read it was kept against is the one the rows are drawn from, so the offline
+  // note counts its time as it counts a pause's answer. Once a newer read has come back, or the list could not be read again and its
+  // rows are hidden, it is not, and its time is not the time of anything shown.
+  const cardAnsweredAt =
+    cardAnswer !== null && actionsRead.status === "ok" && actionsRead.value.includes(cardAnswer.on) ? cardAnswer.at : null;
   const refused = [routines.error, usage.error, actions.error].some(isAuthError);
   const couldntRead = !refused && [routines.error, usage.error, actions.error].some(Boolean);
 
@@ -271,7 +280,9 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
       </div>
       <div className="con-one">
         {online ? null : (
-          <OfflineBanner>{offlineText(shownAt(routinesRead), shownAt(usageRead), shownAt(actionsRead), acknowledgedAt)}</OfflineBanner>
+          <OfflineBanner>
+            {offlineText(shownAt(routinesRead), shownAt(usageRead), shownAt(actionsRead), acknowledgedAt, cardAnsweredAt)}
+          </OfflineBanner>
         )}
         {couldntRead ? (
           <ReadBanner tone="warn" tryAgain={W.oneShop.tryAgain} onTryAgain={refresh} disabled={!online}>
@@ -337,7 +348,14 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
               ) : (
                 <>
                   {W.oneShop.approvalsValue(waiting.count, ageText(waiting.oldestMs ?? 0))}
-                  <WaitingReplies replies={waitingReplies} shop={shop} online={online} now={now} onRefused={onRefused} />
+                  <WaitingReplies
+                    replies={waitingReplies}
+                    shop={shop}
+                    online={online}
+                    now={now}
+                    onCardAnswered={(on, at) => setCardAnswer({ on, at })}
+                    onRefused={onRefused}
+                  />
                 </>
               )}
             </dd>
