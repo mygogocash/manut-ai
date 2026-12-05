@@ -8,6 +8,7 @@ import "./window.css";
 import { t } from "../../i18n";
 import { composing } from "../../lib/ime";
 import { CloseIcon, IconButton } from "../../ui";
+import { settleField } from "./settle";
 
 /** What can take the keyboard inside the window. A tab the list keeps out of the Tab order (`tabindex="-1"`) is not one. */
 const FOCUSABLE =
@@ -49,10 +50,10 @@ export function SettingsWindow({ onClose, children }: { onClose: () => void; chi
     };
   }, []);
 
-  /** Leaving a text field saves it (Settings' fields save on Enter or when they are left), and closing is leaving it. */
+  /** Leaving a text field saves it (Settings' fields save on Enter or when they are left), and closing is leaving it. The keys of the app
+   *  that close the window or go elsewhere do the same first (`settleField`, settle.ts), as they are not this window's to handle. */
   const leave = () => {
-    const at = document.activeElement;
-    if (at instanceof HTMLElement && box.current?.contains(at)) at.blur();
+    settleField(box.current);
     close.current();
   };
 
