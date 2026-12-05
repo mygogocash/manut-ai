@@ -2,7 +2,7 @@ import { inTauri } from "../lib/tauri";
 import { sha256Hex } from "../runtime/http/sha256";
 import { allowancesOf, type Allowances } from "./allow";
 // Where the workflow files are read (item 77b). In the desktop app: the shell's `workflows_read`, which reads `~/.manut/workflows/`
-// and never changes a file there, `workflows_write` (item 271), which only ever adds a new file, and `workflows_folder`, which makes the folder for Show folder (src-tauri/src/workflows.rs). In a plain
+// and never changes a file there, `workflows_write` (item 271), which adds a new file, `workflows_replace` (item 271b), which replaces one only while it is unchanged, and `workflows_folder`, which makes the folder for Show folder (src-tauri/src/workflows.rs). In a plain
 // browser (dev, e2e against the mock bridge) there is no shell: a mock lists the files a test puts in
 // `window.__manutMockWorkflows`.
 //
@@ -63,10 +63,10 @@ export function allowWhy(e: unknown): AllowWhy {
 }
 
 /** Why the shell did not write a new workflow file (item 271); anything it says that is not here is `unwritable`. */
-export type WriteWhy = "name" | "too_big" | "link" | "exists" | "unwritable";
+export type WriteWhy = "name" | "too_big" | "link" | "exists" | "unwritable" | "missing" | "changed";
 export type WriteResult = { ok: true; path: string } | { ok: false; why: WriteWhy };
 
-const WRITE_WHYS: readonly WriteWhy[] = ["name", "too_big", "link", "exists", "unwritable"];
+const WRITE_WHYS: readonly WriteWhy[] = ["name", "too_big", "link", "exists", "unwritable", "missing", "changed"];
 
 /** A shell's refusal of a write (an Error's message, or the string Tauri rejects with) as a reason. */
 export function writeWhy(e: unknown): WriteWhy {
@@ -79,6 +79,10 @@ export interface WorkflowsHost {
   /** Item 271: writes a NEW file `name` holding `text` in the folder, making the folder when it is not there. It never replaces a
    *  file: a name already taken is refused as `exists`. */
   write(name: string, text: string): Promise<WriteResult>;
+  /** Item 271b: replaces the file `name` with `text`, only while the file on disk is still the text whose SHA-256 is `was` (the
+   *  digest of the card the person edits), so a change made elsewhere since is never overwritten (`changed`). A file that is not
+   *  there is `missing`: an edit never makes one. */
+  replace(name: string, text: string, was: string): Promise<WriteResult>;
   read(): Promise<ShellFolder>;
   /** Makes the folder when it is not there, and answers its path. */
   folder(): Promise<string>;
@@ -127,9 +131,19 @@ export class TauriWorkflowsHost implements WorkflowsHost {
     return String(await invoke<unknown>("workflows_folder"));
   }
   async write(name: string, text: string): Promise<WriteResult> {
-    const { invoke } = await this.core();
+    // the import is inside the try: a host that cannot load its bridge answers a reason, so the form never stays busy
     try {
+      const { invoke } = await this.core();
       return { ok: true, path: String(await invoke<unknown>("workflows_write", { name, text })) };
+    } catch (e) {
+      return { ok: false, why: writeWhy(e) };
+    }
+  }
+  async replace(name: string, text: string, was: string): Promise<WriteResult> {
+    // the import is inside the try: a host that cannot load its bridge answers a reason, so the form never stays busy
+    try {
+      const { invoke } = await this.core();
+      return { ok: true, path: String(await invoke<unknown>("workflows_replace", { name, text, was })) };
     } catch (e) {
       return { ok: false, why: writeWhy(e) };
     }
@@ -198,6 +212,17 @@ export class MockWorkflowsHost implements WorkflowsHost {
     c.state = "ok";
     c.files.push({ name, text });
     c.files.sort((a, b) => (a.name < b.name ? -1 : 1));
+    return { ok: true, path: `${c.path}/${name}` };
+  }
+  async replace(name: string, text: string, was: string): Promise<WriteResult> {
+    const c = this.control;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(name)) return { ok: false, why: "name" };
+    if (text.length > 64 * 1024) return { ok: false, why: "too_big" };
+    if (c.state === "link") return { ok: false, why: "link" };
+    const f = c.files.find((x) => x.name === name);
+    if (!f || f.text === undefined) return { ok: false, why: "missing" };
+    if (sha256Hex(f.text) !== was) return { ok: false, why: "changed" };
+    f.text = text;
     return { ok: true, path: `${c.path}/${name}` };
   }
   async project(project: string): Promise<ProjectCheck> {

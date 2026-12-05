@@ -5,9 +5,10 @@ import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../i18n";
 import { TONES } from "../sound";
 import { SoundsRowsView, type SoundsRowsProps } from "./SoundsRows";
+import { withoutTags } from "../withoutTags";
 
 const noop = () => {};
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const draw = (over: Partial<SoundsRowsProps> = {}) =>
   renderToString(<SoundsRowsView finish tone="default" settle effort onFinish={noop} onTone={noop} onSettle={noop} onEffort={noop} onPreview={noop} {...over} />);
 

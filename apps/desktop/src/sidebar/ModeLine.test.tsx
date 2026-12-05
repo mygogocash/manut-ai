@@ -6,8 +6,9 @@ import { forgetStartedRuntime } from "../runtime";
 import { sharedHttpHost } from "../runtime/http";
 import { RUNTIME_KEY } from "../runtime/setting";
 import { ModeLine } from "./ModeLine";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/\s+/g, " ").trim();
 const noop = () => {};
 
 function choose(saved: unknown) {
