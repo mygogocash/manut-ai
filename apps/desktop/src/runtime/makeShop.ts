@@ -34,6 +34,7 @@ export const MADE_SHOPS_LIMIT = 3;
  *  - `unknown_template`: a kind of shop the API does not have;
  *  - `too_many_shops`: the account has made as many shops as it may;
  *  - `sign_ups_full`: Manut AI has made as many new shops as it makes in a day, all accounts together;
+ *  - `too_many_from_here`: as many new shops as one network may begin in a day were begun from this one;
  *  - `rate_limited`: too many tries from this address in a minute;
  *  - `signed_out`, `offline`, `unavailable`: nobody is signed in or the sign-in ended, the API could not be reached, or it
  *    could not make the shop (nothing is listed, and trying again makes a whole new one). */
@@ -44,6 +45,7 @@ export type MakeShopRefusal =
   | "unknown_template"
   | "too_many_shops"
   | "sign_ups_full"
+  | "too_many_from_here"
   | "rate_limited"
   | "signed_out"
   | "offline"
