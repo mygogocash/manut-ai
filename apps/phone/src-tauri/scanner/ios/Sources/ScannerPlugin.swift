@@ -37,6 +37,12 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
   /// Set when the camera could not be set up. The refusal is answered once the reader has appeared, because UIKit ignores
   /// a dismissal asked for while the reader is still being presented, which would leave a black screen with no way out.
   private var setupFailed = false
+  /// Whether the reader has finished appearing. A dismissal asked for before that is ignored by UIKit, so it must wait.
+  private var appeared = false
+  /// The first answer asked for before the reader appeared (the page's abort can arrive while it is still sliding up). It
+  /// is taken once the reader has appeared, so the reader is then dismissed, `onGone` clears the plugin's hold on it, and
+  /// the scan is answered exactly once.
+  private var early: ScanAnswer?
   /// Called on the main queue once the reader is gone, so the plugin can forget it.
   var onGone: (() -> Void)?
   /// The page's name for this scan, which a dismiss must match.
@@ -93,7 +99,10 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    appeared = true
     if setupFailed { return done(.refused) }
+    // A cancel that came while the reader was still being presented is carried out now, and the camera never starts.
+    if let early { self.early = nil; return done(early) }
     // startRunning blocks, so it is off the main queue.
     queue.async { [session] in if !session.isRunning { session.startRunning() } }
   }
@@ -106,6 +115,8 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
   /// The one way out, taken at most once: the camera stops before the answer goes anywhere.
   func done(_ answer: ScanAnswer) {
     guard let finish else { return }
+    // Not yet on screen: keep the first answer and leave `finish` in place, so nothing is answered or dismissed early.
+    if !appeared { early = early ?? answer; return }
     self.finish = nil
     let session = self.session
     // stopRunning blocks, so it runs on the camera's queue; the dismissal and the answer wait for it to return, so the

@@ -699,12 +699,17 @@ function buzzing(played: string[], reduced?: () => boolean): PhoneDevice {
 describe("haptics", () => {
   it("taps success only after the Mac settles an answered ask, never on the press", async () => {
     const played: string[] = [];
-    const { sent } = show({ device: buzzing(played), hold: { when: (message) => message.t === "allow" && message.answer !== undefined, until: new Promise<void>((resolve) => setTimeout(resolve, 150)) } });
+    // The Mac's reply is held until this test lets it go, not for a fixed time, so the silence below is checked while the
+    // reply is certainly still pending whatever the request's latency.
+    let release!: () => void;
+    const until = new Promise<void>((resolve) => (release = resolve));
+    const { sent } = show({ device: buzzing(played), hold: { when: (message) => message.t === "allow" && message.answer !== undefined, until } });
     const sheet = await sheetOf();
     fireEvent.click(within(sheet).getByTestId("phone-sheet-allow"));
     // The answer has left and the Mac has not replied: the press made no sound.
     await waitFor(() => expect(sent.some((message) => message.t === "allow" && message.answer !== undefined)).toBe(true));
     expect(played).toEqual([]);
+    release();
     await waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
     await waitFor(() => expect(played).toEqual(["notification:success"]));
     // and once only
