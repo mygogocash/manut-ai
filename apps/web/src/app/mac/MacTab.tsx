@@ -47,7 +47,7 @@ const COMMAND: CSSProperties = { ...SOFT, fontFamily: "var(--aui-font-mono)", fo
 
 /// A command in its mono block, whole. While more of it is below the fold, its lower edge fades (app.css `.mac-cmd.more`),
 /// as the Mac's card does, so the box reads as one that scrolls; the fade is gone once it is scrolled to its end.
-function CommandBox({ text, testId }: { text: string; testId?: string }) {
+export function CommandBox({ text, testId }: { text: string; testId?: string }) {
   const ref = useRef<HTMLPreElement>(null);
   const [more, setMore] = useState(false);
   const measure = (el: HTMLElement) => setMore(el.scrollTop + el.clientHeight < el.scrollHeight - 1);
@@ -102,11 +102,16 @@ const NOTE_TONE: Readonly<Record<AskNote, "ok" | "info" | "warn" | "err">> = {
 };
 
 /// One `MacRemote` for as long as the tab is shown: made and started when it mounts, and its session closed and what
-/// it showed forgotten when the person leaves the tab.
-function useMachines(backend: MacBackend): Machines | null {
+/// it showed forgotten when the person leaves the tab. The iPhone app's chat (item 330) makes its own with this and hands it
+/// to the tab too, so both screens read one session to each Mac; with no backend it makes nothing.
+export function useMachines(backend: MacBackend | null): Machines | null {
   const [machines, setMachines] = useState<Machines | null>(null);
   const [, redraw] = useState(0);
   useEffect(() => {
+    if (!backend) {
+      setMachines(null);
+      return;
+    }
     const made = new Machines(backend);
     setMachines(made);
     const off = made.subscribe(() => redraw((n) => n + 1));
@@ -119,10 +124,21 @@ function useMachines(backend: MacBackend): Machines | null {
   }, [backend]);
   return machines;
 }
-export function MacTab({ s, backend, practice = null, opened = null, scanner, now = Date.now }: {
-  s: AppStrings; backend: MacBackend; practice?: PracticeBackend | null; opened?: OpenedLink | null; scanner?: Scanner; now?: () => number;
+/// Redraws the tab when a list it was handed changes, as `useMachines` does for the one it makes.
+function useWatched(machines: Machines | null): void {
+  const [, redraw] = useState(0);
+  useEffect(() => machines?.subscribe(() => redraw((n) => n + 1)), [machines]);
+}
+/// `machines`, when given, is a list someone else made and keeps (the iPhone app's, item 330): the tab draws from it and
+/// leaves its life to its maker, so no second session to a Mac is opened. Without it the tab makes its own from `backend`.
+/// `chats` is whether a paired Mac shows its chats here; the iPhone app's More page, which has the chats in its own drawer,
+/// leaves them out so there is one place to read a chat. It is on everywhere else.
+export function MacTab({ s, backend, machines: given = null, chats = true, practice = null, opened = null, scanner, now = Date.now }: {
+  s: AppStrings; backend: MacBackend; machines?: Machines | null; chats?: boolean; practice?: PracticeBackend | null; opened?: OpenedLink | null; scanner?: Scanner; now?: () => number;
 }) {
-  const machines = useMachines(backend), m = s.mac;
+  const own = useMachines(given ? null : backend), m = s.mac;
+  useWatched(given);
+  const machines = given ?? own;
   const [newThread, setNewThread] = useState(false), [revokeAll, setRevokeAll] = useState(false), [revokeAsked, setRevokeAsked] = useState<{ asked: number; missed: number } | null>(null);
   // A pairing link the page was opened with, while machines are already paired, starts that pairing beside them: the code
   // form then shows it. With no machine paired the tab already opens on the code form.
@@ -175,15 +191,15 @@ export function MacTab({ s, backend, practice = null, opened = null, scanner, no
       </ul></aside>}
       <div className="machine-content">
         {newThread ? <NewThread m={m} machines={machines} close={() => setNewThread(false)} />
-          : remote && view ? <SingleMachine key={machines.selected ?? "pairing"} s={s} remote={remote} view={view} practice={practice} opened={opened} {...(scanner ? { scanner } : {})} now={now} />
+          : remote && view ? <SingleMachine key={machines.selected ?? "pairing"} s={s} remote={remote} view={view} chats={chats} practice={practice} opened={opened} {...(scanner ? { scanner } : {})} now={now} />
           : entries.length > 0 ? <p className="hint" style={{ margin: 0 }}>{m.chooseMachine}</p> : null}
       </div>
     </div>
     {entries.length > 0 && !newThread && !(view?.phase === "paired" && view.open) && <Notify m={m} notify={machines.notify} remote={machines} />}
   </>;
 }
-function SingleMachine({ s, remote, view, practice, opened, scanner, now }: {
-  s: AppStrings; remote: MacRemote; view: MacView; practice: PracticeBackend | null; opened: OpenedLink | null; scanner?: Scanner; now: () => number;
+function SingleMachine({ s, remote, view, chats, practice, opened, scanner, now }: {
+  s: AppStrings; remote: MacRemote; view: MacView; chats: boolean; practice: PracticeBackend | null; opened: OpenedLink | null; scanner?: Scanner; now: () => number;
 }) {
   const m = s.mac;
   if (view.phase === "checking") return <Loading label={m.checking} />;
@@ -196,7 +212,7 @@ function SingleMachine({ s, remote, view, practice, opened, scanner, now }: {
     </>;
     case "pairing": return <PairingCard m={m} step={view.step} practice={practice} />;
     case "paired": return <>
-      <Paired s={s} view={view} remote={remote} now={now} />
+      <Paired s={s} view={view} remote={remote} chats={chats} now={now} />
       <MachineTerminalPanel m={m} remote={remote} name={view.machine?.status.name ?? m.machine} />
       <MachineSimulatorsPanel m={m} remote={remote} />
       <OperationNote m={m} operation={view.operation} />
@@ -422,7 +438,7 @@ function PairingCard({ m, step, practice }: { m: MacStrings; step: Extract<MacVi
   }
 }
 
-function Paired({ s, view, remote, now }: { s: AppStrings; view: Extract<MacView, { phase: "paired" }>; remote: MacRemote; now: () => number }) {
+function Paired({ s, view, remote, chats, now }: { s: AppStrings; view: Extract<MacView, { phase: "paired" }>; remote: MacRemote; chats: boolean; now: () => number }) {
   const m = s.mac;
   const live = view.link === "live";
   const when = (ms: number) => whenText(s, new Date(ms).toISOString(), now());
@@ -457,6 +473,8 @@ function Paired({ s, view, remote, now }: { s: AppStrings; view: Extract<MacView
       </>
     );
   }
+  // A page that keeps its chats elsewhere shows only how the Mac is (live, reaching, or why not).
+  if (!chats) return <>{status}</>;
   if (view.open) {
     return (
       <div data-greyed={greyed || undefined} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -498,7 +516,7 @@ function Paired({ s, view, remote, now }: { s: AppStrings; view: Extract<MacView
 /// "Tell me when my Mac needs me" (item 78d): a switch, what it does in one breath (the words of the notification, that
 /// nothing more is in it, and that the relay keeps this phone's push address), and why it did not turn on. Where only the
 /// app on the Home Screen can be told (Safari's own tab on an iPhone), one line says so instead.
-function Notify({ m, notify, remote }: { m: MacStrings; notify: NotifyView; remote: { notifyOn(): Promise<void>; notifyOff(): Promise<void> } }) {
+export function Notify({ m, notify, remote }: { m: MacStrings; notify: NotifyView; remote: { notifyOn(): Promise<void>; notifyOff(): Promise<void> } }) {
   if (notify.offered === "no") return null;
   if (notify.offered === "install") {
     return (
@@ -687,7 +705,7 @@ function Message({ m, message, when }: { m: MacStrings; message: MessageView; wh
   );
 }
 
-function NoteBanner({ m, note }: { m: MacStrings; note: AskNote }) {
+export function NoteBanner({ m, note }: { m: MacStrings; note: AskNote }) {
   const tone = NOTE_TONE[note];
   return (
     <div className={`banner ${tone} pop`} role={tone === "warn" || tone === "err" ? "alert" : "status"}>
@@ -709,7 +727,7 @@ function AskFrom({ m, from }: { m: MacStrings; from: string | undefined }) {
 /// the plan and the folder. Allow once and No only, and only while the Mac is connected. A command too long for a phone
 /// shows its start and says only the Mac can allow it; No stays. One the Mac keeps because it may hold a key says so, and
 /// only No stays (item 121).
-function ApprovalCard({ m, ask, state, live, waiting, remote }: { m: MacStrings; ask: ApprovalAsk; state: AskState | null; live: boolean; waiting: boolean; remote: MacRemote }) {
+export function ApprovalCard({ m, ask, state, live, waiting, remote }: { m: MacStrings; ask: ApprovalAsk; state: AskState | null; live: boolean; waiting: boolean; remote: MacRemote }) {
   const titleId = `mac-ask-${ask.id}`;
   const busy = state?.busy ?? null;
   const offersOnce = ask.offers.includes("once") && remote.may("allow");
@@ -863,7 +881,7 @@ function Choices({
 }
 
 /// A question, or an interview of several, answered by choosing or typing. Nothing goes until Send is pressed.
-function QuestionCard({ m, ask, state, live: connected, waiting, remote }: { m: MacStrings; ask: QuestionAsk; state: AskState | null; live: boolean; waiting: boolean; remote: MacRemote }) {
+export function QuestionCard({ m, ask, state, live: connected, waiting, remote }: { m: MacStrings; ask: QuestionAsk; state: AskState | null; live: boolean; waiting: boolean; remote: MacRemote }) {
   const live = connected && remote.may("reply");
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [unready, setUnready] = useState(false);
@@ -945,7 +963,7 @@ function QuestionCard({ m, ask, state, live: connected, waiting, remote }: { m: 
   );
 }
 
-function SettledAsk({ m, ask, note }: { m: MacStrings; ask: AskView; note: AskNote | null }) {
+export function SettledAsk({ m, ask, note }: { m: MacStrings; ask: AskView; note: AskNote | null }) {
   const words = ask.kind === "approval" ? (ask.plan ? m.startPlan : ask.title || m.approvalNeeded) : ask.question;
   return (
     <li className="box" style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }} data-ask={ask.id}>

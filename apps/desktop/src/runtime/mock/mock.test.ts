@@ -43,7 +43,7 @@ describe("the in-process runtime", () => {
   it("has none of the optional feature groups but the models it names, and still answers their reads", async () => {
     const { rt } = await open();
     expect(rt.kind).toBe("mock");
-    expect(rt.capabilities).toEqual({ elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: true });
+    expect(rt.capabilities).toEqual({ elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: true, rename: true });
     // it names models for a member, which is what the chat box's model menu lists
     expect((await rt.request("models.options", { bot: "buddy" })).providers.length).toBeGreaterThan(0);
     expect(await rt.request("automations.list", {})).toEqual({ automations: [] });

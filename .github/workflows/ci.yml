@@ -282,7 +282,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      # Every package under packages/ that has tests; ui-kit has none, and --if-present skips it.
+      # Every package under packages/ that has tests (ui-kit's since item 321); --if-present skips one with none.
       - run: pnpm --filter "./packages/*" --if-present test
 
   rust:

@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS;
@@ -91,7 +92,7 @@ const calls = (page: Page) => page.evaluate(() => (window as unknown as { __call
 /** Settings › General, as a person opens it: the "You" row at the foot of the side menu. */
 async function openGeneral(page: Page) {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-page-general")).toBeVisible();
 }
 

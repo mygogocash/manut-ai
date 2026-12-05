@@ -4,6 +4,7 @@
 // has no people to change. Practice is the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts):
 // the suite's server is built for the mock bridge, which has no people.
 import { expect, test, type Page } from "@playwright/test";
+import { settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 
@@ -34,7 +35,7 @@ test.beforeEach(async ({ page }) => {
 /** Opens Settings › People as a person does: the account row, then People under Shop. */
 async function openPeople(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-people").click();
   await expect(page.getByTestId("people-who")).toBeVisible();
 }
@@ -278,7 +279,7 @@ test("a shop the person only helps at has no people to change: the page says who
   await page.getByTestId("shop-switch").click();
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
   await expect(page.getByTestId("people")).toHaveCount(0);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-people").click();
   await expect(page.getByTestId("people-only")).toHaveText(
     "Only Noi can see and change who can use Manut AI for Noi Photography. Ask Noi if someone should be added or removed.",
@@ -289,7 +290,7 @@ test("a shop the person only helps at has no people to change: the page says who
   // switching back shows the person's own shop's people again
   await page.getByTestId("shop-switch").click();
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(0).click();
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-people").click();
   await expect(page.getByTestId("people-who")).toBeVisible();
   await expect(page.getByTestId("people-owner")).toContainText("Fon (you)");
@@ -297,7 +298,7 @@ test("a shop the person only helps at has no people to change: the page says who
 
 test("People sits under Workspace in the Settings list, in its own group, between the bots and Under the hood", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   const headings = await page.locator(".st-nav .st-sh").allTextContents();
   expect(headings.map((h) => h.trim())).toEqual(["Team members", "Workspace"]);
   // the shop's Permission follows its People (item 232), and the developer pages' one entry comes after the shop's (item 85h)

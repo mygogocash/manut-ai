@@ -14,7 +14,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openChat } from "./start";
+import { openChat, openHistory } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -232,7 +232,7 @@ test("a read card and a send card over Manut's conversations post nothing before
   expect((await calls(page)).filter((c) => c.path?.startsWith("/v1/approvals") && c.method !== "GET")).toEqual([]);
 
   // the conversation the main chat made is named by the owner's words alone, not by the start of a note after them
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await expect(page.getByTestId("history-row").filter({ hasText: "What did we say about rice prices?" })).toBeVisible();
   await expect(page.getByTestId("history-row").filter({ hasText: "Manut AI" })).toHaveCount(0);
   // the conversation it reached says where the message came from, above its words
@@ -269,7 +269,7 @@ test("a Start conversation card posts the brief alone as the words, the conversa
   expect((await writes(page))[1].body).toEqual({ text: "Plan the Songkran sale", sentOnFrom: "Can we plan a sale?" });
 
   // the API names the conversation by the words it was given, and a brief this short is all of them: no start of a mark follows it
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   const row = page.getByTestId("history-row").filter({ hasText: "Plan the Songkran sale" });
   await expect(row).toBeVisible();
   await expect(page.getByTestId("history-row").filter({ hasText: "Manut AI" })).toHaveCount(0);
