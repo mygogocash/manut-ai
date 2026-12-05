@@ -301,9 +301,11 @@
   font-size: var(--fs-13);
   color: var(--aui-muted);
 }
-.frun .fchip[aria-pressed="true"] {
-  background: var(--aui-subtle);
-  color: var(--ink);
+.frun .fchip[aria-pressed="true"],
+.frun .fchip[aria-checked="true"] {
+  border-color: var(--aui-primary);
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
   font-weight: 500;
 }
 
