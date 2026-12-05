@@ -53,6 +53,16 @@ pub struct ChatSessions {
     /// their record to end, and an adoption never picks one.
     #[cfg(target_os = "macos")]
     pub(super) closed_lanes: Mutex<std::collections::HashSet<String>>,
+    /// This app's own handle on itself, weak, for the lanes' reconnect (item 267), which runs on a thread of its own after a
+    /// connection to the helper ended. Empty in a ChatSessions not made by [`ChatSessions::new`], which then never reconnects.
+    #[cfg(target_os = "macos")]
+    pub(super) me: std::sync::Weak<ChatSessions>,
+    /// Held for the length of one reconnect, so two connections ending together are taken up one after the other.
+    #[cfg(target_os = "macos")]
+    pub(super) reconnecting: Mutex<()>,
+    /// tests: how long a reconnect tries to reach the helper, in place of its ten seconds
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) redial_window: Mutex<Option<Duration>>,
     live: Mutex<HashMap<u32, ChatLive>>,
     /// The record of each chat a page that loads may take up again, and the page that listens to it (item 213, `adopt.rs`). Only
     /// a chat in `live` whose adapter says which asks it holds is here.
@@ -381,6 +391,9 @@ pub fn suggest_args(agent_id: &str, suggest: bool) -> &'static [&'static str] {
 
 impl ChatSessions {
     pub fn new() -> Arc<ChatSessions> {
+        #[cfg(target_os = "macos")]
+        return Arc::new_cyclic(|me| ChatSessions { me: me.clone(), ..ChatSessions::default() });
+        #[cfg(not(target_os = "macos"))]
         Arc::new(ChatSessions::default())
     }
 

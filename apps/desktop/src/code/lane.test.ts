@@ -151,6 +151,22 @@ describe("what a lane learns from its events", () => {
     expect(testState(fixed)).toBe("passed");
   });
 
+  it("reads a replayed run as a live one, marked as replayed, and keeps the time of the last end it saw over a replayed one (item 267)", () => {
+    const replay = (events: Ev[]) => events.map((ev) => ({ ...ev, replay: true }));
+    const back = feed(replay([...ran("pnpm test", true, out("vitest-pass")), { event: "turn.end", outcome: "done" }]));
+    expect(testState(back)).toBe("passed");
+    expect(back.run?.replayed).toBe(true);
+    expect(laneTests(back).last?.replayed).toBe(true);
+    expect(back.endedAt).toBeUndefined();
+    // a live run and a live end are as they always were
+    const live = feed([...ran("pnpm test", true, out("vitest-pass")), { event: "turn.end", outcome: "done" }]);
+    expect(live.run?.replayed).toBeUndefined();
+    expect(laneTests(live).last?.replayed).toBeUndefined();
+    expect(live.endedAt).toBe(1_002);
+    // a replayed end after a live one (a reconnect) leaves no time, never the earlier turn's, and never the read time
+    expect(noteLane(live, { event: "turn.end", outcome: "done", replay: true }, 9_999).endedAt).toBeUndefined();
+  });
+
   it("ends a run the turn ended on, and ignores that run's late end", () => {
     const stopped = feed([start("t1", "pnpm test"), { event: "turn.end", outcome: "interrupted" }]);
     expect(testState(stopped)).toBe("none");
