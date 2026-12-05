@@ -44,3 +44,19 @@ export function canRetryOwnerCard(card: OwnerCard | undefined, replyState: Reply
   if (card.state === "failed" || card.state === "unknown") return true;
   return card.state === "sending" && now - Date.parse(card.lastTriedAt) >= CLAIM_LEASE_MS;
 }
+
+/// Whether `card`, as a read of the shop's replies shows it, is an older record of a reply's card than `than`, the card a send of it
+/// answered with. The API counts a reply's pushes in `attempts` (`claimCard`, apps/api/src/owner-line-store.ts): each claim is the
+/// next attempt, the count never goes back (it goes on across owner links), and an attempt keeps its number as it goes from
+/// `sending` to its outcome and no further. So fewer attempts is older, and of one attempt the card still `sending` is older than the
+/// one that has its outcome. A read asked before a send answered can come back after it, and this is how the console tells that
+/// read's card from one asked after.
+///
+/// A read with no card is never older. The list shows none both before a first push and for an owner link that has moved on (`cardOf`
+/// in `listActions`, apps/api/src/pilot.ts), and the read cannot say which, so it is taken as the newer: the other mistake would keep
+/// saying a card was sent to an owner who is gone.
+export function isOlderCard(card: OwnerCard | undefined, than: OwnerCard): boolean {
+  if (card === undefined) return false;
+  if (card.attempts !== than.attempts) return card.attempts < than.attempts;
+  return card.state === "sending" && than.state !== "sending";
+}

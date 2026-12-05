@@ -102,10 +102,11 @@ export type ConsoleStrings = {
     /// A row of that list: when the reply began to wait and when its approval link stops working, each a clock time, with the date
     /// when it is another day. Nothing of what the reply says or who it is to.
     waitingRow: (since: string, until: string) => string;
-    /// A send of the owner's card again that the API refused, so nothing went: `why` is the refusal in words.
+    /// A send of the owner's card again that the API refused before any push, so nothing went: `why` is the refusal in words. Not
+    /// 409 `card_sending`, which the API also answers after a push whose record lost its claim to a newer push: that is `cardUnsure`.
     cardNotSent: (why: string) => string;
-    /// A send whose answer did not come back, or that the API failed part way, so it may have gone. LINE takes every push of one
-    /// card under one retry key, so another press is safe.
+    /// A send whose answer did not come back, or that the API failed part way, or that it answered `card_sending`, so it may have
+    /// gone. LINE takes every push of one card under one retry key, so another press is safe.
     cardUnsure: (why: string) => string;
     spend: string;
     pages: string;

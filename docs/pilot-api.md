@@ -1906,8 +1906,13 @@ type OwnerCard = {
     where its card stands, and nothing else: no customer's name, no message and no approval link. The link's end is
     worked out as 24 hours after the reply was proposed, since the list does not answer `expiresAt`. A row offers "Send
     the card again", or "Send the card" where none was sent, while the card may not have arrived: none was sent, or it
-    is `failed`, `unknown`, or `sending` past its 2-minute claim. A refusal says "Not sent." and why; a send whose
-    answer never came, or a 5xx, says "Not sure the card was sent." and that sending it again is safe. The send pushes
+    is `failed`, `unknown`, or `sending` past its 2-minute claim. A refusal says "Not sent." and why, except 409
+    `card_sending`, which the API also answers after a push whose record lost its claim to a newer push, when LINE may
+    have the card: that one, a send whose answer never came, and a 5xx say "Not sure the card was sent." and that
+    sending it again is safe. A card a send answered with stays on its row against a read of the list that shows an
+    older card, by the card's `attempts`, which only grows for a reply: a Refresh asked before the send answered, and
+    answered after it, cannot take the answer back. A read with no card is taken as the newer, since the list shows
+    none both before a first push and for an owner link that has moved on. The send pushes
     the owner's own card, to the owner: it approves nothing and sends nothing to a customer. The list
     (`GET /v1/admin/pilot/actions`) still carries each reply's words, and the page drops them as they arrive
     (`docs/decisions/332-redesign-console.md`). The console still shows no reply's words, proposes none and copies no

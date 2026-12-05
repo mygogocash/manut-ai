@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, useApi, type OwnerCard, type Shop } from "../../api";
+import { isOlderCard } from "../../api/ownerLine";
 import { formatStamp } from "../../format";
 import { canRetryCard, cardRetryErrorText, cardText, isAuthError, ownerLineWords } from "../words";
 import { linkEndsAt } from "./health";
@@ -8,10 +9,23 @@ import { consoleStrings } from "./strings";
 
 const W = consoleStrings;
 
-/// What the presses of a row's send came to, for the read of the list they answer (`on`): the newest card the API answered with, if
-/// one did, and the words of the last press if it did not go through. A press that fails after one that answered keeps that card,
-/// which is newer than the read's.
+/// What the presses of a row's send came to, as of the read of the list the row was drawn from when they were kept (`on`): the newest
+/// card the API answered with, if one did, and the words of the last press if it did not go through. The words are about that read
+/// alone. The card goes on standing for a newer read only where `answerStands` says so, and a press that fails after one that answered
+/// keeps that card for as long as it does.
 type Outcome = { on: HeldReply; card: OwnerCard | null; error: string | null };
+
+/// The card a send answered with, where it still stands for `reply`, the read of the list the row is drawn from now, and null where a
+/// read speaks for the card instead. It stands for the read it was kept against. It stands for a newer read only while that read shows
+/// an older card (`isOlderCard`, by the API's own count of the card's attempts): Refresh asks the list again, and a read asked before
+/// the send answered can come back after it, carrying the card as it was before, which would take the answer back and offer the send
+/// again for a card that went. A newer read that shows a card no older than the answer, or none (`isOlderCard` says why), speaks for the
+/// card from then on. What this leaves is a first send's answer that a slow read from before it replaces, for the read that shows no
+/// card cannot be told from one for an owner link that has moved on; the next read or press says where the card stands.
+function answerStands(outcome: Outcome | null, reply: HeldReply): OwnerCard | null {
+  if (outcome === null || outcome.card === null) return null;
+  return outcome.on === reply || isOlderCard(reply.ownerCard, outcome.card) ? outcome.card : null;
+}
 
 /// The approvals waiting on One shop, one row each, oldest first, under their count. A row says when the reply began to wait, when its
 /// approval link stops working, and where the owner's card about it stands on LINE, and offers to send that card again where it may
@@ -44,12 +58,14 @@ export function WaitingReplies({ replies, shop, online, now, onCardAnswered, onR
   );
 }
 
-/// What a send that did not go through says. A refusal (a 4xx) is an answer, and nothing went. Anything else may have come after the
-/// push (an answer lost on its way back, or the API failing once LINE had it), so the words say it may have gone and that another
-/// press is safe, since every push of one card to one owner carries one retry key and LINE shows it once.
+/// What a send that did not go through says. A refusal (a 4xx) is an answer, and nothing went, but for 409 `card_sending`: the API
+/// answers it while another push holds the claim, and also when this push lost its claim to a newer one after LINE had been asked
+/// (`settle`, apps/api/src/owner-line.ts), so LINE may already have the card. Anything else may have come after the push too (an
+/// answer lost on its way back, or the API failing once LINE had it). For those the words say it may have gone and that another press
+/// is safe, since every push of one card to one owner carries one retry key and LINE shows it once.
 function notSentText(error: unknown, owner: string): string {
   const why = cardRetryErrorText(error, owner);
-  const refused = error instanceof ApiError && error.status >= 400 && error.status < 500;
+  const refused = error instanceof ApiError && error.status >= 400 && error.status < 500 && error.code !== "card_sending";
   return refused ? W.oneShop.cardNotSent(why) : W.oneShop.cardUnsure(why);
 }
 
@@ -97,10 +113,11 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
     else button.current?.focus();
   });
 
-  // What a press came to stands for the read it was kept against. A newer read of the list is another object, and from then on it
-  // says where the card stands, and the words of a failed send go with the trouble they were about.
+  // What a press came to was kept against one read. The words of a failed send are about the trouble that read showed, so a newer read
+  // of the list, another object, takes them away. The card a send answered with goes on standing against a newer read only while that
+  // read shows an older card (`answerStands`); a read that does not says where the card stands from then on.
   const current = outcome !== null && outcome.on === reply ? outcome : null;
-  const card = current?.card ?? reply.ownerCard;
+  const card = answerStands(outcome, reply) ?? reply.ownerCard;
   const error = current?.error ?? null;
   // A row speaks of a card when one was tried, or when the owner is linked and one can be sent; a reply to an owner who is not linked
   // and was never sent a card has none to speak of. The send is offered where the card may not have arrived (`canRetryCard`, the
@@ -134,11 +151,11 @@ function WaitingRow({ reply, shop, online, now, onCardAnswered, onRefused }: {
         onRefused();
       } else {
         if (focusWasHere()) focusTo.current = "button";
-        // The card an earlier press answered with is kept while it is about the read the row is drawn from: a press that failed
-        // changed nothing that is known about the card.
+        // The card an earlier press answered with is kept while it still stands for the read the row is drawn from (`answerStands`): a
+        // press that failed changed nothing that is known about the card.
         const on = latest.current;
         const words = notSentText(failure, shop.ownerName);
-        setOutcome((before) => ({ on, card: before !== null && before.on === on ? before.card : null, error: words }));
+        setOutcome((before) => ({ on, card: answerStands(before, on), error: words }));
       }
     } finally {
       inFlight.current = false;
