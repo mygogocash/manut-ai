@@ -25,6 +25,7 @@ import { type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, typ
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { type ImportFound } from "../importPast/offer";
 import { inTauri } from "../lib/tauri";
+import type { OwnKeyHost } from "../runtime/ownKey";
 import { TauriHost } from "./host.tauri";
 import { MockHost } from "./host.mock";
 import type { LaneStart } from "./host.mock";
@@ -502,7 +503,7 @@ export { TauriHost } from "./host.tauri";
 export { MockHost } from "./host.mock";
 export type { MockCall, LaneStart, MockGlobals, MockDaemon } from "./host.mock";
 
-let host: (SessionHost & BuddyHost) | null = null;
-export function getHost(): SessionHost & BuddyHost {
+let host: (SessionHost & BuddyHost & OwnKeyHost) | null = null;
+export function getHost(): SessionHost & BuddyHost & OwnKeyHost {
   return (host ??= inTauri() ? new TauriHost() : new MockHost());
 }

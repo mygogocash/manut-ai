@@ -1,0 +1,84 @@
+// Settings › Buddy's AI (item 304), drawn with react-dom/server: the road, the hosted allowance as coming soon unless it is
+// on, each provider's key row, and the words after a Save, a Test or a Remove, in every language.
+import { afterEach, describe, expect, it } from "vitest";
+import { renderToString } from "react-dom/server";
+import { setLang } from "../i18n";
+import { BuddyAiView, noteOf, type BuddyAiViewProps } from "./BuddyAiPage";
+
+const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const noop = () => {};
+
+function draw(over: Partial<BuddyAiViewProps> = {}) {
+  return renderToString(
+    <BuddyAiView
+      choice={{ runtime: "auto", provider: "openai" }}
+      hostedOn={false}
+      kept={{ openai: false, anthropic: false }}
+      drafts={{ openai: "", anthropic: "" }}
+      notes={{ openai: null, anthropic: null }}
+      busy={null}
+      onRuntime={noop}
+      onProvider={noop}
+      onDraft={noop}
+      onSave={noop}
+      onTest={noop}
+      onRemove={noop}
+      onGetKey={noop}
+      {...over}
+    />,
+  );
+}
+
+afterEach(() => setLang("en"));
+
+describe("Settings › Manut's AI", () => {
+  it("offers automatic, your own key and a coding agent, with the hosted allowance as coming soon", () => {
+    const html = draw();
+    expect(html).toMatch(/aria-checked="true"[^>]*>Automatic</);
+    expect(html).toContain(">Your own AI key<");
+    expect(html).toContain(">Coding agent<");
+    expect(html).toContain('data-testid="bai-hosted-soon"');
+    expect(words(html)).toContain("Coming soon");
+    // not a choice while it is off
+    expect(html).not.toMatch(/role="radio"[^>]*>Manut AI&#x27;s free allowance</);
+    // once the backend says it is on, it is one of the roads
+    const on = draw({ hostedOn: true });
+    expect(on).toMatch(/role="radio"[^>]*>Manut AI&#x27;s free allowance</);
+    expect(on).not.toContain("bai-hosted-soon");
+  });
+
+  it("has a row per provider with a password field, and says where the key is kept and sent", () => {
+    const html = draw({ kept: { openai: true, anthropic: false } });
+    expect(html).toMatch(/<input[^>]*type="password"[^>]*aria-label="Paste your OpenAI key"[^>]*data-testid="bai-draft-openai"/);
+    expect(html).toMatch(/<input[^>]*type="password"[^>]*data-testid="bai-draft-anthropic"/);
+    expect(words(html)).toContain("Paste a key that starts with sk-ant-. It is kept in this computer's keychain and sent only to Anthropic, never to Manut AI.");
+    expect(html).toMatch(/data-testid="bai-key-openai" data-kept="true"/);
+    expect(words(html)).toContain("Key saved");
+    expect(words(html)).toContain("No key yet");
+    // Save waits for a pasted key; Test and Remove for a kept one
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-save-openai"/);
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-test-openai"/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-test-anthropic"/);
+    expect(draw({ drafts: { openai: "sk-x", anthropic: "" } })).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="bai-save-openai"/);
+  });
+
+  it("says the result of a test in plain words, and says plainly when this computer keeps no keys", () => {
+    expect(words(draw({ notes: { openai: noteOf("openai", "ok"), anthropic: noteOf("anthropic", "no_credit") } }))).toContain("The key works. Manut can answer through OpenAI.");
+    expect(words(draw({ notes: { openai: null, anthropic: noteOf("anthropic", "no_credit") } }))).toContain("Your Anthropic account has no credit left");
+    expect(words(draw({ notes: { openai: noteOf("openai", "bad_key"), anthropic: null } }))).toContain("OpenAI did not accept this key");
+    expect(words(draw({ busy: "openai" }))).toContain("Testing the key");
+    const none = draw({ kept: "unavailable" });
+    expect(none).toContain('data-testid="bai-unavailable"');
+    expect(none).not.toContain("bai-draft-openai");
+  });
+
+  it("reads in every language", () => {
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      const text = words(draw());
+      expect(text).not.toContain("Automatic");
+      expect(text).not.toContain("Coming soon");
+      expect(text).toContain("OpenAI");
+    }
+  });
+});

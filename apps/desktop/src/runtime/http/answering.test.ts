@@ -353,8 +353,9 @@ describe("Practice", () => {
     rt.close();
     vi.useRealTimers();
     await vi.dynamicImportSettled();
-    // the shell is asked one thing, which coding agents this computer has, for Buddy to answer through (buddy.ts)
-    expect(shell.calls.filter((c) => c.cmd !== "sessions_agents")).toEqual([]);
+    // the shell is asked two things, which coding agents this computer has and which own AI key is saved, for Manut to answer
+    // through (buddy.ts, ownKey.ts)
+    expect(shell.calls.filter((c) => c.cmd !== "sessions_agents" && c.cmd !== "own_key_status")).toEqual([]);
     expect(api.calls).toEqual([]);
   });
 });
