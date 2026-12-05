@@ -239,3 +239,48 @@ test.describe("shots", () => {
       await shot(page, `np-done-${theme}`);
     });
 });
+
+// Item 258, part 2: an existing project opened from GitHub, against the mock host (window.__manutCloneFails names a repository git
+// cannot reach; window.__manutCloneHold, a promise, holds the clone so the running state can be seen).
+const cloneCalls = (page: Page) => page.evaluate(() => (((window as any).__manutSessionCalls ?? []) as any[]).filter((c) => c.op === "project.clone"));
+
+test("Open a project from GitHub: the folder follows the name, a wrong address is told, and a clone lists the project", async ({ page }) => {
+  await setup(page);
+  await page.getByTestId("np-open").click();
+  await page.getByTestId("np-from-github").click();
+  await expect(page.getByTestId("np-clone-go")).toBeDisabled();
+  await page.getByTestId("np-clone-url").fill("https://gitlab.com/you/shop-site");
+  await expect(page.getByTestId("np-clone-go")).toBeDisabled();
+  await page.getByTestId("np-clone-url").fill("https://github.com/you/shop-site.git");
+  await expect(page.getByTestId("np-path")).toHaveValue("~/shop-site");
+  await page.getByTestId("np-path").fill("~/code/shop-site");
+  await page.getByTestId("np-clone-go").click();
+  await expect(page.getByTestId("np-cloned")).toContainText("shop-site is cloned from GitHub");
+  await expect(group(page, NEW)).toBeVisible();
+  expect(await cloneCalls(page)).toEqual([{ op: "project.clone", path: NEW, name: "you/shop-site" }]);
+  await shot(page, "np-cloned");
+  await page.getByTestId("np-done").click();
+  await expect(page.getByTestId("np-panel")).toHaveCount(0);
+});
+
+test("a clone shows that it is running, and a failure says why in words and keeps the form to try again", async ({ page }) => {
+  await setup(page, "light", { __manutCloneFails: ["you/private-one"] });
+  await page.evaluate(() => {
+    (window as any).__manutCloneHold = new Promise<void>((go) => ((window as any).__manutCloneGo = go));
+  });
+  await page.getByTestId("np-open").click();
+  await page.getByTestId("np-from-github").click();
+  await page.getByTestId("np-clone-url").fill("you/private-one");
+  await page.getByTestId("np-clone-go").click();
+  await expect(page.getByTestId("np-clone-wait")).toContainText("Cloning private-one from GitHub");
+  await shot(page, "np-cloning");
+  await page.evaluate(() => (window as any).__manutCloneGo());
+  await expect(page.getByTestId("np-why")).toHaveText("Git could not clone it: fatal: repository not found");
+  await expect(page.getByTestId("np-clone-url")).toHaveValue("you/private-one");
+  await expect(page.getByTestId("np-clone-go")).toBeEnabled();
+  // nothing was listed for the failed try
+  await expect(group(page, "/home/you/private-one")).toHaveCount(0);
+  // the way back to a new folder is still there
+  await page.getByTestId("np-from-folder").click();
+  await expect(page.getByTestId("np-make")).toBeVisible();
+});
