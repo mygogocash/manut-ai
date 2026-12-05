@@ -84,14 +84,14 @@ import { memoryHandlers } from "./memory";
 import { addPage, askOlder, dropOlder, forgetAsk, keepOlder, nextCursor, olderOf, type TaskList } from "./older";
 import { ownerCodeHandlers } from "./ownerCode";
 import { peopleHandlers } from "./people";
+import { RemovalRequests } from "./removal";
+import type { RemovalApproval } from "../removalIntent";
 import { parseQuestionRef, pendingQuestions, QUESTION_ANSWER_PATH, questionsLeft, questionWords } from "./questions";
 import { artifactHandlers } from "./artifacts";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } from "../makeShop";
 import type { OlderState, TeamState } from "../mission";
 import { MAX_ROUTINES, newRoutineRefusal, problemWords, triggerBody, type RoutineRow } from "../routines";
 import type { ApiSession, SignInState } from "./session";
-import { RemovalRequests } from "./removal";
-import type { RemovalApproval } from "../removalIntent";
 import { decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine } from "./shop";
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
@@ -186,6 +186,9 @@ const PASS_ON_PATH = (requestId: string) => `/v1/approvals/${encodeURIComponent(
 /** The team's routines: `POST` makes one (`GET` lists them, with the shop's read), and `/remove` takes one away. */
 const ROUTINES_PATH = "/v1/routines";
 const REMOVE_ROUTINE_PATH = "/v1/routines/remove";
+/** The removal ask and its settling, before `REMOVE_ROUTINE_PATH` consumes the yes (item 238b). */
+const ROUTINE_REMOVAL_PATH = "/v1/routines/removal";
+const ROUTINE_REMOVAL_DECISION_PATH = "/v1/routines/removal/decision";
 /** What the API's refusals of a new routine say in words of their own: its limit, and the package's and the API's own reasons for
  *  what is wrong with one. Any other is "did not make this change" (`not_found` is the generic 404's). */
 const routineWords = (code: string): string | null => (code === "full" ? t("routines.err.full", { max: MAX_ROUTINES }) : problemWords(code));
@@ -274,7 +277,7 @@ const memberWords = (code: string): string | null =>
     : code === "approval_expired" ? t("team.members.expired") : null;
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.remove", "automations.pause", "automations.resume"]);
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -292,6 +295,8 @@ export class HttpHost {
   /** The removal approvals for team members this runtime opened, held live until each is consumed (removal.ts). */
   private readonly memberRemovals = new RemovalRequests();
   private readonly devices: DeviceWatch;
+  /** The routine removal asks this runtime opened and how each was settled, live only (removal.ts). */
+  private readonly routineRemovals = new RemovalRequests();
   /** What the screens are answered from: the latest good read, or while the API cannot be reached the kept one. */
   private snapshot: ShopSnapshot | null = null;
   /** The shop the person chose to view, when they are in several; the first one listed until they choose. */
@@ -1434,25 +1439,92 @@ export class HttpHost {
     return { routine: teamRoutineRow(routine) };
   }
 
-  /** Takes one of `shop`'s routines away, with its runs and its clock: `POST /v1/routines/remove` with exactly `{ routineId }`. Only a
-   *  routine the read lists for that shop is sent. Its answer names the routine that went and holds none of it. */
+  /** Opens the exact removal ask for one of `shop`'s routines (item 238b): `POST /v1/routines/removal` with exactly `{ routineId, name }`,
+   *  the name the owner saw. Only a routine the read lists for that shop is sent. The ask the API opened is kept here, live and never
+   *  in the offline read, and only one naming this shop, this routine and that name is taken. Nothing is removed, so nothing is read
+   *  again. */
+  private async openRoutineRemoval(p: OpMap["routine.removal"]["params"]): Promise<RemovalApproval> {
+    this.noTeam(p.shop);
+    const { shop, work } = this.ownedTeam(p.shop);
+    const routineId = p.routine;
+    // A schedule of the shop's own is on the Automations page but is no routine: the owner is told why, as pause, resume and
+    // remove tell them through `routineOfRow`, and nothing is sent. Only an id that is neither is "not found".
+    if (typeof routineId === "string" && !work.routines.some((r) => r.id === routineId) && work.schedules.some((x) => x.id === routineId)) {
+      throw new OpError("not_yet", t("rt.notRoutine"));
+    }
+    if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
+    if (typeof p.name !== "string" || p.name.length === 0) throw new OpError("bad_request", t("rt.change.refused"));
+    const json = await this.removalStep(shop, ROUTINE_REMOVAL_PATH, { routineId, name: p.name });
+    const approval = this.routineRemovals.opened(json, shop.id, routineId, { action: "routine.remove", routineId, name: p.name });
+    if (!approval) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return approval;
+  }
+
+  /** One step of a removal ask that removes nothing: the API's answer, or its refusal in words. Nothing changed when it was
+   *  answered, so nothing is read again then; a refusal (a routine gone since the list was read, an ask that expired) is followed
+   *  by a read, as every change is, so the list the page asks for next is the API's. */
+  private async removalStep(shop: ShopRow, path: string, body: Record<string, unknown>): Promise<unknown> {
+    const answer = await this.shopSessions.write(shop.id, path, body);
+    if (answer.kind === "ok") return answer.json;
+    const follow = this.refresh().catch(() => undefined);
+    if (answer.kind === "unavailable" || answer.kind === "offline") await follow;
+    throw this.changeRefused(shop, answer, routineWords);
+  }
+
+  /** Settles the ask this runtime opened, once: `POST /v1/routines/removal/decision` with exactly `{ approval, seenRevision, approve }`.
+   *  An ask it did not open, or at another revision, is refused with nothing sent. */
+  private async decideRoutineRemoval(p: OpMap["routine.removalDecision"]["params"]): Promise<Record<string, never>> {
+    this.noTeam(p.shop);
+    const { shop } = this.ownedTeam(p.shop);
+    const held = isObj(p.approval) && typeof p.approval.id === "string" ? this.routineRemovals.get(p.approval.id, shop.id) : null;
+    if (!held || held.request.revision !== p.approval.revision) throw new OpError("approval_required", t("rt.change.refused"));
+    const json = await this.removalStep(shop, ROUTINE_REMOVAL_DECISION_PATH,
+      { approval: p.approval.id, seenRevision: p.approval.revision, approve: p.approve === true });
+    if (!this.routineRemovals.decided(p.approval.id, json, p.approve === true)) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return {};
+  }
+
+  /** Takes one of `shop`'s routines away, with its runs and its clock: `POST /v1/routines/remove` with exactly `{ routineId, approval }`,
+   *  the settled yes this runtime holds for that shop and that routine (item 238b). Without one nothing is sent. Only a routine the
+   *  read lists for that shop is sent. Its answer names the routine that went and holds none of it. A lost answer keeps the yes, so
+   *  the owner's next press consumes the same approval and never asks for a new one. */
   private async removeRoutine(p: OpMap["routine.remove"]["params"]): Promise<{ routine: string }> {
     this.noTeam(p.shop);
     const { shop, work } = this.ownedTeam(p.shop);
     const routineId = p.routine;
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
-    const json = (await this.change(shop, REMOVE_ROUTINE_PATH, { routineId }, routineWords)) as { removed?: unknown } | null;
+    const held = typeof p.approval === "string" ? this.routineRemovals.get(p.approval, shop.id, routineId) : null;
+    if (!held?.approved) throw new OpError("approval_required", t("rt.change.refused"));
+    if (held.request.expiresAt! <= Date.now()) throw new OpError("approval_expired", t("rt.change.refused"));
+    const json = (await this.change(shop, REMOVE_ROUTINE_PATH, { routineId, approval: p.approval }, routineWords)) as { removed?: unknown } | null;
     if (!json || json.removed !== routineId) throw new OpError("unavailable", t("rt.change.unreadable"));
+    this.routineRemovals.consumed(p.approval!);
     this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.filter((r) => r.id !== routineId) }));
     return { routine: routineId };
   }
 
-  /** The Automations page pausing or resuming a row: one of the team's routines goes the same way as from Customize, for the shop
-   *  viewed. A schedule of the shop's own is not the owner's to change from a session (the API answers it 401), so it is not yet. */
-  private async switchAutomation(p: { bot?: unknown; job?: unknown }, on: boolean): Promise<{ job: string }> {
+  /** The routine an Automations row stands for, at the shop viewed: the row's `job` is the routine's id and its `bot` the routine's
+   *  member. A row that is none (a schedule of the shop's own, which the API refuses a session on purpose, since a schedule that
+   *  fires mints work) is not the owner's to change here, and the page is told why in words, never the generic "not yet". */
+  private routineOfRow(p: { bot?: unknown; job?: unknown }): TeamRoutine {
     const routine = this.snapshot?.routines?.find((r) => r.id === p.job && r.member === p.bot);
-    if (!routine) return notYet();
+    if (!routine) throw new OpError("not_yet", t("rt.notRoutine"));
+    return routine;
+  }
+
+  /** The Automations page pausing or resuming a row: one of the team's routines goes the same way as from Customize, for the shop
+   *  viewed. */
+  private async switchAutomation(p: { bot?: unknown; job?: unknown }, on: boolean): Promise<{ job: string }> {
+    const routine = this.routineOfRow(p);
     await this.switchRoutine(this.snapshot?.viewing, routine.id, on);
+    return { job: routine.id };
+  }
+
+  /** The Automations page's Delete (item 238c): finds the row's routine as `switchAutomation` does and goes through `removeRoutine`,
+   *  so both pages take the one path and the one approval (238b). Without the settled yes its question holds, nothing is sent. */
+  private async removeAutomation(p: OpMap["automations.remove"]["params"]): Promise<{ job: string }> {
+    const routine = this.routineOfRow(p);
+    await this.removeRoutine({ shop: this.snapshot?.viewing ?? null, routine: routine.id, approval: p.approval });
     return { job: routine.id };
   }
 
@@ -1762,7 +1834,7 @@ export class HttpHost {
       "automations.add": notYet,
       "automations.pause": (p) => this.switchAutomation(p, false),
       "automations.resume": (p) => this.switchAutomation(p, true),
-      "automations.remove": notYet,
+      "automations.remove": (p) => this.removeAutomation(p),
       "plugins.inspect": notYet,
       "plugins.install": notYet,
       "plugins.toggle": notYet,
@@ -1839,6 +1911,8 @@ export class HttpHost {
       "routine.create": (p) => this.makeRoutine(p),
       "routine.pause": async (p) => ({ routine: await this.switchRoutine(p.shop, p.routine, false) }),
       "routine.resume": async (p) => ({ routine: await this.switchRoutine(p.shop, p.routine, true) }),
+      "routine.removal": (p) => this.openRoutineRemoval(p),
+      "routine.removalDecision": (p) => this.decideRoutineRemoval(p),
       "routine.allowNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, true) }),
       "routine.stopNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, false) }),
       "routine.remove": (p) => this.removeRoutine(p),
