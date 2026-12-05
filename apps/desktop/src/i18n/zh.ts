@@ -21,6 +21,7 @@ import { box } from "./zh/box";
 import { brief } from "./zh/brief";
 import { bub } from "./zh/bub";
 import { buddy } from "./zh/buddy";
+import { canvas } from "./zh/canvas";
 import { card } from "./zh/card";
 import { carry } from "./zh/carry";
 import { chat } from "./zh/chat";
@@ -212,6 +213,7 @@ export const zh: Record<Key, string> = {
   ...brief,
   ...bub,
   ...buddy,
+  ...canvas,
   ...card,
   ...carry,
   ...chat,

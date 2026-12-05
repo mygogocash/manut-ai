@@ -1,16 +1,21 @@
-// A job's page, as the design canvas draws it (Job.dc.html, "A job, two depths"). On top, for the owner: what was asked
-// for, how it went from proposal to check, what happened, who it went to, what it cost and how long it took, and three
-// ways to go on. Beside it, for developers, under the hood: the same job step by step, every tool call, model and cost.
-// It is opened from a job in History, on Home or on a member's page, and returns to where it was opened from.
+// A member's job, or the draft it wrote, in the canvas beside the chat (item 325; docs/design/redesign/flows/team.md "Watch a
+// job" and "Stop, do it again, something was wrong, replay"; flows/chat.md "Read and use an answer"). It was the job's own
+// page until the redesign, which has no page for a job: the job opens beside whatever the person was reading, and closes
+// back to it.
 //
-// The page shows what the runtime says of the job and nothing else. A runtime that cannot say (the connected one, for
-// now) gets the unavailable state with its own words. The question goes to the member who did the job, or to whoever the
-// runtime names (Buddy on Connected, where a member has no conversations), through the one path Home's ask box uses. The
-// three ways to answer "not yet" (Something was wrong, Do this whenever, Replay as a test) are jobActions.ts's, each a short
-// exchange on this page that ends in a step the owner takes on purpose. A job the runtime says can be done again offers Do it
-// again with a note (item 238g), sent once and read again when it ends.
+// The header carries the job's title, a tag that says where it stands, and its controls: Stop while it works (item 238f), and
+// once it has ended Do it again with a note (item 238g), Something was wrong and Replay as a test. Under it, the job's steps,
+// as the runtime traces them (steps.ts), what happened, who it went to, what it cost, and the same box as every chat, whose
+// words go to the member about this job. A draft canvas leads with the words the member wrote, at reading size.
+//
+// The canvas shows what the runtime says of the job and nothing else, and it never sends, posts, pays or deletes: a job that
+// waits for the owner's yes offers the request that exists, in Needs you, where approval-core settles it once. The three ways
+// to answer "not yet" (Something was wrong, Do this whenever, Replay as a test) are jobActions.ts's, each a short exchange
+// here that ends in a step the owner takes on purpose. A job the runtime says can be done again offers Do it again with a
+// note, sent once and read again when it ends.
 import { Fragment, useEffect, useReducer, useRef, useState } from "react";
-import "./mission.css";
+import "../pages/mission.css";
+import { Button, Tag } from "@manut/ui-kit";
 import { t } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
 import type { Job } from "../runtime/mission";
@@ -18,27 +23,48 @@ import { isBridgeError } from "../lib/protocol";
 import { canStopJobs } from "../lib/shops";
 import { runtimeKind } from "../runtime";
 import { getStore, useStore } from "../state/store";
-import { ArrowLeft, IconButton } from "../ui";
+import type { CanvasRef } from "../state/types";
+import { IconButton } from "../ui";
 import { Composer } from "../chat/parts/Composer";
 import type { Bot } from "../lib/protocol";
-import { MenuPageFrame } from "./MenuPage";
-import { sendAsk } from "./home";
-import { RoutineFormView } from "./CustomizePage";
-import { formKeys } from "./formKeys";
-import { answerGuard, rememberStep, replayStep, REPLAY_START, routineFormFor, tellStep, WRONG_START, wrongReduce, type JobPanel, type ReplayUi, type WrongAction, type WrongUi } from "./jobActions";
-import { ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutinesAction, type RoutinesUi } from "./routines";
-import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, tookText, traceRows, traceText, traceTotal } from "./job";
-import { LOADING, load, type Load } from "./load";
-import { Loading } from "./Loading";
+import { sendAsk } from "../pages/home";
+import { RoutineFormView } from "../pages/CustomizePage";
+import { formKeys } from "../pages/formKeys";
+import { answerGuard, rememberStep, replayStep, REPLAY_START, routineFormFor, tellStep, WRONG_START, wrongReduce, type JobPanel, type ReplayUi, type WrongAction, type WrongUi } from "../pages/jobActions";
+import { ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutinesAction, type RoutinesUi } from "../pages/routines";
+import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, tookText, traceRows, traceText, traceTotal } from "../pages/job";
+import { LOADING, load, type Load } from "../pages/load";
+import { Loading } from "../pages/Loading";
 import { Icon } from "../ui/icons";
 import { memberName } from "../lib/lead";
+import { useConnection } from "../app/connection";
+import { canvasSteps, canvasTag, foldSteps, jobEnded, liveStep, stepSaid, type CanvasStep } from "./steps";
+
+/** A job still going is read again this often while its canvas is open, so its steps tick as they finish. */
+export const REREAD_MS = 5_000;
 
 export interface JobViewProps {
   load: Load<Job>;
+  /** what the canvas leads with: the job's steps, or the draft it wrote */
+  kind: CanvasRef["kind"];
+  onKind: (kind: CanvasRef["kind"]) => void;
   /** the member who does the job, as the app names them */
   who: string;
   nowMs: number;
-  onBack: () => void;
+  /** closes the canvas (its ×, and Esc in CanvasPane) */
+  onClose: () => void;
+  /** the app cannot reach its runtime: the job goes on, and the canvas says it will catch up */
+  offline?: boolean;
+  /** opens Needs you, where a request the job waits on is answered (approval-core settles it there, once) */
+  onNeeds: () => void;
+  /** opens the Team page, where Pause everyone is, after a stop that did not go */
+  onPauseAll: () => void;
+  /** which step is open to show how long it took and what it cost; null: none */
+  openStep: number | null;
+  onStep: (i: number | null) => void;
+  /** a long job's finished steps are shown, not folded into a count */
+  allSteps: boolean;
+  onAllSteps: () => void;
   /** Under the hood is open */
   hood: boolean;
   onHood: () => void;
@@ -68,6 +94,9 @@ export interface JobViewProps {
   onCopy: () => void;
   /** how the last Copy trace went */
   copy: "idle" | "done" | "failed";
+  /** Copy on a draft, and how it went */
+  onCopyDraft: () => void;
+  copyDraft: "idle" | "done" | "failed";
   /** Stop, while the job runs, for the owner of its shop: absent for a helper (the team is its owner's), so no Stop is drawn. */
   stop?: StopProps;
   /** Do it again with a note, for a job whose view says `redo`: the note box, and how the last ask went */
@@ -106,25 +135,28 @@ export function settledRedo(current: RedoState, sentFor: string, shown: string |
 export const jobQuestion = (title: string, question: string): string => t("job.askAbout", { title, question: question.trim() });
 
 function Chevron() {
-  return (
-    <Icon name="chevron-right" />
-  );
+  return <Icon name="chevron-right" />;
 }
 
-/** Do it again with a note: the button, then the note box with Ask again and Cancel, and how the last ask went. While the member
- *  works the box cannot be sent again, since a second ask would start a second run. */
+/** The mark in front of a step: a tick, the current dot, the wait, a cross, or a struck line. Words carry the state too. */
+const STEP_ICON: Record<CanvasStep["state"], "check" | "circle-alert" | "circle-x" | "minus" | null> = {
+  done: "check",
+  current: null,
+  waiting: "circle-alert",
+  failed: "circle-x",
+  stopped: "minus",
+};
+
+/** Do it again with a note: the note box with Ask again and Cancel, and how the last ask went. The button that opens it is in
+ *  the header. While the member works the box cannot be sent again, since a second ask would start a second run. */
 function RedoBox(p: { redo: RedoState; who: string; onRedo?: JobViewProps["onRedo"]; onRedoNote?: JobViewProps["onRedoNote"] }) {
   const going = p.redo.state === "going";
   return (
     <div className="redo" data-testid="job-redo-box">
-      {!p.redo.open ? (
-        <button type="button" className="chip" onClick={() => p.onRedo?.("open")} data-testid="job-redo">
-          {t("job.redo")}
-        </button>
-      ) : (
+      {p.redo.open && (
         <form
           className="ask follow"
-          onKeyDown={holdImeEnter}
+          onKeyDown={formKeys(going ? undefined : () => p.onRedo?.("cancel"))}
           onSubmit={(e) => {
             e.preventDefault();
             if (!going) p.onRedo?.("send");
@@ -138,19 +170,21 @@ function RedoBox(p: { redo: RedoState; who: string; onRedo?: JobViewProps["onRed
             className="askin"
             type="text"
             autoComplete="off"
+            autoFocus
             value={p.redo.note}
             placeholder={t("job.redo.note")}
             disabled={going}
+            onKeyDown={holdImeEnter}
             onChange={(e) => p.onRedoNote?.(e.target.value)}
             data-testid="job-redo-note"
           />
           <div className="askrow">
-            <button type="button" className="btn" disabled={going} onClick={() => p.onRedo?.("cancel")} data-testid="job-redo-cancel">
+            <Button kind="quiet" disabled={going} onClick={() => p.onRedo?.("cancel")} testId="job-redo-cancel">
               {t("job.redo.cancel")}
-            </button>
-            <button type="submit" className="btn pri" disabled={going || !p.redo.note.trim()} data-testid="job-redo-send">
+            </Button>
+            <Button kind="primary" type="submit" disabled={going || !p.redo.note.trim()} testId="job-redo-send">
               {t("job.redo.send")}
-            </button>
+            </Button>
           </div>
         </form>
       )}
@@ -196,12 +230,12 @@ function WrongPanel({ p, who }: { p: JobViewProps; who: string }) {
             <p className="help">{t("job.wrongHint", { who })}</p>
           </div>
           <div className="chips">
-            <button type="submit" className="btn dark" disabled={w.busy || !w.text.trim()} data-testid="job-wrong-send">
+            <Button kind="primary" type="submit" disabled={w.busy || !w.text.trim()} testId="job-wrong-send">
               {t("job.wrongSend", { who })}
-            </button>
-            <button type="button" className="btn" disabled={w.busy} onClick={close} data-testid="job-wrong-cancel">
+            </Button>
+            <Button kind="quiet" disabled={w.busy} onClick={close} testId="job-wrong-cancel">
               {t("job.cancel")}
-            </button>
+            </Button>
           </div>
         </form>
       ) : (
@@ -226,12 +260,12 @@ function WrongPanel({ p, who }: { p: JobViewProps; who: string }) {
                 <p className="help">{t("job.rememberHint")}</p>
               </div>
               <div className="chips">
-                <button type="submit" className="btn dark" disabled={w.busy || !w.keep.trim()} data-testid="job-remember">
+                <Button kind="primary" type="submit" disabled={w.busy || !w.keep.trim()} testId="job-remember">
                   {t("job.remember")}
-                </button>
-                <button type="button" className="btn" disabled={w.busy} onClick={() => p.onWrong({ type: "declined" })} data-testid="job-remember-no">
+                </Button>
+                <Button kind="quiet" disabled={w.busy} onClick={() => p.onWrong({ type: "declined" })} testId="job-remember-no">
                   {t("job.notNow")}
-                </button>
+                </Button>
               </div>
             </form>
           )}
@@ -251,28 +285,193 @@ function WrongPanel({ p, who }: { p: JobViewProps; who: string }) {
   );
 }
 
+/** The request a job waits on is answered where every request is, in Needs you: the canvas only points there. */
+function NeedsLink({ onNeeds }: { onNeeds: () => void }) {
+  return (
+    <div className="cv-needs" data-testid="canvas-needs">
+      <p className="hint">{t("canvas.needsHint")}</p>
+      <Button kind="primary" onClick={onNeeds} testId="canvas-open-needs">
+        {t("canvas.openNeeds")}
+      </Button>
+    </div>
+  );
+}
+
+/** The job's steps, an ordered list: each reads its state first, a finished long job's steps fold into a count, and a step opens
+ *  in place to say how long it took and what it cost. */
+function Steps({ p, j }: { p: JobViewProps; j: Job }) {
+  const steps = canvasSteps(j);
+  const live = liveStep(steps);
+  const { folded, rest } = foldSteps(steps, p.allSteps);
+  const going = !jobEnded(j.stage);
+  return (
+    <section className="cv-stepsbox" aria-label={t("canvas.steps")}>
+      {/* New steps are announced politely: the step under way, or the one that waits, failed or was cut short. */}
+      <p className="vh" aria-live="polite" data-testid="canvas-live">
+        {live ? stepSaid(live) : ""}
+      </p>
+      {steps.length === 0 && going ? (
+        <p className="hint cv-starting" data-testid="canvas-starting">
+          {t("canvas.starting")}
+        </p>
+      ) : (
+        <ol className="cv-steps" data-testid="canvas-steps">
+          {folded > 0 && (
+            <li className="cv-fold">
+              <span>{t("canvas.folded", { n: folded })}</span>{" "}
+              <button type="button" className="lk" onClick={p.onAllSteps} data-testid="canvas-show-all">
+                {t("canvas.showAll")}
+              </button>
+            </li>
+          )}
+          {rest.map((s, k) => {
+            const i = k + folded;
+            const open = p.openStep === i;
+            const icon = STEP_ICON[s.state];
+            return (
+              <li key={i} className="cv-step" data-state={s.state} data-testid="canvas-step">
+                <button type="button" className="cv-steph" aria-expanded={open} onClick={() => p.onStep(open ? null : i)}>
+                  <span className={`cv-mark${s.state === "current" ? " mo-loading" : ""}`} aria-hidden="true">
+                    {icon && <Icon name={icon} size={14} />}
+                  </span>
+                  <span className="vh">{stepSaid(s)}</span>
+                  <span className="cv-words" aria-hidden="true">
+                    {s.words}
+                  </span>
+                </button>
+                {s.slow && (
+                  <p className="hint cv-slow" data-testid="canvas-slow">
+                    {t("canvas.slow")}
+                  </p>
+                )}
+                {open && (s.time || s.cost) && (
+                  <p className="hint cv-more" data-testid="canvas-step-more">
+                    {[s.time && t("canvas.stepTook", { time: s.time }), s.cost && t("canvas.stepCost", { cost: s.cost })].filter(Boolean).join(" · ")}
+                  </p>
+                )}
+                {s.state === "waiting" && <NeedsLink onNeeds={p.onNeeds} />}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+/** The draft a job wrote, at reading size, with Copy, and what the canvas will never do with it. */
+function Draft({ p, j }: { p: JobViewProps; j: Job }) {
+  const who = p.who || j.bot;
+  return (
+    <section className="cv-draftbox" aria-label={t("canvas.draftOf", { who })} data-testid="canvas-draftbox">
+      <div className="cv-drafth">
+        <span className="mut">{t("canvas.draftOf", { who })}</span>
+        {j.draft && (
+          <Button kind="quiet" onClick={p.onCopyDraft} testId="canvas-copy-draft">
+            {p.copyDraft === "done" ? t("canvas.copied") : t("canvas.copyDraft")}
+          </Button>
+        )}
+      </div>
+      {j.draft ? (
+        <div className="prose cv-draft" data-testid="canvas-draft">
+          {j.draft.split(/\n{2,}/).map((para, i) => (
+            <p key={i}>{para}</p>
+          ))}
+        </div>
+      ) : (
+        <p className="hint" data-testid="canvas-no-draft">
+          {t("canvas.noDraft")}
+        </p>
+      )}
+      {p.copyDraft === "done" && (
+        <p className="vh" role="status">
+          {t("canvas.copied")}
+        </p>
+      )}
+      {p.copyDraft === "failed" && (
+        <p className="err" role="alert" data-testid="canvas-copy-failed">
+          {t("canvas.copyFailed")}
+        </p>
+      )}
+      <p className="hint" data-testid="canvas-draft-note">
+        {t("canvas.draftNote", { who })}
+      </p>
+      {j.stage === "proposed" && <NeedsLink onNeeds={p.onNeeds} />}
+    </section>
+  );
+}
+
 export function JobView(p: JobViewProps) {
   const job = p.load.kind === "ready" ? p.load.value : null;
-  const back = (
-    <IconButton label={t("page.back")} className="head-back" onClick={p.onBack} data-testid="page-back">
-      <ArrowLeft />
-    </IconButton>
+  const tag = job ? canvasTag(job.stage) : null;
+  const ended = job ? jobEnded(job.stage) : false;
+  const working = job?.stage === "working";
+  const toggle = (which: JobPanel) => p.onPanel(p.panel === which ? null : which);
+
+  const acts = job && (
+    <>
+      {p.stop && working && (
+        <Button kind="secondary" onClick={p.stop.onStop} busy={p.stop.stopping} busyLabel={t("job.stopping")} testId="job-stop">
+          {t("job.stop")}
+        </Button>
+      )}
+      {ended && job.redo && p.redo && (
+        <Button kind="secondary" aria-expanded={p.redo.open} onClick={() => p.onRedo?.(p.redo?.open ? "cancel" : "open")} disabled={p.redo.state === "going"} testId="job-redo">
+          {t("job.redo")}
+        </Button>
+      )}
+      <Button kind={ended ? "secondary" : "quiet"} aria-expanded={p.panel === "wrong"} onClick={() => toggle("wrong")} testId="job-wrong">
+        {t("job.wrong")}
+      </Button>
+      {ended && (
+        <Button kind="quiet" busy={p.replay.busy} title={t("job.replayHint")} onClick={p.onReplay} testId="canvas-replay">
+          {t("job.replay")}
+        </Button>
+      )}
+    </>
   );
-  const frame = (body: React.ReactNode, acts?: React.ReactNode) => (
-    <MenuPageFrame page="job" title={job?.title ?? t("job.title")} lead={back} middle={job && p.who ? <span className="tag">{p.who}</span> : undefined} acts={acts}>
+
+  const head = (
+    <header className="cv-head">
+      <div className="cv-titles">
+        <h2 className="cv-title" data-testid="canvas-title">
+          {job?.title ?? t("job.title")}
+        </h2>
+        <div className="cv-meta">
+          {tag && (
+            <Tag tone={tag.tone} testId="canvas-tag" extra={{ "data-stage": job?.stage }}>
+              {t(tag.word)}
+            </Tag>
+          )}
+          {job && p.who && <span className="mut">{p.who}</span>}
+        </div>
+      </div>
+      <div className="cv-acts">{acts}</div>
+      <IconButton label={t("canvas.close")} className="cv-close" onClick={p.onClose} data-testid="canvas-close">
+        <Icon name="x" />
+      </IconButton>
+    </header>
+  );
+  const frame = (body: React.ReactNode) => (
+    <div className="mpage jobv cv" data-kind={p.kind} data-testid="page-job">
+      {head}
       {body}
-    </MenuPageFrame>
+    </div>
   );
 
   if (p.load.kind === "loading")
     return frame(
-      <Loading label={t("job.loading")} testId="job-loading" strip={false} />,
+      <div className="cv-body">
+        <Loading label={t("job.loading")} testId="job-loading" strip={false} />
+      </div>,
     );
   if (p.load.kind === "unavailable")
     return frame(
-      <div className="jobv-off" role="alert" data-testid="job-unavailable">
-        <h2>{t("job.unavailable")}</h2>
-        <p>{p.load.message}</p>
+      <div className="cv-body">
+        <div className="jobv-off" role="alert" data-testid="job-unavailable">
+          <h2>{t("job.unavailable")}</h2>
+          <p>{p.load.message}</p>
+        </div>
       </div>,
     );
 
@@ -283,196 +482,214 @@ export function JobView(p: JobViewProps) {
   const rows = traceRows(j.trace);
   const total = traceTotal(j.trace);
   const going = j.recipients.some((r) => r.status === "waiting");
-  const toggle = (which: JobPanel) => p.onPanel(p.panel === which ? null : which);
 
   return frame(
-    <div className="jobv" data-arrive="job" data-arrive-rows=".to .rowl, .trace .tr:not(.total)" data-testid="job-body">
-      <div className="main">
-        <div className="col">
-          <div className="you" data-testid="job-goal">
-            {j.goal}
+    <>
+      <div className="cv-body" data-arrive="job" data-arrive-rows=".to .rowl, .trace .tr:not(.total)" data-testid="job-body">
+        {p.offline && (
+          <p className="cv-banner" role="status" data-testid="canvas-offline">
+            {t("canvas.offline", { who: p.who || j.bot })}
+          </p>
+        )}
+        {p.stop?.note && (
+          <p className="hint" role="status" data-testid="job-stop-note">
+            {t(p.stop.note === "stopped" ? "job.stopped" : "job.stopAlready")}
+          </p>
+        )}
+        {p.stop?.error && (
+          <div className="cv-banner err" role="alert" data-testid="job-stop-error">
+            <span>{t("canvas.stopFailed", { error: p.stop.error })}</span>
+            <Button kind="secondary" onClick={p.onPauseAll} testId="canvas-pause-all">
+              {t("canvas.pauseAll")}
+            </Button>
           </div>
-          <div className="steps" data-testid="job-timeline">
-            {day && <span className="mut">{day}</span>}
-            {chips.map((c, i) => (
-              <Fragment key={i}>
-                {i > 0 && <Chevron />}
-                <span className={c.cls}>{c.text}</span>
-              </Fragment>
-            ))}
-          </div>
-          <div className="prose" data-testid="job-summary">
-            <p>{j.summary}</p>
-          </div>
-          {j.recipients.length > 0 && (
-            <div className="to" data-testid="job-recipients">
-              <div className="band">
-                <span>{going ? t("job.goingTo") : t("job.sentTo")}</span>
-                <span>{j.recipients.length === 1 ? t("job.customer1") : t("job.customers", { n: j.recipients.length })}</span>
-              </div>
-              {j.recipients.map((r, i) => {
-                const tag = recipientTag(r.status);
-                return (
-                  <div key={i} className="rowl">
-                    <span className={`av c${i % 4}`} aria-hidden="true">
-                      {initialOf(r.name)}
-                    </span>
-                    <span className="grow">{r.name}</span>
-                    <span className={tag.cls}>{t(tag.word)}</span>
-                  </div>
-                );
-              })}
+        )}
+        {j.redo && p.redo && <RedoBox redo={p.redo} who={p.who || j.bot} onRedo={p.onRedo} onRedoNote={p.onRedoNote} />}
+        {p.panel === "wrong" && <WrongPanel p={p} who={p.who} />}
+        {p.replay.made && (
+          <p className="hint" role="status" data-testid="job-replay-done">
+            {t("job.replayDone")}{" "}
+            <button type="button" className="lk" onClick={() => p.onOpenReplay(p.replay.made!.id)} data-testid="job-replay-open">
+              {t("job.replayOpen")}
+            </button>
+          </p>
+        )}
+        {p.replay.error && (
+          <p className="err" role="alert" data-testid="job-replay-error">
+            {p.replay.error}
+          </p>
+        )}
+
+        {p.kind === "draft" ? (
+          <>
+            <Draft p={p} j={j} />
+            <button type="button" className="lk cv-switch" onClick={() => p.onKind("job")} data-testid="canvas-see-steps">
+              {t("canvas.seeSteps")}
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="you" data-testid="job-goal">
+              {j.goal}
             </div>
-          )}
-          <div className="acrow">
+            <div className="steps" data-testid="job-timeline">
+              {day && <span className="mut">{day}</span>}
+              {chips.map((c, i) => (
+                <Fragment key={i}>
+                  {i > 0 && <Chevron />}
+                  <span className={c.cls}>{c.text}</span>
+                </Fragment>
+              ))}
+            </div>
+            <Steps p={p} j={j} />
+            <div className="prose" data-testid="job-summary">
+              <p>{j.summary}</p>
+            </div>
+            {j.draft && (
+              <button type="button" className="lk cv-switch" onClick={() => p.onKind("draft")} data-testid="canvas-see-draft">
+                {t("canvas.seeDraft")}
+              </button>
+            )}
+            {j.recipients.length > 0 && (
+              <div className="to" data-testid="job-recipients">
+                <div className="band">
+                  <span>{going ? t("job.goingTo") : t("job.sentTo")}</span>
+                  <span>{j.recipients.length === 1 ? t("job.customer1") : t("job.customers", { n: j.recipients.length })}</span>
+                </div>
+                {j.recipients.map((r, i) => {
+                  const tag = recipientTag(r.status);
+                  return (
+                    <div key={i} className="rowl">
+                      <span className={`av c${i % 4}`} aria-hidden="true">
+                        {initialOf(r.name)}
+                      </span>
+                      <span className="grow">{r.name}</span>
+                      <span className={tag.cls}>{t(tag.word)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+
+        <div className="acrow">
+          <span>
+            <span className="mut">{t("job.cost")}</span> <span className="v" data-testid="job-cost">{satangText(j.costSatang)}</span>
+          </span>
+          {j.tookSeconds !== null && (
             <span>
-              <span className="mut">{t("job.cost")}</span> <span className="v" data-testid="job-cost">{satangText(j.costSatang)}</span>
+              <span className="mut">{t("job.took")}</span> <span className="v" data-testid="job-took">{tookText(j.tookSeconds)}</span>
             </span>
-            {j.tookSeconds !== null && (
-              <span>
-                <span className="mut">{t("job.took")}</span> <span className="v" data-testid="job-took">{tookText(j.tookSeconds)}</span>
-              </span>
-            )}
-            {p.stop && j.stage === "working" && (
-              <button type="button" className="chip first" onClick={p.stop.onStop} disabled={p.stop.stopping} data-testid="job-stop">
-                {p.stop.stopping ? t("job.stopping") : t("job.stop")}
-              </button>
-            )}
-            <button type="button" className={p.stop && j.stage === "working" ? "chip" : "chip first"} aria-expanded={p.panel === "wrong"} onClick={() => toggle("wrong")} data-testid="job-wrong">
-              {t("job.wrong")}
+          )}
+          {j.again && (
+            <button type="button" className="chip first" aria-expanded={p.panel === "again"} onClick={() => toggle("again")} data-testid="job-again">
+              {t("job.again", { when: j.again })}
             </button>
-            {j.again && (
-              <button type="button" className="chip" aria-expanded={p.panel === "again"} onClick={() => toggle("again")} data-testid="job-again">
-                {t("job.again", { when: j.again })}
-              </button>
-            )}
+          )}
+          <button type="button" className="chip" aria-expanded={p.hood} onClick={p.onHood} data-testid="job-hood">
+            {p.hood ? t("job.hoodClose") : t("job.hoodOpen")}
+          </button>
+        </div>
+        {p.panel === "again" && p.routine.form && (
+          <div className="jobfix brain" data-testid="job-again-panel">
+            <p className="hint" data-testid="job-again-hint">
+              {t("job.againHint")}
+            </p>
+            <RoutineFormView p={{ ui: p.routine, dispatch: p.onRoutine, onAdd: p.onAddRoutine }} f={p.routine.form} />
           </div>
-          {p.stop?.note && (
-            <p className="hint" role="status" data-testid="job-stop-note">
-              {t(p.stop.note === "stopped" ? "job.stopped" : "job.stopAlready")}
-            </p>
-          )}
-          {p.stop?.error && (
-            <p className="err" role="alert" data-testid="job-stop-error">
-              {p.stop.error}
-            </p>
-          )}
-          {j.redo && p.redo && (
-            <RedoBox redo={p.redo} who={p.who || j.bot} onRedo={p.onRedo} onRedoNote={p.onRedoNote} />
-          )}
-          {p.panel === "wrong" && <WrongPanel p={p} who={p.who} />}
-          {p.panel === "again" && p.routine.form && (
-            <div className="jobfix brain" data-testid="job-again-panel">
-              <p className="hint" data-testid="job-again-hint">
-                {t("job.againHint")}
-              </p>
-              <RoutineFormView p={{ ui: p.routine, dispatch: p.onRoutine, onAdd: p.onAddRoutine }} f={p.routine.form} />
+        )}
+        {p.routine.error && (
+          <p className="msg err" role="alert" data-testid="job-again-error">
+            {p.routine.error}
+          </p>
+        )}
+        {p.routineAdded && (
+          <p className="hint" role="status" data-testid="job-again-added">
+            {t("job.againAdded")}
+          </p>
+        )}
+
+        {p.hood && (
+          <section className="side2" aria-label={t("job.hood")} data-testid="job-hoodpanel">
+            <div className="hoodh">
+              <h3 className="h2">{t("job.hood")}</h3>
+              <span className="tag">{t("job.forDevs")}</span>
             </div>
-          )}
-          {p.routine.error && (
-            <p className="msg err" role="alert" data-testid="job-again-error">
-              {p.routine.error}
-            </p>
-          )}
-          {p.routineAdded && (
-            <p className="hint" role="status" data-testid="job-again-added">
-              {t("job.againAdded")}
-            </p>
-          )}
-        </div>
-        {/* The chat's own box (item 306), not a second one: the same surface, Send and keys as Home's and every member's. Its
-            words go to the member who did the job, about this job, through the one send path (sendAsk). A send that could not go
-            answers false, so the box keeps what was typed and the reason shows under it. */}
-        <div className="ask follow" data-testid="job-ask-box">
-          <Composer
-            key={j.id}
-            bot={askBot}
-            running={false}
-            offline={false}
-            steers={false}
-            rows
-            autoFocus={false}
-            placeholder={t("job.ask")}
-            label={t("job.ask")}
-            onSend={(text) => p.onAsk(text)}
-            onSendFiles={undefined}
-            onStop={() => undefined}
-          />
-          {p.askError && (
-            <p className="err" role="alert" data-testid="job-ask-error">
-              {t("card.notSent", { error: p.askError })}
-            </p>
-          )}
-        </div>
-      </div>
-      {p.hood && (
-        <aside className="side2" aria-label={t("job.hood")} data-testid="job-hoodpanel">
-          <div className="hoodh">
-            <h2 className="h2">{t("job.hood")}</h2>
-            <span className="tag">{t("job.forDevs")}</span>
-          </div>
-          <p className="hint">{t("job.hoodHint")}</p>
-          <div className="box mono trace" data-testid="job-trace">
-            {rows.map((r, i) => (
-              <div key={i} className="tr" data-testid="job-trace-row">
-                <span className="tool">{r.tool}</span>
-                <span className="mut found">{r.found}</span>
-                <span className="mut">{r.time}</span>
-                {r.cost && <span className="mut">{r.cost}</span>}
-                {r.result && <span className={`res ${r.result}`}>{t(resultWord(r.result))}</span>}
+            <p className="hint">{t("job.hoodHint")}</p>
+            <div className="box mono trace" data-testid="job-trace">
+              {rows.map((r, i) => (
+                <div key={i} className="tr" data-testid="job-trace-row">
+                  <span className="tool">{r.tool}</span>
+                  <span className="mut found">{r.found}</span>
+                  <span className="mut">{r.time}</span>
+                  {r.cost && <span className="mut">{r.cost}</span>}
+                  {r.result && <span className={`res ${r.result}`}>{t(resultWord(r.result))}</span>}
+                </div>
+              ))}
+              <div className="tr total" data-testid="job-total">
+                <span className="found">{t("job.total")}</span>
+                {total.tokens !== null && <span>{tokensText(total.tokens)}</span>}
+                <span>{satangText(total.costSatang)}</span>
               </div>
-            ))}
-            <div className="tr total" data-testid="job-total">
-              <span className="found">{t("job.total")}</span>
-              {total.tokens !== null && <span>{tokensText(total.tokens)}</span>}
-              <span>{satangText(total.costSatang)}</span>
             </div>
-          </div>
-          <div className="chips">
-            <button type="button" className="btn" onClick={p.onCopy} data-testid="job-copy">
-              {t("job.copy")}
-            </button>
-            <button type="button" className="btn" disabled={p.replay.busy} title={t("job.replayHint")} onClick={p.onReplay} data-testid="job-replay">
-              {t("job.replay")}
-            </button>
-          </div>
-          {p.replay.made && (
-            <p className="hint" role="status" data-testid="job-replay-done">
-              {t("job.replayDone")}{" "}
-              <button type="button" className="lk" onClick={() => p.onOpenReplay(p.replay.made!.id)} data-testid="job-replay-open">
-                {t("job.replayOpen")}
-              </button>
-            </p>
-          )}
-          {p.replay.error && (
-            <p className="err" role="alert" data-testid="job-replay-error">
-              {p.replay.error}
-            </p>
-          )}
-          {p.copy === "done" && (
-            <p className="hint" role="status">
-              {t("copy.done")}
-            </p>
-          )}
-          {p.copy === "failed" && (
-            <p className="err" role="alert">
-              {t("job.copyFailed")}
-            </p>
-          )}
-        </aside>
-      )}
-    </div>,
-    <button type="button" className="btn" aria-expanded={p.hood} onClick={p.onHood} data-testid="job-hood">
-      {p.hood ? t("job.hoodClose") : t("job.hoodOpen")}
-    </button>,
+            <div className="chips">
+              <Button kind="secondary" onClick={p.onCopy} testId="job-copy">
+                {t("job.copy")}
+              </Button>
+              <Button kind="secondary" busy={p.replay.busy} title={t("job.replayHint")} onClick={p.onReplay} testId="job-replay">
+                {t("job.replay")}
+              </Button>
+            </div>
+            {p.copy === "done" && (
+              <p className="hint" role="status">
+                {t("copy.done")}
+              </p>
+            )}
+            {p.copy === "failed" && (
+              <p className="err" role="alert">
+                {t("job.copyFailed")}
+              </p>
+            )}
+          </section>
+        )}
+      </div>
+      {/* The chat's own box (item 306), not a second one: the same surface, Send and keys as Home's and every member's. Its
+          words go to the member who did the job, about this job, through the one send path (sendAsk). A send that could not go
+          answers false, so the box keeps what was typed and the reason shows under it. */}
+      <div className="ask follow cv-ask" data-testid="job-ask-box">
+        <Composer
+          key={j.id}
+          bot={askBot}
+          running={false}
+          offline={false}
+          steers={false}
+          rows
+          autoFocus={false}
+          placeholder={t("job.ask")}
+          label={t("job.ask")}
+          onSend={(text) => p.onAsk(text)}
+          onSendFiles={undefined}
+          onStop={() => undefined}
+        />
+        {p.askError && (
+          <p className="err" role="alert" data-testid="job-ask-error">
+            {t("card.notSent", { error: p.askError })}
+          </p>
+        )}
+      </div>
+    </>,
   );
 }
 
-export function JobPage() {
+export function JobCanvas({ canvas }: { canvas: CanvasRef }) {
   const s = useStore();
-  const id = s.ui.job;
+  const id = canvas.job;
+  const conn = useConnection();
   const [state, setState] = useState<Load<Job>>(LOADING);
-  const [hood, setHood] = useState(true);
+  const [hood, setHood] = useState(false);
+  const [openStep, setOpenStep] = useState<number | null>(null);
+  const [allSteps, setAllSteps] = useState(false);
   const [panel, setPanel] = useState<JobPanel | null>(null);
   const [wrong, wrongDispatch] = useReducer(wrongReduce, WRONG_START);
   const [routine, routineDispatch] = useReducer(routinesReduce, ROUTINES_START);
@@ -481,41 +698,24 @@ export function JobPage() {
   const asking = useRef(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
+  const [copyDraft, setCopyDraft] = useState<"idle" | "done" | "failed">("idle");
   const [stopping, setStopping] = useState(false);
   const [stopNote, setStopNote] = useState<"stopped" | "already" | null>(null);
   const [stopError, setStopError] = useState<string | null>(null);
-  // A stop has the job read again, whatever the runtime answered, so the page shows what it now holds.
+  // A stop has the job read again, whatever the runtime answered, so the canvas shows what it now holds.
   const [redo, setRedo] = useState<RedoState>(REDO_IDLE);
-  // The job the page shows now, for a redo that settles after the person moved to another one.
+  // The job the canvas shows now, for a redo that settles after the person moved to another one.
   const shown = useRef<string | null>(id);
   shown.current = id;
-  // Each ask to do it again reads the job once more when it ends, so the page shows the new draft, or what the read says now.
+  // Each ask to do it again reads the job once more when it ends, so the canvas shows the new draft, or what the read says now.
   const [reads, setReads] = useState(0);
   // Moves on when another job is shown or a new correction starts, so a request still on its way answers nobody (answerGuard).
   const guard = useRef(answerGuard()).current;
-  // Pausing or resuming the team moves a running job to paused and back, so the page reads the job again.
+  // Pausing or resuming the team moves a running job to paused and back, so the canvas reads the job again.
   const paused = s.bots.some((b) => b.paused);
 
+  // CanvasHost draws one of these per job (its key), so another job starts afresh, from its loading state, with no panel open.
   useEffect(() => {
-    setState(LOADING);
-    guard.next();
-    setPanel(null);
-    wrongDispatch({ type: "reset" });
-    setRoutineAdded(false);
-    routineDispatch({ type: "reset" });
-    setReplay(REPLAY_START);
-    setCopy("idle");
-    setStopping(false);
-    setStopNote(null);
-    setStopError(null);
-    setRedo(REDO_IDLE);
-  }, [id, guard]);
-  useEffect(() => {
-    // A page opened with no job to show says so, in the runtime's own "not here" words, instead of waiting for ever.
-    if (!id) {
-      setState({ kind: "unavailable", code: "not_found", message: t("rt.notFound") });
-      return;
-    }
     let live = true;
     void load(() => getStore().actions.missionJob(id)).then((r) => {
       if (live) setState(r);
@@ -527,6 +727,19 @@ export function JobPage() {
 
   const job = state.kind === "ready" ? state.value : null;
   const who = job ? memberName(s.bots, job.bot) : "";
+  const going = job !== null && !jobEnded(job.stage);
+
+  // While the job goes on, the canvas reads it again now and then, so finished steps tick and a new one shows. A read that fails
+  // keeps what was shown, as the offline state promises ("this view will catch up").
+  useEffect(() => {
+    if (!going) return;
+    const h = setInterval(() => {
+      void load(() => getStore().actions.missionJob(id)).then((r) => {
+        if (r.kind === "ready" && shown.current === id) setState(r);
+      });
+    }, REREAD_MS);
+    return () => clearInterval(h);
+  }, [going, id]);
 
   /** Sends the note once. Whatever the answer, the job is read again; a redo with no answer is never sent again from here. */
   const sendRedo = async () => {
@@ -596,8 +809,8 @@ export function JobPage() {
     setPanel(which);
   };
 
-  /** The correction goes to the member who did the job, in a thread about it, through the path the ask box uses. The page stays
-   *  where it is, so the offer to remember can follow. */
+  /** The correction goes to the member who did the job, in a thread about it, through the path the ask box uses. The canvas
+   *  stays where it is, so the offer to remember can follow. */
   const tell = async () => {
     const words = wrong.text.trim();
     if (!job || !words || wrong.busy) return;
@@ -647,21 +860,37 @@ export function JobPage() {
     if (current()) setReplay(step);
   };
 
-  const copyTrace = async () => {
-    if (!job) return;
-    const ok = await (navigator.clipboard?.writeText(traceText(job)).then(
+  const write = (text: string): Promise<boolean> =>
+    navigator.clipboard?.writeText(text).then(
       () => true,
       () => false,
-    ) ?? Promise.resolve(false));
-    setCopy(ok ? "done" : "failed");
+    ) ?? Promise.resolve(false);
+
+  const copyTrace = async () => {
+    if (!job) return;
+    setCopy((await write(traceText(job))) ? "done" : "failed");
+  };
+
+  const copyTheDraft = async () => {
+    if (!job?.draft) return;
+    setCopyDraft((await write(job.draft)) ? "done" : "failed");
   };
 
   return (
     <JobView
       load={state}
+      kind={canvas.kind}
+      onKind={(kind) => s.openCanvas({ kind, job: id })}
       who={who}
       nowMs={Date.now()}
-      onBack={() => s.closeSettings()}
+      onClose={() => s.closeCanvas()}
+      offline={conn.offline}
+      onNeeds={() => s.openPage("needs")}
+      onPauseAll={() => s.openPage("team")}
+      openStep={openStep}
+      onStep={setOpenStep}
+      allSteps={allSteps}
+      onAllSteps={() => setAllSteps(true)}
       hood={hood}
       onHood={() => setHood((h) => !h)}
       panel={panel}
@@ -681,6 +910,8 @@ export function JobPage() {
       askError={askError}
       onCopy={() => void copyTrace()}
       copy={copy}
+      onCopyDraft={() => void copyTheDraft()}
+      copyDraft={copyDraft}
       stop={!mayStop ? undefined : { onStop: () => void stopJob(), stopping, note: stopNote, error: stopError }}
       redo={redo}
       onRedo={(change) => {

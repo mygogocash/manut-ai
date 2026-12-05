@@ -21,6 +21,7 @@ import { box } from "./ko/box";
 import { brief } from "./ko/brief";
 import { bub } from "./ko/bub";
 import { buddy } from "./ko/buddy";
+import { canvas } from "./ko/canvas";
 import { card } from "./ko/card";
 import { carry } from "./ko/carry";
 import { chat } from "./ko/chat";
@@ -212,6 +213,7 @@ export const ko: Record<Key, string> = {
   ...brief,
   ...bub,
   ...buddy,
+  ...canvas,
   ...card,
   ...carry,
   ...chat,

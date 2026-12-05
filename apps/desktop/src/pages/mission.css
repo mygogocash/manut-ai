@@ -1,4 +1,4 @@
-/* Mission Control's pages: a job's page (JobPage.tsx), the activity log (ActivityPage.tsx) and Pause everyone, which is
+/* Mission Control's pages: a job (src/canvas/JobCanvas.tsx, the canvas beside the chat since item 325), the activity log (ActivityPage.tsx) and Pause everyone, which is
    the Team page's own (TeamPage.tsx). They are the design canvas's Job.dc.html, Activity.dc.html and PauseAll.dc.html:
    the canvas's rules from packages/ui-kit/app.css (.you, .steps, .prose, .acrow, .box, .tr, .side2, .h2, .hint, .chip,
    .fchip, .dialog, .banner, .field, .input, .check, .lab, .help, .ask, .askin, .send, .av and the face colours) copied and

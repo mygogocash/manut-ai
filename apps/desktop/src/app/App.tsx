@@ -40,7 +40,7 @@ import { CodePage } from "../pages/CodePage";
 import { ArtifactsPage } from "../pages/ArtifactsPage";
 import { CustomizePage } from "../pages/CustomizePage";
 import { HistoryPage } from "../pages/HistoryPage";
-import { JobPage } from "../pages/JobPage";
+import { CanvasHost } from "../canvas/CanvasHost";
 import { ActivityPage } from "../pages/ActivityPage";
 import { Onboarding } from "../onboarding/Onboarding";
 import { isFirstRunOpen } from "../onboarding/flow";
@@ -173,16 +173,18 @@ export function App() {
         {/* The page is inert under the Settings window: it stays mounted behind it, and a field of it that takes the focus late (a new session's
             composer, once its folder is read) would otherwise get the keys the window's own Tab handler cannot bring back. The terminal below
             is left out of it, as before: Settings' GitHub sign-in opens a tab there and the page that asked for it stays open to hear it end.
-            `display: contents` keeps the page's own boxes where they were in the column. */}
-        <div style={{ display: "contents" }} inert={settingsOpen}>
+            `display: contents` keeps the page's own boxes where they were in the column.
+            The stage holds the page and, while one is open, the canvas beside it (item 325). With no canvas both boxes are
+            `display: contents`, so the page lays out exactly as before; with one they become a row, and the page stays the same
+            element either way, so opening a canvas never redraws the chat (its draft, its scroll, a turn streaming in). */}
+        <div className={`stage${s.ui.canvas ? " on" : ""}`} data-testid="stage">
+        <div className="stage-page" inert={settingsOpen}>
         {MenuPageView ? <MenuPageView /> : shown === "automations" ? (
           <AutomationsPage />
         ) : shown === "plugins" ? (
           <PluginsPage />
         ) : shown === "tasks" ? (
           <TasksPage />
-        ) : shown === "job" ? (
-          <JobPage key={s.ui.job ?? ""} />
         ) : shown === "activity" ? (
           <ActivityPage />
         ) : shown === "session" ? (
@@ -190,6 +192,8 @@ export function App() {
             <SessionView />
           </Suspense>
         ) : <Chat />}
+        </div>
+        <CanvasHost inert={settingsOpen} />
         </div>
         {term.mounted && (
           <Suspense fallback={null}>
