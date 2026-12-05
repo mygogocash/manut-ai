@@ -115,7 +115,7 @@ test.describe("lists arrive once", () => {
       await begin(page, theme, false, undefined, true);
       await page.getByTestId("menu-team").click();
       const body = page.locator('[data-testid="page-team"] .mpage-body');
-      const rows = page.locator('[data-testid="page-team"] li.tli');
+      const rows = page.locator('[data-testid="page-team"] ul.tgrid > li.tt');
       await expect(rows.first()).toBeVisible();
       const last = rows.last();
       expect(await rows.count(), "there is a list to arrive").toBeGreaterThan(1);
@@ -142,21 +142,21 @@ test.describe("lists arrive once", () => {
   test("a second visit and a re-render animate nothing", async ({ page }) => {
     await begin(page, "light", false);
     await page.getByTestId("menu-team").click();
-    await expect(page.locator('[data-testid="page-team"] li.tli').first()).toBeVisible();
+    await expect(page.locator('[data-testid="page-team"] ul.tgrid > li.tt').first()).toBeVisible();
     await still(page);
     await openHistory(page);
     await expect(page.getByTestId("page-history")).toBeVisible();
     await still(page);
     await page.getByTestId("menu-team").click();
     const team = page.getByTestId("page-team");
-    await expect(team.locator("li.tli").first()).toBeVisible();
+    await expect(team.locator("ul.tgrid > li.tt").first()).toBeVisible();
     // the list itself: the pause side's own hint has a Rise of its own, which is not this item's
-    expect(await arrivals(team.locator("ul.rows")), "the rows do not move on the way back").toBe(0);
+    expect(await arrivals(team.locator("ul.tgrid")), "the tiles do not move on the way back").toBe(0);
     expect(await team.locator(".mo-rise").count()).toBe(0);
     await expect(team.locator(".mpage-body")).not.toHaveClass(/arriving/);
     // a re-render: the page's clock ticks and the members are read again
     await page.waitForTimeout(300);
-    expect(await arrivals(team.locator("ul.rows"))).toBe(0);
+    expect(await arrivals(team.locator("ul.tgrid"))).toBe(0);
   });
 
   test("Home does not rise again when it is drawn again by typing and picking a suggestion", async ({ page }) => {
@@ -178,7 +178,7 @@ test.describe("lists arrive once", () => {
   test("with reduced motion the rows are already in place", async ({ page }) => {
     await begin(page, "light", true);
     await page.getByTestId("menu-team").click();
-    const rows = page.locator('[data-testid="page-team"] li.tli');
+    const rows = page.locator('[data-testid="page-team"] ul.tgrid > li.tt');
     await expect(rows.first()).toBeVisible();
     await expect.poll(() => arrivals(page.getByTestId("page-team")), { timeout: 300, intervals: [16, 16, 32, 50] }).toBe(0);
     expect(await opacity(rows.first())).toBe(1);

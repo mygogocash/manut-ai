@@ -87,12 +87,15 @@ describe("Team", () => {
     const names = ["Manut", "Nam", "Ton", "Kit", "Pim"];
     expect(names.map((n) => text.indexOf(n))).toEqual([...names.map((n) => text.indexOf(n))].sort((a, b) => a - b));
     for (const d of ["Your assistant", "Sales chat", "Books", "Engineer", "Content"]) expect(text, d).toContain(d);
-    expect(html).toMatch(/class="tag run"[^>]*>Working</);
-    expect(html).toMatch(/class="tag warn"[^>]*>Needs you</);
-    expect(html).toMatch(/class="tag err"[^>]*>Could not finish</);
-    expect(html).toMatch(/class="tag"[^>]*>Not connected</);
-    expect(html).toMatch(/class="tag"[^>]*>Idle</);
-    // Each member's face is the logo's figure (item 322) at the kit's 40: Manut's is the logo itself, the others wear their
+    // the status is the kit's tag, a dot and the flow's word (item 327): working, waiting for the person, needing a look,
+    // not connected and free; the dot's tone says the same thing a second way, never instead of the word
+    const tag = (tone: string, word: string) => new RegExp(`data-tone="${tone}"><i aria-hidden="true"></i>${word}<`);
+    expect(html).toMatch(tag("work", "Working"));
+    expect(html).toMatch(tag("wait", "Waiting for you"));
+    expect(html).toMatch(tag("bad", "Needs a look"));
+    expect(html).toMatch(tag("idle", "Not connected"));
+    expect(html).toMatch(tag("idle", "Free"));
+    // Each member's face is the logo's figure (item 322) at 44, as the tile draws it: Manut's is the logo itself, the others wear their
     // own colours, and each face says the status written beside it: working types, an ask raises a hand, and a member that
     // could not finish, or is idle, stands at rest; one not connected shows no state at all.
     expect(count(html, 'class="ui-av"')).toBe(5);
