@@ -96,11 +96,7 @@ describe("Settings' list", () => {
     const ids = entries.map((m) => m[1]);
     // You (General, Appearance, Shortcuts, Manut's AI, Voice), then Shop (the team, People, and Permission, which Practice's own shop has because the
     // person owns it, item 232), then App (Updates, Sharing and access, Machines), then the hood (item 326)
-<<<<<<< HEAD
     expect(ids).toEqual(["settings-nav-general", "settings-nav-appearance", "settings-nav-shortcuts", "settings-nav-ai", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-sharing", "settings-nav-updates", "settings-nav-remote", "settings-nav-machines", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
-=======
-    expect(ids).toEqual(["settings-nav-general", "settings-nav-appearance", "settings-nav-shortcuts", "settings-nav-ai", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-updates", "settings-nav-remote", "settings-nav-machines", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
->>>>>>> origin/alpha
     for (const [, id, inner] of entries) expect(inner, id).toMatch(/^<span class="st-nav-i" aria-hidden="true"><svg class="ic" width="16" height="16"/);
     // every page's icon is its own, and so is each entry's that is not an App page
     const icons = [...EVERYDAY_PAGES, ...HOOD_PAGES].map((p) => p.icon);

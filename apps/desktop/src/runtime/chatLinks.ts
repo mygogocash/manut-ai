@@ -28,6 +28,9 @@ export interface ChatLink {
 }
 
 /** A conversation as Share… shows it before anything is asked: the shop it is of, its title and how many messages it holds now. */
+/** How many of a chat's newest messages a link copies: apps/api's `SNAPSHOT_MESSAGES`, which the dialog says before the person agrees. */
+export const SHARE_MESSAGES = 200;
+
 export interface ChatShareTarget {
   shop: string;
   title: string;

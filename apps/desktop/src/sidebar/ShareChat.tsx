@@ -10,6 +10,7 @@ import { artifactSettings } from "../lib/artifactLinks";
 import { getStore } from "../state/store";
 import { sayToast } from "../ui/toasts";
 import type { ConversationRef } from "../threads/removeAsk";
+import { SHARE_MESSAGES } from "../runtime/chatLinks";
 import { ShareChatFlow, type ShareState } from "./shareFlow";
 
 /** The app's one share dialog. */
@@ -110,7 +111,7 @@ export function ShareChatView({ state, onDetails, onCreate, onClose, onCopy }: S
         {target && phase !== "made" && (
           <dl className="sh-facts">
             <dt>{t("shr.what")}</dt>
-            <dd data-testid="share-what">{target.messages === 1 ? t("shr.whatBodyOne") : t("shr.whatBody", { n: target.messages })}</dd>
+            <dd data-testid="share-what">{target.messages === 1 ? t("shr.whatBodyOne") : target.messages > SHARE_MESSAGES ? t("shr.whatBodyCut", { n: SHARE_MESSAGES, total: target.messages }) : t("shr.whatBody", { n: target.messages })}</dd>
             <dt>{t("shr.who")}</dt>
             <dd data-testid="share-who">{t("shr.anyone")}</dd>
             <dt>{t("shr.when")}</dt>

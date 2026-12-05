@@ -6,6 +6,7 @@ export const shr = {
   "shr.what": "What will be shared",
   "shr.whatBody": "This chat as it is now, {n} messages. Messages sent later are not shared.",
   "shr.whatBodyOne": "This chat as it is now, 1 message. Messages sent later are not shared.",
+  "shr.whatBodyCut": "This chat as it is now. It has {total} messages, so only the newest {n} are shared. Messages sent later are not shared.",
   "shr.who": "Who can open it",
   "shr.anyone": "Anyone with the link",
   "shr.when": "When it stops",

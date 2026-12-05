@@ -79,8 +79,11 @@ export class ShareChatFlow {
   private async reask(turn: number): Promise<void> {
     const { ref, target, details } = this.state;
     if (!ref || !target) return;
-    await this.withdraw();
+    // The number is taken before the withdrawal is awaited, so calls keep the order of the ticks and a slower, older one cannot
+    // overtake a newer one and install an ask for details the person has since unticked.
     const mine = ++this.asks;
+    await this.withdraw();
+    if (turn !== this.turn || mine !== this.asks) return;
     const plan: ChatSharePlan = { ...target, bot: ref.bot, thread: ref.thread, includeDetails: details };
     const id = await askToShareChat(plan);
     // An ask a newer one has overtaken is taken back too: two ticks in a row can finish in either order, and the link must be

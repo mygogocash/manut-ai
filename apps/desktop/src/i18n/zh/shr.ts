@@ -6,6 +6,7 @@ export const shr: Record<keyof typeof en, string> = {
   "shr.what": "分享的内容",
   "shr.whatBody": "此聊天的当前内容，共 {n} 条消息。之后发送的消息不会被分享。",
   "shr.whatBodyOne": "此聊天的当前内容，共 1 条消息。之后发送的消息不会被分享。",
+  "shr.whatBodyCut": "此聊天的当前内容。共有 {total} 条消息，只分享最新的 {n} 条。之后发送的消息不会被分享。",
   "shr.who": "谁能打开",
   "shr.anyone": "任何拥有链接的人",
   "shr.when": "何时停止",

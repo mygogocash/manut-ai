@@ -6,6 +6,7 @@ export const shr: Record<keyof typeof en, string> = {
   "shr.what": "共有される内容",
   "shr.whatBody": "現在のこのチャット({n} 件のメッセージ)。このあと送られたメッセージは共有されません。",
   "shr.whatBodyOne": "現在のこのチャット(1 件のメッセージ)。このあと送られたメッセージは共有されません。",
+  "shr.whatBodyCut": "現在のこのチャット。メッセージは {total} 件あるため、新しい {n} 件だけが共有されます。このあと送られたメッセージは共有されません。",
   "shr.who": "開ける人",
   "shr.anyone": "リンクを知っている人なら誰でも",
   "shr.when": "終了するとき",

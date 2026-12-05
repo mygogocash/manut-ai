@@ -107,6 +107,18 @@ describe("hiding details", () => {
     expect(hideDetails("Pay 40 baht or THB 40 or 2,000 satang")).toBe(`Pay ${HIDDEN} or ${HIDDEN} or ${HIDDEN}`);
     expect(hideDetails("Open at 9, 3 dishes, table 12, on 5 Dec")).toBe("Open at 9, 3 dishes, table 12, on 5 Dec");
   });
+
+  it("hides an amount with several spaces between it and its currency", () => {
+    expect(hideDetails("Pay ฿  1,250 now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay 500   baht now")).toBe(`Pay ${HIDDEN} now`);
+  });
+
+  it("reads a long run of digits or letters in one pass, not again from each character", () => {
+    const started = performance.now();
+    hideDetails("1".repeat(8000) + " " + "a".repeat(8000));
+    expect(performance.now() - started).toBeLessThan(50);
+    expect(hideDetails("Pay 500 baht, mail user@example.com")).toBe(`Pay ${HIDDEN}, mail ${HIDDEN}`);
+  });
 });
 
 describe("making a link", () => {
@@ -248,6 +260,14 @@ describe("when a link stops", () => {
     expect((await storedKeys(shop)).filter((k) => k.startsWith("chat-link-msg:"))).toEqual([]);
     // It stays an expired link, not a deleted one: nothing was switched off by hand.
     expect(await visit(link.url)).toMatchObject({ status: 410, body: { error: "expired" } });
+  });
+
+  it("hides an amount whose currency word the title's cut removed", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "a".repeat(55) + " 500 baht", "Done");
+    const hidden = (await create(owner, thread, false)).body.link as Link;
+    expect(hidden.title).not.toMatch(/500/);
+    expect(hidden.title.endsWith("…")).toBe(true);
   });
 
   it("hides amounts and recipients in the title too when details are not included", async () => {

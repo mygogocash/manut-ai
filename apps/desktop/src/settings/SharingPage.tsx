@@ -175,6 +175,16 @@ export function SharingPage() {
     setError(read.error);
   }, []);
   useEffect(() => void load(), [load, settings.publish, settings.chats, shop]);
+  // A question about the old shop's link is taken back when the shop changes: its row is gone, so Keep could not be pressed and
+  // every new row's Stop would stay disabled. A change of the switches alone leaves the question open.
+  const shopSeen = useRef(shop);
+  useEffect(() => {
+    if (shopSeen.current === shop) return;
+    shopSeen.current = shop;
+    void intent.current?.cancel().catch(() => undefined);
+    intent.current = null;
+    setAsking(null);
+  }, [shop]);
   // A list that failed offline is read again when the connection comes back, so the person need not leave and reopen the page.
   const wasOffline = useRef(offline);
   useEffect(() => {

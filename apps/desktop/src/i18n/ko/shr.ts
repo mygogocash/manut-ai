@@ -6,6 +6,7 @@ export const shr: Record<keyof typeof en, string> = {
   "shr.what": "공유되는 내용",
   "shr.whatBody": "지금 이 채팅, 메시지 {n}개. 이후에 보낸 메시지는 공유되지 않아요.",
   "shr.whatBodyOne": "지금 이 채팅, 메시지 1개. 이후에 보낸 메시지는 공유되지 않아요.",
+  "shr.whatBodyCut": "지금 이 채팅. 메시지가 {total}개라서 최신 {n}개만 공유돼요. 이후에 보낸 메시지는 공유되지 않아요.",
   "shr.who": "열 수 있는 사람",
   "shr.anyone": "링크가 있는 누구나",
   "shr.when": "끝나는 때",

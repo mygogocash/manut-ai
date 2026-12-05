@@ -126,14 +126,16 @@ const endOf = (link: StoredChatLink) => link.endedAt ?? link.expiresAt;
 
 /// Amounts of money: a number with a currency before or after it (baht in Thai, English and its sign, satang, and the few
 /// other currencies a Thai shop meets), with any grouping or decimals.
+/// Up to eight spaces may sit between a number and its currency, and a number only starts where no digit or comma comes
+/// before it, so a long run of digits is read once and not again from each of its digits.
 const AMOUNT = new RegExp(
-  "(?:฿|THB|USD|US\\$|\\$|€|£|¥)\\s?\\d[\\d,]*(?:\\.\\d+)?" +
-  "|\\d[\\d,]*(?:\\.\\d+)?\\s?(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|dollars?|ドル|円|원|元|块)",
+  "(?:฿|THB|USD|US\\$|\\$|€|£|¥)\\s{0,8}\\d[\\d,]*(?:\\.\\d+)?" +
+  "|(?<![\\d,])\\d[\\d,]*(?:\\.\\d+)?\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|dollars?|ドル|円|원|元|块)",
   "giu");
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`
 /// country code), a LINE id or handle written with `@`, and a long run of digits such as a bank account or PromptPay number.
 const RECIPIENT = new RegExp(
-  "[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}" +
+  "(?<![\\p{L}\\p{N}._%+-])[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}" +
   "|\\+\\d{1,3}[\\s-]?\\d{1,4}(?:[\\s-]?\\d{2,4}){2,3}" +
   "|\\b0\\d{1,2}[\\s-]?\\d{3}[\\s-]?\\d{3,4}\\b" +
   "|(?<![\\p{L}\\p{N}])@[\\p{L}\\p{N}._-]{2,}" +
@@ -145,6 +147,13 @@ const RECIPIENT = new RegExp(
 /// mark it as one (a customer called by name alone) stays; docs/decisions/gap-share-chat.md says so.
 export function hideDetails(text: string): string {
   return text.replace(AMOUNT, HIDDEN).replace(RECIPIENT, HIDDEN);
+}
+
+/// A title for a copy without details. The title is the first message cut at a length, so its currency word may be cut away
+/// and leave a bare number, which `hideDetails` cannot know for an amount: a number at a cut end is hidden whatever follows it.
+function hideTitle(title: string): string {
+  const cut = title.endsWith("…") ? title.replace(/\d[\d,.\s]*\p{L}{0,8}…$/u, `${HIDDEN}…`) : title;
+  return hideDetails(cut);
 }
 
 function stored(kv: SyncKvStorage, tenant: string): StoredChatLink[] {
@@ -276,7 +285,7 @@ async function create(storage: DurableObjectStorage, tenant: string, thread: str
         ...(details && message.file ? { file: maskSecrets(message.file) } : {}) };
       kv.put(keys.message(tenant, id, i + 1), kept);
     });
-    const record: StoredChatLink = { id, thread, title: details ? maskSecrets(snapshot.title) : hideDetails(maskSecrets(snapshot.title)), details, by, createdAt: nowMs,
+    const record: StoredChatLink = { id, thread, title: details ? maskSecrets(snapshot.title) : hideTitle(maskSecrets(snapshot.title)), details, by, createdAt: nowMs,
       expiresAt: nowMs + CHAT_LINK_MS, opens: 0, messages: snapshot.messages.length,
       cut: snapshot.count > snapshot.messages.length, linkHash };
     kv.put(keys.record(tenant, id), record);

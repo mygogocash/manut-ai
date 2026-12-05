@@ -15,11 +15,18 @@ import { shareLine, ShareChatView } from "./ShareChat";
 import { ShareChatFlow, type ShareState } from "./shareFlow";
 
 /// A way to hold one `askToShareChat` answer back, so a test can make an older ask finish after a newer one.
-const hold: { next: Promise<void> | null } = { next: null };
+const hold: { next: Promise<void> | null; withdrawing: Promise<void> | null } = { next: null, withdrawing: null };
 vi.mock("../runtime/artifactAsks", async (importOriginal) => {
   const real = await importOriginal<typeof import("../runtime/artifactAsks")>();
   return {
     ...real,
+    // the same for a withdrawal, so a test can make the take-back of the previous ask the slow step
+    withdrawArtifactAsk: async (id: string) => {
+      const wait = hold.withdrawing;
+      hold.withdrawing = null;
+      if (wait) await wait;
+      return real.withdrawArtifactAsk(id);
+    },
     askToShareChat: async (plan: Parameters<typeof real.askToShareChat>[0]) => {
       // taken when the ask is requested, so the request a test means to hold back is the one that waits
       const wait = hold.next;
@@ -107,6 +114,12 @@ describe("the dialog", () => {
     expect(html).toMatch(/<input type="checkbox"(?![^>]*checked)[^>]*data-testid="share-details"/);
     expect(text).toContain("Amounts of money and who things go to (phone numbers, emails, handles). Left out unless you tick this. A name written in plain words can still show.");
     expect(html).toMatch(/data-testid="share-create"[^>]*>Create link</);
+  });
+
+  it("says that only the newest 200 messages are shared when the chat holds more", () => {
+    const text = words(draw(state({ target: { ...TARGET, messages: 202 } })));
+    expect(text).toContain("It has 202 messages, so only the newest 200 are shared.");
+    expect(text).not.toContain("202 messages. Messages sent later");
   });
 
   it("says Creating… on the button while the link is made, and the error when it was not", () => {
@@ -198,6 +211,23 @@ describe("the steps behind it", () => {
     const current = heldAsk(f)!;
     release();
     await ticked;
+    expect(heldAsk(f)).toBe(current);
+    expect(f.get().details).toBe(false);
+    await f.confirm();
+    expect(JSON.parse(made[0]!)).toMatchObject({ includeDetails: false });
+  });
+
+  it("does not let a tick whose withdrawal was slow overtake a newer tick and install an ask for details the person unticked", async () => {
+    const { f, made } = flow();
+    await f.open(REF);
+    let release!: () => void;
+    hold.withdrawing = new Promise<void>((resolve) => (release = resolve));
+    const first = f.setDetails(true);
+    // the second tick finds no ask left to take back, so it runs ahead of the first one's slow withdrawal
+    await f.setDetails(false);
+    const current = heldAsk(f)!;
+    release();
+    await first;
     expect(heldAsk(f)).toBe(current);
     expect(f.get().details).toBe(false);
     await f.confirm();
