@@ -69,7 +69,11 @@ export function ShareChatView({ state, onDetails, onCreate, onClose, onCopy }: S
       if (!els.length) return;
       const [first, last] = [els[0], els[els.length - 1]];
       const at = document.activeElement;
-      if (e.shiftKey && at === first) {
+      // Focus that has left the dialog (a button it held was taken away) comes back in on the next Tab, never on to the page behind.
+      if (!box.current.contains(at)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && at === first) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && at === last) {
@@ -79,8 +83,16 @@ export function ShareChatView({ state, onDetails, onCreate, onClose, onCopy }: S
     };
     // capture: ahead of the app's own Esc and any popover under the veil
     document.addEventListener("keydown", onKey, true);
+    // A step that removes the focused control (Create link on an error) hands focus to the page: bring it back to the dialog.
+    const onFocusIn = (e: FocusEvent) => {
+      if (box.current && e.target instanceof Node && !box.current.contains(e.target)) {
+        box.current.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
     return () => {
       document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("focusin", onFocusIn);
       if (back?.isConnected) back.focus();
     };
   }, []);

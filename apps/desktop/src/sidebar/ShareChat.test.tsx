@@ -14,7 +14,24 @@ import { RowMenu } from "./RowMenu";
 import { shareLine, ShareChatView } from "./ShareChat";
 import { ShareChatFlow, type ShareState } from "./shareFlow";
 
-const REF: ConversationRef = { bot: "buddy", thread: "conv-1", title: "Christmas post" };
+/// A way to hold one `askToShareChat` answer back, so a test can make an older ask finish after a newer one.
+const hold: { next: Promise<void> | null } = { next: null };
+vi.mock("../runtime/artifactAsks", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../runtime/artifactAsks")>();
+  return {
+    ...real,
+    askToShareChat: async (plan: Parameters<typeof real.askToShareChat>[0]) => {
+      // taken when the ask is requested, so the request a test means to hold back is the one that waits
+      const wait = hold.next;
+      hold.next = null;
+      const id = await real.askToShareChat(plan);
+      if (wait) await wait;
+      return id;
+    },
+  };
+});
+
+const REF: ConversationRef ={ bot: "buddy", thread: "conv-1", title: "Christmas post" };
 const TARGET: ChatShareTarget = { shop: "pilot:baan-mali", title: "Christmas post", messages: 6 };
 const URL_MADE = `https://web.manut.test/shared/${"S".repeat(43)}.${"k".repeat(32)}`;
 
@@ -88,7 +105,7 @@ describe("the dialog", () => {
     expect(text).toContain("Who can open it Anyone with the link");
     expect(text).toContain("When it stops In 7 days, or when you stop sharing it");
     expect(html).toMatch(/<input type="checkbox"(?![^>]*checked)[^>]*data-testid="share-details"/);
-    expect(text).toContain("Amounts of money and who things go to. Left out unless you tick this.");
+    expect(text).toContain("Amounts of money and who things go to (phone numbers, emails, handles). Left out unless you tick this. A name written in plain words can still show.");
     expect(html).toMatch(/data-testid="share-create"[^>]*>Create link</);
   });
 
@@ -167,6 +184,42 @@ describe("the steps behind it", () => {
     await uncopied.f.confirm();
     expect(uncopied.f.get()).toMatchObject({ phase: "made", url: URL_MADE });
     expect(uncopied.toasts).toEqual([]);
+  });
+
+  it("withdraws an older ask that finishes after a newer one, so the link is made for the tick the dialog shows", async () => {
+    const { f, made } = flow();
+    await f.open(REF);
+    let release!: () => void;
+    hold.next = new Promise<void>((resolve) => (release = resolve));
+    const ticked = f.setDetails(true);
+    // the first ask for "with details" is still on its way when the tick is taken off again
+    await vi.waitFor(() => expect(hold.next).toBeNull());
+    await f.setDetails(false);
+    const current = heldAsk(f)!;
+    release();
+    await ticked;
+    expect(heldAsk(f)).toBe(current);
+    expect(f.get().details).toBe(false);
+    await f.confirm();
+    expect(JSON.parse(made[0]!)).toMatchObject({ includeDetails: false });
+  });
+
+  it("leaves another chat's dialog alone when a copy finishes after its own was closed", async () => {
+    let finish!: (ok: boolean) => void;
+    const toasts: string[] = [];
+    const f = new ShareChatFlow({ target: async () => TARGET, create: async (ask) => {
+      await takeSettled(ask, "chat");
+      return { url: URL_MADE };
+    }, copy: () => new Promise<boolean>((resolve) => (finish = resolve)), toast: (text) => toasts.push(text) });
+    await f.open(REF);
+    const pressing = f.confirm();
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    f.close();
+    await f.open({ bot: "buddy", thread: "conv-2", title: "Other" });
+    finish(false);
+    await pressing;
+    expect(f.get()).toMatchObject({ ref: { thread: "conv-2" }, phase: "ready", url: null });
+    expect(toasts).toEqual([]);
   });
 
   it("says why a chat cannot be shared, in the runtime's words, and opens no ask", async () => {

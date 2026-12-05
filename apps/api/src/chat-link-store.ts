@@ -183,7 +183,10 @@ function sweep(kv: SyncKvStorage, tenant: string, nowMs: number): StoredChatLink
 /// switched off with it, and its copy goes.
 export function endThreadLinks(kv: SyncKvStorage, tenant: string, thread: string, nowMs: number): void {
   for (const link of stored(kv, tenant)) {
-    if (link.thread === thread && isLive(link, nowMs)) endLink(kv, tenant, link, "deleted", nowMs);
+    if (link.thread !== thread) continue;
+    if (isLive(link, nowMs)) endLink(kv, tenant, link, "deleted", nowMs);
+    // An expired link whose copy no sweep has cleared yet loses it too, with no new reason: it still reads as expired.
+    else if (!link.cleared) endLink(kv, tenant, link, null, nowMs);
   }
 }
 
@@ -273,7 +276,7 @@ async function create(storage: DurableObjectStorage, tenant: string, thread: str
         ...(details && message.file ? { file: maskSecrets(message.file) } : {}) };
       kv.put(keys.message(tenant, id, i + 1), kept);
     });
-    const record: StoredChatLink = { id, thread, title: maskSecrets(snapshot.title), details, by, createdAt: nowMs,
+    const record: StoredChatLink = { id, thread, title: details ? maskSecrets(snapshot.title) : hideDetails(maskSecrets(snapshot.title)), details, by, createdAt: nowMs,
       expiresAt: nowMs + CHAT_LINK_MS, opens: 0, messages: snapshot.messages.length,
       cut: snapshot.count > snapshot.messages.length, linkHash };
     kv.put(keys.record(tenant, id), record);
@@ -296,6 +299,14 @@ async function open(storage: DurableObjectStorage, secret: string): Promise<Resp
     const way = kv.get<{ tenant: string; id: string }>(keys.link(hash));
     const link = way ? kv.get<StoredChatLink>(keys.record(way.tenant, way.id)) : undefined;
     if (!way || !link) return { status: 404, body: { error: "not_found" } as unknown };
+    // Retention holds on this read too, not only on the owner's next list: past it the record and its way in go, and the
+    // link is one that never was.
+    if (!isLive(link, nowMs) && endOf(link) + TOMBSTONE_MS <= nowMs) {
+      clearMessages(kv, way.tenant, link.id);
+      kv.delete(keys.record(way.tenant, link.id));
+      kv.delete(keys.link(hash));
+      return { status: 404, body: { error: "not_found" } as unknown };
+    }
     if (link.ended !== undefined) return { status: 410, body: { error: "switched_off" } as unknown };
     if (link.expiresAt <= nowMs) {
       if (!link.cleared) endLink(kv, way.tenant, link, null, nowMs);

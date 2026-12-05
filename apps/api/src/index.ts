@@ -8,7 +8,7 @@ import {
   publicFromJson,
   publicNotFound,
 } from "./artifacts";
-import { chatLinksRoute, isPublicChatPath } from "./chat-links";
+import { chatLinksRoute, isPublicChatPath, PUBLIC_CHAT_HEADERS } from "./chat-links";
 import { feedRoute } from "./feed";
 import { AuthObject } from "./auth-object";
 import { hasAppleTokenShape } from "./auth";
@@ -339,7 +339,9 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   else return null;
 
   // The web contract: every answer under /v1/web/ is no-store, the limiter's own failures included.
-  const noStore = pathname.startsWith("/v1/web/") ? { "cache-control": "no-store" } : {};
+  // A chat link's public answers carry the public headers whatever stops them here, the limiter's own failures included.
+  const noStore: Record<string, string> = pathname.startsWith("/v1/web/") ? { "cache-control": "no-store" } :
+    isPublicChatPath(pathname) ? { ...PUBLIC_CHAT_HEADERS } : {};
   if (!binding || !key) return Response.json({ error: "rate_limit_unavailable" }, { status: 503, headers: noStore });
   try {
     const { success } = await binding.limit({ key });

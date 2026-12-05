@@ -11,7 +11,7 @@ export const shr = {
   "shr.when": "When it stops",
   "shr.days": "In 7 days, or when you stop sharing it",
   "shr.details": "Include details",
-  "shr.detailsHint": "Amounts of money and who things go to. Left out unless you tick this.",
+  "shr.detailsHint": "Amounts of money and who things go to (phone numbers, emails, handles). Left out unless you tick this. A name written in plain words can still show.",
   "shr.create": "Create link",
   "shr.creating": "Creating…",
   "shr.cancel": "Cancel",

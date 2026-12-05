@@ -51,6 +51,8 @@ export class ShareChatFlow {
   private ask: string | null = null;
   /** Moves on at each open and close, so an answer for a dialog that has since closed or opened again changes nothing. */
   private turn = 0;
+  /** Moves on at each ask opened, so only the newest request's answer is kept. */
+  private asks = 0;
 
   constructor(private readonly actions: ShareActions) {}
 
@@ -78,9 +80,12 @@ export class ShareChatFlow {
     const { ref, target, details } = this.state;
     if (!ref || !target) return;
     await this.withdraw();
+    const mine = ++this.asks;
     const plan: ChatSharePlan = { ...target, bot: ref.bot, thread: ref.thread, includeDetails: details };
     const id = await askToShareChat(plan);
-    if (turn !== this.turn) {
+    // An ask a newer one has overtaken is taken back too: two ticks in a row can finish in either order, and the link must be
+    // made from the plan the checkbox shows.
+    if (turn !== this.turn || mine !== this.asks) {
       await withdrawArtifactAsk(id).catch(() => undefined);
       return;
     }
@@ -118,7 +123,10 @@ export class ShareChatFlow {
       if (!settled.ok) throw new Error(t("shr.err.create"));
       const { url } = await this.actions.create(ask);
       if (turn !== this.turn) return;
-      if (await this.actions.copy(url).catch(() => false)) {
+      const copied = await this.actions.copy(url).catch(() => false);
+      // The clipboard can be slow: if the dialog was cancelled and another opened meanwhile, this link is not its business.
+      if (turn !== this.turn) return;
+      if (copied) {
         this.actions.toast(t("shr.copied"));
         this.close();
         return;

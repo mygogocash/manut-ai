@@ -16,7 +16,8 @@ const KEY = `${"S".repeat(43)}.${"k".repeat(32)}`;
 const CHAT: SharedChatView = {
   title: "Christmas post",
   createdAt: Date.UTC(2026, 11, 1),
-  expiresAt: Date.UTC(2026, 11, 8),
+  // Noon in the host's own zone: the page names the date in that zone, so the same day shows wherever the test runs.
+  expiresAt: new Date(2026, 11, 8, 12).getTime(),
   cut: true,
   messages: [
     { from: "owner", text: "Write a post. <img src=x onerror=alert(1)> https://evil.example", at: Date.UTC(2026, 11, 1) },

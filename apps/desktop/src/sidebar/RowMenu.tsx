@@ -236,7 +236,7 @@ export function RowMenu({ rowKey, kind, mark, name, at, onDismiss, extra, workin
             ) : c === "share" && share?.open ? (
               // Share… on a conversation the API keeps, with sharing chats on and a connection (gap-share-chat, ShareChat.tsx): it closes
               // the menu and opens the dialog, which shows what will be shared and asks first
-              <button key={c} type="button" role="menuitem" className="row-mi" aria-haspopup="dialog" onClick={() => (onDismiss(), share.open!())} data-testid="row-share">
+              <button key={c} type="button" role="menuitem" className="row-mi" aria-haspopup="dialog" onClick={() => (onDismiss(true), share.open!())} data-testid="row-share">
                 <MenuIcon name="link" />
                 {t("row.share")}
               </button>

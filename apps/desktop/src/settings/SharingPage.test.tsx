@@ -6,7 +6,7 @@ import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { APP_PAGES } from "./pages";
-import { artifactRows, chatRows, opensWords, SharingView, timeLeft, type SharingViewProps } from "./SharingPage";
+import { artifactRows, chatRows, opensWords, readLinks, SharingView, timeLeft, type SharingViewProps } from "./SharingPage";
 
 const NOW = 1_800_000_000;
 const CHAT = { id: "chl-1", thread: "cht-1", title: "Christmas post", includeDetails: false, createdAt: NOW - 86_400, expiresAt: NOW + 3 * 86_400 + 60, opens: 4, messages: 6 };
@@ -41,6 +41,28 @@ describe("Settings › Sharing", () => {
   it("disables Stop sharing offline, with why", () => {
     const html = draw({ offline: true });
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Needs a connection"[^>]*aria-label="Stop sharing Christmas post"/);
+  });
+
+  it("disables the Stop sharing of an open question too when the connection is lost, with why", () => {
+    const [, page] = [...chatRows("pilot:a", [CHAT]), ...artifactRows("pilot:a", [PAGE])];
+    const html = draw({ asking: page!, offline: true });
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Needs a connection"[^>]*data-testid="sharing-confirm"/);
+  });
+
+  it("keeps the links of the list that was read when the other list fails", async () => {
+    const refused = { code: "feature_disabled", message: "Sharing chats by link is off." };
+    const read = await readLinks(true, true, {
+      artifactsList: async () => ({ shop: "pilot:a", links: [PAGE] }),
+      chatLinksList: async () => { throw refused; },
+    } as unknown as Parameters<typeof readLinks>[2]);
+    expect(read.rows.map((r) => r.title)).toEqual(["Menu"]);
+    expect(read.error).toBe("Sharing chats by link is off.");
+    const both = await readLinks(true, true, {
+      artifactsList: async () => ({ shop: "pilot:a", links: [PAGE] }),
+      chatLinksList: async () => ({ shop: "pilot:a", links: [CHAT] }),
+    } as unknown as Parameters<typeof readLinks>[2]);
+    expect(both.rows.map((r) => r.title)).toEqual(["Christmas post", "Menu"]);
+    expect(both.error).toBeNull();
   });
 
   it("asks before an artifact link is stopped, since its page is removed for good", () => {

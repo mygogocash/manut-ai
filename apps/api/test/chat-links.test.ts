@@ -79,6 +79,16 @@ function expire(shop: Shop, id: string): Promise<void> {
   });
 }
 
+/// Moves a link's end into the past by `ms` more than its time, as a long wait would, so its record is past its retention.
+function age(shop: Shop, id: string, ms: number): Promise<void> {
+  return runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+    const key = [...(await state.storage.list({ prefix: "chat-link:" })).keys()].find((k) => k.endsWith(id))!;
+    const record = (await state.storage.get<Record<string, unknown>>(key))!;
+    const past = Date.now() - ms;
+    await state.storage.put(key, { ...record, expiresAt: past, ...(record.endedAt ? { endedAt: past } : {}) });
+  });
+}
+
 beforeEach(async () => {
   forgetChatLinkSwitch();
   expect((await setFlags({ chatLinks: true })).status).toBe(200);
@@ -224,6 +234,52 @@ describe("when a link stops", () => {
     expect(await visit(link.url)).toMatchObject({ status: 410, body: { error: "switched_off" } });
     expect((await visit(kept.url)).status).toBe(200);
   });
+
+  it("takes the copy of an expired link away when its conversation is deleted before any sweep", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const link = (await create(owner, thread)).body.link as Link;
+    await expire(shop, link.id);
+    const opened = await call(owner, "POST", "/v1/chat/threads/removal", { id: thread, title: "Hi" });
+    const request = opened.body.request as { id: string; revision: number };
+    await call(owner, "POST", "/v1/chat/threads/removal/decision",
+      { approval: request.id, seenRevision: request.revision, approve: true });
+    expect((await call(owner, "POST", "/v1/chat/threads/remove", { id: thread, approval: request.id })).status).toBe(200);
+    expect((await storedKeys(shop)).filter((k) => k.startsWith("chat-link-msg:"))).toEqual([]);
+    // It stays an expired link, not a deleted one: nothing was switched off by hand.
+    expect(await visit(link.url)).toMatchObject({ status: 410, body: { error: "expired" } });
+  });
+
+  it("hides amounts and recipients in the title too when details are not included", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Pay ฿1,250 to 081-234-5678", "Done");
+    const hidden = (await create(owner, thread, false)).body.link as Link;
+    expect(hidden.title).not.toMatch(/1,250|081-234-5678/);
+    expect(hidden.title).toContain(HIDDEN);
+    const shown = (await create(owner, thread, true)).body.link as Link;
+    expect(shown.title).toContain("1,250");
+    expect((await visit(hidden.url)).body.title).not.toMatch(/1,250|081-234-5678/);
+  });
+});
+
+describe("tombstone retention on the public read", () => {
+  it("answers 404 and removes the record and its way in once an ended link is past its retention, with no owner visit", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const stopped = (await create(owner, thread)).body.link as Link;
+    const expired = (await create(owner, thread)).body.link as Link;
+    expect((await stop(owner, stopped.id)).status).toBe(200);
+    await expire(shop, expired.id);
+    expect(await visit(stopped.url)).toMatchObject({ status: 410, body: { error: "switched_off" } });
+    expect(await visit(expired.url)).toMatchObject({ status: 410, body: { error: "expired" } });
+    const month = 30 * 24 * 60 * 60 * 1000;
+    await age(shop, stopped.id, month + 1000);
+    await age(shop, expired.id, month + 1000);
+    expect((await visit(stopped.url)).status).toBe(404);
+    expect((await visit(expired.url)).status).toBe(404);
+    expect((await storedKeys(shop)).filter((k) => k.startsWith("chat-link:") || k.startsWith("chat-link-key:"))
+      .filter((k) => k.endsWith(stopped.id) || k.endsWith(expired.id))).toEqual([]);
+  });
 });
 
 describe("the public read", () => {
@@ -264,6 +320,10 @@ describe("the public read", () => {
     const answer = await send(`/v1/public/chats/${"A".repeat(43)}.${"B".repeat(32)}`, {}, limited, "203.0.113.9");
     expect(answer.status).toBe(429);
     expect(await answer.json()).toEqual({ error: "rate_limited" });
+    // Its denial is a public answer too: kept out of caches and indexes, with its retry-after kept.
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    expect(answer.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(answer.headers.get("retry-after")).toBe("60");
     expect(keys).toEqual(["203.0.113.9"]);
     expect(objects).toBe(0);
   });

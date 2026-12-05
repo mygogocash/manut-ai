@@ -17,7 +17,7 @@ import type { ArtifactLink } from "../runtime/artifacts";
 import type { ChatLink } from "../runtime/chatLinks";
 import { useShowingCache } from "../runtime/link";
 import { RemovalIntent } from "../runtime/removalIntent";
-import { getStore } from "../state/store";
+import { getStore, useStore } from "../state/store";
 import { sayToast } from "../ui/toasts";
 
 /** One live link as the list shows it. `expiresAt` and `opens` are null for an artifact link, which has no end and counts no opens. */
@@ -110,7 +110,7 @@ export function SharingView(p: SharingViewProps) {
                   <button type="button" className="st-btn" onClick={p.onKeep} data-testid="sharing-keep">
                     {t("shr.keep")}
                   </button>
-                  <button type="button" className="st-btn danger" disabled={p.busy === row.key} onClick={p.onConfirm} data-testid="sharing-confirm">
+                  <button type="button" className="st-btn danger" disabled={p.busy === row.key || p.offline} title={p.offline ? t("shr.offline") : undefined} onClick={p.onConfirm} data-testid="sharing-confirm">
                     {p.busy === row.key ? t("shr.stopping") : t("shr.stop")}
                   </button>
                 </div>
@@ -143,7 +143,20 @@ export function SharingView(p: SharingViewProps) {
 
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message) || (typeof e === "object" && e && "message" in e && typeof e.message === "string" && e.message) || fallback;
 
+/** Reads the links of each switch that is on, each on its own: one list failing (its switch just turned off, say) leaves the other's links
+ *  on the page to stop, with the failure said beside them. */
+export async function readLinks(publish: boolean, chats: boolean, actions: Pick<ReturnType<typeof getStore>["actions"], "artifactsList" | "chatLinksList">):
+  Promise<{ rows: SharedRow[]; error: string | null }> {
+  const [art, chat] = await Promise.allSettled([publish ? actions.artifactsList() : null, chats ? actions.chatLinksList() : null]);
+  const rows = [...(chat.status === "fulfilled" && chat.value ? chatRows(chat.value.shop, chat.value.links) : []),
+    ...(art.status === "fulfilled" && art.value ? artifactRows(art.value.shop, art.value.links) : [])];
+  const failed = [art, chat].find((r): r is PromiseRejectedResult => r.status === "rejected");
+  return { rows, error: failed ? message(failed.reason, t("shr.err.list")) : null };
+}
+
 export function SharingPage() {
+  // The shop whose links these are: a switch while Settings is open reads the new shop's links, not the old one's.
+  const shop = useStore().shops.current;
   const settings = useArtifactSettings();
   const offline = useShowingCache();
   const [rows, setRows] = useState<SharedRow[] | null>(null);
@@ -157,20 +170,17 @@ export function SharingPage() {
     const { publish, chats } = artifactSettings();
     if (!publish && !chats) return setRows([]);
     const actions = getStore().actions;
-    try {
-      const [art, chat] = await Promise.all([
-        publish ? actions.artifactsList() : null,
-        chats ? actions.chatLinksList() : null,
-      ]);
-      const next = [...(chat ? chatRows(chat.shop, chat.links) : []), ...(art ? artifactRows(art.shop, art.links) : [])];
-      setRows(next);
-      setError(null);
-    } catch (e) {
-      setRows([]);
-      setError(message(e, t("shr.err.list")));
-    }
+    const read = await readLinks(publish, chats, actions);
+    setRows(read.rows);
+    setError(read.error);
   }, []);
-  useEffect(() => void load(), [load, settings.publish, settings.chats]);
+  useEffect(() => void load(), [load, settings.publish, settings.chats, shop]);
+  // A list that failed offline is read again when the connection comes back, so the person need not leave and reopen the page.
+  const wasOffline = useRef(offline);
+  useEffect(() => {
+    if (wasOffline.current && !offline) void load();
+    wasOffline.current = offline;
+  }, [offline, load]);
   // A question left open when the page goes settles no.
   useEffect(() => () => void intent.current?.cancel().catch(() => undefined), []);
 
@@ -201,7 +211,7 @@ export function SharingPage() {
 
   const confirm = async () => {
     const held = intent.current;
-    if (!asking || !held || busy) return;
+    if (!asking || !held || busy || offline) return;
     setBusy(asking.key);
     try {
       const done = await held.perform(() => intent.current === held, (approval) => getStore().actions.artifactsRemove(approval.id));
