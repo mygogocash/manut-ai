@@ -6,7 +6,7 @@
 // `step` is the whole of it as a pure state machine, which mode.test.ts walks event by event; `createVoiceMode` runs its
 // effects through the Ears and the Mouth (engine.ts) and a clock, which the tests replace with stand-ins.
 import type { Ears, Hearing, Mouth } from "./engine";
-import { refusalOf, speakable, type Refusal, type Route, type Spoken } from "./voice";
+import { refusalOf, speakable, type Refusal, type Route, type Spoken } from "./rules";
 
 /** The person stopped speaking this long ago (no new words): what they said is sent. */
 export const PAUSE_MS = 1_800;
@@ -40,7 +40,7 @@ export type ModeEvent =
   | { type: "listening"; route: Route }
   | { type: "heard"; text: string; at: number }
   | { type: "tick"; at: number }
-  | { type: "ended"; error?: string; at: number }
+  | { type: "ended"; error?: string | undefined; at: number }
   /** The chat now: a turn runs, an ask waits, and the answer that came since the mark (null: none yet). */
   | { type: "chat"; running: boolean; asking: boolean; answer: string | null; at: number }
   | { type: "spoken" }

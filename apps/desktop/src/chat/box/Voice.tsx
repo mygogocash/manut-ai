@@ -3,15 +3,14 @@
 // said at a pause, reads the answer aloud and listens again. Both start only once this Mac can listen in the person's
 // language, and a language it cannot recognize by itself waits for the person's yes to Apple's servers (the card above
 // the box). The line over the box says plainly while either listens, where the words are made, and while voice mode
-// waits, reads aloud or waits for an ask to be decided. The behaviour is the controllers' (voice/mic.ts, voice/mode.ts);
+// waits, reads aloud or waits for an ask to be decided. The behaviour is the controllers' (@manut/voice's mic.ts and mode.ts);
 // this file draws them and wires them to the chat.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import "./voice.css";
 import { useStore } from "../../state/store";
 import { lang as uiLang, LANG_TAG, t } from "../../i18n";
 import { getVoiceEngines } from "../../voice/engine";
-import { createMic, type MicView } from "../../voice/mic";
-import { createVoiceMode, OFF, type ModeState } from "../../voice/mode";
+import { createMic, createVoiceMode, OFF, type MicView, type ModeState } from "@manut/voice";
 import { usePlace, type BoxPlace } from "../../palette/places";
 import { decide, onPrefs, readPrefs, refusalOf, refusalText, routeText, savePrefs, spokenName, type Spoken } from "../../voice/voice";
 import { Icon } from "../../ui/icons";
