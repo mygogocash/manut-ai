@@ -42,6 +42,12 @@ export function shareLine(ref: ConversationRef | undefined, offline: boolean): {
 
 const FOCUSABLE = "button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
+/** A command shortcut that would open or act on something behind the dialog (Cmd+K for Search, say). Copy, paste, cut, select all and
+ *  undo are the editing keys of the dialog's own fields and stay. */
+export function isBehindShortcut(e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey">): boolean {
+  return (e.metaKey || e.ctrlKey) && !["c", "v", "x", "a", "z", "y"].includes(e.key.toLowerCase());
+}
+
 export interface ShareChatViewProps {
   state: ShareState;
   onDetails: (on: boolean) => void;
@@ -63,6 +69,13 @@ export function ShareChatView({ state, onDetails, onCreate, onClose, onCopy }: S
         e.preventDefault();
         e.stopPropagation();
         close.current();
+        return;
+      }
+      // The app's shortcuts listen on the window after this capture, so stopping the key here keeps a second dialog from opening
+      // under this one and taking focus when it closes.
+      if (isBehindShortcut(e)) {
+        e.preventDefault();
+        e.stopPropagation();
         return;
       }
       if (e.key !== "Tab" || !box.current) return;

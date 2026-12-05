@@ -113,6 +113,21 @@ describe("hiding details", () => {
     expect(hideDetails("Pay 500   baht now")).toBe(`Pay ${HIDDEN} now`);
   });
 
+  it("hides euro, pound, yen and dollar signs after a number, and EUR before one", () => {
+    expect(hideDetails("Pay 500 € now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay 500 $ now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay EUR 500 now")).toBe(`Pay ${HIDDEN} now`);
+  });
+
+  it("hides an amount that follows a list comma, and still reads 1,250 as one amount", () => {
+    expect(hideDetails("Pay 100 baht,500 baht")).toBe(`Pay ${HIDDEN},${HIDDEN}`);
+    expect(hideDetails("Pay 1,250 baht")).toBe(`Pay ${HIDDEN}`);
+  });
+
+  it("hides a whole address even when it holds an amount-like piece", () => {
+    expect(hideDetails("Send to somchai.500USD@example.com")).toBe(`Send to ${HIDDEN}`);
+  });
+
   it("reads a long run of digits or letters in one pass, not again from each character", () => {
     const started = performance.now();
     hideDetails("1".repeat(8000) + " " + "a".repeat(8000));

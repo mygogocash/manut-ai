@@ -6,7 +6,7 @@ import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { APP_PAGES } from "./pages";
-import { artifactRows, chatRows, opensWords, readLinks, SharingView, timeLeft, type SharingViewProps } from "./SharingPage";
+import { artifactRows, chatRows, opensWords, questionLost, readLinks, SharingView, timeLeft, type SharingViewProps } from "./SharingPage";
 
 const NOW = 1_800_000_000;
 const CHAT = { id: "chl-1", thread: "cht-1", title: "Christmas post", includeDetails: false, createdAt: NOW - 86_400, expiresAt: NOW + 3 * 86_400 + 60, opens: 4, messages: 6 };
@@ -41,6 +41,18 @@ describe("Settings › Sharing", () => {
   it("disables Stop sharing offline, with why", () => {
     const html = draw({ offline: true });
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Needs a connection"[^>]*aria-label="Stop sharing Christmas post"/);
+  });
+
+  it("keeps the connection note in a status region that is there before the note is", () => {
+    expect(draw({ offline: false })).toContain('<div role="status"></div>');
+    expect(draw({ offline: true })).toMatch(/<div role="status"><div[^>]*data-testid="sharing-offline"/);
+  });
+
+  it("takes a question back only when its row is gone from the list read again", () => {
+    const rows = chatRows("pilot:a", [CHAT]);
+    expect(questionLost(null, rows)).toBe(false);
+    expect(questionLost(rows[0]!.key, rows)).toBe(false);
+    expect(questionLost("artifact:gone", rows)).toBe(true);
   });
 
   it("disables the Stop sharing of an open question too when the connection is lost, with why", () => {

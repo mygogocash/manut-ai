@@ -131,7 +131,10 @@ export function SharingView(p: SharingViewProps) {
           ))}
         </ul>
       )}
-      {p.offline && !p.off && <div className="st-note" data-testid="sharing-offline">{t("shr.offline")}</div>}
+      {/* mounted always, so a screen reader hears the connection drop or return (a region added with its text is not announced) */}
+      <div role="status">
+        {p.offline && !p.off && <div className="st-note" data-testid="sharing-offline">{t("shr.offline")}</div>}
+      </div>
       {p.error && (
         <div className="st-note shr-err" role="alert" data-testid="sharing-error">
           {p.error}
@@ -154,6 +157,11 @@ export async function readLinks(publish: boolean, chats: boolean, actions: Pick<
   return { rows, error: failed ? message(failed.reason, t("shr.err.list")) : null };
 }
 
+/** Whether a removal question is open for a row that a freshly read list no longer holds. */
+export function questionLost(asked: string | null, rows: readonly SharedRow[]): boolean {
+  return asked !== null && !rows.some((r) => r.key === asked);
+}
+
 export function SharingPage() {
   // The shop whose links these are: a switch while Settings is open reads the new shop's links, not the old one's.
   const shop = useStore().shops.current;
@@ -164,6 +172,8 @@ export function SharingPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [asking, setAsking] = useState<SharedRow | null>(null);
   const intent = useRef<RemovalIntent | null>(null);
+  const askingKey = useRef<string | null>(null);
+  askingKey.current = asking?.key ?? null;
   const off = !settings.publish && !settings.chats;
 
   const load = useCallback(async () => {
@@ -173,6 +183,13 @@ export function SharingPage() {
     const read = await readLinks(publish, chats, actions);
     setRows(read.rows);
     setError(read.error);
+    // A question about a row the new list no longer holds is taken back: Keep is drawn only in its row, so it could not be
+    // pressed, and every remaining Stop would stay disabled. A question whose row remains stays open.
+    if (questionLost(askingKey.current, read.rows)) {
+      void intent.current?.cancel().catch(() => undefined);
+      intent.current = null;
+      setAsking(null);
+    }
   }, []);
   useEffect(() => void load(), [load, settings.publish, settings.chats, shop]);
   // A question about the old shop's link is taken back when the shop changes: its row is gone, so Keep could not be pressed and

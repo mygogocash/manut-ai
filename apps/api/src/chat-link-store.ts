@@ -127,10 +127,12 @@ const endOf = (link: StoredChatLink) => link.endedAt ?? link.expiresAt;
 /// Amounts of money: a number with a currency before or after it (baht in Thai, English and its sign, satang, and the few
 /// other currencies a Thai shop meets), with any grouping or decimals.
 /// Up to eight spaces may sit between a number and its currency, and a number only starts where no digit or comma comes
-/// before it, so a long run of digits is read once and not again from each of its digits.
+/// before it, so a long run of digits is read once and not again from each of its digits. A comma before a number only
+/// forbids a start when a digit comes before the comma too (a grouping comma, as in `1,250`): a comma after a word or a
+/// currency is a list separator, so `100 baht,500 baht` hides both.
 const AMOUNT = new RegExp(
-  "(?:฿|THB|USD|US\\$|\\$|€|£|¥)\\s{0,8}\\d[\\d,]*(?:\\.\\d+)?" +
-  "|(?<![\\d,])\\d[\\d,]*(?:\\.\\d+)?\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|dollars?|ドル|円|원|元|块)",
+  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}\\d[\\d,]*(?:\\.\\d+)?" +
+  "|(?<!\\d)(?<!\\d,)\\d[\\d,]*(?:\\.\\d+)?\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
   "giu");
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`
 /// country code), a LINE id or handle written with `@`, and a long run of digits such as a bank account or PromptPay number.
@@ -146,7 +148,9 @@ const RECIPIENT = new RegExp(
 /// message when "Include details" is not ticked. It reads the words, not a record, so a name with nothing around it to
 /// mark it as one (a customer called by name alone) stays; docs/decisions/gap-share-chat.md says so.
 export function hideDetails(text: string): string {
-  return text.replace(AMOUNT, HIDDEN).replace(RECIPIENT, HIDDEN);
+  // The people go first: an amount-like piece inside an address (`somchai.500USD@example.com`) would otherwise be cut out
+  // and leave the rest of the address too short to be read as one, and part of it would stay.
+  return text.replace(RECIPIENT, HIDDEN).replace(AMOUNT, HIDDEN);
 }
 
 /// A title for a copy without details. The title is the first message cut at a length, so its currency word may be cut away

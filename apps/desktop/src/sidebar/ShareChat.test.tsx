@@ -11,7 +11,7 @@ import { artifactAskRecord, resetArtifactAsks, takeSettled } from "../runtime/ar
 import type { ChatShareTarget } from "../runtime/chatLinks";
 import type { ConversationRef } from "../threads/removeAsk";
 import { RowMenu } from "./RowMenu";
-import { shareLine, ShareChatView } from "./ShareChat";
+import { isBehindShortcut, shareLine, ShareChatView } from "./ShareChat";
 import { ShareChatFlow, type ShareState } from "./shareFlow";
 
 /// A way to hold one `askToShareChat` answer back, so a test can make an older ask finish after a newer one.
@@ -114,6 +114,13 @@ describe("the dialog", () => {
     expect(html).toMatch(/<input type="checkbox"(?![^>]*checked)[^>]*data-testid="share-details"/);
     expect(text).toContain("Amounts of money and who things go to (phone numbers, emails, handles). Left out unless you tick this. A name written in plain words can still show.");
     expect(html).toMatch(/data-testid="share-create"[^>]*>Create link</);
+  });
+
+  it("holds back command shortcuts for what is behind the dialog, and keeps the editing keys", () => {
+    expect(isBehindShortcut({ key: "k", metaKey: true, ctrlKey: false })).toBe(true);
+    expect(isBehindShortcut({ key: "K", metaKey: false, ctrlKey: true })).toBe(true);
+    expect(isBehindShortcut({ key: "v", metaKey: true, ctrlKey: false })).toBe(false);
+    expect(isBehindShortcut({ key: "Tab", metaKey: false, ctrlKey: false })).toBe(false);
   });
 
   it("says that only the newest 200 messages are shared when the chat holds more", () => {
