@@ -6,7 +6,8 @@
 // ratio and the background (src/theme/themes.ts), when it is imported and on every change.
 import { useRef, useState } from "react";
 import { useStore, BUBBLE_STYLES, CHAT_WIDTHS, type BubbleStyle, type ChatWidth, type TextSize, type Theme } from "../state/store";
-import { useResolvedTheme } from "../app/theme";
+import { useReducedMotion, useResolvedTheme } from "../app/theme";
+import { Toggle } from "../pages/kit";
 import { Modes } from "../ui/Modes";
 import { t, tx, type Key } from "../i18n";
 import { ratioText } from "../theme/colour";
@@ -87,6 +88,7 @@ export function Appearance() {
   const s = useStore();
   const look = s.ui.look;
   const mode = useResolvedTheme(s.ui.theme);
+  const reduced = useReducedMotion();
   const themes = useThemes();
   const picked = themes.find((th) => th.id === look.palette) ?? null;
   const [note, setNote] = useState<Note>(null);
@@ -175,6 +177,17 @@ export function Appearance() {
             options={CHAT_WIDTHS.map((w) => ({ value: w, label: t(WIDTH_NAME[w]) }))}
             onChange={(v) => s.setLook({ width: v as ChatWidth })}
             testId="width-seg"
+          />
+        </Row>
+        {/* Faces move (item 322). While the system asks for less motion no face moves whatever is saved here, so the switch
+            shows off and cannot be turned on, and its line says why; the saved choice comes back when that is turned off. */}
+        <Row title={t("look.faces")} hint={t(reduced ? "look.facesReduced" : "look.facesHint")} hintTestId="faces-hint">
+          <Toggle
+            on={look.faces === "move" && !reduced}
+            label={t("look.faces")}
+            disabled={reduced}
+            onChange={(on) => s.setLook({ faces: on ? "move" : "still" })}
+            testId="faces-move"
           />
         </Row>
         <Row title={t("look.colours")} hint={t(only === "dark" ? "look.onlyDark" : only === "light" ? "look.onlyLight" : "look.coloursHint")} hintTestId="colours-hint">

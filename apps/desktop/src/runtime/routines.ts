@@ -47,6 +47,17 @@ export interface RoutineRow {
   /** whether `routine.remove` can take it away: one of the team's routines. A schedule of the shop's own, which the connected
    *  runtime shows as a routine, is never changed from a session, so it cannot be removed. */
   removable: boolean;
+  /** the owner's standing allowance on this routine (item 237j, packages/approval-core allowance.ts): during this night window
+   *  only, a reply that only says where a customer's order is goes out without asking. null when it is off, was taken back, or
+   *  the runtime does not know, which the page shows as the routine asking first, never as a claim that it does not. `since` is
+   *  when the owner turned it on, in seconds. The window is the one copied from the routine when it was turned on. */
+  nightReplies: { from: string; to: string; timeZone: string; since: number } | null;
+  /** whether the owner may turn night replies on for this routine: a reply routine whose time is a window that crosses midnight.
+   *  False when the runtime cannot say, so the page never offers a switch the API would refuse. */
+  nightRepliesAllowable: boolean;
+  /** the night the owner would agree to, from the routine's own window, for the words of the confirm before the allowance exists
+   *  (`when` says only where a night starts, not where it ends). null when the routine is not allowable. */
+  nightWindow: { from: string; to: string } | null;
 }
 
 /** What a new routine is made of, as the form gives it. */
@@ -137,6 +148,16 @@ export interface RoutineOps {
   "routine.pause": { params: { shop: string | null; routine: string }; result: { routine: RoutineRow } };
   /** Switches it on again; its next run is worked out from now. */
   "routine.resume": { params: { shop: string | null; routine: string }; result: { routine: RoutineRow } };
+  /** The owner's "night replies" switch, on: during the routine's own night window only, a reply that only says where a customer's
+   *  order is (an order the shop found, no money, refund, payment, apology, cancel words or links, at most 400 characters) is sent
+   *  without asking. Everything else still asks first. Off for every shop until the owner turns it on, and only for a reply
+   *  routine whose window crosses midnight (refused `not_a_reply_routine` or `not_a_night_window` otherwise). Refused `owner_only`
+   *  for a shop the person only helps at, since a helper may decide a reply but not decide that replies need nobody. Turning it on
+   *  when it is on answers the routine unchanged. */
+  "routine.allowNightReplies": { params: { shop: string | null; routine: string }; result: { routine: RoutineRow } };
+  /** Takes the allowance back at once; that only narrows what goes without asking, so it needs no confirm. Turning it off when it
+   *  is off answers the routine unchanged. */
+  "routine.stopNightReplies": { params: { shop: string | null; routine: string }; result: { routine: RoutineRow } };
   /** Opens the exact removal ask for one routine, by its id and the name the owner saw (item 238b): nothing is removed. Only
    *  Customize's Remove question opens one, and only its destructive press settles yes. */
   "routine.removal": { params: { shop: string | null; routine: string; name: string }; result: RemovalApproval };

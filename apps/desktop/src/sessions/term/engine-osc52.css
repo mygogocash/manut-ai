@@ -10,7 +10,7 @@
   border-radius: var(--r-sm);
   background: var(--ink);
   color: var(--bg);
-  font-size: 12px;
+  font-size: var(--fs-12);
   pointer-events: none;
   --rise-by: calc(var(--arrive-by) * -1);
   animation: var(--anim-arrive);

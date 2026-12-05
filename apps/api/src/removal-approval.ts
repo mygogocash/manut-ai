@@ -8,6 +8,8 @@ type RemovalDetails = {
   artifact: { action: "artifact.remove"; artifactId: string; title: string };
   memory: { action: "memory.forget"; factId: string; text: string };
   routine: { action: "routine.remove"; routineId: string; name: string };
+  /// A member of the AI team taken off it (item 237e): the roster id and the name the owner was asked about.
+  member: { action: "team.member.remove"; memberId: string; name: string };
 };
 export type RemovalDetail<K extends keyof RemovalDetails = keyof RemovalDetails> =
   { tenant: string; shopName: string } & RemovalDetails[K];
@@ -108,4 +110,7 @@ export const memoryRemoval = removalApproval<"memory">({
 /// conversation's title does (item 238b).
 export const routineRemoval = removalApproval<"routine">({
   prefix: "routine-removal", action: "routine.remove", idField: "routineId", label: "Remove routine",
+});
+export const memberRemoval = removalApproval<"member">({
+  prefix: "member-removal", action: "team.member.remove", idField: "memberId", label: "Remove from team",
 });

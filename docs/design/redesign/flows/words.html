@@ -1,0 +1,298 @@
+<title>Manut Thai word list</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+<style>:root{color-scheme:light dark;
+--bg:light-dark(#fbfaf7,#171716);--side:light-dark(#f3f2ee,#111110);--card:light-dark(#ffffff,#1f1f1d);--soft:light-dark(#f4f3ef,#252523);--hov:light-dark(#eceae4,#2b2b28);
+--line:light-dark(#e7e5df,#30302d);--strong:light-dark(#8a8881,#75746e);--ink:light-dark(#111110,#f3f2ee);--muted:light-dark(#6a6964,#a3a29c);--prim:light-dark(#1a1a19,#f3f2ee);--onprim:light-dark(#fff,#111110);
+--blue:#4da3ff;--info:light-dark(#1764c0,#8cc4ff);--bluebg:light-dark(#e8f2fe,#13283f);--warn:light-dark(#7d5e0e,#e0b43a);--warnbg:light-dark(#f6efd3,#3a3318);
+--ok:light-dark(#177a3b,#5fd68a);--okbg:light-dark(#e4f5ea,#12301e);--bad:light-dark(#c62f35,#ff8a8e);--badbg:light-dark(#fbe9ea,#3a1719);--focus:light-dark(#2f7fe0,#8cc4ff);
+--shadow:0 1px 2px rgba(0,0,0,.06),0 18px 40px -22px rgba(0,0,0,.35)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15.5px/1.6 "Geist","IBM Plex Sans Thai",system-ui,sans-serif;overflow-x:clip}
+a{color:var(--info)}
+code{font:13px ui-monospace,Menlo,monospace;background:var(--soft);border-radius:5px;padding:0 4px}
+.band{padding-block:clamp(22px,3.5vw,44px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+.hd0{border-bottom:1px solid var(--line);background:var(--side)}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.08;letter-spacing:-.02em;margin:14px 0 8px}
+h2{font-size:clamp(20px,2.2vw,25px);line-height:1.2;letter-spacing:-.01em;margin:0}
+h3{font-size:18px;margin:26px 0 8px}
+h4{font-size:12.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:18px 0 6px}
+p{margin:0 0 10px}.meta{color:var(--muted);font-size:13.5px}.lede{font-size:17px;max-width:70ch}
+nav.pages{display:flex;gap:4px;flex-wrap:wrap;margin-top:10px}
+nav.pages a{font-size:13px;padding:5px 11px;border-radius:999px;color:var(--ink);text-decoration:none;border:1px solid transparent}
+nav.pages a:hover{background:var(--hov)}nav.pages a.on{background:var(--card);border-color:var(--line);font-weight:600}
+nav.toc{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+nav.toc a{font-size:13px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);text-decoration:none}
+.ft{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:clamp(16px,2.4vw,26px);margin-bottom:22px;scroll-margin-top:12px}
+.fh{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;justify-content:space-between}
+.tags{display:flex;gap:5px;flex-wrap:wrap}
+.tg2{font-size:12px;border-radius:999px;padding:1px 9px;background:var(--bluebg);color:var(--info);font-weight:600}.tg2.mu{background:var(--soft);color:var(--muted);font-weight:500}
+.why{margin-top:8px;font-size:15.5px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 28px}
+ul{margin:0;padding-left:18px}li{margin:3px 0}
+ol.steps{margin:0;padding:0;list-style:none;counter-reset:s;display:grid;gap:8px}
+ol.steps>li{counter-increment:s;border:1px solid var(--line);border-radius:10px;padding:10px 12px 10px 44px;position:relative;background:var(--bg)}
+ol.steps>li::before{content:counter(s);position:absolute;left:12px;top:10px;width:22px;height:22px;border-radius:50%;background:var(--prim);color:var(--onprim);font-size:12px;font-weight:600;display:grid;place-items:center}
+.sg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 16px;margin-top:4px;font-size:14px}
+.sg span,.copy span,.stg span{display:block;font-size:11.5px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.copy{margin-top:6px;font-size:14px;background:var(--soft);border-radius:8px;padding:6px 10px}
+.stg{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:6px;font-size:13.5px}
+.stg>div{border-radius:9px;padding:7px 10px;background:var(--soft)}
+.stg .st-error{background:var(--badbg)}.stg .st-offline,.stg .st-denied{background:var(--warnbg)}.stg .st-success{background:var(--okbg)}.stg .st-loading{background:var(--bluebg)}
+.stg .na{background:transparent;border:1px dashed var(--line);color:var(--muted)}
+table.t{border-collapse:collapse;width:100%;font-size:14px}
+.t th,.t td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}.t th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.tw table{min-width:760px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:22px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:14px}
+.ok2,.gap,.cl2,.lat{display:inline-block;border-radius:999px;padding:1px 10px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.ok2{background:var(--okbg);color:var(--ok)}.gap{background:var(--badbg);color:var(--bad)}.cl2{background:var(--warnbg);color:var(--warn)}.lat{background:var(--soft);color:var(--muted)}
+/* control states matrix */
+.mx{display:grid;grid-template-columns:150px repeat(6,minmax(96px,1fr));gap:8px 10px;align-items:center;min-width:820px;padding:14px}
+.mx .h{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.mx .n{font-size:13.5px;font-weight:600}
+.b{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);font:500 13px/1 inherit;color:var(--ink);white-space:nowrap}
+.b.p{background:var(--prim);border-color:var(--prim);color:var(--onprim)}.b.g{background:transparent;border-color:transparent;color:var(--muted)}.b.d{background:#e5484d;border-color:#e5484d;color:#fff}
+.b.ib{width:34px;padding:0}.b.snd{width:34px;padding:0;border-radius:50%;background:var(--prim);color:var(--onprim);border:0}
+.s-h.b{background:var(--hov)}.s-h.b.p{opacity:.88;background:var(--prim)}.s-h.b.g{background:var(--hov);color:var(--ink)}.s-h.b.d{background:#d93d42}
+.s-f{outline:2px solid var(--focus);outline-offset:2px}
+.s-p{transform:scale(.97)}.s-p.b.snd{transform:scale(.94)}
+.s-x{opacity:.45}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:sp .8s linear infinite;display:inline-block}
+@keyframes sp{to{transform:rotate(360deg)}}
+.fld{min-height:40px;border:1px solid var(--strong);border-radius:8px;background:var(--card);padding:0 10px;display:flex;align-items:center;font-size:13px;color:var(--muted);width:100%}
+.fld.s-h{border-color:var(--ink)}.fld.s-f{border-color:var(--focus)}.fld.s-e{border-color:var(--bad);color:var(--ink)}
+.sw{width:44px;height:28px;border-radius:999px;background:var(--strong);position:relative;display:inline-block}.sw::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff}
+.sw.on{background:var(--prim)}.sw.on::after{left:19px;background:var(--onprim)}
+.row{display:flex;align-items:center;gap:8px;min-height:34px;padding:0 10px;border-radius:8px;font-size:13px;width:100%}.row.s-h,.row.cur{background:var(--hov)}.row.cur{font-weight:600}
+.chip{display:inline-flex;align-items:center;min-height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:12.5px}.chip.s-h{background:var(--hov)}.chip.on{background:var(--prim);color:var(--onprim);border-color:var(--prim)}
+.ck{width:18px;height:18px;border-radius:6px;border:1px solid var(--strong);display:inline-grid;place-items:center;font-size:12px;background:var(--card)}.ck.on{background:var(--prim);border-color:var(--prim);color:var(--onprim)}
+.tab{font-size:13px;padding:8px 2px;border-bottom:2px solid transparent;color:var(--muted)}.tab.on{border-color:var(--ink);color:var(--ink);font-weight:600}.tab.s-h{color:var(--ink)}
+.mi{display:flex;align-items:center;min-height:34px;padding:0 10px;border-radius:8px;font-size:13px;width:100%}.mi.s-h{background:var(--hov)}
+.sk{height:10px;border-radius:6px;background:linear-gradient(90deg,var(--soft) 25%,var(--hov) 50%,var(--soft) 75%);background-size:200% 100%;animation:ld 1.6s linear infinite}
+@keyframes ld{0%{background-position:100% 0}100%{background-position:-100% 0}}
+/* console mock */
+.fr{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);box-shadow:var(--shadow);font-size:12px;line-height:1.45;display:grid;grid-template-columns:150px minmax(0,1fr);height:340px}
+.fr .sd{background:var(--side);border-right:1px solid var(--line);padding:8px 6px;display:flex;flex-direction:column;gap:1px}
+.fr .sd div{padding:4px 8px;border-radius:6px}.fr .sd .on{background:var(--hov);font-weight:600}
+.fr .mn{padding:10px 14px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.fr .ttl{font-weight:600;font-size:13px;display:flex;gap:8px;align-items:center}
+.bn{border-radius:9px;padding:7px 10px;font-size:12px;display:flex;gap:8px;align-items:center}.bn.bad{background:var(--badbg)}.bn.warn{background:var(--warnbg)}.bn.info{background:var(--bluebg)}
+.mt{width:100%;border-collapse:collapse;font-size:11.5px}.mt td,.mt th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left}.mt th{color:var(--muted);font-weight:600}
+.em{margin:auto;text-align:center;max-width:280px;display:flex;flex-direction:column;gap:6px;align-items:center}
+@media (max-width:820px){.two,.sg{grid-template-columns:minmax(0,1fr)}.fr{grid-template-columns:minmax(0,1fr)}.fr .sd{display:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+
+/* ===== The mock kit: drawn screens inside the specs ===== */
+.mk{font-size:11px;line-height:1.45;color:var(--ink);border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);box-shadow:var(--shadow);position:relative;text-align:left}
+.mk *{min-width:0}
+.mk.dk{display:grid;grid-template-columns:126px minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:316px}
+.mk.so{padding:14px;display:flex;flex-direction:column;gap:8px;justify-content:center;min-height:120px}
+.mk.so.top{justify-content:flex-start}
+.mk .i{width:12px;height:12px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.mk .i.xs{width:9px;height:9px;opacity:.6}
+.mk .el{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mk .mu{color:var(--muted)}
+.fc{display:inline-block;flex:none;position:relative}.fc svg{width:100%;height:auto;display:block}
+.sb{background:var(--side);border-right:1px solid var(--line);padding:7px 5px;display:flex;flex-direction:column;gap:1px;overflow:hidden}
+.sb .ws{display:flex;gap:5px;align-items:center;font-weight:600;padding:3px 5px 7px}
+.sb .ws i{width:15px;height:15px;border-radius:4px;background:#e8836b;color:#fff;font-style:normal;display:grid;place-items:center;font-size:9px;flex:none}
+.mk .r{display:flex;align-items:center;gap:6px;padding:3px 6px;font-size:10.5px;border-radius:6px;white-space:nowrap;position:relative}
+.mk .r.on,.mk .r.s-h{background:var(--hov)}.mk .r.on{font-weight:600}
+.mk .r .n{margin-left:auto;background:var(--warnbg);color:var(--ink);border-radius:999px;padding:0 5px;font-size:9.5px;font-weight:600}
+.mk .r .d{width:5px;height:5px;border-radius:50%;background:var(--blue);margin-left:auto;flex:none}
+.mk .r .mo{margin-left:auto;color:var(--muted);display:flex}
+.mk .g{color:var(--muted);font-size:9.5px;padding:7px 6px 2px}
+.sb .ft{margin:auto 0 0;background:none;border:0;border-top:1px solid var(--line);border-radius:0;padding:4px 0 0}
+.mn{display:flex;flex-direction:column;min-height:0;overflow:hidden;position:relative}
+.mk .hd{display:flex;align-items:center;gap:7px;padding:8px 12px;font-weight:600;font-size:12px;flex:none}
+.mk .hd small{color:var(--muted);font-weight:500;font-size:10.5px}
+.mk .hd .sp,.cvh .sp{margin-left:auto;display:flex;gap:5px;font-weight:500;align-items:center}
+.cl{max-width:400px;width:100%;margin:0 auto;padding:2px 12px;display:flex;flex-direction:column;gap:7px;min-height:0}
+.you{align-self:flex-end;background:var(--soft);border-radius:11px;padding:4px 9px;max-width:82%}
+.ynote{align-self:flex-end;font-size:9.5px;color:var(--bad);margin-top:-4px}
+.ans{display:flex;gap:6px;align-items:flex-start}.ans>div{display:flex;flex-direction:column;gap:1px}.ans b{font-size:10.5px}
+.arow{display:flex;gap:9px;color:var(--muted);font-size:9.5px;margin-top:3px;align-items:center}
+.arow span{display:inline-flex;gap:3px;align-items:center;border-radius:5px;padding:1px 3px;position:relative}.arow span.s-h{background:var(--hov);color:var(--ink)}
+.arow .i{width:10px;height:10px}
+.shim{background:linear-gradient(90deg,var(--muted) 30%,var(--ink) 50%,var(--muted) 70%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:ld 2.4s linear infinite}
+.mt2{font-size:9.5px;color:var(--muted)}
+.bx{margin:auto 12px 10px;max-width:400px;align-self:center;width:calc(100% - 24px);border:1px solid var(--line);background:var(--card);border-radius:14px;padding:6px 8px;display:flex;flex-direction:column;gap:5px;box-shadow:0 1px 2px rgba(0,0,0,.05),0 8px 18px -12px rgba(0,0,0,.25);flex:none}
+.bx.foc{border-color:var(--strong)}.bx.dash{border-style:dashed}
+.mk.so .bx,.em .bx,.ctr .bx{margin:0;width:100%}
+.bx .q{min-height:16px;word-break:break-word}.bx .q.ph{color:var(--muted)}
+.caret{display:inline-block;width:1px;height:12px;background:var(--ink);vertical-align:-2px;margin-inline:1px;animation:bl 1s steps(1) infinite}
+@keyframes bl{50%{opacity:0}}
+.bx .bar{display:flex;gap:4px;align-items:center}.bx .rt,.pbx .rt{margin-left:auto;display:flex;gap:6px;align-items:center}
+.pl{width:20px;height:20px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;position:relative}.pl.s-h{background:var(--hov)}
+.mc{color:var(--muted)}
+.snd{width:20px;height:20px;border-radius:50%;background:var(--prim);color:var(--onprim);display:grid;place-items:center;position:relative}.snd .i{width:11px;height:11px;stroke-width:2}
+.snd .spin{width:9px;height:9px}
+.bnote{font-size:9.5px;color:var(--muted);text-align:center;margin:-6px 0 6px}
+.mk .chip{min-height:20px;padding:0 7px;font-size:10px;position:relative}.mk .chip.ask{background:var(--warnbg);border-color:transparent}.mk .chip.warn{background:var(--warnbg);border-color:transparent;color:var(--warn)}
+.file{display:flex;gap:5px;align-items:center;background:var(--soft);border-radius:7px;padding:3px 7px;font-size:10px}.file.bad{background:var(--badbg);color:var(--bad)}.file .xs{margin-left:auto}
+.queued{display:flex;gap:6px;align-items:center;background:var(--bluebg);color:var(--info);border-radius:7px;padding:3px 7px;font-size:10px}
+.seg{display:flex;gap:2px;background:var(--soft);border-radius:8px;padding:2px;font-size:10.5px;width:max-content;margin:0 auto}
+.seg span{padding:2px 9px;border-radius:6px;position:relative}.seg .on{background:var(--card);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}.seg .s-h:not(.on){background:var(--hov)}
+.mk .b{min-height:22px;padding:0 8px;border-radius:7px;font-size:10.5px;position:relative}.mk .b.sm{margin-left:auto;min-height:20px}
+.mk .b .spin{width:9px;height:9px}
+.cd{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 9px;display:flex;flex-direction:column;gap:3px}
+.cd.ask{border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}.cd.bad{border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}.cd.done,.cd.quiet{background:var(--bg)}.cd.done .wh,.cd.quiet .wh{color:var(--muted)}
+.cd.info{border-color:color-mix(in srgb,var(--info) 35%,var(--line))}
+.lab{font-size:9.5px;font-weight:600;color:var(--warn)}.lab.ok{color:var(--ok)}.lab.mu{color:var(--muted)}.lab.bd{color:var(--bad)}.lab.inf{color:var(--info)}
+.cd .wh{font-size:11.5px}.cd .sub{font-size:10px;color:var(--muted)}
+.acts{display:flex;gap:5px;margin-top:4px;align-items:center;flex-wrap:wrap}.acts .to{margin-left:auto;color:var(--muted);font-size:10px}
+.mnu{background:var(--card);border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow);padding:3px;font-size:10.5px;width:150px;position:absolute;z-index:4}
+.mk.so .mnu,.mnu.stc{position:static}
+.mk .mi{min-height:22px;padding:0 7px;border-radius:6px;font-size:10.5px;display:flex;align-items:center;gap:6px;position:relative}.mk .mi.red{color:var(--bad)}
+.mnu hr{border:0;border-top:1px solid var(--line);margin:3px 0}
+.mnu kbd{margin-left:auto;font:9.5px ui-monospace,Menlo,monospace;color:var(--muted)}
+.tst{background:var(--prim);color:var(--onprim);border-radius:8px;padding:5px 10px;font-size:10.5px;align-self:center;display:inline-flex;gap:10px;box-shadow:var(--shadow)}
+.tst.abs{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:4;white-space:nowrap}
+.mk .bn{font-size:10.5px;padding:5px 9px;border-radius:8px}
+.mk .sk{margin:0}
+.em{margin:auto;text-align:center;max-width:270px;display:flex;flex-direction:column;gap:5px;align-items:center;padding:8px}.em b{font-size:13px}.em>span{color:var(--muted)}
+.lst{display:flex;flex-direction:column}
+.li{display:flex;gap:7px;align-items:center;padding:5px 4px;border-bottom:1px solid var(--line);position:relative;border-radius:0}.li:last-child{border-bottom:0}.li.s-h{background:var(--hov);border-radius:6px}
+.li .lm{display:flex;flex-direction:column;flex:1}.li small,.set small{display:block;color:var(--muted);font-size:9.5px}
+.li .lx{margin-left:auto;display:flex;gap:5px;align-items:center;color:var(--muted);flex:none}
+.tiles{display:grid;gap:6px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:7px;display:flex;flex-direction:column;gap:2px;position:relative}.tile.s-h{border-color:var(--strong)}
+.tile.dsh{border-style:dashed;align-items:center;justify-content:center;color:var(--muted)}
+.stt{font-size:9.5px;display:flex;gap:4px;align-items:center;color:var(--muted)}.stt i{width:5px;height:5px;border-radius:50%;background:var(--line);flex:none}
+.stt.work{color:var(--info)}.stt.work i{background:var(--blue)}.stt.ok{color:var(--ok)}.stt.ok i{background:var(--ok)}.stt.wait{color:var(--warn)}.stt.wait i{background:#e0a21a}.stt.bad{color:var(--bad)}.stt.bad i{background:var(--bad)}
+.mk .sw{width:26px;height:16px;position:relative}.mk .sw::after{left:2px;top:2px;width:12px;height:12px}.mk .sw.on::after{left:12px}
+.set{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);position:relative}.set .v{color:var(--muted);white-space:nowrap;display:flex;gap:5px;align-items:center}.set.s-h{background:var(--soft)}
+.fd{display:flex;flex-direction:column;gap:3px}.fd>span:first-child{font-size:10px;font-weight:600}.mk .fld{min-height:26px;font-size:11px;padding:0 8px;color:var(--ink)}.mk .fld em{color:var(--muted);font-style:normal}.fd small{font-size:9.5px;color:var(--muted)}.fd small.er{color:var(--bad)}
+.scr{position:absolute;inset:0;background:rgba(17,17,16,.34);display:grid;place-items:center;z-index:3}
+.mk.so>.scr{position:static;border-radius:8px;padding:14px}
+.win{background:var(--bg);border:1px solid var(--line);border-radius:11px;width:88%;height:86%;display:grid;grid-template-columns:104px minmax(0,1fr);overflow:hidden;box-shadow:var(--shadow)}
+.wn{background:var(--side);padding:7px 5px;display:flex;flex-direction:column;gap:1px;border-right:1px solid var(--line)}
+.wb{padding:9px 12px;display:flex;flex-direction:column;overflow:hidden}.wt{font-size:12.5px;margin-bottom:2px}
+.dlg{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:5px}.dlg b{font-size:12px}
+.spl{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);min-height:0;flex:1}.spl>div{min-height:0;overflow:hidden}
+.sl{padding:6px 9px;display:flex;flex-direction:column;gap:6px}
+.cv{border-left:1px solid var(--line);background:var(--card);padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.cvh{display:flex;gap:6px;align-items:center}.cvh b{font-size:11.5px}
+.tg{display:inline-flex;gap:4px;align-items:center;border-radius:999px;padding:0 7px;font-size:9.5px;font-weight:500;background:var(--soft);white-space:nowrap}.tg i{width:5px;height:5px;border-radius:50%;background:currentColor}
+.tg.work{background:var(--bluebg);color:var(--info)}.tg.ok{background:var(--okbg);color:var(--ok)}.tg.wait{background:var(--warnbg);color:var(--warn)}.tg.bad{background:var(--badbg);color:var(--bad)}
+.pb{height:5px;border-radius:9px;background:var(--soft);overflow:hidden}.pb i{display:block;height:100%;background:var(--ok);border-radius:9px}.pb i.warn{background:#e0a21a}.pb i.bad{background:var(--bad)}.pb i.blue{background:var(--blue)}
+.mk.ph{width:214px;height:400px;border-radius:28px;padding:7px;background:var(--side);margin:0 auto;overflow:visible}
+.psc{height:100%;border-radius:22px;background:var(--bg);overflow:hidden;display:flex;flex-direction:column;position:relative}
+.mk.ph.dk2 .psc{background:#161615;color:#f3f2ee}
+.pst{display:flex;justify-content:space-between;padding:6px 14px 1px;font-size:9px;font-weight:600}
+.ptp{display:flex;align-items:center;gap:6px;padding:6px 11px;font-weight:600}.ptp .sp{margin-left:auto;display:flex;gap:8px}
+.pbd{padding:4px 11px;display:flex;flex-direction:column;gap:6px;flex:1;min-height:0;overflow:hidden}
+.pbx{margin:auto 8px 10px;border:1px solid var(--line);background:var(--card);border-radius:18px;padding:6px 8px;display:flex;align-items:center;gap:6px;color:var(--muted)}
+.pdim{position:absolute;inset:0;background:rgba(0,0,0,.3);z-index:1}
+.pdr{position:absolute;inset:0 22% 0 0;background:var(--side);border-right:1px solid var(--line);padding:24px 6px 8px;display:flex;flex-direction:column;gap:1px;z-index:2}
+.psh{position:absolute;left:0;right:0;bottom:0;background:var(--card);border-radius:16px 16px 0 0;padding:6px 12px 14px;display:flex;flex-direction:column;gap:6px;z-index:2;box-shadow:0 -12px 30px -18px rgba(0,0,0,.4)}
+.psh .b{min-height:30px;justify-content:center;width:100%}
+.grab{width:28px;height:3px;border-radius:9px;background:var(--strong);margin:0 auto 2px}
+.mk.bw{display:flex;flex-direction:column;height:292px}
+.url{display:flex;align-items:center;gap:5px;padding:5px 9px;background:var(--side);border-bottom:1px solid var(--line);font-size:10px;color:var(--muted);flex:none}
+.url i{width:7px;height:7px;border-radius:50%;background:var(--line)}.url span{margin-left:6px;background:var(--card);border-radius:6px;padding:1px 9px;flex:1;max-width:260px;display:flex;gap:4px;align-items:center}
+.pg{flex:1;min-height:0;display:flex;overflow:hidden;padding:10px}
+.one{margin:auto;display:flex;flex-direction:column;gap:7px}.brd{display:flex;gap:5px;align-items:center;font-weight:600;font-size:11.5px}
+.one .b{justify-content:center;min-height:28px}.one h5{margin:0;font-size:15px;letter-spacing:-.01em}
+.pr2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:start}
+.nt2{font-size:10px;color:var(--muted);text-align:center}
+.kk{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 4px;background:var(--card)}
+.tip{position:absolute;background:var(--prim);color:var(--onprim);font-size:9.5px;border-radius:5px;padding:2px 6px;white-space:nowrap;z-index:6}
+.srch{position:absolute;left:50%;top:9%;transform:translateX(-50%);width:80%;background:var(--card);border:1px solid var(--line);border-radius:11px;box-shadow:var(--shadow);z-index:4;overflow:hidden}
+.mk.so .srch{position:static;transform:none;width:100%}
+.sq{padding:7px 10px;border-bottom:1px solid var(--line);font-size:12px;display:flex;gap:6px;align-items:center}
+.sgp{color:var(--muted);font-size:9.5px;padding:5px 10px 1px}
+.sit{padding:4px 10px;display:flex;gap:7px;align-items:center}.sit.s-h{background:var(--hov)}.sit small{margin-left:auto;color:var(--muted);font-size:9.5px;flex:none}
+.sit mark,.mk mark{background:var(--warnbg);color:inherit;border-radius:3px}
+.df{font:10px/1.55 ui-monospace,Menlo,monospace;background:var(--soft);border-radius:7px;padding:5px 7px;overflow:hidden}.df .a{color:var(--ok)}.df .dl{color:var(--bad)}
+.tm{font:10px/1.5 ui-monospace,Menlo,monospace;background:#111110;color:#e9e7e1;border-radius:7px;padding:5px 7px}
+.stp{display:flex;flex-direction:column;gap:3px;font-size:10.5px}.stp div{border:1px solid var(--line);border-radius:7px;padding:3px 7px;background:var(--card)}.stp .ask{border-color:color-mix(in srgb,var(--warn) 50%,var(--line))}.stp .cur{border-color:var(--info);background:var(--bluebg)}.stp .dn{color:var(--muted)}.stp .bad{border-color:var(--bad)}
+.ctr{margin:auto;display:flex;flex-direction:column;gap:8px;align-items:center;max-width:330px;width:100%;padding:8px}
+.big{font-size:17px;font-weight:600;letter-spacing:-.01em;text-align:center;margin:0}
+.c3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;width:100%}.c3 .cd{font-size:10px;padding:6px}
+/* state marks */
+.ptr::after{content:"";position:absolute;right:4px;bottom:-11px;width:13px;height:17px;z-index:7;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 17'%3E%3Cpath d='M1 1v12.5l3.2-2.8 2 4.8 2.2-.9-2-4.7H11Z' fill='%23111' stroke='%23fff' stroke-width='1.1' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat}
+.mk .s-f{outline:2px solid var(--focus);outline-offset:2px}
+.mk .s-x{opacity:.4}
+.mk .b.s-h{background:var(--hov)}.mk .b.p.s-h{background:var(--prim);opacity:.86}.mk .b.d.s-h{background:#d93d42}.mk .b.g.s-h{background:var(--hov);color:var(--ink)}
+/* step layout with a drawn frame */
+ol.steps>li.wm{display:grid;grid-template-columns:minmax(0,470px) minmax(0,1fr);gap:8px 20px;align-items:start}
+ol.steps>li.wm>b{grid-column:1/-1}
+ol.steps>li.wm .sg{grid-template-columns:minmax(0,1fr);margin-top:0;gap:8px}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:14px;margin-top:6px}
+.shots figure{margin:0}.shots figcaption{font-size:13px;margin-top:6px}.shots figcaption b{display:block;font-size:13.5px}
+.tn .fb,.tn .hl,.tn .hr{transform-box:view-box}.tn .fb{transform-origin:256px 512px}
+.tn .hl{transform-origin:70px 560px;transform:translateY(240px)}.tn .hr{transform-origin:462px 560px;transform:translateY(240px)}
+.tn .e-focus,.tn .e-open,.tn .e-happy,.tn .br,.tn .sm,.tn .lt{display:none}
+.tn[data-s=work] .e-tick{display:none}.tn[data-s=work] .e-focus,.tn[data-s=work] .lt{display:inline}.tn[data-s=work] .fb{animation:ty 1s ease-in-out infinite}
+.tn[data-s=ask] .e-tick{display:none}.tn[data-s=ask] .e-open,.tn[data-s=ask] .br{display:inline}.tn[data-s=ask] .hr{transform:translateY(0) rotate(-4deg)}
+.tn[data-s=done] .e-tick{display:none}.tn[data-s=done] .e-happy,.tn[data-s=done] .sm{display:inline}.tn[data-s=done] .hl{transform:translateY(0) rotate(8deg)}.tn[data-s=done] .hr{transform:translateY(0) rotate(-8deg)}
+.tn[data-s=join] .sm{display:inline}.tn[data-s=join] .hr{transform:translateY(0) rotate(-6deg)}
+.tn[data-s=paused]{filter:grayscale(.85) opacity(.7)}
+@keyframes ty{0%,100%{transform:translateY(0)}50%{transform:translateY(4px)}}
+@media (max-width:820px){ol.steps>li.wm{grid-template-columns:minmax(0,1fr)}.mk.dk{grid-template-columns:minmax(0,1fr)}.mk.dk>.sb{display:none}.pr2{grid-template-columns:minmax(0,1fr)}}
+.spl .cvh{flex-wrap:wrap;row-gap:4px}.spl .cvh b{flex:1 1 100%}.spl .cvh .sp{margin-left:auto;display:flex;gap:4px}.spl .cvh .b{white-space:nowrap}
+.cd .fd{margin-top:5px}.dlg .fd{margin-top:2px}
+.mk.ph.dk2 .psc{color-scheme:dark;background:var(--bg);color:var(--ink)}
+.win{height:94%;width:92%}.wn{padding:5px 4px;gap:0;overflow:hidden}.wn .r{padding:2px 6px;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.wn .g{margin-top:3px;padding:1px 6px;font-size:8.5px}
+.b.snd svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.s-h.b.snd{background:var(--prim);opacity:.85}
+.mx .row,.mx .mi{width:max-content;min-width:92px}
+</style>
+<header class="band hd0"><div class="wrap"><p class="meta">Manut AI redesign · flow specs · 4 Dec 2026 · design only, for approval · <a href="https://claude.ai/artifact/7vt5b57FwrvwPsgfNEEZnv">chat-first page</a> · <a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr">platform screens</a> · <a href="https://claude.ai/artifact/PJTTnvjCs8UyQq9AApE2qr">every feature, every state</a> · <a href="https://claude.ai/artifact/HhsqzZB5VLyzJpXABa2jD4">design system</a></p>
+<nav class="pages"><a href="https://claude.ai/artifact/XD6bGFx4QCvzYT7Up1mHJP">Flow specs</a><a href="https://claude.ai/artifact/HZy9xWTbfmqF7kmHBgoBTA">States and controls</a><a href="https://claude.ai/artifact/QpWdCRhaEEmV1hxpaS5Ah1">Chat and the box</a><a href="https://claude.ai/artifact/BD7mbsxi4SCYdFHF6CyYcY">Approvals</a><a href="https://claude.ai/artifact/XZG9WwYApbmcWrvAk8nHfW">Team, people and jobs</a><a href="https://claude.ai/artifact/7NZhBWQZBvqhuko47nudSH">More pages</a><a href="https://claude.ai/artifact/Qxr3NMNtktP6DTk2P7JEJo">Code room</a><a href="https://claude.ai/artifact/U54Y1An1B3ki45ktC88Fpt">Machines and phone</a><a href="https://claude.ai/artifact/5WB45iqtAzFmxvaJXRiz6Y">Account and Settings</a><a href="https://claude.ai/artifact/J4xh8MJUBGyZp97ThVHAWg">Web links and console</a><a href="https://claude.ai/artifact/BKSMwEn5KDeDcJyfqHpMvx" class=on>Thai word list</a></nav><h1>Thai word list</h1><p class="lede">The 133 words and sentences the screens use most, in English and Thai, with where each appears. One word for one thing, everywhere.</p><nav class="toc"><a href="#rules">Rules</a><a href="#the-app">The app</a><a href="#the-box">The box</a><a href="#approvals">Approvals</a><a href="#team-and-jobs">Team and jobs</a><a href="#more-pages">More pages</a><a href="#code-and-machines">Code and machines</a><a href="#account-settings-and-system">Account, settings and system</a></nav></div></header>
+<main class="band"><div class="wrap"><section class="ft" id="rules"><div class="fh"><h2>How the Thai is written</h2></div><p class="why">Five rules, so new screens match without asking.</p><ul><li>Talk like a clever friend: short, warm, no ค่ะ or ครับ. “นะ” and “เลย” are welcome.</li><li>Buttons are verbs that say what happens: “ส่งเลย”, “ไว้ก่อน”, “เก็บไว้”. Never “ตกลง” or “ยืนยัน” alone.</li><li>The brand, member names and service names stay in Latin: Manut, Mali, LINE, Shopee.</li><li>“ลบ” for things, “เอาออก” for people and members, “ลืม” for memory, “ยกเลิกสิทธิ์” for allowances.</li><li>Errors say what failed, what is still safe, and what to do: “ส่งไม่ได้ ยังไม่มีอะไรถูกส่งออกไป ลองอีกครั้ง”.</li></ul><p class="meta">This list is a proposal written with the designs. It closes the “Thai dictionary” gap as a draft; a native read by the owner is the last step before it becomes the dictionary in the repo. Korean, Japanese and Chinese are not covered and stay open.</p></section><section class="ft" id="the-app"><div class="fh"><h2>The app</h2></div><p class="why">11 terms.</p><div class="tw"><table class="t "><thead><tr><th>English</th><th>Thai</th><th>Where</th><th>Note</th></tr></thead><tbody><tr><td>Manut AI</td><td><span lang="th">Manut AI</span></td><td>Brand. Always Latin.</td><td></td></tr><tr><td>workspace</td><td><span lang="th">พื้นที่ทำงาน</span></td><td>Sidebar header, switcher</td><td></td></tr><tr><td>New chat</td><td><span lang="th">แชตใหม่</span></td><td>Sidebar</td><td></td></tr><tr><td>Search</td><td><span lang="th">ค้นหา</span></td><td>Sidebar, ⌘K</td><td></td></tr><tr><td>Needs you</td><td><span lang="th">รอคุณอยู่</span></td><td>Sidebar, page title</td><td>Not “อนุมัติ”: it is about the owner, not the system.</td></tr><tr><td>My team</td><td><span lang="th">ทีมของฉัน</span></td><td>Sidebar</td><td></td></tr><tr><td>More</td><td><span lang="th">เพิ่มเติม</span></td><td>Sidebar</td><td></td></tr><tr><td>Code</td><td><span lang="th">โค้ด</span></td><td>Sidebar</td><td>Simple view calls the work “งานที่กำลังทำ”.</td></tr><tr><td>Settings</td><td><span lang="th">ตั้งค่า</span></td><td>Account menu</td><td></td></tr><tr><td>Sign out</td><td><span lang="th">ออกจากระบบ</span></td><td>Account menu</td><td></td></tr><tr><td>Help</td><td><span lang="th">ช่วยเหลือ</span></td><td>Account menu</td><td></td></tr></tbody></table></div></section><section class="ft" id="the-box"><div class="fh"><h2>The box</h2></div><p class="why">13 terms.</p><div class="tw"><table class="t "><thead><tr><th>English</th><th>Thai</th><th>Where</th><th>Note</th></tr></thead><tbody><tr><td>Ask Manut anything</td><td><span lang="th">ถาม Manut ได้เลย</span></td><td>Placeholder</td><td>Never “มนุษย์”.</td></tr><tr><td>Send</td><td><span lang="th">ส่ง</span></td><td>Send button label</td><td></td></tr><tr><td>Stop</td><td><span lang="th">หยุด</span></td><td>Send button while working</td><td></td></tr><tr><td>Asks first</td><td><span lang="th">ถามก่อน</span></td><td>Chip</td><td></td></tr><tr><td>Can go ahead in this job</td><td><span lang="th">ทำได้เลยในงานนี้</span></td><td>Chip menu</td><td></td></tr><tr><td>Payments always ask</td><td><span lang="th">เรื่องเงินถามทุกครั้ง</span></td><td>Chip menu note</td><td></td></tr><tr><td>Files</td><td><span lang="th">ไฟล์</span></td><td>+ menu</td><td></td></tr><tr><td>Folder</td><td><span lang="th">โฟลเดอร์</span></td><td>+ menu</td><td></td></tr><tr><td>Teammate</td><td><span lang="th">เพื่อนร่วมทีม</span></td><td>+ menu, @</td><td></td></tr><tr><td>Skills</td><td><span lang="th">ทักษะ</span></td><td>+ menu, $</td><td></td></tr><tr><td>Actions</td><td><span lang="th">คำสั่ง</span></td><td>+ menu, /</td><td></td></tr><tr><td>Waiting to send</td><td><span lang="th">รอส่ง</span></td><td>Queued message</td><td></td></tr><tr><td>Didn’t send · Try again</td><td><span lang="th">ส่งไม่ได้ · ลองอีกครั้ง</span></td><td>Failed message</td><td></td></tr></tbody></table></div></section><section class="ft" id="approvals"><div class="fh"><h2>Approvals</h2></div><p class="why">21 terms.</p><div class="tw"><table class="t "><thead><tr><th>English</th><th>Thai</th><th>Where</th><th>Note</th></tr></thead><tbody><tr><td>Send it</td><td><span lang="th">ส่งเลย</span></td><td>Primary on a send</td><td></td></tr><tr><td>Post</td><td><span lang="th">โพสต์เลย</span></td><td>Primary on a post</td><td></td></tr><tr><td>Pay ฿349.00</td><td><span lang="th">จ่าย ฿349.00</span></td><td>Primary on a spend</td><td>The amount is always in the button.</td></tr><tr><td>Change</td><td><span lang="th">แก้ก่อน</span></td><td>Secondary</td><td></td></tr><tr><td>Not now</td><td><span lang="th">ไว้ก่อน</span></td><td>Quiet</td><td>Softer than “ปฏิเสธ”.</td></tr><tr><td>Sending…</td><td><span lang="th">กำลังส่ง…</span></td><td>Busy</td><td></td></tr><tr><td>Sent · 14:02</td><td><span lang="th">ส่งแล้ว · 14:02</span></td><td>Settled</td><td></td></tr><tr><td>Not sent</td><td><span lang="th">ยังไม่ได้ส่ง</span></td><td>Settled after Not now</td><td></td></tr><tr><td>Didn’t send. Nothing was sent.</td><td><span lang="th">ส่งไม่ได้ ยังไม่มีอะไรถูกส่งออกไป</span></td><td>Error</td><td></td></tr><tr><td>Will send when you’re back</td><td><span lang="th">จะส่งเมื่อกลับมาออนไลน์</span></td><td>Offline yes</td><td></td></tr><tr><td>Expired at 18:00 · Ask again</td><td><span lang="th">หมดเวลาเมื่อ 18:00 · ขอใหม่</span></td><td>Ended</td><td></td></tr><tr><td>Answered on your phone</td><td><span lang="th">ตอบแล้วบนมือถือ</span></td><td>Ended</td><td></td></tr><tr><td>No longer needed</td><td><span lang="th">ไม่ต้องใช้แล้ว</span></td><td>Ended</td><td></td></tr><tr><td>Only Fronk can approve this</td><td><span lang="th">เฉพาะ Fronk ที่อนุมัติได้</span></td><td>Read-only</td><td></td></tr><tr><td>Nothing needs you</td><td><span lang="th">ไม่มีอะไรรอคุณ</span></td><td>Empty Needs you</td><td></td></tr><tr><td>Allow for this routine</td><td><span lang="th">ให้ทำได้เลยสำหรับงานนี้</span></td><td>Allowance</td><td></td></tr><tr><td>Revoke</td><td><span lang="th">ยกเลิกสิทธิ์</span></td><td>Allowance</td><td></td></tr><tr><td>Delete</td><td><span lang="th">ลบ</span></td><td>Danger</td><td></td></tr><tr><td>Keep</td><td><span lang="th">เก็บไว้</span></td><td>Opposite of delete</td><td></td></tr><tr><td>Undo</td><td><span lang="th">เลิกทำ</span></td><td>Toast</td><td></td></tr><tr><td>This can’t be undone.</td><td><span lang="th">ลบแล้วเอาคืนไม่ได้</span></td><td>Removal ask</td><td></td></tr></tbody></table></div></section><section class="ft" id="team-and-jobs"><div class="fh"><h2>Team and jobs</h2></div><p class="why">20 terms.</p><div class="tw"><table class="t "><thead><tr><th>English</th><th>Thai</th><th>Where</th><th>Note</th></tr></thead><tbody><tr><td>Working</td><td><span lang="th">กำลังทำ</span></td><td>Status</td><td></td></tr><tr><td>Free</td><td><span lang="th">ว่าง</span></td><td>Status</td><td></td></tr><tr><td>Waiting for you</td><td><span lang="th">รอคุณอยู่</span></td><td>Status</td><td></td></tr><tr><td>Paused</td><td><span lang="th">หยุดไว้</span></td><td>Status</td><td></td></tr><tr><td>Needs a look</td><td><span lang="th">ต้องดูหน่อย</span></td><td>Status after a failure</td><td></td></tr><tr><td>Done</td><td><span lang="th">เสร็จแล้ว</span></td><td>Job tag</td><td></td></tr><tr><td>Stopped. Nothing was sent.</td><td><span lang="th">หยุดแล้ว ยังไม่ได้ส่งอะไร</span></td><td>After Stop</td><td></td></tr><tr><td>Do it again</td><td><span lang="th">ทำอีกรอบ</span></td><td>Job control</td><td></td></tr><tr><td>Something was wrong</td><td><span lang="th">ตรงนี้ไม่โอเค</span></td><td>Job control</td><td>Opens “What was wrong?”</td></tr><tr><td>Replay</td><td><span lang="th">เล่นซ้ำ</span></td><td>Job control</td><td></td></tr><tr><td>Add a member</td><td><span lang="th">เพิ่มสมาชิก</span></td><td>Team</td><td></td></tr><tr><td>Allowed</td><td><span lang="th">ทำได้เลย</span></td><td>Power</td><td></td></tr><tr><td>Never</td><td><span lang="th">ไม่ให้ทำ</span></td><td>Power</td><td></td></tr><tr><td>Pause everyone</td><td><span lang="th">หยุดทุกคนไว้ก่อน</span></td><td>Team, Security</td><td></td></tr><tr><td>Resume</td><td><span lang="th">ทำต่อ</span></td><td>Paused banner</td><td></td></tr><tr><td>Remove</td><td><span lang="th">เอาออก</span></td><td>Member, helper</td><td>“ลบ” is for things, “เอาออก” for people and members.</td></tr><tr><td>Invite a helper</td><td><span lang="th">เชิญคนมาช่วย</span></td><td>People</td><td></td></tr><tr><td>Helper</td><td><span lang="th">ผู้ช่วย</span></td><td>Role</td><td></td></tr><tr><td>Owner</td><td><span lang="th">เจ้าของร้าน</span></td><td>Role</td><td></td></tr><tr><td>Outside your hours. Read only.</td><td><span lang="th">นอกเวลางาน อ่านได้อย่างเดียว</span></td><td>Helper</td><td></td></tr></tbody></table></div></section><section class="ft" id="more-pages"><div class="fh"><h2>More pages</h2></div><p class="why">22 terms.</p><div class="tw"><table class="t "><thead><tr><th>English</th><th>Thai</th><th>Where</th><th>Note</th></tr></thead><tbody><tr><td>Artifacts</td><td><span lang="th">ผลงาน</span></td><td>More</td><td></td></tr><tr><td>Customize</td><td><span lang="th">ปรับแต่ง</span></td><td>More</td><td></td></tr><tr><td>Memory</td><td><span lang="th">ความจำ</span></td><td>Customize</td><td></td></tr><tr><td>Forget</td><td><span lang="th">ลืมเรื่องนี้</span></td><td>Memory</td><td></td></tr><tr><td>Not sure</td><td><span lang="th">ยังไม่แน่ใจ</span></td><td>Memory tag</td><td></td></tr><tr><td>Connections</td><td><span lang="th">การเชื่อมต่อ</span></td><td>Customize</td><td></td></tr><tr><td>Connected</td><td><span lang="th">เชื่อมแล้ว</span></td><td>State</td><td></td></tr><tr><td>Not connected</td><td><span lang="th">ยังไม่ได้เชื่อม</span></td><td>State</td><td></td></tr><tr><td>Sign in again</td><td><span lang="th">ต้องเข้าใหม่</span></td><td>State</td><td></td></tr><tr><td>Activity</td><td><span lang="th">กิจกรรม</span></td><td>More</td><td></td></tr><tr><td>You approved</td><td><span lang="th">คุณอนุมัติ</span></td><td>Activity</td><td></td></tr><tr><td>Allowance</td><td><span lang="th">ตามสิทธิ์ที่ให้ไว้</span></td><td>Activity</td><td></td></tr><tr><td>Export</td><td><span lang="th">ส่งออก</span></td><td>Activity</td><td></td></tr><tr><td>Automations</td><td><span lang="th">งานอัตโนมัติ</span></td><td>More</td><td></td></tr><tr><td>Routine</td><td><span lang="th">งานประจำ</span></td><td>Automations</td><td></td></tr><tr><td>Workflow</td><td><span lang="th">ขั้นตอนงาน</span></td><td>Automations</td><td></td></tr><tr><td>Run now</td><td><span lang="th">รันเลย</span></td><td>Routine</td><td></td></tr><tr><td>Go on</td><td><span lang="th">ไปต่อ</span></td><td>Workflow</td><td></td></tr><tr><td>Stop here</td><td><span lang="th">หยุดตรงนี้</span></td><td>Workflow</td><td></td></tr><tr><td>Required</td><td><span lang="th">ต้องกรอก</span></td><td>Form</td><td></td></tr><tr><td>Draft</td><td><span lang="th">ร่าง</span></td><td>Tag</td><td></td></tr><tr><td>Live</td><td><span lang="th">ออนไลน์แล้ว</span></td><td>Tag</td><td></td></tr></tbody></table></div></section><section class="ft" id="code-and-machines"><div class="fh"><h2>Code and machines</h2></div><p class="why">18 terms.</p><div class="tw"><table class="t "><thead><tr><th>English</th><th>Thai</th><th>Where</th><th>Note</th></tr></thead><tbody><tr><td>Simple</td><td><span lang="th">มุมมองง่าย</span></td><td>Code view</td><td></td></tr><tr><td>Developer</td><td><span lang="th">นักพัฒนา</span></td><td>Code view</td><td></td></tr><tr><td>Building · 3 of 5</td><td><span lang="th">กำลังทำ · 3 จาก 5</span></td><td>Lane</td><td></td></tr><tr><td>Ready for you</td><td><span lang="th">รอคุณดู</span></td><td>Lane</td><td></td></tr><tr><td>Looks good</td><td><span lang="th">ดูแล้วโอเค</span></td><td>Lane</td><td></td></tr><tr><td>Put it online</td><td><span lang="th">เอาขึ้นออนไลน์</span></td><td>Publish ask</td><td></td></tr><tr><td>Copy link</td><td><span lang="th">คัดลอกลิงก์</span></td><td>Live card</td><td></td></tr><tr><td>Kit hit a problem and is fixing it</td><td><span lang="th">Kit เจอปัญหา กำลังแก้อยู่</span></td><td>Lane</td><td></td></tr><tr><td>Kit needs you</td><td><span lang="th">Kit ต้องให้คุณช่วย</span></td><td>Lane</td><td></td></tr><tr><td>Machines</td><td><span lang="th">เครื่อง</span></td><td>More</td><td></td></tr><tr><td>Online</td><td><span lang="th">ออนไลน์</span></td><td>State</td><td></td></tr><tr><td>Asleep</td><td><span lang="th">หลับอยู่</span></td><td>State</td><td></td></tr><tr><td>Offline</td><td><span lang="th">ออฟไลน์</span></td><td>State</td><td></td></tr><tr><td>Add a machine</td><td><span lang="th">เพิ่มเครื่อง</span></td><td>Machines</td><td></td></tr><tr><td>Pairing code</td><td><span lang="th">รหัสจับคู่</span></td><td>Pairing</td><td></td></tr><tr><td>That code isn’t right. 4 tries left.</td><td><span lang="th">รหัสไม่ถูก เหลืออีก 4 ครั้ง</span></td><td>Pairing</td><td></td></tr><tr><td>Wake it</td><td><span lang="th">ปลุกเครื่อง</span></td><td>Banner</td><td></td></tr><tr><td>Move to the cloud</td><td><span lang="th">ย้ายไปทำบนคลาวด์</span></td><td>Banner</td><td></td></tr></tbody></table></div></section><section class="ft" id="account-settings-and-system"><div class="fh"><h2>Account, settings and system</h2></div><p class="why">28 terms.</p><div class="tw"><table class="t "><thead><tr><th>English</th><th>Thai</th><th>Where</th><th>Note</th></tr></thead><tbody><tr><td>Send me a link</td><td><span lang="th">ส่งลิงก์ให้ฉัน</span></td><td>Sign-in</td><td></td></tr><tr><td>Check your mail</td><td><span lang="th">เช็กอีเมลของคุณ</span></td><td>Sign-in</td><td></td></tr><tr><td>That link expired</td><td><span lang="th">ลิงก์หมดอายุแล้ว</span></td><td>Sign-in</td><td></td></tr><tr><td>What’s your shop called?</td><td><span lang="th">ร้านของคุณชื่ออะไร</span></td><td>Onboarding</td><td></td></tr><tr><td>Skip</td><td><span lang="th">ข้าม</span></td><td>Onboarding</td><td></td></tr><tr><td>Saved</td><td><span lang="th">บันทึกแล้ว</span></td><td>Toast</td><td></td></tr><tr><td>Couldn’t save. Try again.</td><td><span lang="th">บันทึกไม่ได้ ลองอีกครั้ง</span></td><td>Error</td><td></td></tr><tr><td>Appearance</td><td><span lang="th">หน้าตา</span></td><td>Settings</td><td></td></tr><tr><td>Light / Dark / System</td><td><span lang="th">สว่าง / มืด / ตามเครื่อง</span></td><td>Appearance</td><td></td></tr><tr><td>Text size</td><td><span lang="th">ขนาดตัวอักษร</span></td><td>Appearance</td><td></td></tr><tr><td>Faces move</td><td><span lang="th">หน้าขยับ</span></td><td>Appearance</td><td></td></tr><tr><td>How Manut answers</td><td><span lang="th">Manut ตอบแบบไหน</span></td><td>Settings</td><td></td></tr><tr><td>Friendly / Plain / Formal</td><td><span lang="th">เป็นกันเอง / เรียบๆ / ทางการ</span></td><td>Answers</td><td></td></tr><tr><td>Short / Normal / Detailed</td><td><span lang="th">สั้น / ปกติ / ละเอียด</span></td><td>Answers</td><td></td></tr><tr><td>Budget</td><td><span lang="th">วงเงิน</span></td><td>Settings</td><td></td></tr><tr><td>Monthly limit</td><td><span lang="th">วงเงินต่อเดือน</span></td><td>Budget</td><td></td></tr><tr><td>This month’s budget is used up</td><td><span lang="th">วงเงินเดือนนี้หมดแล้ว</span></td><td>Budget</td><td></td></tr><tr><td>Security</td><td><span lang="th">ความปลอดภัย</span></td><td>Settings</td><td></td></tr><tr><td>Sharing</td><td><span lang="th">การแชร์</span></td><td>Settings</td><td></td></tr><tr><td>Updates</td><td><span lang="th">อัปเดต</span></td><td>Settings</td><td></td></tr><tr><td>Restart to update</td><td><span lang="th">รีสตาร์ตเพื่ออัปเดต</span></td><td>Updates</td><td></td></tr><tr><td>Offline. Messages will send when you’re back.</td><td><span lang="th">ออฟไลน์อยู่ ข้อความจะส่งเมื่อกลับมา</span></td><td>Banner</td><td></td></tr><tr><td>Reconnecting…</td><td><span lang="th">กำลังเชื่อมต่อใหม่…</span></td><td>Banner</td><td></td></tr><tr><td>Back online</td><td><span lang="th">กลับมาออนไลน์แล้ว</span></td><td>Banner</td><td></td></tr><tr><td>Try again</td><td><span lang="th">ลองอีกครั้ง</span></td><td>Any error</td><td></td></tr><tr><td>Couldn’t load …</td><td><span lang="th">โหลด … ไม่ได้</span></td><td>Any error</td><td>Then what is still safe.</td></tr><tr><td>Join</td><td><span lang="th">เข้าร่วม</span></td><td>Join link</td><td></td></tr><tr><td>Receipt</td><td><span lang="th">ใบเสร็จ</span></td><td>Receipt page</td><td></td></tr></tbody></table></div></section></div></main>
+<script>/* @ds-bundle: {"format": 4, "namespace": "ManutUI", "components": [{"name": "Button"}, {"name": "Field"}, {"name": "Switch"}, {"name": "Tag"}, {"name": "SidebarRow"}, {"name": "Face"}, {"name": "Message"}, {"name": "Composer"}, {"name": "ApprovalCard"}, {"name": "Canvas"}, {"name": "SettingsWindow"}, {"name": "BottomSheet"}, {"name": "CommandMenu"}, {"name": "Menu"}, {"name": "Toast"}, {"name": "Banner"}, {"name": "EmptyState"}, {"name": "Skeleton"}]} */
+/* Manut AI design system: the Manut family drawing code. Every member is the logo itself (its exact silhouette,
+   frame, corner and 28-unit round stroke) with details cut out in the ground colour, as the logo cuts out its tick.
+   Kept here so every preview draws faces the same way; the app will carry the same code as @manut/faces. */
+(function(){
+const SILP="M186 168 C180 196 176 208 170 226 C162 244 146 256 138 270 C134 278 142 284 160 286 C164 292 158 298 158 304 C158 310 168 310 168 314 C168 320 158 322 160 330 C162 338 170 338 170 346 C172 366 178 386 204 392 C222 396 240 392 252 388 C258 410 256 430 246 444 C216 456 150 468 122 512 L512 512 L512 372 C470 366 428 356 404 330 C438 334 462 306 446 280 C478 268 482 222 452 208 C476 184 462 140 428 138 C432 104 392 76 362 92 C342 64 296 62 280 86 C252 70 212 84 208 116 C188 124 180 148 186 168 Z";
+function fam(o){const id=o.id,bg=o.bg||"#E3E1DB",fg=o.fg||"#1F2022",ac=o.ac||fg,acc=o.acc||"none";
+ const cut=(d,w)=>`<path d="${d}" fill="none" stroke="${bg}" stroke-width="${w||28}" stroke-linecap="round" stroke-linejoin="round"/>`;
+ const ACC={none:"",
+  headset:`<path fill="none" stroke="${ac}" stroke-width="28" stroke-linecap="round" d="M236 104 C292 28 430 50 446 168"/><rect x="404" y="196" width="66" height="96" rx="30" fill="${ac}"/><path fill="none" stroke="${ac}" stroke-width="14" stroke-linecap="round" d="M418 290 C404 350 320 372 222 354"/><circle cx="214" cy="352" r="16" fill="${ac}"/>`,
+  glasses:`<circle cx="214" cy="232" r="38" fill="none" stroke="${ac}" stroke-width="16"/><path stroke="${ac}" stroke-width="16" stroke-linecap="round" d="M252 226 L372 212"/>`,
+  cap:`<path fill="${ac}" d="M198 150 C202 70 300 40 380 58 C440 72 474 112 470 168 Z"/><path fill="${ac}" d="M104 176 C146 152 220 146 300 156 L300 182 C230 180 158 186 104 202 Z"/><path fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="12" stroke-linecap="round" d="M270 76 C320 68 380 82 420 110"/>`,
+  beret:`<ellipse cx="330" cy="92" rx="150" ry="50" fill="${ac}" transform="rotate(-8 330 92)"/><rect x="318" y="20" width="22" height="34" rx="10" fill="${ac}"/><path fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="12" stroke-linecap="round" d="M230 84 C280 62 360 58 410 70"/>`,
+  flower:`<g transform="translate(430 120)">${[0,72,144,216,288].map(a=>`<ellipse rx="24" ry="42" cy="-38" fill="${ac}" transform="rotate(${a})"/>`).join("")}<circle r="22" fill="${bg}"/><\/g>`,
+  coin:`<circle cx="410" cy="440" r="54" fill="${ac}"/><text x="410" y="466" text-anchor="middle" font-size="72" font-weight="700" fill="${bg}" font-family="IBM Plex Sans Thai,Geist,sans-serif">฿</text>`,
+  bowtie:`<path fill="${ac}" d="M300 452 L234 420 L234 488 Z M300 452 L366 420 L366 488 Z"/><circle cx="300" cy="454" r="18" fill="${ac}"/>`};
+ const hand=(cls,x,flip)=>`<g class="${cls}"><g transform="translate(${x} 0)${flip?" scale(-1 1)":""}"><path paint-order="stroke" stroke="${bg}" stroke-width="9" stroke-linejoin="round" fill="${fg}" d="M-46 560 L-42 420 C-48 384 -50 350 -42 322 C-38 308 -20 308 -18 322 L-16 344 L-12 304 C-11 290 8 290 9 304 L10 340 L14 310 C16 296 34 298 34 312 L33 352 L40 334 C44 322 62 326 59 342 L50 400 C46 420 44 440 46 560 Z"/>${cut("M-16 352 L-16 380 M10 346 L10 378 M33 356 L33 380",8)}<\/g><\/g>`;
+ return `<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="r${id}"><rect width="512" height="512" rx="${o.round?256:115.2}"/></clipPath>
+ <radialGradient id="g${id}" cx=".25" cy=".2" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset=".7" stop-color="#fff" stop-opacity="0"/></radialGradient>
+ <linearGradient id="s${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${fg}" stop-opacity=".86"/><stop offset=".5" stop-color="${fg}"/></linearGradient></defs>
+ <g clip-path="url(#r${id})"><rect width="512" height="512" fill="${bg}"/><rect width="512" height="512" fill="url(#g${id})"/>
+ <g class="fb">
+  <path fill="url(#s${id})" d="${SILP}"/>
+  ${cut("M268 470 C310 482 370 474 404 448",14)}
+  <g class="det">${cut("M372 136 C384 128 400 130 408 140",12)}${cut("M424 196 C436 196 446 206 446 218",12)}${cut("M412 262 C424 266 430 278 428 290",12)}${cut("M330 236 C346 230 360 244 354 262 C350 272 340 276 332 272",12)}<\/g>
+  <g class="e-tick">${cut("M192 232 L206 246 L232 216")}<\/g>
+  <g class="e-focus">${cut("M194 244 L230 240")}<\/g>
+  <g class="e-open"><circle cx="212" cy="232" r="15" fill="${bg}"/><\/g>
+  <g class="e-happy">${cut("M192 240 C200 222 222 222 230 240")}<\/g>
+  <g class="br">${cut("M188 190 C200 178 222 176 238 182",14)}<\/g>
+  <g class="sm">${cut("M174 318 C184 326 198 322 204 312",12)}<\/g>
+  ${ACC[acc]}
+  <g class="lt"><rect x="150" y="410" width="250" height="140" rx="18" fill="${ac===bg?fg:ac}"/>${cut("M250 470 L250 470",18)}<\/g>
+  ${hand("hl",70,true)}${hand("hr",462,false)}
+ <\/g><\/g><\/svg>`;}
+
+var FACES={manut:{bg:"#E3E1DB",fg:"#1F2022"},
+  mali:{bg:"#F6D5CB",fg:"#3a1d15",acc:"headset",ac:"#D0573A"},kit:{bg:"#D6E2FA",fg:"#16264a",acc:"cap",ac:"#3D6FD8"},
+  nok:{bg:"#D3EEDD",fg:"#123522",acc:"glasses",ac:"#2F9E62"},ploy:{bg:"#EADCF6",fg:"#2d1840",acc:"beret",ac:"#8A4FC0"},
+  arm:{bg:"#F5E8C4",fg:"#3a2d0b",acc:"coin",ac:"#B8871A"},fronk:{bg:"#E3E1DB",fg:"#3a3a38",round:1},jum:{bg:"#DCEFF3",fg:"#0f3640",round:1},
+  t1:{bg:"#F9D9E6",fg:"#3d1426",acc:"flower",ac:"#D6487F"},t2:{bg:"#DCEFF3",fg:"#0f3640",acc:"bowtie",ac:"#2A8CA3"},t3:{bg:"#D3EEDD",fg:"#123522",acc:"glasses",ac:"#2F9E62"}};
+var n=0;
+/* Paints every element with data-m (a member) as that member's face. data-s sets the state: idle, work, ask,
+   done, join, paused. Only work loops; the rest play once or hold still (docs/motion.md). */
+function paint(root){(root||document).querySelectorAll("[data-m]").forEach(function(el){var f=FACES[el.getAttribute("data-m")];
+ if(f&&!el.firstChild){el.classList.add("tn");el.innerHTML=fam(Object.assign({id:"m"+(n++)},f));}});}
+window.ManutUI={fam:fam,FACES:FACES,paint:paint};
+if(document.readyState!=="loading")paint();else document.addEventListener("DOMContentLoaded",function(){paint();});
+})();
+</script>

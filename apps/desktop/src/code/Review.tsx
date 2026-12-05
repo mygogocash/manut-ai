@@ -18,6 +18,7 @@
 // page, so the panel under a lane's row (`Review`) and the lane's top bar (LaneStep.tsx, item 167e) walk the very same steps and a
 // test walks them without a page.
 import "./review.css";
+import { Button } from "@manut/ui-kit";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { t, type Key } from "../i18n";
 import { titleModel, titlesFor, useTitleModel } from "../lib/titleModel";
@@ -155,12 +156,14 @@ function Why({ why }: { why: string | null }) {
 function AskButtons({ yes, busy, p }: { yes: Key; busy: boolean; p: ReviewViewProps }) {
   return (
     <div className="rv-actions">
-      <button type="button" className="btn dark" disabled={busy} aria-busy={busy} onClick={p.onYes} data-testid="review-yes">
+      {/* the yes settles the ask once: while it is in flight the kit's busy state keeps the button in place, says it is working, and takes
+          no second press */}
+      <Button kind="primary" busy={busy} onClick={p.onYes} testId="review-yes">
         {t(yes)}
-      </button>
-      <button type="button" className="btn" disabled={busy} onClick={p.onNo} data-testid="review-no">
+      </Button>
+      <Button disabled={busy} onClick={p.onNo} testId="review-no">
         {t("review.ask.no")}
-      </button>
+      </Button>
       {p.onChange && (
         <button type="button" className="lk" disabled={busy} onClick={p.onChange} data-testid="review-change">
           {t("review.change")}
@@ -296,17 +299,17 @@ export function ReviewView(p: ReviewViewProps) {
           </label>
           <Why why={s.why} />
           <div className="rv-actions">
-            <button type="button" className="btn dark" disabled={s.busy || s.title.trim() === ""} onClick={p.onAsk} data-testid="review-ask-button">
+            <Button kind="primary" disabled={s.busy || s.title.trim() === ""} onClick={p.onAsk} testId="review-ask-button">
               {t("review.ask")}
-            </button>
+            </Button>
             {p.onSuggest && (
-              <button type="button" className="btn" disabled={s.busy || !!s.writing} onClick={p.onSuggest} data-testid="review-suggest">
-                {s.writing ? t("titles.suggesting") : t("titles.suggest")}
-              </button>
+              <Button disabled={s.busy} busy={!!s.writing} busyLabel={t("titles.suggesting")} onClick={p.onSuggest} testId="review-suggest">
+                {t("titles.suggest")}
+              </Button>
             )}
-            <button type="button" className="btn" onClick={p.onClose} data-testid="review-cancel">
+            <Button onClick={p.onClose} testId="review-cancel">
               {t("review.cancel")}
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -328,12 +331,12 @@ export function ReviewView(p: ReviewViewProps) {
           </label>
           <Why why={s.why} />
           <div className="rv-actions">
-            <button type="button" className="btn dark" disabled={s.busy} onClick={p.onMergeAsk} data-testid="review-merge-ask">
+            <Button kind="primary" disabled={s.busy} onClick={p.onMergeAsk} testId="review-merge-ask">
               {t("review.ask")}
-            </button>
-            <button type="button" className="btn" onClick={p.onClose} data-testid="review-cancel">
+            </Button>
+            <Button onClick={p.onClose} testId="review-cancel">
               {t("review.cancel")}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

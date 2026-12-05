@@ -12,6 +12,8 @@ import "../accounts/accounts.css";
 import { AgentMark } from "../../sessions/AgentMark";
 import { getHost } from "../../sessions/host";
 import { getSessions } from "../../sessions/sessions";
+import { setProviderSignin, useProviderSignins } from "../../sessions/providerSignins";
+import { oldNote, tooOld } from "./minVersions";
 import { asksFirst, installLine } from "../../sessions/agents";
 import { isAppStore } from "../../appStore";
 import { Toggle } from "../../pages/kit";
@@ -49,6 +51,8 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const acc = useAccounts();
+  // what each agent's last chat said of its sign-in, for the agents with no status command (item 260b)
+  const reported = useProviderSignins();
   const accounts = useRef<HTMLDivElement>(null);
 
   const load = async () => {
@@ -71,6 +75,8 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
         if (!v.signin || !v.found || !signinAgent(v.id) || !host.providerSignin) continue;
         const s = await host.providerSignin(v.id).catch(() => null);
         if (s) setSignins((cur) => ({ ...cur, [v.id]: s }));
+        // the + menu shows the same read as "Not signed in" (item 260), so it does not ask the program again
+        setProviderSignin(v.id, s);
       }
     } catch (e) {
       setErr(errorText(e, ""));
@@ -85,11 +91,11 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
   }, [focus, views === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The sign-in the Accounts copy read for the account new sessions of `id` use (Claude Code and Codex), else the one
-   *  its own status command gave (Cursor, Antigravity). */
+   *  its own status command gave (Cursor, Antigravity), else what its last chat said (item 260b). */
   const signinOf = (id: string): SignIn | null => {
     const g = acc.groups?.find((x) => x.cli === id);
     const st = acc.status[`${id}:${g?.active ?? "default"}`];
-    return st ?? signins[id] ?? null;
+    return st ?? signins[id] ?? reported[id] ?? null;
   };
 
   const put = (v: ProviderView) => setViews((cur) => (cur ? cur.map((x) => (x.id === v.id ? v : x)) : cur));
@@ -137,8 +143,12 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
                       <b>{shownName(v)}</b>
                       {v.name && <span className="prov-own">{v.label}</span>}
                       {versions[v.id] && (
-                        <span className="prov-ver" data-testid={`provider-version-${v.id}`}>
-                          {versions[v.id]}
+                        <span
+                          className={`prov-ver${tooOld(v.id, versions[v.id]) ? " old" : ""}`}
+                          title={oldNote(v.id, versions[v.id]) || undefined}
+                          data-testid={`provider-version-${v.id}`}
+                        >
+                          {tooOld(v.id, versions[v.id]) ? t("prov.verOld", { v: versions[v.id]! }) : versions[v.id]}
                         </span>
                       )}
                     </span>
@@ -266,6 +276,11 @@ export function ProviderDetail({ v, version, signin, onSaved }: { v: ProviderVie
           <b>{t("prov.status")}</b>
           <span data-testid="provider-detail-status">{status.text}</span>
           {version && <span>{t("prov.version", { v: version })}</span>}
+          {version && oldNote(v.id, version) && (
+            <span className="prov-old" data-testid="provider-old-version">
+              {oldNote(v.id, version)}
+            </span>
+          )}
           {v.found ? (
             <span className="prov-mono">{t("prov.foundAt", { path: v.found })}</span>
           ) : installLine(v.id) ? (

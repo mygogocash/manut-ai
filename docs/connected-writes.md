@@ -15,7 +15,7 @@ alone is that runtime's host, and `mock/host.ts` Practice's (`src/runtime/mock/h
 | --- | --- |
 | `clarify.respond` | answered a question card (built: item 238a, below) |
 | `automations.add`, `automations.remove` | New, or Delete, on the Automations page |
-| `chat.attach` | + › Files in a chat box |
+| `chat.attach` | + › Files in a chat box (text files built: item 238d, below) |
 | `chat.interrupt` | Stop |
 | `chat.steer` | Steer, on a message held while a turn runs |
 | `bots.rename`, `bots.set_avatar` | a member's name or picture in Settings |
