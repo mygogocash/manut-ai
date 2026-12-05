@@ -133,9 +133,11 @@ test("a row shows the key of its action as the person set it, and the foot says 
   expect(await capsOf(page.getByTestId("palette-foot-key"))).toEqual(await caps(page, "K"));
   await expect(foot.locator("kbd").first()).toHaveText(await page.evaluate(() => (/Mac/.test(navigator.platform) ? "Return" : "Enter")));
   const row = (id: string) => page.locator(`[data-testid=palette-row][data-row="${id}"]`);
-  // New chat or terminal: its key opens the same + menu; the side menu's and the key sheet's own rows carry theirs
-  expect(await capsOf(row("do:new-session"))).toEqual(await caps(page, "N"));
-  await expect(row("do:new-session")).toHaveAttribute("aria-keyshortcuts", /^(Meta|Control)\+N$/);
+  // New chat or terminal: its key opens the same + menu; the side menu's and the key sheet's own rows carry theirs.
+  // Item 301 made it ⇧⌘N (Ctrl+Shift+N off a Mac), since ⌘N is a new chat with Manut.
+  const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+  expect(await capsOf(row("do:new-session"))).toEqual(mac ? ["⇧", "⌘", "N"] : ["Ctrl", "Shift", "N"]);
+  await expect(row("do:new-session")).toHaveAttribute("aria-keyshortcuts", /^(Shift\+Meta|Control\+Shift)\+N$/);
   expect(await capsOf(row("do:key-sheet"))).toEqual(await caps(page, "/"));
   await expect(row("do:key-sheet")).toContainText("Show every shortcut");
   await expect(row("do:side-menu")).toContainText("Show or hide the side menu");

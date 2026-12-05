@@ -182,21 +182,22 @@ test("a restored thread listed without a folder: opening it gives the row its fo
   expect((await page.evaluate(() => (window as unknown as { __manutShellCalls: { op: string; at?: string }[] }).__manutShellCalls)).find((c) => c.op === "start")?.at).toBe("/work/restored");
 });
 
-test("SESSIONS is back as TERMINALS (2026-11-16): ⌘N opens its + menu, a terminal row focused beside Chat with Kit; ⌘⇧] with no terminal opens nothing", async ({ page }) => {
+test("SESSIONS is back as TERMINALS (2026-11-16): ⌘⇧N on the Code page opens its + menu, a terminal row focused beside Chat with Kit; ⌘⇧] with no terminal opens nothing", async ({ page }) => {
   await setup(page);
   const mod = await page.evaluate(() => (/Mac/.test(navigator.platform) ? "Meta" : "Control"));
   await page.keyboard.press(`${mod}+Shift+BracketRight`);
   await page.waitForTimeout(200);
   await expect(page.getByTestId("session-view")).toHaveCount(0);
-  // ⌘N opens the Code page, where TERMINALS went, with its + menu open
-  await page.keyboard.press(`${mod}+n`);
+  // item 301: ⌘N is a new chat with Manut; on the Code page, where TERMINALS went, ⌘⇧N opens its + menu
+  await page.getByTestId("menu-code").click();
   await expect(page.getByTestId("page-code").getByTestId("side-sessions")).toBeVisible();
+  await page.keyboard.press(`${mod}+Shift+n`);
   await expect(page.getByTestId("session-menu")).toBeVisible();
   await expect(page.getByTestId("session-agent-shell")).toBeVisible();
   // the draft's old Chat or Terminal choice is not in the menu: each way is its own row (item 66)
   await expect(page.getByTestId("session-menu").getByText(/^Chat$/)).toHaveCount(0);
   await expect(page.getByTestId("session-chat-head")).toBeVisible();
-  // ⌘N then Enter still starts a terminal: the focus is on the last agent's terminal row, never on a chat row
+  // ⌘⇧N then Enter still starts a terminal: the focus is on the last agent's terminal row, never on a chat row
   await expect(page.getByTestId("session-menu").locator("[data-testid^=session-agent-]:focus")).toHaveCount(1);
 });
 

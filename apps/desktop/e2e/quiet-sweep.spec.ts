@@ -137,8 +137,9 @@ test("Code opens on the grey Lanes band and its next step; each coding tool is i
   await start(page);
   await page.getByTestId("menu-code").click();
   const code = page.getByTestId("page-code");
-  // the + menu's key stands beside New lane, as the palette's rows carry theirs (item 167d): ⌘N here, Ctrl+N off a Mac
-  await expect(code.getByTestId("lanes-band")).toHaveText(/^Lanes(⌘N|CtrlN)New lane$/);
+  // the + menu's key stands beside New lane, as the palette's rows carry theirs (item 167d): ⇧⌘N here, Ctrl+Shift+N off a
+  // Mac, since item 301 gave ⌘N to a new chat
+  await expect(code.getByTestId("lanes-band")).toHaveText(/^Lanes(⇧⌘N|CtrlShiftN)New lane$/);
   // with no lane yet the band's empty state is the next step (item 167g): what Kit should build, over the lane's own chat box
   await expect(code.getByTestId("next-step")).toContainText("What should Kit build?");
   await expect(code.getByTestId("next-step").getByTestId("composer")).toBeVisible();
