@@ -35,6 +35,7 @@ import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./t
 import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
+import { foldJournal, journalHeldIds, olderThan } from "./journalFold";
 import { getHost, type ChatEvent, type ChatInput, type HeldChat, type PastChat, type SessionHost } from "./host";
 import { heldByCore, noticeEvent } from "./turnNotice";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
@@ -1160,6 +1161,23 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       patchRec(id, { status: "failed", error });
       tellEnd(id, "failed", { error });
     }
+  };
+
+  /** Item 217: put above session `id`'s chat the messages its journal holds from before the first one the chat shows, so a chat the
+   *  app started again draws the whole conversation and not only the snapshot's last 40 messages. The journal is the app's process's
+   *  (`session_core/journal.rs`), folded by the store's own reducer on a chat of its own (`journalFold.ts`); what goes above is
+   *  messages only, through `chat.older`, so nothing automatic runs. Ids keep the `r-` of a restored message, which a new run of the
+   *  agent never gives. A host with no journal, a read that fails, or a journal with nothing older changes nothing. */
+  const fillFromJournal = async (id: string) => {
+    if (!host.journalRead) return;
+    const got = await host.journalRead(id).catch(() => null);
+    const key = keys.get(id);
+    const chat = key ? store().getState().chats[key] : undefined;
+    if (!key || !chat || !got?.entries.length) return;
+    // every restore's prefix goes, however many restarts the message has been through (a restore keeps one, see `restore`)
+    const held = journalHeldIds(chat.messages.map((m) => m.id));
+    const older = olderThan(foldJournal(got.entries), held);
+    if (older.length) store().dispatch({ type: "chat.older", bot: key, messages: older.map((m) => ({ ...m, id: `r-${m.id}` })), older: null });
   };
 
   /** Take up chat `hostChat` of the app's own process, which the page before this one started for session `id` (item 213): its record
@@ -2611,6 +2629,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const again: { id: string; resume: string }[] = [];
     // chats the app's process still runs from the page before this one, taken up again (item 213)
     const takeUps: string[] = [];
+    // chats drawn again from the journal once the shell answers (item 217): every chat row but those taken up or kept, whose replay
+    // brings their history itself
+    const fills: string[] = [];
+    const opened: Promise<void>[] = [];
     // issue lanes that were waiting for a place when the app closed: they wait again, in their saved order (item 259)
     const waiting: (SavedQueued & { id: string })[] = [];
     // generic ACP agents the shell has not described yet (it answers after this): whether they continue by themselves
@@ -2757,10 +2779,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           for (const message of s.messages ?? []) localSeq = Math.max(localSeq, Number(/^local-[sa](\d+)$/.exec(message.id)?.[1]) || 0);
         }
         // fresh ids: the agent's own message ids start over in its new process
-        const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts }));
-        if (sentFiles.has(s.id)) void openWithFiles(s.id, s.model ?? "", msgs);
+        // one `r-` however many restarts: a message already restored once keeps the prefix it has, so its id still matches the journal's
+        const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id.replace(/^(?:r-)+/, "")}`, role: m.role, text: m.text, ts: m.ts }));
+        // the journal fill below waits for these, since it finds the chat in the store only once it was opened
+        if (sentFiles.has(s.id)) opened.push(openWithFiles(s.id, s.model ?? "", msgs));
         else openChat(s.id, s.model ?? "", msgs);
       }
+      if (mode !== "terminal" && !takeUp && !s.daemonKept) fills.push(s.id);
       if (takeUp) takeUps.push(s.id);
       else if (auto) again.push({ id: s.id, resume: (s.forkFrom ?? s.agentSession)! });
       if (termAuto) termAgain.add(s.id);
@@ -2799,6 +2824,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // the saved copies of sessions that are gone go; the ones kept show again in their bubbles
     const ids = list.map((r) => r.id);
     void ready().then(() => host.pruneFiles([...ids, ...draftFolders()]).catch(() => undefined));
+    // and the journals of sessions that are gone, then each chat kept is filled in from its own (item 217)
+    void ready().then(async () => {
+      await host.journalPrune?.(ids).catch(() => undefined);
+      await Promise.allSettled(opened);
+      await Promise.all(fills.map((id) => fillFromJournal(id)));
+    });
     // and the kept turns of sessions that are gone
     void ready().then(() => turns.prune(ids));
     // the kept history of terminals that are gone goes (the bottom panel's tabs keep theirs)
@@ -2858,6 +2889,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // for Resume, as every chat's did after a load before, and what the shell may still keep of it stops
         if (rec(id)?.status === "starting" && !procs.has(id)) patchRec(id, { status: "exited", exitCode: null, paused: true });
         chatNotContinuing(id);
+        // its history then comes from the journal, as for any chat the app started again (item 217)
+        void fillFromJournal(id);
         await closeKept(id);
       }));
     });
