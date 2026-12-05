@@ -1,5 +1,5 @@
 import { computerWords } from "../chat/cards/computerCard";
-import { ALLOW_LABEL, ANSWER_BUTTONS } from "../chat/cards/respond";
+import { ALLOW_LABEL, ANSWER_BUTTONS, buttonId, type CardButton } from "../chat/cards/respond";
 import { computerAsk } from "../computer/computer";
 import { t } from "../i18n";
 import { maskSecrets, revealHidden, showCommand } from "../lib/secrets";
@@ -8,6 +8,7 @@ import { askOpen } from "../state/selectors";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import type { Stamp } from "./askReceipts";
 import { byteLength, decodeSnapshot, LIMITS, type Result, type Side, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
+import { OWN_WORDS } from "./types";
 
 /** What main reads of one lane to publish it: words and nothing that does anything. */
 export interface LanePresentation {
@@ -83,37 +84,90 @@ const approvalWords = (item: ApprovalItem): string => approvalLines(item).join("
 /** What the window needs to draw an ask as a card with buttons: the card's title, the whole of what it asks for, and the choices it
  *  may offer, with the card's own words for each. Null for an ask that stays words only: one this build cannot answer, one that
  *  needs a helper to pass it on to its owner, one of a shop whose role limits what may be decided, and one with no choice to offer
- *  the window. The window offers Deny and Allow once; Allow for the session and Always allow stay on the card in main. */
+ *  the window. The window offers every button main's card shows for it (item 265): Deny, Allow once, Allow for the session, and a coding
+ *  session's Always allow in this project. `rule` is the rule Always allow would keep, which is part of what is answered. */
 export interface AskParts {
   readonly title: string;
   readonly exactAction: string;
   readonly options: readonly { readonly id: string; readonly label: string }[];
+  readonly rule?: string | null;
 }
 
-export function askParts(item: ApprovalItem): AskParts | null {
+/** What main's card reads of an approval, besides the approval: its buttons, the lines Kit says under the command, and the rule Always
+ *  allow would keep (code/KitCardParts.tsx). A projection that has no card of main's to read gives the plain card's buttons. */
+export interface CardReading {
+  readonly buttons: readonly CardButton[];
+  readonly says: readonly string[];
+  readonly rule: string | null;
+}
+export const plainCard = (item: ApprovalItem): CardReading => ({ buttons: ANSWER_BUTTONS.filter((b) => item.choices.includes(b.choice)), says: [], rule: null });
+
+export function askParts(item: ApprovalItem, card: CardReading = plainCard(item)): AskParts | null {
   if (item.outdated || item.passOn || item.shop) return null;
-  const options = ANSWER_BUTTONS.filter((b) => b.choice !== "session" && item.choices.includes(b.choice)).map((b) => ({ id: b.choice, label: t(b.label) }));
+  const options = card.buttons.map((b) => ({ id: buttonId(b), label: t(b.label) }));
   if (options.length === 0) return null;
   const lines = approvalLines(item);
+  // Kit's words go under the command as the card draws them, after it and before the plan and the folder
+  if (card.says.length) lines.splice(Math.min(lines.length, 2), 0, ...card.says);
+  const rule = card.rule;
   // a title the protocol cannot carry as a title is not cut: the whole of it goes with the rest, under the card's plain one
-  if (byteLength(lines[0]) > LIMITS.labelBytes) return { title: t("card.approvalNeeded"), exactAction: lines.join("\n"), options };
-  return { title: lines[0], exactAction: lines.slice(1).join("\n"), options };
+  if (byteLength(lines[0]) > LIMITS.labelBytes) return { title: t("card.approvalNeeded"), exactAction: lines.join("\n"), options, rule };
+  return { title: lines[0], exactAction: lines.slice(1).join("\n"), options, rule };
 }
 
-/** Everything that makes up what the person sees of an ask and may answer: its identity, its words, its choices and the shop. A
- *  change of any of it is a new presentation, and a receipt for the old one opens nothing (askReceipts.ts). */
-export function askPrint(item: ApprovalItem, parts: AskParts, shop: string | null): string {
-  return JSON.stringify([item.id, item.request_id, parts.title, parts.exactAction, parts.options, shop]);
+/** The option of a question that is the person's own words: the card's "Other…" row, or its text field for a question with no choices. */
+export { OWN_WORDS };
+const choiceId = (i: number): string => `c${i}`;
+/** A question's choices as its card lists them: the ones with words, in order (chat/cards/Cards.slot.tsx `Clarify`). */
+const questionChoices = (item: ClarifyItem): string[] => item.choices?.filter((c) => c.trim()) ?? [];
+
+/** A question as a card with buttons in the window (item 265): its words as the title, a button for each choice, and the person's own
+ *  words, as main's card offers them. Null for a question the protocol's one choice and one text cannot carry, so it stays words: several
+ *  questions at once (an interview) and one that takes several picks. A choice whose words do not fit a label is no button either, since
+ *  a label is never cut. */
+export function questionParts(item: ClarifyItem): AskParts | null {
+  if ((item.questions?.length ?? 0) > 1 || item.expired) return null;
+  const choices = questionChoices(item);
+  if (item.multi && choices.length > 0) return null;
+  // one option is kept for the person's own words
+  if (choices.length >= LIMITS.options) return null;
+  const labels = choices.map((c) => revealHidden(c));
+  if (labels.some((l) => byteLength(l) > LIMITS.labelBytes)) return null;
+  const options = [...labels.map((label, i) => ({ id: choiceId(i), label })), { id: OWN_WORDS, label: t(choices.length ? "card.otherOne" : "card.yourAnswer") }];
+  const question = revealHidden(item.question);
+  if (byteLength(question) > LIMITS.labelBytes) return { title: t("card.question"), exactAction: question, options };
+  return { title: question, exactAction: "", options };
+}
+
+/** The answer a question's card sends for `id`: the choice exactly as the agent gave it, never the window's copy of its words, or the
+ *  person's own words for the text option. Null for an option the question does not offer, and for own words that are empty. */
+export function questionAnswer(item: ClarifyItem, id: string, text: string): string | null {
+  if (id === OWN_WORDS) return text.trim() || null;
+  const at = /^c(0|[1-9]\d*)$/.exec(id);
+  const choices = questionChoices(item);
+  return at && Number(at[1]) < choices.length ? choices[Number(at[1])] : null;
+}
+
+/** Everything that makes up what the person sees of an ask and may answer: its identity, its words, its choices, the rule it would keep
+ *  and the shop. A change of any of it is a new presentation, and a receipt for the old one opens nothing (askReceipts.ts). */
+export function askPrint(item: Pick<ApprovalItem, "id" | "request_id">, parts: AskParts, shop: string | null): string {
+  return JSON.stringify([item.id, item.request_id, parts.title, parts.exactAction, parts.options, parts.rule ?? null, shop]);
 }
 
 /** How a projection puts asks in the view as cards with buttons. Without one, every ask is words only (163d). */
 export interface AskStamper {
   /** The stamp of an ask that is open to answer, which the projection publishes with its choices. */
-  live(item: ApprovalItem, parts: AskParts, shop: string | null): Stamp;
+  live(item: ApprovalItem | ClarifyItem, parts: AskParts, shop: string | null): Stamp;
   /** The stamp of an ask that was answered here or elsewhere and is published settled. */
-  settled(item: ApprovalItem): Stamp;
+  settled(item: ApprovalItem | ClarifyItem): Stamp;
   /** Whether an answer to it is on its way. */
-  pending(item: ApprovalItem): boolean;
+  pending(item: ApprovalItem | ClarifyItem): boolean;
+  /** Whether a question is drawn as a card the window answers (item 265); words only when absent. */
+  questions?: boolean;
+  /** False when approvals stay words only, for a lane whose access answers questions alone. */
+  approvals?: boolean;
+  /** What main's card reads of the approval (its buttons and Kit's words); the plain card's when absent. */
+  card?(item: ApprovalItem): CardReading;
 }
 function clarifyWords(item: ClarifyItem): string {
   const lines = [item.question, ...(item.choices ?? [])];
@@ -143,7 +197,7 @@ type Ctx = { readonly items: readonly ChatItem[]; readonly asks?: AskStamper };
  *  ask can be answered from a window; null otherwise, and the ask is words as before. */
 function askRow(item: ApprovalItem, shop: string | null, ctx: Ctx): Row | null {
   const asks = ctx.asks;
-  const parts = asks ? askParts(item) : null;
+  const parts = asks && asks.approvals !== false ? askParts(item, asks.card?.(item)) : null;
   if (!asks || !parts || byteLength(item.request_id) > LIMITS.idBytes) return null;
   const ref = { kind: "ask", askKind: "approval", itemId: item.id, requestId: item.request_id, title: parts.title, exactAction: parts.exactAction } as const;
   let view: ViewItem | null = null;
@@ -152,6 +206,23 @@ function askRow(item: ApprovalItem, shop: string | null, ctx: Ctx): Row | null {
   } else if (item.resolved) {
     // what settled it is its one option, in the card's own words for it: the view shows no buttons and says what was chosen
     view = { ...ref, ...asks.settled(item), options: [{ id: item.resolved, label: t(ALLOW_LABEL[item.resolved]) }], state: "settled" };
+  }
+  return view && { view, size: byteLength(JSON.stringify(view)) + 1 };
+}
+
+/** A question as a card with its choices while it is open, and as its answer once it has one (item 265); null otherwise, and it is words. */
+function questionRow(item: ClarifyItem, shop: string | null, ctx: Ctx): Row | null {
+  const asks = ctx.asks;
+  const parts = asks?.questions ? questionParts(item) : null;
+  if (!asks || !parts || byteLength(item.request_id) > LIMITS.idBytes) return null;
+  const ref = { kind: "ask", askKind: "clarification", itemId: item.id, requestId: item.request_id, title: parts.title, exactAction: parts.exactAction } as const;
+  let view: ViewItem | null = null;
+  if (item.answer === undefined && askOpen(ctx.items as ChatItem[], item)) {
+    view = { ...ref, ...asks.live(item, parts, shop), options: parts.options, state: asks.pending(item) ? "pending" : "open" };
+  } else if (item.answer !== undefined) {
+    // the answer is the person's own words, so it is masked as their messages are, and cut to a label as the settled line shows it
+    const label = clip(maskSecrets(wellFormed(item.answer)), LIMITS.labelBytes) || MARK;
+    view = { ...ref, ...asks.settled(item), options: [{ id: "answered", label }], state: "settled" };
   }
   return view && { view, size: byteLength(JSON.stringify(view)) + 1 };
 }
@@ -180,8 +251,8 @@ function build(item: ChatItem, shop: string | null, ctx: Ctx): Built {
   // An ask is read whole before it is answered: one over the cap is refused, never cut to fit. Any other row is cut, since its
   // full text stays in main and one long answer must not stop the lane from showing at all.
   if (ask && byteLength(text) > LIMITS.textBytes) return "ask_too_large";
-  if (item.kind === "approval") {
-    const card = askRow(item, shop, ctx);
+  if (item.kind === "approval" || item.kind === "clarify") {
+    const card = item.kind === "approval" ? askRow(item, shop, ctx) : questionRow(item, shop, ctx);
     if (card) return card;
   }
   const view: ViewItem = { kind: "text", itemId: item.id, text: ask ? text : clip(text, LIMITS.textBytes) };

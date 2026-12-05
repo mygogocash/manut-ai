@@ -155,6 +155,29 @@ describe("the ready screen is the lane", () => {
     expect(markup.indexOf("second-ask")).toBeLessThan(markup.indexOf("after"));
   });
 
+  it("offers every button main's card shows, with Allow once the one filled button (item 265)", () => {
+    const markup = view([ask({ options: [{ id: "deny", label: "No" }, { id: "once", label: "Allow once" }, { id: "always", label: "Always allow in this project" }] })]);
+    expect(markup).toContain(">Always allow in this project</button>");
+    expect(markup.match(/class="lane-act primary"[^>]*data-testid="second-ask-once"/g)).toHaveLength(1);
+    expect(markup).not.toMatch(/class="lane-act primary"[^>]*data-testid="second-ask-(deny|always)"/);
+  });
+
+  it("draws a question as its choices and a field for the person's own words with its Answer, and the field is no button (item 265)", () => {
+    const options = [{ id: "c0", label: "Blue" }, { id: "c1", label: "Green" }, { id: "other", label: "Something else" }];
+    const markup = view([ask({ askKind: "clarification", itemId: "clarify-q1", title: "Which colour?", exactAction: "", options })]);
+    expect(markup).toContain(">Which colour?</h2>");
+    expect(markup).toContain(">Blue</button>");
+    expect(markup).toContain(">Green</button>");
+    expect(markup).not.toContain("second-ask-other");
+    expect(markup).toMatch(/<input[^>]*placeholder="Something else"[^>]*aria-label="Something else"[^>]*data-testid="second-ask-words"/);
+    // nothing typed yet: Answer waits for words
+    expect(markup).toMatch(/<button type="submit"[^>]*disabled=""[^>]*data-testid="second-ask-answer"[^>]*>Answer<\/button>/);
+    const settled = view([ask({ askKind: "clarification", itemId: "clarify-q1", title: "Which colour?", exactAction: "", state: "settled", options: [{ id: "answered", label: "Green" }] })]);
+    expect(settled).toContain("Answered: Green");
+    expect(settled).not.toContain("second-ask-words");
+  });
+
+
   it("has no buttons on an ask that is going or settled, and says which; and none for an ask answered while it is being answered", () => {
     const going = view([ask({ state: "pending" })]);
     expect(going).not.toContain("second-ask-once");

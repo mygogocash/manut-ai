@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_DRAFT } from "../app/drafts";
 import { setLang } from "../i18n";
-import type { ApprovalItem, ChatItem } from "../state/types";
+import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import type { WindowBridge } from "./bridge";
 import { createLaneActions, DEADLINE_MS, DRAFT_MAX_MS, DRAFT_MS, FLUSH_MS, MAX_DRAFT_CHARS, SETTLE_MS, type LaneActions } from "./laneActions";
 import { bindLaneOwner, POLL_MS, type LaneAccess } from "./laneOwner";
@@ -13,9 +13,10 @@ import type { Intent, Receipt, Result } from "./protocol";
 import { assignedTo, FakeShell, lane } from "./testkit";
 import { createViewClient } from "./viewClient";
 
-type Effect = { op: "draft" | "send" | "interrupt" | "return" | "settle"; text?: string; choice?: string };
+type Effect = { op: "draft" | "send" | "interrupt" | "return" | "settle" | "answer"; text?: string; choice?: string };
 
 const ask: ApprovalItem = { kind: "approval", id: "approval-r1", ts: 1, request_id: "r1", title: "Run the tests", command: "pnpm test", choices: ["once", "session", "deny"] };
+const question: ClarifyItem = { kind: "clarify", id: "clarify-q1", ts: 2, request_id: "q1", question: "Which colour?", choices: ["Blue", "Green"] };
 const said = (id: string, text: string, kind: "user" | "assistant" = "assistant"): ChatItem => ({ kind, id, ts: 1, text });
 
 interface Options {
@@ -95,6 +96,11 @@ async function rig(options: Options = {}, wrap: (bridge: WindowBridge) => Window
       effects.push({ op: "settle", choice });
       const result = options.settle ? await options.settle() : "accepted";
       return { kind: result } as never;
+    },
+    question: (_t, id) => (id === question.id ? { item: question, shop: null, open: true } : null),
+    answer: async (_t, _item, text) => {
+      effects.push({ op: "answer", text });
+      return { kind: "accepted" };
     },
     requestReturn: () => void (requested += 1),
   };
@@ -541,6 +547,26 @@ describe("an ask is answered once", () => {
     expect(answers).toHaveLength(2);
     for (const a of answers) expect(a.action).toMatchObject({ kind: "approval-response", itemId: "approval-r1", requestId: "r1", choiceId: "once" });
     expect(effects.filter((e) => e.op === "settle")).toHaveLength(1);
+  });
+});
+
+describe("answering a question (item 265)", () => {
+  const withQuestion = { items: [said("a1", "hello"), question] as ChatItem[] };
+
+  it("sends a choice as the id main gave it with no words, and the person's own words with the text option, each once", async () => {
+    const received: Intent[] = [];
+    const { actions } = await rig(withQuestion, (b) => ({ ...b, enqueue: async (i) => (received.push(i), b.enqueue(i)) }));
+    expect(await drive(actions.answer("clarify-q1", "c1"))).toEqual({ kind: "done" });
+    const sent = received.filter((i) => i.action.kind === "clarification-response");
+    expect(sent.map((i) => i.action)).toEqual([expect.objectContaining({ kind: "clarification-response", itemId: "clarify-q1", requestId: "q1", choiceId: "c1", text: "" })]);
+    // main sends the agent's own words for the choice, never the window's copy of them
+    expect(effects.filter((e) => e.op === "answer")).toEqual([{ op: "answer", text: "Green" }]);
+  });
+
+  it("carries the words typed for the text option, and main answers with them", async () => {
+    const { actions } = await rig(withQuestion);
+    expect(await drive(actions.answer("clarify-q1", "other", "Red, please"))).toEqual({ kind: "done" });
+    expect(effects.filter((e) => e.op === "answer")).toEqual([{ op: "answer", text: "Red, please" }]);
   });
 });
 
