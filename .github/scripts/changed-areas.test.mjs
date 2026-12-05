@@ -554,7 +554,8 @@ describe("Depot runner assignments (ticket 490)", () => {
     const jobs = text.replace(/^\s*#.*$/gm, "").split("\njobs:\n")[1] ?? "";
     return jobs.split(/\n(?= {2}[\w-]+:\n)/).flatMap((block) => {
       const [header, steps = ""] = block.split(/\n {4}steps:\s*\n/);
-      const secrets = [...steps.matchAll(/\bsecrets\.([\w]+)/gi)].map((match) => match[1].toUpperCase());
+      // Secrets in job-level env or other keys carry the same cache risk as secrets in steps.
+      const secrets = [...block.matchAll(/\bsecrets\.([\w]+)/gi)].map((match) => match[1].toUpperCase());
       // The header includes matrix labels as well as runs-on, so a matrix cannot hide a Depot runner.
       return secrets.some((name) => name !== "GITHUB_TOKEN") && restoresCache(steps) && /\bdepot-/.test(header)
         ? [/^\s*([\w-]+):/.exec(block)[1]] : [];
@@ -585,6 +586,21 @@ describe("Depot runner assignments (ticket 490)", () => {
       assert.deepEqual(secretCacheJobsOnDepot(example(depot, `${secret}\n  cached:\n${depot}\n    steps:\n${cache}`)), [], cache);
     }
     assert.deepEqual(secretCacheJobsOnDepot(example("    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [macos-latest, depot-macos-latest]", `      - uses: Swatinem/rust-cache@v2\n${secret}`)), ["guarded"]);
+  });
+
+  it("guards secrets in any job-level key and retains the GITHUB_TOKEN exception", () => {
+    for (const settings of [
+      "    env:\n      KEY: ${{ secrets.SIGNING_KEY }}",
+      "    container:\n      image: private/image\n      credentials:\n        password: ${{ secrets.SIGNING_KEY }}",
+    ]) {
+      for (const afterSteps of [false, true]) {
+        const steps = "    steps:\n      - uses: actions/cache/restore@v5";
+        const example = (runner, secret) => `\njobs:\n  guarded:\n    runs-on: ${runner}\n${afterSteps ? `${steps}\n${secret}` : `${secret}\n${steps}`}\n`;
+        assert.deepEqual(secretCacheJobsOnDepot(example("depot-ubuntu-24.04", settings)), ["guarded"], settings);
+        assert.deepEqual(secretCacheJobsOnDepot(example("ubuntu-latest", settings)), [], settings);
+        assert.deepEqual(secretCacheJobsOnDepot(example("depot-ubuntu-24.04", settings.replace("SIGNING_KEY", "GITHUB_TOKEN"))), [], settings);
+      }
+    }
   });
 
   it("gives the short CI jobs two CPUs and the test jobs four, with the Rust matrix choosing its own runner", () => {
