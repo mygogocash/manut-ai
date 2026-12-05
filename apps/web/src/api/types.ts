@@ -288,6 +288,8 @@ export type FeatureFlags = {
   shopFeed: boolean;
   artifactLinks: boolean;
   skillLinks: boolean;
+  /// Chat links (docs/pilot-api.md, "Chat links"): read-only copies of a chat shared as links for seven days.
+  chatLinks: boolean;
   buddyChat: boolean;
   /// Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): Manut AI's cards and morning brief to linked owners.
   ownerLine: boolean;

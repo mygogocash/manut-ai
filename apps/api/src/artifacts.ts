@@ -300,8 +300,8 @@ export async function publicFromJson(response: Response): Promise<Response> {
 }
 
 /// The 32 bytes a link's first part spells, as the 64 hex digits of a Durable Object id, or null unless it is their one
-/// canonical spelling.
-function objectIdHex(part: string): string | null {
+/// canonical spelling. Chat links read their first part the same way (chat-links.ts).
+export function objectIdHex(part: string): string | null {
   try {
     const binary = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
     if (binary.length !== 32) return null;

@@ -230,7 +230,7 @@ type FakeConnection = {
 /// nothing in practice that is not so (Qodo's review of 1 Dec 2026).
 function practiceFlags(): FeatureFlags {
   return { officeCloud: true, officeRoutines: false, officeExternalWrites: true, officeInbound: true,
-    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false, ownerLine: true,
+    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, chatLinks: false, buddyChat: false, ownerLine: true,
     stripePayments: false };
 }
 type FakeMessage = InboundMessage & { tenant: string; webhookEventId?: string };

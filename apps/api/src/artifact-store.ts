@@ -214,8 +214,9 @@ function stored(kv: SyncKvStorage, tenant: string): StoredArtifact[] {
   return [...kv.list<StoredArtifact>({ prefix: keys.records(tenant) })].map(([, value]) => value);
 }
 
-/// This object's own id as a link's first part: its 32 bytes in base64url.
-function shopPart(selfId: string): string {
+/// This object's own id as a link's first part: its 32 bytes in base64url. Chat links name their object the same way
+/// (chat-link-store.ts).
+export function shopPart(selfId: string): string {
   const bytes = new Uint8Array(32);
   for (let i = 0; i < 32; i++) bytes[i] = parseInt(selfId.slice(i * 2, i * 2 + 2), 16);
   return base64url(bytes);

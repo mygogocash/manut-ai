@@ -4,6 +4,7 @@ import { artifactTenantRoute, wipeArtifactsTenant } from "./artifact-store";
 import { actorOr, auditPut, auditTenantRoute, wipeAuditTenant } from "./audit-log";
 import { readJsonBody } from "./body";
 import { chatTenantRoute, wipeChatTenant } from "./chat-store";
+import { chatLinkTenantRoute, wipeChatLinksTenant } from "./chat-link-store";
 import { isValidTenant } from "./companies";
 import { FEED_CLOSE, ShopFeed } from "./feed";
 import type { AttentionItem } from "./inbound";
@@ -236,6 +237,11 @@ export class TenantObject extends DurableObject {
     if (url.pathname === "/artifacts" || url.pathname.startsWith("/artifacts/")) {
       return artifactTenantRoute(this.ctx.storage, request, url, this.ctx.id.toString());
     }
+    // The shop's chat links: read-only copies of its conversations, which anyone with the link can read for seven days, and
+    // the public read's lookup (chat-link-store.ts). A link names this object by its own id, as an artifact link does.
+    if (url.pathname === "/chat-links" || url.pathname.startsWith("/chat-links/")) {
+      return chatLinkTenantRoute(this.ctx.storage, request, url, this.ctx.id.toString());
+    }
     // Which task holds each of the shop's approval requests, and which may still be open (approval-index.ts).
     if (request.method === "POST" && url.pathname === "/approvals/backfill") {
       return this.backfillStep(request);
@@ -445,8 +451,8 @@ export class TenantObject extends DurableObject {
   /// (entries and the miss count), memory (facts and the fingerprints of
   /// forgotten texts), people (helpers, invites and every helper
   /// session, so no helper can open a deleted shop), artifact links (every
-  /// page and its way in, so no link of the shop opens again) and Buddy's chat
-  /// (every thread, every message and the hour's count), then writes a
+  /// page and its way in, so no link of the shop opens again), Buddy's chat
+  /// (every thread, every message and the hour's count) and its chat links (every copy and its way in), then writes a
   /// tombstone.
   /// Sessions are wiped by AuthObject through the worker; the tombstone
   /// proves the deletion happened and marks any data that reappears
@@ -474,6 +480,7 @@ export class TenantObject extends DurableObject {
     await wipeAuditTenant(this.ctx.storage, body.tenant);
     await wipeArtifactsTenant(this.ctx.storage, body.tenant);
     await wipeChatTenant(this.ctx.storage, body.tenant);
+    await wipeChatLinksTenant(this.ctx.storage, body.tenant);
     const tombstone = { deletedAt: new Date().toISOString(), tasksWiped: ids.length };
     await this.ctx.storage.put(`tomb:${body.tenant}`, tombstone);
     // The shop is gone, and so is every session that followed it: its sockets close, and each desktop learns why from

@@ -327,7 +327,7 @@ describe("the Pilot gate's payment link", () => {
   // Stripe payment links (docs/pilot-api.md, "Stripe payment links"): beside the slip form, only while the stripePayments
   // switch reads on, and never as if making a link sent it to anyone.
   const SWITCHES: FeatureFlags = { officeCloud: true, officeRoutines: false, officeExternalWrites: true, officeInbound: true,
-    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false, ownerLine: false,
+    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, chatLinks: false, buddyChat: false, ownerLine: false,
     stripePayments: false };
   const ON = { ...SWITCHES, stripePayments: true };
   const LINK: CheckoutLink = { checkoutId: "cs_test_a1", tenant: "t1", url: "https://checkout.stripe.com/c/pay/cs_test_a1",
