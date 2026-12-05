@@ -267,6 +267,11 @@ export function Composer({
   // the walk begins, so a prompt sent meanwhile (in another window) never shifts the entry on show
   const recall = useRef<Recall>(null);
   const walked = useRef<string[]>([]);
+  // The words in the box now, for a send that ends later than it began (its own `text` is from when it began) and for words handed to the
+  // box (`takeWords`). A render sets it, and so does every text the box accepts, as it is accepted (`edit`): two changes in one task,
+  // before the box has drawn, each build on the one before and not on the text of the last render, so the second never drops the first.
+  const nowText = useRef(text);
+  nowText.current = text;
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
   const edit = (next: string) => {
@@ -275,11 +280,9 @@ export function Composer({
     setAside(false);
     // the draft is no longer the one that came back short (the store forgets it as the text is written)
     setLeftOut(false);
+    nowText.current = next;
     setText(next);
   };
-  // The words in the box now, for a send that ends later than it began: its own `text` is from when it began.
-  const nowText = useRef(text);
-  nowText.current = text;
   /** A send went and `taken` is what it took from the box (item 248). A send can be slow (Home makes a thread first, a file is
    *  attached first) and the box stays open meanwhile, so words typed since are the next message's: they stay, and what went
    *  does not come back with them. */
@@ -640,7 +643,9 @@ export function Composer({
   // paste past the limit is kept whole here), so they are not written under it as the draft. They go in front of what it holds, whole,
   // as a paste past the limit does, and the counter and the offer of a file say what is left to do. What it holds is what the person
   // typed: mid-walk through earlier prompts that is the text typed before the walk, as leaving the chat keeps it. The box remembers
-  // them (`front`), so that the draft it writes keeps what was typed first and whole while the box shows everything.
+  // them (`front`), so that the draft it writes keeps what was typed first and whole while the box shows everything. Two sends that
+  // fail together hand their words in one task, before the box has drawn: what it holds is then `nowText`, which `edit` keeps ahead of
+  // the render, so the second goes in front of the first and neither is dropped.
   const takeWords = useRef<(words: readonly string[]) => void>(() => undefined);
   takeWords.current = (words) => {
     const put = words.join("\n\n");
@@ -740,8 +745,6 @@ export function Composer({
   // 20,000 characters any long paste is kept to). What was typed after them is saved first and whole: the files' words give way, not
   // the person's. A file is past a whole draft by itself, so some of its words never fit, and the box says so when the person comes
   // back (`leftOut`). There can be several: each Attach as file makes its own, and one that is sent or taken out is not among them.
-  const textNow = useRef(text);
-  textNow.current = text;
   useEffect(
     () => () => {
       // A file a send has taken is the send's, not the box's: Home opens the chat it started, and so leaves, before the send ends, and
@@ -753,8 +756,9 @@ export function Composer({
       asWords.current.clear();
       // leaving mid-walk through earlier prompts (promptHistory.ts) keeps the text typed before the walk as the draft, not the prompt on
       // show; the same one write puts the files' words in front of it, so neither source is written over by the other. Words a failed
-      // send handed this box (`front`) are words too: they go before the files' and give way, as those do, to what was typed
-      const { words, typed } = leaveWords(front.current, recall.current ? recall.current.draft : textNow.current, kept);
+      // send handed this box (`front`) are words too: they go before the files' and give way, as those do, to what was typed. The text is
+      // what the box accepted last (`nowText`), not what it drew last, so words handed to it in the task it was left in come back too.
+      const { words, typed } = leaveWords(front.current, recall.current ? recall.current.draft : nowText.current, kept);
       if (words.length) putWordsBack(bot.name, words, typed);
       else if (recall.current) setDraft(bot.name, typed);
     },
@@ -1142,6 +1146,15 @@ export function Composer({
    *  it. Until that file is sent its words are still this chat's: leaving the chat puts them back as its draft (above). */
   const asFile = () => {
     const [chip] = chipsFor([new File([text], "message.txt", { type: "text/plain" })], chips.filter((c) => !c.reason).length);
+    // A box that already holds its twenty files turns the new one away, and a file that is turned away goes with no message. The words
+    // made into it would go nowhere, and Send, no longer held back by the limit, would send what is left without them. So nothing is
+    // made: the words stay in the box, past the limit as before, and the reason is said where a refused file's is. Taking a file out
+    // makes room, and the same button then makes the file.
+    if (chip.reason) {
+      setErr(chip.reason);
+      ref.current?.focus();
+      return;
+    }
     // a file that was sent since is no longer in the box, and its words need no keeping
     for (const id of asWords.current.keys()) if (!latest.current.some((c) => c.id === id)) asWords.current.delete(id);
     asWords.current.set(chip.id, text);

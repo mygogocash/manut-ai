@@ -217,3 +217,29 @@ test("while the files are read each one shows a small ring, the row is busy and 
   await expect(chips(page)).toHaveCount(0, { timeout: 10_000 });
   await expect.poll(async () => (await sendOps()).map((c) => c.op)).toEqual(["chat.attach", "chat.attach", "chat.attach", "chat.send"]);
 });
+
+test("Attach as file with twenty files already in the box makes no file and keeps the words, where it emptied the box into a red chip that Send leaves out", async ({ page }) => {
+  await dropMany(page, 20);
+  await expect(page.getByTestId("attach-many")).toHaveText(/^20 files · \d/);
+  const box = page.getByTestId("composer");
+  const words = "a".repeat(20_001);
+  await box.fill(words);
+  await page.getByTestId("composer-as-file").click();
+  // nothing was made: the row is the twenty it was (a red chip would make it twenty-one), the words are in the box, still past the limit
+  // so Send waits, and the line over the box says why
+  await expect(page.getByTestId("attach-error")).toHaveText("Over 20 files");
+  await expect(page.getByTestId("attach-many")).toHaveText(/^20 files · \d/);
+  await expect(box).toHaveValue(words);
+  await expect(box).toBeFocused();
+  await expect(page.getByTestId("composer-too-long")).toBeVisible();
+  await expect(page.getByTestId("send")).toBeDisabled();
+  expect(await sendOps()).toEqual([]);
+  // a file taken out makes room, and the same button then makes the file: the words go into it, and the reason goes
+  await page.getByTestId("attach-many").click();
+  await chips(page).first().getByTestId("attach-remove").click();
+  await page.getByTestId("composer-as-file").click();
+  await expect(box).toHaveValue("");
+  await expect(page.getByTestId("attach-error")).toHaveCount(0);
+  await expect(page.getByTestId("attach-many")).toHaveText(/^20 files · \d/);
+  await expect(chips(page).filter({ hasText: "message.txt" })).toHaveCount(1);
+});

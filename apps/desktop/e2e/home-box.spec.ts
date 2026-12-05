@@ -400,6 +400,42 @@ test.describe("Home's box is the chat's own", () => {
     await expect(homeAsk(page)).toHaveValue(/^a{19996}\n\nHi$/);
   });
 
+  test("two failed sends that give their words back in one task both reach the box, the later in front of the earlier, and neither is dropped", async ({ page }) => {
+    await homeAsk(page).fill("Summarise it");
+    // Both hand-offs in one task, as two sends that failed together make them, so the box does not draw between the two. The second must
+    // build on what the first made of the box's text, not on the text the box last drew, or it writes over the first's words.
+    const took = await page.evaluate(async () => {
+      const mod = (await import(/* @vite-ignore */ "/src/chat/parts/boxWords.ts" as string)) as { handWords(key: string, words: readonly string[]): boolean };
+      return [mod.handWords("home", ["a".repeat(15_000)]), mod.handWords("home", ["b".repeat(15_000)])];
+    });
+    expect(took).toEqual([true, true]);
+    await expect(homeAsk(page)).toHaveValue(/^b{15000}\n\na{15000}\n\nSummarise it$/);
+    await expect(box(page).getByTestId("composer-too-long")).toBeVisible();
+    // The box remembers both as the words in front of what was typed, so its draft keeps what was typed first and whole and cuts the
+    // words at their end: all of the later ones and what fits of the earlier. With only the later ones remembered it would end at them.
+    await expect.poll(() => homeDraft(page)).toMatch(/^b{15000}\n\na{4984}\n\nSummarise it$/);
+  });
+
+  test("words handed to a Home box in the task it is left in come back as Home's draft, in front of what was typed", async ({ page }) => {
+    await homeAsk(page).fill("Summarise it");
+    // The hand-off and the click that leaves Home share a task, so the box never draws the words it was handed. Its draft is written from
+    // what it holds when it goes, which is the text it accepted last and not the text it last drew.
+    const took = await page.evaluate(async () => {
+      const mod = (await import(/* @vite-ignore */ "/src/chat/parts/boxWords.ts" as string)) as { handWords(key: string, words: readonly string[]): boolean };
+      const handed = mod.handWords("home", ["Words that came back"]);
+      document.querySelector<HTMLElement>('[data-testid="menu-team"]')!.click();
+      return handed;
+    });
+    expect(took).toBe(true);
+    await expect(box(page)).toHaveCount(0);
+    // Home keeps what its box held in Drafts when it is left, and the row puts it back
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue("Words that came back\n\nSummarise it");
+  });
+
   test("a Chat send whose picture cannot be attached opens no chat: Home keeps the words and the picture with the reason, until the same Send goes", async ({ page }) => {
     await addPicture(page);
     await page.evaluate(() => ((window as unknown as { __manutFileSaveError?: string }).__manutFileSaveError = "the disk is full"));
