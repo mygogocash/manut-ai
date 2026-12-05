@@ -91,6 +91,24 @@ describe("what the page says", () => {
     for (const l of ["en", "ko", "ja", "zh"] as const) for (const key of [api.keeps, api.banner, api.was, api.hint, api.stays, ...api.still]) expect(t(key, { since: "09:15" }, l).trim(), `${l} ${key}`).not.toBe("");
   });
 
+  it("says the canvas's words on stopping where the API stops jobs, and its own on what keeps waiting", () => {
+    const jobs = pauseWords({ holds: "jobs" });
+    expect(t(jobs.stops(3), { names: "Nam, Pim and Ton" })).toBe("Nam, Pim and Ton stop at the next safe point.");
+    expect(t(jobs.stops(1), { names: "Nam" })).toBe("Nam stops at the next safe point.");
+    expect(t(jobs.stays)).toBe("What has already gone out stays out.");
+    expect(t(jobs.hint)).toMatch(/next safe point/);
+    // a request still keeps its own expiry, and a job waiting on one is not stopped: never the canvas's "Nothing expires"
+    expect(t(jobs.keeps)).toBe("A job waiting for your answer keeps waiting. Requests in Needs you keep waiting until they expire.");
+    expect(t(jobs.keeps)).not.toMatch(/Nothing expires/);
+    expect(t(jobs.banner, { since: "09:15" })).toBe("Everyone is paused since 09:15. Nothing new starts, and running jobs stop at the next safe point.");
+    expect(jobs.still).toEqual(["pause.still1", "pause.still2", "pause.r.still3", "pause.r.still4"]);
+    expect(pausedJobLine(job(), nameOf, "jobs")).toBe("Nam stops at the next safe point.");
+    expect(pausedJobLine(job({ waiting: true }), nameOf, "jobs")).toBe("Nam waits for your answer in Needs you.");
+    for (const l of ["en", "ko", "ja", "zh"] as const) {
+      for (const key of [jobs.keeps, jobs.banner, "pause.j.stopping", "pause.j.waits"] as const) expect(t(key, { since: "09:15", who: "Nam" }, l).trim(), `${l} ${key}`).not.toBe("");
+    }
+  });
+
   it("says when everyone was paused: the time today, and the day too when it was another", () => {
     expect(sinceText(at(22, 9, 15), NOW)).toBe("09:15");
     expect(sinceText(at(21, 23, 40), NOW)).toBe("Yesterday 23:40");

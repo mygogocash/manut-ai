@@ -33,4 +33,5 @@ export const outpost: Record<keyof typeof en, string> = {
   "outpost.err.failed": "잘 되지 않았어요. 다시 해 보세요.",
   "outpost.err.left": "이제 이 가게에 들어갈 수 없어서 이 Mac을 추가하지 않았어요.",
   "outpost.err.noShop": "내 계정에 연결된 가게가 아직 없어서, 이 Mac이 일할 가게가 없어요.",
+  "outpost.err.tooManyOwn": "아웃포스트가 이미 20개 있습니다. 쓰지 않는 것을 하나 삭제한 뒤 이 Mac을 추가하세요.",
 };

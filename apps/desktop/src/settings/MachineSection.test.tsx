@@ -4,13 +4,14 @@ import { DICT, LANGS, setLang } from "../i18n";
 import type { MachineSnapshot } from "../remote/machine";
 import type { HelperStatus } from "../terminal/helper";
 import { MACHINE_CONSENT_POINTS, MachineView, consentPoints } from "./MachineSection";
+import { withoutTags } from "../withoutTags";
 
 const OFF: MachineSnapshot = { status: { on: false, loginItem: "notRegistered", keepAwake: { enabled: true, held: false }, hidden: false }, consenting: false, busy: false, failed: false };
 function view(change: Partial<MachineSnapshot> = {}) {
   const noop = () => undefined;
   return renderToString(<MachineView snapshot={{ ...OFF, ...change }} onSwitch={noop} onAccept={noop} onCancel={noop} onRead={noop} />);
 }
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&gt;/g, ">").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&gt;/g, ">").replace(/\s+/g, " ");
 
 beforeEach(() => setLang("en"));
 describe("Run as a machine in Sharing and access", () => {

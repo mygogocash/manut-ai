@@ -53,7 +53,7 @@ export function outpostRow(context: OutpostContext): OutpostRow {
 
 const REGISTER_ERRORS: Record<Exclude<Registered, "registered">, Key> = {
   owner_only: "outpost.err.ownerOnly",
-  too_many: "outpost.err.tooMany",
+  too_many: "outpost.err.tooManyOwn",
   signed_out: "outpost.err.signedOut",
   offline: "outpost.err.offline",
   keychain: "outpost.err.keychain",

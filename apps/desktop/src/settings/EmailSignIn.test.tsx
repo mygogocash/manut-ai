@@ -8,9 +8,10 @@ import { setLang } from "../i18n";
 import type { EmailFailure } from "../runtime/http/session";
 import { EmailSignIn, EmailSignInView, type EmailSignInViewProps } from "./EmailSignIn";
 import type { EmailFlowState, Notice } from "./emailFlow";
+import { withoutTags } from "../withoutTags";
 
 const words = (html: string) =>
-  html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 /** The whole opening tag of the element with this test id. */
 const tag = (html: string, id: string) => html.match(new RegExp(`<[a-z]+[^>]*data-testid="${id}"[^>]*>`))?.[0] ?? "";
 const ADDRESS = "fon@example.com";

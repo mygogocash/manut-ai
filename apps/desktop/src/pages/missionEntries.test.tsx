@@ -10,6 +10,7 @@ import { createStore, type Store } from "../state/store";
 import { HistoryView, historyDays } from "./HistoryPage";
 import { HomeView, type HomeViewProps } from "./HomePage";
 import { MemberWorkView, RecentWorkList, recentRows, type RecentRow } from "./RecentWork";
+import { withoutTags } from "../withoutTags";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
@@ -17,8 +18,7 @@ const NAMES: Record<string, string> = { buddy: "Buddy", nam: "Nam", pim: "Pim", 
 const nameOf = (bot: string) => NAMES[bot] ?? bot;
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
