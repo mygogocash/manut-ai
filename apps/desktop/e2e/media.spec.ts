@@ -5,8 +5,9 @@ import { chatOpen, openChat } from "./start";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || join(homedir(), ".hermes/profiles/kami/cache/scratch/manut-v02");
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {

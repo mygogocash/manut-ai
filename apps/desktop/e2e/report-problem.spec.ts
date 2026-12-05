@@ -6,8 +6,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { motionDone } from "./motion";
 import { chatOpen, openCode, openSettings } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 /** Where the pictures go (unset: none are taken). */
 const SHOTS = process.env.MANUT_SHOTS || "";
 

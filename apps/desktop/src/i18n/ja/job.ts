@@ -25,7 +25,8 @@ export const job: Record<keyof typeof en, string> = {
   "job.result.pass": "合格",
   "job.result.fail": "不合格",
   "job.result.running": "実行中",
-  // the job view (src/pages/JobPage.tsx)
+  "job.result.stopped": "停止",
+  // the job view, the canvas beside the chat since item 325 (src/canvas/JobCanvas.tsx)
   "job.title": "仕事",
   "job.loading": "仕事を読み込んでいます…",
   "job.unavailable": "この仕事は表示できません",
@@ -62,6 +63,7 @@ export const job: Record<keyof typeof en, string> = {
   "job.redo.notRedoable": "このジョブはメモ付きでやり直せません。Tonの帳簿は、その月をもう一度頼んでください。",
   "job.redo.paused": "全員が一時停止中です。",
   "job.redo.memberOff": "このメンバーは今チームにいません。",
+  "job.redo.memberPaused": "このメンバーは一時停止中です。マイチームで再開してから、もう一度頼んでください。",
   "job.redo.blank": "何を変えるか書いてください。",
   "job.redo.long": "メモが長すぎます。{max}文字までです。",
   "job.redo.consent": "お店はまだクラウドでの作業に同意していません。",

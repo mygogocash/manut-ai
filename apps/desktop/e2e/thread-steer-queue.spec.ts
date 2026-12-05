@@ -5,12 +5,13 @@
 // default, Wait for it, and Cmd+Enter are e2e/chat-keys.spec.ts's.
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, openChat, openThread } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("manut.box.followUp", "steer"));
 });
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);

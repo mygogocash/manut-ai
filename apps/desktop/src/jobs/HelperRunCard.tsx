@@ -18,7 +18,7 @@ import { AgentMark } from "../sessions/AgentMark";
 import type { AgentId } from "../sessions/agents";
 import { getSessions } from "../sessions/sessions";
 import { getStore, asksIn, selectAsks, useStore } from "../state/store";
-import { Spinner } from "../ui";
+import { Progress, Spinner } from "../ui";
 import type { HelperRun } from "./helperRuns";
 import type { LandingView } from "./helperLanding";
 import { getHost } from "../sessions/host";
@@ -166,6 +166,7 @@ export function HelperRunView({ rows, atOnce, now, onOpen, onAnswer, onStop, onS
           </button>
         )}
       </div>
+      {rows.length > 1 && <Progress done={back} total={rows.length} label={t("helpers.run.progress")} testId="helper-run-progress" />}
       <div className="sa-rows">
         {rows.map((r) => (
           <div key={r.index} className={`sa-row hr-row s-${r.state}`} data-testid="helper-run-row" data-state={r.state} data-index={r.index}>

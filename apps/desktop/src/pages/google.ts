@@ -177,6 +177,7 @@ const REFUSALS = new Map<string, () => string>([
   ["invalid_month", () => t("google.err.month")],
   ["team_paused", () => t("google.err.paused")],
   ["member_off", () => t("google.err.memberOff")],
+  ["member_paused", () => t("google.err.memberPaused")],
   ["consent_required", () => t("google.err.consent")],
   ["feature_disabled", () => t("google.err.switchedOff")],
   ["unavailable", () => t("google.err.unavailable")],
