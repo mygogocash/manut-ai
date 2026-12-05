@@ -768,6 +768,7 @@ What is written, and by whom:
 | `signin.created`, `signin.password_replaced` | operator, or the owner from a session (the linked account's id; `owner-session` for the shop's own session) | `signInId` | `ok` |
 | `signin.removed` | operator, or the owner from a session (as above) | `signInId` | `ok` |
 | `signin.members_changed` | the owner from a session (as above), or an operator on the owner's word, choosing who may use the sign-in | `signInId` | `ok` |
+| `signin.renamed` | the owner from a session (as above), renaming a sign-in's site | `signInId` | `ok` |
 | `signin.changed` | the owner from a session (as above), changing a sign-in's account or addresses with its password typed again | `signInId` | `ok` |
 | `signin.narrowed` | the owner from a session (as above), taking addresses away from a sign-in and keeping its password | `signInId` | `ok` |
 | `outpost.registered` | operator, or the owner from a session registering this Mac | `outpostId` | `ok` |
@@ -1424,6 +1425,7 @@ signed-in session, and the shop is the session's: no route reads one from a body
 | `POST /v1/vault/sign-ins` | `{ site, origins, username, password, members }` | `{ signIn: SignIn }`, added to the shop's vault as the operator's route adds it, with the password sealed |
 | `POST /v1/vault/sign-ins/password` | `{ signInId, password }` | `{ signIn: SignIn }`, with the new password sealed; a broken sign-in is `working` again |
 | `POST /v1/vault/sign-ins/members` | `{ signInId, members }` | `{ signIn: SignIn }` with its new members; nothing else about it changes |
+| `POST /v1/vault/sign-ins/rename` | `{ signInId, site }` | `{ signIn: SignIn }` with its new site, trimmed (1 to 80 letters, as adding takes one); nothing else about it changes. `invalid_site`, `sign_in_not_found`. Logged `signin.renamed` |
 | `POST /v1/vault/sign-ins/change` | `{ signInId, origins, username, password }`, `password` a string or null | `{ signIn: SignIn }` with its new account and addresses; with a password, that password sealed and a broken sign-in `working` again |
 | `POST /v1/vault/sign-ins/remove` | `{ signInId }` | `{ removed: true, signInId }`, as the operator's removal answers |
 | `GET /v1/vault/outposts` | none | `{ tenant, outposts: Outpost[] }`, as the operator's list answers it for the shop |
@@ -1474,7 +1476,7 @@ signed-in session, and the shop is the session's: no route reads one from a body
 - **The password** goes from the body straight into the vault, a new sign-in's as a new password or one typed again with a
   change. It is never kept, logged or answered: the answer is the sign-in's public view, which says only when its password
   was set.
-- **The log.** `signin.created`, `signin.password_replaced`, `signin.members_changed`, `signin.changed` (a change with the
+- **The log.** `signin.created`, `signin.password_replaced`, `signin.members_changed`, `signin.renamed`, `signin.changed` (a change with the
   password typed again), `signin.narrowed` (addresses only taken away), `signin.removed`, `outpost.renamed` and
   `outpost.removed`, by `{ kind: "owner", id }` (the linked account's id, or `owner-session` for the shop's own session),
   with the record's id only: never a password, an account's name, an address, who may use a sign-in, or the name typed. A
@@ -1538,6 +1540,11 @@ so a sign-in removed or broken since it was queued takes its origins with it, an
 
 With no step waiting the answer is `{ steps: [] }`, and the switches, consent and the audit log are not touched.
 
+Each step handed out shows in its attempt's events at once as a running tool call (`toolStarted`, the same event its
+report lands later), through the task object's control path, so a person reading the task sees what the outpost is
+doing while it does it; a write step's shows only once the begin gate began it. It never extends the attempt's lease. A
+row that could not land holds nothing back: the step is handed out all the same, and its report lands the row whole.
+
 A write step (`submit`) is checked further before it leaves. It needs `officeExternalWrites` too: while that switch is
 off it is refused for good (`feature_disabled`), and the outpost's read steps are still handed out. Its `origins` are
 its page's origin alone, while that is still an origin of the write's sign-in, working and naming the step's member
@@ -1586,7 +1593,11 @@ The outcome lands in the attempt's events as two agent events, a tool call in th
 "Sign in to Shopee Seller Centre") and `{ type: "toolUpdated", id: stepId, update: { status, output } }`, where `status`
 is `completed` or `failed` and `output` is the read's text or the failure's code. They are appended by the control
 plane only while the attempt runs (active, its lease and deadline not passed, its task not settled), and they never
-extend its lease. The worker sees the outcome only once it has landed.
+extend its lease. The worker sees the outcome only once it has landed. The `toolStarted` is the one that landed as the
+step was handed out, sent again: a reader keeps one row per call id, so a second start changes nothing, and one that
+never landed is made whole. A step whose report is taken back, or that is never reported, gets no end in the events
+(nothing may land then: consent was withdrawn, or the attempt ended); the step's own state, which the worker reads,
+says how it ended.
 
 A read whose text holds the password of any of the shop's sign-ins is taken as `failed` with `text_withheld`, and the
 text is kept nowhere: the answer is `{ step: { stepId, state: "failed" } }`.
@@ -1922,8 +1933,16 @@ covers the console and the operator routes. They are two Workers, both deployed 
   it ([Cloudflare's note](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#ctxaccess-limitations)).
 - **The pages Worker** (`wrangler.web.jsonc`, `src/pages.ts`) serves `apps/web`'s build: a file when one
   matches, otherwise the app's one page, which picks the screen from the path (`/approve/{token}`,
-  `/delete/{token}`, `/join/{token}`, `/ops`). The owner's web app has a page of its own at `/app/`, with its manifest,
-  icons and service worker (`docs/web-app.md`).
+  `/delete/{token}`, `/join/{token}`, `/paid`, `/ops`). The owner's web app has a page of its own at `/app/`, with its
+  manifest, icons and service worker (`docs/web-app.md`).
+  The four link pages (approve, delete, join and the payment's thanks) are each one centred card (item 331), in the
+  browser's language: English, Thai, Japanese, Korean or Chinese. The API names no language for a link, so the page reads
+  the browser's, and every page has a table of words for each (`strings.<language>.ts` beside it). Two more paths are
+  drawn **only in practice mode** (`/receipt/{token}`, a payment's receipt, and `/open/{token}`, the hand-off to the app):
+  no route in this API reads a payment back for a page, and the desktop takes only `manut://terminal/<id>`, so a live
+  environment answers both as a path that does not exist. When a real route is added for either, the rules below for a
+  path that carries a token (`NEVER_STORED` in `src/pages.ts`, the script policy in `src/app-policy.ts`, and
+  `scripts/one-origin-contract.mjs`) must be extended in the same change.
   `wrangler dev` and `wrangler deploy` build the web app first with `VITE_API_ORIGIN=same-origin`, so the pages
   call the API that served them and a deploy never ships a missing or stale web app.
 - **Page headers**, set in `src/pages.ts`: no framing (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), so
@@ -2626,6 +2645,33 @@ people record, never in the audit log.
 | 409 | `{ error: "decide_yourself" }` | A message or a reply, which the helper decides |
 | 409 | `{ error: "already_decided", by, at }` | Someone decided it: who and when |
 | 409 | `{ error: "already_passed" }` | A request is passed on once |
+
+## Stopping a job
+
+The owner stops a member's running job (item 238e, 4 Dec 2026; `apps/api/src/jobs-stop.ts`; the design is
+`docs/connected-writes.md`, 4).
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/jobs/stop` | exactly `{ taskId }` | `{ taskId, attemptId, superseded }`: the attempt it ended and how many requests that closed |
+
+The API finds the task's newest attempt itself (the task object's `GET /attempts/current`, which only the control plane
+reaches and which never shows the fence), so a client never names an attempt and cannot stop an old one. It ends it
+through `cancelAttempt` (`job-flow.ts`) with the owner's linked account as actor: the attempt closes `cancelled`, the log
+gets `attempt.ended` by the owner and `approval.superseded` (`attempt_ended`, by the system) for each request it left
+waiting, and the worker's next call to its port answers `stale_attempt` with `ended`, so it stops at its next safe point.
+A model call already on its way finishes and is billed; the draft it would have made is refused. The task, its draft, its
+log and its state stay as they were, so the job can run again.
+
+No approval is asked: it ends work and sends, posts, pays and deletes nothing, and what was approved and sent stays sent.
+It closes requests only by approval-core's own rule for a request whose attempt ended, and decides none. Neither switch
+nor the shop's consent is read, so a stop works while either is off.
+
+Refusals: 400 `invalid_request` for any other body or any query; 401 for no session; 403 `owner_only` for a helper's
+session; 404 `not_found` for a person's own sign-in (no shop), and for no task of this shop, another shop's and the
+operator's own included; 409 `not_running` when the task's newest attempt is not running (done, failed, cancelled,
+swept, past its lease or deadline, or waiting for the owner, whose request stays open for the owner to decide in Needs
+you); 503 `shop_unavailable` or `task_unavailable` when an object cannot be read.
 
 ## Routines
 

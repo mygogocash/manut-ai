@@ -144,7 +144,8 @@ describe("the one segmented switch", () => {
     // Home's mode moved to the top left, as ChatGPT names its model there (ModePicker.tsx, the owner's ask of 27 Nov 2026)
     expect(read("pages/HomePage.tsx")).toContain("<ModePicker");
     expect(read("pages/home.css")).not.toMatch(/\.mode\b|\.modes\b/);
-    const ui = parseCss(read("ui/ui.css")).rules;
+    // the switch and its look moved into the kit in item 321 (packages/ui-kit/controls.css), unchanged
+    const ui = parseCss(read("../../../packages/ui-kit/controls.css")).rules;
     const decl = (sel: string, prop: string) => ui.find((r) => r.selector === sel)?.decls.find((d) => d.prop === prop)?.value;
     expect(decl(".ui-mode", "min-height")).toBe("28px");
     // sizes are steps of the type scale (item 303): the token, which is 13px at "medium"

@@ -40,7 +40,10 @@ import {
   type PeopleCalls,
   type PeopleUi,
 } from "./people";
-import { PeopleView, peopleOffered, RolesPane, SafetyPane, toneOf, type PeopleProps } from "./PeoplePane";
+import { PeopleView, peopleOffered, RolesPane, SafetyPane, type PeopleProps } from "./PeoplePane";
+import { OWNER_LOOK } from "@manut/faces";
+import { personFace } from "../ui/face";
+import { PersonFace } from "../ui";
 
 /** Tuesday 24 November 2026, 10:00 on this computer's clock. */
 const NOW = new Date(2026, 10, 24, 10, 0).getTime();
@@ -81,11 +84,13 @@ const words = (html: string) =>
     .trim();
 const view = (p: PeopleProps) => renderToString(<PeopleView p={p} />);
 
-/** Every element a view draws, with its own components expanded. */
+/** Every element a view draws, with its own components expanded. A person's face is the app's own component, with hooks of
+ *  its own, so it is taken as it is drawn (a leaf with nothing to press) rather than called here. */
 function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(drawn);
   if (!isValidElement(node)) return [];
   const el = node as ReactElement<Record<string, unknown>>;
+  if (el.type === PersonFace) return [];
   if (typeof el.type === "function") return drawn((el.type as (props: unknown) => ReactNode)(el.props));
   return [...(typeof el.type === "string" ? [el] : []), ...drawn(el.props.children as ReactNode)];
 }
@@ -487,11 +492,11 @@ describe("the page, drawn", () => {
   it("draws the canvas's list: the owner marked you, each helper with when they joined, then the invites that wait", () => {
     const html = words(view(props()));
     expect(html.startsWith("People Invite a helper Who can use Manut AI for Baan Mali 2 people, 1 invited Helpers are free, up to 3. An invite that waits counts as one. ")).toBe(true);
-    expect(html).toContain("F Fon (you) Signed in on 1 device Owner");
+    expect(html).toContain("Fon (you) Signed in on 1 device Owner");
     expect(html).toContain(
-      "M Mint Helper since 2 November mint@example.com. Signed in on 2 devices. Helper Remove What Mint can see See sales, the AI budget and the plan See customer chats and orders",
+      "Mint Helper since 2 November mint@example.com. Signed in on 2 devices. Helper Remove What Mint can see See sales, the AI budget and the plan See customer chats and orders",
     );
-    expect(html).toContain("B Beam Invite made today at 09:20. It works once, until Tuesday 1 December. Nobody can open a LINE invite yet: signing in with LINE is not built. Invited Copy link Cancel invite");
+    expect(html).toContain("Beam Invite made today at 09:20. It works once, until Tuesday 1 December. Nobody can open a LINE invite yet: signing in with LINE is not built. Invited Copy link Cancel invite");
     // the canvas's words for what the page could not say as built are not on it, and no price but free
     expect(html).not.toMatch(/Usually online|Undo|We send the invite|Send invite|Use Code|Security|฿|baht|\(example\)/);
   });
@@ -664,22 +669,23 @@ describe("the page, drawn", () => {
     expect(words(renderToString(<PeopleView p={made} />))).toContain("Copied");
   });
 
-  it("keeps each person's colour when the list around them changes, and keeps the owner's colour for the owner", () => {
-    const colour = (html: string, initial: string) => new RegExp(`background:(#[0-9A-F]{6})[^>]*>${initial}<`).exec(html)?.[1];
+  it("draws each person round, keeps their colour when the list around them changes, and keeps the owner's for the owner", () => {
+    // a person's face (item 322): its box says whose it is, and its ground is the first thing its drawing fills
+    const colour = (html: string, person: string) => new RegExp(`class="ui-av round"[^>]*data-person="${person}"[^>]*><svg[^]*?<rect width="512" height="512" fill="(#[0-9A-F]{6})"`).exec(html)?.[1];
     const before = view(props({ state: { kind: "ready", value: people({ helpers: [mint], invites: [beam, tum] }) } }));
     // Mint is removed and Tum's invite cancelled: Beam keeps the colour it had
     const after = view(props({ state: { kind: "ready", value: people({ helpers: [], invites: [beam] }) } }));
-    expect(colour(before, "B")).toBeDefined();
-    expect(colour(after, "B")).toBe(colour(before, "B"));
-    expect(colour(before, "M")).toBe(colour(view(props()), "M"));
-    expect(colour(before, "F")).toBe("#EFD3CC");
-    // nobody but the owner is drawn in the owner's pastel, whatever their id
+    expect(colour(before, beam.id)).toBeDefined();
+    expect(colour(after, beam.id)).toBe(colour(before, beam.id));
+    expect(colour(before, mint.id)).toBe(colour(view(props()), mint.id));
+    expect(colour(before, "owner")).toBe(OWNER_LOOK.ground);
+    // a round face is a circle, never the members' rounded square, and wears nothing
+    expect(before).toMatch(/data-person="owner"[^>]*><svg[^>]*><defs><clipPath id="[^"]+"><circle cx="256" cy="256" r="256"\/>/);
+    // nobody but the owner is drawn in the owner's colour, whatever their id
     for (const id of ["a", "helper-mint", "inv-beam", "practice-helper-mint", "practice-invite-beam", "x".repeat(300), ""]) {
-      expect(toneOf(id), id).toBe(toneOf(id));
-      expect(toneOf(id), id).toBeGreaterThanOrEqual(1);
-      expect(toneOf(id), id).toBeLessThan(5);
+      expect(personFace(id), id).toEqual(personFace(id));
+      expect(personFace(id).ground, id).not.toBe(OWNER_LOOK.ground);
     }
-    for (let n = 0; n < 500; n += 1) expect(toneOf(`helper-${n}`), String(n)).not.toBe(0);
   });
 
   it("marks the helper who covers while the cover is in force, and not once it is over", () => {
