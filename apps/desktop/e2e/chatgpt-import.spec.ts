@@ -9,7 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { exportZip, FIXTURE } from "../src/chatgpt/testExport";
-import { openSettings } from "./start";
+import { openMore, openSettings } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 
@@ -93,6 +93,11 @@ test("a file that is not an export is refused with its reason, and nothing is ad
 });
 
 test("what ChatGPT remembers is pasted, checked line by line, and kept in what the team knows", async ({ page }) => {
+  // The suite's mock bridge has no memory ops, so this test runs on the app's own runtime, where Practice keeps what the
+  // team knows, as memory-routines.spec.ts does (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts).
+  await page.addInitScript(() => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+  });
   await setup(page);
   await openSettings(page, "general");
   await page.getByTestId("set-chatgpt-memory-open").click();
@@ -104,6 +109,8 @@ test("what ChatGPT remembers is pasted, checked line by line, and kept in what t
   await expect(page.getByTestId("gpt-mem")).toHaveAttribute("data-step", "done");
   await expect(page.getByTestId("gpt-mem-saved")).toHaveText("2 things kept.");
   await page.getByTestId("gpt-mem-close").click();
-  await page.getByTestId("menu-customize").click();
-  await expect(page.getByText("Prefers short, plain answers")).toBeVisible();
+  // Customize is in the sidebar's More since item 323
+  await openMore(page, "customize");
+  await expect(page.getByTestId("memory-known")).toContainText("Prefers short, plain answers");
+  await expect(page.getByTestId("memory-known")).toContainText("Runs a small bakery");
 });
