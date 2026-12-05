@@ -157,6 +157,33 @@ describe("a month of the books, asked, approved once and sent once", () => {
     holdsNoToken(world.logged.join("\n"));
   });
 
+  it("keeps Ton's open ask answerable while Ton is paused alone, and starts nothing new for Ton until resumed", async () => {
+    // The redesign's "Pause or remove one member": pausing one member holds what it would start, and never answers or
+    // cancels what it already asked.
+    const { shop, owner } = await readyShop();
+    const month = lastMonth();
+    await paidIn(shop, month, [{ orderRef: "SP-9", amountSatang: 25_000 }]);
+    const asked = await askBooks(owner, month);
+    expect(asked.body.outcome).toBe("asked");
+
+    const paused = await sendJson<{ team: { pausedMembers?: Record<string, string> } }>("/v1/team/member/pause",
+      { method: "POST", headers: owner.headers, body: { member: "ton" } });
+    expect(paused.status).toBe(200);
+    expect(Object.keys(paused.body.team.pausedMembers ?? {})).toEqual(["ton"]);
+    expect(await askBooks(owner, month)).toEqual({ status: 409, body: { error: "member_paused" } });
+
+    // The ask is still open, unchanged, and the owner's yes still sends it once.
+    const [listed] = await openApprovals(owner.headers);
+    expect(listed?.record).toMatchObject({ status: "pending", request: { id: asked.body.requestId, revision: 1 } });
+    expect(await decide(owner.headers, asked.body.requestId!)).toMatchObject({ status: 200,
+      body: { result: { ok: true }, action: "confirmed" } });
+    expect(world.google.appends()).toHaveLength(1);
+
+    expect((await sendJson("/v1/team/member/resume", { method: "POST", headers: owner.headers, body: { member: "ton" } }))
+      .status).toBe(200);
+    expect((await askBooks(owner, month)).body.outcome).toBe("asked");
+  });
+
   it("makes the sheet once, for two asks in a row and for two at once, and again only when it is gone", async () => {
     const { shop, owner } = await readyShop();
     const month = lastMonth();

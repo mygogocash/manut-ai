@@ -47,6 +47,8 @@ const API_AUDIT_ACTIONS = [
   "team.resumed",
   "team.member_added",
   "team.member_removed",
+  "team.member_paused",
+  "team.member_resumed",
   "template.applied",
   "question.answered",
   "invite.created",

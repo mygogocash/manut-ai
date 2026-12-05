@@ -18,7 +18,7 @@ import type { JobFlags, JobFlowEnv } from "./job-flow";
 import type { ModelProvider } from "./model-provider";
 import { callerOf, hasExactly, ownerActor, readShop, type PeopleEnv } from "./people";
 import { readRoutines } from "./routine-setup";
-import { memberOn } from "./routine-store";
+import { heldFor } from "./routine-store";
 import { jobToRedo, runWorker } from "./workers";
 
 export type JobsRedoEnv = JobFlowEnv & PeopleEnv;
@@ -94,12 +94,12 @@ export async function jobsRedoRoute(request: Request, url: URL, env: JobsRedoEnv
     return json({ error: "not_redoable" }, 409);
   }
 
-  // Pause everyone, and a member the shop's template left off, start nothing new, as the operator's start and the owner's ask
-  // for the books keep it. A team that cannot be read starts nothing either.
+  // Pause everyone, a member the shop's template left off, and a member paused alone start nothing new (`heldFor`), as
+  // the operator's start and the owner's ask for the books keep it. A team that cannot be read starts nothing either.
   const routines = await readRoutines(env, tenant);
   if (!routines) return json({ error: "unavailable" }, 503);
-  if (routines.team.paused) return json({ error: "team_paused" }, 409);
-  if (!memberOn(routines.team, entry.member)) return json({ error: "member_off" }, 409);
+  const held = heldFor(routines.team, entry.member);
+  if (held) return json({ error: held }, 409);
 
   const run = await runWorker(env, { tenant, member: entry.member, job, startedBy: ownerActor(caller),
     again: { taskId, day, note } }, { flags: options.flags, ...(options.provider ? { provider: options.provider } : {}) });

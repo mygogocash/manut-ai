@@ -460,6 +460,16 @@ describe("POST /v1/admin/workers/run", () => {
     expect((await admin("POST", "/v1/admin/workers/run", { tenant: paused.tenant, member: "pim", job: post })).status)
       .toBe(200);
 
+    // A member the owner paused alone starts nothing new, and the others still do.
+    const one = await shop();
+    expect((await routines(one, "/routines/team/member", { member: "pim", paused: true, nowMs: Date.now() })).status)
+      .toBe(200);
+    expect(await admin("POST", "/v1/admin/workers/run", { tenant: one.tenant, member: "pim", job: post }))
+      .toEqual({ status: 409, body: { error: "member_paused" } });
+    expect(await indexed(one)).toEqual([]);
+    expect((await admin("POST", "/v1/admin/workers/run", { tenant: one.tenant, member: "ton",
+      job: { kind: "daily_summary" } })).status).toBe(200);
+
     // A shop with Nam alone on its team takes no job from Pim. Members are the owner's to add and remove (item 237e), so the
     // record is written here as the owner's removals would leave it.
     const narrow = await shop();

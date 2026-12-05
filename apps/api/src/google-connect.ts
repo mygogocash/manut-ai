@@ -57,7 +57,7 @@ import {
 } from "./people";
 import type { OwnerSessionCheck } from "./people-store";
 import { readRoutines } from "./routine-setup";
-import { memberOn } from "./routine-store";
+import { heldFor } from "./routine-store";
 import type { SheetRef } from "./google-vault";
 import { credStub } from "./tenant-data";
 import { runWorker } from "./workers";
@@ -353,16 +353,16 @@ async function disconnect(env: GoogleRouteEnv, caller: Extract<Caller, { role: "
 // ---------------------------------------------------------------------------
 
 /// `POST /v1/google/books` with exactly `{ month }`: the owner asks Ton to append that month of the books. It runs Ton's
-/// job as the operator's start does (`runWorker`), with the same rule for Pause everyone and a member the shop's
-/// template left off, and the owner named as starting it. The answer is the run's: `asked` with the request, `done`
-/// with a practice draft, or why it failed.
+/// job as the operator's start does (`runWorker`), with the same rule (`heldFor`) for Pause everyone, a member the
+/// shop's template left off and a member paused alone, and the owner named as starting it. The answer is the run's:
+/// `asked` with the request, `done` with a practice draft, or why it failed.
 async function books(env: GoogleRouteEnv, caller: Extract<Caller, { role: "owner" }>, month: unknown,
   options: GoogleRouteOptions): Promise<Response> {
   if (!isBooksMonth(month)) return json({ error: "invalid_month" }, 400);
   const routines = await readRoutines(env, caller.shop);
   if (!routines) return json({ error: "unavailable" }, 503);
-  if (routines.team.paused) return json({ error: "team_paused" }, 409);
-  if (!memberOn(routines.team, "ton")) return json({ error: "member_off" }, 409);
+  const held = heldFor(routines.team, "ton");
+  if (held) return json({ error: held }, 409);
   const run = await runWorker(env, { tenant: caller.shop, member: "ton", job: { kind: "books_sheet", month },
     startedBy: ownerActor(caller) }, { flags: options.flags, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
   if (!run.ok) return json({ error: run.error, ...(run.feature ? { feature: run.feature } : {}) }, run.status);
