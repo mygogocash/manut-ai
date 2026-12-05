@@ -1,0 +1,36 @@
+export const phone = {
+  // The iPhone app's frame (item 330; docs/design/redesign/flows/machines.md, "Chat on the phone" and "Approve on the
+  // phone"): the top bar, the drawer, the pages it opens and the approval's sheet. The app shows English today, as its
+  // other pages do (docs/ios-design.md, question 11); the other languages carry the same meaning for when it follows the
+  // phone's language. The flow's Thai words wait for item 334 (docs/decisions/330-redesign-phone.md).
+  // the top bar and the drawer
+  "phone.menu": "Menu",
+  "phone.closeMenu": "Close the menu",
+  "phone.newChat": "New chat",
+  "phone.manut": "Manut",
+  "phone.needsYou": "Needs you",
+  "phone.needsYouCount": "Needs you, {count} waiting",
+  "phone.more": "More",
+  "phone.today": "Today",
+  "phone.yesterday": "Yesterday",
+  "phone.earlier": "Earlier",
+  "phone.onMachine": "On {machine}",
+  "phone.practice": "Practice",
+  "phone.practiceNote": "Practice: a pretend Mac. Nothing leaves this phone.",
+  // Manut's page: the greeting by the shop's clock, what waits, and three chats to pick up
+  "phone.morning": "Good morning",
+  "phone.afternoon": "Good afternoon",
+  "phone.evening": "Good evening",
+  "phone.waitingOne": "One thing is waiting for you.",
+  "phone.waitingMany": "{count} things are waiting for you.",
+  "phone.allClear": "Nothing needs you",
+  "phone.allClearBody": "When the team asks before it does something, the ask shows here.",
+  "phone.recent": "Recent chats",
+  // the chat: the box, which on this phone only watches and answers, and a long message folded
+  "phone.boxLocked": "Send messages from your Mac. This phone watches and answers.",
+  "phone.showAll": "Show all",
+  "phone.showLess": "Show less",
+  "phone.backOnline": "Back online.",
+  // the approval's sheet: closing it is not an answer
+  "phone.answerLater": "Answer later",
+};

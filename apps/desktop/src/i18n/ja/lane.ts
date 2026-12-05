@@ -280,6 +280,20 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.show.diff": "Diff を表示",
   "lane.show.preview": "プレビューを表示",
   "lane.show.tests": "テストを表示",
+  // item 256: a lane's folder from its own row, several at once, and a note when a closed lane's folder is kept
+  "lane.folder.remove": "Remove this lane's folder…",
+  "lane.folder.gone": "The folder is removed. This chat stays listed, but it has no folder to work in now.",
+  "lane.folder.unread": "Could not read the folder: {error}",
+  "lane.kept.pick": "Pick the folder for {branch}",
+  "lane.kept.removePicked": "Remove {n} picked folders…",
+  "lane.kept.batchConfirm": "Remove Kit's folders for {n} lanes?",
+  "lane.kept.batchBranches": "The branches stay, with their commits.",
+  "lane.kept.batchDone": "Removed {n} folders.",
+  "lane.kept.batchLeft": "{n} stayed: what is in them changed since, or git would not take them. Look at them again.",
+  "lane.kept.batchClose": "Close",
+  "lane.kept.closedNote": "Kit's folder for {branch} is kept.",
+  "lane.kept.closedWhere": "It is listed on the Code page under Kit's folders kept.",
+  "lane.kept.dismiss": "Dismiss",
   // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
   "lane.pane.viewHint": "オーナーに表示されるのはKitのメモだけです。開発者にはDiff、プレビュー、テストも表示されます。",
   "lane.pane.viewLink": "表示する内容を設定で変更",
@@ -311,4 +325,8 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.owner.wait.unknown": "ホストが使える状態だと言うのを待っています",
   "lane.owner.whoOpen": "リポジトリを見られる人は全員このリクエストを見られます。",
   "lane.owner.whoMerge": "リポジトリを見られる人は全員これを見られます。変更は {base} に入り、そこから公開されることがあります。",
+  "lane.fix": "Ask Kit to fix it",
+  "lane.fixTip": "Send Kit a message to look at the failing check. Anything it then pushes asks you first.",
+  "lane.fixAsk": "The checks on pull request #{n} failed. Please read what failed, fix it, and tell me what you changed.",
+  "lane.free": "Costs nothing from the AI budget."
 };

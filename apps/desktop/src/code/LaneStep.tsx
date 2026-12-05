@@ -15,6 +15,7 @@
 // button and the request's state into the header's slot through a portal, since the session view draws one header for every kind of
 // session. `LaneHeadTags` draws the branch and the state in the header itself, read as the Lanes band reads a row (Lanes.tsx).
 // `LaneStepView` and `LaneHeadTagsView` take everything as props, so a test can draw each state.
+import { Button } from "@manut/ui-kit";
 import { RequestStackChip } from "../tasks/StackChip";
 import "./lanestep.css";
 import { createPortal } from "react-dom";
@@ -30,7 +31,8 @@ import { changedFiles } from "./changes";
 import type { Say } from "./command";
 import { testState, type LaneStatus } from "./lane";
 import { HEAD_TAGGED, laneMarkOf, markWords } from "./laneMark";
-import { branchTitle, laneRowOf, type LaneBranchTag } from "./Lanes";
+import { BranchName, laneRowOf, type LaneBranchTag } from "./Lanes";
+import { LaneTag } from "./LaneTag";
 import { laneOf, useLanesVersion } from "./laneStore";
 import { flowProps, ReviewView, useReviewFlow, type ReviewFlow } from "./Review";
 import { OwnerStepView, OwnerWho, useOwnerClock, useOwnerRead } from "./ownerButton";
@@ -133,17 +135,18 @@ export function LaneStepView({ next, open = false, onPress, onPull }: LaneStepVi
         </span>
       )}
       {button && (
-        <button
-          type="button"
-          className="btn dark ss-step-btn"
+        // the lane's one action: the kit's primary, which never gives way in the header (lanestep.css `.ss-step-btn`)
+        <Button
+          kind="primary"
+          className="ss-step-btn"
           aria-expanded={open}
           onClick={() => onPress(button)}
           title={t(button === "merge" ? "review.merge.startTip" : "review.startTip")}
-          data-testid="lane-step-button"
+          testId="lane-step-button"
           data-step={button}
         >
           {t(button === "merge" ? "prs.merge" : "review.start")}
-        </button>
+        </Button>
       )}
     </>
   );
@@ -236,15 +239,11 @@ export function LaneHeadTagsView({ branch, status, passed, line }: LaneHeadTagsV
   const tag = laneMarkOf(status, false, null, passed);
   return (
     <span className="ss-head-lane" data-testid="lane-head">
-      {branch && (
-        <span className="tag mono" title={branchTitle(branch)} data-testid="lane-head-branch" data-kind={branch.kind}>
-          {branch.name}
-        </span>
-      )}
+      {branch && <BranchName branch={branch} testId="lane-head-branch" />}
       {tagged && (
-        <span className={`tag ${tag.tone}`.trim()} title={line ? t(line.key, line.vars) : undefined} data-testid="lane-head-state" data-status={status} data-tone={tag.tone || "plain"}>
+        <LaneTag tone={tag.tone} testId="lane-head-state" status={status} title={line ? t(line.key, line.vars) : undefined}>
           {markWords(tag)}
-        </span>
+        </LaneTag>
       )}
     </span>
   );

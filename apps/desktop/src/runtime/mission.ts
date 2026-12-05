@@ -7,6 +7,19 @@
 // runtime that has no cost for a step says `null` and the page shows no cost. Times are seconds since the epoch, as
 // everywhere in the protocol. Money is integer satang, never a float.
 
+import type { Key } from "../i18n";
+import type { RemovalApproval } from "./removalIntent";
+
+/** The members a shop's owner can add to the team, each from its template (item 237e; `@manut/shop-templates`' members past
+ *  Buddy, who always leads, and apps/api's workers): the name each goes by and what each does, in the onboarding's words. Kit
+ *  has no job in a shop yet, so it is not offered. The connected runtime names its members from here, and the Team page offers
+ *  the ones not on the team. */
+export const MEMBER_TEMPLATES: Readonly<Record<string, { name: string; role: Key }>> = {
+  nam: { name: "Nam", role: "onb.team.sales" },
+  pim: { name: "Pim", role: "onb.team.content" },
+  ton: { name: "Ton", role: "onb.team.books" },
+};
+
 /** The member's name that stands for the shop's owner in the activity log ("You"). No member can be called this. */
 export const OWNER = "you";
 
@@ -137,6 +150,10 @@ export interface TeamState {
    *  team's routines skip their runs and nothing else changes (apps/api's Pause everyone): a job already running finishes,
    *  `running` is the jobs running now, and a request in Needs you keeps its own expiry. */
   holds?: "team" | "routines";
+  /** The members the owner can add to the team from their templates, not on it yet (item 237e: the owner, 4 Dec 2026, "just
+   *  make it as template to let user spawn so not prebuilt for them"). Present only where the runtime lets the owner choose the
+   *  team (`team.add`, and removal through the shared removal approval); absent in Practice, whose sample team is fixed. */
+  templates?: string[];
 }
 
 /** What a list of the shop's work (`jobs.list`, `activity.list`) says about the work it does not hold: `more` when the shop has
@@ -165,4 +182,12 @@ export interface MissionOps {
   /** Stops every member at the next safe point and starts nothing new. Unsends nothing, takes no page offline. */
   "team.pause": { params: Record<string, never>; result: TeamState };
   "team.resume": { params: Record<string, never>; result: TeamState };
+  /** Adds a member to the viewed shop's team from its template (one of `TeamState.templates`). It sends, posts, pays and deletes
+   *  nothing, so it asks nothing; the member's own work still asks first. */
+  "team.add": { params: { member: string }; result: TeamState };
+  /** Opens the shared removal approval for exactly this member; `team.removalDecision` settles it once, and `team.remove`
+   *  takes the member off only with that yes, consumed in the same write. Nothing of the member's is deleted. */
+  "team.removal": { params: { member: string }; result: RemovalApproval };
+  "team.removalDecision": { params: { approval: RemovalApproval; approve: boolean }; result: Record<string, never> };
+  "team.remove": { params: { member: string; approval: string }; result: TeamState };
 }

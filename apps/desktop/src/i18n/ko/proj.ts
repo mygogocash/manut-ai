@@ -4,6 +4,7 @@ export const proj: Record<keyof typeof en, string> = {
   // New project on the Code page (item 100b, code/NewProject.tsx)
   "proj.new": "새 프로젝트",
   "proj.newTip": "git을 시작한 새 폴더를 만들고 여기에 표시합니다",
+  "proj.hold": "새 프로젝트가 아직 GitHub에서 작업 중입니다. 끝나면 닫을 수 있습니다.",
   "proj.folder": "폴더",
   "proj.folderHint": "홈 폴더 안의 새 폴더 또는 빈 폴더입니다. 그 안에서 git을 시작하고 다른 것은 추가하지 않습니다.",
   "proj.choose": "선택…",

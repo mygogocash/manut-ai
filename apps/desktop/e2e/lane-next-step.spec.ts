@@ -159,6 +159,38 @@ test("with no pull request the top bar names Put up for review, and its press op
   await expect(head(page).getByTestId("lane-step-pull")).toHaveText(/^#\d+$/);
 });
 
+test("with titles on, Suggest in the draft fills the title and description to be read, and asks nothing", async ({ page }) => {
+  await setup(page, []);
+  // Settings › General › Titles and words, turned on as the person does; the stand-in model's words are staged
+  await page.addInitScript(() => {
+    localStorage.setItem("manut.titleModel", JSON.stringify({ on: true, model: "", effort: "" }));
+    (window as any).__manutTitleRun = { title: "Add a PromptPay QR", body: "Shows the QR at checkout.\n\nTested by hand." };
+  });
+  await page.goto("/");
+  await laneOpen(page);
+  await button(page).click();
+  await expect(panel(page).getByTestId("review-draft")).toBeVisible();
+  await expect(panel(page).getByTestId("review-title")).toHaveValue("Work in this lane");
+  await panel(page).getByTestId("review-suggest").click();
+  await expect(panel(page).getByTestId("review-title")).toHaveValue("Add a PromptPay QR");
+  await expect(panel(page).getByTestId("review-body")).toHaveValue("Shows the QR at checkout.\n\nTested by hand.");
+  // the words are the person's to read and change: the draft is still a draft, and the one ask has not been made
+  await expect(panel(page).getByTestId("review-draft")).toBeVisible();
+  await expect(panel(page).getByTestId("review-ask")).toHaveCount(0);
+  // With titles on, the lane's chat also writes its own title after its first answer (purpose "title"), so only the runs for a
+  // pull request's words are Suggest's: it made exactly one.
+  const runs = await page.evaluate(() => ((window as unknown as { __manutSessionCalls?: { op: string; purpose?: string }[] }).__manutSessionCalls ?? []).filter((c) => c.op === "title.run").map((c) => c.purpose));
+  expect(runs.filter((p) => p === "pull")).toHaveLength(1);
+  expect(await count(page, "review.ask")).toBe(0);
+  expect(await count(page, "review.settle")).toBe(0);
+  // a failed run says why and keeps the person's own words
+  await panel(page).getByTestId("review-title").fill("My own title");
+  await page.evaluate(() => ((window as any).__manutTitleRun = { error: "offline" }));
+  await panel(page).getByTestId("review-suggest").click();
+  await expect(panel(page).getByTestId("review-why")).toBeVisible();
+  await expect(panel(page).getByTestId("review-title")).toHaveValue("My own title");
+});
+
 test("with its request open the top bar names Merge with the request's checks and review beside it, and its press opens the merge's one ask", async ({ page }) => {
   await setup(page, [PULL()]);
   await laneOpen(page);
