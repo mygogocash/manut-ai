@@ -93,6 +93,14 @@
   position: relative;
   z-index: 1;
 }
+/* A customer's message or a draft reply (item 306): the reading face at 15px on the --soft ground with a rule at its left, as a
+   quote; a command keeps the mono face above. */
+.mpage .need code.act.quote {
+  font-family: var(--font-read);
+  font-size: var(--fs-15);
+  line-height: 1.55;
+  border-left: 3px solid var(--line-strong);
+}
 /* A browser write's sentence, whole, as its card shows it (cards.css .card-cmd.whole). */
 .mpage .need code.act.whole {
   max-height: none;

@@ -275,7 +275,10 @@ describe("writing", () => {
     // Every other write of theirs says it is not yet.
     const noShop = (op: string) => (op.startsWith("memory.") ? t("memory.err.noShop") : op === "chat.send" || op === "chat.attach" || op === "thread.create" ? t("rt.chat.noShop") : t("routines.err.noShop"));
     const shopOnly = (op: string) => op.startsWith("memory.") || op === "routine.create" || op.startsWith("routine.remov") || op === "chat.send" || op === "chat.attach" || op === "thread.create";
-    for (const op of WRITE_OPS.filter((op) => op !== "approval.respond" && op !== "clarify.respond"))
+    // A steer is the one write Connected answers without the API (item 238g): a job is one model call, so there is no turn to steer, and
+    // it says `rejected` so the app sends the held message as the next one. Nothing is sent to the API for it either.
+    expect(await req("chat.steer", { bot: "buddy", text: "and this" })).toEqual({ status: "rejected" });
+    for (const op of WRITE_OPS.filter((op) => op !== "approval.respond" && op !== "clarify.respond" && op !== "chat.steer"))
       expect(await refusal(req(op, { bot: "buddy", request_id: "action-1@1", choice: "once", text: "hi", job: "sched-1", shop: null, fact: "f1", routine: "sched-1", name: "Remind me", action: "draft", trigger: { kind: "daily", at: "15:00" } })), op).toEqual(
         shopOnly(op) ? { code: "no_shop", message: noShop(op) } : { code: "not_yet", message: t("rt.notYet") },
       );

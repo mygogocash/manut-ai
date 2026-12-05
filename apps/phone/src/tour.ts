@@ -6,7 +6,7 @@
 // shell's `spike` feature has: the app people install has neither.
 import { invoke } from "@tauri-apps/api/core";
 import type { AppStrings } from "../../web/src/app/strings";
-import { TABLET } from "./frame/hooks";
+import { TABLET } from "@manut/mobile-ui/frame";
 import type { PhoneWords } from "./strings";
 
 const say = (line: string) => invoke("spike_report", { line: `MANUT_TOUR ${line}` }).catch(() => undefined);
@@ -46,7 +46,7 @@ function type(input: HTMLInputElement, text: string): void {
 }
 
 /** Brings the drawer's rows within reach. A phone slides the drawer over the page, by the menu button; a tablet keeps it open
- *  beside the page (frame/hooks.ts `TABLET`, the same query the frame asks), so there is no button to press and no `data-open`
+ *  beside the page (@manut/mobile-ui's frame/hooks.ts `TABLET`, the same query the frame asks), so there is no button to press and no `data-open`
  *  to wait for, and waiting for them is how the iPad's tour failed at its first stop in the drawer. */
 export async function openDrawer(root: ParentNode): Promise<void> {
   if (typeof matchMedia === "function" && matchMedia(TABLET).matches) {

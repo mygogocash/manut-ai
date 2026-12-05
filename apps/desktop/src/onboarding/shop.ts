@@ -11,9 +11,22 @@ import { t } from "../i18n";
 export const SHOP_KEY = "manut.shop";
 
 /** The places the design canvas's setup offers (Onboarding.dc.html), in its order. */
-export const CHANNELS = ["line", "shopee", "lazada", "facebook", "instagram"] as const;
+export const CHANNELS = ["line", "facebook", "instagram", "shopee", "lazada", "inperson"] as const;
 export type Channel = (typeof CHANNELS)[number];
 const isChannel = (v: unknown): v is Channel => (CHANNELS as readonly unknown[]).includes(v);
+
+/** What the person does, as the first run's chips offer it (item 329): any number, none required. Manut uses them to
+ *  suggest its first starter cards. */
+export const DOES = ["products", "service", "food", "content", "other"] as const;
+export type Does = (typeof DOES)[number];
+
+/** The most characters a workspace name has (the flow's "Names are 1 to 40 characters"). */
+export const NAME_LIMIT = 40;
+
+/** `list` with `item` added in `order`'s order, or taken out when it was already there. */
+export function toggleIn<T>(order: readonly T[], list: readonly T[], item: T): T[] {
+  return list.includes(item) ? list.filter((x) => x !== item) : order.filter((x) => x === item || list.includes(x));
+}
 
 export interface ShopProfile {
   /** What the person wants to be called; "" when they did not say. */
@@ -22,17 +35,19 @@ export interface ShopProfile {
   shop: string;
   /** What the shop sells, in one line; "" when not given. */
   sells: string;
-  /** Where the shop sells, in the canvas's order. */
+  /** What the person does (the first run's chips), in `DOES` order. */
+  does: Does[];
+  /** Where people write to them, in the canvas's order. */
   places: Channel[];
   /** The channel that matters most, always one of `places`; null until it is picked. */
   main: Channel | null;
 }
 
-export const EMPTY_SHOP: ShopProfile = { person: "", shop: "", sells: "", places: [], main: null };
+export const EMPTY_SHOP: ShopProfile = { person: "", shop: "", sells: "", does: [], places: [], main: null };
 
 /** The most each field keeps, in characters. A name or a line of what the shop sells fits well inside these; the limits
  *  only stop a pasted page from filling the account row and the stored copy. */
-export const SHOP_LIMITS = { person: 60, shop: 80, sells: 160 } as const;
+export const SHOP_LIMITS = { person: 60, shop: NAME_LIMIT, sells: 160 } as const;
 
 /** At most `max` characters, cut between characters: a cut by UTF-16 units would split an emoji in half. */
 export function cut(s: string, max: number): string {
@@ -65,6 +80,7 @@ export function cleanShop(v: unknown): ShopProfile {
     person: words(o.person, SHOP_LIMITS.person),
     shop: words(o.shop, SHOP_LIMITS.shop),
     sells: words(o.sells, SHOP_LIMITS.sells),
+    does: DOES.filter((d) => Array.isArray(o.does) && o.does.includes(d)),
     places,
     main: keepMain(places, isChannel(o.main) ? o.main : null),
   };
