@@ -40,6 +40,8 @@ import { getHost } from "../sessions/host";
 import type { SessionRec } from "../sessions/agents";
 import { OPEN_FILES, type DiffFolds } from "./viewedDiff";
 import type { Current, Scope } from "./paneReview";
+import { CommitWords } from "./CommitWords";
+import { titlesFor, useTitleModel } from "../lib/titleModel";
 import { useLaneFolderRead, useLaneReview } from "./useLaneFolder";
 import { laneTests, type LaneTests } from "./lane";
 import { laneOf, useLanesVersion } from "./laneStore";
@@ -97,6 +99,7 @@ export interface LanePaneProps {
    *  events, whose paths name no folder. */
   open?: PaneDiffProps["open"];
   openFailed?: PaneDiffProps["openFailed"];
+  commitWords?: PaneDiffProps["commitWords"];
   /** What this session started that still runs (running/SessionRunning.tsx, item 270), above whichever view is open: it draws
    *  nothing while the session has no command. */
   running?: ReactNode;
@@ -193,7 +196,7 @@ function TestsPane({ tests, time, outputOpen, onOutputOpen }: { tests: LaneTests
 const NONE: Current = { key: null, was: 0 };
 const nothing = () => undefined;
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, running, onSettings }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, onSettings }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
@@ -221,7 +224,7 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
         )}
       </p>
       <div className="lp-view" data-testid={`lane-view-${view}`}>
-        {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} open={open} openFailed={openFailed} />}
+        {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} open={open} openFailed={openFailed} commitWords={commitWords} />}
         {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} />}
         {view === "files" && filePane}
         {view === "tests" && <TestsPane tests={tests} time={time} outputOpen={outputOpen} onOutputOpen={onOutputOpen} />}
@@ -294,6 +297,9 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   const editorFolder = folder ? (folder.root ?? (laneDir ? (worktree ?? laneDir) : null)) : null;
   const editorChoice = useEditorChoice(editorHost, editorFolder);
   const openLine = useOpenLine(editorChoice && editorFolder ? { host: editorHost, folder: editorFolder, name: editorChoice.label } : undefined);
+  // A commit message is proposed only for a lane (its worktree), only while the person has titles on (item 262).
+  const titleSettings = useTitleModel();
+  const commitWords: PaneDiffProps["commitWords"] = worktree && laneDir && titlesFor("claude", titleSettings) ? (files) => <CommitWords key={worktree} host={editorHost} worktree={worktree} files={files} /> : undefined;
   const scopes: PaneScopes | null = folder
     ? {
         scope,
@@ -362,6 +368,7 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       read={folderRead}
       open={openLine.open}
       openFailed={openLine.failed}
+      commitWords={commitWords}
       running={<SessionRunning chatKey={chatKey} />}
       onSettings={openCodeSettings}
     />
