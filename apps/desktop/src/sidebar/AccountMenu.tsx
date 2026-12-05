@@ -13,6 +13,7 @@ import { isMacHere, type KeyAction } from "../app/keys";
 import { Icon, type IconName } from "../ui/icons";
 import { KeyCaps } from "../ui/KeyCaps";
 import { SidePop } from "./SidePop";
+import { accountName, UpdateDot, useUpdateReady } from "./UpdateDot";
 
 export interface AccountMenuProps {
   /** Who the row names, and the initial in its circle (onboarding/shop.ts `accountLabel`). */
@@ -121,12 +122,14 @@ function AccountItems({ p, close }: { p: AccountMenuProps; close: (back?: boolea
 }
 
 export function AccountMenu(p: AccountMenuProps) {
+  // a quiet dot after the name, and "update ready" in its name, while a version is ready (UpdateDot.tsx, item 326)
+  const ready = useUpdateReady();
   return (
     <SidePop
       className="acct"
       // the row's own test id from when it opened Settings in one press, so what names or measures the row still finds it
       testId="nav-settings"
-      label={t("menu.accountLabel", { name: p.account.name })}
+      label={accountName(t("menu.accountLabel", { name: p.account.name }), ready)}
       current={p.settings}
       menuLabel={t("menu.account")}
       menuTestId="acct-menu"
@@ -138,6 +141,7 @@ export function AccountMenu(p: AccountMenuProps) {
             {p.account.initial}
           </span>
           <span className="acct-n">{p.account.name}</span>
+          <UpdateDot ready={ready} />
         </>
       }
     >

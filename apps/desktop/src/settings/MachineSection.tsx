@@ -52,7 +52,7 @@ export function MachineView({ snapshot, onSwitch, onAccept, onCancel, onRead }: 
     </div>
     {busy && <p className="st-note" role="status">{t("machine.saving")}</p>}
     {failed && <p className="st-note" role="alert">{t("machine.failed")} <button type="button" className="btn" onClick={onRead}>{t("machine.refresh")}</button></p>}
-    {consenting && <div className="rm-card rm-consent" role="dialog" aria-modal="false" aria-labelledby="machine-consent-title" data-testid="machine-consent" onKeyDown={(event) => { if (event.key === "Escape") onCancel(); }}>
+    {consenting && <div className="rm-card rm-consent" role="dialog" aria-modal="false" aria-labelledby="machine-consent-title" data-testid="machine-consent" onKeyDown={(event) => { if (event.key !== "Escape") return; event.preventDefault(); onCancel(); }}>
       <h3 id="machine-consent-title">{t("machine.consent.title")}</h3>
       <ul>{consentPoints(status?.helper).map((key) => <li key={key}>{t(key)}</li>)}</ul>
       <div className="rm-acts">
