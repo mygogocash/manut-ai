@@ -317,7 +317,7 @@ test.describe("Home's box is the chat's own", () => {
     });
   }
 
-  test("a Home box opened again before the send failed is handed the file's words, and its next edit keeps them", async ({ page }) => {
+  test("a Home box opened again before the send failed is handed the file's words, whole, in front of what it holds, and its next edit keeps them", async ({ page }) => {
     await pickMode(page, "make");
     await pasteAsFile(page);
     await homeAsk(page).fill("Summarise it");
@@ -330,14 +330,35 @@ test.describe("Home's box is the chat's own", () => {
     await homeOpen(page);
     await expect(homeAsk(page)).toHaveValue("Summarise it");
     await release(page, "newThread");
-    // the send was refused: that box is handed the file's words in front of what it holds, and says the end of them was left out
-    await expect(homeAsk(page)).toHaveValue(/^a{19986}\n\nSummarise it$/);
-    await expect(box(page).getByTestId("composer-left-out")).toHaveText("Your text was too long to keep as a draft, so the end of it was left out.");
-    // the next edit is written to the draft with the words in it, and not over them
-    await homeAsk(page).press("Backspace");
-    await expect(homeAsk(page)).toHaveValue(/^a{19986}\n\nSummarise i$/);
-    await expect.poll(async () => (await homeDraft(page)).length).toBe(19_999);
+    // the send was refused: that box is handed the file's words, none cut, in front of what it holds. They are past the limit by
+    // themselves, as they were when they were made a file, so the box is over it and offers the file again; no line says words were left out
+    await expect(homeAsk(page)).toHaveValue(/^a{20001}\n\nSummarise it$/);
+    await expect(box(page).getByTestId("composer-too-long")).toBeVisible();
+    await expect(box(page).getByTestId("composer-as-file")).toBeVisible();
     await expect(box(page).getByTestId("composer-left-out")).toHaveCount(0);
+    // the next edit keeps them: the box writes what it holds as its draft, and does not write what it read when it opened over them
+    await homeAsk(page).press("Backspace");
+    await expect(homeAsk(page)).toHaveValue(/^a{20001}\n\nSummarise i$/);
+    await expect.poll(async () => (await homeDraft(page)).length).toBe(20_000);
+  });
+
+  test("a paste past the limit that a Home box opened again took while the send was on its way is kept whole when the file's words come to it", async ({ page }) => {
+    await pickMode(page, "make");
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    await hold(page, "newThread", "refuse");
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    await openChat(page, "nam", "Nam");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    // a paste past the limit is kept whole in a box, though a draft holds 20,000 characters
+    await homeAsk(page).fill("b".repeat(30_000));
+    await expect(box(page).getByTestId("composer-too-long")).toBeVisible();
+    await release(page, "newThread");
+    // the words are put in front of it, and none of its 30,000 is cut to a draft's size
+    await expect(homeAsk(page)).toHaveValue(/^a{20001}\n\nb{30000}$/);
+    await expect.poll(async () => (await homeDraft(page)).length).toBe(20_000);
   });
 
   test("a Chat send whose picture cannot be attached opens no chat: Home keeps the words and the picture with the reason, until the same Send goes", async ({ page }) => {

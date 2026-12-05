@@ -23,9 +23,3 @@ export function listenInBox(key: string, say: Say): () => void {
 export function sayInBox(key: string, text: string): void {
   boxes.get(key)?.forEach((say) => say(text));
 }
-
-/** Whether a box is open for chat `key` now: the same list says it. A send that fails after its own box has gone asks, to hand the
- *  words it gives back to a box that has opened again since, which read its draft before they were in it (item 324). */
-export function boxIsOpen(key: string): boolean {
-  return boxes.has(key);
-}
