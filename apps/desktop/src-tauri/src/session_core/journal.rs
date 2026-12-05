@@ -1304,7 +1304,7 @@ mod tests {
 
     #[test]
     fn a_read_that_fails_is_not_taken_for_the_whole_file_and_a_folder_that_cannot_be_listed_is_told() {
-        let dir = temp("unreadable");
+        let dir = temp("unreadable-218");
         fs::create_dir_all(&dir).unwrap();
         // A directory opens but cannot be read, which is a read that fails at its first line.
         let (lines, _sealed, complete) = scan_lines(&dir);
@@ -1374,7 +1374,7 @@ mod tests {
 
     #[test]
     fn a_line_cut_inside_a_multi_byte_character_is_passed_over_and_the_lines_after_it_still_read() {
-        let dir = temp("utf8");
+        let dir = temp("utf8-218");
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("s3.jsonl");
         let mut bytes = format!("{}\n{}\n", json!({"journal": 1, "session": "s3", "started": "old"}), json!({"cursor": 1, "session": "s3", "seq": 1, "event": msg("kept")})).into_bytes();
