@@ -554,6 +554,7 @@ describe("every stylesheet under src/, as item 336's will be", () => {
     expect(all(kitMotionOnly)).toEqual([]);
     // a local token with a kit's name is the sheet's own time behind it, whether it is defined here or read from nowhere
     expect(kitMotionOnly(sheetOf(".a { --tr-tab: 600ms ease; transition: opacity var(--tr-tab) }"))).toHaveLength(2);
+    expect(kitMotionOnly(sheetOf(".a { --tr-private: .2s; transition: opacity var(--tr-private) }"))).not.toEqual([]);
     expect(kitMotionOnly(sheetOf(".a { transition: opacity var(--tr-hover) }"))).toEqual([]);
     // zero stops a move and is allowed; a time of its own is not
     expect(kitMotionOnly(sheetOf("@media (prefers-reduced-motion: reduce) { .a { transition-duration: 0s } .b { animation-duration: 0ms !important } }"))).toEqual([]);
@@ -584,6 +585,7 @@ describe("every stylesheet under src/, as item 336's will be", () => {
     expect(touchTargets(sheetOf(".pf button { min-height: var(--touch-undefined) }"))).toHaveLength(1);
     // a height counts only where it applies: another section's rule, or one behind a media query, does not cover this one
     expect(touchTargets(sheetOf(".toolbar button { min-height: 44px } .footer button { padding: 0 }"))).toHaveLength(1);
+    expect(touchTargets(sheetOf(".a button { color: red } .b button { min-height: 44px }"))).toHaveLength(1);
     expect(touchTargets(sheetOf("@media (min-width: 600px) { button { min-height: 44px } } .pf button { padding: 0 }"))).toHaveLength(1);
     // the used height is what counts: a max-height can shrink a tall height, and a sufficient min-height beats a smaller height or max
     expect(touchTargets(sheetOf("button { height: 44px; max-height: 20px; padding: 0; border: 0 }"))).toHaveLength(1);
