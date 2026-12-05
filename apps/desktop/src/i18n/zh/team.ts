@@ -70,7 +70,7 @@ export const team: Record<keyof typeof en, string> = {
   "team.members.restored": "{name} 回到团队了。",
   "team.undoFailed": "无法让 {name} 回来。你可以重新添加 {name}。",
   // pausing one member from its menu, or resuming it (the redesign's "Pause or remove one member")
-  "team.pauseOne.paused": "已暂停 {name}。在你恢复之前，{name} 不会开始新工作。{name} 已经提出的请求仍可在“需要你处理”中回答。",
+  "team.pauseOne.paused": "已暂停 {name}。{name} 会在下一个安全点停下，在你恢复之前不会开始新工作。{name} 已经提出的请求仍可在“需要你处理”中回答。",
   "team.pauseOne.resumed": "{name} 已恢复工作。",
   "team.pauseOne.failed": "无法暂停 {name}。{why}",
   "team.pauseOne.resumeFailed": "无法恢复 {name}。{why}",

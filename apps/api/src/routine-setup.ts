@@ -80,9 +80,12 @@ export function allowable(routine: Pick<StoredRoutine, "action" | "trigger">): b
   return routine.action === "reply" && trigger.kind === "window" && trigger.from > trigger.to;
 }
 
+/// `jobs` says what Pause everyone does to a job already running (item 239): it stops at its next safe point, unless a
+/// request it asked still waits for the owner (job-flow.ts `pausedStop`). The desktop reads it to choose the words its page
+/// says, so an API without it is read as one whose pause holds only the routines, and the page promises nothing more.
 /// `pausedMembers` is each member the owner paused alone, with when it began, and is left out while nobody is, so a team
 /// read is what it was before a member could be paused alone.
-export type TeamView = { paused: boolean; since: string | null; members: WorkerMember[];
+export type TeamView = { paused: boolean; since: string | null; members: WorkerMember[]; jobs: "safe_point";
   pausedMembers?: Partial<Record<WorkerMember, string>> };
 export type RoutinesView = { tenant: string; team: TeamView; routines: RoutineView[] };
 
@@ -142,6 +145,7 @@ function rulesOf(routine: StoredRoutine): Routine {
 
 export function teamView(team: Team): TeamView {
   return { paused: team.paused, since: team.since, members: team.members ? [...team.members] : [...WORKERS],
+    jobs: "safe_point",
     ...(team.pausedMembers && Object.keys(team.pausedMembers).length > 0 ? { pausedMembers: { ...team.pausedMembers } } : {}) };
 }
 

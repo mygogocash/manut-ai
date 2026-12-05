@@ -72,6 +72,9 @@ export interface ShopTeam {
   since: number | null;
   /** the members on, in the roster's order (`nam`, `pim`, `ton`), then any this build does not know, as written */
   members: string[];
+  /** true when the API says its pause stops a running job at its next safe point (`jobs: "safe_point"`, item 239). An API
+   *  that does not say so is read as one whose pause holds only the routines, so the page never promises more than it does. */
+  stopsJobs?: boolean;
   /** each member on the team the owner paused alone, with when it began (ms); absent while nobody is. The API leaves it out
    *  then too, and a read kept before a member could be paused alone has none. */
   pausedMembers?: Record<string, number>;
@@ -397,7 +400,8 @@ export function decodeTeam(json: unknown): ShopTeam | null {
   if (!team || typeof team.paused !== "boolean") return null;
   const members = membersOf(team.members);
   const pausedMembers = pausedOf(team.pausedMembers, members);
-  return { paused: team.paused, since: team.paused ? ms(team.since) : null, members, ...(pausedMembers ? { pausedMembers } : {}) };
+  return { paused: team.paused, since: team.paused ? ms(team.since) : null, members,
+    ...(team.jobs === "safe_point" ? { stopsJobs: true } : {}), ...(pausedMembers ? { pausedMembers } : {}) };
 }
 
 /** `GET /v1/routines`' routines, in the order the API listed them (the order they were made). One with no id is kept in

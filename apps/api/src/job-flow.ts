@@ -36,6 +36,8 @@ import {
 } from "./browser-writes";
 import type { GoogleEnv } from "./google";
 import { callModel, type ModelGatewayEnv } from "./model-gateway";
+import { readRoutines } from "./routine-setup";
+import { pauseHold } from "./routine-store";
 import type { UsageState } from "./model-meter";
 import { bangkokMonth, effectiveCap, floorSatang, gatewaySettings, MILLISATANG_PER_SATANG } from "./model-price";
 import type { ChatRequest, ChatUsage, ModelProvider } from "./model-provider";
@@ -82,6 +84,8 @@ export type Job = {
   tenant: string;
   taskId: string;
   attemptId: string;
+  /// The member the attempt was started for (the attempt's executor), which a pause of that member alone holds.
+  executorId: string;
   /// Fences every later step: only the holder of this attempt can report, ask or finish in it.
   fence: string;
   /// The task's objective.
@@ -233,6 +237,48 @@ export async function workGate(env: Pick<TenantDataEnv, "TENANT">, tenant: strin
   return null;
 }
 
+/// The pause that holds `member` (routine-store.ts `pauseHold`): Pause everyone (`team_paused`), the owner's pause of that
+/// member alone (`member_paused`), or null. Undefined when the shop's routines cannot be read, which starts and continues
+/// nothing, as a team the operator's start cannot read starts nothing (workers.ts).
+async function teamHold(env: Pick<TenantDataEnv, "TENANT">, tenant: string, member: string):
+  Promise<"team_paused" | "member_paused" | null | undefined> {
+  const routines = await readRoutines(env, tenant);
+  return routines ? pauseHold(routines.team, member) : undefined;
+}
+
+/// What a missing team read or a paused team means for one step of a running attempt (item 239): the step goes on (null),
+/// or the worker is told to stop.
+///
+/// While the team is paused, or the attempt's member is paused alone (the redesign's "Pause or remove one member", which
+/// is this same hold for one member, `member_paused`), the step is the attempt's next safe point: the control plane ends
+/// the attempt as cancelled with the reason `team_paused` (or `member_paused`), and the worker learns it has ended, so it drafts, asks and calls nothing more. A model
+/// call already on its way when the owner paused finishes and is billed; what the worker does with it next is refused.
+/// The exceptions are an attempt with a request still waiting for the owner, and one whose request the owner approved
+/// and whose action has not begun yet. Ending the first would supersede its request (`attempt_ended`), and a pause must
+/// never cancel or answer an ask; ending the second would strand a write the owner already approved, since a browser
+/// write begins only while its attempt holds the task. So the task object refuses the end in the same transaction
+/// (`unlessWaiting`: `waiting_for_owner`, `approved_not_begun`), and the attempt is held rather than ended. A held
+/// attempt may only read (`read`: its heartbeat, how its request stands, its sign-ins and its steps) and carry out what
+/// the owner already approved (`carry`: the write step that names an approved request, which the one-use begin gate
+/// sends once). Every other step (`act`: a model call, a new ask, a draft, a report, a read step on a site) is refused
+/// as `team_paused` without ending it, so a waiting job spends nothing and asks nothing more while paused. The owner's
+/// decision settles the request through the decide route as always, and the attempt's next step once nothing holds it
+/// is its safe point. Resuming starts nothing: a stopped attempt stays ended, and nothing was queued.
+type PauseStep = "read" | "act" | "carry";
+const HELD = new Set(["waiting_for_owner", "approved_not_begun"]);
+async function pausedStop(env: JobFlowEnv, job: Job, step: PauseStep):
+  Promise<{ ok: false; error: string; ended?: true } | null> {
+  const held = await teamHold(env, job.tenant, job.executorId);
+  if (held === undefined) return { ok: false, error: "team_unavailable" };
+  if (!held) return null;
+  const ended = await endAndRecord(env, job.tenant, job.taskId, job.attemptId,
+    { outcome: "cancelled", reason: held, unlessWaiting: true }, { kind: "system" });
+  if (ended.ok) return { ok: false, error: held, ended: true };
+  const error = await errorOf(ended.response, "unavailable");
+  if (HELD.has(error)) return step === "act" ? { ok: false, error: held } : null;
+  return ENDED.has(error) ? { ok: false, error, ended: true } : { ok: false, error };
+}
+
 /// What is left of the shop's model cap this Bangkok month, rounded down and never below nothing, the way the
 /// operator's usage page rounds it (model-gateway.ts). Null when the meter or its settings cannot be read.
 async function remainingSatang(env: JobFlowEnv, tenant: string, nowMs: number): Promise<number | null> {
@@ -259,6 +305,12 @@ export async function startAttempt(
   const { tenant, taskId } = input;
   const refused = await workGate(env, tenant, options.flags, false);
   if (refused) return refused;
+  // Pause everyone starts nothing (item 239): not a routine's run, not the operator's, and not the next member a job is
+  // passed on to, so a pass-on is a safe point where the job stops. Nothing is queued to start on resume either: a job a
+  // pause stopped stays stopped, and one waiting for the owner waits on its own request, as it would without a pause.
+  const team = await teamHold(env, tenant, input.executorId);
+  if (team === undefined) return { ok: false, status: 503, error: "team_unavailable" };
+  if (team) return { ok: false, status: 409, error: team };
   const read = await taskCall(env, tenant, taskId, "/");
   if (read.status === 404) return { ok: false, status: 404, error: "not_found" };
   if (!read.ok) return { ok: false, status: 503, error: "task_unavailable" };
@@ -278,6 +330,7 @@ export async function startAttempt(
     tenant,
     taskId,
     attemptId: attempt.id,
+    executorId: input.executorId,
     fence: String(attempt.fence),
     goal: doc.objective,
     capSatang,
@@ -312,7 +365,8 @@ async function endAndRecord(
   tenant: string,
   taskId: string,
   attemptId: string,
-  end: { fence?: string; outcome: "done" | "failed" | "cancelled" | "awaiting_owner"; reason?: string },
+  end: { fence?: string; outcome: "done" | "failed" | "cancelled" | "awaiting_owner"; reason?: string;
+    unlessWaiting?: true },
   actor: AuditActor,
 ): Promise<Ended> {
   const response = await taskCall(env, tenant, taskId, `/attempts/${enc(attemptId)}/end`, { method: "POST", body: end,
@@ -360,9 +414,15 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
   const attemptPath = `/attempts/${enc(job.attemptId)}`;
   const worker: AuditActor = { kind: "worker", attemptId: job.attemptId };
 
-  const gate = async (writes = false): Promise<{ ok: false; error: string } | null> => {
+  /// The switches and consent, then Pause everyone (`pausedStop`). Every step but `finish` and `waitForOwner` passes it:
+  /// those two end the attempt themselves, which a pause would only do the same way. `step` says what a held attempt
+  /// may still do (`pausedStop`); a step that acts is the default, so a new step is refused while held unless it says
+  /// otherwise.
+  const gate = async (writes = false, step: PauseStep = "act"):
+    Promise<{ ok: false; error: string; ended?: true } | null> => {
     const refused = await workGate(env, job.tenant, options.flags, writes);
-    return refused ? { ok: false, error: refused.error } : null;
+    if (refused) return { ok: false, error: refused.error };
+    return pausedStop(env, job, step);
   };
 
   /// The attempt's heartbeat: the task object checks the fence, the lease, the deadline and the task, and extends
@@ -381,8 +441,8 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
   /// Where a browser control step happens (a grant, a broken sign-in, a browser step), after the switches, consent and
   /// the heartbeat: the member comes from the task object's record of the attempt, never from the worker's word.
   /// `writes` adds the external-writes switch, for asking to submit and for queuing a write step.
-  const browserControlAt = async (writes = false): Promise<PortAnswer<AttemptRef>> => {
-    const refused = await gate(writes);
+  const browserControlAt = async (writes = false, step: PauseStep = "act"): Promise<PortAnswer<AttemptRef>> => {
+    const refused = await gate(writes, step);
     if (refused) return refused;
     const live = await beat();
     if (!live.ok) return live;
@@ -403,7 +463,7 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
     },
 
     async heartbeat() {
-      return (await gate()) ?? heartbeat();
+      return (await gate(false, "read")) ?? heartbeat();
     },
 
     /// One model call through the gateway, held against the shop's cap. A refusal at the cap ends the attempt with
@@ -463,8 +523,10 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
     /// How the worker's request settled. An approval whose send never began (the dispatching process stopped after
     /// the decision was recorded) would otherwise wait for ever, so this read starts the send the person approved,
     /// as a read of the pilot's link does; the begin gate is one-use, so however many reads arrive, it sends once.
+    /// While the team is paused this is a read: it goes on while the attempt is held, which an approved action not yet
+    /// begun holds it (`pausedStop`), so the send the owner approved still begins here once, and the next step stops.
     async outcome(requestId) {
-      const refused = await gate();
+      const refused = await gate(false, "read");
       if (refused) return refused;
       const live = await heartbeat();
       if (!live.ok) return live;
@@ -515,7 +577,7 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
 
     /// The vault's live sign-ins, only those naming this attempt's member, and only what a worker needs of each.
     async signIns() {
-      const at = await browserControlAt();
+      const at = await browserControlAt(false, "read");
       return at.ok ? signInsFor(env, at.value) : at;
     },
 
@@ -527,16 +589,18 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
     /// The vault queues the step (sign-in-vault.ts) for the outpost named, bound to this attempt and its member. Only
     /// that outpost is handed it, once; what it did comes back into this attempt's events through the control plane.
     /// A write step (`kind: "submit"`) needs the external-writes switch as well, and is queued from the approved request
-    /// it names (browser-writes.ts); any other kind reads, and is queued as the worker asked.
+    /// it names (browser-writes.ts); any other kind reads, and is queued as the worker asked. While the team is paused a
+    /// write step carries out what the owner already approved, so it goes on while the attempt is held
+    /// (`pausedStop`); a read step on a site acts, and is refused.
     async browserStep(step) {
       const writes = (step as { kind?: unknown } | null)?.kind === "submit";
-      const at = await browserControlAt(writes);
+      const at = await browserControlAt(writes, writes ? "carry" : "act");
       if (!at.ok) return at;
       return writes ? queueSubmitStep(env, at.value, step) : queueBrowserStep(env, at.value, step);
     },
 
     async browserStepOutcome(stepId) {
-      const at = await browserControlAt();
+      const at = await browserControlAt(false, "read");
       return at.ok ? readBrowserStep(env, at.value, stepId) : at;
     },
 

@@ -138,6 +138,9 @@ export interface PausedJob {
   bot: string;
   /** replies (or other messages) already sent of all it will send; null when the job sends nothing */
   out: { sent: number; total: number } | null;
+  /** true when a request of the job waits for the owner in Needs you. Where a pause stops jobs at their next safe point
+   *  (`holds: "jobs"`), such a job is not stopped while it waits: a pause never cancels or answers an ask. */
+  waiting?: boolean;
 }
 
 export interface TeamState {
@@ -153,8 +156,11 @@ export interface TeamState {
   /** What a pause holds on this runtime, so the page says only what it does. Absent or `team`: every member stops at the
    *  next safe point and nothing expires while paused (the design canvas's pause, as Practice runs it). `routines`: the
    *  team's routines skip their runs and nothing else changes (apps/api's Pause everyone): a job already running finishes,
-   *  `running` is the jobs running now, and a request in Needs you keeps its own expiry. */
-  holds?: "team" | "routines";
+   *  `running` is the jobs running now, and a request in Needs you keeps its own expiry. `jobs` (apps/api's pause since item
+   *  239, which says so with the team's `jobs: "safe_point"`): the routines skip their runs and every running job stops at
+   *  its next safe point, except one whose request waits for the owner, which keeps waiting; `running` is the jobs still
+   *  running, and a request in Needs you keeps its own expiry. */
+  holds?: "team" | "routines" | "jobs";
   /** The members the owner can add to the team from their templates, not on it yet (item 237e: the owner, 4 Dec 2026, "just
    *  make it as template to let user spawn so not prebuilt for them"). Present only where the runtime lets the owner choose the
    *  team (`team.add`, and removal through the shared removal approval); absent in Practice, whose sample team is fixed. */

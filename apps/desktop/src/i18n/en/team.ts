@@ -69,7 +69,7 @@ export const team = {
   "team.members.restored": "{name} is back on the team.",
   "team.undoFailed": "Couldn't bring {name} back. You can add {name} again.",
   // pausing one member from its menu, or resuming it (the redesign's "Pause or remove one member")
-  "team.pauseOne.paused": "{name} is paused. Nothing new starts for {name} until you resume. What {name} already asked can still be answered in Needs you.",
+  "team.pauseOne.paused": "{name} is paused. {name} stops at the next safe point and starts nothing new until you resume. What {name} already asked can still be answered in Needs you.",
   "team.pauseOne.resumed": "{name} is back at work.",
   "team.pauseOne.failed": "Couldn't pause {name}. {why}",
   "team.pauseOne.resumeFailed": "Couldn't resume {name}. {why}",

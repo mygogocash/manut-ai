@@ -1206,7 +1206,8 @@ export class HttpHost {
   }
 
   /** Pause everyone, or Resume everyone: `POST /v1/team/pause` or `/v1/team/resume` with exactly `{}`, for the shop viewed.
-   *  apps/api's pause holds the team's routines and nothing else, and its answer is the team as it now stands, shown at once. */
+   *  apps/api's pause holds the team's routines and, since item 239, stops each running job at its next safe point unless a
+   *  request of it waits for the owner (`jobs: "safe_point"`). Its answer is the team as it now stands, shown at once. */
   private async pauseTeam(paused: boolean): Promise<TeamState> {
     const { shop } = this.ownedTeam(this.snapshot?.viewing);
     const answered = decodeTeam(await this.change(shop, paused ? "/v1/team/pause" : "/v1/team/resume", {}));
@@ -1299,8 +1300,8 @@ export class HttpHost {
   }
 
   /** Pauses or resumes one member of the shop viewed: `POST /v1/team/member/pause` or `/resume` with exactly `{ member }`. It is
-   *  apps/api's Pause everyone for that member alone (the same hold, `heldFor`): its routines skip and nothing new starts for it,
-   *  a job already running finishes, and its requests stay in Needs you, answerable. Only a member the read lists on the team is
+   *  apps/api's Pause everyone for that member alone (the same hold, `pauseHold`): its routines skip, nothing new starts for it and a
+   *  job of its already running stops at its next safe point, and its requests stay in Needs you, answerable. Only a member the read lists on the team is
    *  sent; Buddy, the lead, is never paused alone. The answer is the team as it now stands, shown at once. */
   private async pauseMember(member: unknown, paused: boolean): Promise<TeamState> {
     const { shop } = this.teamMember(member, true);

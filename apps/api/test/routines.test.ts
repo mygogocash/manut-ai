@@ -164,7 +164,7 @@ describe("making, reading and changing routines", () => {
 
     const read = await list(s.tenant);
     expect(read.status).toBe(200);
-    expect(read.body.team).toEqual({ paused: false, since: null, members: ["nam", "pim", "ton"] });
+    expect(read.body.team).toEqual({ paused: false, since: null, members: ["nam", "pim", "ton"], jobs: "safe_point" });
     expect(read.body.routines.map((r) => r.id)).toEqual([routine.id]);
     expect(read.body.routines[0]).toMatchObject({ when: "Every day at 08:00", paused: false, next: routine.next });
     // A daily routine runs on the lifted schedule object, through `toSchedule`.
@@ -495,7 +495,7 @@ describe("running routines", () => {
     expect(await taskIds(s.tenant)).toEqual([]);
 
     expect((await team(s.tenant, "resume")).body.team).toEqual({ paused: false, since: null,
-      members: ["nam", "pim", "ton"] });
+      members: ["nam", "pim", "ton"], jobs: "safe_point" });
     const second = nextRun(rulesOf(routine), first)!;
     await sweepAt(s.tenant, second + MINUTE);
     expect((await runsOf(s.tenant, routine.id)).map((run) => run.status)).toEqual(["done", "skipped"]);
@@ -547,7 +547,7 @@ describe("running routines", () => {
     expect((await team(s.tenant, "resume")).body.team.pausedMembers).toEqual({ ton: since });
 
     const resumed = await pause("resume", "ton");
-    expect(resumed.body.team).toEqual({ paused: false, since: null, members: ["nam", "pim", "ton"] });
+    expect(resumed.body.team).toEqual({ paused: false, since: null, members: ["nam", "pim", "ton"], jobs: "safe_point" });
     expect((await pause("resume", "ton")).status).toBe(200);
     const second = nextRun(rulesOf(tons), first)!;
     await sweepAt(s.tenant, second + MINUTE);
