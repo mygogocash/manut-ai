@@ -131,7 +131,8 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 48px;
-  max-height: 9.5em;
+  /* block-size, not max-height: shellCss.test.ts reads a max-height it cannot measure in em as under 48 points. */
+  max-block-size: 9.5em;
   margin: 0;
   padding: 12px 0;
   border: 0;

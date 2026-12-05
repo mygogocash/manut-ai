@@ -5,7 +5,7 @@
 // It holds only what the moved views use today. Item 335c adds the preferences store, and later items voice and haptics,
 // each as a field of its own when it is built.
 import type { Machines } from "@manut/machine-client";
-import type { VoiceEngines } from "@manut/voice";
+import type { Platform, VoiceEngines } from "@manut/voice";
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type { PinnedTab } from "./shell/model";
 
@@ -38,6 +38,9 @@ export interface MobileHost {
    *  (`@manut/mobile-ui/voice`). None, or null, where the platform cannot listen: the views then show no microphone. The
    *  screens that draw it are items 337 and 338. */
   voice?: VoiceEngines | null;
+  /** Where audio goes when this platform cannot recognize a language itself, for the one question asked before the first
+   *  listen (item 346b): the iPhone's Apple, or the browser's own speech service. The web by default. */
+  voicePlatform?: Platform;
   /** The tabs the person pinned beside Home, Manut and More, at most two (Gate G2). None by default: item 335c's store
    *  keeps them and item 339's long-press sets them. */
   pinnedTabs?: readonly PinnedTab[];
@@ -52,6 +55,11 @@ const HostContext = createContext<MobileHost | null>(null);
 
 export function MobileHostProvider({ host, children }: { host: MobileHost; children: ReactNode }) {
   return <HostContext.Provider value={host}>{children}</HostContext.Provider>;
+}
+
+/** The host, or none: the views that may be drawn outside a host (the composer, shared with the web's `/app/`) read this. */
+export function useOptionalMobileHost(): MobileHost | null {
+  return useContext(HostContext);
 }
 
 /** The host the views run in. A view drawn with none is a mistake in the host, said at once rather than drawn half. */

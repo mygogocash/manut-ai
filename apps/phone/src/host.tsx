@@ -22,7 +22,7 @@ export function phoneHost(s: AppStrings, backend: MacBackend, practice: Practice
     return <MacTab s={s} backend={backend} machines={machines} {...(chats === undefined ? {} : { chats })} practice={practice} now={now} />;
   }
   // The phone's own listening and reading aloud (item 346a), for the screens that show a microphone (items 337 and 338).
-  return { YourMac, voice: phoneVoice(), ...(start ? { start } : {}), ...(pinnedTabs ? { pinnedTabs } : {}) };
+  return { YourMac, voice: phoneVoice(), voicePlatform: "iphone", ...(start ? { start } : {}), ...(pinnedTabs ? { pinnedTabs } : {}) };
 }
 
 export interface PhoneFrameProps extends Omit<FrameProps, "s" | "practice"> {

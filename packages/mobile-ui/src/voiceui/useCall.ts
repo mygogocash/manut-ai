@@ -1,0 +1,46 @@
+// Call, and Home's Voice that opens it (item 346b): voice mode bound to one conversation. The shell's top-right button lives
+// outside the chat, so the screen keeps one `on` flag the button sets and the chat reads; this turns that flag into voice mode
+// on the chat once it has loaded and may be answered, and ends the flag again when voice mode ends by itself (Stop, a
+// refusal, an error), so the button always shows what is true.
+import { useEffect, useRef } from "react";
+import { useVoiceMode, type Mode, type VoiceChat } from "./useVoice";
+
+export interface Call {
+  on: boolean;
+  set: (on: boolean) => void;
+}
+
+export function useCall(call: Call | undefined, chat: VoiceChat, ready: boolean): Mode {
+  const mode = useVoiceMode(chat);
+  const on = call?.on ?? false;
+  const set = useRef(call?.set);
+  set.current = call?.set;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const asked = useRef(false);
+  // The flag asks for voice mode; it starts once the conversation is ready, and stops with the flag.
+  useEffect(() => {
+    if (!on) {
+      asked.current = false;
+      if (modeRef.current.on) modeRef.current.stop();
+      return;
+    }
+    if (!ready || asked.current) return;
+    asked.current = true;
+    void modeRef.current.start().then((started) => {
+      if (!started) set.current?.(false);
+    });
+  }, [on, ready]);
+  // Voice mode ended by itself: the button goes back to Call.
+  const began = useRef(false);
+  const phase = mode.state.phase;
+  useEffect(() => {
+    if (phase !== "off") began.current = true;
+    else if (began.current) {
+      began.current = false;
+      asked.current = false;
+      set.current?.(false);
+    }
+  }, [phase]);
+  return mode;
+}

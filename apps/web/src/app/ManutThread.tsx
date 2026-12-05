@@ -1,5 +1,5 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { Composer } from "@manut/mobile-ui/shell";
+import { Composer, useCall, type Call } from "@manut/mobile-ui/shell";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PilotApi, WebShop } from "../api";
 import { langOf } from "../format";
@@ -51,6 +51,8 @@ export type ManutThreadProps = {
   /// After a request was passed on: read what waits again, so its card shows the note.
   onPassedOn: () => void;
   now?: number;
+  /// Call's flag (item 346b): the shell's top-right button sets it, and voice mode runs on this conversation.
+  call?: Call;
 };
 
 /// One entry of the timeline.
@@ -86,7 +88,7 @@ export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRe
 /// The owned workspace whose companion this is: the first one the person owns that is open now.
 export const companionShopOf = (shops: readonly WebShop[]): WebShop | null => shops.find((shop) => shop.role === "owner" && shop.ready) ?? null;
 
-export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, now = Date.now() }: ManutThreadProps) {
+export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, now = Date.now(), call }: ManutThreadProps) {
   const w = s.companion;
   const shop = companionShopOf(shops);
   const [pager, setPager] = useState<Pager | null>(null);
@@ -183,6 +185,20 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
     if (el.scrollTop < 160) older();
   };
 
+  // Voice mode on this conversation (Call, item 346b). It reads only what is shown: a request that waits (a card here, not yet
+  // answered) stops it listening and reading at once, and what it says goes through `send`, the one road, with its receipts.
+  const asking = items.some((item) => "ask" in item && !item.settled && !answered.has(askId(item.ask.approval)));
+  const voice = useCall(
+    call,
+    {
+      running: pending.some((one) => one.state === "sending"),
+      asking,
+      answers: (pager?.messages ?? []).filter((one) => one.from !== "owner").map((one) => ({ id: one.key, text: one.text })),
+      send: (text) => send(text),
+    },
+    !!shop && !!pager && live,
+  );
+
   const when = (ms: number) => whenText(s, new Date(ms).toISOString(), now);
   const sending = pending.some((one) => one.state === "sending");
 
@@ -246,9 +262,11 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
       </div>
       {shop && pager && (
         <footer className="pf-foot">
+          {voice.card}
+          {voice.line}
           <div className="pf-box">
             <div className="pf-send">
-              <Composer label={w.messageLabel} sendLabel={w.send} locked={sending || !live} send={(text) => send(text)} />
+              <Composer label={w.messageLabel} sendLabel={w.send} locked={sending || !live} send={(text) => send(text)} mic={{ asking, off: voice.on }} />
             </div>
           </div>
         </footer>

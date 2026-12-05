@@ -25,6 +25,7 @@ import { Composer } from "../chat/Composer";
 import { answerStyle, finalRefusal, receiptOf, stillOutgoing, withReceipt, type AnswerStyle, type Outgoing } from "../chat/model";
 import { Picture } from "../mac/MachineWork";
 import type { FrameWords, MobileStrings } from "../strings/frame";
+import { useCall, type Call } from "../voiceui/useCall";
 import type { MacStrings } from "../strings/mac";
 import { MemberFace } from "./Face";
 import { LockIcon, StopIcon } from "./icons";
@@ -154,7 +155,7 @@ function whyNot(m: MacStrings, note: string | null): string | null {
   return (m.notes as Record<string, string>)[note] ?? null;
 }
 
-export function ChatPage({ s, words, remote, place, now, companion = false }: {
+export function ChatPage({ s, words, remote, place, now, companion = false, call }: {
   s: MobileStrings;
   words: FrameWords;
   remote: MacRemote;
@@ -162,6 +163,8 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
   now: number;
   /** The Manut tab's one conversation (Gate G7): Manut's answers in bubbles. A task or code chat's are full width. */
   companion?: boolean;
+  /** Call's flag on the Manut tab (item 346b): the shell's top-right button sets it, and voice mode runs on this chat. */
+  call?: Call;
 }) {
   const m = s.mac;
   const view = remote.view;
@@ -197,6 +200,21 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
       setOutgoing((was) => withReceipt(was, key, receipt));
     });
   };
+
+  // Voice mode on this chat (Call, item 346b): the chat's own state is all it reads, and its sends go through `send` below, the
+  // one road, with the same receipts. An ask that waits (`asking`) stops it listening and reading in this render.
+  const heard = open?.loaded ? open.view.messages : [];
+  const asking = open?.view.asks.some((a) => a.open) ?? false;
+  const voice = useCall(
+    call,
+    {
+      running: open?.view.state === "working" || pending.some((o) => o.receipt === "sending"),
+      asking,
+      answers: heard.filter((msg) => msg.role !== "user").map((msg) => ({ id: msg.id, text: msg.text })),
+      send: (text) => send(text),
+    },
+    !!open?.loaded && !!paired && chatLive(paired),
+  );
 
   // The thread opens at its newest end, and follows what arrives while the person is there; one who scrolled back to read
   // stays where they are. A chat just opened is at its end, wherever the last one was left, so that is settled first.
@@ -333,6 +351,8 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
             <span className="pf-working-text">{open?.view.step ? m.stepNow(open.view.step) : m.states.working}</span>
           </p>
         )}
+        {voice.card}
+        {voice.line}
         <div className="pf-box">
           {canSend ? (
             <div className="pf-send">
@@ -342,6 +362,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
                 sendLabel={m.sendMessage}
                 locked={paired.operation.busy || !!paired.operation.confirm}
                 send={(text) => send(text)}
+                mic={{ asking, off: voice.on }}
               />
             </div>
           ) : (
