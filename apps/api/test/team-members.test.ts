@@ -1,0 +1,147 @@
+import { runInDurableObject } from "cloudflare:test";
+import { templates } from "@manut/shop-templates";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { ApprovalRecord, ApprovalRequest } from "@manut/approval-core";
+import { tenantStub } from "../src/tenant-data";
+import { admin, asSession, auditEntries, bindings, forgetTodaysMakes, joinHelper, linkedOwner, setupShop, signIn } from "./people-fixtures";
+
+// Item 237e: the AI team's members are templates the owner adds, not made for them. A shop its owner makes starts with no
+// member on (template or none), the owner adds each from its template (`POST /v1/team/add`), and removes one again only
+// through the shared removal approval (`/v1/team/removal`, `/removal/decision`, `/v1/team/remove`), which names the exact
+// member, settles once and is consumed with the removal. A shop that already has its members keeps them.
+
+type Headers = { authorization: string };
+type Team = { paused: boolean; since: string | null; members: string[] };
+type Stored = { owner: string; record: ApprovalRecord; consumedAt?: number };
+
+beforeEach(forgetTodaysMakes);
+
+/// A shop the person makes in the app, with its owner session.
+async function ownShop(template: string | null = null): Promise<{ tenant: string; owner: Headers }> {
+  const made = await asSession<{ shop: { id: string }; session: { accessToken: string } }>((await signIn()).headers, "POST",
+    "/v1/shops/new", { name: `Shop ${crypto.randomUUID().slice(0, 6)}`, ownerName: "Dao", template });
+  expect(made.status).toBe(201);
+  return { tenant: made.body.shop.id, owner: { authorization: `Bearer ${made.body.session.accessToken}` } };
+}
+
+const teamOf = async (owner: Headers) => (await asSession<{ team: Team }>(owner, "GET", "/v1/routines")).body.team;
+const add = (owner: Headers, member: unknown) => asSession<{ team: Team; error?: string }>(owner, "POST", "/v1/team/add", { member });
+async function open(owner: Headers, member: string): Promise<ApprovalRequest> {
+  const answer = await asSession<{ request: ApprovalRequest }>(owner, "POST", "/v1/team/removal", { member });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  return answer.body.request;
+}
+const settle = (owner: Headers, ask: ApprovalRequest, approve = true) =>
+  asSession(owner, "POST", "/v1/team/removal/decision", { approval: ask.id, seenRevision: ask.revision, approve });
+const remove = (owner: Headers, member: string, approval: string) =>
+  asSession<{ team: Team; error?: string }>(owner, "POST", "/v1/team/remove", { member, approval });
+
+describe("237e: members are added from templates", () => {
+  it.each([...templates().map((template) => template.id), null])(
+    "starts a shop its owner makes from template %s with no member on, its routines kept", async (template) => {
+      const shop = await ownShop(template);
+      expect(await teamOf(shop.owner)).toEqual({ paused: false, since: null, members: [], jobs: "safe_point" });
+      const routines = await asSession<{ routines: unknown[] }>(shop.owner, "GET", "/v1/routines");
+      expect(routines.body.routines).toHaveLength(templates().find((one) => one.id === template)?.routines.length ?? 0);
+    });
+
+  it("adds each member once, in the roster's order, and logs it by the member's id", async () => {
+    const shop = await ownShop("food");
+    expect(await add(shop.owner, "ton")).toEqual({ status: 200, body: { team: { paused: false, since: null, members: ["ton"], jobs: "safe_point" } } });
+    expect((await add(shop.owner, "nam")).body.team.members).toEqual(["nam", "ton"]);
+    expect(await add(shop.owner, "nam")).toEqual({ status: 409, body: { error: "already_on" } });
+    expect(await teamOf(shop.owner)).toMatchObject({ members: ["nam", "ton"] });
+    const added = (await auditEntries(shop.tenant)).filter((entry) => entry.action === "team.member_added");
+    expect(added.map((entry) => entry.subject)).toEqual([{ memberId: "nam" }, { memberId: "ton" }]);
+  });
+
+  it("refuses a member that is not one of the templates, or a body with more in it", async () => {
+    const shop = await ownShop();
+    for (const member of ["kit", "buddy", "NAM", "", 1, null]) {
+      expect((await add(shop.owner, member)).status, JSON.stringify(member)).toBe(400);
+    }
+    expect((await asSession(shop.owner, "POST", "/v1/team/add", { member: "nam", tenant: shop.tenant })).status).toBe(400);
+    expect((await asSession(shop.owner, "POST", "/v1/team/add", { member: "nam", extra: 1 })).status).toBe(400);
+    expect(await teamOf(shop.owner)).toMatchObject({ members: [] });
+  });
+
+  it("keeps the members of a shop that already has them", async () => {
+    // An operator's shop keeps every worker on, as before, and a template applied later leaves its members alone.
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    expect(await teamOf(owner.headers)).toMatchObject({ members: ["nam", "pim", "ton"] });
+    expect(await add(owner.headers, "pim")).toEqual({ status: 409, body: { error: "already_on" } });
+    const made = await admin<{ tenant: string }>("POST", "/v1/admin/pilot/shops", { name: "Khao", ownerName: "Fon", template: "food" });
+    const read = await admin<{ team: Team }>("GET", `/v1/admin/routines?tenant=${encodeURIComponent(made.body.tenant)}`);
+    expect(read.body.team.members).toEqual(["nam", "ton"]);
+  });
+
+  it("refuses a helper, and has no operator route", async () => {
+    const shop = await setupShop();
+    const helper = await joinHelper(shop);
+    expect(await asSession(helper.headers, "POST", "/v1/team/add", { member: "nam" }))
+      .toEqual({ status: 403, body: { error: "owner_only" } });
+    expect(await asSession(helper.headers, "POST", "/v1/team/removal", { member: "nam" }))
+      .toEqual({ status: 403, body: { error: "owner_only" } });
+    expect((await admin("POST", "/v1/admin/team/add", { tenant: shop.tenant, member: "nam" })).status).not.toBe(200);
+  });
+});
+
+describe("237e: a member is removed only through the shared removal approval", () => {
+  it("names the exact member, settles once, removes once, and keeps the member's routines", async () => {
+    const shop = await ownShop("food");
+    await add(shop.owner, "nam");
+    await add(shop.owner, "ton");
+    expect((await asSession(shop.owner, "POST", "/v1/team/remove", { member: "ton" })).status).toBe(400);
+    const ask = await open(shop.owner, "ton");
+    expect(ask).toMatchObject({ kind: "command", revision: 1,
+      detail: { action: "team.member.remove", tenant: shop.tenant, memberId: "ton", name: "Ton" } });
+    expect(ask.options.map((option) => [option.id, option.effect])).toEqual([["remove", "approve"], ["keep", "decline"]]);
+    expect(await remove(shop.owner, "ton", ask.id)).toEqual({ status: 409, body: { error: "approval_required" } });
+    expect((await settle(shop.owner, ask)).status).toBe(200);
+    expect((await settle(shop.owner, ask, false)).status).toBe(409);
+    // A yes for Ton removes Ton and nobody else.
+    expect(await remove(shop.owner, "nam", ask.id)).toEqual({ status: 409, body: { error: "approval_mismatch" } });
+    expect(await remove(shop.owner, "ton", ask.id)).toEqual({ status: 200,
+      body: { team: { paused: false, since: null, members: ["nam"], jobs: "safe_point" } } });
+    expect(await remove(shop.owner, "ton", ask.id)).toEqual({ status: 409, body: { error: "approval_consumed" } });
+    const routines = await asSession<{ routines: { member: string }[] }>(shop.owner, "GET", "/v1/routines");
+    expect(routines.body.routines.filter((routine) => routine.member === "ton").length).toBeGreaterThan(0);
+    const removed = (await auditEntries(shop.tenant)).filter((entry) => entry.action === "team.member_removed");
+    expect(removed.map((entry) => entry.subject)).toEqual([{ memberId: "ton" }]);
+    // Added again from its template, it is on again.
+    expect((await add(shop.owner, "ton")).body.team.members).toEqual(["nam", "ton"]);
+  });
+
+  it("removes nothing on a no, an expired ask, or for a member not on the team", async () => {
+    const shop = await ownShop();
+    expect(await asSession(shop.owner, "POST", "/v1/team/removal", { member: "pim" }))
+      .toEqual({ status: 404, body: { error: "not_on_team" } });
+    await add(shop.owner, "pim");
+    const declined = await open(shop.owner, "pim");
+    expect((await settle(shop.owner, declined, false)).status).toBe(200);
+    expect(await remove(shop.owner, "pim", declined.id)).toEqual({ status: 409, body: { error: "approval_declined" } });
+    const late = await open(shop.owner, "pim");
+    expect((await settle(shop.owner, late)).status).toBe(200);
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+      const key = `member-removal:${encodeURIComponent(shop.tenant)}:${late.id}`;
+      const stored = (await state.storage.get<Stored>(key))!;
+      await state.storage.put(key, { ...stored, record: { ...stored.record,
+        request: { ...stored.record.request, expiresAt: Date.now() - 1 } } });
+    });
+    expect(await remove(shop.owner, "pim", late.id)).toEqual({ status: 410, body: { error: "approval_expired" } });
+    expect(await teamOf(shop.owner)).toMatchObject({ members: ["pim"] });
+  });
+
+  it("removes a member of a shop kept from before, leaving the others on", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const ask = await open(owner.headers, "pim");
+    expect((await settle(owner.headers, ask)).status).toBe(200);
+    expect((await remove(owner.headers, "pim", ask.id)).body.team.members).toEqual(["nam", "ton"]);
+    // Another owner's ask cannot be used here.
+    const other = await ownShop();
+    await add(other.owner, "nam");
+    expect((await remove(other.owner, "nam", ask.id)).status).toBe(404);
+  });
+});

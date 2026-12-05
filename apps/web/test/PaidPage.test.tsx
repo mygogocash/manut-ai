@@ -23,4 +23,31 @@ describe("the page after paying on Stripe", () => {
     expect(screen.queryByRole("link")).toBeNull();
     window.history.replaceState(null, "", "/");
   });
+
+  it("is one card with one heading, the mark first, and no button or form: there is nothing it can do for a visitor it knows nothing about", () => {
+    window.history.replaceState(null, "", "/paid");
+    const { container } = render(<App setup={{ api: stubApi({}), mode: "live" }} />);
+    const card = screen.getByRole("article", { name: "Thank you" });
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    // The brand's row comes first in the card, with the mark unchanged.
+    const top = card.firstElementChild as HTMLElement;
+    expect(top.className).toBe("lc-top");
+    expect(top.textContent).toBe("Manut AI");
+    expect(top.querySelector("svg")).not.toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(container.querySelector("form, input")).toBeNull();
+    // No practice banner outside practice mode.
+    expect(screen.queryByRole("note")).toBeNull();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("is the same page in practice mode, with no sample-data banner, because nothing on it is sample data", () => {
+    window.history.replaceState(null, "", "/paid");
+    render(<App setup={{ api: stubApi({}), mode: "fake" }} />);
+    expect(screen.getByRole("heading", { level: 1, name: "Thank you" })).toBeTruthy();
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+    window.history.replaceState(null, "", "/");
+  });
 });

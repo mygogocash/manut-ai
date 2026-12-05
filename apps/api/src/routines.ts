@@ -29,16 +29,22 @@
 
 import { templates, type ShopTemplate } from "@manut/shop-templates";
 import type { Fact } from "@manut/shop-memory";
-import type { AuditActor } from "./audit-log";
+import { appendAudit, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
+import { readPayments } from "./books-sheet";
 import { isValidTenant } from "./companies";
 import { workGate, type JobFlowEnv } from "./job-flow";
 import type { ModelProvider } from "./model-provider";
-import { callerOf, hasExactly, ownerActor, type PeopleEnv } from "./people";
-import { operatorIdentity } from "./pilot";
+import { maskSecrets } from "@manut/mask-secrets";
+import { sha256Hex } from "./auth";
+import { orderStatusClaim } from "./night-replies";
+import { ownerCardOnProposal } from "./owner-line";
+import { bearer, callerOf, hasExactly, ownerActor, OWNER_SESSION, type PeopleEnv } from "./people";
+import { operatorIdentity, proposeRoutineReply, sendAllowedReply, type PilotEnv } from "./pilot";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import type { ClaimAnswer, Question, RoutineRun, RoutineState, StoredRoutine, Team } from "./routine-store";
-import { ROUTINE_ID } from "./routine-store";
+import { activeAllowance, ROUTINE_ID } from "./routine-store";
+import type { ActionProposalJSON, DraftJSON } from "./task-object";
 import {
   buildRoutine,
   ensureClocks,
@@ -55,10 +61,13 @@ import { runWorker, type WorkerJob } from "./workers";
 export type { RoutineRun } from "./routine-store";
 export type { RoutinesView, RoutineView, TeamView } from "./routine-setup";
 
-export type RoutineEnv = TenantDataEnv & JobFlowEnv & PeopleEnv & {
+/// The pilot's bindings are here for a night reply under the owner's allowance, which goes through the pilot's reply flow
+/// and its broker (item 237j).
+export type RoutineEnv = TenantDataEnv & JobFlowEnv & PeopleEnv & PilotEnv & {
   OFFICE_CLOUD?: string;
   OFFICE_ROUTINES?: string;
   OFFICE_EXTERNAL_WRITES?: string;
+  OWNER_LINE?: string;
 };
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -83,10 +92,21 @@ function isRoutinesPath(path: string): boolean {
     path === "/v1/questions/answer";
 }
 
+/// The owner's routes for who is on the AI team (item 237e): each one's store path and exactly the fields it takes. Adding
+/// a member from its template asks nothing, since it sends, posts, pays and deletes nothing and a member's work still asks
+/// first; removing one goes through the shared removal approval (removal-approval.ts): opened for the exact member,
+/// settled once by the owner, then consumed in the write that takes the member off.
+const MEMBER_ROUTES: Readonly<Record<string, { path: string; keys: string[] }>> = {
+  "POST /v1/team/add": { path: "/routines/team/add", keys: ["member"] },
+  "POST /v1/team/removal": { path: "/routines/team/removal", keys: ["member"] },
+  "POST /v1/team/removal/decision": { path: "/routines/team/removal/decision", keys: ["approval", "seenRevision", "approve"] },
+  "POST /v1/team/remove": { path: "/routines/team/remove", keys: ["member", "approval"] },
+};
+
 /// A session's routes: its own routines, its own team, and the answer to one of its own first-week questions.
 const SESSION_ROUTES = new Set(["GET /v1/routines", "POST /v1/routines", "POST /v1/routines/pause",
   "POST /v1/routines/resume", "POST /v1/routines/remove", "POST /v1/team/pause", "POST /v1/team/resume",
-  "POST /v1/questions/answer"]);
+  "POST /v1/questions/answer", "POST /v1/routines/allowance", "POST /v1/routines/allowance/revoke", ...Object.keys(MEMBER_ROUTES)]);
 
 /// Entry point from the Worker, after the ingress gates and the admin gate. Answers null for any other path.
 export async function routinesRoute(request: Request, url: URL, env: RoutineEnv, ctx: ExecutionContext):
@@ -115,9 +135,62 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   if (shop === undefined) return json({ error: "shop_unavailable" }, 503);
   if (shop === null) return json({ error: "not_found" }, 404);
   if (!body) return listRoutines(env, tenant, true);
+  const memberRoute = MEMBER_ROUTES[route];
+  if (memberRoute) {
+    if (!hasExactly(body, memberRoute.keys)) return json({ error: "invalid_request" }, 400);
+    // The store checks the owner again in the transaction that settles or removes, as memory's and the links' removals do.
+    const owner = memberRoute.path === "/routines/team/add" ? {} : { owner: caller.accountId ?? OWNER_SESSION,
+      ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}),
+      ...(memberRoute.path === "/routines/team/removal" ? { shopName: maskSecrets(shop.name) } : {}) };
+    const response = await routineWrite(env, tenant, memberRoute.path, { ...body, ...owner, actor: ownerActor(caller) });
+    if (!response || ![200, 400, 403, 404, 409, 410].includes(response.status)) {
+      await response?.body?.cancel();
+      return json({ error: "routines_unavailable" }, 503);
+    }
+    const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!answer) return json({ error: "routines_unavailable" }, 503);
+    // A change of members answers the team as every team read shows it.
+    return json(response.ok && answer.team ? { team: teamView(answer.team as Team) } : answer, response.status);
+  }
   // The log names the owner's linked account when an owner session made the change, as the owner's decisions do
   // (docs/several-shops.md), and the shop's own session otherwise.
-  return change(route, env, tenant, body, ownerActor(caller));
+  const actor = ownerActor(caller);
+  // The night-replies allowance is the owner's alone, from the owner's own session: it is answered here and never by
+  // `change`, which the operator's routes share, so no operator route can turn it on for a shop.
+  if (route === "POST /v1/routines/allowance" || route === "POST /v1/routines/allowance/revoke") {
+    return allowanceChange(route, env, tenant, body, actor);
+  }
+  return change(route, env, tenant, body, actor);
+}
+
+/// `POST /v1/routines/allowance` with exactly `{ routineId, scope: "order_status_reply" }`, and
+/// `POST /v1/routines/allowance/revoke` with exactly `{ routineId }` (item 237j): the owner turns night order-status
+/// replies without asking on or off for one reply routine. The body names the one scope there is, so what the owner's
+/// press agreed to is written in the request itself, and anything more is refused rather than read. The rule is
+/// approval-core's (`grantAllowance`, `revokeAllowance`), applied in the shop's object with its audit entry in the same
+/// write. A helper never gets here (`owner_only` above), and the store refuses a helper's role again.
+async function allowanceChange(route: string, env: RoutineEnv, tenant: string, body: Record<string, unknown>,
+  actor: AuditActor): Promise<Response> {
+  // The allowance names who granted it as a decision would name its decider: the owner's linked account, or the shop's
+  // own session.
+  const grantedBy = actor.kind === "owner" && actor.id ? actor.id : "owner";
+  const granting = route === "POST /v1/routines/allowance";
+  const exact = granting ? hasExactly(body, ["routineId", "scope"]) && body.scope === "order_status_reply"
+    : hasExactly(body, ["routineId"]);
+  if (!exact || typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const nowMs = Date.now();
+  const answer = granting
+    ? await routineWrite(env, tenant, "/routines/allowance/grant", { routineId: body.routineId, role: "owner",
+      grantedBy, nowMs, actor })
+    : await routineWrite(env, tenant, "/routines/allowance/revoke", { routineId: body.routineId, nowMs, actor });
+  // The store's 403 is a helper's role, which this route never sends; it is passed on as the store said it.
+  if (answer?.status === 403) {
+    await answer.body?.cancel();
+    return json({ error: "owner_only" }, 403);
+  }
+  return routineAnswer(answer, nowMs);
 }
 
 async function bodyOf(request: Request): Promise<Record<string, unknown> | Response> {
@@ -345,13 +418,16 @@ async function answerQuestion(env: RoutineEnv, tenant: string, body: Record<stri
 
 /// The switches a run reads: the same rule as index.ts's `featureFlags`, a dynamic record over the environment's
 /// default, for the three this needs. The clocks run inside the schedule object, where index.ts is not.
-type RunFlags = { officeCloud: boolean; officeRoutines: boolean; officeExternalWrites: boolean };
+/// `ownerLine` is read only for a night reply the allowance leaves for the owner, whose card goes to the owner on LINE as
+/// any proposed reply's does; left out, no card is sent.
+type RunFlags = { officeCloud: boolean; officeRoutines: boolean; officeExternalWrites: boolean; ownerLine?: boolean };
 
 async function runFlags(env: RoutineEnv): Promise<RunFlags> {
-  const defaults: RunFlags = {
+  const defaults: Required<RunFlags> = {
     officeCloud: env.OFFICE_CLOUD === "1",
     officeRoutines: env.OFFICE_ROUTINES === "1",
     officeExternalWrites: env.OFFICE_EXTERNAL_WRITES === "1",
+    ownerLine: env.OWNER_LINE === "1",
   };
   try {
     const response = await authCall(env, "/flags");
@@ -362,7 +438,7 @@ async function runFlags(env: RoutineEnv): Promise<RunFlags> {
     const dynamic = (await response.json()) as Partial<Record<keyof RunFlags, unknown>>;
     const pick = (key: keyof RunFlags) => (typeof dynamic[key] === "boolean" ? dynamic[key] as boolean : defaults[key]);
     return { officeCloud: pick("officeCloud"), officeRoutines: pick("officeRoutines"),
-      officeExternalWrites: pick("officeExternalWrites") };
+      officeExternalWrites: pick("officeExternalWrites"), ownerLine: pick("ownerLine") };
   } catch {
     return defaults;
   }
@@ -413,6 +489,11 @@ export async function runRoutineOccurrence(env: RoutineEnv, occurrence: RoutineO
       ...(options.provider ? { provider: options.provider } : {}),
     });
     if (!run.ok) return end({ status: "failed", reason: codeOf(run.error) });
+    // A night reply under the owner's standing allowance (item 237j): only once Nam has drafted it, and only on a routine
+    // whose allowance holds. Whatever happens there, the run did its part, so it ends as it would have.
+    if (run.outcome === "done" && job.job.kind === "reply" && activeAllowance(routine)) {
+      await replyUnderAllowance(env, tenant, routine.id, job.job.messageId, run.draft, flags).catch(() => undefined);
+    }
     // A run that asked the owner did its part, as one that drafted did. No routine asks yet: an append of Ton's books is
     // started by the owner or an operator, and a monthly schedule for it is a later step.
     // A run Pause everyone stopped part way is skipped and says so, as every run is while the team is paused.
@@ -515,4 +596,89 @@ async function readShop(env: RoutineEnv, tenant: string): Promise<PilotShopRecor
   } catch {
     return undefined;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Night replies under the owner's standing allowance (item 237j)
+// ---------------------------------------------------------------------------
+
+/// How a night reply under the allowance went, for the run's tests and nothing else: nothing was opened (`kept`, with
+/// why), the ordinary request was opened and waits for the owner (`asks`, with approval-core's reason), or the allowance
+/// settled it and the send began (`sent`, with whether LINE confirmed it).
+export type AllowedReply =
+  | { result: "kept"; why: string }
+  | { result: "asks"; actionId: string; why: string }
+  | { result: "sent"; actionId: string; confirmed: boolean };
+
+/// The reply Nam just drafted on a routine whose allowance holds, in the one order the allowance allows:
+///
+/// 1. Only a reply that could be sent at all: past practice mode (the draft says `ask`), with both switches on. A
+///    practice draft is never sent by anyone.
+/// 2. The runner's claim (night-replies.ts), from the customer's message and the shop's recorded orders. With none, nothing
+///    is opened: the draft waits for the owner, as every night reply did before.
+/// 3. The ordinary reply, opened through the pilot's reply flow (`proposeRoutineReply`) with its approval-core request and
+///    the owner's link, exactly as an operator's proposal would open it.
+/// 4. Only then, approval-core's `settleByAllowance` (task-object.ts, `/requests/:id/allowance`). The runner sends only
+///    the id of the allowance it saw; the task object reads the routine's current allowance from the routine's own record
+///    inside the settle and settles nothing unless that same allowance still holds, so a Turn off that lands at any point
+///    before then, even after the runner's own read here, stops this reply. A reply it does not cover stays open for the
+///    owner, who gets its card on LINE as for any proposed reply.
+/// 5. A reply it settled is sent through the broker's begin gate and finish, as an approved link's is, and the log says the
+///    allowance approved it (`reply.allowed`: the decision, not LINE's delivery, which `confirmed` reports), naming the reply's action, whose record keeps its exact text.
+export async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: string, messageId: string,
+  draft: DraftJSON, flags: () => Promise<RunFlags>): Promise<AllowedReply> {
+  if (draft.send?.answer !== "ask") return { result: "kept", why: "practice" };
+  const current = await flags();
+  if (!current.officeCloud || !current.officeExternalWrites) return { result: "kept", why: "switch_off" };
+  const [message, payments, shop] = await Promise.all([readMessage(env, tenant, messageId), readPayments(env, tenant),
+    readPilotShop(env, tenant)]);
+  if (!message || !payments || !shop) return { result: "kept", why: "unavailable" };
+  const claim = orderStatusClaim(message.text, payments.map((payment) => payment.orderRef), routineId);
+  if (!claim) return { result: "kept", why: "not_order_status" };
+  const proposed = await proposeRoutineReply(env, shop, messageId, draft.text, claim, async () => current);
+  if (!proposed.ok) return { result: "kept", why: codeOf(proposed.error) };
+  const { taskId, actionId } = proposed;
+  const asks = async (why: string): Promise<AllowedReply> => {
+    await ownerCardOnProposal(env, async () => ({ ownerLine: current.ownerLine === true }), tenant, actionId);
+    return { result: "asks", actionId, why };
+  };
+  // Read again now: the owner may have turned it off while Nam was drafting, and then no settle is asked at all. This read
+  // only saves a call: the task object reads the allowance again inside the settle, which is the read that decides.
+  const state = await readRoutines(env, tenant);
+  const routine = state?.routines.find((candidate) => candidate.id === routineId);
+  const allowance = routine ? activeAllowance(routine) : null;
+  if (!allowance) return asks("revoked");
+  const answer = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request(
+    `https://task/requests/${enc(actionId)}/allowance`, { method: "POST",
+      headers: { "content-type": "application/json", "x-tenant": tenant, "x-routines": "1" },
+      body: JSON.stringify({ allowanceId: allowance.id }) }));
+  const settled = (await answer.json().catch(() => null)) as
+    | { settled: true; action: ActionProposalJSON }
+    | { settled: false; reason?: string; refused?: string }
+    | null;
+  if (!answer.ok || !settled) return asks("unavailable");
+  if (!settled.settled) return asks(codeOf(settled.reason ?? settled.refused ?? "not_covered"));
+  const confirmed = await sendAllowedReply(env, tenant, taskId, settled.action);
+  await appendAudit(env, tenant, { actor: { kind: "system" }, action: "reply.allowed",
+    subject: { routineId, taskId, actionId, messageId, allowanceId: allowance.id }, outcome: "approved" });
+  return { result: "sent", actionId, confirmed };
+}
+
+/// The customer's message a reply answers, or null when it cannot be read (aged out, or the object unreachable).
+async function readMessage(env: RoutineEnv, tenant: string, messageId: string): Promise<InboundMessage | null> {
+  try {
+    const response = await tenantCall(env, tenant, `/pilot/message?tenant=${enc(tenant)}&id=${enc(messageId)}`);
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    const { message } = (await response.json()) as { message?: InboundMessage };
+    return message && typeof message.text === "string" ? message : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readPilotShop(env: RoutineEnv, tenant: string): Promise<PilotShopRecord | null> {
+  return (await readShop(env, tenant)) ?? null;
 }

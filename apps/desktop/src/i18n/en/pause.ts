@@ -11,7 +11,7 @@ export const pause = {
   "pause.waiting1": "1 is waiting.",
   "pause.kept": "{who}’s work is kept.",
   "pause.button": "Pause everyone",
-  "pause.resume": "Resume everyone",
+  "pause.resume": "Resume",
   "pause.askTitle": "Pause everyone now?",
   "pause.stops": "{names} stop at the next safe point.",
   "pause.stops1": "{names} stops at the next safe point.",
@@ -45,4 +45,8 @@ export const pause = {
   "pause.j.waits": "{who} waits for your answer in Needs you.",
   "pause.not1": "It does not unsend anything.",
   "pause.not2": "It does not take your pages offline.",
+  // what a screen reader hears once when the Paused banner arrives on a page (Banner `say`)
+  "pause.say": "Everyone is paused.",
+  // Resume, on the banner over every page, while it works (the kit's busy button holds its width)
+  "pause.resuming": "Resuming…",
 };

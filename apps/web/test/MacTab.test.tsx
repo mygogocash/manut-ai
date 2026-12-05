@@ -2,11 +2,13 @@
 // code form with and without a camera reader, a link opened outside the installed app, the digits, the passkey step,
 // the paired list, a chat with its asks shown whole, the four answers and nothing else, the greyed view, and Forget.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { Machines } from "@manut/machine-client";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { answerOf, MacTab } from "../src/app/mac/MacTab";
 import { PRACTICE_DIGITS, practiceBackend } from "../src/app/mac/practice";
 import type { Scanner } from "../src/app/mac/scan";
 import { en as s } from "../src/app/strings";
+import { whenText } from "../src/ui/owner";
 
 const m = s.mac;
 /// Practice's waits, made immediate.
@@ -105,6 +107,41 @@ describe("the Your Mac tab", () => {
     for (const state of groups) expect(screen.getByRole("heading", { name: m.states[state] })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Shop launch plan/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: m.forget })).toBeTruthy();
+  });
+
+  it("leaves a paired Mac's chats out where its page keeps them elsewhere, and still says how the Mac is and keeps its controls (item 330)", async () => {
+    // The iPhone app's More page: the app's drawer lists the chats, so this page does not list them a second time.
+    const practice = practiceBackend({ paired: true, timers: quick });
+    render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} chats={false} />);
+    expect(await screen.findByText(m.live)).toBeTruthy();
+    expect(screen.getByRole("button", { name: m.forget })).toBeTruthy();
+    expect(screen.getByRole("button", { name: m.pairMachine })).toBeTruthy();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(screen.queryByRole("button", { name: /Shop launch plan/ })).toBeNull();
+    for (const state of ["needs_you", "working", "done"] as const) expect(screen.queryByRole("heading", { name: m.states[state] })).toBeNull();
+  });
+
+  it("draws a list someone else made and leaves its life to them: no session of its own opens, and leaving the tab does not close theirs (item 330)", async () => {
+    // The iPhone app's frame makes one list of Macs and hands it to each page it draws, so every Mac has one session.
+    const practice = practiceBackend({ paired: true, timers: quick });
+    const connect = vi.spyOn(practice, "connect");
+    const made = new Machines(practice);
+    await made.start();
+    const { unmount } = render(<MacTab s={s} backend={practice} machines={made} practice={practice} scanner={noCamera} chats={false} />);
+    expect(await screen.findByText(m.live)).toBeTruthy();
+    expect(connect).toHaveBeenCalledTimes(1);
+    unmount();
+    // `dispose` empties a list and the tab never calls it on one it was given, so its maker's list still holds the Mac.
+    expect(made.entries).toHaveLength(1);
+    made.dispose();
+  });
+
+  it("lists a paired Mac's chats by default, which the web app and the desktop's pages rely on", async () => {
+    const practice = practiceBackend({ paired: true, timers: quick });
+    render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
+    expect(await screen.findByRole("button", { name: /Shop launch plan/ })).toBeTruthy();
   });
 
   it("shows a chat's asks whole and offers Allow once, No, an answer and Stop, and nothing else", async () => {
@@ -263,5 +300,145 @@ describe("Your machines with Work", () => {
     expect(screen.queryByRole("button", { name: m.sendAnswer })).toBeNull();
     expect(screen.queryByRole("button", { name: m.newThread })).toBeNull();
     expect(screen.getByText("Which day should the sale start?")).toBeTruthy();
+  });
+});
+
+/// Holds the pretend Mac's answers to `open` and `catchup` while `hold()` is on, so a test sees what the page shows before the Mac
+/// has answered, and lets a chat be gone at the Mac.
+function holding(practice: ReturnType<typeof practiceBackend>) {
+  const waiting: (() => void)[] = [];
+  const state = { on: false };
+  const gone = new Set<string>();
+  const connect = practice.connect.bind(practice);
+  practice.connect = async (mac) => {
+    const opened = await connect(mac);
+    if (!opened.ok) return opened;
+    const request = opened.link.request.bind(opened.link);
+    opened.link.request = (message, ms) => {
+      const asksForChat = message.t === "open" || message.t === "catchup";
+      if (asksForChat && gone.has(String(message.chat))) return Promise.resolve({ t: "refused", request: message.t, reason: "no_chat" });
+      if (asksForChat && state.on) return new Promise((resolve) => waiting.push(() => resolve(request(message, ms))));
+      return request(message, ms);
+    };
+    return opened;
+  };
+  return {
+    gone,
+    hold: () => {
+      state.on = true;
+    },
+    release: () => {
+      state.on = false;
+      for (const run of waiting.splice(0)) run();
+    },
+  };
+}
+
+describe("chats kept for going back to (item 278c)", () => {
+  function showHolding() {
+    const practice = practiceBackend({ paired: true, timers: quick });
+    const mac = holding(practice);
+    render(
+      <main>
+        <MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />
+      </main>,
+    );
+    return mac;
+  }
+
+  it("shows a chat come back to at once as of a time, its asks waiting for the Mac and without buttons, then up to date", async () => {
+    const mac = showHolding();
+    fireEvent.click(await screen.findByRole("button", { name: /Shop launch plan/ }));
+    await screen.findByRole("button", { name: m.allowOnce });
+    fireEvent.click(screen.getByRole("button", { name: m.allChats }));
+    fireEvent.click(await screen.findByRole("button", { name: /Tidy the shop's website/ }));
+    await screen.findByRole("heading", { name: "Tidy the shop's website" });
+    fireEvent.click(screen.getByRole("button", { name: m.allChats }));
+    mac.hold();
+    fireEvent.click(await screen.findByRole("button", { name: /Shop launch plan/ }));
+    // At once: the chat's words and its asks as they were left, under the line that says as of when.
+    const line = await screen.findByTestId("mac-catching-up");
+    expect(line.textContent).toMatch(/^As of .+\. Bringing it up to date\.$/);
+    expect(screen.getByText("Send a LINE broadcast")).toBeTruthy();
+    // The asks wait for the Mac, since one may have been settled there meanwhile: no Allow, No or answer. Stop only holds back, so it stays.
+    expect(screen.queryByRole("button", { name: m.allowOnce })).toBeNull();
+    expect(screen.queryByRole("button", { name: m.no })).toBeNull();
+    expect(screen.queryByRole("button", { name: m.sendAnswer })).toBeNull();
+    expect(screen.getAllByText(m.askWaiting)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: m.stop })).toBeTruthy();
+    // Not dimmed: the link is up, and the Mac is only being asked.
+    expect(document.querySelector("[data-greyed]")).toBeNull();
+    mac.release();
+    await screen.findByRole("button", { name: m.allowOnce });
+    expect(screen.queryByTestId("mac-catching-up")).toBeNull();
+    expect(screen.queryByText(m.askWaiting)).toBeNull();
+    expect(localStorage.length + sessionStorage.length).toBe(0);
+  });
+
+  it("says a chat nothing of is held is loading while the Mac is asked, and not loaded while it is away, never an empty chat", async () => {
+    const mac = showHolding();
+    await screen.findByRole("button", { name: /Shop launch plan/ });
+    mac.hold();
+    fireEvent.click(screen.getByRole("button", { name: /Tidy the shop's website/ }));
+    expect((await screen.findByTestId("mac-chat-not-loaded")).textContent).toBe(m.chatLoading);
+    expect(screen.getByRole("heading", { name: "Tidy the shop's website" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: m.messagesTitle })).toBeNull();
+    mac.release();
+    await screen.findByRole("heading", { name: m.messagesTitle });
+    expect(screen.queryByTestId("mac-chat-not-loaded")).toBeNull();
+    // Away, and another chat nothing of is held.
+    fireEvent.click(screen.getByRole("button", { name: m.allChats }));
+    await screen.findByRole("button", { name: /Shop launch plan/ });
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    await screen.findByText(/You're offline/);
+    fireEvent.click(screen.getByRole("button", { name: /Shop launch plan/ }));
+    expect((await screen.findByTestId("mac-chat-not-loaded")).textContent).toBe(m.chatNotLoaded);
+    expect(screen.queryByRole("heading", { name: m.messagesTitle })).toBeNull();
+    expect(screen.queryByRole("button", { name: m.allowOnce })).toBeNull();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("greys a chat kept from before as of when the Mac last answered for it, not as of the Mac's last word about anything", async () => {
+    // Only the date is moved, so the page's own waits run as they do. The minutes stay under the 15 that clear a greyed view.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const at = (minute: number) => new Date(2026, 11, 4, 10, minute, 0).getTime();
+    vi.setSystemTime(at(0));
+    showHolding();
+    fireEvent.click(await screen.findByRole("button", { name: /Shop launch plan/ }));
+    await screen.findByRole("button", { name: m.allowOnce });
+    fireEvent.click(screen.getByRole("button", { name: m.allChats }));
+    // The Mac says something of another chat five minutes later: that is its last word, and not one about the first chat.
+    vi.setSystemTime(at(5));
+    fireEvent.click(await screen.findByRole("button", { name: /Tidy the shop's website/ }));
+    await screen.findByRole("heading", { name: "Tidy the shop's website" });
+    fireEvent.click(screen.getByRole("button", { name: m.allChats }));
+    vi.setSystemTime(at(10));
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    await screen.findByText(/You're offline/);
+    fireEvent.click(screen.getByRole("button", { name: /Shop launch plan/ }));
+    await screen.findByText("Send a LINE broadcast");
+    const said = (minute: number) => m.greyed(whenText(s, new Date(at(minute)).toISOString(), at(10)));
+    expect(screen.getByText((content) => content.includes(said(0)))).toBeTruthy();
+    expect(screen.queryByText((content) => content.includes(said(5)))).toBeNull();
+    expect(screen.queryByRole("button", { name: m.allowOnce })).toBeNull();
+  });
+
+  it("puts the person back at the list, told that a chat is no longer on the Mac, and takes the words away on the next chat", async () => {
+    const mac = showHolding();
+    const row = await screen.findByRole("button", { name: /Shop launch plan/ });
+    mac.gone.add(row.getAttribute("data-chat")!);
+    fireEvent.click(row);
+    expect((await screen.findByTestId("mac-chat-gone")).textContent).toContain(m.chatGone);
+    expect(screen.queryByRole("heading", { name: "Shop launch plan" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /Tidy the shop's website/ }));
+    await screen.findByRole("heading", { name: "Tidy the shop's website" });
+    expect(screen.queryByTestId("mac-chat-gone")).toBeNull();
   });
 });

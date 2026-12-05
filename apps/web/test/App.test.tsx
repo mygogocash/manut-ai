@@ -16,6 +16,14 @@ function foreignLinks(): string[] {
 }
 
 describe("routing", () => {
+  it("matches the pages a link opens, with a token in the path, and nothing else", () => {
+    expect(matchRoute("/receipt/demo-receipt")).toEqual({ name: "receipt", token: "demo-receipt" });
+    expect(matchRoute("/open/demo-open/")).toEqual({ name: "open", token: "demo-open" });
+    expect(matchRoute("/receipt/")).toEqual({ name: "notFound" });
+    expect(matchRoute("/open/a/b")).toEqual({ name: "notFound" });
+    expect(matchRoute("/open/%E0%A4%A")).toEqual({ name: "notFound" });
+  });
+
   it("matches the five pages and nothing else", () => {
     expect(matchRoute("/approve/abc_DEF-123")).toEqual({ name: "approve", token: "abc_DEF-123" });
     expect(matchRoute("/approve/abc/")).toEqual({ name: "approve", token: "abc" });
@@ -50,11 +58,29 @@ describe("routing", () => {
       ["Join a shop: invite cancelled", `/join/${DEMO_JOIN_TOKENS.revoked}`],
       ["Join a shop: invite link that does not work", "/join/not-a-real-invite"],
       ["Join a shop: signing in by email is off", `/join/${DEMO_JOIN_TOKENS.signInOff}`],
+      ["Join a shop: checking the link, which never answers", `/join/${DEMO_JOIN_TOKENS.checking}`],
+      ["Join a shop: no connection, the invite cannot be checked", `/join/${DEMO_JOIN_TOKENS.offline}`],
     ]);
     fireEvent.click(screen.getByRole("link", { name: "Join a shop: the invite works" }));
     expect(window.location.pathname).toBe("/join/demo-join");
     expect(await screen.findByRole("heading", { name: "You've been invited to help with a shop on Manut AI" })).toBeTruthy();
     expect(document.title).toBe("Join a shop");
+  });
+
+  it("draws the receipt and the hand-off to the app for sample data only: a live environment does not know their paths", () => {
+    for (const path of ["/receipt/demo-receipt", "/open/demo-open"]) {
+      window.history.replaceState(null, "", path);
+      const practice = render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
+      expect(screen.queryByRole("heading", { name: "This page does not exist" })).toBeNull();
+      expect(screen.getByRole("note").textContent).toMatch(/^Practice mode\./);
+      practice.unmount();
+      // A live API opens neither: the same words as any path that is not a page, and nothing about what it might have been.
+      const live = render(<App setup={{ api: createFakeApi(), mode: "live" }} />);
+      expect(screen.getByRole("heading", { level: 1, name: "This page does not exist" })).toBeTruthy();
+      expect(screen.queryByRole("article")).toBeNull();
+      live.unmount();
+    }
+    window.history.replaceState(null, "", "/");
   });
 
   it("links the brand's fonts on every page but the join page, which asks no other origin for anything", () => {

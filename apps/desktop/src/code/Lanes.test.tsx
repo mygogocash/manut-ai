@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { emptyLane, noteLane, type LaneRecord } from "./lane";
 import { sessionRowKey, type RowMarks } from "../sidebar/rows";
-import { LaneLooksView, LanesView, helperGroups, jobGroups, laneBase, laneKey, laneRowOf, paneInMain, type LaneRow, type LaneRowInput } from "./Lanes";
+import { LaneLooksView, LanesView, helperGroups, jobGroups, laneBase, laneKey, laneNoteBase, laneRowOf, paneInMain, planProgress, type LaneRow, type LaneRowInput } from "./Lanes";
 import { LOOK_VIEWS } from "./paneState";
 
 type Ev = { event: string; [k: string]: unknown };
@@ -71,10 +71,27 @@ describe("a lane's row", () => {
     expect(row({ rec: { ...input().rec, lane: undefined }, live: undefined }).branch).toBeNull();
   });
 
-  it("is Checked after a run that passed, with its count in the line", () => {
-    const r = row({ lane: feed(tests(true, PASS14)) });
+  it("is Checked after a run that passed, with its count for the tag and what Kit did for the line (item 250)", () => {
+    const r = row({ lane: feed(tests(true, PASS14)), files: 3 });
     expect(r.status).toBe("checked");
-    expect(r.line).toEqual({ key: "lane.line.checkedN", vars: { n: 14 } });
+    expect(r.passed).toBe(14);
+    expect(r.line).toEqual({ key: "lane.line.editedNRanN", vars: { files: 3, tests: 14 } });
+    // a lane that changed no file says only what it ran, and so does one whose files were not counted
+    expect(row({ lane: feed(tests(true, PASS14)), files: 0 }).line).toEqual({ key: "lane.line.ranN", vars: { tests: 14 } });
+    expect(row({ lane: feed(tests(true, PASS14)) }).line).toEqual({ key: "lane.line.ranN", vars: { tests: 14 } });
+  });
+
+  it("carries a count only while it is Checked, and none for a run that gave none", () => {
+    const go = [
+      { event: "tool.start", tool_id: "t1", name: "terminal", detail: "go test ./..." },
+      { event: "tool.end", tool_id: "t1", name: "", ok: true, ms: 40, output: "ok  \tshop/qr\t0.004s\n" },
+    ];
+    expect(row({ lane: feed(go), files: 2 })).toMatchObject({ status: "checked", passed: null, line: { key: "lane.line.editedNRanSome", vars: { files: 2 } } });
+    // not Checked: a run that failed, a lane that waits on an ask, and a lane that works have no count to say
+    expect(row({ lane: feed(tests(false, FAIL1)) })).not.toHaveProperty("passed");
+    expect(row({ lane: feed(tests(true, PASS14)), asks: ["Which year?"], turn: { status: "", startedAt: 1 } })).not.toHaveProperty("passed");
+    expect(row({ lane: feed(tests(true, PASS14)), turn: { status: "", startedAt: 1 } })).not.toHaveProperty("passed");
+    expect(row()).not.toHaveProperty("passed");
   });
 
   it("is Tests failed after a run that failed, and names the test", () => {
@@ -131,7 +148,8 @@ const html = (rows: LaneRow[]) => renderToString(createElement(LanesView, { rows
 
 /** The canvas's Code board: three lanes in baanmali-preorder, each in the state its Lanes band draws. */
 const canvas = (): LaneRow[] => [
-  laneRowOf(input({ lane: feed(tests(true, PASS14)) })),
+  // the board's first lane edited 3 files and ran 14 tests (item 250): the tag says the tests, the line says both
+  laneRowOf(input({ lane: feed(tests(true, PASS14)), files: 3 })),
   laneRowOf(input({ rec: { id: "s2", agent: "claude", cwd: "/x", status: "running", promptTitle: "Fix stock sync with Shopee", lane: { name: "kit/fix-stock-sync-shopee", base: "main" } }, live: { branch: "kit/fix-stock-sync-shopee" }, turn: { status: "Running the tests", startedAt: 28_000 } })),
   laneRowOf(input({ rec: { id: "s3", agent: "claude", cwd: "/x", status: "running", promptTitle: "Thai date format", lane: { name: "kit/thai-date-format", base: "main" } }, live: { branch: "kit/thai-date-format" }, asks: ["Which year should customers see: 2026 or 2569?"], turn: { status: "", startedAt: 1 } })),
 ];
@@ -204,8 +222,9 @@ describe("the Lanes band", () => {
 
   it("draws the canvas's three lanes: Checked, Working with its step and time, and Needs you with Answer Kit", () => {
     const out = html(canvas());
-    for (const words of ["Lanes", "PromptPay QR at checkout", "Fix stock sync with Shopee", "Thai date format", "Kit · Claude Code", "kit/promptpay-qr", "kit/fix-stock-sync-shopee", "Checked", "14 tests passed.", "Running the tests", "1m 12s", "Kit works on a separate branch. Nothing is live.", "Needs you", "Kit asks: Which year should customers see: 2026 or 2569?", "Answer Kit"]) expect(out, words).toContain(words);
-    expect(byId(canvas(), "lane-state").map((e) => e.props.className)).toEqual(["tag ok", "tag run", "tag warn"]);
+    for (const words of ["Lanes", "PromptPay QR at checkout", "Fix stock sync with Shopee", "Thai date format", "Kit · Claude Code", "kit/promptpay-qr", "kit/fix-stock-sync-shopee", "Checked: 14 tests passed", "Edited 3 files and ran 14 tests.", "Running the tests", "1m 12s", "Kit works on a separate branch. Nothing is live.", "Needs you", "Kit asks: Which year should customers see: 2026 or 2569?", "Answer Kit"]) expect(out, words).toContain(words);
+    // the kit's tag (item 328), in the tone of each lane's mark: the mark's own tone is `data-mark`, and the tag's, which draws it, `data-tone`
+    expect(byId(canvas(), "lane-state").map((e) => [e.props.className, e.props["data-mark"], e.props["data-tone"]])).toEqual([["k-tag", "ok", "ok"], ["k-tag", "run", "work"], ["k-tag", "warn", "wait"]]);
   });
 
   it("draws Tests failed with the test it names, and says what could not be read", () => {
@@ -219,7 +238,7 @@ describe("the Lanes band", () => {
 
   it("draws Reverted and Not run yet in the plain tag, and Failed with the session's own words", () => {
     const reverted = byId([laneRowOf(input({ lane: feed([{ event: "rewound" }]) }))], "lane-state");
-    expect(reverted[0].props.className).toBe("tag");
+    expect([reverted[0].props.className, reverted[0].props["data-mark"], reverted[0].props["data-tone"]]).toEqual(["k-tag", "plain", "idle"]);
     expect(html([laneRowOf(input({ lane: feed([{ event: "rewound" }]) }))])).toContain("The files stay as they are.");
     expect(html([laneRowOf(input())])).toContain("Not run yet");
     const failed = html([laneRowOf(input({ rec: { ...input().rec, status: "failed", error: "Claude Code is not signed in." } }))]);
@@ -262,13 +281,15 @@ describe("the Lanes band", () => {
 
   it("says its words in Korean, Japanese and Chinese", () => {
     setLang("ko");
-    expect(html(canvas())).toContain("확인됨");
+    expect(html(canvas())).toContain("확인됨: 테스트 14개 통과");
+    expect(html(canvas())).toContain("파일 3개를 바꾸고 테스트 14개를 실행했어요.");
     setLang("ja");
-    expect(html(canvas())).toContain("確認済み");
-    expect(html(canvas())).toContain("テスト 14 件が成功しました。");
+    expect(html(canvas())).toContain("確認済み: テスト 14 件成功");
+    expect(html(canvas())).toContain("ファイル 3 件を変更し、テスト 14 件を実行しました。");
     setLang("zh");
     const out = html(canvas());
-    expect(out).toContain("已检查");
+    expect(out).toContain("已检查：14 个测试通过");
+    expect(out).toContain("改了 3 个文件，并运行了 14 个测试。");
     expect(out).toContain("Kit 询问：Which year should customers see: 2026 or 2569?");
   });
 });
@@ -286,6 +307,14 @@ describe("the branch a lane's main-moved note reads", () => {
     expect(laneBase(laneRowOf(input({ rec: { ...input().rec, lane: undefined }, live: {} })))).toBeNull();
     // the shell answers for the checked-out branch, which is not this lane's
     expect(laneBase(laneRowOf(input({ live: { branch: "main" } })))).toBeNull();
+  });
+});
+
+describe("the branch a lane's main-moved note reads once Kit switched the folder", () => {
+  it("is still the lane's own, named so the shell reads its commits (item 253)", () => {
+    expect(laneNoteBase(laneRowOf(input({ live: { branch: "main" } })))).toEqual({ branch: "kit/promptpay-qr", base: "main" });
+    expect(laneNoteBase(laneRowOf(input()))).toEqual({ branch: "kit/promptpay-qr", base: "main" });
+    expect(laneNoteBase(laneRowOf(input({ rec: { ...input().rec, lane: undefined }, live: { branch: "main" } })))).toBeNull();
   });
 });
 
@@ -465,6 +494,14 @@ describe("a job's row (Ask several agents, item 102a)", () => {
     expect(out).toContain('aria-expanded="false"');
   });
 
+  it("says in each agent's tag how many tests passed, when it passed, as the lane's own row does (item 250)", () => {
+    const rows = [lane("s3", "codex", { lane: feed(tests(true, PASS14)) }, 3_000), lane("s2", "claude", { lane: feed(tests(false, FAIL1)) }, 2_000), lane("s1", "claude", {}, 1_000)];
+    const out = renderToString(createElement(LanesView, { rows, now: 100_000, onOpen: vi.fn() }));
+    expect(out).toContain("Checked: 14 tests passed");
+    expect(out).toContain("Tests failed");
+    expect(out).toContain("Not run yet");
+  });
+
   it("opens to show its lanes as ordinary rows that open each lane, and the press toggles it", () => {
     const onOpen = vi.fn();
     const onJob = vi.fn();
@@ -641,22 +678,22 @@ describe("the Lanes band draws one mark a lane, and a lane not looked at as the 
     const rows = [done("a", "Checked one", { lane: finished(), unseen: true }), done("b", "Working one", { turn: { status: "Reading", startedAt: NOW - 5_000 } }), done("c", "Asking one", { asks: ["Which year?"], turn: { status: "", startedAt: 1 } }), done("d", "Not run one")];
     const out = draw(rows);
     expect(out.split('data-testid="lane-state"').length - 1).toBe(4);
-    expect(byId(rows, "lane-state").map((e) => [e.props.className, e.props["data-tone"]])).toEqual([["tag ok", "ok"], ["tag run", "run"], ["tag warn", "warn"], ["tag", "plain"]]);
+    expect(byId(rows, "lane-state").map((e) => [e.props["data-mark"], e.props["data-tone"]])).toEqual([["ok", "ok"], ["run", "work"], ["warn", "wait"], ["plain", "idle"]]);
   });
 
   it("puts a lane not looked at in weight 600 (the title's `unread`) and says when it finished in front of what its state says", () => {
-    const out = draw([done("a", "Checked one", { lane: finished(), unseen: true }), done("b", "Looked at one", { lane: finished(), unseen: false })]);
+    const out = draw([done("a", "Checked one", { lane: finished(), unseen: true, files: 3 }), done("b", "Looked at one", { lane: finished(), unseen: false, files: 3 })]);
     const a = lane(out, "a");
     const b = lane(out, "b");
     expect(a).toContain('data-not-looked="true"');
     expect(a).toMatch(/class="grow l1 unread" data-testid="lane-title"/);
-    expect(a).toContain('data-testid="lane-finished">Finished at 14:32.</span> 14 tests passed.');
-    // the mark is the same Checked tag, with no tone of its own
-    expect(a).toMatch(/class="tag ok" data-testid="lane-state"/);
+    expect(a).toContain('data-testid="lane-finished">Finished at 14:32.</span> Edited 3 files and ran 14 tests.');
+    // the mark is the same Checked tag, with no tone of its own, and it says how many tests passed
+    expect(a).toMatch(/class="k-tag" data-mark="ok" data-tone="ok" data-testid="lane-state"[^>]*><i aria-hidden="true"><\/i>Checked: 14 tests passed</);
     expect(b).not.toContain("data-not-looked");
     expect(b).toMatch(/class="grow l1" data-testid="lane-title"/);
     expect(b).not.toContain("lane-finished");
-    expect(b).toContain("14 tests passed.");
+    expect(b).toContain("Edited 3 files and ran 14 tests.");
   });
 
   it("says when it finished alone for a lane that has nothing else to say (Not run yet), and never over an ask or a failure", () => {
@@ -746,12 +783,90 @@ describe("Diff, Preview and Tests from a lane's row (item 249)", () => {
 
   it("are offered only while the lane's pane is beside its chat in this window", () => {
     const chat = { view: "chat" as const };
-    expect(paneInMain(chat, false)).toBe(true);
+    expect(paneInMain(chat, false, "developer")).toBe(true);
     // its terminal is showing, so there is no pane to put a chip on: the keys for the chips leave such a session alone too
-    expect(paneInMain({ view: "terminal" }, false)).toBe(false);
+    expect(paneInMain({ view: "terminal" }, false, "developer")).toBe(false);
     // the lane is in its own window, whose pane is drawn there
-    expect(paneInMain(chat, true)).toBe(false);
+    expect(paneInMain(chat, true, "developer")).toBe(false);
     // a session that is gone
-    expect(paneInMain(undefined, false)).toBe(false);
+    expect(paneInMain(undefined, false, "developer")).toBe(false);
+  });
+
+  // item 251b: the owner's view draws no pane, so a press that would show a chip on it would show nothing
+  it("are not offered in the owner's view, whatever else is true of the lane", () => {
+    const chat = { view: "chat" as const };
+    expect(paneInMain(chat, false, "owner")).toBe(false);
+    expect(paneInMain(chat, true, "owner")).toBe(false);
+    expect(paneInMain({ view: "terminal" }, false, "owner")).toBe(false);
+    expect(paneInMain(undefined, false, "owner")).toBe(false);
+  });
+});
+
+// ---- the row as the canvas draws it (item 252) -----------------------------------------------------------------------
+
+describe("a lane's row: the dial's level, a failing check and whose plan it is (item 252)", () => {
+  const failing = (over: Partial<LaneRow> = {}): LaneRow[] =>
+    canvas().map((r, i) => (i === 0 ? { ...r, effort: "high", pull: { source: "github", repo: "o/r", number: 12, state: "open", title: "x", checks: { passed: 3, failed: 1, pending: 0, total: 4 } }, ...over } : r));
+
+  it("takes the effort the agent reported, else the one the person picked, and none when neither is known", () => {
+    expect(laneRowOf(input({ live: { branch: "kit/promptpay-qr", effort: "xhigh" }, rec: { ...input().rec, effort: "low" } })).effort).toBe("xhigh");
+    expect(laneRowOf(input({ rec: { ...input().rec, effort: "low" } })).effort).toBe("low");
+    expect("effort" in laneRowOf(input())).toBe(false);
+  });
+
+  it("says the level beside the agent in the agent's own word, English in every language", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const out = renderToString(createElement(LanesView, { rows: failing({ effort: "xhigh" }), now: 100_000, onOpen: vi.fn() }));
+      expect(out, lang).toContain("Extra High");
+    }
+    setLang("en");
+    expect(renderToString(createElement(LanesView, { rows: canvas(), now: 100_000, onOpen: vi.fn() }))).not.toContain("lane-effort");
+  });
+
+  it("offers Ask Kit to fix it, with the effort word, only for a failing check and only where the page can send it", () => {
+    const onFix = vi.fn();
+    const out = renderToString(createElement(LanesView, { rows: failing(), now: 100_000, onOpen: vi.fn(), onFix }));
+    expect(out).toContain("Ask Kit to fix it");
+    expect(out).toContain('data-testid="lane-fix-effort"');
+    expect(renderToString(createElement(LanesView, { rows: failing(), now: 100_000, onOpen: vi.fn() }))).not.toContain("lane-fix");
+    const passing = failing({ pull: { source: "github", repo: "o/r", number: 12, state: "open", title: "x", checks: { passed: 4, failed: 0, pending: 0, total: 4 } } });
+    expect(renderToString(createElement(LanesView, { rows: passing, now: 100_000, onOpen: vi.fn(), onFix }))).not.toContain("lane-fix");
+    const els = drawn(LanesView({ rows: failing(), now: 100_000, onOpen: vi.fn(), onFix })).filter((e) => e.props["data-testid"] === "lane-fix");
+    expect(els).toHaveLength(1);
+    (els[0].props.onClick as () => void)();
+    expect(onFix).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }));
+  });
+
+  it("says a working lane costs nothing from the AI budget, and says nothing of it for a lane that is not working", () => {
+    const working = canvas().map((r, i) => (i === 0 ? { ...r, status: "working" as const, step: "", since: 1 } : { ...r, status: "checked" as const }));
+    const out = renderToString(createElement(LanesView, { rows: working, now: 100_000, onOpen: vi.fn() }));
+    expect(out).toContain("Costs nothing from the AI budget.");
+    expect(out.split('data-testid="lane-plan"').length - 1).toBe(1);
+  });
+});
+
+describe("how far a lane Kit is building has got (item 328)", () => {
+  const row = (over: Partial<LaneRowInput> = {}) => laneRowOf(input(over), (ms) => `at ${ms}`);
+  const plan = (...done: boolean[]) => done.map((d) => ({ status: d ? ("completed" as const) : ("pending" as const) }));
+
+  it("is the count of the steps its agent's own list marks done, of all of them", () => {
+    expect(planProgress(plan(true, true, true, false, false))).toEqual({ done: 3, total: 5 });
+    // a step at work is not yet done
+    expect(planProgress([{ status: "completed" }, { status: "in_progress" }, { status: "pending" }])).toEqual({ done: 1, total: 3 });
+    expect(planProgress(plan(false))).toEqual({ done: 0, total: 1 });
+  });
+
+  it("is not known while the agent keeps no list, so nothing claims a number", () => {
+    expect(planProgress(undefined)).toBeNull();
+    expect(planProgress([])).toBeNull();
+  });
+
+  it("is on a lane's row only while it is working, from its turn's list", () => {
+    expect(row({ turn: { status: "Running the tests", startedAt: 1, plan: plan(true, true, true, false, false) } })).toMatchObject({ status: "working", progress: { done: 3, total: 5 } });
+    expect(row({ turn: { status: "Running the tests", startedAt: 1 } })).not.toHaveProperty("progress");
+    // a lane that asks, or one whose turn ended, has no progress, whatever its list said
+    expect(row({ asks: ["Which year?"], turn: { status: "", startedAt: 1, plan: plan(true, false) } })).not.toHaveProperty("progress");
+    expect(row({ turn: null })).not.toHaveProperty("progress");
   });
 });

@@ -290,6 +290,11 @@ impl Adapter for Claude {
         self.pending.keys().cloned().collect()
     }
 
+    // every request Claude Code waits on is in `pending` until it is answered or taken back (item 213)
+    fn adoptable(&self) -> bool {
+        true
+    }
+
     fn safe_idle(&self) -> bool {
         // a message queued across a Stop (`waiting.keep_queued`) is work Claude Code runs next, as Codex's `queued` is there:
         // a lane that holds one is never stopped and resumed as idle (rule S9)
@@ -1862,6 +1867,7 @@ mod tests {
     fn a_claude_chat_keeps_the_usage_record_of_its_account_and_sees_every_line() {
         let home = std::env::temp_dir().join(format!("manut-usage-tap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(".manut/accounts/claude/work")).unwrap();
         let event = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795420800,"rateLimitType":"seven_day","overageStatus":"rejected","unifiedWindows":{"seven_day":{"utilization":0.06,"resetsAt":1795420800,"status":"allowed"}}}}"#;
         let init = r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-4-1"}"#;
         let mut plain = Claude::new("/w/proj");
@@ -1961,6 +1967,79 @@ mod tests {
         assert_eq!(s(&end, "command").len(), COMMAND_MAX);
     }
 
+    /// The line that goes with a step's end is the line the agent ran, which can carry a key (a token in an assignment or a header),
+    /// so it is masked as the output is, whole and then cut: a cut that falls inside a key leaves a part that no masker can tell
+    /// from other text. The page masks the line it keeps once more, which changes nothing in a line that is masked already.
+    #[test]
+    fn a_command_with_a_key_in_it_goes_with_its_end_masked_before_it_is_cut() {
+        // made up, in the shape of a GitHub token (`ghp_` and 36 letters and digits)
+        let key = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+        let end = command_end("t", true, 0, &format!("GITHUB_TOKEN={key} pnpm test"), "", false);
+        let command = s(&end, "command");
+        assert!(!command.contains(key) && !command.contains("ghp_") && command.contains("••••") && command.ends_with("pnpm test"), "{command}");
+        // a line whose cut falls inside the key: twelve of the key's characters stand before the limit, so a cut first would leave
+        // `ghp_abcdefgh` for a masker that wants all 40
+        let before = COMMAND_MAX - 12;
+        let long = format!("{}{key} pnpm test", "# ".repeat(before / 2));
+        assert!(long.chars().take(COMMAND_MAX).collect::<String>().ends_with("ghp_abcdefgh"), "the cut must fall inside the key");
+        let command = s(&command_end("t", true, 0, &long, "", false), "command");
+        assert!(!command.contains("ghp_") && command.contains("••••"), "{}", command.chars().skip(before - 20).collect::<String>());
+        assert!(command.chars().count() <= COMMAND_MAX);
+        // a line with no key in it is as it was, up to the limit
+        assert_eq!(s(&command_end("t", true, 0, "cd /w && pnpm test", "", false), "command"), "cd /w && pnpm test");
+    }
+
+    /// The line is read by the masker as the output is: without colour codes, and with `\n` line ends. A key in a command of several
+    /// lines (a heredoc that writes one) whose lines end in `\r\n`, or each stand between a colour code and its reset, is no key to a
+    /// masker that has not done that, and it would go with the end as it was written.
+    #[test]
+    fn a_command_with_a_key_over_lines_that_end_in_crlf_goes_with_its_end_masked() {
+        // made up, as in the tests below: the base64 of a repeated "ABC", which is all that the lines of a key are to the masker
+        let body = ["QUJD".repeat(16), "REVG".repeat(16), "R0hJ".repeat(16)];
+        let lines = ["-----BEGIN PRIVATE KEY-----".to_string(), body[0].clone(), body[1].clone(), body[2].clone(), "-----END PRIVATE KEY-----".to_string()];
+        let key = lines.iter().map(|l| format!("\u{1b}[32m{l}\u{1b}[39m")).collect::<Vec<_>>().join("\r\n");
+        let command = format!("cat > key.pem <<'EOF'\r\n{key}\r\nEOF\r\npnpm test");
+        let line = s(&command_end("t", true, 0, &command, "", false), "command");
+        for part in &body {
+            assert!(!line.contains(part.as_str()), "{part}");
+        }
+        assert!(line.contains("••••") && !line.contains("PRIVATE KEY") && line.ends_with("pnpm test"), "{line}");
+        // what the end carries has neither colour codes nor carriage returns, as the output does not
+        assert!(!line.contains('\u{1b}') && !line.contains('\r'), "{line:?}");
+        // and a token with a colour code in the middle of it is no token to a masker that has not taken the codes out
+        let token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+        let split = format!("echo {}\u{1b}[0m{} && pnpm test", &token[..16], &token[16..]);
+        let line = s(&command_end("t", true, 0, &split, "", false), "command");
+        assert!(!line.contains("ghp_") && !line.contains(&token[16..]) && line.contains("••••"), "{line:?}");
+    }
+
+    /// The page takes a window title, a hyperlink and a two-byte code out of text as well as colours, so a token with one of them
+    /// in the middle of it is a token to the page's masker and was none to the shell's, which took colour codes out only: it went
+    /// to the page as written, in the end's `output` and in its `command`.
+    #[test]
+    fn a_token_that_a_title_or_a_link_splits_is_hidden_in_the_output_and_in_the_command() {
+        let token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+        let (head, tail) = (&token[..16], &token[16..]);
+        let splits = [
+            // a title set between the halves, ended by a BEL
+            format!("{head}\u{1b}]0;build\u{7}{tail}"),
+            // a link opened around the second half, each end of it an `ESC \`
+            format!("{head}\u{1b}]8;;https://example.com\u{1b}\\{tail}\u{1b}]8;;\u{1b}\\"),
+            // a reverse index between them
+            format!("{head}\u{1b}M{tail}"),
+        ];
+        for split in &splits {
+            let end = command_end("t", true, 0, &format!("echo {split} && pnpm test"), &format!("token {split}\nTests  3 passed (3)\n"), false);
+            for field in ["output", "command"] {
+                let text = s(&end, field);
+                assert!(!text.contains("ghp_") && !text.contains(tail) && text.contains("••••"), "{field}: {text:?}");
+                assert!(!text.contains('\u{1b}') && !text.contains('\u{7}'), "{field}: {text:?}");
+            }
+            // what is not the token stays
+            assert!(s(&end, "output").ends_with("Tests  3 passed (3)\n") && s(&end, "command").ends_with("&& pnpm test"));
+        }
+    }
+
     #[test]
     fn a_command_with_no_output_sends_none() {
         let st = run(&mut claude_ready(), &claude_bash("toolu_1", "Bash", json!("  \n"), false));
@@ -1969,7 +2048,8 @@ mod tests {
 
     #[test]
     fn only_the_end_of_a_long_output_is_handed_on_and_it_starts_at_a_character() {
-        let long = format!("{}{}", "é".repeat(10_000), "\n      Tests  3 passed (3)\n");
+        // twice the tail, in two-byte characters, so the cut falls inside one unless it is moved to a character's start
+        let long = format!("{}{}", "é".repeat(OUTPUT_TAIL), "\n      Tests  3 passed (3)\n");
         let st = run(&mut claude_ready(), &claude_bash("toolu_1", "Bash", json!(long), false));
         let out = s(&of(&st.events, "tool.end")[0], "output");
         assert!(out.len() <= OUTPUT_TAIL && out.len() > OUTPUT_TAIL - 4, "{}", out.len());
@@ -1978,5 +2058,66 @@ mod tests {
         // a short one is not cut
         assert_eq!(output_tail("short"), "short");
         assert_eq!(output_tail(""), "");
+    }
+
+    /// A private key is lines of base64 that only the `BEGIN` line above them shows to be a key, so a cut that falls inside one
+    /// leaves lines that no masker can tell from any other text. The end of a long output is therefore cut after the whole of it
+    /// has been masked, and the page never receives the body of a key that the cut split.
+    #[test]
+    fn a_key_that_the_cut_would_split_is_hidden_before_the_output_is_cut() {
+        // made up: the base64 of a repeated "ABC", which is all that the lines of a key are to the masker
+        let body = ["QUJD".repeat(16), "REVG".repeat(16), "R0hJ".repeat(16)];
+        let key = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----", body.join("\n"));
+        // the lines after the key leave 150 bytes of the tail for the key's last lines: the cut falls inside its body
+        let after = "ok\n".repeat((OUTPUT_TAIL - 150) / 3);
+        let long = format!("{}{key}\n{after}", "ok\n".repeat(OUTPUT_TAIL / 3));
+        let cut = output_tail(&long);
+        assert!(cut.contains(body[2].as_str()) && !cut.contains("BEGIN PRIVATE KEY"), "the cut must fall inside the key's body");
+        let st = run(&mut claude_ready(), &claude_bash("toolu_1", "Bash", json!(long), false));
+        let out = s(&of(&st.events, "tool.end")[0], "output");
+        for line in &body {
+            assert!(!out.contains(line.as_str()), "{line}");
+        }
+        assert!(out.contains("••••") && !out.contains("PRIVATE KEY"), "{}", out.chars().take(200).collect::<String>());
+        // what the command printed last is still there
+        assert!(out.ends_with(&after));
+    }
+
+    /// The masker reads the text as the page's does, without colour codes and with `\n` line ends. A key whose lines each stand
+    /// between a colour code and its reset, or end in `\r\n`, is hidden before the cut as one printed plain, and what the end
+    /// carries has no colour code in it (the lane and the pull request linker strip them anyway).
+    #[test]
+    fn a_key_printed_with_colour_codes_and_carriage_returns_is_hidden_before_the_output_is_cut() {
+        // made up, as in the test above
+        let body = ["QUJD".repeat(16), "REVG".repeat(16), "R0hJ".repeat(16)];
+        let lines = ["-----BEGIN PRIVATE KEY-----".to_string(), body[0].clone(), body[1].clone(), body[2].clone(), "-----END PRIVATE KEY-----".to_string()];
+        let key = lines.iter().map(|l| format!("\u{1b}[32m{l}\u{1b}[39m")).collect::<Vec<_>>().join("\r\n");
+        let after = "ok\n".repeat((OUTPUT_TAIL - 150) / 3);
+        let long = format!("{}{key}\r\n{after}", "ok\n".repeat(OUTPUT_TAIL / 3));
+        let st = run(&mut claude_ready(), &claude_bash("toolu_1", "Bash", json!(long), false));
+        let out = s(&of(&st.events, "tool.end")[0], "output");
+        for line in &body {
+            assert!(!out.contains(line.as_str()), "{line}");
+        }
+        assert!(out.contains("••••") && !out.contains("PRIVATE KEY"), "{}", out.chars().take(200).collect::<String>());
+        assert!(!out.contains('\u{1b}') && !out.contains('\r'));
+        assert!(out.ends_with(&after));
+    }
+
+    /// A mocha run prints its counts before its failures, so the end of a long one is not where its counts are. This one is
+    /// a real run (mocha 12.0.3, forty tests failing: its counts are 12.6 KB from the end of 13.9 KB), the file
+    /// `src/code/testRun.test.ts` reads the counts from. All of it goes with the step, so the page can read `40 failing`.
+    #[test]
+    fn a_mocha_runs_counts_survive_the_tail_though_they_come_before_its_failures() {
+        let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/code/__fixtures__/test-output/mocha-many-failures.txt");
+        let printed = std::fs::read_to_string(at).unwrap();
+        let counts = printed.find("40 failing").unwrap();
+        // the old tail started after the counts: the run is the case it lost
+        assert!(printed.len() - counts > 8 * 1024, "{} bytes from the counts to the end", printed.len() - counts);
+        // mocha exits non-zero when a test fails, so Claude Code reports the step as an error
+        let st = run(&mut claude_ready(), &claude_bash("toolu_1", "Bash", json!(printed), true));
+        let out = s(&of(&st.events, "tool.end")[0], "output");
+        assert_eq!(out, printed);
+        assert!(out.contains("0 passing") && out.contains("40 failing"));
     }
 }
