@@ -85,7 +85,7 @@ afterEach(() => setLang("en"));
 describe("with no API to sign in to", () => {
   it("says so in the place's own words, and draws no form: Practice has nothing to sign in to", () => {
     const general = draw({ noApi: "signin.noApi" });
-    expect(words(general)).toBe("Signing in isn't set up on this computer yet. To work on your real shop, choose Connected in Settings › Developer.");
+    expect(words(general)).toBe("Signing in isn't set up on this computer yet. To work on your real account, choose Connected in Settings › Developer.");
     expect(general).toContain('data-testid="signin-noapi"');
     expect(general).not.toContain("the-form");
     // the first run's Welcome says what to do there, where Developer is not yet in reach
@@ -176,11 +176,11 @@ describe("the words for a signed-out state", () => {
 describe("Practice and Connected in an owner's words", () => {
   const line = (id: string, html: string) => rowsOf(html).find((r) => r.includes(`data-testid="${id}"`)) ?? "";
 
-  it("says what each means for the shop in one line, under its name", () => {
+  it("says what each means for a person in one line, under its name", () => {
     const html = renderToString(<RuntimeWords />);
-    expect(words(line("signin-practice", html))).toBe("Practice A sample shop to try the app on this computer. Nothing in it reaches a real customer.");
+    expect(words(line("signin-practice", html))).toBe("Practice A sample workspace to try the app on this computer. Nothing in it reaches anyone real.");
     expect(words(line("signin-connected", html))).toBe(
-      "Connected Your real shop. What your team does for it shows here, and nothing is sent, posted or paid until you approve it.",
+      "Connected Your real account, or your business's. What your team does shows here, and nothing is sent, posted or paid until you approve it.",
     );
   });
 
@@ -220,7 +220,7 @@ describe("Practice and Connected in an owner's words", () => {
       for (const k of ["signin.group", "signin.practice", "signin.connected", "signin.on", "signin.noApi", "dev.practice", "dev.connected"] as const) {
         expect(text, `${l} ${k}`).toContain(words(DICT[l][k]));
       }
-      if (l !== "en") expect(text, l).not.toContain("A sample shop");
+      if (l !== "en") expect(text, l).not.toContain("A sample workspace");
     }
   });
 });
@@ -252,7 +252,7 @@ describe("Settings › General's group", () => {
 
   it("is found by the search over Settings for what it says, on General and on Developer", () => {
     forgetIndex();
-    for (const query of ["sample shop", "your real shop"]) {
+    for (const query of ["sample workspace", "your real account"]) {
       const found = searchSettings(query);
       expect(found.pages, query).toContain("general");
       expect(found.pages, query).toContain("developer");

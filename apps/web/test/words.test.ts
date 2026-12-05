@@ -1407,7 +1407,7 @@ describe("the workspaces overview's words", () => {
     expect(shopsWords.spendOf(5, 20000)).toBe("฿0.05 of ฿200");
     expect(shopsWords.openLabel("Audit", "Baan Mali")).toBe("Audit for Baan Mali");
     // The first link opens the shop's own page; there is no page of messages to open (the owner, 5 Dec 2026).
-    expect(Object.values(shopsWords.open)).toEqual(["Shop page", "Drafts", "Audit", "Memory", "People", "Model spend", "Connections", "Routines"]);
+    expect(Object.values(shopsWords.open)).toEqual(["Workspace page", "Drafts", "Audit", "Memory", "People", "Model spend", "Connections", "Routines"]);
   });
 
   it("says why nothing is shown for the trial, payment and activity when the gate could not be read", () => {

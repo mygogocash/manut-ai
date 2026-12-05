@@ -88,7 +88,7 @@ async function settled() {
 
 // The first link opens the shop's own page (its LINE account, payments, data and owner link). There is no page of messages.
 const OPEN_LABELS = [
-  "Shop page for Baan Mali", "Drafts for Baan Mali", "Audit for Baan Mali", "Memory for Baan Mali", "People for Baan Mali",
+  "Workspace page for Baan Mali", "Drafts for Baan Mali", "Audit for Baan Mali", "Memory for Baan Mali", "People for Baan Mali",
   "Model spend for Baan Mali", "Connections for Baan Mali", "Routines for Baan Mali",
 ];
 
@@ -845,7 +845,7 @@ describe("the approvals waiting, one row each", () => {
     await screen.findAllByText(/Waiting since/);
     expect(screen.queryByText(/record again/)).toBeNull();
     rerender({ recordStale: true, onReloadShop });
-    expect(screen.getByText("Couldn't read this shop's record again, so what it says about LINE may be out of date.")).toBeTruthy();
+    expect(screen.getByText("Couldn't read this workspace's record again, so what it says about LINE may be out of date.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onReloadShop).toHaveBeenCalledTimes(1);
   });
@@ -1044,13 +1044,13 @@ describe("the approvals waiting, one row each", () => {
     }), { shop: LINKED });
     fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
     rerender({ online: false });
-    expect(screen.getByText("Offline. Showing shops as of 14:00. Actions are off.")).toBeTruthy();
+    expect(screen.getByText("Offline. Showing workspaces as of 14:00. Actions are off.")).toBeTruthy();
     vi.setSystemTime(NOW + 3 * 60_000);
     await act(async () => {
       answer.resolve(SENT_NOW);
     });
     expect(screen.getByText("Card sent to Fon on LINE at 14:00.")).toBeTruthy();
-    expect(screen.getByText("Offline. Showing shops as of 14:03. Actions are off.")).toBeTruthy();
+    expect(screen.getByText("Offline. Showing workspaces as of 14:03. Actions are off.")).toBeTruthy();
 
     // Back online at 14:05, nothing can be read: every fact is "Could not be read", and the rows go with the list, the send's answer
     // among them. Offline again, the note gives no time, since nothing it could name is on screen.
@@ -1080,7 +1080,7 @@ describe("the approvals waiting, one row each", () => {
     });
     expect(screen.getByText("Card sent to Fon on LINE at 13:55.")).toBeTruthy();
     rerender({ online: false });
-    expect(screen.getByText("Offline. Showing shops as of 14:00. Actions are off.")).toBeTruthy();
+    expect(screen.getByText("Offline. Showing workspaces as of 14:00. Actions are off.")).toBeTruthy();
   });
 
   it("keeps the card a send answered with when a later press of it fails, rather than the older one the list was read with", async () => {
@@ -1168,7 +1168,7 @@ describe("pausing a shop's team", () => {
       ownerCard: { state: "sent" as const, attempts: 1, lastTriedAt: "2026-12-04T06:55:00.000Z", sentAt: "2026-12-04T06:55:00.000Z" } };
     show(reads({ listActions: vi.fn(async () => [sent, failed]) }), { shop: linked });
     await settled();
-    expect(buttonNames()).toEqual(["All shops", "Refresh", "Send the card again", ...OPEN_LABELS, "Pause this shop's team…"]);
+    expect(buttonNames()).toEqual(["All workspaces", "Refresh", "Send the card again", ...OPEN_LABELS, "Pause this workspace's team…"]);
   });
 
   it("asks first: it names the shop, needs a reason in words, starts on Cancel, and says why Pause is off", async () => {

@@ -3,7 +3,7 @@
 // exported before.
 import { readLang } from "../i18n";
 import { firstRunEntry, ONBOARDED_KEY, startFlow } from "../onboarding/flow";
-import { migratedShop, parseShop, SHOP_KEY } from "../onboarding/shop";
+import { parseShop, SHOP_KEY } from "../onboarding/shop";
 import type { Bot } from "../lib/protocol";
 import { isThemeId } from "../theme/themes";
 import { parsePick, type FacePick } from "@manut/faces";
@@ -162,12 +162,7 @@ export function writeStored(key: string, value: string): void {
 }
 
 export function initialState(): AppState {
-  const raw = readStored(SHOP_KEY);
-  const shop = parseShop(raw);
-  // A copy an earlier version kept (what it sold, where) is written back once in this version's fields (item 300), so it
-  // is migrated in place and the old fields are never read again.
-  const migrated = migratedShop(raw);
-  if (migrated) writeStored(SHOP_KEY, migrated);
+  const shop = parseShop(readStored(SHOP_KEY));
   // A first run opens on the setup's Welcome, holding whatever an earlier run kept before it was quit halfway.
   const entry = firstRunEntry(readStored(ONBOARDED_KEY));
   return {

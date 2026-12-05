@@ -892,7 +892,7 @@ describe("the Connections page in the console, over the practice world", () => {
     const nav = await within(menu).findByRole("button", { name: "Connections" });
     const names = menu.querySelectorAll("button.nav");
     expect([...names].map((button) => button.textContent).slice(0, 8)).toEqual([
-      "Shops", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections"]);
+      "Workspaces", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections"]);
     await within(menu).findByRole("button", { name: "Baan Mali" });
     fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
     fireEvent.click(nav);

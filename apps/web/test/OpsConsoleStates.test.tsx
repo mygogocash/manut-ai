@@ -60,7 +60,7 @@ describe("a key the API refuses", () => {
     renderWithApi(<OpsConsole />, api);
 
     // The console opens on the Shops table, and a shop's own page, with its own reads, is opened from a row of it.
-    const table = await screen.findByRole("table", { name: "Every shop" });
+    const table = await screen.findByRole("table", { name: "Every workspace" });
     fireEvent.click(await within(table).findByRole("button", { name: "Baan Mali" }));
     expect(await screen.findByRole("heading", { name: NOT_STAFF })).toBeTruthy();
     expect(screen.queryByRole("navigation")).toBeNull();
@@ -234,13 +234,13 @@ describe("the side menu", () => {
         .getAllByRole("button")
         .slice(0, 10)
         .map((button) => button.textContent),
-    ).toEqual(["Shops", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines", "Switches"]);
+    ).toEqual(["Workspaces", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines", "Switches"]);
     // The console opens on the Shops page, as the spec says, so that page is the one marked and no workspace is.
-    expect(within(nav).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBeNull();
     fireEvent.click(within(nav).getByRole("button", { name: "Pilot gate" }));
     expect(within(nav).getByRole("button", { name: "Pilot gate" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBeNull();
+    expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBeNull();
     // A shop's own entry is marked only on its own page.
     fireEvent.click(within(nav).getByRole("button", { name: "Baan Mali" }));
     expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBe("page");
