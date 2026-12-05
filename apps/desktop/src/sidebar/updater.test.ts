@@ -319,6 +319,22 @@ describe("an app left open keeps looking for a newer release", () => {
     });
   });
 
+  it("checks soon after an install that failed lets go, including for a channel chosen while it ran", async () => {
+    let installing = true;
+    const stop = open(["0.2.8"], () => installing);
+    await pass(0);
+    expect(askedAt()).toEqual([]);
+    window.dispatchEvent(new Event(CHANNEL_EVENT));
+    await pass(5 * MIN);
+    expect(askedAt()).toEqual([]);
+    installing = false;
+    await pass(MIN);
+    // one look a minute, not the six hours of a good check's wait
+    expect(askedAt()).toEqual([6]);
+    expect(found).toEqual(["0.2.8"]);
+    stop();
+  });
+
   it("does not check while an install runs, and stops for good when the button is gone", async () => {
     let installing = true;
     const stop = open(["0.2.8"], () => installing);

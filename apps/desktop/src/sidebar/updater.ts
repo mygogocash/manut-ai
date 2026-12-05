@@ -43,6 +43,10 @@ const RETRY_FIRST_MS = 2 * MIN;
 const RETRY_MAX_MS = 60 * MIN;
 /** While checks fail, coming back to the window asks again once the last try is this old. */
 const RETRY_GAP_MS = MIN;
+/** A check skipped because an install runs is looked at again this soon. Asking costs nothing while paused, and the install
+ *  can fail with the window open, which gives nothing else to wake the watcher (CodeRabbit on #478), so a check owed to
+ *  a channel change or a missed turn is not left for six hours. */
+const PAUSED_RECHECK_MS = MIN;
 /** A check gives up after this long, so one request that never answers cannot hold back every later check. */
 export const CHECK_TIMEOUT_MS = 30 * 1000;
 
@@ -133,7 +137,7 @@ export function watchForUpdates(
   };
   const run = async () => {
     if (!live || flying) return;
-    if (paused()) return plan(CHECK_EVERY_MS);
+    if (paused()) return plan(PAUSED_RECHECK_MS);
     flying = true;
     lastTry = Date.now();
     clearTimeout(timer);
