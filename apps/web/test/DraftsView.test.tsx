@@ -31,13 +31,18 @@ function rows(name: string): string[] {
 }
 
 describe("the Drafts page", () => {
-  it("opens from the side menu and lists the chosen shop's jobs newest first, each draft in full and marked not sent", async () => {
+  it("opens from the side menu and lists the chosen shop's jobs newest first, each marked not sent, with none of a draft's words", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
-    renderWithApi(<OpsConsole />,
-      createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" }));
+    const api = createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" });
+    // What the API holds as drafts for this shop, so the page can be held against it: it shows none of the words.
+    const held = (await api.listWorkerJobs("shop_baanmali", { limit: 25 })).jobs
+      .flatMap((entry) => (entry.draft ? [entry.draft.text] : []));
+    expect(held).toHaveLength(5);
+    renderWithApi(<OpsConsole />, api);
 
-    const nav = await screen.findByRole("button", { name: "Drafts" });
-    await screen.findByRole("button", { name: "Baan Mali" });
+    const menu = await screen.findByRole("navigation", { name: "Console" });
+    const nav = await within(menu).findByRole("button", { name: "Drafts" });
+    await within(menu).findByRole("button", { name: "Baan Mali" });
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { name: "Drafts" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
@@ -45,24 +50,22 @@ describe("the Drafts page", () => {
     const read = rows("Baan Mali's worker jobs");
     expect(read).toHaveLength(7);
 
-    // Newest first: Nam's reply to Khun Ploy, then Pim's reply that Nam has not taken up.
+    // Newest first: Nam's reply to a customer, then Pim's reply that Nam has not taken up.
     expect(read[0]).toContain("Nam");
     expect(read[0]).toContain("sales chat");
     expect(read[0]).toContain("Reply to a customer");
     expect(read[0]).toContain("Done");
-    expect(read[0]).toContain("ขออภัยที่พัสดุล่าช้านะคะ ตอนนี้ของออกจากคลังแล้ว คาดว่าจะถึงภายในวันอังคารค่ะ");
     expect(read[0]).toContain("Answers message msg_ploy");
     expect(read[0]).toContain("Model cost ฿0.02");
     expect(read[0]).toContain("Not sent");
-    expect(read[0]).toContain("To send it, propose it as a reply on the Messages tab. Fon approves it before anything is sent.");
+    expect(read[0]).toContain("Fon approves a reply before anything is sent.");
     // A handover nobody has taken up: the member, the tag, no draft.
     expect(read[1]).toContain("Pim");
     expect(read[1]).toContain("Passed to Nam");
     expect(read[1]).toContain("Nam has not taken it up yet.");
     expect(read[1]).not.toContain("Not sent");
-    // Waiting for the owner, with the draft Pim wrote.
+    // Waiting for the owner, with a draft Pim wrote, which is counted and marked, not read.
     expect(read[2]).toContain("Waiting for Fon");
-    expect(read[2]).toContain("Free gift wrapping all December.");
     expect(read[2]).toContain("Not sent");
     // A failure, in words, with no draft.
     expect(read[3]).toContain("Ton");
@@ -73,15 +76,16 @@ describe("the Drafts page", () => {
     expect(read[6]).toContain("Ton");
     expect(read[6]).toContain("Sales summary");
     expect(read[6]).toContain("Nam passed this job to Ton.");
-    expect(read[6]).toContain("Yesterday: 3 paid orders, ฿2,370 in sales. Nothing needs checking.");
     expect(read[6]).toContain("Sales on 21 November");
     // Every draft says it has not been sent: five jobs wrote one.
     expect(read.filter((text) => text.includes("This is a draft. It has not been sent to anyone."))).toHaveLength(5);
-    // Thai is marked as Thai so it is read and shaped as Thai.
-    expect(document.querySelector('[lang="th"]')?.textContent).toContain("ขออภัยที่พัสดุล่าช้า");
+    // The words of every one of the five are absent, and so is the Thai they were written in.
+    for (const words of held) expect(document.body.textContent).not.toContain(words);
+    expect(document.querySelector('[lang="th"]')).toBeNull();
+    expect(screen.getByText(/The words of a draft are not shown in this console\./)).toBeTruthy();
 
     // Going back to a shop leaves the Drafts page.
-    fireEvent.click(screen.getByRole("button", { name: "Sabai Tea" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
     expect(await screen.findByRole("heading", { name: "Sabai Tea" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
@@ -95,7 +99,7 @@ describe("the Drafts page", () => {
     // Every other route fails loudly if it is reached (stubApi), so a send, a proposal or a decision would fail this test.
     const { container } = renderWithApi(<DraftsView shops={SHOPS} tenant="t1" onForget={() => {}} />,
       stubApi({ listWorkerJobs }));
-    await screen.findByText("Hello Khun Ploy, your parcel ships today.");
+    await screen.findByRole("list", { name: "Baan Mali's worker jobs" });
 
     const buttons = screen.getAllByRole("button").map((button) => button.textContent);
     expect(buttons).toEqual(["Refresh", "Show older jobs"]);
@@ -104,6 +108,8 @@ describe("the Drafts page", () => {
     expect(container.querySelector("a[href]")).toBeNull();
     // It says so, in words, more than once.
     expect(screen.getAllByText(/has not been sent to anyone/).length).toBeGreaterThan(1);
+    // The reply's words, and the customer they name, are not on the page.
+    expect(container.textContent).not.toContain("Hello Khun Ploy");
     expect(listWorkerJobs).toHaveBeenCalledTimes(1);
   });
 
@@ -115,11 +121,11 @@ describe("the Drafts page", () => {
     });
     renderWithApi(<DraftsView shops={SHOPS} tenant="t1" onForget={() => {}} />, stubApi({ listWorkerJobs }));
 
-    await screen.findByText("Draft number 3");
+    await screen.findByRole("list", { name: "Baan Mali's worker jobs" });
     expect(rows("Baan Mali's worker jobs")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Show older jobs" }));
-    await screen.findByText("Draft number 1");
-    expect(rows("Baan Mali's worker jobs")).toHaveLength(3);
+    await waitFor(() => expect(rows("Baan Mali's worker jobs")).toHaveLength(3));
+    expect(rows("Baan Mali's worker jobs")[2]).toContain(taskId(1));
     expect(screen.queryByRole("button", { name: "Show older jobs" })).toBeNull();
     expect(listWorkerJobs.mock.calls).toEqual([["t1", { limit: 10 }], ["t1", { before: taskId(2), limit: 10 }]]);
 
@@ -137,7 +143,8 @@ describe("the Drafts page", () => {
       query.before ? page("t1", [job(1)]) : page("t1", [], taskId(5)));
     renderWithApi(<DraftsView shops={SHOPS} tenant="t1" onForget={() => {}} />, stubApi({ listWorkerJobs }));
     fireEvent.click(await screen.findByRole("button", { name: "Show older jobs" }));
-    await screen.findByText("Draft number 1");
+    await screen.findByRole("list", { name: "Baan Mali's worker jobs" });
+    expect(rows("Baan Mali's worker jobs")).toEqual([expect.stringContaining(taskId(1))]);
     expect(screen.queryByRole("button", { name: "Show older jobs" })).toBeNull();
   });
 
@@ -186,7 +193,7 @@ describe("the Drafts page", () => {
     expect(screen.getByLabelText("Loading drafts")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Baan Mali's worker jobs" })).toBeNull();
     answer.resolve(page("t1", [job(1)]));
-    await screen.findByText("Draft number 1");
+    await screen.findByRole("list", { name: "Baan Mali's worker jobs" });
     expect(screen.queryByLabelText("Loading drafts")).toBeNull();
   });
 
@@ -246,9 +253,28 @@ describe("the Drafts page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Show older jobs" }));
     fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
     await screen.findByRole("list", { name: "Sabai Tea's worker jobs" });
-    older.resolve(page("t1", [job(1, { draft: { text: "Baan Mali's old draft", at: "2026-11-22T02:00:05.000Z" } })]));
+    older.resolve(page("t1", [job(1)]));
     await waitFor(() => expect(listWorkerJobs).toHaveBeenCalledTimes(3));
-    expect(screen.queryByText("Baan Mali's old draft")).toBeNull();
+    // The late page is Baan Mali's job 1: its task id would show under Sabai Tea's jobs if it were kept.
+    expect(document.body.textContent).not.toContain(taskId(1));
     expect(rows("Sabai Tea's worker jobs")).toHaveLength(1);
+  });
+
+  it("draws no word of a draft, on the first page or on an older one", async () => {
+    // Two pages, each with a reply that names a customer: neither page's words may reach the screen. That the loader drops
+    // them before the page keeps them is held by redact.test.ts.
+    const listWorkerJobs = vi.fn(async (_tenant: string, query: WorkerJobsQuery = {}): Promise<WorkerJobsPage> =>
+      query.before
+        ? page("t1", [job(1, { draft: { text: "Khun Arthit, your order is packed.", at: "2026-11-22T02:00:05.000Z" } })])
+        : page("t1", [job(2, { draft: { text: "Hi Khun Ploy, it ships today.", at: "2026-11-23T02:00:05.000Z" } })], taskId(2)));
+    const { container } = renderWithApi(<DraftsView shops={SHOPS} tenant="t1" onForget={() => {}} />,
+      stubApi({ listWorkerJobs }));
+    await screen.findByRole("list", { name: "Baan Mali's worker jobs" });
+    fireEvent.click(screen.getByRole("button", { name: "Show older jobs" }));
+    await waitFor(() => expect(rows("Baan Mali's worker jobs")).toHaveLength(2));
+    expect(container.textContent).not.toMatch(/Khun Ploy|Khun Arthit|it ships today|is packed/);
+    expect(container.innerHTML).not.toMatch(/Khun Ploy|Khun Arthit|it ships today|is packed/);
+    // Each job still says it holds a draft that was not sent.
+    expect(screen.getAllByText("Not sent")).toHaveLength(2);
   });
 });
