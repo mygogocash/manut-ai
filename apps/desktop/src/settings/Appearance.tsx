@@ -6,9 +6,10 @@
 // Hermes. A theme whose body or second-line text would read under 4.5 to 1 on one of its backgrounds is refused with the
 // ratio and the background (src/theme/themes.ts), when it is imported and on every change.
 import { useRef, useState } from "react";
-import { useStore, BUBBLE_STYLES, CHAT_WIDTHS, type BubbleStyle, type ChatWidth, type TextSize, type Theme } from "../state/store";
+import { useStore, BUBBLE_STYLES, CHAT_WIDTHS, type BubbleStyle, type ChatWidth, type Look, type TextSize, type Theme } from "../state/store";
 import { useReducedMotion, useResolvedTheme } from "../app/theme";
 import { Modes, Toggle } from "./window/controls";
+import { keptThrough } from "./window/kept";
 import { t, tx, type Key } from "../i18n";
 import { ratioText } from "../theme/colour";
 import { freeName, MAX_THEMES, newThemeId, putTheme, removeTheme, themeBehind, useThemes } from "../theme/library";
@@ -101,12 +102,22 @@ export function Appearance() {
   const [said, setSaid] = useState("");
   const file = useRef<HTMLInputElement>(null);
 
-  /** Draw a theme (null: the brand's). A theme of one kind is drawn in it, so the app's Theme follows it there. */
-  const show = (th: UserTheme | null) => {
-    s.setLook({ palette: th ? th.id : BRAND_ID });
+  /** Draw a theme (null: the brand's). A theme of one kind is drawn in it, so the app's Theme follows it there. Says whether every choice
+   *  it made was written to this computer, for a row that says "Saved" (the colours); Make a theme and the import say nothing of the kind
+   *  and ignore it, and the theme they made is drawn for the run either way. */
+  const show = (th: UserTheme | null): boolean => {
+    const palette = s.setLook({ palette: th ? th.id : BRAND_ID });
     const kinds = th ? kindsOf(th) : [];
-    if (kinds.length === 1 && kinds[0] !== mode) s.setTheme(kinds[0]!);
+    const theme = kinds.length === 1 && kinds[0] !== mode ? s.setTheme(kinds[0]!) : true;
+    return palette && theme;
   };
+  /** Change part of the look through its row: when this computer would not keep it, the look goes back to what it was and the row says
+   *  so, as for every setting this computer would not keep, and never "Saved" for a choice that the next start will not have. */
+  const setLook = (change: Partial<Look>, back: Partial<Look>) =>
+    keptThrough(
+      () => s.setLook(change),
+      () => s.setLook(back),
+    );
   const keep = (th: UserTheme, done: string) => {
     const r = putTheme(th);
     if (!r.ok) return setNote({ text: t("look.notChanged", { why: refusalWords({ kind: r.why === "many" ? "many" : "parse" }) }), bad: true });
@@ -162,7 +173,11 @@ export function Appearance() {
             value={s.ui.theme}
             options={opts(THEMES)}
             onChange={(v) => {
-              s.setTheme(v as Theme);
+              keptThrough(
+                () => s.setTheme(v as Theme),
+                () => s.setTheme(s.ui.theme),
+              );
+              // said only for a theme that was kept: one that was not has gone back, and the row says so
               setSaid(t(THEME_SAID[v as Theme]));
             }}
             testId="theme-seg"
@@ -177,7 +192,7 @@ export function Appearance() {
             label={t("look.bubbles")}
             value={look.bubbles}
             options={BUBBLE_STYLES.map((b) => ({ value: b, label: t(BUBBLE_NAME[b]) }))}
-            onChange={(b) => s.setLook({ bubbles: b as BubbleStyle })}
+            onChange={(b) => setLook({ bubbles: b as BubbleStyle }, { bubbles: look.bubbles })}
             testId="bubbles-seg"
           />
         </SavedRow>
@@ -186,7 +201,7 @@ export function Appearance() {
             label={t("look.size")}
             value={look.text}
             options={opts(SIZES)}
-            onChange={(v) => s.setLook({ text: v as TextSize })}
+            onChange={(v) => setLook({ text: v as TextSize }, { text: look.text })}
             testId="text-seg"
           />
         </SavedRow>
@@ -195,7 +210,7 @@ export function Appearance() {
             label={t("look.width")}
             value={look.width}
             options={CHAT_WIDTHS.map((w) => ({ value: w, label: t(WIDTH_NAME[w]) }))}
-            onChange={(v) => s.setLook({ width: v as ChatWidth })}
+            onChange={(v) => setLook({ width: v as ChatWidth }, { width: look.width })}
             testId="width-seg"
           />
         </SavedRow>
@@ -207,7 +222,7 @@ export function Appearance() {
             on={look.faces === "move" && !reduced}
             label={t("look.faces")}
             disabled={reduced}
-            onChange={(on) => s.setLook({ faces: on ? "move" : "still" })}
+            onChange={(on) => setLook({ faces: on ? "move" : "still" }, { faces: look.faces })}
             testId="faces-move"
           />
         </SavedRow>
@@ -217,7 +232,15 @@ export function Appearance() {
             themes={themes}
             onPick={(id) => {
               setNote(null);
-              show(themes.find((th) => th.id === id) ?? null);
+              // the colours and the theme as they are, for a choice that this computer would not keep: `show` can change both
+              const was = { palette: look.palette, theme: s.ui.theme };
+              keptThrough(
+                () => show(themes.find((th) => th.id === id) ?? null),
+                () => {
+                  s.setLook({ palette: was.palette });
+                  s.setTheme(was.theme);
+                },
+              );
             }}
           />
         </SavedRow>

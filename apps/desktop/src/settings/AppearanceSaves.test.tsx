@@ -152,7 +152,7 @@ describe("Settings > Appearance, used", () => {
     const faces = () => q<HTMLButtonElement>("faces-move");
 
     it("saves at once from the switch and says Saved by its row and no other", async () => {
-      act(() => store.actions.setLook({ faces: "move" }));
+      act(() => void store.actions.setLook({ faces: "move" }));
       expect(faces().getAttribute("aria-checked")).toBe("true");
       await act(async () => faces().click());
       expect(store.getState().ui.look.faces).toBe("still");
@@ -164,7 +164,7 @@ describe("Settings > Appearance, used", () => {
     });
 
     it("is off and out of reach while the system asks for less motion, says why, and says nothing when pressed; the saved choice stays", async () => {
-      act(() => store.actions.setLook({ faces: "move" }));
+      act(() => void store.actions.setLook({ faces: "move" }));
       const original = window.matchMedia;
       const asked = (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)", media: query, addEventListener() {}, removeEventListener() {} });
       Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: asked });
@@ -185,9 +185,114 @@ describe("Settings > Appearance, used", () => {
     });
   });
 
+  // The look and the theme are held in memory by the store and written to this computer as a copy it can lose (state/createStore.ts), so a
+  // write the storage refused left the new choice in force and the row saying "Saved", while the next start had the old one (CodeRabbit on
+  // #478). The writer now says whether it was written, and a row whose choice was not says so in the words of every setting this computer
+  // would not keep, with the control back on what the next start will have, so that choosing it again is the try the words ask for.
+  describe("when this computer would not keep a choice of the look", () => {
+    const NOT_KEPT = "Couldn’t save. This computer would not keep it. Try again.";
+    const chosen = (testId: string) => radios(testId).find((r) => r.getAttribute("aria-checked") === "true")?.textContent;
+    const rows = [
+      { name: "the theme", id: "theme-seg", pick: "Light", was: "Dark", key: "manut.theme", read: () => store.getState().ui.theme, before: "dark", after: "light" },
+      { name: "the bubble style", id: "bubbles-seg", pick: "Solid", was: "Soft", key: "manut.look", read: () => store.getState().ui.look.bubbles, before: "soft", after: "solid" },
+      { name: "the text size", id: "text-seg", pick: "Large", was: "Medium", key: "manut.look", read: () => store.getState().ui.look.text, before: "medium", after: "large" },
+      { name: "the chat width", id: "width-seg", pick: "Wide", was: "Medium", key: "manut.look", read: () => store.getState().ui.look.width, before: "medium", after: "wide" },
+    ];
+
+    it.each(rows)("$name: not Saved, the control back on the old choice, the stored copy as it was, and the try that goes through says Saved", async ({ id, pick, was, key, read, before, after }) => {
+      const stored = localStorage.getItem(key);
+      expect(stored).not.toBeNull();
+      expect(chosen(id)).toBe(was);
+      storage.shut = true;
+      await choose(id, pick);
+      expect(markOf(id).textContent).toBe("");
+      expect(whyOf(id)?.textContent).toBe(NOT_KEPT);
+      // the app is back on the choice that the next start will have, and the control shows it, so choosing the new one is a try that can be made
+      expect(read()).toBe(before);
+      expect(chosen(id)).toBe(was);
+      expect(localStorage.getItem(key)).toBe(stored);
+      // the computer takes the write now
+      storage.shut = false;
+      await choose(id, pick);
+      expect(whyOf(id)).toBeNull();
+      expect(markOf(id).textContent).toBe("Saved");
+      expect(read()).toBe(after);
+      expect(chosen(id)).toBe(pick);
+      expect(localStorage.getItem(key)).not.toBe(stored);
+    });
+
+    it("does not tell a screen reader a theme that was not kept, and does for the try that was", async () => {
+      storage.shut = true;
+      await choose("theme-seg", "Light");
+      expect(q("theme-said").textContent).toBe("");
+      storage.shut = false;
+      await choose("theme-seg", "Light");
+      expect(q("theme-said").textContent).toBe("Light theme");
+    });
+
+    it("puts the faces switch back and says it was not kept, then says Saved for the try that goes through", async () => {
+      const faces = () => q<HTMLButtonElement>("faces-move");
+      act(() => void store.actions.setLook({ faces: "move" }));
+      const stored = localStorage.getItem("manut.look");
+      storage.shut = true;
+      await act(async () => faces().click());
+      expect(markOf("faces-move").textContent).toBe("");
+      expect(whyOf("faces-move")?.textContent).toBe(NOT_KEPT);
+      expect(store.getState().ui.look.faces).toBe("move");
+      expect(faces().getAttribute("aria-checked")).toBe("true");
+      expect(localStorage.getItem("manut.look")).toBe(stored);
+      storage.shut = false;
+      await act(async () => faces().click());
+      expect(whyOf("faces-move")).toBeNull();
+      expect(markOf("faces-move").textContent).toBe("Saved");
+      expect(store.getState().ui.look.faces).toBe("still");
+      expect(faces().getAttribute("aria-checked")).toBe("false");
+    });
+
+    describe("the colours", () => {
+      const pickColours = (id: string) =>
+        act(async () => {
+          const pick = q<HTMLSelectElement>("theme-pick");
+          pick.value = id;
+          pick.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+
+      it("go back to the ones in force, the theme that followed them included, and say Saved for the try that goes through", async () => {
+        // a theme that has only a dark kind draws in Dark, so choosing it from Light changes the theme as well as the colours
+        act(() => void store.actions.setTheme("light"));
+        const look = localStorage.getItem("manut.look");
+        const theme = localStorage.getItem("manut.theme");
+        storage.shut = true;
+        await pickColours(harbor.id);
+        expect(markOf("theme-pick").textContent).toBe("");
+        expect(whyOf("theme-pick")?.textContent).toBe(NOT_KEPT);
+        expect(store.getState().ui.look.palette).toBe("manut");
+        expect(store.getState().ui.theme).toBe("light");
+        expect(q<HTMLSelectElement>("theme-pick").value).toBe("manut");
+        expect(localStorage.getItem("manut.look")).toBe(look);
+        expect(localStorage.getItem("manut.theme")).toBe(theme);
+        storage.shut = false;
+        await pickColours(harbor.id);
+        expect(whyOf("theme-pick")).toBeNull();
+        expect(markOf("theme-pick").textContent).toBe("Saved");
+        expect(store.getState().ui.look.palette).toBe(harbor.id);
+        expect(store.getState().ui.theme).toBe("dark");
+        expect(localStorage.getItem("manut.theme")).toBe("dark");
+      });
+
+      it("are drawn for the run by Make a theme all the same: it says Made and no Saved, and ignores a copy that was not written", async () => {
+        storage.shut = true;
+        await act(async () => q("theme-make").click());
+        expect(q("theme-note").getAttribute("role")).toBe("status");
+        expect(store.getState().ui.look.palette).not.toBe("manut");
+        expect(whyOf("theme-pick")).toBeNull();
+      });
+    });
+  });
+
   describe("the name of a theme of the person's own", () => {
     beforeEach(() => {
-      act(() => store.actions.setLook({ palette: harbor.id }));
+      act(() => void store.actions.setLook({ palette: harbor.id }));
     });
     const field = () => q<HTMLInputElement>("theme-name");
 
