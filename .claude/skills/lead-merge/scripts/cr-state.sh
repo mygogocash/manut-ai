@@ -21,7 +21,11 @@ query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name)
 head=$(jq -r '.data.repository.pullRequest.headRefOid' <<< "$data")
 # A review of any earlier head counts once its threads are settled: CodeRabbit reviews only what is new, and a push of
 # nothing but fixes may draw no new review at all.
-reviewed=$(jq '[.data.repository.pullRequest.reviews.nodes[] | select(.author.login | test("coderabbit"))] | length' <<< "$data")
+# CodeRabbit sometimes answers with only a summary comment ("No actionable comments") and no review object, or says it
+# "already reviewed the last commit"; either counts as a review, so such a pull request is not left waiting forever.
+reviewed=$(jq '([.data.repository.pullRequest.reviews.nodes[] | select(.author.login | test("coderabbit"))] | length) +
+  ([.data.repository.pullRequest.comments.nodes[] | select(.author.login | test("coderabbit")) |
+    select(.body | test("No actionable comments|Already reviewed the last commit"; "i"))] | length)' <<< "$data")
 processing=$(jq '[.data.repository.pullRequest.comments.nodes[] | select(.author.login | test("coderabbit")) |
   select(.body | test("Currently processing new changes|review in progress"; "i"))] | length' <<< "$data")
 open=$(jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | select(.isOutdated | not) |

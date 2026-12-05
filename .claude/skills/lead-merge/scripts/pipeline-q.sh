@@ -203,6 +203,15 @@ sync_remote() {
   return 1
 }
 
+# Finishes a merge stopped on docs/backlog.md alone: alpha's copy, written again by the entry's own backlog.py from the
+# merged plan, then the merge commit. 1, with the merge left for refresh() to abort, when any step fails.
+backlog_rebuilt() {
+  local d=$1
+  git -C "$d" checkout -q "$alpha" -- docs/backlog.md 2>/dev/null &&
+    (cd "$d" && python3 .claude/skills/lead-merge/scripts/backlog.py > /dev/null 2>&1) &&
+    git -C "$d" add docs/backlog.md && git -C "$d" commit -q --no-edit > /dev/null 2>&1
+}
+
 # Bring alpha into the entry's worktree and push; 1 on a conflict (the merge is aborted). The push starts no run (item
 # 299b): the next pass finds the entry, now on the current alpha, with none, and starts one.
 refresh() {
@@ -213,6 +222,14 @@ refresh() {
     return 0
   fi
   files=$(git -C "$d" diff --name-only --diff-filter=U | tr '\n' ' ')
+  # docs/backlog.md is written from docs/plan.md by backlog.py, so almost every merge into alpha changes it, and a conflict
+  # in it alone is settled by writing it again from the merged plan (item 299d). Anything else that conflicts still holds:
+  # plan rows, and every other file, need a person's judgement.
+  if [ "$files" = "docs/backlog.md " ] && backlog_rebuilt "$d"; then
+    git -C "$d" push -q origin "HEAD:$br" 2>/dev/null &&
+      log "#$3 took alpha ${alpha:0:8} ($(git -C "$d" rev-parse --short HEAD)); docs/backlog.md rebuilt; CI again"
+    return 0
+  fi
   git -C "$d" merge --abort 2>/dev/null
   REASON="conflict taking alpha in: ${files:-the merge would not start (local changes?)}"
   return 1
