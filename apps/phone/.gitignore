@@ -12,3 +12,5 @@ src-tauri/vault/.tauri/
 *.tsbuildinfo
 # The push plugin's build (item 242), as the vault's.
 src-tauri/push/.tauri/
+# The prefs plugin's build (item 335c), as the vault's and push's.
+src-tauri/prefs/.tauri/
