@@ -193,12 +193,21 @@ export function NameEditor({ bot }: { bot: Bot }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const field = useRef<HTMLInputElement>(null);
+  const pen = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(false);
 
   useEffect(() => {
     if (!editing) setValue(bot.display_name);
   }, [bot.display_name, editing]);
   useEffect(() => {
     if (editing) field.current?.select();
+  }, [editing]);
+  useEffect(() => {
+    // Closing the editor (Esc, Cancel, a saved name) takes the field away, and the keyboard with it: a keyboard that is nowhere is outside
+    // the Settings window, which keeps Tab and Esc to itself only for keys that are inside it. It goes back to the pencil that opened the
+    // editor; one that something else took in the meantime stays where it is (item 326, CodeRabbit on #478).
+    if (wasEditing.current && !editing && document.activeElement === document.body) pen.current?.focus();
+    wasEditing.current = editing;
   }, [editing]);
 
   const save = async () => {
@@ -223,7 +232,7 @@ export function NameEditor({ bot }: { bot: Bot }) {
     return (
       <div className="be-name">
         <b data-testid="bot-name">{bot.display_name}</b>
-        <button type="button" className="be-pen" onClick={() => setEditing(true)} aria-label={t("id.rename")} title={t("id.rename")} data-testid="rename">
+        <button ref={pen} type="button" className="be-pen" onClick={() => setEditing(true)} aria-label={t("id.rename")} title={t("id.rename")} data-testid="rename">
           <PenIcon />
         </button>
       </div>
@@ -240,9 +249,13 @@ export function NameEditor({ bot }: { bot: Bot }) {
         disabled={busy}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
-          // Enter that commits an IME composition (Chinese, Japanese, Korean input) is not a save
-          if (e.key === "Enter" && !composing(e)) void save();
+          // A key that steers an input method (Chinese, Japanese, Korean) is the method's: its Enter commits a word and is not a save, and
+          // its Esc cancels the word and not the edit, so the draft is not lost to it (CodeRabbit on #478)
+          if (composing(e)) return;
+          if (e.key === "Enter") void save();
           if (e.key === "Escape") {
+            // the edit is closed by this Esc, and the Settings window around it stays (item 326)
+            e.preventDefault();
             setEditing(false);
             setErr("");
           }
