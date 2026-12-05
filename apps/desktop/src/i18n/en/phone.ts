@@ -31,6 +31,12 @@ export const phone = {
   "phone.allClear": "Nothing needs you",
   "phone.allClearBody": "When the team asks before it does something, the ask shows here.",
   "phone.recent": "Recent chats",
+  // Home (item 337): the greeting with a name, the line under it, the deck's heading, the composer pill and why it is not there
+  "phone.greetNamed": "{greeting}, {name}",
+  "phone.homeAsk": "What would you like to work on?",
+  "phone.deck": "Right now",
+  "phone.askAnything": "Ask anything",
+  "phone.cannotStart": "This phone can watch and answer, but it can't start a chat yet.",
   // the chat: the box, which on this phone only watches and answers, and a long message folded
   "phone.boxLocked": "Send messages from your Mac. This phone watches and answers.",
   "phone.showAll": "Show all",
