@@ -4,7 +4,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TeamState } from "../runtime/mission";
 import type { Load } from "./load";
-import { adoptShared, pageRead, sharedPause, useSharedPause } from "./pauseShared";
+import { adoptShared, pageRead, pageReadDone, sharedPause, useSharedPause } from "./pauseShared";
 
 const paused: TeamState = { paused: true, since: 1_000, members: ["nam"], routines: 0, running: [], holds: "team" };
 /** Two shops of one owner, as `shops.current` names them. */
@@ -139,8 +139,9 @@ describe("an operation outranks the reads that were on their way when it answere
   });
 
   it("is counted for every operation, so a read is dropped by the second of two that answered while it waited", () => {
-    const answers = read(paused);
+    // the read begins after the first answer, so only the second can make it stale (CodeRabbit, 5 Dec 2026)
     sharedPause.settle(resumed, A);
+    const answers = read(paused);
     sharedPause.settle({ ...resumed, members: ["nam", "pim"] }, A);
     answers();
     expect(sharedPause.get(A)?.members).toEqual(["nam", "pim"]);
@@ -180,6 +181,20 @@ describe("what My team keeps of a read of its own, and of the shared place (Code
   it("takes the team another place read while its own read was out and failed, not a \"could not read\" over it", () => {
     expect(pageRead(refused, { fresh: true, seen: working, latest: paused })).toEqual(read(paused));
     expect(pageRead(refused, { fresh: true, seen: null, latest: paused })).toEqual(read(paused));
+  });
+
+  it("puts its own answer in the shared place in the step that finds it still the newest, and never one a Resume outran (CodeRabbit, 5 Dec 2026)", () => {
+    const at = sharedPause.mark(A);
+    expect(pageReadDone(read(paused), at, null)).toEqual(read(paused));
+    expect(sharedPause.get(A)).toBe(paused);
+    // a read that began before a Resume answered is kept out of the shared place, and the page takes the Resume's team instead
+    const late = sharedPause.mark(A);
+    sharedPause.settle(working, A);
+    expect(pageReadDone(read(paused), late, paused)).toEqual(read(working));
+    expect(sharedPause.get(A)).toBe(working);
+    // a failed read puts nothing there
+    expect(pageReadDone(refused, sharedPause.mark(A), working)).toEqual(refused);
+    expect(sharedPause.get(A)).toBe(working);
   });
 
   it("takes a shared team that changed over an older team or a failed read, and waits while its own first read is out", () => {

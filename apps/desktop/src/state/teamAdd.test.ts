@@ -38,6 +38,16 @@ describe("an add that got no reply", () => {
     await expect(settledAdd("nam", said, async () => team(["pim"]))).rejects.toBe(said);
   });
 
+  it("is checked the same way when the connection closed while the add was out: the runtime may have taken it (CodeRabbit, 5 Dec 2026)", async () => {
+    const now = team(["nam"]);
+    await expect(settledAdd("nam", refusal("disconnected", "bridge connection closed"), async () => now)).resolves.toBe(now);
+    // with the connection still down the read fails too, and the add is not known, not "nothing was created"
+    const out = settledAdd("nam", refusal("disconnected", "bridge connection closed"), async () => {
+      throw refusal("disconnected", "bridge is not connected");
+    });
+    await expect(out).rejects.toBeInstanceOf(AddUnsure);
+  });
+
   it("is not known when the team cannot be read either, and says so in the add's own words", async () => {
     const out = settledAdd("nam", refusal("unavailable", "No reply from the API."), async () => {
       throw refusal("unavailable");

@@ -50,7 +50,7 @@ import { LookEditor } from "./LookEditor";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
 import { goneOut, jobsLine, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, routinesLine, type PauseUi } from "./pause";
-import { adoptShared, pageRead, sharedPause, useSharedPause } from "./pauseShared";
+import { adoptShared, pageReadDone, sharedPause, useSharedPause } from "./pauseShared";
 import { useJobs } from "./RecentWork";
 import { asksOf, memberActions, memberStatus, tryAction, type MemberAction, type MemberMenuItem, type MemberStatus } from "./team";
 import { teamLine, type TeamLine } from "./teamLine";
@@ -875,7 +875,12 @@ function ShopTeam({ shop }: { shop: string | null }) {
   const online = s.conn === "open";
   // The members the team's state lists: a tile that is not one of them (a standalone profile) is on the page but not on the team.
   const listed = state.kind === "ready" ? state.value.members : [];
-  const rows = teamRows(s, { jobs, pausedSince }).map((r) => {
+  const drawnRows = teamRows(s, { jobs, pausedSince });
+  // The names the tiles use: the removal's question, and the toast and Undo after it, call a member as its tile does, so of two members
+  // called Nok the question names "Nok · Books" and not a Nok that could be either. The approval still names the member by its id
+  // (CodeRabbit, 5 Dec 2026).
+  const twice = sameNames(drawnRows);
+  const rows = drawnRows.map((r) => {
     const lead = !!r.lead;
     const own = (r.menu ?? []).map((item) => ({ ...item, run: () => report(item.run) }));
     return {
@@ -884,7 +889,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
         own,
         look: r.name !== BUDDY && !helped ? () => openLook(r.name) : null,
         pause: !lead && !helped,
-        remove: removable({ templates, lead, name: r.name, members: listed }) ? () => askRemove(r.name, r.displayName) : null,
+        remove: removable({ templates, lead, name: r.name, members: listed }) ? () => askRemove(r.name, tileName(r, twice)) : null,
         offline: !online,
       }),
     };
@@ -963,8 +968,9 @@ function ShopTeam({ shop }: { shop: string | null }) {
     const seen = sharedPause.get(shop);
     void load(() => getStore().actions.teamState()).then((r) => {
       if (!live) return;
-      // An operation that answered while this read was on its way, or the banner's read, may be newer than what this read says (pauseShared.ts)
-      const next = pageRead(r, { fresh: sharedPause.since(at), seen, latest: sharedPause.get(shop) });
+      // An operation that answered while this read was on its way, or the banner's read, may be newer than what this read says; and the banner
+      // over every page learns what the page read in this same step, never later from what was drawn (pauseShared.ts `pageReadDone`).
+      const next = pageReadDone(r, at, seen);
       if (next) setState(next);
     });
     return () => {
@@ -973,11 +979,8 @@ function ShopTeam({ shop }: { shop: string | null }) {
     // `helped` is read by its id: a new object for the same shop reads nothing again. `reads` is Try again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [held, memberKey, helped?.id, reads, online, unsure]);
-  // Whatever the page learns of the team, the banner over every page learns with it.
-  useEffect(() => {
-    if (state.kind === "ready") sharedPause.set(state.value, shop);
-  }, [state, shop]);
-  // And the other way: what another place settles or reads for this shop's team, the banner's Resume above all, is the team as the runtime
+  // Whatever the page learns of the team, the banner over every page learns with it: a read in the step that checks it is still the newest
+  // word (above), an operation by `settled`. And the other way: what another place settles or reads for this shop's team, the banner's Resume above all, is the team as the runtime
   // has it, and the page takes it. A pause that holds routines alone flags no member, so no flag changes to make the page read again, and it
   // would go on showing Resume and the paused details after the banner had resumed the team (CodeRabbit, 5 Dec 2026).
   const shared = useSharedPause(shop);

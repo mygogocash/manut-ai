@@ -5,9 +5,12 @@
 import type { TeamState } from "../runtime/mission";
 
 /** The codes of an add that did not answer with the member made, after which the member may be on the team all the same: no reply came
- *  (the API may have made it before the reply was lost), or the member is already there (an earlier try that got no reply made it, or
- *  another device did). Any other refusal made nothing, and says so as it is. */
-const MAY_BE_ON = new Set(["unavailable", "already_on", "not_found"]);
+ *  (the API may have made it before the reply was lost), the connection to the runtime closed while the add was out (lib/bridge.ts fails
+ *  every call on its way with `disconnected`, whether or not the runtime had taken it), or the member is already there (an earlier try
+ *  that got no reply made it, or another device did). Any other refusal made nothing, and says so as it is. A read made while the
+ *  connection is down fails at once, so a lost connection is said as not known (`AddUnsure`), never as "nothing was created"
+ *  (CodeRabbit, 5 Dec 2026). */
+const MAY_BE_ON = new Set(["unavailable", "disconnected", "already_on", "not_found"]);
 
 /** An add that got no reply, with the read that was to say whether it went through failing as well: the member may be on the team, so
  *  nothing may say "nothing was created". Its message is the add's own, in the runtime's words. */

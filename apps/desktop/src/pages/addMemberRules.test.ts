@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { AddUnsure } from "../state/teamAdd";
 import { MEMBER_TEMPLATES } from "../runtime/mission";
-import { addFailureText, addMemberOffer, addsAt, addTeamMember, afterAdd, finalName, focusStart, MAX_MEMBER_NAME, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
+import { addFailureText, addMemberOffer, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, MAX_MEMBER_NAME, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
 
 afterEach(() => setLang("en"));
 
@@ -205,6 +205,25 @@ describe("the steps", () => {
     expect(addsAt(null, "name")).toBe(false);
     expect(addsAt("pim", "role")).toBe(false);
     expect(addsAt("buddy", "role")).toBe(false);
+  });
+});
+
+describe("the role the dialog holds while the team is read again (CodeRabbit, 5 Dec 2026)", () => {
+  const nam = { name: "nam", displayName: "Nam", role: "Drafts replies to customers" };
+  const pim = { name: "pim", displayName: "Pim", role: "Drafts posts and captions for your shop" };
+
+  it("is none before a role is picked", () => {
+    expect(heldRole(null, [nam, pim])).toEqual({ role: null, gone: false });
+  });
+
+  it("is the offer's own copy while the role is still offered, so a newer read's words are the ones drawn", () => {
+    const newer = { ...nam, role: "Replies to customers" };
+    expect(heldRole(nam, [newer, pim])).toEqual({ role: newer, gone: false });
+  });
+
+  it("keeps the picked role, marked gone, once the offer no longer lists it, so the step still draws it and says why Add is held", () => {
+    expect(heldRole(nam, [pim])).toEqual({ role: nam, gone: true });
+    expect(heldRole(nam, [])).toEqual({ role: nam, gone: true });
   });
 });
 

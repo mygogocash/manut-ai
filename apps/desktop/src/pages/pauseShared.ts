@@ -82,6 +82,17 @@ export function pageRead(r: Load<TeamState>, i: { fresh: boolean; seen: TeamStat
   return i.fresh ? r : null;
 }
 
+/** A read of My team as it answers: what the page keeps (`pageRead`), and its team put in the shared place for the banner, in the one step
+ *  that finds no operation has answered for the shop since the read began. The page once put whatever it drew there from an effect after the
+ *  draw, which no `since` held, so a Resume that answered between the read being taken and that effect could have the older paused team put
+ *  back over it, and the banner offer Resume again (CodeRabbit, 5 Dec 2026). */
+export function pageReadDone(r: Load<TeamState>, at: PauseMark, seen: TeamState | null): Load<TeamState> | null {
+  const fresh = sharedPause.since(at);
+  const next = pageRead(r, { fresh, seen, latest: sharedPause.get(at.shop) });
+  if (fresh && r.kind === "ready") sharedPause.set(r.value, at.shop);
+  return next;
+}
+
 /** The shared team My team takes in place of its own when the shared place changes, or null to keep its own. A page that could not read takes
  *  it, as one that holds an older team does; a page still loading waits for its own read, which follows at once (CodeRabbit, 5 Dec 2026). */
 export function adoptShared(state: Load<TeamState>, latest: TeamState | null): TeamState | null {

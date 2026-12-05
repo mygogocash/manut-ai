@@ -1333,6 +1333,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       await writesDone();
       if (switching !== mine) return;
       shopMoves += 1;
+      // The shop moves here, so every write still out is one `whileShown` will refuse the answer of, and none is this shop's to wait for: a
+      // write that never answers would otherwise hold every later switch for `TEAM_WRITE_WAIT_MS` again (CodeRabbit, 5 Dec 2026).
+      writes.clear();
       try {
         await bridge.request("shops.switch", { shop });
       } catch (e) {

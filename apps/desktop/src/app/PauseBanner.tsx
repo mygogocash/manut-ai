@@ -1,5 +1,5 @@
 // The banner over every page while everyone is paused (item 327; the redesign's team flow, "Pause everyone": "A banner on every
-// page", "Resume is the first focusable thing on every page while paused", "the banner can't be dismissed"). It says what the
+// page", "Resume is the first focusable thing on every page while paused", in the page after the side menu; "the banner can't be dismissed"). It says what the
 // pause holds, in the words the team's own state chooses (pause.ts `pauseWords`: this runtime's pause stops every member, or
 // only routines), since when, and has the one button that undoes it. A screen reader hears "Everyone is paused." once as it
 // arrives, politely: the person can still chat and read.

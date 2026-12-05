@@ -127,6 +127,17 @@ export function addMemberOffer(i: { templates: readonly string[] | undefined; un
   return { roles, why, failed: i.unread, names: i.names, renames: i.renames };
 }
 
+/** The role the dialog is on, and whether it is still offered. The dialog keeps the role the person picked, so its steps go on drawing it
+ *  when the team is read again while the dialog is open; the offer's own copy is preferred while it is there, as it is the newer read. A
+ *  role the offer no longer lists has most likely joined the team (another device added it, or an add whose reply was lost went through),
+ *  so the dialog says so and holds Add, which the runtime would refuse, instead of losing the step's body and leaving buttons that do
+ *  nothing (CodeRabbit, 5 Dec 2026). */
+export function heldRole(picked: AddRole | null, roles: readonly AddRole[]): { role: AddRole | null; gone: boolean } {
+  if (!picked) return { role: null, gone: false };
+  const offered = roles.find((r) => r.name === picked.name);
+  return offered ? { role: offered, gone: false } : { role: picked, gone: true };
+}
+
 /** The dialog's steps for a role: pick a role, name it and see what it may do, and, for a role that works through a sign-in,
  *  connect it or leave that for later. */
 export type AddStep = "role" | "name" | "connect";

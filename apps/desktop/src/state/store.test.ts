@@ -890,6 +890,27 @@ describe("store", () => {
         });
       });
 
+      it("lets go of a write a switch gave up waiting for, so the next switch does not wait for it again (CodeRabbit, 5 Dec 2026)", async () => {
+        const { f, store, gates } = await twoShops("answers");
+        await onFakeTimers(async () => {
+          const outcome = store.actions.teamAdd("kami").then(() => "taken", (e: unknown) => e);
+          const away = store.actions.switchShop("b");
+          await vi.advanceTimersByTimeAsync(TEAM_WRITE_WAIT_MS);
+          await away;
+          expect(store.getState().shops.current).toBe("b");
+          // the add still has no answer, and the switch back goes out at once: nothing is on its way in this shop
+          const back = store.actions.switchShop("a");
+          await vi.advanceTimersByTimeAsync(0);
+          await back;
+          expect(f.calls.filter((c) => c.op === "shops.switch")).toHaveLength(2);
+          expect(store.getState().shops.current).toBe("a");
+          // its late answer is still refused, as the shop moved under it
+          gates.add.open();
+          expect(await outcome).toBeInstanceOf(AddUnsure);
+          expect(store.getState().ui.roster).not.toContain("kami");
+        });
+      });
+
       it("reads nothing when the lost reply comes after a switch that gave up waiting, and says it is not known", async () => {
         const { f, store, gates } = await twoShops("refused");
         await onFakeTimers(async () => {

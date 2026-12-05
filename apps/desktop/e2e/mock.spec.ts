@@ -332,9 +332,9 @@ test("a member taken off the team has the asks it was holding told they are canc
   const { session } = await c.ok("folder.open", { bot: "friren", cwd: "/tmp/shop" });
   await c.ok("chat.send", { bot: "friren", session, text: "/approve" });
   const inFolder = await c.waitFor((e) => e.event === "approval.request" && e.bot === "friren" && e.session === session);
-  // and one in the main chat that would give up by itself a second on, if it were left: long enough that the removal, which is three calls
-  // away, is made first on a slow machine too
-  const { request_id } = await c.ok("mock.ask", { bot: "friren", kind: "approval", timeout_ms: 1000 });
+  // and one in the main chat that would give up by itself if it were left: its moment is held by the test, so the removal, three calls away,
+  // is made first on any machine, and the moment is let come after it (CodeRabbit, 5 Dec 2026)
+  const { request_id } = await c.ok("mock.ask", { bot: "friren", kind: "approval", timeout_ms: "held" });
   await approvedRemoval("friren");
   const told = c.events.filter((e) => e.event === "prompt.expired");
   expect(told).toHaveLength(2);
@@ -349,8 +349,8 @@ test("a member taken off the team has the asks it was holding told they are canc
     const sameLane = (x: Ev) => x.bot === e.bot && x.session === e.session;
     expect(c.events.indexOf(e)).toBeLessThan(c.events.findIndex((x) => x.event === "turn.end" && sameLane(x)));
   }
-  // the main chat's ask would have given up by itself by now if its timer had been left, and said so in a message: it did not
-  await new Promise((r) => setTimeout(r, 1300));
+  // the main chat's ask's moment to give up comes now, and finds it cancelled: it says nothing more
+  expect((await c.ok("mock.expire", { request_id })).expired).toBe(false);
   expect(c.events.filter((e) => e.event === "prompt.expired")).toHaveLength(2);
   expect(c.events.some((e) => e.event === "message")).toBe(false);
 });
@@ -383,6 +383,28 @@ test("a member taken off the team comes back as it left, with its own model; onl
   await approvedRemoval("pim");
   await c.ok("team.add", { member: "pim" });
   expect((await botNamed("pim")).model).toBe("Opus 5.5");
+});
+
+test("a held ask gives up only when the test says, once, as an ask with a timer does (CodeRabbit, 5 Dec 2026)", async () => {
+  const { request_id } = await c.ok("mock.ask", { bot: "kami", kind: "approval", timeout_ms: "held" });
+  await new Promise((r) => setTimeout(r, 200));
+  expect(c.events.some((e) => e.event === "prompt.expired")).toBe(false);
+  expect((await c.ok("mock.expire", { request_id })).expired).toBe(true);
+  const told = await c.waitFor((e) => e.event === "prompt.expired" && e.request_id === request_id);
+  expect(told.reason).toBe("timeout");
+  await c.waitFor((e) => e.event === "turn.end" && e.bot === "kami");
+  // a second word for the same moment finds nothing left to give up
+  expect((await c.ok("mock.expire", { request_id })).expired).toBe(false);
+});
+
+test("a member added from its template and renamed to nothing goes back to its template's name, not to a name that is not one (CodeRabbit, 5 Dec 2026)", async () => {
+  await c.ok("mock.team", { on: true });
+  await c.ok("team.add", { member: "pim" });
+  expect((await c.ok("bots.rename", { bot: "pim", name: "Mali" })).display_name).toBe("Mali");
+  expect((await c.ok("bots.rename", { bot: "pim", name: "" })).display_name).toBe("Pim");
+  expect((await botNamed("pim")).display_name).toBe("Pim");
+  // a seeded member keeps the fallback it had
+  expect((await c.ok("bots.rename", { bot: "friren", name: "" })).display_name).toBe("Friren");
 });
 
 test("a member made from its template starts on the lead's model as it is now, which chat.set_model moves, not the one the lead began with", async () => {

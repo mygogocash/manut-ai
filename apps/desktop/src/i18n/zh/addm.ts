@@ -25,6 +25,7 @@ export const addm: Record<keyof typeof en, string> = {
   "addm.again": "重试",
   "addm.failed": "无法添加 {name}。没有创建任何东西。",
   "addm.unsure": "无法确认 {name} 是否已添加。请先查看团队，再重试。",
+  "addm.gone": "{name} 已无法添加，可能已经在你的团队中。关闭后查看，或返回选择其他角色。",
   "addm.back": "返回",
   "addm.close": "取消",
   "addm.connect.title": "连接 {name} 需要的东西",

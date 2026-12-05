@@ -20,7 +20,7 @@ import { getStore, useStore } from "../state/store";
 import { useDialogFocus } from "../ui/ConfirmDialog";
 import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
-import { addFailureText, addsAt, addTeamMember, afterAdd, finalName, focusStart, MAX_MEMBER_NAME, nameProblem, needsSignIn, powerRows, stepsFor, typedName, type AddMemberOffer, type AddRole, type AddStep } from "./addMemberRules";
+import { addFailureText, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, MAX_MEMBER_NAME, nameProblem, needsSignIn, powerRows, stepsFor, typedName, type AddMemberOffer, type AddRole, type AddStep } from "./addMemberRules";
 export { addMemberOffer, type AddMemberOffer } from "./addMemberRules";
 
 export interface AddMemberProps {
@@ -59,9 +59,12 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   const s = useStore();
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
-  const [role, setRole] = useState<string | null>(() => (first && offer.roles.some((r) => r.name === first) ? first : null));
+  // The role picked is kept whole, not by its name alone: a read of the team while the dialog is open can take it off the offer, and
+  // the steps after the first go on drawing it and say why it cannot be added (addMemberRules.ts `heldRole`).
+  const [picked, setPicked] = useState<AddRole | null>(() => (first ? (offer.roles.find((r) => r.name === first) ?? null) : null));
+  const role = picked?.name ?? null;
   const [step, setStep] = useState<AddStep>(role ? "name" : "role");
-  const chosen = offer.roles.find((r) => r.name === role) ?? null;
+  const { role: chosen, gone } = heldRole(picked, offer.roles);
   const [name, setName] = useState(chosen?.displayName ?? "");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<{ text: string; why: string } | null>(null);
@@ -83,7 +86,8 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   };
   useDialogFocus(box, startFocus, close);
 
-  const problem = chosen ? (offer.renames ? nameProblem(name, offer.names) : null) : null;
+  // A role no longer offered is on the team under the name it took there, so its name is not checked against the team: it would be "taken" by itself.
+  const problem = chosen && !gone ? (offer.renames ? nameProblem(name, offer.names) : null) : null;
   const shown = offer.renames ? finalName(name) : (chosen?.displayName ?? "");
   // A name over the limit is said in the kit's own words, which the field's line shows by itself, so the button's reason is the same sentence
   // and the dialog never says one problem two ways.
@@ -95,12 +99,14 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   // keyboard, so the reason is read (the kit's Button). The name is checked at every step after the role's, since the team can change
   // while the dialog is open: a name that becomes another member's after the person has moved on would otherwise be added, refused as a
   // rename, and lost, with nothing said (CodeRabbit, 5 Dec 2026).
-  const blocked = offer.why ?? (step === "role" ? null : (problemText ?? null));
+  // A role that has left the offer comes first: the runtime would refuse it whatever the name, and the name it has may now be the member's own.
+  const goneText = gone && chosen ? t("addm.gone", { name: chosen.displayName }) : null;
+  const blocked = offer.why ?? (step === "role" ? null : (goneText ?? problemText ?? null));
 
   const pick = (r: AddRole) => {
     // Back keeps the choice, and a second role starts from its own name: a name typed for another is not carried over.
     if (role !== r.name) {
-      setRole(r.name);
+      setPicked(r);
       setName(r.displayName);
     }
     setFailed(null);
@@ -108,7 +114,8 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   };
   const back = () => {
     setFailed(null);
-    setStep(step === "connect" ? "name" : "role");
+    // A role that is no longer offered has nothing left to name or connect, so Back goes to the roles from either step.
+    setStep(step === "connect" && !gone ? "name" : "role");
   };
   /** Adds the member from its template. `connect` is the step's Connect: the member is added, and the sign-ins open after. */
   const add = async (connect: boolean) => {
@@ -142,7 +149,7 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
       onClick={() => (onLast ? void add(false) : setStep("connect"))}
       testId="addm-add"
     >
-      {failed ? t("addm.again") : onLast ? t("addm.add", { name: shown }) : t("addm.next")}
+      {failed && !goneText ? t("addm.again") : onLast ? t("addm.add", { name: shown }) : t("addm.next")}
     </Button>
   );
 
@@ -254,13 +261,22 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
 
         {/* The name field is on the step before, so a name that has become another member's while the dialog stayed open is said here, where
             Connect and Later are held for it, and Back goes to the field. */}
-        {step === "connect" && problemText && (
+        {/* A role the team read took off the offer while the dialog was open: said on the step, where Add, Connect and Later are held for
+            it, and not while an add is under way, whose own answer takes the role off the offer as it lands. It stands in for the failure
+            before it, since a Try again would be refused. */}
+        {step !== "role" && goneText && !busy && (
+          <div className="am-err" role="alert" data-testid="addm-gone">
+            <strong>{goneText}</strong>
+          </div>
+        )}
+
+        {step === "connect" && problemText && !goneText && (
           <div className="am-err" role="alert" data-testid="addm-name-problem">
             <strong>{problemText}</strong>
           </div>
         )}
 
-        {failed && (
+        {failed && !goneText && (
           <div className="am-err" role="alert" data-testid="addm-error">
             <strong>{failed.text}</strong>
             {failed.why && <span> {failed.why}</span>}
@@ -291,7 +307,7 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
               </Button>
               <span ref={(el) => void (connectFocus.current = el?.querySelector("button") ?? null)}>
                 <Button kind="primary" busy={busy} busyLabel={t("addm.adding")} why={blocked ?? undefined} onClick={() => void add(true)} testId="addm-connect">
-                  {failed ? t("addm.again") : t("addm.connect.yes")}
+                  {failed && !goneText ? t("addm.again") : t("addm.connect.yes")}
                 </Button>
               </span>
             </>

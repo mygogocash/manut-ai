@@ -162,7 +162,8 @@ export function App() {
       <SideResizer drag={sideDrag} onDrag={setSideDrag} />
       <SideShow />
       <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
-        {/* while everyone is paused, on every page, first in the page: Resume is the first thing the keyboard reaches (item 327) */}
+        {/* while everyone is paused, on every page, first in the page: Resume is the first thing the keyboard reaches in the page, after the
+            side menu, which comes before every page (item 327; docs/design/redesign/flows/team.md, "Keyboard and screen reader") */}
         <PauseBanner />
         {MenuPageView ? <MenuPageView /> : s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
           <AutomationsPage />

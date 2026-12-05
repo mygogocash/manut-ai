@@ -1,5 +1,5 @@
 // The banner over every page while everyone is paused (PauseBanner.tsx; the redesign's team flow, "Pause everyone": "A banner on
-// every page", "the banner can't be dismissed", "Resume is the first focusable thing on every page while paused"), drawn from the
+// every page", "the banner can't be dismissed", "Resume is the first focusable thing on every page while paused", first in the page after the side menu), drawn from the
 // team's state with react-dom/server. Where it is put (first in the page) and what reads the state are PauseBanner's own and
 // e2e/team-page.spec.ts's: this test reads the words and the one button.
 import { isValidElement, type ReactElement, type ReactNode } from "react";

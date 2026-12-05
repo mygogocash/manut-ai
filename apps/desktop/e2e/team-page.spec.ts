@@ -458,6 +458,28 @@ test.describe("Add a member", () => {
     await expect(page.getByTestId("team-nam").locator(".tt-name")).toHaveText("Mali");
   });
 
+  test("a role another device adds while the dialog is open stays drawn, says it can't be added and holds Connect and Later, and Back goes to the roles (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    await page.getByTestId("team-add-open").click();
+    await page.getByTestId("addm-role-nam").click();
+    await page.getByTestId("addm-add").click();
+    await expect(page.getByTestId("addm")).toHaveAttribute("data-step", "connect");
+    // another device adds Nam: the bridge tells the app the team changed, and the app reads it again without Nam on offer
+    await mock("team.add", { member: "nam" });
+    const gone = page.getByTestId("addm-gone");
+    await expect(gone).toContainText("Nam can't be added any more. It may already be on your team.");
+    // the step keeps its body, and its buttons say why they cannot be pressed instead of doing nothing
+    await expect(page.getByTestId("addm").locator(".am-h")).toContainText("Nam");
+    await expect(page.getByTestId("addm-connect")).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByTestId("addm-later")).toHaveAttribute("aria-disabled", "true");
+    await page.getByTestId("addm-connect").click({ force: true });
+    await page.getByTestId("addm-later").click({ force: true });
+    expect(await calls("team.add")).toHaveLength(1);
+    await page.getByTestId("addm-back").click();
+    await expect(page.getByTestId("addm")).toHaveAttribute("data-step", "role");
+    await expect(page.getByTestId("addm-role-nam")).toHaveCount(0);
+  });
+
   test("an add that got no reply, with the team not readable to say whether it went through, says it is not known, keeps what was chosen and adds on Try again (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
     await openTeam(page);
     await page.getByTestId("team-add-open").click();
@@ -581,7 +603,8 @@ test.describe("Pause everyone", () => {
     await expect(page.getByTestId("pause-open")).toHaveCount(0);
     await shot(page, "pause-paused");
 
-    // on every page, first in the page, where the keyboard reaches Resume before anything else
+    // on every page, first in the page, where the keyboard reaches Resume before anything else of the page's; the side menu, the same on
+    // every page, comes before the page (docs/design/redesign/flows/team.md, "Keyboard and screen reader")
     const firstInMain = () =>
       page.locator("main.main").evaluate((m) => {
         const el = m.querySelector<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])');
@@ -803,6 +826,24 @@ test.describe("Remove a member", () => {
     // the approval it opened was settled no, once, and nothing was removed
     await expect.poll(async () => (await calls("team.removalDecision")).map((c) => (c.params as { approve: boolean }).approve)).toEqual([false]);
     expect(await calls("team.remove")).toHaveLength(0);
+  });
+
+  test("names a member that shares its name with another as its tile does, with its role, and still removes it by its id (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    // Friren takes Kami's name: the two tiles now say which is which by the role after the name
+    await mock("bots.rename", { bot: "friren", name: "Kami" });
+    const named = page.getByTestId("team-friren").locator(".tt-name");
+    await expect(named).toContainText("Kami · ");
+    const tile = (await named.textContent())!.trim();
+    await page.getByTestId("team-more-friren").click();
+    await page.getByTestId("team-menu-remove-friren").click();
+    const question = page.getByTestId("team-remove-dialog");
+    await expect(question).toContainText(`Remove ${tile} from the team?`);
+    await page.getByTestId("team-remove-confirm").click();
+    await expect(page.getByTestId("team-row-friren")).toHaveCount(0);
+    await expect(toasts(page).first()).toContainText(`${tile} was removed from the team.`);
+    expect((await calls("team.remove")).map((c) => (c.params as { member: string }).member)).toEqual(["friren"]);
+    await expect(page.getByTestId("team-row-kami")).toBeVisible();
   });
 
   test("removes through one approval that settles once, says so with Undo, and Undo puts the member back from its template", async ({ page }) => {

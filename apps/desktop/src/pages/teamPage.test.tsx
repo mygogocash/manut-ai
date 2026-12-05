@@ -444,10 +444,21 @@ describe("the notices", () => {
     expect(on).not.toContain('data-testid="team-remove-offline"');
   });
 
-  it("asks before removing, over the tiles, and the removal's own busy state holds both answers", () => {
+  it("asks before removing, over the tiles", () => {
     setLang("en");
     const html = draw(<TeamView members={[lead, member()]} roster={{ busy: false, removing: { name: "nam", displayName: "Nam" }, onRemove: noop, onKeep: noop }} pause={ready()} />);
     expect(html.indexOf('data-testid="team-remove-dialog"')).toBeLessThan(html.indexOf('data-testid="team-row-nam"'));
+  });
+
+  it("holds Remove while the removal is under way, says so on it, and leaves Keep pressable (CodeRabbit, 5 Dec 2026)", () => {
+    setLang("en");
+    const removing = { name: "nam", displayName: "Nam" };
+    const busy = draw(<TeamView members={[lead, member()]} roster={{ busy: true, removing, onRemove: noop, onKeep: noop }} pause={ready()} />);
+    expect(tag(busy, "team-remove-confirm")).toMatch(/disabled/);
+    expect(after(busy, 'data-testid="team-remove-confirm"')).toMatch(/^[^<]*Removing/);
+    expect(tag(busy, "team-remove-keep")).not.toMatch(/disabled/);
+    const idle = draw(<TeamView members={[lead, member()]} roster={{ busy: false, removing, onRemove: noop, onKeep: noop }} pause={ready()} />);
+    expect(tag(idle, "team-remove-confirm")).not.toMatch(/disabled/);
   });
 });
 

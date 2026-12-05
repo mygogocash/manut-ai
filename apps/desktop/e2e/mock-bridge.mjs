@@ -633,6 +633,10 @@ let calls = [];
 // What the bridge would hand Hermes' prompt.submit (the text after the reply-target block is added).
 let submits = [];
 let bots, history, models, turns, pending, idSeq, queues, avatars, folders, runs, cliRuns, cliTitles, peers, peerBots;
+/** The asks whose giving up a test makes happen (`mock.ask` with `timeout_ms: "held"`, then `mock.expire`): by request id, the step that
+ *  gives up, which does nothing once the ask was answered, cancelled or its turn ended. A spec that must make something happen before an ask
+ *  gives up holds the moment instead of racing a timer on a slow machine (CodeRabbit, 5 Dec 2026). */
+const heldExpiries = new Map();
 // Automations and plugins: what the pages read and change (reset with everything else).
 let automations, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
@@ -860,6 +864,7 @@ function reset() {
   pluginLoadNext = null;
   team = null;
   pending = new Map();
+  heldExpiries.clear();
   asked = new Map();
   noBotChat = new Set();
   manual = new Set();
@@ -1633,7 +1638,10 @@ const OPS = {
     const name = p.name.split(/\s+/).filter(Boolean).join(" ");
     if (name.length > 64) throw new OpError("bad_request", `name is too long (${name.length} characters, max 64)`);
     const seed = BOT_SEED.find((x) => x.name === b.name);
-    b.display_name = name || (b.name === "default" ? "Hermes" : seed?.name[0].toUpperCase() + seed?.name.slice(1));
+    // An empty name goes back to the member's own: the seed's, or for a member added from a template (`team.add`), which has no seed, the
+    // template's, and its id as the last word, never `undefined + undefined` (CodeRabbit, 5 Dec 2026).
+    const own = b.name === "default" ? "Hermes" : seed ? seed.name[0].toUpperCase() + seed.name.slice(1) : Object.hasOwn(TEAM_TEMPLATES, b.name) ? TEAM_TEMPLATES[b.name].display_name : b.name;
+    b.display_name = name || own;
     broadcast({ event: "bots.update", bot: b.name });
     return { display_name: b.display_name };
   },
@@ -2338,9 +2346,16 @@ const OPS = {
     bots[b.name].running = true;
     ev(b.name, "bot.status", { status: bots[b.name].status, running: true });
     ev(b.name, "turn.start");
-    const timeout = Number.isInteger(p.timeout_ms) && p.timeout_ms > 0 ? p.timeout_ms : 0;
+    // "held": the ask gives up only when the test says so (`mock.expire`)
+    const timeout = p.timeout_ms === "held" ? "held" : Number.isInteger(p.timeout_ms) && p.timeout_ms > 0 ? p.timeout_ms : 0;
     const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "clarify" ? raiseClarify(b.name, timeout) : raiseInterview(b.name, timeout);
     return { request_id };
+  },
+  // The moment a held ask (`mock.ask` with `timeout_ms: "held"`) gives up. `expired` says whether it still could: false when the ask was
+  // answered or cancelled first, or its turn ended.
+  "mock.expire": (p) => {
+    const giveUp = heldExpiries.get(needStr(p, "request_id"));
+    return { expired: giveUp ? giveUp() : false };
   },
 };
 
@@ -2706,17 +2721,24 @@ function scriptClarify(bot) {
   ]);
 }
 
-// An ask the gateway gives up on: after `timeout` ms it stops waiting (prompt.expired) and the turn goes on.
+// An ask the gateway gives up on: after `timeout` ms (or when a test says, for "held") it stops waiting (prompt.expired) and the turn goes on.
 function expireLater(bot, request_id, timeout) {
   if (!timeout) return undefined;
   const t = turns[bot];
-  const h = setTimeout(() => {
-    if (!pending.has(request_id) || turns[bot] !== t) return;
+  const giveUp = () => {
+    heldExpiries.delete(request_id);
+    if (!pending.has(request_id) || turns[bot] !== t) return false;
     pending.delete(request_id);
     ev(bot, "prompt.expired", { request_id, reason: "timeout" });
     say(bot, "No answer, so I left it as it was.");
     endTurn(bot, "done");
-  }, timeout);
+    return true;
+  };
+  if (timeout === "held") {
+    heldExpiries.set(request_id, giveUp);
+    return undefined;
+  }
+  const h = setTimeout(giveUp, timeout);
   t.timers.push(h);
   return h;
 }
