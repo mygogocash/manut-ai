@@ -42,16 +42,27 @@ test("No declines the reply, and nothing is sent", async ({ page }) => {
   await expect(page.getByRole("button")).toHaveCount(0);
 });
 
-test("Keep my data keeps the shop's data", async ({ page }) => {
+test("Keep it keeps the shop's data, with nothing typed", async ({ page }) => {
   await page.goto("/delete/demo-delete");
-  await tap(page, "Keep my data");
+  await tap(page, "Keep it");
   await shows(page, "You kept your data. Nothing was deleted.");
   await expect(page.getByRole("button")).toHaveCount(0);
 });
 
-test("Delete everything deletes the shop's data (a practice shop's)", async ({ page }) => {
+test("Delete forever waits for the shop's name, then deletes the shop's data (a practice shop's)", async ({ page }) => {
   await page.goto("/delete/demo-delete");
-  await tap(page, "Delete everything");
+  // The focus starts in the name field, and the button that is off says why.
+  const field = page.getByLabel("Type the shop's name to confirm");
+  await expect(field).toBeFocused();
+  const remove = page.getByRole("button", { name: "Delete forever", exact: true });
+  await expect(remove).toBeDisabled();
+  await shows(page, "Type the shop's name to enable");
+  // Almost the name is not the name, and nothing is sent by pressing a button that is off.
+  await field.fill("Khao Soi Nimma");
+  await expect(remove).toBeDisabled();
+  await field.fill("  Khao Soi Nimman ");
+  await expect(remove).toBeEnabled();
+  await remove.tap();
   await shows(page, "Done. Khao Soi Nimman's data is deleted.");
   await expect(page.getByRole("button")).toHaveCount(0);
 });
@@ -108,7 +119,39 @@ test("the owner's app: Sign out goes back to signing in", async ({ page }) => {
 test("the join page: Switch account goes back to signing in", async ({ page }) => {
   await page.goto("/join/demo-join-wrong");
   await signIn(page);
-  await shows(page, "This invite to Khao Soi Nimman is for another email address.");
+  await shows(page, "This invite to Khao Soi Nimman is for another email address");
+  // The one thing to do has the focus, so a keyboard or a screen reader starts on it (the flow's last block).
+  await expect(page.getByRole("button", { name: "Switch account", exact: true })).toBeFocused();
   await tap(page, "Switch account");
   await shows(page, "You've been invited to help with a shop on Manut AI");
+});
+
+test("the join page: Continue in the browser opens the owner's app, which asks to sign in as it does for anyone", async ({ page }) => {
+  await page.goto("/join/demo-join");
+  await signIn(page);
+  await shows(page, "You've joined Khao Soi Nimman.");
+  const next = page.getByRole("link", { name: "Continue in the browser", exact: true });
+  await expect(next).toBeFocused();
+  await next.tap();
+  await expect(page).toHaveURL(/\/app\/$/);
+  await shows(page, "Sign in to Manut AI");
+});
+
+test("the join page: Try again asks the link again, and says so when it still cannot be reached", async ({ page }) => {
+  await page.goto("/join/demo-join-offline");
+  await signIn(page);
+  await shows(page, "We could not confirm whether you joined. Check your connection and try again.");
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeFocused();
+  // The card swaps for its checking card while it asks again; a watcher records that it did, because the practice
+  // fake answers at once.
+  await page.evaluate(() => {
+    const seen = window as unknown as { __checked?: boolean };
+    new MutationObserver(() => {
+      if (document.body.textContent?.includes("Checking your link…")) seen.__checked = true;
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await tap(page, "Try again");
+  await page.waitForFunction(() => (window as unknown as { __checked?: boolean }).__checked === true);
+  await shows(page, "We could not confirm whether you joined. Check your connection and try again.");
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
 });

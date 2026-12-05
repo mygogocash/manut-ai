@@ -165,6 +165,30 @@ describe("the practice fake, accepting an invite", () => {
     expect((await refusal(api.endShopSession(joined.session.accessToken))).code).toBe("unauthorized");
   });
 
+  it("leaves the checking demo link without an answer, and the offline one without a connection, both after the sign-in is checked", async () => {
+    const api = createFakeApi({ now: () => NOW });
+    expect((await refusal(api.acceptInvite({ accessToken: "nobody", inviteToken: DEMO_JOIN_TOKENS.checking }))).code)
+      .toBe("unauthorized");
+    expect((await refusal(api.acceptInvite({ accessToken: "nobody", inviteToken: DEMO_JOIN_TOKENS.offline }))).code)
+      .toBe("unauthorized");
+    const access = await signIn(api, "noi@khaosoi.example");
+
+    // No connection is the client's own refusal for a request that never reached the API (status 0), which the page
+    // says as "could not check", never as an answer about the invite.
+    const offline = await refusal(api.acceptInvite({ accessToken: access, inviteToken: DEMO_JOIN_TOKENS.offline }));
+    expect([offline.status, offline.code]).toEqual([0, "network"]);
+
+    // The checking link never settles; the sign-in is still the person's to end.
+    let settled = false;
+    void api.acceptInvite({ accessToken: access, inviteToken: DEMO_JOIN_TOKENS.checking }).then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    await api.signOut(access);
+  });
+
   it("answers a practice invite's own link from its shop's people, and joining makes a helper the People page lists", async () => {
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test" });
     const made = await api.createInvite({ tenant: BAAN_MALI, name: "Ploy", identity: { kind: "email", address: "Ploy@BaanMali.example" } });

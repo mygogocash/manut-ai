@@ -11,7 +11,7 @@ import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import type { MemoryFact } from "../runtime/memory";
 import type { ActivityEvent, Job, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineRow } from "../runtime/routines";
-import { promptText } from "../chat/parts/attachFiles";
+import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { getDraft } from "../app/drafts";
@@ -549,14 +549,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const to = chatTarget(bot);
       try {
         let wire = p.wire;
+        let files: { files?: string[] } = {};
         if (p.files?.length) {
           const results: AttachResult[] = [];
           for (const f of p.files) results.push(await bridge.request("chat.attach", { bot: to.bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
           wire = toWire(promptText(p.text, results), skillNames.get(bot) ?? []);
+          files = heldFiles(results);
         }
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
-        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true } : { ...to, text: wire, queued: true });
+        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true, ...files } : { ...to, text: wire, queued: true, ...files });
         dispatch({ type: "send.ok", bot, id, now: now() });
         idleLater(bot, id);
       } catch (e) {
@@ -672,7 +674,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
     dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), files: shown, sent, skills: tokenNames(text.trim(), bot) });
     try {
-      await guardedSend({ bot, text: sent });
+      await guardedSend({ bot, text: sent, ...heldFiles(results) });
       dispatch({ type: "send.ok", bot, id, now: now() });
     } catch (e) {
       dispatch({ type: "send.failed", bot, id, error: errText(e) });
@@ -690,7 +692,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
     if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(t) || files[0].name), last: now() / 1000 } });
     try {
-      await guardedSend({ bot, session: thread, text: sent });
+      await guardedSend({ bot, session: thread, text: sent, ...heldFiles(results) });
       dispatch({ type: "send.ok", bot: key, id, now: now() });
     } catch (e) {
       dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
