@@ -19,7 +19,7 @@ export interface KeyShown {
 }
 
 /** The key shown for `action`: the first of its keys, which is its main one (the person's own when they set one, else this system's
- *  first default: ⌘N before ⌘T), or null when it has none. Settings › Shortcuts and the key sheet show them all. */
+ *  first default: ⌘N before ⌘⇧O), or null when it has none. Settings › Shortcuts and the key sheet show them all. */
 export function keyShown(keys: Keys, action: KeyAction, mac: boolean): KeyShown | null {
   const c = keys[action][0];
   return c ? { caps: chordCaps(c, mac), text: chordText(c, mac), aria: chordAria(c) } : null;

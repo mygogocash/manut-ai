@@ -137,8 +137,9 @@ test("Code opens on the grey Lanes band and its next step; each coding tool is i
   await start(page);
   await page.getByTestId("menu-code").click();
   const code = page.getByTestId("page-code");
-  // the + menu's key stands beside New lane, as the palette's rows carry theirs (item 167d): ⌘N here, Ctrl+N off a Mac
-  await expect(code.getByTestId("lanes-band")).toHaveText(/^Lanes(⌘N|CtrlN)New lane$/);
+  // the + menu's key stands beside New lane, as the palette's rows carry theirs (item 167d): ⇧⌘N here, Ctrl+Shift+N off a Mac,
+  // since ⌘N is New chat everywhere (item 301)
+  await expect(code.getByTestId("lanes-band")).toHaveText(/^Lanes(⇧⌘N|CtrlShiftN)New lane$/);
   // with no lane yet the band's empty state is the next step (item 167g): what Kit should build, over the lane's own chat box
   await expect(code.getByTestId("next-step")).toContainText("What should Kit build?");
   await expect(code.getByTestId("next-step").getByTestId("composer")).toBeVisible();
@@ -189,8 +190,8 @@ test("at 900 wide, Customize's right panel follows the list at its own height, i
 
 test("the Voice board's words on everyday pages: team members, Routines, Skills and tools; and a member's picture button is the face's square", async ({ page }) => {
   await start(page);
-  // Home's button and Customize's entry name the routines with the one word
-  await expect(page.getByTestId("page-home").getByRole("button", { name: /^Routines/ })).toBeVisible();
+  // Customize's entry names the routines with the one word (Home's own Routines button left Home with item 324: Automations
+  // is under More since item 323)
   await openMore(page, "customize");
   await expect(page.getByTestId("nav-automations").locator(".l1")).toHaveText("All routines");
   await expect(page.getByTestId("nav-plugins").locator(".l1")).toHaveText("Skills and tools");
