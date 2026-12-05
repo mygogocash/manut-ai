@@ -199,6 +199,10 @@
 }
 .ps-tab-list {
   display: flex;
+  /* The list never grows past the bar, so with pinned tabs beside the three roots a label truncates (its own ellipsis) and
+     all five tabs stay on screen at 360px; a flex item would otherwise keep its content's width. */
+  box-sizing: border-box;
+  max-width: 100%;
   gap: 4px;
   margin: 0;
   padding: 4px;
@@ -211,6 +215,7 @@
 }
 .ps-tab-item {
   display: flex;
+  min-width: 0;
 }
 /* A tab: 56 by 44 points, a soft pill on the one the person is on, never blue (Gate G1: blue means Working only). */
 .ps-tab {
@@ -218,7 +223,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 56px;
+  /* 56 points when there is room; it gives way before the bar overflows. */
+  min-width: 0;
   min-height: 44px;
   padding: 0 12px;
   border-radius: var(--rad-pill);
@@ -246,6 +252,7 @@
   border-radius: 8px;
 }
 .ps-tab-word {
+  min-width: 0;
   max-width: 9em;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -19,10 +19,10 @@ import { FAMILY } from "@manut/faces";
 import { whenText } from "@manut/format";
 import type { AskView, MacRemote, MacView, MessageView } from "@manut/machine-client";
 import { Banner, BrokenLinkIcon, Button, CloudOffIcon, Notice, Pulse, Skeleton } from "@manut/ui-kit";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
 import { Composer } from "../chat/Composer";
-import { answerStyle, receiptOf, stillOutgoing, withReceipt, type AnswerStyle, type Outgoing } from "../chat/model";
+import { answerStyle, receiptOf, reconciledKeys, stillOutgoing, withReceipt, type AnswerStyle, type Outgoing } from "../chat/model";
 import { Picture } from "../mac/MachineWork";
 import type { FrameWords, MobileStrings } from "../strings/frame";
 import type { MacStrings } from "../strings/mac";
@@ -176,7 +176,21 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
   const open = paired?.open?.view.chat === place.chat ? paired.open : null;
   const member = memberOf(place.chat, FAMILY);
   const items = open?.loaded ? threadOf(open.view.messages, open.view.asks) : [];
-  const pending = stillOutgoing(outgoing, open?.loaded ? open.view.messages : []);
+  const heldMessages = open?.loaded ? open.view.messages : null;
+  const pending = stillOutgoing(outgoing, heldMessages ?? []);
+  // A send whose message has arrived is dropped from what is kept, with its failure reason: the client holds only the newest
+  // messages, so one kept here would show its receipt again, and Try again for a delivered message, once it scrolled out.
+  useEffect(() => {
+    if (!heldMessages) return;
+    const gone = reconciledKeys(outgoing, heldMessages);
+    if (gone.size === 0) return;
+    setOutgoing((was) => was.filter((o) => !gone.has(o.key)));
+    setWhy((was) => {
+      const next = new Map(was);
+      for (const k of gone) next.delete(k);
+      return next;
+    });
+  }, [outgoing, heldMessages]);
   const last = items.at(-1);
   const lastKey = `${last ? ("message" in last ? `m${last.message.id}` : `a${last.ask.id}${last.ask.open ? "" : "x"}`) : ""}/${pending.map((o) => `${o.key}${o.receipt}`).join(",")}`;
 
@@ -220,7 +234,20 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
     if (fresh) setSaid(`${member === "manut" ? words["phone.manut"] : m.reply}: ${fresh.text}`);
   }, [open, place.chat, member, words, m.reply]);
 
-  if (!paired) return <div className="pf-scroll" />;
+  if (!paired) {
+    // A Mac the phone cannot reach because the relay is off says so, as the Home page's banner does; one still being
+    // checked shows nothing yet, so a chat opened early has its place held without a flash of warning.
+    if (view.phase === "unavailable") {
+      return (
+        <div className="pf-scroll">
+          <div className="pf-page">
+            <Notice icon={<CloudOffIcon />} title={m.unavailableTitle} body={m.unavailableBody} />
+          </div>
+        </div>
+      );
+    }
+    return <div className="pf-scroll" />;
+  }
   if (paired.forgotten) {
     // The Mac no longer knows this phone: More › Machines is where it is forgotten here, or paired again.
     return (

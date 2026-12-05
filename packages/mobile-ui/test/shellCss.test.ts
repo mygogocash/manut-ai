@@ -370,7 +370,11 @@ const heightOf = (sheet: Sheet, r: CssRule): Array<number | null> => {
     const d = decls(r, new RegExp(`^${prop}$`)).at(-1);
     if (!d) return undefined;
     const v = d.value.replace(/\s*!important/, "").trim();
-    return TOUCH_TOKEN.test(v) ? tokenPx(sheet, v) : px(v);
+    if (TOUCH_TOKEN.test(v)) return tokenPx(sheet, v);
+    // A height in em (a textarea's cap of a few lines) is read at the smallest text the app draws, 12px to the em, so it is never
+    // credited with more than it has; a number the check cannot read at all still credits nothing.
+    const em = /^(\d+(?:\.\d+)?)em$/.exec(v);
+    return em ? Number(em[1]) * 12 : px(v);
   };
   const [h, min, max] = [read("height"), read("min-height"), read("max-height")];
   if (h === undefined && min === undefined) return [];
@@ -644,5 +648,14 @@ describe("every stylesheet under src/, as item 336's will be", () => {
     const moves = ".a { transition: opacity var(--tr-hover) }";
     expect(fallbacks(false)(sheetOf(moves))).toHaveLength(1);
     expect(fallbacks(false)(sheetOf(`${moves} @media (prefers-reduced-motion: reduce) { .a { transition: none } }`))).toEqual([]);
+  });
+
+  it("keeps the tab bar inside the screen: the list is capped and its tabs and labels may shrink, so pinned labels truncate", () => {
+    const css = readFileSync(join(PACKAGE, "src/shell/shell.css"), "utf8");
+    const block = (sel: string) => new RegExp(`${sel.replace(/\./g, "\\.")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+    expect(block(".ps-tab-list")).toMatch(/max-width:\s*100%/);
+    expect(block(".ps-tab-item")).toMatch(/min-width:\s*0/);
+    expect(block(".ps-tab")).toMatch(/min-width:\s*0/);
+    expect(block(".ps-tab-word")).toMatch(/min-width:\s*0/);
   });
 });

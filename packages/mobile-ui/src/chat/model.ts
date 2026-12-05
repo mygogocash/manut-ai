@@ -41,7 +41,25 @@ export function landed(out: Outgoing, messages: readonly MessageView[]): boolean
  *  for lost (the Mac took it and its answer did not come back), so Try again is never offered for a message that is there.
  *  A failed one that has not arrived stays, with Try again. */
 export function stillOutgoing(outgoing: readonly Outgoing[], messages: readonly MessageView[]): Outgoing[] {
-  return outgoing.filter((out) => !landed(out, messages));
+  const gone = reconciledKeys(outgoing, messages);
+  return outgoing.filter((out) => !gone.has(out.key));
+}
+
+/** The keys of the sends whose message has arrived. Each arriving message answers at most one send: two sends of the same words
+ *  made before the first left the Mac's held queue share a `before` set, so without this the first message to arrive would clear
+ *  both and take Try again from the one that really failed. A send the Mac took (sending, queued) claims a message before a
+ *  failed one does, and the older before the newer. */
+export function reconciledKeys(outgoing: readonly Outgoing[], messages: readonly MessageView[]): ReadonlySet<number> {
+  const taken = new Set<string>();
+  const gone = new Set<number>();
+  const order = [...outgoing].sort((a, b) => Number(a.receipt === "failed") - Number(b.receipt === "failed") || a.key - b.key);
+  for (const out of order) {
+    const hit = messages.find((m) => m.role === "user" && !out.before.has(m.id) && !taken.has(m.id) && m.text.trim() === out.text.trim());
+    if (!hit) continue;
+    taken.add(hit.id);
+    gone.add(out.key);
+  }
+  return gone;
 }
 
 /** `outgoing` with the one keyed `key` given `receipt`. */

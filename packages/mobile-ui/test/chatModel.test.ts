@@ -2,7 +2,7 @@
 // companion, and the honest receipt of a message the person sent, which never claims it was seen.
 import type { MessageView } from "@manut/machine-client";
 import { describe, expect, it } from "vitest";
-import { answerStyle, isCompanion, landed, receiptOf, stillOutgoing, withReceipt, type Outgoing } from "../src/chat/model";
+import { answerStyle, isCompanion, landed, receiptOf, reconciledKeys, stillOutgoing, withReceipt, type Outgoing } from "../src/chat/model";
 
 const mine = (id: string, text: string): MessageView => ({ id, role: "user", text, ts: 1 });
 const theirs = (id: string, text: string): MessageView => ({ id, role: "assistant", text, ts: 1 });
@@ -51,5 +51,12 @@ describe("a message the chat now holds", () => {
     const list = [out(0, "first", "queued"), out(1, "second", "failed"), out(2, "third", "sending"), out(3, "fourth", "failed")];
     const left = stillOutgoing(list, [mine("m1", "first"), mine("m2", "second")]);
     expect(left.map((o) => o.text)).toEqual(["third", "fourth"]);
+  });
+
+  it("matches each arriving message to at most one send, so a failed twin keeps its Try again", () => {
+    const list = [out(0, "continue", "queued"), out(1, "continue", "failed")];
+    expect(stillOutgoing(list, [mine("m1", "continue")]).map((o) => o.key)).toEqual([1]);
+    expect([...reconciledKeys(list, [mine("m1", "continue")])]).toEqual([0]);
+    expect(stillOutgoing(list, [mine("m1", "continue"), mine("m2", "continue")])).toEqual([]);
   });
 });
