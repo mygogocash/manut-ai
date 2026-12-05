@@ -443,6 +443,27 @@ through `append`; row 219's outbox can mark an effect by the `cursor` of the tur
 `chat.older`), and still hears live events on each chat's channel; the subscription, the timeline's full fold and the mock
 host's golden journals are the row's later slices (`docs/decisions/217-core-journal.md`).
 
+**What row 218 built (4 Dec 2026), and the session list's interface for row 219.** A first slice: the core holds and saves
+the SESSIONS records, and `manut.resume` keeps only the view. The list is `src-tauri/src/session_core/table.rs`, read from
+`~/.manut/sessions.json` (0600, written whole through a rename, `{ "sessions": 1, "at", "list" }`) when the app starts. Each
+record is the page's own JSON (`SavedSession` in `app/resume.ts`), its chat text, error and names masked by item 205's masker;
+the core checks its shape and reads the fields it acts on through a typed `SessionRecord`.
+
+| In Rust (`Table`) | Command | What it does |
+| --- | --- | --- |
+| `open(path)` | (none: at start, in `setup`) | Read the list from its file; another version or a broken file is no list |
+| `read()` | `core_sessions()` | `{ v, saved, at, list }` (`CoreSessions`, generated into `src/sessions/sessionTable.gen.ts`); `saved` is false until there is a list |
+| `save(at, list)` | `core_sessions_save({ at, list })` | Keep and write the list; refused whole past 10,000 rows or 8 MiB, or for a record with no id, agent or folder |
+| `records()` | (none: the core's own) | Each record's `id`, `agent`, `cwd`, `view`, `running`, `daemon_kept`, `draft`, `account`, `mode`, `model`, `effort`, `agent_session`, `lane_dir` and `helper` |
+
+The page (`app/coreSessions.ts`, `app/resumeBoot.ts`) reads the list before it restores, and main draws nothing until then; each
+snapshot then sends the list to the core and keeps the view alone, marked `sessionsIn: "core"`. A core that does not answer or
+refuses a save leaves the list in the snapshot as before, and the next boot restores whichever is newer (`joinResume`). Left for
+the next slices: the core starting the chats that continue before the page draws (from `records()`, as `chat_start` would with
+the account's environment, the lane's folder, mode, model and effort, and the page then taking each up through row 213's
+`chat_list` and `chat_adopt`), `session.*` events in the journal, and `sessions.ts` sending commands instead of saving whole
+records. Row 219's outbox names a row by `SessionRecord::id`. The decisions are in `docs/decisions/218-core-sessions.md`.
+
 **Row 219's outbox, when a page goes between taking an effect and finishing it.** The outbox replaces row 213's
 acknowledgement. The core marks an effect taken, with the page that took it, before handing it over, and the page reports
 it done once it has run; an effect no page took is run once by the next page. An effect taken and not done when its page

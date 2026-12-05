@@ -12,8 +12,8 @@
 /// starts, and the claim is keyed by the routine and the instant it was meant for, never by the clock's own revision or
 /// the time the alarm arrived. The claim reads the routine, the team and the earlier runs and writes the run in one
 /// synchronous transaction, so two alarms for the same instant, or a clock saved again, can never both start a job.
-/// The claim also decides what a run that will not start says: `skipped` while the routine or the team is paused or the
-/// member is not on the team, while a shop its owner made waits for an operator to count it in (`not_counted_in`,
+/// The claim also decides what a run that will not start says: `skipped` while the routine or the team is paused, the
+/// member is not on the team or is paused alone (`heldFor`), while a shop its owner made waits for an operator to count it in (`not_counted_in`,
 /// shop-waits.ts), or when a switch or the owner's consent refused it, and `missed` when its alarm came past the grace.
 /// Each such run is written down with its audit entry in the same transaction.
 ///
@@ -92,6 +92,11 @@ export type Team = {
   /// on and stays on (item 237e: a shop that already has its members keeps them). A shop its owner makes starts with an
   /// empty list, and the owner adds each member from its template (`/routines/team/add`).
   members: WorkerMember[] | null;
+  /// The members the owner paused one at a time (the redesign's "Pause or remove one member"), each with when it began.
+  /// Absent in a record kept before a member could be paused alone, which reads as nobody paused. A member paused alone
+  /// is held exactly as Pause everyone holds the whole team (`heldFor`): its routines skip their runs and nothing new
+  /// starts for it, a job already running finishes, and its requests keep waiting for the owner.
+  pausedMembers?: Partial<Record<WorkerMember, string>>;
 };
 
 export type Question = {
@@ -112,7 +117,7 @@ export type RoutineRun = {
   instant: string;
   /// `running` from the claim until the job ends; then how it ended.
   status: RunStatus;
-  /// Why, as a code: `routine_paused`, `team_paused`, `member_off`, `not_counted_in`, `consent_required`,
+  /// Why, as a code: `routine_paused`, `team_paused`, `member_off`, `member_paused`, `not_counted_in`, `consent_required`,
   /// `nothing_to_answer`, or the job's own reason for failing.
   reason?: string;
   member: WorkerMember;
@@ -202,6 +207,38 @@ export function newShopState(setup: TemplateSetup | null, ownerMade: boolean): R
 /// Whether a member is on: every worker is on in a shop kept from before members were chosen (`members` null).
 export function memberOn(team: Team, member: WorkerMember): boolean {
   return team.members === null || team.members.includes(member);
+}
+
+/// Why the team starts nothing new for `member` now, as the code a skipped run and a refused start both give, or null when
+/// it may start. This is the one rule for every way work starts: a routine's claim (below), the operator's start
+/// (workers.ts), the owner's redo (jobs-redo.ts) and the owner's ask for the books (google-connect.ts). Pause everyone
+/// comes first, then a member not on the team, then a member the owner paused alone, so a member paused alone and then
+/// caught by Pause everyone says the wider pause.
+export function heldFor(team: Team, member: WorkerMember): "team_paused" | "member_off" | "member_paused" | null {
+  const pause = pauseHold(team, member);
+  if (pause === "team_paused") return pause;
+  if (!memberOn(team, member)) return "member_off";
+  return pause;
+}
+
+/// The pause that holds `member` now: Pause everyone, or the owner's pause of that member alone, or null. It is what a
+/// running job of the member stops for at its next safe point (job-flow.ts `pausedStop`, item 239), so a member paused
+/// alone stops exactly as Pause everyone stops every member. `member` is an attempt's executor, which may be no worker
+/// (an operator's own executor), and then only Pause everyone holds it.
+export function pauseHold(team: Team, member: string): "team_paused" | "member_paused" | null {
+  if (team.paused) return "team_paused";
+  const alone: Readonly<Record<string, string | undefined>> = team.pausedMembers ?? {};
+  return Object.hasOwn(alone, member) ? "member_paused" : null;
+}
+
+/// The team with `member`'s own pause set or cleared. The field is left out once nobody is paused alone, so a team that
+/// never paused one member reads as it always did.
+function withMemberPause(team: Team, member: WorkerMember, since: string | null): Team {
+  const { pausedMembers, ...rest } = team;
+  const next: Partial<Record<WorkerMember, string>> = { ...pausedMembers };
+  if (since === null) delete next[member];
+  else next[member] = since;
+  return Object.keys(next).length > 0 ? { ...rest, pausedMembers: next } : rest;
 }
 
 /// The members on after `member` joins or leaves, in the roster's order. A shop whose `members` is null has every worker on.
@@ -414,6 +451,25 @@ const WRITES: Readonly<Record<string, Write>> = {
     return ok({ team: state.team });
   },
 
+  /// `{ member, paused, nowMs }`: the owner pauses one member, or resumes it. It is Pause everyone's hold for one member
+  /// (`heldFor`): nothing is stopped mid-step, nothing is unsent, and no request is answered or cancelled. Pausing a paused
+  /// member changes nothing and keeps when it began, and resuming one that is not paused changes nothing, so a second press
+  /// writes no second entry. Only a member on the team can be paused.
+  "POST /routines/team/member": (kv, tenant, body, actor) => {
+    if (!isMember(body.member) || typeof body.paused !== "boolean" || !isTime(body.nowMs)) {
+      return refuse(400, "invalid_request");
+    }
+    const member = body.member;
+    const state = readState(kv, tenant);
+    if (!memberOn(state.team, member)) return refuse(404, "not_on_team");
+    if ((state.team.pausedMembers?.[member] !== undefined) === body.paused) return ok({ team: state.team });
+    state.team = withMemberPause(state.team, member, body.paused ? iso(body.nowMs) : null);
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: body.paused ? "team.member_paused" : "team.member_resumed",
+      subject: { memberId: member }, outcome: "ok" });
+    return ok({ team: state.team });
+  },
+
   /// `{ member }`: the owner adds a member to the team from its template (item 237e). A member already on is refused
   /// `already_on`, so a second press changes nothing and writes no second entry. The member's routines, if it had any
   /// before it was removed, run again from their next instant, as a member's routines always have while it is on.
@@ -455,7 +511,8 @@ const WRITES: Readonly<Record<string, Write>> = {
     const state = readState(kv, tenant);
     if (!memberOn(state.team, member)) return refuse(404, "not_on_team");
     kv.put(memberRemoval.key(tenant, body.approval), memberRemoval.consumed(permission.stored, now));
-    state.team = { ...state.team, members: membersWith(state.team, member, false) };
+    // A removed member's own pause goes with it, so a member added again starts at work, as a new member does.
+    state.team = { ...withMemberPause(state.team, member, null), members: membersWith(state.team, member, false) };
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: "team.member_removed", subject: { memberId: member }, outcome: "ok" });
     return ok({ team: state.team });
@@ -501,10 +558,10 @@ const WRITES: Readonly<Record<string, Write>> = {
     const existing = kv.get<RoutineRun>(key);
     if (existing) return ok({ outcome: "recorded", run: existing } satisfies ClaimAnswer);
     // Why the run will not start, in the order a person would ask: was it on, was everyone on, is its member on the
-    // team, has an operator counted in a shop its owner made (shop-waits.ts), did it come in time, and did the switches
-    // and the owner allow it.
-    const held = routine.paused ? "routine_paused" : state.team.paused ? "team_paused" :
-      !memberOn(state.team, routine.member) ? "member_off" : teamWaits(kv, tenant) ? NOT_COUNTED_IN : null;
+    // team and not paused alone (`heldFor`), has an operator counted in a shop its owner made (shop-waits.ts), did it
+    // come in time, and did the switches and the owner allow it.
+    const held = routine.paused ? "routine_paused" : heldFor(state.team, routine.member) ??
+      (teamWaits(kv, tenant) ? NOT_COUNTED_IN : null);
     const status: RunStatus = held ? "skipped" : late ? "missed" : gate ? "skipped" : "running";
     const reason = held ?? (late ? null : gate);
     const run: RoutineRun = { routineId, instant: iso(instant), status, ...(reason ? { reason } : {}),

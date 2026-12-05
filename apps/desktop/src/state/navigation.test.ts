@@ -110,7 +110,6 @@ describe("back and forward in this run (item 167k)", () => {
     const { store } = fixture();
     const visits: Action[] = [
       { type: "ui.tasks" },
-      { type: "ui.job", job: "one" }, { type: "ui.job", job: "two" },
       { type: "ui.plugins", bot: "kami" }, { type: "ui.plugins", bot: "kit" },
       { type: "ui.automations", job: "schedule-one" }, { type: "ui.automations", job: "schedule-two" },
       { type: "ui.activity" },
@@ -122,7 +121,7 @@ describe("back and forward in this run (item 167k)", () => {
     }
     for (const state of places.slice(0, -1).reverse()) {
       store.actions.navigateHistory(-1);
-      expect(store.getState().ui).toMatchObject({ view: state.ui.view, job: state.ui.job, pluginsBot: state.ui.pluginsBot, automation: state.ui.automation });
+      expect(store.getState().ui).toMatchObject({ view: state.ui.view, pluginsBot: state.ui.pluginsBot, automation: state.ui.automation });
     }
   });
 

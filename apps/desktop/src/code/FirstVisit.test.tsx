@@ -21,6 +21,7 @@ import type { SessionHost } from "../sessions/host";
 import { getSessions } from "../sessions/sessions";
 import type { AccountHost } from "../settings/accounts/native";
 import type { AccountGroup } from "../lib/protocol";
+import { withoutTags } from "../withoutTags";
 
 const ROOT = "/home/you/project";
 let saved: Map<string, string>;
@@ -156,7 +157,7 @@ describe("the visit", () => {
 });
 
 /** The words of a drawn page, as a person reads them. */
-const said = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
+const said = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
 describe("the fourth card: what to see of Kit's work (item 251a)", () => {
   it("comes fourth and last, straight after the dial", () => {

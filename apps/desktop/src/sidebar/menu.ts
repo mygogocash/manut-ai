@@ -67,10 +67,8 @@ export function currentRow(ui: Pick<Ui, "view" | "thread">, selectedBot: string 
     case "automations":
     case "plugins":
       return "more";
-    // History is found through Search now, and a job's page is, like a thread, a conversation's worth of work: neither is a
-    // row of the menu.
+    // History is found through Search now, and is not a row of the menu.
     case "history":
-    case "job":
       return null;
     // A terminal session and the Tasks page are the Code page's own places.
     case "session":

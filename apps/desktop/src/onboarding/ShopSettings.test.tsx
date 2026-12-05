@@ -5,8 +5,9 @@ import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { EMPTY_SHOP } from "./shop";
 import { ShopSettings } from "./ShopSettings";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/\s+/g, " ");
 const noop = () => {};
 
 describe("Settings' Your workspace group", () => {

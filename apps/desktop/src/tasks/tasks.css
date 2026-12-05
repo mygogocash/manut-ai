@@ -184,7 +184,7 @@
   height: 22px;
   padding: 0 8px;
   border-radius: var(--r-sm);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 /* the scope switch leads each choice with a 16px icon (item 122): a taller segment gives the icon 6px above and below,
@@ -310,7 +310,7 @@
   gap: 4px;
   flex: none;
   max-width: 140px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--body);
   white-space: nowrap;
   overflow: hidden;
@@ -324,7 +324,7 @@
 }
 .tk-checks {
   flex: none;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .tk-checks[data-tone="ok"] {
@@ -343,7 +343,7 @@
   flex: none;
   display: grid;
   place-items: center;
-  font-size: 8.5px;
+  font-size: var(--fs-12);
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--muted);
@@ -353,7 +353,7 @@
   flex: none;
   min-width: 28px;
   text-align: right;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -511,7 +511,7 @@
   border-bottom: 0;
 }
 .tk-dr-sh {
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   font-weight: 500;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -575,7 +575,7 @@
 .tk-check-st {
   margin-left: auto;
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
 }
 .tk-cmt {
   padding: 8px 0;
@@ -587,7 +587,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   margin-bottom: 4px;
 }
@@ -630,7 +630,7 @@
 }
 .tk-relogin {
   margin-left: 6px;
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   color: var(--danger);
 }
 .tk-acct .tk-dot {
@@ -638,7 +638,7 @@
 }
 .tk-me-keys {
   margin-left: auto;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -662,7 +662,7 @@
   align-items: center;
   gap: 6px;
   padding: 8px 8px 4px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   font-weight: 600;
   color: var(--muted);
   text-align: left;
@@ -691,7 +691,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .tk-me-row .tk-row-n {
@@ -699,7 +699,7 @@
 }
 .tk-chip {
   flex: none;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -733,7 +733,7 @@
   padding: 0 5px;
   margin-right: 2px;
   border-radius: 8px;
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
   line-height: 16px;
   color: var(--ink);
