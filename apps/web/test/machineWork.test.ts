@@ -33,7 +33,7 @@ async function setup(initial: Grant = WORK, first: (m: Message) => Message = (m)
   const manage = { report: vi.fn(async () => "Masked report"), update: vi.fn(async () => null) };
   const devices = { connections: () => [], setLevel: vi.fn(async () => {}), pairCode: vi.fn(async () => ({ phase: "showing", link: "test-code" })), pairAllow: vi.fn(async () => true) };
   const shell = { start: vi.fn(async () => ({ id: 1 })), write: vi.fn(async () => {}), resize: vi.fn(async () => {}), close: vi.fn(async () => {}), ack: vi.fn() };
-  const terminals = new MachineTerminals(shell, async (project) => project === null ? null : project === "p" ? "/practice/shop" : undefined, clock, () => clock.now);
+  const terminals = new MachineTerminals(shell, async (project) => project === null ? null : project === "p" ? "/practice/website" : undefined, clock, () => clock.now);
   const server = new Server({ chats, actions: chats.actions, phones: { has: () => paired, grant: () => grant, passkey: () => registration.passkey, seen: async () => {} }, work, revoke, manage, devices, terminals,
     now: () => clock.now, rp: RP, challenges: new DecisionChallenges(), push: () => {}, pushSession: (_device, session, message) => links[Number(session) - 1]?.onEvent?.(message) });
   let mutate: (m: Message) => Message = first;
@@ -52,7 +52,7 @@ it("the browser opens a shell through the real machine server with a fresh verif
   await s.remote.refreshProjects();
   const first = await s.remote.openTerminal("p");
   expect(first).not.toBeNull(); expect(s.shell.start).toHaveBeenCalledOnce();
-  expect(s.shell.start.mock.calls[0]).toEqual(["/practice/shop", 80, 24, expect.any(Function), expect.any(Function)]);
+  expect(s.shell.start.mock.calls[0]).toEqual(["/practice/website", 80, 24, expect.any(Function), expect.any(Function)]);
   await s.terminals.close(first!.id, "machine");
   expect(first!.closed).toBe(true); expect(first!.buffer.bytes()).toHaveLength(0);
   const second = await s.remote.openTerminal(null);
