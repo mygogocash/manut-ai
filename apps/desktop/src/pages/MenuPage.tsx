@@ -48,7 +48,7 @@ export function MenuPageFrame({
 }
 
 /** An empty page, or an empty part of one: its row's drawing, what will be here, and why there is nothing yet. */
-export function Empty({ icon, title, text, testId }: { icon: ReactNode; title: string; text: string; testId: string }) {
+export function Empty({ icon, title, text, testId, action }: { icon: ReactNode; title: string; text: string; testId: string; action?: ReactNode }) {
   return (
     <div className="empty" data-testid={testId}>
       <span className="ico" aria-hidden="true">
@@ -56,6 +56,7 @@ export function Empty({ icon, title, text, testId }: { icon: ReactNode; title: s
       </span>
       <h2>{title}</h2>
       <p>{text}</p>
+      {action}
     </div>
   );
 }

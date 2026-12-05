@@ -99,18 +99,18 @@ test("Settings › General: Sounds is on, Play previews the chime, Off disables 
   await settingsFromMenu(page);
   const seg = page.getByTestId("sounds-seg");
   const play = page.getByTestId("sounds-play");
-  await expect(seg.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+  await expect(seg).toHaveAttribute("aria-checked", "true");
   expect(await counts(page)).toEqual({ made: 0, started: 0 });
 
   await play.click();
   await expect.poll(() => counts(page)).toEqual({ made: 1, started: 2 });
 
-  await seg.getByRole("radio", { name: "Off" }).click();
+  await seg.click();
   await expect(play).toBeDisabled();
   await page.reload();
   await chatOpen(page);
   await settingsFromMenu(page);
-  await expect(page.getByTestId("sounds-seg").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("sounds-seg")).toHaveAttribute("aria-checked", "false");
   await expect(page.getByTestId("sounds-play")).toBeDisabled();
   expect(await counts(page)).toEqual({ made: 0, started: 0 });
 });

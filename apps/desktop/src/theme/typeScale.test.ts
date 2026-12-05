@@ -20,6 +20,8 @@ const PATHS = new Map<string, string>([
 const files = [...PATHS.keys()].sort();
 const sheet = (f: string) => readFileSync(PATHS.get(f)!, "utf8");
 const TOKENS = readFileSync(join(SRC, "theme/tokens.css"), "utf8");
+const KIT_TYPE_SCALE = readFileSync(join(SRC, "..", "..", "..", "packages", "ui-kit", "type-scale.css"), "utf8");
+const SCALE_CSS = `${KIT_TYPE_SCALE}\n${TOKENS}`;
 
 /** Stylesheets whose text is not read at the person's text size, and why. */
 const FIXED: Record<string, string> = {
@@ -55,19 +57,20 @@ describe("the type scale", () => {
   });
 
   it("defines every step the stylesheets use, at its medium size times --ui-scale", () => {
+    expect(TOKENS).toContain('@import "@manut/ui-kit/type-scale.css";');
     const used = new Set<string>();
     for (const f of files) for (const m of sheet(f).matchAll(/var\((--fs-\d+(?:-\d)?)\)/g)) used.add(m[1]!);
     expect(used.size).toBeGreaterThan(10);
     for (const name of used) {
       const px = name.slice(5).replace("-", ".");
-      expect(TOKENS, name).toContain(`${name}: calc(${px}px * var(--ui-scale));`);
+      expect(SCALE_CSS, name).toContain(`${name}: calc(${px}px * var(--ui-scale));`);
     }
   });
 
   it("moves with the setting: 1 at medium, 14/15 at small and 17/15 at large, the message sizes' own steps", () => {
-    expect(TOKENS).toMatch(/--ui-scale: 1;/);
-    expect(TOKENS).toMatch(/\[data-text="small"\] \{[^}]*--ui-scale: 0\.9333;/);
-    expect(TOKENS).toMatch(/\[data-text="large"\] \{[^}]*--ui-scale: 1\.1333;/);
+    expect(KIT_TYPE_SCALE).toMatch(/--ui-scale: 1;/);
+    expect(KIT_TYPE_SCALE).toMatch(/\[data-text="small"\] \{[^}]*--ui-scale: 0\.9333;/);
+    expect(KIT_TYPE_SCALE).toMatch(/\[data-text="large"\] \{[^}]*--ui-scale: 1\.1333;/);
   });
 
   it("would catch one: a literal size and a scaled one, read as the walk reads them", () => {

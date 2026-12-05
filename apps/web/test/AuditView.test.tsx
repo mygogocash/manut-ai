@@ -53,8 +53,10 @@ describe("the Audit page", () => {
     renderWithApi(<OpsConsole />,
       createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" }));
 
-    const nav = await screen.findByRole("button", { name: "Audit" });
-    await screen.findByRole("button", { name: "Baan Mali" });
+    // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
+    const menu = await screen.findByRole("navigation", { name: "Console" });
+    const nav = await within(menu).findByRole("button", { name: "Audit" });
+    await within(menu).findByRole("button", { name: "Baan Mali" });
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { name: "Audit" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
@@ -65,17 +67,17 @@ describe("the Audit page", () => {
     expect(newest).toHaveLength(50);
     await showEveryEntry();
     const read = rows("Baan Mali's audit log");
-    // Newest first: Fon approved Khun Mai's reply after declining Khun Fah's.
+    // Newest first: Fon approved one reply after declining another.
     expect(read.filter((text) => text.includes("Fon decided a reply."))).toEqual([expect.stringContaining("Approved"),
       expect.stringContaining("Declined")]);
-    // Two sends finished: a browser write that failed, newer, and Khun Mai's reply, which was sent.
+    // Two sends finished: a browser write that failed, newer, and a reply that was sent.
     const finished = read.filter((text) => text.includes("Manut AI finished sending an approved action."));
     expect(finished.length).toBeGreaterThan(1);
     expect(finished.some((text) => text.includes("Sent"))).toBe(true);
     expect(read.some((text) => text.includes("recorded an order payment of ฿1,290."))).toBe(true);
     expect(read.at(-1)).toContain("An operator (no Access identity) created the shop.");
     // Going back to a shop leaves the Audit page.
-    fireEvent.click(screen.getByRole("button", { name: "Sabai Tea" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
     expect(await screen.findByRole("heading", { name: "Sabai Tea" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
