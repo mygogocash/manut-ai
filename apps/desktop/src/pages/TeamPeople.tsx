@@ -22,6 +22,7 @@ import { useDialogFocus } from "../ui/ConfirmDialog";
 import { PersonFace } from "../ui";
 import { contactKind, helperLines, inviteLines, invitePending, inviteReady, nameOrHelper, nameTooLong, placesFull, refusalText } from "./people";
 import { formKeys } from "./formKeys";
+import { useFocusBack } from "./focusBack";
 import { LinkBox, Said, usePeople, type PeopleProps } from "./PeoplePane";
 
 /** How long "Saved" stays beside a switch. */
@@ -73,6 +74,8 @@ function HelperItem({ h, p, online }: { h: ShopHelper; p: PeopleProps; online: b
   const [since, account] = helperLines(h, p.nowMs);
   const removing = p.ui.ask?.kind === "remove" && p.ui.ask.helper === h.id;
   const cancel = () => p.dispatch({ type: "cancel" });
+  // Keep (or Esc) puts the keyboard back on this row's Remove; a removal that went through leaves the row, and nothing is moved.
+  useFocusBack(removing, () => document.querySelector<HTMLElement>(`[data-helper="${h.id}"] [data-testid="team-people-remove"]`));
   const locked = p.ui.busy || p.ui.ask !== null;
   // Which switch is saving (a ring beside it) and which just did ("Saved" for two seconds). The switch itself shows what the
   // runtime answered, never what was asked for, so a change that fails slides back and says why in the list's own words.

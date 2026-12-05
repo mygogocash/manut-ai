@@ -133,6 +133,12 @@ test("Remove asks naming the helper with the focus on Keep, and Keep or Escape l
   await page.keyboard.press("Escape");
   await expect(question).toHaveCount(0);
   await expect(mint(page)).toBeVisible();
+  // the keyboard is back on the button that asked, not on the page (QA of 5 Dec 2026), for Keep as for Escape
+  await expect(mint(page).getByTestId("team-people-remove")).toBeFocused();
+  await mint(page).getByTestId("team-people-remove").click();
+  await page.getByTestId("team-people-remove-keep").click();
+  await expect(question).toHaveCount(0);
+  await expect(mint(page).getByTestId("team-people-remove")).toBeFocused();
   await mint(page).getByTestId("team-people-remove").click();
   await page.getByTestId("team-people-remove-yes").click();
   await expect(mint(page)).toHaveCount(0);
