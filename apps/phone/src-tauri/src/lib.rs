@@ -1,11 +1,12 @@
 //! Manut AI on the iPhone and iPad (item 240, docs/ios-design.md). The shell is small on purpose: the page is the web
 //! app's Your Mac pages, and the phone channel runs in the page with Web Crypto, as it does in the browser. The shell
 //! adds what a page cannot do on its own: the Keychain item of paired Macs behind Face ID, and the cover that keeps a
-//! chat out of the app switcher's picture (the `vault` plugin); and Apple's push registration and the Live Activity's
-//! tokens, which the page hands the Mac (the `push` plugin, items 241 and 242); listening and reading aloud with the
-//! phone's own speech, for the microphone and voice mode (the `voice` plugin, item 346a); and the pipe to the API's
-//! `/v1/web/*` routes, which the page's own fetch cannot reach (no CORS), with the owner's session in cookies the page
-//! never sees (the `api` plugin, item 341a).
+//! chat out of the app switcher's picture (the `vault` plugin); Apple's push registration and the Live Activity's
+//! tokens, which the page hands the Mac (the `push` plugin, items 241 and 242); strictly allowlisted non-secret UI
+//! preferences in UserDefaults so display choices survive the incognito web view without prompting for Face ID (the
+//! `prefs` plugin, item 335c); listening and reading aloud with the phone's own speech, for the microphone and voice
+//! mode (the `voice` plugin, item 346a); and the pipe to the API's `/v1/web/*` routes, which the page's own fetch cannot
+//! reach (no CORS), with the owner's session in cookies the page never sees (the `api` plugin, item 341a).
 
 /// The spike page's results (apps/phone/spike), one line at a time, on standard output, which Tauri's iOS entry point
 /// sends to the system log. Only in the spike build (feature `spike`): the app people install has no such command.
@@ -23,6 +24,7 @@ pub fn run() {
         .plugin(tauri_plugin_manut_vault::init())
         .plugin(tauri_plugin_manut_push::init())
         .plugin(tauri_plugin_manut_voice::init())
+        .plugin(tauri_plugin_manut_prefs::init())
         .plugin(tauri_plugin_manut_haptics::init())
         .plugin(tauri_plugin_manut_scanner::init())
         .plugin(tauri_plugin_manut_api::init());
@@ -53,6 +55,21 @@ mod tests {
             assert!(plist.contains("Nothing is recorded or kept."));
             assert!(plist.contains("Manut AI asks you first."));
         }
+    }
+
+    #[test]
+    fn registers_all_three_phone_plugins() {
+        assert_eq!(tauri_plugin_manut_vault::init::<tauri::Wry>().name(), "manut-vault");
+        assert_eq!(tauri_plugin_manut_push::init::<tauri::Wry>().name(), "manut-push");
+        assert_eq!(tauri_plugin_manut_prefs::init::<tauri::Wry>().name(), "manut-prefs");
+    }
+
+    #[test]
+    fn default_capability_allows_manut_prefs_while_keeping_incognito_webview() {
+        let capability = include_str!("../capabilities/default.json");
+        assert!(capability.contains("\"manut-prefs:default\""));
+        let config = include_str!("../tauri.conf.json");
+        assert!(config.contains("\"incognito\": true"));
     }
 
     #[test]
