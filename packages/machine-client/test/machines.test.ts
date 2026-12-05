@@ -64,3 +64,26 @@ it("connects each machine with its own record's device id and K, and a forgotten
   expect((await vault.list()).map((r) => r.hostId)).toEqual(["two"]);
   machines.dispose();
 });
+
+// A phone that opens with the app already in the background, or offline, must not start its Macs as if they were in view:
+// `Machines.setVisible` and `setOnline` reach only remotes that exist, so the state is kept and given to each new one.
+it("gives a Mac made while the app is hidden or offline that state before it starts", async () => {
+  const vault = memoryVault(), clock = new ManualClock();
+  const base = { deviceId: "0B6A2C1E-4D5F-4A6B-8C7D-9E0F1A2B3C4D", doorToken: new Uint8Array(32), k: await importSharedSecret(new Uint8Array(32)), credentialId: new Uint8Array(16), rpId: "test", pairedAt: 1 };
+  await vault.save({ ...base, hostId: "one" });
+  let connects = 0;
+  const backend: MacBackend = { vault, timers: clock, now: () => clock.now, passkeys: new StandInPasskeys(), relay: async () => "on", pair: async () => ({ ok: false, why: "bad_link" }),
+    connect: async () => { connects += 1; return { ok: true, link: { onEnd: null, onEvent: null, close: () => {}, request: async (r) => r.t === "list" ? { t: "chats", chats: [] } : { t: "refused", reason: "unknown_request" } } }; } };
+  const hidden = new Machines(backend);
+  hidden.setVisible(false);
+  await hidden.start(); await settle();
+  expect(connects).toBe(1);
+  expect(hidden.entries[0]?.remote.view).toMatchObject({ listed: false });
+  hidden.dispose();
+  const offline = new Machines(backend);
+  offline.setOnline(false);
+  connects = 0;
+  await offline.start(); await settle();
+  expect(connects).toBe(0);
+  offline.dispose();
+});
