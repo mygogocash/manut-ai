@@ -19,8 +19,8 @@ async function openManut(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Send code", exact: true }).tap();
   await page.getByLabel("6-digit code").fill(CODE);
   await page.getByTestId("shell-tab-home").waitFor();
-  // Home reads what waits first; the Manut tab then shows the same requests inline.
-  await page.getByText("6 requests wait for you.").waitFor();
+  // Home reads what waits first (its Needs you card, item 337); the Manut tab then shows the same requests inline.
+  await page.getByTestId("phone-home-needs").waitFor();
   await page.getByTestId("shell-tab-manut").tap();
   await page.getByTestId("companion-thread").waitFor();
   await page.locator("[data-message='cht-practice-2/m4']").waitFor();
