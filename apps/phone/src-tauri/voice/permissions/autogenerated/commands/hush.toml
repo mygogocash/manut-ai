@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-hush"
+description = "Enables the hush command without any pre-configured scope."
+commands.allow = ["hush"]
+
+[[permission]]
+identifier = "deny-hush"
+description = "Denies the hush command without any pre-configured scope."
+commands.deny = ["hush"]
