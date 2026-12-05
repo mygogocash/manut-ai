@@ -1,11 +1,11 @@
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MASK } from "@manut/mask-secrets";
-import { SEARCH_MAX_CHARS, SEARCH_MAX_KEYS, type ThreadRecord } from "../src/chat-store";
+import { searchChat, SEARCH_MAX_CHARS, SEARCH_MAX_KEYS, type ThreadRecord } from "../src/chat-store";
 import { codeKey, emailAccount } from "../src/email-code";
 import { testOutbox } from "../src/email-sender";
 import worker, { type Env } from "../src/index";
-import type { SearchAnswer } from "../src/search";
+import { detailWords, type SearchAnswer } from "../src/search";
 import { SHOP_COOKIE_PREFIX } from "../src/web-session";
 import {
   accept,
@@ -184,6 +184,17 @@ describe("masking", () => {
     expect((await search(owner.headers, `q=${KEY.slice(0, 20)}`)).body.hits).toEqual([]);
   });
 
+  it("masks an approval's field before the character budget cuts it, so no fragment of a key is kept", () => {
+    // A lowercase body is masked only whole (36 characters), so a cut through it would leave a fragment the masker passes.
+    const lower = `ghp_${"abcdefghij".repeat(3)}abcdef`;
+    // The first field leaves 8 characters of the 8,000 budget: the cut falls inside the second field's key.
+    const words = detailWords({ note: "x".repeat(7_992), text: `${lower} and more` });
+    expect(words.join("")).not.toContain("ghp_abc");
+    expect(words[1]).toContain(MASK.slice(0, 4));
+    // Ordinary text inside the budget stays as it was.
+    expect(detailWords({ text: "plain words" })).toEqual(["plain words"]);
+  });
+
   it("keeps a long snippet short around the match", async () => {
     const shop = await setupShop("Baan Mali");
     const owner = await linkedOwner(shop);
@@ -212,6 +223,30 @@ describe("the chat scan's bounds", () => {
     // Narrowed to what the bound covers, the merge reached both threads, newest first.
     const recent = await search(owner.headers, "q=ordinary%20note%2059");
     expect(recent.body.hits.slice(0, 2).map((hit) => hit.id)).toEqual([`${second}/m600`, `${first}/m600`]);
+  });
+
+  it("never loads more than one record past SEARCH_MAX_CHARS, whatever the pages hold", async () => {
+    const shop = await setupShop("Baan Mali");
+    // Two threads of alternating long messages: before the fix each page of 25 could hold about 512,000 characters.
+    const long = (n: number) => ({ text: "q".repeat(40_000), at: T0 + n });
+    await plantChat(shop.tenant, [
+      { title: "A", messages: Array.from({ length: 60 }, (_, n) => long(n * 2)) },
+      { title: "B", messages: Array.from({ length: 60 }, (_, n) => long(n * 2 + 1)) },
+    ]);
+    const object = bindings.TENANT.get(bindings.TENANT.idFromName(`t:${shop.tenant}`));
+    const loaded = await runInDurableObject(object, async (_instance, state) => {
+      let chars = 0;
+      const kv = new Proxy(state.storage.kv, { get: (target, name) => name === "list"
+        ? (options: Parameters<typeof target.list>[0]) => [...target.list<{ text: string }>(options)].map((entry) => {
+          chars += entry[1].text?.length ?? 0;
+          return entry;
+        })
+        : Reflect.get(target, name).bind(target) });
+      const answer = searchChat(kv as typeof state.storage.kv, shop.tenant, "zzz", 10, Date.now);
+      return { chars, partial: answer.partial };
+    });
+    expect(loaded.partial).toBe(true);
+    expect(loaded.chars).toBeLessThanOrEqual(SEARCH_MAX_CHARS + 40_000);
   });
 
   it("stops after SEARCH_MAX_CHARS characters of text, and is complete when the history fits", async () => {

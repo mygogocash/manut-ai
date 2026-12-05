@@ -20,6 +20,7 @@
 /// URL), are folded, and go to the shop's object in a body too, never in a URL the Worker builds; they are written to no record, no audit entry and no log line, and a read writes no audit
 /// entry at all. Every snippet is cut from text the app's one masker has masked (search-match.ts).
 
+import { maskSecrets } from "@manut/mask-secrets";
 import { listApprovals } from "./approvals";
 import { SEARCH_MAX_HITS, type ChatSearchHit } from "./chat-store";
 import { readJsonBody } from "./body";
@@ -170,15 +171,16 @@ async function approvalHits(env: SearchEnv, caller: Caller, needle: string): Pro
 }
 
 /// The words of an approval's detail: its string fields, depth first, skipping the fields that hold ids and hashes, within
-/// DETAIL_FIELDS fields and DETAIL_CHARS characters.
-function detailWords(detail: unknown): string[] {
+/// DETAIL_FIELDS fields and DETAIL_CHARS characters. Each field is masked before the budget cuts it: a key cut through its
+/// middle would leave a fragment the masker no longer recognizes, which a search for its prefix could then return.
+export function detailWords(detail: unknown): string[] {
   const words: string[] = [];
   let chars = 0;
   const walk = (value: unknown, key: string, depth: number) => {
     if (words.length >= DETAIL_FIELDS || chars >= DETAIL_CHARS || depth > 6) return;
     if (typeof value === "string") {
       if (OPAQUE_FIELD.test(key) || value.trim() === "") return;
-      const kept = value.slice(0, DETAIL_CHARS - chars);
+      const kept = maskSecrets(value).slice(0, DETAIL_CHARS - chars);
       words.push(kept);
       chars += kept.length;
     } else if (Array.isArray(value)) {

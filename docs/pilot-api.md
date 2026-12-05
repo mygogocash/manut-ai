@@ -4294,7 +4294,7 @@ the snippet is cut from the masked text and masked once more. So no snippet show
 finds nothing.
 
 **Bounded.** The chat keeps one key per message, so the shop's object reads it newest first, merged across threads by time,
-and stops at the first of 1,000 message keys, 500,000 characters of text, or 200 ms by its clock (which workerd moves only
+and stops at the first of 1,000 message keys, 500,000 characters of text (read, to within one record), or 200 ms by its clock (which workerd moves only
 between I/O, so the two counts are what bind). Stopping there with history unread answers `partial: true`; filling `limit` is
 not partial. The approvals, routines and memory are a few records each. No index is kept: the arithmetic and the reasons are
 in `docs/decisions/348a-search-api.md`.

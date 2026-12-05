@@ -455,8 +455,10 @@ function exportChat(kv: SyncKvStorage, tenant: string): { threads: (ThreadView &
 
 /// The bounds of one search of the chat (item 348a; docs/decisions/348a-search-api.md has the arithmetic). Messages are one
 /// key each, so a search reads newest first and stops at the first of: SEARCH_MAX_KEYS message keys read, SEARCH_MAX_CHARS
-/// characters (UTF-16 units) of message records read, a file's words included, or SEARCH_MAX_MS by the object's clock (which workerd moves only between I/O, so in
-/// practice the two counts are what bind). Stopping at a bound with history left unread answers `partial: true`.
+/// characters (UTF-16 units) of message records read, a file's words included, or SEARCH_MAX_MS by the object's clock (which
+/// workerd moves only between I/O, so in practice the two counts are what bind). Characters are counted as each page is
+/// loaded, and a page is sized so that it cannot carry the count more than one record past SEARCH_MAX_CHARS.
+/// Stopping at a bound with history left unread answers `partial: true`.
 export const SEARCH_MAX_KEYS = 1_000;
 export const SEARCH_MAX_CHARS = 500_000;
 const SEARCH_MAX_MS = 200;
@@ -464,6 +466,14 @@ const SEARCH_MAX_MS = 200;
 export const SEARCH_MAX_HITS = 50;
 /// Message keys read from one thread at a time.
 const SEARCH_PAGE = 25;
+/// The most characters one message record can hold: the longer of an owner's words and Buddy's answer, a file's words and its
+/// name, and the newline between the text and the name. `kv.list` takes a count of records and not of characters, so this is
+/// what a page is sized by.
+const SEARCH_MAX_RECORD_CHARS = Math.max(MAX_TEXT_CHARS, MAX_ANSWER_CHARS) + MAX_FILE_CHARS + MAX_FILE_NAME_CHARS + 1;
+/// What a message record weighs in the scan's character count: its words, a file's name and its words.
+function recordChars(message: MessageRecord): number {
+  return message.text.length + (message.file ? 1 + message.file.name.length + message.file.text.length : 0);
+}
 
 /// What the chat's search answers for one hit: a thread whose title matched, or one message. Only a snippet travels, never a
 /// whole message.
@@ -478,7 +488,7 @@ type Cursor = { thread: ThreadRecord; buffered: MessageRecord[]; end: string | n
 /// The chat's part of a search: thread titles (one key, read whole), then messages newest first across every thread, merged
 /// by time, until `limit` messages matched or a bound was reached. Read only, so it needs no transaction: a message written
 /// while the scan runs is simply not found this time.
-function searchChat(kv: SyncKvStorage, tenant: string, needle: string, limit: number, now: () => number):
+export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, limit: number, now: () => number):
   { hits: ChatSearchHit[]; partial: boolean; keysRead: number } {
   const started = now();
   const threads = readThreads(kv, tenant);
@@ -492,7 +502,6 @@ function searchChat(kv: SyncKvStorage, tenant: string, needle: string, limit: nu
   let keysRead = 0;
   let chars = 0;
   let found = 0;
-  const unread = () => cursors.some((cursor) => cursor.buffered.length > 0 || !cursor.done);
   while (found < limit) {
     // The thread whose next unread message may be the newest of all. A thread's bound never rises, so taking the highest
     // bound each time reads every thread's messages in one order, newest first, without reading ahead.
@@ -506,10 +515,14 @@ function searchChat(kv: SyncKvStorage, tenant: string, needle: string, limit: nu
       if (keysRead >= SEARCH_MAX_KEYS || chars >= SEARCH_MAX_CHARS || now() - started > SEARCH_MAX_MS) {
         return { hits, partial: true, keysRead };
       }
-      const want = Math.min(SEARCH_PAGE, SEARCH_MAX_KEYS - keysRead);
+      // Only as many records as the budget left could hold if each were the longest, and always at least one, so what has
+      // been read never passes the bound by more than one record.
+      const room = Math.floor((SEARCH_MAX_CHARS - chars) / SEARCH_MAX_RECORD_CHARS);
+      const want = Math.min(SEARCH_PAGE, SEARCH_MAX_KEYS - keysRead, Math.max(1, room));
       const page = [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, next.thread.id), reverse: true,
         limit: want, ...(next.end !== null ? { end: next.end } : {}) })];
       keysRead += page.length;
+      for (const [, message] of page) chars += recordChars(message);
       if (page.length === 0) {
         next.done = true;
         continue;
@@ -524,15 +537,12 @@ function searchChat(kv: SyncKvStorage, tenant: string, needle: string, limit: nu
     const message = next.buffered.shift()!;
     next.bound = next.buffered[0]?.at ?? message.at;
     const text = message.file ? `${message.text}\n${message.file.name}` : message.text;
-    // A file's words are read with the record though not searched, so they count towards what one search may read.
-    chars += text.length + (message.file?.text.length ?? 0);
     const snippet = snippetOf(text, needle);
     if (snippet !== null) {
       hits.push({ kind: "message", threadId: next.thread.id, messageId: message.id, from: message.from, at: message.at,
         snippet });
       found++;
     }
-    if (chars >= SEARCH_MAX_CHARS && found < limit) return { hits, partial: unread(), keysRead };
   }
   return { hits, partial: false, keysRead };
 }
