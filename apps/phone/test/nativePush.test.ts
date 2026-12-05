@@ -47,7 +47,7 @@ describe("the app's notifications (item 241)", () => {
   });
 
   it("passes on only the fields the Mac takes", async () => {
-    const plugin = fakePlugin({ "plugin:manut-push|current": { target: { token: TOKEN, env: "production", title: "Shop launch plan" } } });
+    const plugin = fakePlugin({ "plugin:manut-push|current": { target: { token: TOKEN, env: "production", title: "October launch plan" } } });
     expect(await nativePush(plugin.call, plugin.listen).current()).toEqual({ token: TOKEN, env: "production" });
   });
 
@@ -81,7 +81,7 @@ describe("the app's Live Activity (item 242)", () => {
 
   it("hands the plugin two counts and nothing else", async () => {
     const plugin = fakePlugin({});
-    await nativePush(plugin.call, plugin.listen).activity?.show({ needsYou: 2, working: 1, title: "Shop launch plan" } as never);
+    await nativePush(plugin.call, plugin.listen).activity?.show({ needsYou: 2, working: 1, title: "October launch plan" } as never);
     expect(plugin.calls).toEqual([{ command: "plugin:manut-push|show", args: { needsYou: 2, working: 1 } }]);
   });
 
