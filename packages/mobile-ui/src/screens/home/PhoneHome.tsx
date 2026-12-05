@@ -10,7 +10,7 @@ import { placeOf } from "../../frame/Drawer";
 import { allClear, type PhoneChat } from "../../frame/model";
 import type { FrameWords, MobileStrings } from "../../strings/frame";
 import { HomeScreen } from "./HomeScreen";
-import { deckOf, greetName, needsCardOf, partOfDay } from "./model";
+import { deckOf, greetName, needsCardOf, needsTarget, partOfDay, type CardGo } from "./model";
 import { macSources, type MacExtra } from "./sources";
 
 export function PhoneHome({ s, words, machines, chats, multi, settled, now, go }: {
@@ -30,21 +30,23 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go }
   const clear = allClear(machines, chats);
   const deck = deckOf<MacExtra>(macSources(s, words), { chats, now, multi, extra: { machines } });
   const byId = new Map(chats.map((c) => [`${c.host}\n${c.row.chat}`, c]));
+  // A card opens its chat on top of Home with its approval as a sheet again, even one closed before (Back returns here); a
+  // chat that has gone from the list since the card was drawn opens nothing.
+  const open = (to: NonNullable<CardGo>) => {
+    if (to.kind === "more") return go({ kind: "more" });
+    const chat = byId.get(`${to.place.host}\n${to.place.chat}`);
+    if (chat) go({ kind: "chat", place: placeOf(chat) }, true);
+  };
   return (
     <HomeScreen
       words={words}
       greeting={words[`phone.${partOfDay(now)}`]}
       name={greetName(userName)}
-      needs={needs}
+      needs={needs ? { count: needs.count, title: needs.oldest.row.title } : null}
+      openNeeds={() => needs && open({ kind: "chat", place: needsTarget(needs) })}
       clear={clear}
       deck={deck}
-      // A card opens its chat on top of Home with its approval as a sheet again, even one closed before (Back returns here); a
-      // chat that has gone from the list since the card was drawn opens nothing.
-      open={(to) => {
-        if (to.kind === "more") return go({ kind: "more" });
-        const chat = byId.get(`${to.place.host}\n${to.place.chat}`);
-        if (chat) go({ kind: "chat", place: placeOf(chat) }, true);
-      }}
+      open={open}
       loading={
         clear && chats.length === 0 ? (
           <p className="hint pf-flat">{m.noChatsBody}</p>

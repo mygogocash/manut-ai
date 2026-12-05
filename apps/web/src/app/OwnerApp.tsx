@@ -8,7 +8,7 @@ import { useCodeSignIn } from "../signin/useCodeSignIn";
 import { BrandMark, ChatIcon, CloudOffIcon, useColorScheme } from "../ui/marks";
 import { useOnline } from "../ui/online";
 import { Loading, Notice, OWNER_CARD as CARD, Pulse, whenText } from "../ui/owner";
-import { answeredWords, AskCard, outcomeWords, type Tone } from "./AskCard";
+import { answeredWords, askParts, AskCard, outcomeWords, type Tone } from "./AskCard";
 import { askId, type Outcome } from "./asks";
 import { MacTab } from "./mac/MacTab";
 import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
@@ -352,6 +352,16 @@ export function OwnerApp() {
             practice={mode === "fake" ? (phase.name === "in" ? `${s.practiceMode} ${s.practiceReload}` : s.practiceMode) : null}
             notes={offlineNote ? <div className="pf-notes">{offlineNote}</div> : null}
             body={phase.name === "starting" ? <Loading label={s.opening} /> : shellBody}
+            home={
+              phase.name === "in"
+                ? {
+                    name: phase.shops.find((shop) => shop.role === "owner")?.ownerName ?? null,
+                    waiting,
+                    oldest: needs?.ok && needs.asks[0] ? askParts(s, needs.asks[0]).consequence : null,
+                    read: needs?.ok === true,
+                  }
+                : null
+            }
             mac={mac}
           />
         </Suspense>

@@ -14,16 +14,21 @@ import { Tag } from "@manut/ui-kit";
 import type { ReactNode } from "react";
 import { NewChatIcon } from "../../frame/icons";
 import { fill, type FrameWords } from "../../strings/frame";
-import type { CardGo, ComposerState, HomeCard, NeedsCard } from "./model";
+
+/** The words Home reads, a part of the frame's: the web names the same keys from its own table. */
+export type HomeWords = Pick<FrameWords, "phone.greetNamed" | "phone.homeAsk" | "phone.deck" | "phone.allClear" | "phone.needsYouCount">;
+export type ComposerWords = Pick<FrameWords, "phone.askAnything" | "phone.cannotStart">;
+import type { CardGo, ComposerState, HomeCard } from "./model";
 import "./home.css";
 
 export interface HomeScreenProps {
-  words: FrameWords;
+  words: HomeWords;
   /** "Good morning" and so on, already chosen for the person's clock. */
   greeting: string;
   /** The person's name where the host knows it (`greetName`); never made up. */
   name: string | null;
-  needs: NeedsCard | null;
+  /** How many ask, and the oldest one's line; null when nothing waits. */
+  needs: { count: number; title: string } | null;
   /** Where a card goes when pressed: a chat, or More. Only ever moves the person. */
   open: (to: NonNullable<CardGo>) => void;
   deck: readonly HomeCard[];
@@ -33,8 +38,8 @@ export interface HomeScreenProps {
   clear: boolean;
   /** Under the deck: the notifications switch. */
   foot?: ReactNode;
-  /** The needs card's own open, where it is not a chat (the web's Needs you view). */
-  openNeeds?: () => void;
+  /** The Needs you card's open: the oldest ask's chat on the phone, the Needs you view on the web. Only moves the person. */
+  openNeeds: () => void;
 }
 
 function Card({ card, open }: { card: HomeCard; open: HomeScreenProps["open"] }) {
@@ -74,12 +79,12 @@ export function HomeScreen(props: HomeScreenProps) {
             className="pf-card hs-needs"
             data-testid="phone-home-needs"
             data-count={needs.count}
-            onClick={() => (props.openNeeds ? props.openNeeds() : props.open({ kind: "chat", place: { host: needs.oldest.host, chat: needs.oldest.row.chat } }))}
+            onClick={props.openNeeds}
           >
             <span className="hs-needs-head">
               <Tag tone="wait">{fill(words["phone.needsYouCount"], { count: needs.count })}</Tag>
             </span>
-            <span className="pf-card-title">{needs.oldest.row.title}</span>
+            <span className="pf-card-title">{needs.title}</span>
           </button>
         )}
         <div className="hs-hello">
@@ -119,7 +124,7 @@ export function HomeScreen(props: HomeScreenProps) {
 /** The composer pill, above the tab bar (the shell's `pill` slot): "Ask anything", which starts a new chat where the person
  *  may start one now. Where they may not (the phone's watch-and-answer cap until item 342), there is no pill and one plain line
  *  says why. The `+`, the mic and Voice are not drawn: attachments are item 343, voice item 346. */
-export function HomeComposer({ words, state, onStart }: { words: FrameWords; state: ComposerState; onStart: () => void }) {
+export function HomeComposer({ words, state, onStart }: { words: ComposerWords; state: ComposerState; onStart: () => void }) {
   if (state === "reason") {
     return (
       <p className="hs-reason" data-testid="home-composer-reason">

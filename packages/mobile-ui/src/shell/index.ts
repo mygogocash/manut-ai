@@ -9,3 +9,4 @@ export { MAX_PINNED, ROOT_TABS, canGoBack, pinTab, pinnedOf, popOff, pushOnto, r
 export { useKeyboardInset, useWide } from "../frame/hooks";
 export { HomeIcon, MoreIcon, NeedsIcon } from "../frame/icons";
 export { MemberFace } from "../frame/Face";
+export { HomeComposer, HomeScreen, greetName, partOfDay, type HomeCard, type HomeScreenProps } from "../screens/home";

@@ -44,6 +44,12 @@ export type AppStrings = {
     workspacesTitle: string;
     youOwnWorkspace: string;
     workspaceNotReady: string;
+    /// Home (item 337), under the keys the phone's dictionaries use (`phone.greetNamed` and the rest).
+    greetNamed: string;
+    homeAsk: string;
+    deck: string;
+    allClear: string;
+    needsYouCount: string;
   };
   greeting:(part: "morning" | "afternoon" | "evening", name: string | null) => string;
 
@@ -226,6 +232,11 @@ export const en: AppStrings = {
     workspacesTitle: "Your workspaces",
     youOwnWorkspace: "You own this workspace",
     workspaceNotReady: "Manut AI could not open this workspace just now. Its requests show once it can.",
+    greetNamed: "{greeting}, {name}",
+    homeAsk: "What would you like to work on?",
+    deck: "Right now",
+    allClear: "Nothing needs you",
+    needsYouCount: "Needs you, {count} waiting",
   },
   greeting:(part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
 
