@@ -93,11 +93,11 @@ function ActionRow({ row, p }: { row: SheetRow; p: ShortcutsViewProps }) {
               {t("key.none")}
             </kbd>
           )}
-          <button type="button" className="st-btn" onClick={() => p.onChange(a)} aria-pressed={waiting && !p.recording!.add} data-testid="keys-change">
+          <button type="button" className={chords.length ? "st-btn keys-act" : "st-btn"} onClick={() => p.onChange(a)} aria-pressed={waiting && !p.recording!.add} data-testid="keys-change">
             {waiting && !p.recording!.add ? t("key.cancel") : t(chords.length ? "key.change" : "key.set")}
           </button>
           {chords.length > 0 && chords.length < MAX_KEYS && !isFamily(a) && (
-            <button type="button" className="st-btn" onClick={() => p.onAdd(a)} aria-pressed={waiting && p.recording!.add} data-testid="keys-add">
+            <button type="button" className="st-btn keys-act" onClick={() => p.onAdd(a)} aria-pressed={waiting && p.recording!.add} data-testid="keys-add">
               {waiting && p.recording!.add ? t("key.cancel") : t("key.add")}
             </button>
           )}
@@ -142,7 +142,7 @@ export function ShortcutsView(p: ShortcutsViewProps) {
   const changed = changedKeys(p.keys, p.defaults);
   return (
     <div className="st-page shortcuts-page" data-testid="shortcuts-page">
-      <div className="st-gh st-gh0" data-testid="keyboard-head">
+      <div className="st-gh st-gh0 st-gh-title" data-testid="keyboard-head">
         {t("set.shortcuts")}
       </div>
       <div className="st-note">{t("key.ownHint")}</div>
@@ -220,7 +220,9 @@ export function ShortcutsPage() {
       const what = takeKeysFocus();
       if (!what) return;
       if (what === "list") {
-        document.querySelector('[data-testid="keyboard-head"]')?.scrollIntoView?.({ block: "start" });
+        // The window's title bar names the page, so the page draws no head of its own (window.css), and a head that is not drawn
+        // cannot be scrolled to. The head is the page's first line, so the page's scroller goes back to its start, which is the same place.
+        document.querySelector('[data-testid="shortcuts-page"]')?.closest<HTMLElement>(".st-body")?.scrollTo?.({ top: 0 });
         return;
       }
       const row = document.querySelector<HTMLElement>(`[data-testid="keys-${what}"]`);

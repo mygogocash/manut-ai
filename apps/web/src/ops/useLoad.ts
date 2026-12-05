@@ -19,7 +19,7 @@ export type Loaded<T> = {
 type State<T> = { data: T | null; error: unknown; loading: boolean; loadedAt: number | null; reads: number; key: string };
 
 /// Runs `load` whenever `key` changes or `reload` is called. A new key clears the old data at once, so one
-/// shop's messages never show under another shop's name. `null` loads nothing.
+/// shop's figures never show under another shop's name. `null` loads nothing.
 ///
 /// `hold` is for a page that says it is frozen, as the console does while the browser is offline: it keeps what it has on screen
 /// and nothing moves under the reader. A held hook starts no read, and drops the answer or the failure of a read that was already

@@ -380,9 +380,17 @@
   font-size: var(--fs-13);
   font-weight: 500;
 }
+/* The Date label and its chips stay together: when the row wraps at 900px the whole group drops to its own line rather than
+   leaving the label alone at the end of the line above (item 307). */
+.actv .datel-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px 10px;
+  margin-left: 14px;
+}
 .actv .lab.datel {
   flex: none;
-  margin-left: 14px;
+  white-space: nowrap;
 }
 .actv .fgroup {
   display: flex;
@@ -779,6 +787,13 @@
   flex: 3 1 440px;
   min-width: 0;
   gap: 10px;
+}
+/* Not paused, the page has nothing to put in a right panel (Pause everyone's own question says what it does not do), so the
+   list takes the full column, centred like the other menu pages (item 307). */
+.teamp.solo .pane {
+  flex: 1 1 auto;
+  max-width: 760px;
+  margin-inline: auto;
 }
 .teamp .side2 {
   flex: 2 1 300px;

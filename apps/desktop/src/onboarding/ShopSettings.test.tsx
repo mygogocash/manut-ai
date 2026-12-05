@@ -42,9 +42,12 @@ describe("Settings › General on the app's store", () => {
     store.actions.firstRunEnd();
     store.actions.openSettings("general");
     const html = renderToString(<Settings page="general" onClose={noop} />);
-    // the first group on the page, before Appearance
-    expect(html.indexOf('data-testid="set-shop"')).toBeGreaterThan(-1);
-    expect(html.indexOf('data-testid="set-shop"')).toBeLessThan(html.indexOf("Appearance"));
+    // the first group of the General page, before its notification choices. Appearance is a page of its own since item 326 (a list
+    // entry, drawn before any page), so it is no longer a group of this page and this page does not hold it
+    const page = html.slice(html.indexOf('data-testid="settings-page-general"'));
+    expect(page.indexOf('data-testid="set-shop"')).toBeGreaterThan(-1);
+    expect(page.indexOf('data-testid="set-shop"')).toBeLessThan(page.indexOf(">Notifications<"));
+    expect(page).not.toContain('data-testid="appearance"');
     expect(words(html)).toContain("Not set up yet");
     store.actions.openFirstRun();
     expect(store.getState().ui.firstRun?.screen).toBe("shop");
