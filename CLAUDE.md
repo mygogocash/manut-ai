@@ -1,6 +1,6 @@
 # CLAUDE.md: Manut AI
 
-One app for Thai shop owners who are not technical: a chat with Buddy, an AI team that does the work and asks
+One app for Thai shop owners who are not technical: a chat with Manut, an AI team that does the work and asks
 before anything public, costly or irreversible, and a code editor. Write the product name as "Manut AI".
 
 Read `README.md` for the layout and commands, `docs/plan.md` for where things stand and the task queue,

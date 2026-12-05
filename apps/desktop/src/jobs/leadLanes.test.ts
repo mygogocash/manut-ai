@@ -135,6 +135,8 @@ describe("where the Helpers switch is offered (R1, R4)", () => {
     const t = await setup();
     let id = "";
     expect(await t.ss.startWorkflowLane({ agent: "claude" as never, cwd: DEV, workflow: "Nightly tests", first: "Run the tests", made: (i) => (id = i) })).toBe("started");
+    // the app sent that first step, with nobody at a box when a run is unattended: a posted row, which the prompt history (item 248) never learns
+    expect((t.chat(id)?.items ?? []).find((i) => i.kind === "user")).toMatchObject({ text: "Run the tests", posted: true });
     expect(t.ss.helpersOffered(id)).toBe(false);
     expect(t.ss.setHelpers(id, true)).toBe(false);
     await t.turn(id, TWO);

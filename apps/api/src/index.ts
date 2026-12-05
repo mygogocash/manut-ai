@@ -38,12 +38,14 @@ import { ownerCardOnProposal, ownerLineRoute, OWNER_LINE_WEBHOOK, pruneOwnerLine
 import { pilotRoute } from "./pilot";
 import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
+import { jobsStopRoute } from "./jobs-stop";
 import { relayEnabled, relayPath, relayRoute, relaySourceGroup } from "./relay";
 import { webPushKey } from "./web-push";
 import { apnsConfig } from "./apns";
 import { RelayObject } from "./relay-object";
 import { ScheduleObject } from "./schedule-object";
 import { signUpsOpen } from "./self-serve";
+import { budgetRoute } from "./shop-budget";
 import { shopsRoute } from "./shops";
 import { listTasks } from "./task-list";
 import { TaskObject, type TaskRecordJSON } from "./task-object";
@@ -985,6 +987,9 @@ export default {
     // the gate above.
     const shops = await shopsRoute(request, url, env, ctx);
     if (shops) return shops;
+    // The shop's AI spend and budget this month (shop-budget.ts), for its owner and a helper the owner lets see it.
+    const budget = await budgetRoute(request, url, env);
+    if (budget) return budget;
     // The vault's site sign-ins and the outposts (browser-control.ts). The admin gate above already required both
     // credentials and the exact method for the operator's routes; an outpost's own routes need its credential.
     // Sealing one shop's vault again under the current key after a rotation (vault-reseal.ts), under the gate above.
@@ -1014,6 +1019,10 @@ export default {
     // runs nothing; each run reads the switches and the owner's consent again.
     const routines = await routinesRoute(request, url, env, ctx);
     if (routines) return routines;
+    // The owner stopping a member's running job (jobs-stop.ts): the task's newest attempt ended by the owner, with no
+    // approval, since it ends work and sends nothing. Its requests close only by approval-core's own rule.
+    const stopped = await jobsStopRoute(request, url, env);
+    if (stopped) return stopped;
 
     // Capability flags and kill switches. Operator only: sessions never
     // reach this, so a compromised device cannot re-enable cloud work.

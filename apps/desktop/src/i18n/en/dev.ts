@@ -19,7 +19,7 @@ export const dev = {
   // the switch for Manut AI's own MCP servers in Settings › MCP and Skills (slice a of docs/mcp-servers.md), off by default until slice b hands the servers to agents
   "dev.appServers": "Manut AI's own MCP servers",
   "dev.appServersHint": "Off by default. When on, Settings › MCP and Skills shows a list where you add, change, switch and remove servers. No agent gets them yet, so leave this off unless you are trying the list.",
-  "dev.restartHint": "The app picks its runtime when it starts. Restarting stops the bottom panel's terminals and other agents' chats; the terminals in Terminals and Claude Code and Codex chats carry on.",
+  "dev.restartHint": "The app picks its runtime when it starts. Restarting stops the bottom panel's terminals and other agents' chats; the terminals in Terminals carry on, and Claude Code and Codex chats can too, except a helper's; one that cannot is paused.",
   "dev.signInTitle": "Sign-in",
   "dev.signInHint": "Until the app can ask Apple itself, paste an identity token and the nonce it was made with.",
   "dev.token": "Identity token",

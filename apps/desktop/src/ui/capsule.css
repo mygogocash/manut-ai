@@ -19,7 +19,7 @@
   /* the answer bubble's own fill, so inside a bubble (Soft, Solid) the pill is not a second one */
   background: var(--bub-bot);
   font-family: var(--aui-font);
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1;
   color: var(--muted);
   white-space: nowrap;

@@ -16,7 +16,7 @@ import { sameIdentity } from "@manut/people-rules";
 import { hhmm, sameDay } from "../app/time";
 import { lang, locale, t, type Key } from "../i18n";
 import { isBridgeError, type ShopRow } from "../lib/protocol";
-import { MAX_HELPER_NAME, helperNameOf, identityOk, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopRemoval } from "../runtime/people";
+import { MAX_HELPER_NAME, MAX_HELPERS, helperNameOf, identityOk, type HelperAccess, type HelperSees, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopRemoval } from "../runtime/people";
 import { dayText } from "./memory";
 
 // ---- what the page says -----------------------------------------------------------------------------------------------------
@@ -100,7 +100,8 @@ export function removedNotice(name: string, did: ShopRemoval): string {
 
 // ---- what each role can do ----------------------------------------------------------------------------------------------------
 
-export type Can = "yes" | "no" | "asks";
+/** `allow`: a helper may, once the owner turns it on for them in their row (item 237i); off until then. */
+export type Can = "yes" | "no" | "asks" | "allow";
 
 export interface RoleRow {
   id: string;
@@ -117,11 +118,11 @@ function decides(role: "owner" | "helper", kinds: readonly ApprovalKind[]): Can 
 }
 
 /** The table "What each role can do": the canvas's rows that are true of the app as built. The first four are approval-core's
- *  `mayDecide`, so they cannot drift from the rule. The last three are what the API gives each role (docs/people.md): a helper's
- *  session reads the requests that wait, and every other route the owner reaches (what the team knows, its tasks, the team, its
- *  routines, the connections, the consent, the export and the people) answers it 403 `owner_only`. The canvas's "Use Code" and
- *  "See sales, the AI budget and the plan" are left out: Code is on the person's own computer whatever their role, and the app
- *  shows no sales or plan to anyone yet. */
+ *  `mayDecide`, so they cannot drift from the rule. The rest are what the API gives each role (docs/people.md): a helper's
+ *  session reads the requests that wait; it reads the shop's AI spend and budget (`sales`) and its tasks and attention items
+ *  (`chats`) only once the owner turns that on for them (item 237i, the owner's answer of 4 Dec 2026); and every other route the
+ *  owner reaches (what the team knows, the team, its routines, the connections, the consent, the export and the people) answers
+ *  it 403 `owner_only`. The canvas's "Use Code" is left out: Code is on the person's own computer whatever their role. */
 export function roleRows(): RoleRow[] {
   const approve = (id: string, label: Key, kinds: readonly ApprovalKind[]): RoleRow => ({ id, label, owner: decides("owner", kinds), helper: decides("helper", kinds) });
   return [
@@ -130,13 +131,44 @@ export function roleRows(): RoleRow[] {
     approve("posts", "people.role.posts", ["public_post"]),
     approve("payments", "people.role.payments", ["payment_confirmation"]),
     { id: "see", label: "people.role.see", owner: "yes", helper: "yes" },
+    { id: "sales", label: "people.role.sales", owner: "yes", helper: "allow" },
+    { id: "chats", label: "people.role.chats", owner: "yes", helper: "allow" },
     { id: "knows", label: "people.role.knows", owner: "yes", helper: "no" },
     { id: "change", label: "people.role.change", owner: "yes", helper: "no" },
   ];
 }
 
 /** The words in a cell of the table. */
-export const canText = (can: Can): string => (can === "yes" ? t("people.yes") : can === "asks" ? t("people.asks") : t("people.no"));
+export const canText = (can: Can): string =>
+  can === "yes" ? t("people.yes") : can === "asks" ? t("people.asks") : can === "allow" ? t("people.ifAllowed") : t("people.no");
+
+// ---- the limit, and what one helper may see -------------------------------------------------------------------------------------
+
+/** Whether an invite still waits: the API says so and its time has not passed. The page is not told when one ends, so an invite it has
+ *  stored as pending whose time has passed is the expired one it has become, and is drawn so until the list is read again. */
+export const invitePending = (i: ShopInvite, nowMs: number): boolean => i.state === "pending" && i.expiresAt * 1000 > nowMs;
+
+/** Whether every place is taken: the shop's helpers and the invites that wait reach `MAX_HELPERS` (the owner, 4 Dec 2026). The API
+ *  says it again by its own clock and record; this only lets the page say so before the owner fills in a form. An invite whose
+ *  time has passed holds no place even while the page still has it stored as pending, because the page is not told when one ends. */
+export const placesFull = (people: Pick<ShopPeople, "helpers" | "invites">, nowMs: number = Date.now()): boolean =>
+  people.helpers.length + people.invites.filter((i) => invitePending(i, nowMs)).length >= MAX_HELPERS;
+
+/** How long until the next invite that waits runs out, or null when none will. The page sets one timer for it and, when it fires,
+ *  asks again, so every later expiry gets its own timer (CodeRabbit, 4 Dec 2026). Held under the largest delay a timer takes: past
+ *  it the timer would fire at once, so the page wakes early, finds the expiry still ahead and sets the next timer. */
+export const nextExpiryDelay = (invites: ShopInvite[], nowMs: number): number | null => {
+  const ends = invites.filter((i) => invitePending(i, nowMs)).map((i) => i.expiresAt * 1000);
+  return ends.length === 0 ? null : Math.min(Math.min(...ends) - nowMs + 50, 2 ** 31 - 1);
+};
+
+/** What the page says after the owner set one helper's switches: one sentence for each that changed, or that nothing did. */
+export function accessNotice(name: string, before: HelperSees, after: HelperSees): string {
+  const parts: string[] = [];
+  if (before.sales !== after.sales) parts.push(t(after.sales ? "people.sees.salesOn" : "people.sees.salesOff", { name }));
+  if (before.chats !== after.chats) parts.push(t(after.chats ? "people.sees.chatsOn" : "people.sees.chatsOff", { name }));
+  return parts.length > 0 ? sentences(parts) : t("people.sees.same", { name });
+}
 
 // ---- what is typed ---------------------------------------------------------------------------------------------------------------
 
@@ -277,6 +309,7 @@ const REFUSALS = new Map<string, () => string>([
   ["invalid_request", () => t("people.err.invite")],
   ["already_invited", () => t("people.err.alreadyInvited")],
   ["already_helper", () => t("people.err.alreadyHelper")],
+  ["helper_limit", () => t("people.err.limit", { max: MAX_HELPERS })],
   ["unknown_invite", () => t("people.err.inviteGone")],
   ["not_pending", () => t("people.err.notPending")],
   ["not_a_helper", () => t("people.err.notHelper")],
@@ -289,7 +322,7 @@ export function refusalText(code: string, message: string): string {
 
 /** The refusals that mean the list the owner is looking at is out of date: the page reads it again, so what they see is how things
  *  stand. A change whose outcome is unknown (the API did not answer, or answered in a way this build cannot read) is one too. */
-const MOVED_ON = new Set(["unknown_invite", "not_pending", "not_a_helper", "already_invited", "already_helper", "unavailable"]);
+const MOVED_ON = new Set(["unknown_invite", "not_pending", "not_a_helper", "already_invited", "already_helper", "helper_limit", "unavailable"]);
 
 /** What a shop the person helps at says in place of the list: only its owner sees and changes it. */
 export const helperShopWords = (shop: Pick<ShopRow, "name" | "owner">): string =>
@@ -297,13 +330,14 @@ export const helperShopWords = (shop: Pick<ShopRow, "name" | "owner">): string =
 
 // ---- changes ------------------------------------------------------------------------------------------------------------------------
 
-/** The five changes, which the page sends through its own client of the runtime. */
+/** The six changes, which the page sends through its own client of the runtime. */
 export interface PeopleCalls {
   invite(shop: string, name: string, identity: PersonIdentity): Promise<{ invite: ShopInvite }>;
   cancelInvite(shop: string, invite: string): Promise<{ invite: string }>;
   remove(shop: string, helper: string): Promise<ShopRemoval>;
   setAway(shop: string, helper: string, until: number): Promise<{ away: ShopAway }>;
   clearAway(shop: string): Promise<{ away: null }>;
+  setAccess(shop: string, helper: string, access: HelperAccess, on: boolean): Promise<{ helper: string; sees: HelperSees }>;
 }
 
 export type PeopleDo =
@@ -311,7 +345,8 @@ export type PeopleDo =
   | { what: "cancel"; invite: string }
   | { what: "remove"; helper: string }
   | { what: "away"; helper: string; until: number }
-  | { what: "back" };
+  | { what: "back" }
+  | { what: "access"; helper: string; access: HelperAccess; on: boolean };
 
 export interface PeopleStep {
   data: ShopPeople;
@@ -354,6 +389,14 @@ export async function peopleDo(calls: PeopleCalls, data: ShopPeople, todo: Peopl
       case "back": {
         await calls.clearAway(data.shop);
         return { data: { ...data, away: null }, action: { type: "done", notice: t("people.away.endDone") }, reread: false };
+      }
+      case "access": {
+        const helper = data.helpers.find((h) => h.id === todo.helper);
+        const before = helper?.sees ?? { sales: false, chats: false };
+        // What the API answers it now holds is what the row shows, never what was asked for.
+        const { sees } = await calls.setAccess(data.shop, todo.helper, todo.access, todo.on);
+        const next: ShopPeople = { ...data, helpers: data.helpers.map((h) => (h.id === todo.helper ? { ...h, sees } : h)) };
+        return { data: next, action: { type: "done", notice: accessNotice(nameOrHelper(helper?.name ?? ""), before, sees) }, reread: false };
       }
     }
   } catch (e) {

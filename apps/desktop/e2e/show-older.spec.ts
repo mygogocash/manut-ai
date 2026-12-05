@@ -8,6 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DICT } from "../src/i18n";
+import { openHistory as historyFromSearch } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS;
@@ -125,10 +126,10 @@ async function stubShell(page: Page, total: number, failing = 0, gap = 60_000) {
   );
 }
 
-/** History, as a person gets there: the side menu. */
+/** History, as a person gets there: Search, then Go to › History (the side menu's row until item 323). */
 async function openHistory(page: Page) {
   await page.goto("/");
-  await page.getByTestId("menu-history").click();
+  await historyFromSearch(page);
   await expect(page.getByTestId("page-history")).toBeVisible();
 }
 

@@ -78,3 +78,53 @@ export function resetLanes(): void {
   lanes.clear();
   changed();
 }
+
+// ---- the note that a closed lane's folder was kept ------------------------------------------------------------------
+//
+// Closing a lane's session removes its folder only when nothing in it would be lost (sessions.ts `letLaneGo`). When the folder
+// stays, the person hears it at that moment (item 256), in the toast corner (sessions/CloseToasts.tsx), not only by finding it on
+// the Code page later. One note at a time: the newest replaces the last, and it goes after `KEPT_NOTE_MS` or on Dismiss.
+
+/** Why the shell kept a closed lane's folder, as `lane_release` says it (`LaneReleased`). */
+export interface KeptNote {
+  /** Counts up with each note, so a note about the same branch twice is seen as new. */
+  id: number;
+  branch: string;
+  kept: string | null;
+  changed: number | null;
+  unpushed: number | null;
+}
+
+/** How long the note stays when it is not dismissed: long enough to read a sentence and the way to the folder. */
+export const KEPT_NOTE_MS = 15_000;
+
+const noteListeners = changes();
+let keptNote: KeptNote | null = null;
+let noteId = 0;
+let noteTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Says that the folder of the closed lane `branch` was kept, and why. */
+export function noteKeptAtClose(n: Omit<KeptNote, "id">): void {
+  keptNote = { ...n, id: ++noteId };
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(dismissKeptNote, KEPT_NOTE_MS);
+  noteListeners.emit();
+}
+
+/** Takes the note away. */
+export function dismissKeptNote(): void {
+  clearTimeout(noteTimer);
+  if (!keptNote) return;
+  keptNote = null;
+  noteListeners.emit();
+}
+
+/** The note showing now, or null. */
+export const currentKeptNote = (): KeptNote | null => keptNote;
+
+/** Calls `wake` when the note changes; returns how to stop. */
+export const onKeptNote = (wake: () => void): (() => void) => noteListeners.subscribe(wake);
+
+export function useKeptNote(): KeptNote | null {
+  return useSyncExternalStore(noteListeners.subscribe, currentKeptNote, currentKeptNote);
+}
