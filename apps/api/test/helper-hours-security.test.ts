@@ -174,9 +174,18 @@ describe("granting", () => {
       allowed: true })).toEqual({ status: 404, body: { error: "not_a_helper" } });
     expect((await helpersOf(owner.headers))[0]?.grants).toEqual({ hours: false });
     expect((await auditEntries(shop.tenant)).some((entry) => entry.action.startsWith("helper.hours"))).toBe(false);
-    // The operator may turn it on the owner's word, as they make every other change to the shop's people.
+  });
+
+  // The lead's ruling on #425: what a helper may have is the owner's to grant (item 237i's rule), so the operator has no route
+  // for the grant, even on the owner's word, and nothing changes or is logged.
+  it("has no operator route: the operator's grant answers 404 and changes nothing", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const mint = await joinHelper(shop, "Mint");
     expect(await admin("POST", "/v1/admin/people/grants", { tenant: shop.tenant, helperId: mint.id, grant: "hours",
-      allowed: true })).toEqual({ status: 200, body: { helperId: mint.id, grants: { hours: true } } });
+      allowed: true })).toEqual({ status: 404, body: { error: "not_found" } });
+    expect((await helpersOf(owner.headers))[0]?.grants).toEqual({ hours: false });
+    expect((await auditEntries(shop.tenant)).some((entry) => entry.action.startsWith("helper.hours"))).toBe(false);
   });
 
   it("adds no power: a helper with the grant still gets 403 owner_only for everything else", async () => {
@@ -264,6 +273,20 @@ describe("the owner's Security page", () => {
     const signedOut = (await auditEntries(shop.tenant)).filter((entry) => entry.action === "helper.device_signed_out");
     expect(signedOut).toHaveLength(1);
     expect(signedOut[0]).toMatchObject({ actor: { kind: "owner", id: owner.accountId }, subject: { helperId: mint.id } });
+  });
+
+  // The Security page's action is the owner's alone (the lead's ruling on #425): the operator's sign-out answers 404, and the
+  // device stays signed in.
+  it("has no operator route for signing a device out: 404, and the device works on", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const mint = await joinHelper(shop, "Mint");
+    const device = (await asSession<Security>(owner.headers, "GET", "/v1/people/security")).body.helpers[0]?.devices[0];
+    expect(device).toBeDefined();
+    expect(await admin("POST", "/v1/admin/people/devices/sign-out", { tenant: shop.tenant, helperId: mint.id,
+      deviceId: device!.id })).toEqual({ status: 404, body: { error: "not_found" } });
+    expect((await asSession(mint.headers, "GET", "/v1/approvals?state=open")).status).toBe(200);
+    expect((await auditEntries(shop.tenant)).some((entry) => entry.action === "helper.device_signed_out")).toBe(false);
   });
 
   it("marks a device seen when it is used after a while, quietly, and not on every request", async () => {

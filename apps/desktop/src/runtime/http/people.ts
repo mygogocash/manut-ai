@@ -19,7 +19,7 @@
 // - While only a kept read of the shop is shown (the API cannot be reached), nothing here is sent: the kept read holds no
 //   people, and a change made blind could act on a list that moved on.
 import { t } from "../../i18n";
-import { helperNameOf, hoursOk, identityOk, MAX_HELPER_NAME, type HelperDevice, type HelperDeviceKind, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopSecurity } from "../people";
+import { helperNameOf, hoursOk, identityOk, MAX_HELPER_NAME, MAX_HELPERS, type HelperDevice, type HelperDeviceKind, type HelperSees, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopSecurity } from "../people";
 import { OpError } from "../mock/host";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
@@ -36,6 +36,13 @@ export const SECURITY_PATH = "/v1/people/security";
 export const SIGN_OUT_DEVICE_PATH = "/v1/people/devices/sign-out";
 export const MINE_PATH = "/v1/people/me";
 export const MY_HOURS_PATH = "/v1/people/me/hours";
+export const ACCESS_PATH = "/v1/people/access";
+
+/** What a helper may see as the API says it: each switch on only when it says exactly true, so an API that says nothing, or
+ *  anything else, reads as nothing granted rather than a guess that opens more. */
+export function decodeSees(v: unknown): HelperSees {
+  return { sales: isObj(v) && v.sales === true, chats: isObj(v) && v.chats === true };
+}
 
 type Obj = Record<string, unknown>;
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
@@ -66,7 +73,8 @@ export function decodeHelper(v: unknown): ShopHelper | null {
   const joinedAt = seconds(v.joinedAt);
   if (!identity || joinedAt === undefined || typeof v.devices !== "number" || !Number.isInteger(v.devices) || v.devices < 0) return null;
   // An API from before item 237k says neither: no hours, and no grant, which is what it means.
-  return { id: v.id, name: nameOf(v.name), identity, joinedAt, devices: v.devices, hours: hoursOk(v.hours), mayHours: mayHoursOf(v.grants) };
+  return { id: v.id, name: nameOf(v.name), identity, joinedAt, devices: v.devices, hours: hoursOk(v.hours), mayHours: mayHoursOf(v.grants),
+    sees: decodeSees(v.sees) };
 }
 
 /** Whether a helper's grants (`{ hours }`) say the owner let them write their usual hours: only an exact true does. */
@@ -161,6 +169,7 @@ const REFUSED: Record<string, () => string> = {
   invalid_request: () => t("people.err.invite"),
   already_invited: () => t("people.err.alreadyInvited"),
   already_helper: () => t("people.err.alreadyHelper"),
+  helper_limit: () => t("people.err.limit", { max: MAX_HELPERS }),
   unknown_invite: () => t("people.err.inviteGone"),
   not_pending: () => t("people.err.notPending"),
   not_a_helper: () => t("people.err.notHelper"),
@@ -328,6 +337,17 @@ export function peopleHandlers(link: OwnerLink): Handlers {
       const kept = json.hours === null ? null : hoursOk(json.hours);
       if (json.hours !== null && !kept) throw unreadable();
       return { hours: kept };
+    },
+
+    "people.setAccess": async (p) => {
+      link.live();
+      const shop = target(p.shop);
+      const helperId = id(p.helper, "not_a_helper");
+      // One switch, named, with exactly true or false, as the route reads it: the other is the API's to keep.
+      if ((p.access !== "sales" && p.access !== "chats") || typeof p.on !== "boolean") throw refusal("invalid_request");
+      const json = ok(await link.write(shop, ACCESS_PATH, { helperId, access: p.access, on: p.on }), shop, true);
+      if (!isObj(json) || json.helperId !== helperId || !isObj(json.sees)) throw unreadable();
+      return { helper: helperId, sees: decodeSees(json.sees) };
     },
   };
 }

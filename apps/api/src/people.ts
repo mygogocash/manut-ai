@@ -21,7 +21,16 @@
 /// the operator linked to the shop as its owner, and kept the same way under that account. Nothing here sends anything:
 /// an invite is a link the operator copies (LINE and email are parked).
 
-import { coverAt, type Identity, type Invite, type PeopleState } from "@manut/people-rules";
+import {
+  coverAt,
+  HELPER_ACCESS,
+  helperSees,
+  type HelperAccess,
+  type HelperSees,
+  type Identity,
+  type Invite,
+  type PeopleState,
+} from "@manut/people-rules";
 import { mintInviteToken, openInviteToken } from "./approval-link";
 import type { AuditActor } from "./audit-log";
 import { sha256Hex } from "./auth";
@@ -176,9 +185,19 @@ function tokenShop(pattern: RegExp, token: string): string | null {
 ///   now, unended and unexpired (docs/several-shops.md); the decision names that account (`accountId`);
 /// - a helper session is a `helper` of the shop it names, while that shop's record holds it, unended and unexpired;
 /// - any other bearer is the lifted auth's session, whose tenant is the shop and its `owner` (the shop's own session).
+///
+/// A helper's `sees` is what the owner lets them see now (item 237i), read from the shop's record in the same check as
+/// the session, never from the request.
 export type Caller =
   | { role: "owner"; shop: string; accountId?: string }
-  | { role: "helper"; shop: string; helperId: string; name: string };
+  | { role: "helper"; shop: string; helperId: string; name: string; sees: HelperSees };
+
+/// Whether `caller` may read what `access` opens: the owner always, a helper only once the owner turned that switch on
+/// for them. The one test every read route a switch opens makes (shops.ts, shop-budget.ts), so a switch cannot open
+/// more on one route than on another; every other owner route still answers a helper 403 `owner_only` whatever is set.
+export function callerSees(caller: Caller, access: HelperAccess): boolean {
+  return caller.role === "owner" || caller.sees[access] === true;
+}
 
 /// Who a decision or a change names when the shop's own session makes it, as `owner-link` names the owner's link
 /// (pilot.ts). An owner session names the account linked to the shop instead (docs/several-shops.md).
@@ -218,7 +237,9 @@ export async function callerOf(request: Request, env: PeopleEnv): Promise<Caller
       .catch(() => null);
     if (!checked?.ok) return json({ error: "people_unavailable" }, 503);
     const session = (await checked.json()) as SessionCheck;
-    if (session.ok) return { role: "helper", shop, helperId: session.helperId, name: session.name };
+    if (session.ok) {
+      return { role: "helper", shop, helperId: session.helperId, name: session.name, sees: helperSees(session) };
+    }
     if (session.error === "removed") return json({ error: "removed", removedAt: iso(session.removedAt) }, 401);
     return json({ error: "unauthorized" }, 401);
   }
@@ -325,7 +346,8 @@ async function peopleList(env: PeopleEnv, shop: PilotShopRecord, view: PeopleVie
     owner: { name: shop.ownerName, account: ownerAccount ? { id: ownerAccount.id, linkedAt: iso(ownerAccount.linkedAt),
       devices: view.ownerDevices } : null },
     helpers: state.helpers.map((helper) => ({ id: helper.id, name: names[helper.id] ?? "", identity: helper.identity,
-      joinedAt: iso(helper.joinedAt), devices: devices[helper.id] ?? 0, ...helperExtras(view, helper.id) })),
+      joinedAt: iso(helper.joinedAt), devices: devices[helper.id] ?? 0, ...helperExtras(view, helper.id),
+      sees: helperSees(helper) })),
     invites,
     away: awayView(state, names, nowMs),
     passedOn: state.passedOn.map((passed) => ({ requestId: passed.requestId, kind: passed.kind, by: passed.by,
@@ -390,7 +412,11 @@ type Write = (env: PeopleEnv, shop: PilotShopRecord, body: Record<string, unknow
 /// One change to the shop's people: `keys` is the exact body the owner's session sends for it (the operator's also names
 /// the shop's `tenant`), `exact` checks what must be exact inside it, and `write` makes the change through its one
 /// operation of the shop's record (people-store.ts), whoever asks, so there is one way to make each change.
-type Change = { keys: readonly string[]; exact?: (body: Record<string, unknown>) => boolean; write: Write };
+///
+/// `ownerOnly` marks a change only the owner's own session makes: the operator has no route for it, even on the owner's
+/// word, because what a helper may see is the owner's to grant (item 237i).
+type Change = { keys: readonly string[]; exact?: (body: Record<string, unknown>) => boolean; write: Write;
+  ownerOnly?: true };
 
 /// The changes, by the last part of their path: `/v1/admin/people/<path>` for the operator, on the owner's word, and
 /// `/v1/people/<path>` for the owner's own session.
@@ -425,7 +451,9 @@ const CHANGES: Readonly<Record<string, Change>> = {
     answered(await peopleCall(env, shop.tenant, "/people/away-clear", { actor })) },
   // The owner turns one grant on or off for one helper (item 237k): `{ helperId, grant, allowed }`, with `grant` one the
   // record knows (`HELPER_GRANTS`, people-store.ts) and `allowed` exactly true or false. The answer is the helper's grants.
-  grants: { keys: ["helperId", "grant", "allowed"], exact: (body) => typeof body.allowed === "boolean",
+  // Owner-only, as what a helper may see is (item 237i): what a helper may do is the owner's to grant, so the operator has
+  // no route for it even on the owner's word (the lead's ruling on #425).
+  grants: { keys: ["helperId", "grant", "allowed"], ownerOnly: true, exact: (body) => typeof body.allowed === "boolean",
     write: async (env, shop, body, actor) => {
       if (typeof body.helperId !== "string" || typeof body.grant !== "string") return json({ error: "invalid_request" }, 400);
       const response = await peopleCall(env, shop.tenant, "/people/grant", { helperId: body.helperId, grant: body.grant,
@@ -435,8 +463,9 @@ const CHANGES: Readonly<Record<string, Change>> = {
       return json({ helperId: done.helperId, grants: { hours: done.grants.includes("hours") } });
     } },
   // The owner signs one of a helper's devices out from the Security page (item 237k): `{ helperId, deviceId }`, the device
-  // as `GET /v1/people/security` named it. It ends that session as the device's own sign-out would, and no other.
-  "devices/sign-out": { keys: ["helperId", "deviceId"], write: async (env, shop, body, actor) => {
+  // as `GET /v1/people/security` named it. It ends that session as the device's own sign-out would, and no other. It is the
+  // Security page's action, so it is owner-only too (the lead's ruling on #425).
+  "devices/sign-out": { keys: ["helperId", "deviceId"], ownerOnly: true, write: async (env, shop, body, actor) => {
     if (typeof body.helperId !== "string" || typeof body.deviceId !== "string") return json({ error: "invalid_request" }, 400);
     const response = await peopleCall(env, shop.tenant, "/people/end-helper-device", { helperId: body.helperId,
       sessionId: body.deviceId, actor });
@@ -444,6 +473,16 @@ const CHANGES: Readonly<Record<string, Change>> = {
     const done = (await response.json()) as { helperId: string; signedOut: string };
     return json({ helperId: done.helperId, signedOut: done.signedOut });
   } },
+  // `{ helperId, access, on }`, one switch at a time (`access` is `sales` or `chats`): what one helper may see beyond the
+  // requests that wait. The other switch is never sent, so the API keeps what it holds. Each grant and each revoke is its
+  // own entry in the shop's audit log (people-store.ts). It changes nothing a helper may
+  // approve, which is approval-core's `mayDecide` alone.
+  access: { keys: ["helperId", "access", "on"], ownerOnly: true,
+    exact: (body) => typeof body.helperId === "string" && HELPER_ACCESS.some((access) => access === body.access) &&
+      typeof body.on === "boolean",
+    write: async (env, shop, body, actor) =>
+      answered(await peopleCall(env, shop.tenant, "/people/access", { helperId: body.helperId, access: body.access,
+        on: body.on, actor })) },
 };
 
 /// The change at `path`, or null. Only a path the table names as its own: never a name every object inherits.
@@ -480,7 +519,7 @@ async function operatorRoute(request: Request, url: URL, env: PeopleEnv, ctx: Ex
     }
     const change = request.method === "POST" && url.pathname.startsWith("/v1/admin/people/")
       ? changeAt(url.pathname.slice("/v1/admin/people/".length)) : null;
-    if (!change) return json({ error: "not_found" }, 404);
+    if (!change || change.ownerOnly) return json({ error: "not_found" }, 404);
     const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
     if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
     const body = parsed.value;
@@ -614,7 +653,9 @@ async function personAndField(request: Request, env: PeopleEnv, field: string):
   return { person, value: body[field] };
 }
 
-const ANSWER_STATUS: Readonly<Record<string, number>> = { expired: 410, revoked: 410, already_used: 409, unknown: 404 };
+/// `helper_limit`: the shop already has its three helpers, so the invite cannot be used now and stays as it was.
+const ANSWER_STATUS: Readonly<Record<string, number>> = { expired: 410, revoked: 410, already_used: 409, unknown: 404,
+  helper_limit: 409 };
 
 /// `POST /v1/people/accept` with `{ token }` and a signed-in session: someone opens an invite. Only the account the invite
 /// names joins (`@manut/people-rules`' `acceptInvite`), and joining gives this device a helper session.

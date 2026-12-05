@@ -32,6 +32,8 @@ export interface ShopHelper {
   hours: UsualHours | null;
   /** whether the owner let them write their usual hours, which is off until the owner turns it on (item 237k) */
   mayHours: boolean;
+  /** What the owner lets them see beyond the requests that wait (item 237i): each switch off until the owner turns it on. */
+  sees: HelperSees;
 }
 
 /** A helper's usual hours, as times of day in the shop's own time ("18:00" to "22:00"). `to` before `from` runs past midnight.
@@ -75,6 +77,20 @@ export interface HelperPlace {
   hours: UsualHours | null;
   mayHours: boolean;
 }
+
+/** The two switches the owner sets per helper (`HELPER_ACCESS` in @manut/people-rules): `sales` is "See sales, the AI budget and
+ *  the plan", which the API opens as the shop's AI spend and budget; `chats` is "See customer chats and orders", which it opens as
+ *  the shop's tasks and attention items. Each opens reads only, and neither changes what a helper may approve. */
+export interface HelperSees {
+  sales: boolean;
+  chats: boolean;
+}
+
+/** One of the two switches: the owner sets one at a time, so the other keeps what the API holds, not what a window read. */
+export type HelperAccess = keyof HelperSees;
+
+/** The most helpers a shop has at once, invites that wait included (`MAX_HELPERS` in @manut/people-rules). */
+export { MAX_HELPERS } from "@manut/people-rules";
 
 /** `expired`: never used in its 7 days. An invite that was used is a helper now, and one that was cancelled is gone, so the
  *  runtime lists only these two. */
@@ -164,7 +180,8 @@ export interface PeopleOps {
   /** The people of the shop the switcher shows. Refused `owner_only` for a helper there, and `no_shop` for a person in none. */
   "people.list": { params: Record<string, never>; result: ShopPeople };
   /** An invite for `identity` to `shop` (as `people.list` named it), named `name`. The answer holds the link to send. Refused
-   *  `invalid_name`, `bad_identity`, `already_invited` (an invite for that account waits), `already_helper`. */
+   *  `invalid_name`, `bad_identity`, `already_invited` (an invite for that account waits), `already_helper`, `helper_limit` (the
+   *  shop has its three helpers, invites that wait included). */
   "people.invite": { params: { shop: string; name: string; identity: PersonIdentity }; result: { invite: ShopInvite } };
   /** Cancels one invite of `shop` that waits. Refused `unknown_invite`, `not_pending`. */
   "people.cancelInvite": { params: { shop: string; invite: string }; result: { invite: string } };
@@ -186,4 +203,6 @@ export interface PeopleOps {
   /** Writes (or, with null, clears) the person's own usual hours at `shop`, which they help at. Refused `owner_only` when its owner
    *  has not let them, and `bad_hours`. */
   "people.setHours": { params: { shop: string; hours: UsualHours | null }; result: { hours: UsualHours | null } };
+  /** Sets what one helper of `shop` may see: both switches every time. Answers what the API now holds. Refused `not_a_helper`. */
+  "people.setAccess": { params: { shop: string; helper: string; access: HelperAccess; on: boolean }; result: { helper: string; sees: HelperSees } };
 }

@@ -10,6 +10,7 @@ import { ShopCache } from "./cache";
 import { HttpHost } from "./host";
 import { HttpRuntime } from "./index";
 import {
+  ACCESS_PATH,
   AWAY_PATH,
   CANCEL_INVITE_PATH,
   CLEAR_AWAY_PATH,
@@ -170,6 +171,17 @@ function servePeople(api: FakeApi, served: ServedShops | null) {
         p.away = null;
         return { status: 200, json: { away: null } };
       }),
+    )
+    .on("POST", ACCESS_PATH, (req) =>
+      at(req, (p) => {
+        if (!exactly(req, ["helperId", "access", "on"])) return bad;
+        const { helperId, access, on } = req.body as { helperId: string; access: unknown; on: unknown };
+        if ((access !== "sales" && access !== "chats") || typeof on !== "boolean") return bad;
+        const helper = p.helpers.find((h) => h.id === helperId);
+        if (!helper) return { status: 404, json: { error: "not_a_helper" } };
+        helper.sees = { ...(helper.sees as object), [access]: on };
+        return { status: 200, json: { helperId, sees: helper.sees } };
+      }),
     );
   return shops;
 }
@@ -214,7 +226,7 @@ describe("reading the people", () => {
       shop: SHOP_A.id,
       owner: { name: "Fon", devices: 1 },
       // An API that says neither hours nor grants (as one from before item 237k) means none of either.
-      helpers: [{ id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: (T0 - 22 * 86_400_000) / 1000, devices: 2, hours: null, mayHours: false }],
+      helpers: [{ id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: (T0 - 22 * 86_400_000) / 1000, devices: 2, hours: null, mayHours: false, sees: { sales: false, chats: false } }],
       invites: [
         { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, state: "pending", createdAt: (NOW - 40 * 60_000) / 1000, expiresAt: (NOW - 40 * 60_000 + 7 * 86_400_000) / 1000, link: LINK },
       ],
@@ -528,6 +540,48 @@ describe("the cover while the owner is away", () => {
     expect((await ask("people.list", {})).away).toBeNull();
     api.on("POST", CLEAR_AWAY_PATH, { status: 200, json: { away: { helperId: "x" } } });
     expect((await refusal(ask("people.clearAway", { shop: SHOP_A.id })))?.code).toBe("unavailable");
+  });
+});
+
+describe("what one helper may see (item 237i)", () => {
+  it("sends exactly the helper and the one switch to the shop's own session, and answers what the API now holds", async () => {
+    const { api, ask } = await setup({ shops: true });
+    expect(await ask("people.setAccess", { shop: SHOP_A.id, helper: "helper-mint", access: "sales", on: true })).toEqual({
+      helper: "helper-mint",
+      sees: { sales: true, chats: false },
+    });
+    expect(api.to("POST", ACCESS_PATH).map((c) => [c.bearer, c.body])).toEqual([[OWNER_A, { helperId: "helper-mint", access: "sales", on: true }]]);
+    expect((await ask("people.list", {})).helpers[0]!.sees).toEqual({ sales: true, chats: false });
+  });
+
+  it("sends nothing for a switch that is not named or not true or false, or a shop the person only helps at, and says a gone helper in words", async () => {
+    const { api, ask } = await setup({ shops: true });
+    for (const asked of [{ access: "sales" }, { access: "sales", on: "yes" }, { access: "all", on: true }, { on: true }]) {
+      expect((await refusal(ask("people.setAccess", { shop: SHOP_A.id, helper: "helper-mint", ...asked } as never)))?.code, JSON.stringify(asked)).toBe("invalid_request");
+    }
+    expect((await refusal(ask("people.setAccess", { shop: SHOP_B.id, helper: "helper-mint", access: "sales", on: true })))?.code).toBe("owner_only");
+    expect(api.to("POST", ACCESS_PATH)).toHaveLength(0);
+    expect(await refusal(ask("people.setAccess", { shop: SHOP_A.id, helper: "helper-nope", access: "sales", on: true }))).toEqual({ code: "not_a_helper", message: t("people.err.notHelper") });
+  });
+
+  it("reads a helper's switches as off unless the API says exactly true, and answers an unreadable change as unreadable", async () => {
+    expect(decodeHelper(helperJson())?.sees).toEqual({ sales: false, chats: false });
+    expect(decodeHelper(helperJson({ sees: { sales: "true", chats: 1 } }))?.sees).toEqual({ sales: false, chats: false });
+    expect(decodeHelper(helperJson({ sees: { sales: true, chats: true } }))?.sees).toEqual({ sales: true, chats: true });
+    const { api, ask } = await setup({ shops: true });
+    for (const json of [{}, { helperId: "another", sees: { sales: true, chats: true } }, { helperId: "helper-mint" }]) {
+      api.on("POST", ACCESS_PATH, { status: 200, json });
+      expect((await refusal(ask("people.setAccess", { shop: SHOP_A.id, helper: "helper-mint", access: "sales", on: true })))?.code, JSON.stringify(json)).toBe("unavailable");
+    }
+  });
+
+  it("says the limit of three in words when the API refuses an invite for it", async () => {
+    const { api, ask } = await setup({ shops: true });
+    api.on("POST", INVITE_PATH, { status: 409, json: { error: "helper_limit" } });
+    expect(await refusal(ask("people.invite", { shop: SHOP_A.id, name: "Nok", identity: { kind: "line", id: "nok" } }))).toEqual({
+      code: "helper_limit",
+      message: "A shop can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first.",
+    });
   });
 });
 

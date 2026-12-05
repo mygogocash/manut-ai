@@ -15,7 +15,7 @@ import { useSignIn } from "../runtime/link";
 import { t } from "../i18n";
 import { useStore, viewedShopName } from "../state/store";
 import type { Op, OpParams, OpResult, ShopRow } from "../lib/protocol";
-import { MAX_HELPER_NAME, type HelperPlace, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
+import { MAX_HELPER_NAME, MAX_HELPERS, type HelperAccess, type HelperPlace, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
 import { Toggle } from "./kit";
 import { formKeys } from "./formKeys";
 import { LOADING, load, unavailable, type Load } from "./load";
@@ -39,6 +39,8 @@ import {
   nameTooLong,
   ownerLine,
   PEOPLE_START,
+  nextExpiryDelay,
+  placesFull,
   peopleDo,
   peopleReduce,
   refusalText,
@@ -51,6 +53,9 @@ import {
 } from "./people";
 import "./people.css";
 import { Icon } from "../ui/icons";
+// A person's face (item 322): the logo's figure in a circle, wearing nothing, in a colour from their id, so it stays theirs
+// when the list around them changes; the owner's alone is on the logo's own grey, which no helper is ever drawn in.
+import { PersonFace } from "../ui";
 
 /** What the page needs of what draws it: the runtime's word on the shop's people, the one form or question open, and what each
  *  button does. */
@@ -73,6 +78,8 @@ export interface PeopleProps {
   onEndCover: () => void;
   /** a helper's usual-hours switch, turned to `allowed` */
   onAllowHours: (helper: string, allowed: boolean) => void;
+  /** One helper's two switches, both named every time (item 237i) */
+  onAccess: (helper: string, access: HelperAccess, on: boolean) => void;
   onRetry: () => void;
   /** Set on a shop the person helps at: their own usual hours there (item 237k). Absent where nothing reads them. */
   mine?: MineProps;
@@ -101,26 +108,10 @@ export interface MineProps {
   onReload: () => void;
 }
 
-/** The pastel behind a person's initial, as the board gives each person one of their own. */
-const TONES = ["#EFD3CC", "#EDE1B6", "#CDDDEB", "#CEDFCE", "#DBD6EC"] as const;
-
-/** A helper's or an invite's own pastel, from their id, so it stays theirs when the list around them changes (a removal or a
- *  cancelled invite must not recolour everyone below it). The first pastel is the owner's alone, as the board has Fon, so nobody
- *  else is ever drawn in it. */
-export const toneOf = (id: string): number => 1 + ([...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % (TONES.length - 1));
-
-function Avatar({ name, tone }: { name: string; tone: number }) {
-  return (
-    <span className="av lg" aria-hidden="true" style={{ background: TONES[tone % TONES.length] }}>
-      {[...name.trim()][0]?.toUpperCase() ?? "?"}
-    </span>
-  );
-}
-
 const Check = () => <Icon name="check" />;
 
 /** What the last change said, shown in the part of the page it was in. */
-function Said({ ui, at }: { ui: PeopleUi; at: PeopleUi["at"] }) {
+export function Said({ ui, at }: { ui: PeopleUi; at: PeopleUi["at"] }) {
   if (ui.at !== at) return null;
   return (
     <>
@@ -169,8 +160,9 @@ function HelperRow({ h, p }: { h: ShopHelper; p: PeopleProps }) {
   const away = p.state.kind === "ready" ? p.state.value.away : null;
   const hours = hoursLine(h.hours);
   return (
+    <div className="helper">
     <div className="rowl" data-testid="people-helper" data-helper={h.id}>
-      <Avatar name={name} tone={toneOf(h.id)} />
+      <PersonFace id={h.id} size={40} />
       <span className="grow">
         <span className="nm">{name}</span>
         <span className="mut sub" data-testid="people-helper-since">
@@ -207,12 +199,34 @@ function HelperRow({ h, p }: { h: ShopHelper; p: PeopleProps }) {
         {t("people.remove")}
       </button>
     </div>
+    <SeesSwitches h={h} p={p} name={name} />
+    </div>
+  );
+}
+
+/** What the owner lets this one helper see, as two switches under their row (item 237i). Each is off until the owner turns it
+ *  on, and each change goes to the API at once, which records it and answers what it now holds; the row shows that answer, never
+ *  what was asked for. The switches open reads only: what a helper may approve stays approval-core's, as the table below says. */
+function SeesSwitches({ h, p, name }: { h: ShopHelper; p: PeopleProps; name: string }) {
+  const locked = p.ui.busy || p.ui.ask !== null;
+  const row = (key: "sales" | "chats", label: "people.role.sales" | "people.role.chats", aria: "people.sees.salesAria" | "people.sees.chatsAria") => (
+    <div className="seesrow" key={key}>
+      <span className="grow">{t(label)}</span>
+      <Toggle on={h.sees[key]} label={t(aria, { name })} disabled={locked} onChange={(on) => p.onAccess(h.id, key, on)} testId={`people-sees-${key}`} />
+    </div>
+  );
+  return (
+    <div className="sees" data-testid="people-sees" data-helper={h.id}>
+      <span className="mut sub">{t("people.sees.title", { name })}</span>
+      {row("sales", "people.role.sales", "people.sees.salesAria")}
+      {row("chats", "people.role.chats", "people.sees.chatsAria")}
+    </div>
   );
 }
 
 /** The link an invite was just made with, to copy and send: Manut AI does not send it. It is shown so it can be copied by hand
  *  where the clipboard is refused. */
-function LinkBox({ i, p }: { i: ShopInvite; p: PeopleProps }) {
+export function LinkBox({ i, p }: { i: ShopInvite; p: PeopleProps }) {
   const name = nameOrHelper(i.name);
   if (!i.link)
     return (
@@ -244,7 +258,7 @@ function InviteRow({ i, p }: { i: ShopInvite; p: PeopleProps }) {
   return (
     <div className="inv" data-testid="people-invite-row" data-invite={i.id} data-state={i.state}>
       <div className="rowl">
-        <Avatar name={name} tone={toneOf(i.id)} />
+        <PersonFace id={i.id} size={40} />
         <span className="grow">
           <span className="nm">{name}</span>
           {inviteLines(i, p.nowMs).map((line, n) => (
@@ -370,9 +384,13 @@ function WhoPane({ people, p }: { people: ShopPeople; p: PeopleProps }) {
         </h2>
         <span data-testid="people-count">{countLine(people)}</span>
       </div>
+      {/* The canvas's "Helpers are free, up to 3", kept by the owner on 4 Dec 2026: no price but free is shown or charged. */}
+      <p className="hint" data-testid="people-limit">
+        {placesFull(people, p.nowMs) ? t("people.limitFull", { max: MAX_HELPERS }) : t("people.limit", { max: MAX_HELPERS })}
+      </p>
       <Said ui={ui} at="who" />
       <div className="rowl" data-testid="people-owner">
-        <Avatar name={youName || t("people.youOnly")} tone={0} />
+        <PersonFace id={null} size={40} />
         <span className="grow">
           <span className="nm">{youName ? t("people.you", { name: youName }) : t("people.youOnly")}</span>
           {line && (
@@ -445,6 +463,9 @@ export function RolesPane() {
         </tbody>
       </table>
       <p className="hint">{t("people.roles.hint")}</p>
+      <p className="hint" data-testid="people-roles-allow">
+        {t("people.roles.allowHint")}
+      </p>
     </section>
   );
 }
@@ -646,7 +667,13 @@ export function PeopleView({ p }: { p: PeopleProps }) {
       <div className="phead">
         <h1 className="ph1">{t("set.people")}</h1>
         {ready && !p.only && ui.ask?.kind !== "invite" && (
-          <button type="button" className="btn dark" disabled={ui.busy || ui.ask !== null} onClick={() => p.dispatch({ type: "openInvite" })} data-testid="people-invite">
+          <button
+            type="button"
+            className="btn dark"
+            disabled={ui.busy || ui.ask !== null || placesFull(state.value, p.nowMs)}
+            onClick={() => p.dispatch({ type: "openInvite" })}
+            data-testid="people-invite"
+          >
             {t("people.invite")}
           </button>
         )}
@@ -706,7 +733,7 @@ const COPIED_MS = 1400;
 /** The page's state and handlers, read when the page is shown and again when the switcher shows another shop. `shop` is the shop the
  *  switcher shows (null while the person is in none) and `row` its entry in their list. Null on a runtime that is not this
  *  computer's own or the API (the loopback bridge of the Playwright suite): a helper's name or LINE ID is never sent there. */
-function usePeople(shop: string | null, row: ShopRow | null, shopName: string): PeopleProps | null {
+export function usePeople(shop: string | null, row: ShopRow | null, shopName: string): PeopleProps | null {
   const offered = peopleOffered();
   const client = useRef<RuntimeAdapter | null>(null);
   const viewing = useRef<string | null>(shop);
@@ -739,6 +766,17 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
     },
     [],
   );
+  // The page draws again when the next invite that waits runs out, so its place is free again without the owner leaving and coming
+  // back (CodeRabbit, 4 Dec 2026). The delay is held under the largest a timer takes.
+  // The tick is a dependency so each redraw sets the timer for the expiry after it; without it only the first would ever fire.
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (state.kind !== "ready") return;
+    const delay = nextExpiryDelay(state.value.invites, Date.now());
+    if (delay === null) return;
+    const id = setTimeout(() => setTick((n) => n + 1), delay);
+    return () => clearTimeout(id);
+  }, [state, tick]);
   // The list is read again when the window comes back to the front: a helper may have joined through the link while the owner was
   // away (Mint opens the invite on their phone), and the page must not go on saying Invited. It is read quietly, as after a
   // refusal that says the list moved on, and never over a change that began meanwhile.
@@ -795,6 +833,7 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
     setAway: (at, helper, until) => ask("people.setAway", { shop: at, helper, until }),
     clearAway: (at) => ask("people.clearAway", { shop: at }),
     allowHours: (at, helper, allowed) => ask("people.allowHours", { shop: at, helper, allowed }),
+    setAccess: (at, helper, access, on) => ask("people.setAccess", { shop: at, helper, access, on }),
   };
 
   /** Saves (or, with null, clears) the person's own usual hours at the shop they help at, and says how it went beside the fields. */
@@ -918,6 +957,9 @@ function usePeople(shop: string | null, row: ShopRow | null, shopName: string): 
           onReload: reloadMine,
         }
       : undefined,
+    onAccess: (helper, access, on) => {
+      if (!ui.busy && ui.ask === null) void run({ what: "access", helper, access, on }, "who");
+    },
     onRetry: () => {
       setState(LOADING);
       void load(() => ask("people.list", {})).then((r) => viewing.current === shop && setState(r));

@@ -15,12 +15,14 @@
     "types": ["vite/client"],
     "paths": {
       "@manut/approval-core": ["../../packages/approval-core/src/index.ts"],
+      "@manut/faces": ["../../packages/faces/src/index.ts"],
       "@manut/format": ["../../packages/format/src/index.ts"],
       "@manut/machine-client": ["../../packages/machine-client/src/index.ts"],
       "@manut/people-rules": ["../../packages/people-rules/src/index.ts"],
       "@manut/promptpay": ["../../packages/promptpay/src/index.ts"],
       "@manut/remote-channel": ["../../packages/remote-channel/src/index.ts"],
-      "@manut/routine-rules": ["../../packages/routine-rules/src/index.ts"]
+      "@manut/routine-rules": ["../../packages/routine-rules/src/index.ts"],
+      "@manut/ui-kit": ["../../packages/ui-kit/src/index.ts"]
     }
   },
   "include": ["src", "test", "spike", "vite.config.ts"]

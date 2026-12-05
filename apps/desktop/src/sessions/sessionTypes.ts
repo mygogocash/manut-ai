@@ -110,6 +110,13 @@ export interface ChatProc {
   replaying?: boolean;
   /** Native reconstruction proved there is neither a turn nor an ask. */
   keptIdle?: boolean;
+  /** A chat of the app's own process this page took up after a reload (item 213), not a lane the terminal helper keeps: its adapter
+   *  went on with it, so its asks are answered even when its history is not whole. */
+  local?: boolean;
+  /** Turn ends handled before the shell gave this process's id (an adoption's replay comes first), acknowledged once it has. */
+  acks?: number[];
+  /** Turn ends whose notice the core holds, met before the shell gave this process's id, taken once it has (item 216b). */
+  notices?: number[];
   /** Its first event has come. A lane the terminal helper keeps says `session.kept` before anything else, so a process whose first
    *  event is another runs in the app (train 18 review). */
   spoke?: boolean;

@@ -286,6 +286,13 @@ export type MacStrings = {
   chooseAgent: string;
   freest: string;
   noMachine: string;
+  noMachineRole: (names: string) => string;
+  roleChanged: (name: string) => string;
+  chipKept: (named: string) => string;
+  roleOption: (name: string, role: string) => string;
+  roleNamed: string;
+  roleProjects: (names: string) => string;
+  roleProjectsNone: string;
   noRoom: string;
   pickChanged: string;
   start: string;
@@ -383,6 +390,8 @@ export type MacStrings = {
   forgottenBody: string;
   states: { working: string; needs_you: string; done: string };
   loadingChats: string;
+  /// Under an open chat whose answer is slower than 3 seconds (docs/multi-machine.md, part 13).
+  stillLoading: string;
   /// What stands in place of a chat's messages while nothing of it is held: never an empty chat.
   chatLoading: string;
   chatNotLoaded: string;
@@ -452,6 +461,7 @@ export type MacStrings = {
     | "no_lane"
     | "path_refused"
     | "unread"
+    | "role"
     | "not_editable"
     | "too_large"
     | "unwritten"
@@ -569,14 +579,14 @@ export const en: AppStrings = {
   sections: "Sections",
   greeting: (part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
 
-  briefTitle: "Buddy's morning brief",
-  briefWaits: "Buddy writes a brief each morning once the team's AI model is switched on. It isn't on yet.",
+  briefTitle: "Manut's morning brief",
+  briefWaits: "Manut writes a brief each morning once the team's AI model is switched on. It isn't on yet.",
   waitingCount: (n) => (n === 0 ? "Nothing waits for you right now." : `${plural(n, "request waits", "requests wait")} for you.`),
   openNeeds: "Open Needs you",
 
-  chatTitle: "Chat with Buddy",
+  chatTitle: "Chat with Manut",
   chatBody:
-    "Chatting with Buddy comes once the team's AI model is switched on. Until then, the team asks before anything public, costly or final, and you answer in Needs you.",
+    "Chatting with Manut comes once the team's AI model is switched on. Until then, the team asks before anything public, costly or final, and you answer in Needs you.",
 
   shopsTitle: "Your shops",
   youOwn: "You own this shop",
@@ -680,6 +690,13 @@ export const en: AppStrings = {
     chooseAgent: "Choose an agent",
     freest: "Freest",
     noMachine: "No machine can take this thread.",
+    noMachineRole: (names) => `No machine can take this thread. Kept for other work: ${names}`,
+    roleChanged: (name) => `${name} is now kept for other projects, so nothing was sent. Pick another machine.`,
+    chipKept: (named) => `${named}, kept for this project`,
+    roleOption: (name, role) => `${name} (${role})`,
+    roleNamed: "Only when picked by name",
+    roleProjects: (names) => `Kept for ${names}`,
+    roleProjectsNone: "Kept for projects it does not list now",
     noRoom: "No room now. This thread will wait.",
     pickChanged: "The machine pick changed. Read the chip and press Start again.",
     start: "Start",
@@ -790,6 +807,7 @@ export const en: AppStrings = {
     forgottenBody: "It was unpaired on the Mac. Forget this Mac here, then pair again from your Mac if you want to.",
     states: { working: "Working", needs_you: "Needs you", done: "Done" },
     loadingChats: "Loading your Mac's chats",
+    stillLoading: "Still loading",
     chatLoading: "Loading",
     chatNotLoaded: "Not loaded. Your Mac is not connected.",
     chatGone: "That chat is no longer on your Mac.",
@@ -853,6 +871,7 @@ export const en: AppStrings = {
       no_lane: "That lane is no longer on your Mac.",
       path_refused: "Your Mac doesn't show that file from here. List the files again and try once more.",
       unread: "Your Mac could not read that. Try again.",
+      role: "That machine is kept for other projects now. Pick another machine and press Start again.",
       not_editable: "Your Mac does not save that file from here: it shows it masked, cut short or as not text. Nothing was written.",
       too_large: "That text is over the 256 KiB a save carries. Nothing was written.",
       unwritten: "Your Mac could not write the file. Nothing was written.",

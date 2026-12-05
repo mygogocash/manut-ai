@@ -38,12 +38,14 @@ import { ownerCardOnProposal, ownerLineRoute, OWNER_LINE_WEBHOOK, pruneOwnerLine
 import { pilotRoute } from "./pilot";
 import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
+import { jobsStopRoute } from "./jobs-stop";
 import { relayEnabled, relayPath, relayRoute, relaySourceGroup } from "./relay";
 import { webPushKey } from "./web-push";
 import { apnsConfig } from "./apns";
 import { RelayObject } from "./relay-object";
 import { ScheduleObject } from "./schedule-object";
 import { signUpsOpen } from "./self-serve";
+import { budgetRoute } from "./shop-budget";
 import { shopsRoute } from "./shops";
 import { listTasks } from "./task-list";
 import { TaskObject, type TaskRecordJSON } from "./task-object";
@@ -423,7 +425,8 @@ const ADMIN_METHODS = new Set([
   // devices out (item 237k). The tenant travels in the query or the body.
   "GET /v1/admin/people", "POST /v1/admin/people/invites", "POST /v1/admin/people/invites/revoke",
   "POST /v1/admin/people/remove", "POST /v1/admin/people/away", "POST /v1/admin/people/away/clear",
-  "POST /v1/admin/people/grants", "POST /v1/admin/people/devices/sign-out",
+  // A helper's grants and the sign-out of one of their devices are the owner's own (item 237k, the lead's ruling on #425, as
+  // item 237i's access): they have no operator route here, and people.ts marks them owner-only as well.
   // Several shops (shops.ts): link the account a code names to a shop as its owner, and unlink it. The tenant and the
   // code travel in the body.
   "POST /v1/admin/shops/owner", "POST /v1/admin/shops/owner/unlink",
@@ -987,6 +990,9 @@ export default {
     // the gate above.
     const shops = await shopsRoute(request, url, env, ctx);
     if (shops) return shops;
+    // The shop's AI spend and budget this month (shop-budget.ts), for its owner and a helper the owner lets see it.
+    const budget = await budgetRoute(request, url, env);
+    if (budget) return budget;
     // The vault's site sign-ins and the outposts (browser-control.ts). The admin gate above already required both
     // credentials and the exact method for the operator's routes; an outpost's own routes need its credential.
     // Sealing one shop's vault again under the current key after a rotation (vault-reseal.ts), under the gate above.
@@ -1016,6 +1022,10 @@ export default {
     // runs nothing; each run reads the switches and the owner's consent again.
     const routines = await routinesRoute(request, url, env, ctx);
     if (routines) return routines;
+    // The owner stopping a member's running job (jobs-stop.ts): the task's newest attempt ended by the owner, with no
+    // approval, since it ends work and sends nothing. Its requests close only by approval-core's own rule.
+    const stopped = await jobsStopRoute(request, url, env);
+    if (stopped) return stopped;
 
     // Capability flags and kill switches. Operator only: sessions never
     // reach this, so a compromised device cannot re-enable cloud work.
