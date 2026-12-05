@@ -14,13 +14,19 @@
 // finished, and a session that ended in an error is already the loudest thing a lane can say, so the weight and the line show only
 // over a lane that reads by its tests or by a rewind. Whether the person has looked is the sessions store's own `unseen` mark
 // (sessions/sessions.ts `flag` and `seen`, which already never flag the session on screen), so this file only reads it.
+import type { TagTone } from "@manut/ui-kit";
 import { dayTime } from "../app/time";
 import { t, type Key } from "../i18n";
 import type { CapsuleState } from "../ui/capsule";
 import { laneStatus, laneTag, type LaneFacts, type LaneStatus } from "./lane";
 
-/** The kit's status tones: ok, err, run, warn, and the plain one. */
+/** The coding agent's status tones: ok, err, run, warn, and the plain one. */
 export type LaneTone = ReturnType<typeof laneTag>["tone"];
+
+/** The tone of the UI kit's tag that draws a mark's tone (item 328, code/LaneTag.tsx): the marks say ok, err, run and warn, and the tag says
+ *  ok, bad, work and wait, drawing the dot that moves for work alone. A mark with no tone is idle. */
+export const TAG_TONE: Readonly<Record<LaneTone, TagTone>> = { ok: "ok", err: "bad", run: "work", warn: "wait", "": "idle" };
+export const tagTone = (tone: LaneTone): TagTone => TAG_TONE[tone];
 
 export interface LaneMark {
   /** The state, as `laneStatus` decided it. */

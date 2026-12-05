@@ -28,7 +28,7 @@ describe("Practice's people", () => {
     expect(await rt.request("people.list", {})).toEqual({
       shop: OWN_SHOP,
       owner: { name: "Fon", devices: 1 },
-      helpers: [{ id: "practice-helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: T0 - 22 * DAY, devices: 2 }],
+      helpers: [{ id: "practice-helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: T0 - 22 * DAY, devices: 2, sees: { sales: false, chats: false } }],
       invites: [
         {
           id: "practice-invite-beam",
@@ -60,8 +60,26 @@ describe("Practice's people", () => {
     expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Tum again", identity: { kind: "email", address: "tum@example.com" } }))).toBe("already_invited");
     expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Beam again", identity: { kind: "line", id: "beam.baanmali" } }))).toBe("already_invited");
     expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Mint again", identity: { kind: "email", address: "MINT@example.com" } }))).toBe("already_helper");
+    // Mint, Beam's invite and Tum's take the three places, invites that wait included (item 237i)
+    const beamB = { shop: OWN_SHOP, name: "Beam B", identity: { kind: "line" as const, id: "Beam.Baanmali" } };
+    expect(await refusal(rt.request("people.invite", beamB))).toBe("helper_limit");
+    await rt.request("people.cancelInvite", { shop: OWN_SHOP, invite: invite.id });
     // a LINE ID is compared exactly
-    expect((await rt.request("people.invite", { shop: OWN_SHOP, name: "Beam B", identity: { kind: "line", id: "Beam.Baanmali" } })).invite.state).toBe("pending");
+    expect((await rt.request("people.invite", beamB)).invite.state).toBe("pending");
+  });
+
+  it("sets what one helper may see, one switch at a time, and lists it with them", async () => {
+    const { rt } = await open();
+    expect((await rt.request("people.list", {})).helpers[0]!.sees).toEqual({ sales: false, chats: false });
+    expect(await rt.request("people.setAccess", { shop: OWN_SHOP, helper: "practice-helper-mint", access: "chats", on: true })).toEqual({
+      helper: "practice-helper-mint",
+      sees: { sales: false, chats: true },
+    });
+    expect((await rt.request("people.list", {})).helpers[0]!.sees).toEqual({ sales: false, chats: true });
+    expect(await refusal(rt.request("people.setAccess", { shop: OWN_SHOP, helper: "nobody", access: "sales", on: true }))).toBe("not_a_helper");
+    expect(await refusal(rt.request("people.setAccess", { shop: OWN_SHOP, helper: "practice-helper-mint", access: "sales" } as never))).toBe("invalid_request");
+    // The other switch keeps what is stored: Sales set after Chats leaves Chats on.
+    expect(await rt.request("people.setAccess", { shop: OWN_SHOP, helper: "practice-helper-mint", access: "sales", on: true })).toEqual({ helper: "practice-helper-mint", sees: { sales: true, chats: true } });
   });
 
   it("refuses a name or an account the rules would refuse, as the connected runtime does", async () => {

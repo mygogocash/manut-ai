@@ -1,0 +1,168 @@
+// The menu (the design system's Menu; the board's "Menu item" row): the "···" on a row and the account menu. It is the
+// kit's Popover with `role="menu"`, so it arrives with the short Rise and leaves with the fade as every overlay does.
+//
+// Its items are verbs, and one that leaves the app or needs a choice ends in "…". Delete is last, red, after a line,
+// wherever the caller put it, and it says it opens a dialog (aria-haspopup): it always asks before it deletes, so its
+// `onSelect` opens the ask and never deletes by itself. Shortcuts sit at the right in the mono face.
+//
+// The keys are the menu button's (WAI-ARIA): Enter, Space or Down on the trigger open it on the first item and Up on the
+// last; in it the arrows move and wrap, Home and End go to the ends, a letter goes to the next item that starts with
+// it, Enter or Space picks, Escape closes it and gives the trigger its focus back, and Tab closes it and moves on. An
+// unavailable item can still be reached, so its reason is read, but it cannot be picked.
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Popover } from "./Popover";
+
+export interface MenuItem {
+  /** A verb: "Rename", "Move to…". */
+  label: string;
+  onSelect: () => void;
+  /** Shown at the right in the mono face: "⌘R". */
+  shortcut?: string | undefined;
+  /** Deleting: last, red, after a line. Its onSelect opens the ask. */
+  danger?: boolean | undefined;
+  disabled?: boolean | undefined;
+  /** Why it can't be picked now, read with it and shown as its tooltip. */
+  why?: string | undefined;
+  icon?: ReactNode;
+  testId?: string | undefined;
+}
+
+export interface MenuProps {
+  /** What the menu is for, read as its name and the trigger's: "Chat actions". */
+  label: string;
+  items: MenuItem[];
+  /** The trigger's face: the "···" icon, or words with `words`. */
+  children: ReactNode;
+  /** The trigger shows words (a quiet button) rather than an icon (a square named by `label`). */
+  words?: boolean | undefined;
+  side?: "top" | "bottom" | undefined;
+  align?: "left" | "right" | undefined;
+  testId?: string | undefined;
+}
+
+const KEYS_THAT_OPEN = new Set(["Enter", " ", "ArrowDown", "ArrowUp"]);
+
+const itemsIn = (list: HTMLElement | null) => [...(list?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+
+export function Menu(p: MenuProps) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  // which item takes the focus once the menu is drawn: Up on the trigger opens it on the last
+  const land = useRef<"first" | "last">("first");
+  const menuId = useId();
+  const ordered = [...p.items.filter((i) => !i.danger), ...p.items.filter((i) => i.danger)];
+  const lineAt = ordered.findIndex((i) => i.danger);
+
+  const items = () => itemsIn(list.current);
+
+  useEffect(() => {
+    if (!open) return;
+    const all = itemsIn(list.current);
+    (land.current === "last" ? all[all.length - 1] : all[0])?.focus();
+  }, [open]);
+
+  const close = (back: boolean) => {
+    setOpen(false);
+    if (back) trigger.current?.focus();
+  };
+
+  const pick = (i: MenuItem) => {
+    if (i.disabled || i.why !== undefined) return;
+    close(true);
+    i.onSelect();
+  };
+
+  const onTriggerKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (open || !KEYS_THAT_OPEN.has(e.key)) return;
+    e.preventDefault();
+    land.current = e.key === "ArrowUp" ? "last" : "first";
+    setOpen(true);
+  };
+
+  const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const all = items();
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const go = (n: number) => {
+      e.preventDefault();
+      all[(n + all.length) % all.length]?.focus();
+    };
+    if (e.key === "ArrowDown") go(at + 1);
+    else if (e.key === "ArrowUp") go(at < 0 ? -1 : at - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(-1);
+    else if (e.key === "Tab") setOpen(false);
+    else if (e.key.length === 1 && e.key.trim() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const k = e.key.toLocaleLowerCase();
+      for (let s = 1; s <= all.length; s++) {
+        const label = ordered[(at + s) % all.length]?.label;
+        if (label?.trim().toLocaleLowerCase().startsWith(k)) {
+          go(at + s);
+          break;
+        }
+      }
+    }
+  };
+
+  return (
+    <span className="k-menu-wrap">
+      <button
+        ref={trigger}
+        type="button"
+        className={p.words ? "k-btn k-quiet" : "ui-ib k-icon"}
+        aria-label={p.words ? undefined : p.label}
+        title={p.words ? undefined : p.label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => {
+          land.current = "first";
+          setOpen((o) => !o);
+        }}
+        onKeyDown={onTriggerKey}
+        data-testid={p.testId}
+      >
+        {p.children}
+      </button>
+      <Popover
+        open={open}
+        onClose={(why) => close(why === "escape")}
+        role="menu"
+        label={p.label}
+        id={menuId}
+        side={p.side ?? "bottom"}
+        align={p.align ?? "right"}
+        width="max-content"
+        className="k-menu"
+        onKeyDown={onMenuKey}
+        testId={p.testId ? `${p.testId}-menu` : undefined}
+      >
+        <div ref={list} className="k-menu-list">
+          {ordered.map((i, n) => {
+            const off = Boolean(i.disabled) || i.why !== undefined;
+            return [
+              n === lineAt && n > 0 ? <hr key="line" className="k-menu-line" /> : null,
+              <button
+                key={`${n}:${i.label}`}
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className="k-mi"
+                data-danger={i.danger ? "" : undefined}
+                aria-disabled={off || undefined}
+                aria-haspopup={i.danger ? "dialog" : undefined}
+                title={i.why}
+                onClick={() => pick(i)}
+                data-testid={i.testId}
+              >
+                {i.icon}
+                <span>{i.label}</span>
+                {i.shortcut ? <kbd>{i.shortcut}</kbd> : null}
+              </button>,
+            ];
+          })}
+        </div>
+      </Popover>
+    </span>
+  );
+}

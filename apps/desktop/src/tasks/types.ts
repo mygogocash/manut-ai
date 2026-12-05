@@ -130,6 +130,55 @@ export interface PullDetail {
   changed: number | null;
 }
 
+// ---- What the host said of one request (item 251g, src-tauri/src/pulls.rs `Ready`) ----------------------------------------
+
+/** What the host said of one request by number, as it said it (`docs/code-editor.md`, "The owner's view of Kit's work", "How a request
+ *  is known to be ready"). Every field is null when the answer did not carry it. That is an unknown and never a "no": a missing `draft`
+ *  is not "not a draft", missing `checks` are not "no checks", a missing `mergeable` is not "mergeable". Nothing here is a verdict;
+ *  the owner's rule reads it (row 251d), and the lists' own `checks`, `review` and `conflict` stay as the lists say them. */
+export interface PullReady {
+  /** `locked` is a GitLab merge request being merged. */
+  state: "open" | "closed" | "merged" | "locked" | null;
+  draft: boolean | null;
+  /** The head commit: 40 or 64 hex digits. */
+  head: string | null;
+  /** When the host last changed the request, in its own words (RFC 3339: GitHub's `updatedAt` to the second, GitLab's `updated_at`
+   *  with milliseconds). Any change moves it, a comment included. It is compared with the last read's and never read as an age. */
+  updated: string | null;
+  /** GitHub's `mergeable` in capitals: `MERGEABLE`, `CONFLICTING` or `UNKNOWN`, which is GitHub not having worked it out and is
+   *  neither of the others. Always null for GitLab. */
+  mergeable: string | null;
+  /** GitHub's `mergeStateStatus` in capitals (`CLEAN`, `HAS_HOOKS`, `UNSTABLE`, `BLOCKED`, `BEHIND`, `DIRTY`, `DRAFT`, `UNKNOWN`) or
+   *  GitLab's `detailed_merge_status` in lower case (`mergeable`, `ci_still_running`, `not_approved`, ...). */
+  status: string | null;
+  /** GitHub's `reviewDecision`. "none" is the host's empty answer (GraphQL's null, which gh prints as an empty text): no review rule
+   *  has given a decision, which is neither an approval nor an unknown. Always null for GitLab, whose `status` says that a review is
+   *  needed or changes asked when that is what holds the merge. */
+  review: "approved" | "changes" | "required" | "none" | null;
+  /** The head commit's checks, a skipped one counted as passed as the lists count it. A `total` of 0 is the host saying that none are
+   *  listed, which is not the same as null, the host not saying. */
+  checks: TaskChecks | null;
+}
+
+/** An answer that said nothing of a request: every field unknown. */
+export const NOTHING_SAID: PullReady = { state: null, draft: null, head: null, updated: null, mergeable: null, status: null, review: null, checks: null };
+
+/** `answer` as a whole `PullReady`: a field it lacks, or sends as undefined, is null (unknown), never undefined and never a default, so
+ *  a caller that forgot to ask whether a field was said cannot read the lack as a "no". Only these eight fields are taken. `false`
+ *  and 0 are things the host said and stay. */
+export function completeReady(answer: Partial<PullReady> | null | undefined): PullReady {
+  return {
+    state: answer?.state ?? null,
+    draft: answer?.draft ?? null,
+    head: answer?.head ?? null,
+    updated: answer?.updated ?? null,
+    mergeable: answer?.mergeable ?? null,
+    status: answer?.status ?? null,
+    review: answer?.review ?? null,
+    checks: answer?.checks ?? null,
+  };
+}
+
 /** A host listed read only (item 100b, src-tauri/src/pulls_other.rs): Azure DevOps through `az`, a Gitea or Forgejo server through
  *  `gt`. Nothing is merged or written there from the app. */
 export type OtherHost = "azure" | "gitea";

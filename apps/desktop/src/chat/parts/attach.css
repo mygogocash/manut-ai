@@ -62,7 +62,7 @@
   height: 32px;
   padding: 0 8px;
   border-radius: var(--r);
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--body);
   text-align: left;
   white-space: nowrap;
@@ -90,7 +90,7 @@
   border-radius: 5px;
   display: grid;
   place-items: center;
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
   color: #fff;
 }
@@ -104,11 +104,11 @@
 .att-chev {
   margin-left: auto;
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .att-chev {
-  font-size: 15px;
+  font-size: var(--fs-15);
   line-height: 1;
 }
 .att-sep {
@@ -118,7 +118,7 @@
 }
 .att-empty {
   padding: 7px 8px;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--muted);
 }
 .att-manage {
@@ -143,7 +143,7 @@
   border: 1px solid var(--line);
   border-radius: var(--r);
   background: var(--raise);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .att-chip.bad {
   border-color: color-mix(in srgb, var(--danger) 60%, transparent);
@@ -162,7 +162,7 @@
   display: grid;
   place-items: center;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -182,7 +182,7 @@
   display: grid;
   place-items: center;
   color: #fff;
-  font-size: 12px;
+  font-size: var(--fs-12);
   text-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
 }
 .att-name {
@@ -195,7 +195,7 @@
 .att-size {
   flex: none;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .att-chip.bad .att-size,
 .att-chip.bad .att-badge {
@@ -207,7 +207,7 @@
   height: 18px;
   border-radius: var(--r-sm);
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--fs-14);
   line-height: 1;
   display: grid;
   place-items: center;
@@ -262,7 +262,7 @@
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.62);
   color: #fff;
-  font-size: 15px;
+  font-size: var(--fs-15);
   opacity: 0;
   transition: var(--tr-control);
 }
@@ -280,7 +280,7 @@
   }
 }
 .att-err {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--danger);
   padding: 0 2px;
 }
@@ -299,7 +299,7 @@
   border-radius: var(--r-bubble);
   background: color-mix(in srgb, var(--bg) 82%, transparent);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
   pointer-events: none;
 }
 

@@ -5,6 +5,7 @@
 // shows as props and uses no hooks, so a test can draw it; `RunningPanel` reads the feed and the sessions.
 import "./running.css";
 import { useEffect, useSyncExternalStore } from "react";
+import { Button } from "@manut/ui-kit";
 import { useNow } from "../elsewhere/useNow";
 import { t } from "../i18n";
 import { folderName, termFallbackName, type SessionRec } from "../sessions/agents";
@@ -153,19 +154,10 @@ export function RunningPanelView({ items, onStop, others = 0, resources = null, 
                     </span>
                   )}
                 </span>
-                <button
-                  type="button"
-                  className="btn"
-                  aria-label={t("run.stopAria", { command: label })}
-                  aria-busy={it.stopping}
-                  aria-disabled={it.stopping || undefined}
-                  onClick={() => {
-                    if (!it.stopping) onStop(it.row);
-                  }}
-                  data-testid="running-stop"
-                >
+                {/* the kit's busy button (item 328): it says Stopping, keeps the focus and takes no second press itself */}
+                <Button aria-label={t("run.stopAria", { command: label })} busy={it.stopping} onClick={() => onStop(it.row)} testId="running-stop">
                   {it.stopping ? t("run.stopping") : t("run.stop")}
-                </button>
+                </Button>
               </li>
             );
           })}

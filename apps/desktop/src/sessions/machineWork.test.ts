@@ -41,6 +41,15 @@ it.each(["claude", "codex"] as AgentId[])("starts %s with no mode named, so the 
   expect(s.store.getState().selectedBot).toBe(selected);
 });
 
+it("shows the first message of work asked for from elsewhere as a posted row: another computer's words, never typed here, so the prompt history keeps none of them (item 248)", async () => {
+  const s = await setup();
+  const opened = await s.open();
+  if (!opened.ok) throw new Error("not queued");
+  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  const rows = s.store.getState().chats[`agent:${opened.id}`].items.filter((i) => i.kind === "user");
+  expect(rows).toMatchObject([{ text: "Check the build", posted: true }]);
+});
+
 it("queues behind the shared cap, cannot start through the draft button, and launches when an earlier turn ends", async () => {
   const s = await setup();
   const a = await s.open(); const b = await s.open(); const c = await s.open("codex");
