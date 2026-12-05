@@ -15,14 +15,14 @@ import { HistoryView, historyDays } from "./HistoryPage";
 import { LOADING, type Load } from "./load";
 import { OLDER_IDLE, olderPress, olderWords, type OlderUi, type OlderView } from "./older";
 import { ShowOlder } from "./ShowOlder";
+import { withoutTags } from "../withoutTags";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
 const noop = () => {};
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
