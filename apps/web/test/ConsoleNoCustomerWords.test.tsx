@@ -215,7 +215,27 @@ describe("the operator console draws no customer's name and no message text", ()
     expect(leaksIn(drawn(), words)).toEqual([]);
   }, 30_000);
 
-  it("and never asks for a shop's messages, never proposes a reply and never sends an owner's card again", async () => {
+  it("on one shop's approvals waiting, a row each with no words, before and after the owner's card is sent again", async () => {
+    const { words, seen } = await openConsole();
+    fireEvent.click(within(await screen.findByRole("table")).getByRole("button", { name: "Baan Mali" }));
+    await drawnFully(seen);
+    // The practice world has three replies waiting for Fon, who is linked on LINE: two whose cards may not have arrived (one refused,
+    // one unanswered), each offered again, and one whose card arrived. A walk that drew no rows would pass for nothing.
+    const list = screen.getByRole("list", { name: "Approvals waiting, oldest first" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    const sends = within(list).getAllByRole("button", { name: "Send the card again" });
+    expect(sends).toHaveLength(2);
+    expect(leaksIn(drawn(), words)).toEqual([]);
+
+    fireEvent.click(sends[0]!);
+    await drawnFully(seen);
+    expect(seen.calls.filter((call) => call === "retryOwnerCard")).toHaveLength(1);
+    // The card arrived this time, so its row offers no send; and what the answer drew holds no customer's words either.
+    expect(within(list).getAllByRole("button", { name: "Send the card again" })).toHaveLength(1);
+    expect(leaksIn(drawn(), words)).toEqual([]);
+  });
+
+  it("and never asks for a shop's messages or proposes a reply, and sends no owner's card unless a send is pressed", async () => {
     const { seen, nav } = await openConsole();
     for (const label of MENU_PAGES) {
       fireEvent.click(within(nav).getByRole("button", { name: label }));

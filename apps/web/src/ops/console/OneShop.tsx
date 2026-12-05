@@ -5,16 +5,17 @@ import { useLoad } from "../useLoad";
 import { isAuthError, memberName, routinesErrorText, runText, shopsWords } from "../words";
 import { Pending, SpendCell, StateCell, Unreadable } from "./cells";
 import { withDeadline } from "./deadline";
-import { ageText, failedRunsOf, healthOf, waitingOf, type Health } from "./health";
+import { ageText, failedRunsOf, healthOf, waitingOf, waitingRepliesOf, type Health } from "./health";
 import { ArrowLeftIcon } from "./icons";
 import { offlineText } from "./offline";
 import { OPEN_ORDER, type ShopPage } from "./pages";
 import { PauseAsk } from "./PauseAsk";
-import { withoutReplyWords } from "./redact";
+import { heldReplies } from "./redact";
 import { readingOf, spendOf, type Reading } from "./rows";
 import { OfflineBanner, ReadBanner } from "./screens";
 import { consoleStrings } from "./strings";
 import { useNow } from "./useNow";
+import { WaitingReplies } from "./WaitingReplies";
 import "./console.css";
 
 const W = consoleStrings;
@@ -55,10 +56,12 @@ function memberState(team: Team, member: WorkerMember): { label: string; classNa
 }
 
 /// One shop, in the redesign's words: how its team is, what failed last and why, the approvals waiting by how long they have
-/// waited, and this month's spend, then the one thing an operator may do to it, pause its team, with a reason. Everything is
+/// waited, and this month's spend, then the one thing an operator may do to the shop, pause its team, with a reason. Everything is
 /// counts, states and reasons: no message, no customer's name and no file is read onto this page, and there is no button to
-/// approve, send or spend for the shop. Each fact is read by itself, so a slow or failed one never hides another, and a fact is
-/// a bar while it is read and "Could not be read" when it could not be, never a zero or an OK that nobody said.
+/// approve, send or spend for the shop. The one send here is not the shop's: each approval waiting may offer to send its owner's
+/// own card again, to the owner, where it may not have arrived (`WaitingReplies`, the owner's choice of 5 Dec 2026). Each fact is
+/// read by itself, so a slow or failed one never hides another, and a fact is a bar while it is read and "Could not be read" when it
+/// could not be, never a zero or an OK that nobody said.
 export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   shop: Shop;
   online: boolean;
@@ -89,10 +92,11 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
     `one:usage:${shop.tenant}:${month}`,
     { hold: !online },
   );
-  // The only read that carries a reply's words, and the only way to count the approvals waiting: the API has no route that counts them
-  // (docs/decisions/332-redesign-console.md). The words are dropped as the answer arrives, so what the page holds is states and times.
+  // The only read that carries a reply's words, and the only way to count the approvals waiting and list them: the API has no route
+  // that counts them (docs/decisions/332-redesign-console.md). Each reply is kept as its id, state, time and card alone as the answer
+  // arrives (`heldReplies`), so what the page holds, and what its rows are drawn from, is states and times.
   const actions = useLoad(
-    () => withDeadline(() => api.listActions(shop.tenant).then(withoutReplyWords)),
+    () => withDeadline(() => api.listActions(shop.tenant).then(heldReplies)),
     `one:actions:${shop.tenant}`,
     { hold: !online },
   );
@@ -172,6 +176,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
   const health: Health = view === null && acknowledged?.paused ? { kind: "paused", since: acknowledged.since } : healthOf(view);
   const failedRuns = view ? failedRunsOf(view) : [];
   const waiting = actionsRead.status === "ok" ? waitingOf(actionsRead.value, now) : null;
+  const waitingReplies = actionsRead.status === "ok" ? waitingRepliesOf(actionsRead.value) : [];
   const refused = [routines.error, usage.error, actions.error].some(isAuthError);
   const couldntRead = !refused && [routines.error, usage.error, actions.error].some(Boolean);
 
@@ -330,7 +335,10 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused }: {
               ) : waiting.count === 0 ? (
                 W.oneShop.noApprovals
               ) : (
-                W.oneShop.approvalsValue(waiting.count, ageText(waiting.oldestMs ?? 0))
+                <>
+                  {W.oneShop.approvalsValue(waiting.count, ageText(waiting.oldestMs ?? 0))}
+                  <WaitingReplies replies={waitingReplies} shop={shop} online={online} now={now} onRefused={onRefused} />
+                </>
               )}
             </dd>
           </div>

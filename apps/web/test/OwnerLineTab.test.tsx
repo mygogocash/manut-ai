@@ -6,9 +6,10 @@ import { readOperatorKey } from "../src/ops/operatorKey";
 import { renderWithApi } from "./helpers";
 
 // Owner messages on LINE in the operator console, against the practice-mode fake: whether a shop's owner is linked,
-// getting a link code with how to use it, and unlinking. A reply's card and its delivery are not here: the console shows no
-// reply (the owner, 5 Dec 2026: match the spec), so the old page of replies and its "Send the card again" went with the
-// Messages tab, and ConsoleNoCustomerWords.test.tsx holds that the console never asks for them.
+// getting a link code with how to use it, and unlinking. A reply's card and its delivery are not on this tab: the old page of
+// replies and its "Send the card again" went with the Messages tab (the owner, 5 Dec 2026: match the spec). The owner then gave
+// the send back without a reply's words (5 Dec 2026), as a row of each approval waiting on One shop, the page a row of the
+// Shops table opens, so OneShop.test.tsx and ConsoleNoCustomerWords.test.tsx hold the cards and this tab still offers none.
 
 const NOW = Date.parse("2026-11-23T03:00:00Z"); // 10:00 in Bangkok
 
@@ -93,7 +94,7 @@ describe("the console's owner on LINE", () => {
     expect(await screen.findByText("Owner not linked on LINE")).toBeTruthy();
   });
 
-  it("lists no reply and offers no card to send again, because the console shows no reply", async () => {
+  it("lists no reply and offers no card to send again on this tab, since the cards are on One shop", async () => {
     const api = fakeApi();
     const retry = vi.spyOn(api, "retryOwnerCard");
     renderWithApi(<OpsConsole />, api);

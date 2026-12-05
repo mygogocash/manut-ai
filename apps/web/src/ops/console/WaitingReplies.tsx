@@ -1,0 +1,172 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { ApiError, useApi, type OwnerCard, type Shop } from "../../api";
+import { formatStamp } from "../../format";
+import { canRetryCard, cardRetryErrorText, cardText, isAuthError, ownerLineWords } from "../words";
+import { linkEndsAt } from "./health";
+import type { HeldReply } from "./redact";
+import { consoleStrings } from "./strings";
+
+const W = consoleStrings;
+
+/// What the last press of a row's send came to, for the read of the list it answers (`on`): the card the API answered with, or the
+/// words of a send that did not go through.
+type Outcome = { on: HeldReply; card: OwnerCard } | { on: HeldReply; error: string };
+
+/// The approvals waiting on One shop, one row each, oldest first, under their count. A row says when the reply began to wait, when its
+/// approval link stops working, and where the owner's card about it stands on LINE, and offers to send that card again where it may
+/// not have arrived. It is built from `HeldReply` alone, so it holds nothing of what the reply says or who it is to.
+///
+/// The send is the owner's choice of 5 Dec 2026 (docs/decisions/332-redesign-console.md): it pushes the owner's own card again, to the
+/// owner, from Manut AI's LINE account, through the one guarded route there is for it (`retryOwnerCard`, docs/pilot-api.md, "Owner
+/// messages on LINE"). It approves nothing and sends nothing to a customer; the owner's yes still comes only from the owner.
+export function WaitingReplies({ replies, shop, online, now, onRefused }: {
+  /// The replies still waiting, oldest first (`waitingRepliesOf`).
+  replies: readonly HeldReply[];
+  shop: Shop;
+  online: boolean;
+  /// The page's clock, which stands still while the browser is offline.
+  now: number;
+  /// The API refused the key: the console draws nothing more.
+  onRefused: () => void;
+}) {
+  if (replies.length === 0) return null;
+  return (
+    <ul className="con-waiting" aria-label={W.oneShop.waitingList}>
+      {replies.map((reply) => (
+        <WaitingRow key={reply.actionId} reply={reply} shop={shop} online={online} now={now} onRefused={onRefused} />
+      ))}
+    </ul>
+  );
+}
+
+/// What a send that did not go through says. A refusal (a 4xx) is an answer, and nothing went. Anything else may have come after the
+/// push (an answer lost on its way back, or the API failing once LINE had it), so the words say it may have gone and that another
+/// press is safe, since every push of one card to one owner carries one retry key and LINE shows it once.
+function notSentText(error: unknown, owner: string): string {
+  const why = cardRetryErrorText(error, owner);
+  const refused = error instanceof ApiError && error.status >= 400 && error.status < 500;
+  return refused ? W.oneShop.cardNotSent(why) : W.oneShop.cardUnsure(why);
+}
+
+function WaitingRow({ reply, shop, online, now, onRefused }: {
+  reply: HeldReply;
+  shop: Shop;
+  online: boolean;
+  now: number;
+  onRefused: () => void;
+}) {
+  const api = useApi();
+  const lineId = useId();
+  const offlineId = useId();
+  const cardLine = useRef<HTMLSpanElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  /// The row as it is drawn now. An answer is about the newest read there is when it arrives, so it is kept against that read, and
+  /// not the one the press was made on: a read that came in meanwhile may show the card as it was being pushed by this very press.
+  const latest = useRef(reply);
+  latest.current = reply;
+  /// A press on its way. Kept in a ref as well as in state, so a second press in the same moment, before the row is drawn again,
+  /// sends nothing.
+  const inFlight = useRef(false);
+  const [sending, setSending] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  /// Where focus goes once an answer is drawn, when the keyboard was on this row's button (or the browser dropped it there when the
+  /// button was switched off): to what the card now is, so a screen reader reads it, or back to the button after a failure.
+  const focusTo = useRef<"card" | "button" | null>(null);
+  /// False once the row is gone, with the page or the key. An answer that comes after is not drawn, and a refusal of the old key is not
+  /// passed on to a console that may by now hold another.
+  const live = useRef(true);
+
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const target = focusTo.current;
+    if (target === null) return;
+    focusTo.current = null;
+    if (target === "card") cardLine.current?.focus();
+    else button.current?.focus();
+  });
+
+  // What a press came to stands for the read it was kept against. A newer read of the list is another object, and from then on it
+  // says where the card stands, and the words of a failed send go with the trouble they were about.
+  const current = outcome !== null && outcome.on === reply ? outcome : null;
+  const card = current !== null && "card" in current ? current.card : reply.ownerCard;
+  const error = current !== null && "error" in current ? current.error : null;
+  // A row speaks of a card when one was tried, or when the owner is linked and one can be sent; a reply to an owner who is not linked
+  // and was never sent a card has none to speak of. The send is offered where the card may not have arrived (`canRetryCard`, the
+  // API's own rule), and the API checks it all again.
+  const speaksOfCard = card !== undefined || shop.ownerLinkedAt !== undefined;
+  const offersSend = speaksOfCard && canRetryCard(card, reply.state, now);
+
+  /// Whether the keyboard is on this row's button, or nowhere, as when a browser drops focus from a button that is switched off.
+  function focusWasHere(): boolean {
+    const active = document.activeElement;
+    return active === null || active === document.body || active === button.current;
+  }
+
+  async function send() {
+    if (inFlight.current || !online) return;
+    inFlight.current = true;
+    setSending(true);
+    // The words of a send that failed are about that press, so they go when it is tried again; a card a send answered with stays until
+    // this one answers, so the row does not fall back to an older read while it waits.
+    setOutcome((before) => (before !== null && "error" in before ? null : before));
+    try {
+      const answered = await api.retryOwnerCard(shop.tenant, reply.actionId);
+      if (!live.current) return;
+      if (focusWasHere()) focusTo.current = "card";
+      setOutcome({ on: latest.current, card: answered });
+    } catch (failure) {
+      if (!live.current) return;
+      if (isAuthError(failure)) {
+        onRefused();
+      } else {
+        if (focusWasHere()) focusTo.current = "button";
+        setOutcome({ on: latest.current, error: notSentText(failure, shop.ownerName) });
+      }
+    } finally {
+      inFlight.current = false;
+      if (live.current) setSending(false);
+    }
+  }
+
+  const since = formatStamp(reply.proposedAt, now);
+  const until = formatStamp(linkEndsAt(reply.proposedAt), now);
+  return (
+    <li>
+      <span id={lineId}>{W.oneShop.waitingRow(since, until)}</span>
+      {speaksOfCard ? (
+        <span ref={cardLine} className="con-wait-card" tabIndex={-1}>
+          {card ? cardText(card, shop.ownerName, now) : ownerLineWords.noCard(shop.ownerName)}
+        </span>
+      ) : null}
+      {offersSend ? (
+        <button
+          ref={button}
+          type="button"
+          className="btn"
+          disabled={sending || !online}
+          aria-busy={sending ? true : undefined}
+          aria-describedby={online ? lineId : `${lineId} ${offlineId}`}
+          onClick={() => void send()}
+        >
+          {sending ? ownerLineWords.retrying : card ? ownerLineWords.retry : ownerLineWords.send}
+        </button>
+      ) : null}
+      {offersSend && !online ? (
+        <span id={offlineId} className="mut">
+          {W.offline.actionsOff}
+        </span>
+      ) : null}
+      {error !== null ? (
+        <span className="help err" role="alert">
+          {error}
+        </span>
+      ) : null}
+    </li>
+  );
+}

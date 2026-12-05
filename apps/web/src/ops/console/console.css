@@ -75,6 +75,14 @@
 .con-list dd,.con-list .con-v{flex:2 1 220px;min-width:0;margin:0;color:var(--mut);overflow-wrap:anywhere}
 .con-list .con-v .tag{margin-right:6px}
 .con-members{display:flex;flex-wrap:wrap;gap:6px 12px;margin:0;padding:0;list-style:none}
+/* the approvals waiting under their count, a row each: when it began to wait and when its link stops working, then where the
+   owner's card stands, then its one button. A line apiece, read down, so a long date never pushes the button off a phone. */
+.con-waiting{display:flex;flex-direction:column;gap:12px;margin:8px 0 0;padding:0;list-style:none}
+.con-waiting>li{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
+.con-waiting .btn{margin-top:2px}
+.con-wait-card{color:var(--ink)}
+/* Focus is put on the card's line when a send answers, so a screen reader reads it; it is not a control, so it draws no ring. */
+.con-wait-card:focus{outline:none}
 .con-links{display:flex;flex-wrap:wrap;gap:4px 16px}
 .con-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .con-ask{max-width:560px}

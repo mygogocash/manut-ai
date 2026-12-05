@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Fact, FactSource, Memory, People, ReplyAction, WorkerJobEntry, WorkerJobsPage } from "../src/api";
 import {
+  heldReplies,
   isCustomerFact,
   withoutCustomerWords,
   withoutDraftWords,
   withoutNoteWords,
-  withoutReplyWords,
 } from "../src/ops/console/redact";
 
 // What the operator console never holds: the words of a message, and the name of the customer who sent it. The API sends them along
@@ -37,25 +37,53 @@ function fact(id: string, text: string, source: FactSource, overrides: Partial<F
 /// Whether any of the words of a leak is anywhere in a value, as the JSON a page could read it from.
 const holdsWords = (value: unknown) => WORDS.filter((word) => JSON.stringify(value).includes(word));
 
-describe("a reply without its words", () => {
-  it("empties the text of each, and keeps every state, time and id a count of approvals waiting is made from", () => {
-    const card = { state: "sent" as const, attempts: 1, lastTriedAt: AT, sentAt: AT };
+/// A reply as a later API could send it: the customer's name and words beside the reply's own, which no route answers today. The
+/// console keeps none of it whatever the answer carries.
+function leaky(action: ReplyAction): ReplyAction {
+  return Object.assign({ ...action }, { displayName: "Khun Ploy", customerName: "Khun Ploy",
+    customerMessage: "photo of the broken jar", text: "Candles are cheaper at the market" });
+}
+
+describe("a reply as the console keeps it", () => {
+  it("is its id, its state, when it was proposed and where the owner's card about it stands, and nothing else the answer carries", () => {
+    const card = { state: "failed" as const, attempts: 2, lastTriedAt: AT, reason: "provider_429" };
     const given = [
-      reply(),
-      reply({ actionId: "act_2", state: "approved", decidedAt: "2026-11-23T02:00:00.000Z", ownerCard: card }),
+      leaky(reply({ ownerCard: card })),
+      reply({ actionId: "act_2", state: "approved", decidedAt: "2026-11-23T02:00:00.000Z" }),
       reply({ actionId: "act_3", state: "confirmed", dispatchedAt: "2026-11-23T02:01:00.000Z" }),
     ];
-    const kept = withoutReplyWords(given);
-    expect(kept.map((action) => action.replyText)).toEqual(["", "", ""]);
-    expect(kept.map(({ replyText: _words, ...rest }) => rest)).toEqual(given.map(({ replyText: _words, ...rest }) => rest));
+    const kept = heldReplies(given);
+    expect(kept).toEqual([
+      { actionId: "act_1", state: "proposed", proposedAt: AT, ownerCard: card },
+      { actionId: "act_2", state: "approved", proposedAt: AT },
+      { actionId: "act_3", state: "confirmed", proposedAt: AT },
+    ]);
+    // Each is made from those fields alone, so a field the API adds is not carried along: the words, the customer's name, the
+    // message it answers, and the approval link the console no longer offers to copy.
+    expect(kept.map((entry) => Object.keys(entry))).toEqual([
+      ["actionId", "state", "proposedAt", "ownerCard"],
+      ["actionId", "state", "proposedAt"],
+      ["actionId", "state", "proposedAt"],
+    ]);
+    expect(holdsWords(kept)).toEqual([]);
+    expect(JSON.stringify(kept)).not.toContain("approve/tok");
+    expect(JSON.stringify(kept)).not.toContain("msg_1");
+  });
+
+  it("keeps only a card's own fields, so words put on a card are not kept either", () => {
+    const card = Object.assign({ state: "sent" as const, attempts: 1, lastTriedAt: AT, sentAt: AT }, { note: "Khun Ploy" });
+    const [kept] = heldReplies([reply({ ownerCard: card })]);
+    expect(kept!.ownerCard).toEqual({ state: "sent", attempts: 1, lastTriedAt: AT, sentAt: AT });
+    expect(Object.keys(kept!.ownerCard!)).toEqual(["state", "attempts", "lastTriedAt", "sentAt"]);
     expect(holdsWords(kept)).toEqual([]);
   });
 
   it("changes nothing in what it was given, and gives an empty list for none", () => {
-    const given = [reply()];
-    withoutReplyWords(given);
+    const given = [leaky(reply())];
+    heldReplies(given);
     expect(given[0]!.replyText).toBe("Hi Khun Ploy, your parcel ships today.");
-    expect(withoutReplyWords([])).toEqual([]);
+    expect((given[0] as ReplyAction & { customerName: string }).customerName).toBe("Khun Ploy");
+    expect(heldReplies([])).toEqual([]);
   });
 });
 

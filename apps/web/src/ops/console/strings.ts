@@ -97,6 +97,16 @@ export type ConsoleStrings = {
     approvals: string;
     noApprovals: string;
     approvalsValue: (count: number, oldest: string) => string;
+    /// The approvals waiting, one row each, as a screen reader names the list.
+    waitingList: string;
+    /// A row of that list: when the reply began to wait and when its approval link stops working, each a clock time, with the date
+    /// when it is another day. Nothing of what the reply says or who it is to.
+    waitingRow: (since: string, until: string) => string;
+    /// A send of the owner's card again that the API refused, so nothing went: `why` is the refusal in words.
+    cardNotSent: (why: string) => string;
+    /// A send whose answer did not come back, or that the API failed part way, so it may have gone. LINE takes every push of one
+    /// card under one retry key, so another press is safe.
+    cardUnsure: (why: string) => string;
     spend: string;
     pages: string;
     couldntRead: string;
@@ -211,6 +221,10 @@ export const consoleStrings: ConsoleStrings = {
     approvals: "Approvals waiting",
     noApprovals: "None waiting.",
     approvalsValue: (count, oldest) => `${count.toLocaleString("en-US")} · oldest ${oldest}`,
+    waitingList: "Approvals waiting, oldest first",
+    waitingRow: (since, until) => `Waiting since ${since} · link works until ${until}`,
+    cardNotSent: (why) => `Not sent. ${why}`,
+    cardUnsure: (why) => `Not sure the card was sent. ${why} LINE never shows it twice, so sending it again is safe.`,
     spend: "Spend this month",
     pages: "Open",
     couldntRead: "Could not be read",

@@ -834,6 +834,11 @@ export type WorkerJobsQuery = { before?: string; limit?: number };
 /// The reply text the broker accepts: 1 to 5,000 characters.
 export const REPLY_MAX_LENGTH = 5000;
 
+/// How long a reply's approval link works: 24 hours from when the reply was proposed, as the API's `APPROVAL_LINK_TTL_MS`
+/// (`apps/api/src/approval-link.ts`, and docs/pilot-api.md, "Security rules"). The list of a shop's replies does not answer when
+/// each link runs out, so the console works it out from this. The two apps share no code, so a change there is made here too.
+export const APPROVAL_LINK_TTL_MS = 24 * 60 * 60 * 1000;
+
 /// States in which the send has begun but not settled. The owner's page polls while a view is in one.
 export function isSending(state: ApprovalState): boolean {
   return state === "approved" || state === "dispatching";
