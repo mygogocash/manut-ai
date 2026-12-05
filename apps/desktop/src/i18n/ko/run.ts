@@ -10,6 +10,7 @@ export const run: Record<keyof typeof en, string> = {
   "run.stopAria": "{command} 멈추기",
   "run.stopFailed": "멈추지 못했어요. 다시 해 보세요.",
   "run.none": "여기서 시작한 것 중 실행 중인 것이 없어요.",
+  "run.here": "이 세션에서 실행 중",
   "run.port": "포트 {ports}",
   "run.ports": "포트 {ports}",
   "run.unnamed": "명령",
