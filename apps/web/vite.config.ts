@@ -41,6 +41,9 @@ export default defineConfig({
       "@manut/format": workspace("../../packages/format/src/index.ts"),
       // The client of the person's machines, shared with the desktop app (src/app/mac/, packages/machine-client).
       "@manut/machine-client": workspace("../../packages/machine-client/src/index.ts"),
+      // The mobile shell (item 336), which `/app/` loads only with its switch on (src/app/shellSwitch.ts). Before the
+      // package's main entry, whose name is the start of this one.
+      "@manut/mobile-ui/shell": workspace("../../packages/mobile-ui/src/shell/index.ts"),
       // The shared mobile views (item 335b): the Your Mac tab's ask cards, forms and words. Only `/app/` imports them. Their
       // Web Speech engine for `/app/` (item 346a) is an entry of its own, so a page that shows no microphone takes none of
       // it, named first, since a name is matched as the start of an import.

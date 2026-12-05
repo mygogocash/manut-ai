@@ -28,7 +28,30 @@ export type AppStrings = {
   needYou: (n: number) => string;
   tabs: { today: string; needs: string; chat: string; shops: string; mac: string };
   sections: string;
-  greeting: (part: "morning" | "afternoon" | "evening", name: string | null) => string;
+  /// The mobile shell's words (item 336), shown only with its switch on (src/app/shellSwitch.ts). They name a workspace,
+  /// never a shop: the audience is anyone who works with AI (the owner, 4 Dec 2026).
+  shell: {
+    home: string;
+    manut: string;
+    more: string;
+    back: string;
+    menu: string;
+    closeMenu: string;
+    tabs: string;
+    practice: string;
+    exitPractice: string;
+    workspaces: string;
+    workspacesTitle: string;
+    youOwnWorkspace: string;
+    workspaceNotReady: string;
+    /// Home (item 337), under the keys the phone's dictionaries use (`phone.greetNamed` and the rest).
+    greetNamed: string;
+    homeAsk: string;
+    deck: string;
+    allClear: string;
+    needsYouCount: string;
+  };
+  greeting:(part: "morning" | "afternoon" | "evening", name: string | null) => string;
 
   briefTitle: string;
   briefWaits: string;
@@ -195,7 +218,27 @@ export const en: AppStrings = {
   needYou: (n) => `${n} need you`,
   tabs: { today: "Today", needs: "Needs you", chat: "Chat", shops: "Shops", mac: "Your machines" },
   sections: "Sections",
-  greeting: (part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
+  shell: {
+    home: "Home",
+    manut: "Manut",
+    more: "More",
+    back: "Back",
+    menu: "Menu",
+    closeMenu: "Close the menu",
+    tabs: "Sections",
+    practice: "Practice",
+    exitPractice: "Exit",
+    workspaces: "Workspaces",
+    workspacesTitle: "Your workspaces",
+    youOwnWorkspace: "You own this workspace",
+    workspaceNotReady: "Manut AI could not open this workspace just now. Its requests show once it can.",
+    greetNamed: "{greeting}, {name}",
+    homeAsk: "What would you like to work on?",
+    deck: "Right now",
+    allClear: "Nothing needs you",
+    needsYouCount: "Needs you, {count} waiting",
+  },
+  greeting:(part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
 
   briefTitle: "Manut's morning brief",
   briefWaits: "Manut writes a brief each morning once the team's AI model is switched on. It isn't on yet.",

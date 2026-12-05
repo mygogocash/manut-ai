@@ -7,7 +7,8 @@
     ".": "./src/index.ts",
     "./frame": "./src/frame/index.ts",
     "./frame.css": "./src/frame/frame.css",
-    "./voice": "./src/voice/index.ts"
+    "./voice": "./src/voice/index.ts",
+    "./shell": "./src/shell/index.ts"
   },
   "scripts": {
     "test": "vitest run",

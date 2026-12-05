@@ -16,6 +16,11 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.onMachine": "{machine} 上",
   "phone.practice": "練習",
   "phone.practiceNote": "練習中です。仮の Mac を使っていて、この電話の外には何も出ません。",
+  // the shell (item 336)
+  "phone.home": "ホーム",
+  "phone.back": "戻る",
+  "phone.tabs": "セクション",
+  "phone.exitPractice": "終了",
   // Manut's page
   "phone.morning": "おはようございます",
   "phone.afternoon": "こんにちは",
@@ -25,6 +30,11 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.allClear": "対応が必要なものはありません",
   "phone.allClearBody": "チームが何かをする前に確認するときは、ここに表示されます。",
   "phone.recent": "最近のチャット",
+  "phone.greetNamed": "{greeting}、{name}さん",
+  "phone.homeAsk": "今日は何に取り組みますか?",
+  "phone.deck": "いま",
+  "phone.askAnything": "何でも聞いてください",
+  "phone.cannotStart": "この iPhone では見ることと返答はできますが、チャットはまだ始められません。",
   // the chat
   "phone.boxLocked": "メッセージは Mac から送ってください。この電話では見ることと答えることができます。",
   "phone.showAll": "すべて表示",
