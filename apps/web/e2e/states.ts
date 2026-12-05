@@ -105,7 +105,7 @@ async function macPaired(page: Page): Promise<void> {
 /// One chat open, with its approval and its question.
 async function macChat(page: Page): Promise<void> {
   await macPaired(page);
-  await page.getByRole("button", { name: /Shop launch plan/ }).tap();
+  await page.getByRole("button", { name: /October launch plan/ }).tap();
   await page.getByRole("button", { name: "Allow once", exact: true }).waitFor();
 }
 
