@@ -354,6 +354,22 @@ each does, since helm is not installed on the Mac that built the lists: its flag
 the symbols of go-gh's `pkg/jq` and gojq's `WithEnvironLoader` in the gh 2.103.3 binary. The other programs' lists come from
 their own manuals and `--help` as installed.
 
+Item 234b (the asking rules' remaining holes, second slice) takes no code either. These were read in their source, through
+`gh api`, for what a read does or which options it takes (coreutils, podman and OpenTofu are not installed on the Mac that
+built the lists): GNU coreutils (GPL-3.0, `coreutils/coreutils` at `v9.12`, `c0f8514d`), the option tables of `src/cat.c` and `src/ls.c`;
+podman (Apache-2.0, `containers/podman` at `v6.2.1`, `3471162e`), the flag definitions of `cmd/podman/containers/ps.go` and
+`logs.go`, `cmd/podman/images/list.go`, `cmd/podman/system/version.go` and `info.go` and `cmd/podman/validate/latest.go`,
+and the template functions of its vendored `go.podman.io/common/pkg/report`; OpenTofu (MPL-2.0, `opentofu/opentofu` at
+`v1.13.11`, `6658f545`), the argument definitions of `internal/command/arguments` (`plan.go`, `validate.go`, `show.go`,
+`view.go`, `extended.go`, `common.go`); Docker Compose (Apache-2.0, `docker/compose` at `v5.7.1`, `fb1fd129`),
+`pkg/remote/git.go` and `oci.go`, for when an `include` is fetched; and helm (Apache-2.0, `helm/helm` at `v4.3.2`,
+`8346aaa5`), `LocateChart` in `pkg/action/install.go`, for when a chart is looked up; and git-annex (AGPL-3.0, release
+10.20261113 from Hackage, its tarball's SHA-256 starting `af4add02`, since its own repository serves no smart clone), the
+settings it reads (`Types/GitConfig.hs`), the filter `git annex init` writes (`Config/Smudge.hs`, `Annex/Init.hs`), its
+external backends' program (`Backend/External.hs`) and a hook remote's keys (`Remote/Hook.hs`). gh's `-w` comes from
+`gh help reference` in gh 2.103.3, OpenCode 2.x's Code Mode and automations from the OpenCode 2.4.2 build installed here,
+and Claude Code 2.1.336's Grep and Glob, oh-my-pi 19.4.1's tools and Grok Build 1.0.102's arguments and tool names from the
+builds installed here, by their own schemas, strings and `--help`.
 Item 224 (the Seatbelt spike, `apps/desktop/src-tauri/src/seatbelt/`, `docs/seatbelt-spike.md`, behind a switch that is off)
 starts from OpenAI Codex (Apache-2.0, Copyright 2025 OpenAI, `openai/codex` at `1396b2e0e72648cb63530dd2e968ee8dd8508da3`,
 read in a read-only clone on 4 Dec 2026): its three Seatbelt profiles (`codex-rs/sandboxing/src/seatbelt_base_policy.sbpl`,

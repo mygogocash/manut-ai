@@ -16,6 +16,11 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.onMachine": "{machine} 上",
   "phone.practice": "練習",
   "phone.practiceNote": "練習中です。仮の Mac を使っていて、この電話の外には何も出ません。",
+  // the shell (item 336)
+  "phone.home": "ホーム",
+  "phone.back": "戻る",
+  "phone.tabs": "セクション",
+  "phone.exitPractice": "終了",
   // Manut's page
   "phone.morning": "おはようございます",
   "phone.afternoon": "こんにちは",

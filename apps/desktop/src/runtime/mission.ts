@@ -86,6 +86,11 @@ export interface Job extends JobRow {
   /** how long the work took, not counting waits for the owner; null while it still runs */
   tookSeconds: number | null;
   trace: TraceStep[];
+  /** who the page's "Ask about this job" goes to, a new conversation with them, when it is not the member who did the job: on
+   *  Connected a member has no conversations, so the question goes to Buddy. Absent: the member. */
+  askTo?: string;
+  /** the owner may ask for it again with a note (`jobs.redo`): a member's job, not running, at a shop the person owns */
+  redo?: boolean;
 }
 
 /** The kinds the activity log filters by, in the order its chips show them. */
@@ -175,6 +180,11 @@ export interface MissionOps {
    *  refused `offline` while only a kept read is shown or the API cannot be reached, and `unavailable` for a page that cannot be
    *  read; either way the work already listed stays as it was. */
   "jobs.older": { params: Record<string, never>; result: { older: OlderState } };
+  /** Do it again with a note (item 238g): the member does the job again on the same task, the note the owner's words to the model.
+   *  Only for a job whose view says `redo`. It answers once the run ended: a new draft, or why the run failed. Refused in words while
+   *  the job runs (`running`), for a job that is not done again (`not_redoable`), while everyone is paused, and for a blank or long
+   *  note (`invalid_note`). A redo that got no answer is never sent again: a second would start a second run. */
+  "jobs.redo": { params: { job: string; note: string }; result: { outcome: "drafted" } | { outcome: "failed"; reason: string } };
   /** Newest first. `keptMonths` is how long the shop's log keeps an event before it is deleted for good, or null when the
    *  runtime keeps no fixed span (the connected runtime's events are the shop's tasks, kept until the shop deletes them). */
   "activity.list": { params: Record<string, never>; result: { events: ActivityEvent[]; keptMonths: number | null; older?: OlderState } };
@@ -182,6 +192,10 @@ export interface MissionOps {
   /** Stops every member at the next safe point and starts nothing new. Unsends nothing, takes no page offline. */
   "team.pause": { params: Record<string, never>; result: TeamState };
   "team.resume": { params: Record<string, never>; result: TeamState };
+  /** Stops one running job at its next safe point (the connected runtime: `POST /v1/jobs/stop`, the owner's). Nothing already sent is
+   *  taken back, and the job can run again. `already` is true when the job had stopped before the stop reached it (the API's
+   *  `not_running`), which is not a failure: the screen says so and reads the job again. */
+  "jobs.stop": { params: { job: string }; result: { job: string; already: boolean } };
   /** Adds a member to the viewed shop's team from its template (one of `TeamState.templates`). It sends, posts, pays and deletes
    *  nothing, so it asks nothing; the member's own work still asks first. */
   "team.add": { params: { member: string }; result: TeamState };

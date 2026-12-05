@@ -63,7 +63,7 @@ import { PaneEdge, PaneToggle } from "../code/PaneEdge";
 import { usePane } from "../code/paneState";
 import { LaneHeadTags, LaneTop } from "../code/LaneStep";
 import { useCodeView, type CodeView } from "../code/codeView";
-import { LaneSplitView, OwnerPreview, ownerLane } from "../code/ownerLane";
+import { LaneSplitView, OwnerPreview, boxChips, ownerLane } from "../code/ownerLane";
 import { showsCode } from "../code/viewChoice";
 import { isLaneChat, laneOf, useLanesVersion } from "../code/laneStore";
 import { laneFactsOf, laneStatus } from "../code/lane";
@@ -172,6 +172,8 @@ function ChatPane(props: { rec: SessionRec; chatKey: string }) {
 }
 
 function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
+  // what the box draws beside its text: a lane in the owner's view has Kit's dial and none of the agent's own choices (item 251c)
+  const chips = boxChips(useCodeView(), isLaneChat(chatKey));
   const s = useStore();
   const ss = useSessions();
   const chat = s.chats[chatKey];
@@ -270,10 +272,10 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
         tools={
           <>
             {/* an agent chat's agent chip opens Continue with… (item 97); a Hermes folder chat's stays as it was */}
-            {takesFiles && rec.status !== "draft" ? <AgentContinue rec={rec} /> : <AgentFixed agent={rec.agent} />}
+            {chips.agent && (takesFiles && rec.status !== "draft" ? <AgentContinue rec={rec} /> : <AgentFixed agent={rec.agent} />)}
             {/* the chat box's model with its effort, and how much the agent may do before asking (item 80) */}
-            <SessionModel rec={rec} options={ss.models[rec.id]} note={ss.notes[rec.id]} />
-            {(modesOf(rec.agent).length > 0 || takesFiles) && <SessionApproval rec={rec} />}
+            {chips.model && <SessionModel rec={rec} options={ss.models[rec.id]} note={ss.notes[rec.id]} />}
+            {(modesOf(rec.agent).length > 0 || takesFiles) && <SessionApproval rec={rec} modes={chips.modes} />}
             {/* Helpers, beside the approval level: only in a lane's chat with a folder of its own (item 102e) */}
             <HelpersSwitch rec={rec} />
           </>
@@ -524,11 +526,12 @@ function LiveFoot({ rec }: { rec: SessionRec }) {
  *  whose menu lists the modes manut offers for the agent (never one that skips approvals or lifts the sandbox), and
  *  under them Kit's dial for the session's project, the same setting as the Code page's (code/KitPanel.tsx). An agent
  *  with no presets shows the dial's level. */
-function SessionApproval({ rec }: { rec: SessionRec }) {
+function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; modes?: boolean }) {
   const ss = useSessions();
   const live = rec.status === "running";
   const cur = ss.live[rec.id]?.mode ?? rec.mode;
-  const modes = modesOf(rec.agent);
+  // the owner's box (item 251c) lists no mode of the agent's own: its button says the dial's level, as an agent with no presets does
+  const modes = showModes ? modesOf(rec.agent) : [];
   // the agent's own setting, when it asks for nothing or reaches the whole disk: said where the mode is
   const own = ownSetting({ ...ss.live[rec.id], mode: cur });
   const project = useKitProject(rec.cwd);
@@ -814,6 +817,8 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
       efforts={efforts}
       effort={effort}
       onEffort={(v) => getSessions().setEffort(rec.id, v)}
+      // this chat's thread can open the menu from its slow-model line (chat/box/askModel.ts)
+      chat={getSessions().chatKey(rec.id) ?? undefined}
       // the effort card's one-click Ultrathink row is Claude Code's keyword, so only its chats offer it (item 132)
       ultrathink={rec.agent === "claude"}
       empty={live ? tr("ss.loadingModels") : tr("ss.agentNotRunning", { agent: label })}

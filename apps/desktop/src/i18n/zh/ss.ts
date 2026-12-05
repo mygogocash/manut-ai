@@ -120,7 +120,7 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.newConversation": "没有找到之前的对话，已在这里开始新对话。",
   "ss.turnEndedReloading": "这一轮在 Manut AI 重新加载时结束，因此它的其他后续步骤可能没有运行。",
   "ss.mcpDiffers": "未在此泳道中启动：{names}。泳道的 .mcp.json 条目与你在项目文件夹中批准的不同。",
-  "ss.mcpLaneFiles": "未在此泳道中启动：{names}。它会运行泳道自己文件夹中的文件，而泳道的智能体可以修改这些文件。在你项目文件夹的聊天中它会启动。",
+  "ss.mcpLaneFiles": "未在此泳道中启动：{names}。它可能会运行泳道自己文件夹中的文件，而泳道的智能体可以修改这些文件。在你项目文件夹的聊天中它会启动。",
   "ss.notes.read": "已读取此项目的 {names}。",
   "ss.notes.left": "未读取：{items}。",
   "ss.notes.more": "另外 {n} 个",

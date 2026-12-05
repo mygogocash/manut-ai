@@ -1,31 +1,20 @@
 import { useStore } from "../state/store";
 import { t } from "../i18n";
 import { slots } from "../features";
-import { CloseIcon, IconButton } from "../ui";
-import { PageBack } from "./PageBack";
+import { SettingsWindow } from "../settings/window/SettingsWindow";
 
-/** Main column while `ui.view === "settings"`: a header plus the `settings` slot (or a plain note). */
+/** While `ui.view === "settings"`: the Settings window, over the app (item 326), holding the `settings` slot (or a plain note).
+ *  The place the person came from stays drawn behind it (App.tsx), and closing the window returns to it. */
 export function SettingsView() {
   const s = useStore();
   const Settings = slots.settings;
   return (
-    <>
-      <header className="head" data-testid="header">
-        <PageBack />
-        <span className="head-title">{t("set.title")}</span>
-        <div className="head-right" data-testid="head-right">
-          <IconButton label={t("set.close")} onClick={() => s.closeSettings()}>
-            <CloseIcon />
-          </IconButton>
-        </div>
-      </header>
-      <div className="settings-body" data-testid="settings">
-        {Settings ? (
-          <Settings page={s.ui.settingsPage} onClose={() => s.closeSettings()} />
-        ) : (
-          <p className="plain-note">{t("set.unavailable")}</p>
-        )}
-      </div>
-    </>
+    <SettingsWindow onClose={() => s.closeSettings()}>
+      {Settings ? (
+        <Settings page={s.ui.settingsPage} onClose={() => s.closeSettings()} />
+      ) : (
+        <p className="plain-note">{t("set.unavailable")}</p>
+      )}
+    </SettingsWindow>
   );
 }

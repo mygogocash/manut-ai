@@ -23,7 +23,6 @@ export const ORIGIN = "https://dev.manut.xyz";
 export const WRITE_OPS = [
   "chat.send",
   "chat.steer",
-  "chat.interrupt",
   "approval.respond",
   "clarify.respond",
   "chat.set_model",
@@ -54,6 +53,7 @@ export const WRITE_OPS = [
   "accounts.remove",
   "accounts.label",
   "accounts.discard",
+  "jobs.stop",
   "team.pause",
   "team.resume",
   "memory.remember",
