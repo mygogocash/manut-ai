@@ -356,13 +356,14 @@ export class TenantObject extends DurableObject {
   /// consent rather than by the owner's own pause), and new first-week questions. `answer` is a copy of the write's
   /// answer, read here only.
   private async routineEvents(tenant: string, pathname: string, answer: Response, questionsBefore: number): Promise<void> {
-    let body: { outcome?: unknown; run?: { status?: unknown; reason?: unknown } } = {};
+    let body: { outcome?: unknown; ended?: unknown; run?: { status?: unknown; reason?: unknown } } = {};
     try {
       body = (await answer.json()) as typeof body;
     } catch {
       return;
     }
-    if (pathname === "/routines/finish" && body.run?.status === "failed") await this.pushEvent(tenant, "job_failed");
+    // Only the finish that ended the run counts: a retry is answered with the same failed run and must not count again.
+    if (pathname === "/routines/finish" && body.ended === true && body.run?.status === "failed") await this.pushEvent(tenant, "job_failed");
     if (pathname === "/routines/claim" && body.outcome === "settled") {
       const { status, reason } = body.run ?? {};
       // The owner's own pauses, and a workspace an operator has not counted in yet, are not news: nothing stopped.

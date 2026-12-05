@@ -595,7 +595,9 @@ const WRITES: Readonly<Record<string, Write>> = {
     kv.put(key, ended);
     auditPutSync(kv, tenant, { actor: SYSTEM, action: "routine.ran", subject: { routineId, ...(taskId ? { taskId } : {}) },
       outcome: status, ...(reason ? { reason } : {}) }, "routine.ran");
-    return ok({ run: ended });
+    // `ended` is true only on the write that moved the run out of `running`, so a caller that counts endings (the push for
+    // a failed job) is not told twice by a retried finish.
+    return ok({ run: ended, ended: true });
   },
 
   /// `{ questionId, text, nowMs }`: the owner's answer to a first-week question, relayed by an operator. It becomes the

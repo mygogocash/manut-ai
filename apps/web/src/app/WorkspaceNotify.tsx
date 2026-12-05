@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PilotApi, WebPushSubscription } from "../api";
 import { fromBase64Url } from "@manut/remote-channel";
 import { WORKER } from "./register";
@@ -51,9 +51,12 @@ export function WorkspaceNotify({ s, api, shop, subscriber }: { s: AppStrings; a
   // Bumped by the retry action: the read depends on nothing else that changes when a connection comes back.
   const [attempt, setAttempt] = useState(0);
   const [held, setHeld] = useState(true);
+  const heldByAction = useRef(false);
 
   useEffect(() => {
     let gone = false;
+    // A retry starts the read over, so what an earlier action established no longer outranks it.
+    heldByAction.current = false;
     api.webNotify(shop).then(
       (answer) => {
         if (gone) return;
@@ -69,7 +72,8 @@ export function WorkspaceNotify({ s, api, shop, subscriber }: { s: AppStrings; a
     );
     subscriber.held().then(
       (yes) => {
-        if (!gone) setHeld(yes);
+        // A read that settles after the person's own subscribe describes the browser from before it, so it is dropped.
+        if (!gone && !heldByAction.current) setHeld(yes);
       },
       () => undefined,
     );
@@ -100,16 +104,25 @@ export function WorkspaceNotify({ s, api, shop, subscriber }: { s: AppStrings; a
           setNote(subscribed.why);
           return;
         }
-        const registered = await api.webNotifyDevice(shop, subscribed.web);
-        const after = registered.status === 200 ? readOf(registered.body) : null;
+        // The browser holds the subscription whatever the registration answer is, and a late startup read must not undo it.
+        heldByAction.current = true;
+        setHeld(true);
+        let after: Read | null = null;
+        try {
+          const registered = await api.webNotifyDevice(shop, subscribed.web);
+          after = registered.status === 200 ? readOf(registered.body) : null;
+        } catch {
+          after = null;
+        }
         if (!after) {
+          // The server may have stored the device though the answer was lost: read it again so the row says what it holds.
           setNote("failed");
+          await reconcile();
           return;
         }
         // Kept at once: with the person's switch already on, registering is what starts the pushes, so the row must say
         // so even if the write that follows fails.
         setRead(after);
-        setHeld(true);
       }
       try {
         const changed = await api.webNotifyPrefs(shop, next);

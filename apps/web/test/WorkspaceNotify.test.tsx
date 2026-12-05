@@ -17,7 +17,7 @@ const WEB: WebPushSubscription = { endpoint: "https://fcm.googleapis.com/fcm/sen
 type State = { on: boolean; web: boolean; webPush: string | null };
 
 /// The API's three notify routes over `state`, recording each call.
-function fakeApi(state: State, fail: Partial<Record<"read" | "prefs" | "device", boolean>> = {}) {
+function fakeApi(state: State, fail: Partial<Record<"read" | "prefs", boolean> & { device: boolean | "lost" }> = {}) {
   const calls: string[] = [];
   const answer = (): WebAnswer => ({ status: 200, body: { on: state.on, quietHours: { start: "22:00", end: "08:00" },
     timeZone: "Asia/Bangkok", device: { web: state.web, apns: false }, available: { webPush: state.webPush, apns: "off" },
@@ -35,6 +35,11 @@ function fakeApi(state: State, fail: Partial<Record<"read" | "prefs" | "device",
     }),
     webNotifyDevice: vi.fn(async (shop: string, web: WebPushSubscription | null) => {
       calls.push(`device ${shop} ${web?.endpoint ?? "none"}`);
+      if (fail.device === "lost") {
+        // The server stored the device and the answer never arrived.
+        state.web = web !== null;
+        throw new Error("network");
+      }
       if (fail.device) return { status: 400, body: { error: "invalid_request" } };
       state.web = web !== null;
       return answer();
@@ -145,6 +150,29 @@ describe("the workspace notifications row", () => {
     await screen.findByText(s.notify.failed);
     // The device is registered and the person's switch was already on, so pushes flow: the row must not say Off.
     expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(calls.filter((c) => c.startsWith("read"))).toHaveLength(2);
+  });
+
+  it("keeps a subscription the person just made when the startup read of it settles late with no", async () => {
+    const { api } = fakeApi({ on: true, web: false, webPush: KEY });
+    let settle: (yes: boolean) => void = () => undefined;
+    const sub = { ...subscriber(), held: vi.fn(() => new Promise<boolean>((resolve) => (settle = resolve))) };
+    show(api, sub);
+    await screen.findByText(s.notify.quiet("22:00", "08:00"));
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("true"));
+    settle(false);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows what the server holds when the registration was stored but its answer was lost", async () => {
+    const { api, calls } = fakeApi({ on: true, web: false, webPush: KEY }, { device: "lost" });
+    show(api, subscriber());
+    await screen.findByText(s.notify.quiet("22:00", "08:00"));
+    fireEvent.click(toggle());
+    await screen.findByText(s.notify.failed);
+    await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("true"));
     expect(calls.filter((c) => c.startsWith("read"))).toHaveLength(2);
   });
 

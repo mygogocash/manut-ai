@@ -221,14 +221,18 @@ export async function sendPending(storage: DurableObjectStorage, env: PushEnv, n
       if (count === 0 || !mayHear(kv, tenant, key, registration.person, clock())) continue;
       let webGone = false;
       let apnsGone = false;
-      if (web !== null && registration.web) {
+      // The target is read again with the person's settings: a device that dropped only its Web Push while an earlier send
+      // was out keeps its registration, so `mayHear` alone would still let the cached address through.
+      if (web !== null && registration.web && kv.get<Registration>(key)?.web?.endpoint === registration.web.endpoint) {
         const sealed = await encryptPayload(registration.web, new TextEncoder().encode(workspacePayload(count)));
         if (sealed !== null) {
           webGone = (await sendWebPush(web, registration.web.endpoint, fetchImpl, { topic: WORKSPACE_TOPIC, sealed })) === "gone";
         }
       }
       // The web request may have taken a while: ask again before the phone's.
-      if (apns !== null && registration.apns && mayHear(kv, tenant, key, registration.person, clock())) {
+      const apnsNow = kv.get<Registration>(key)?.apns;
+      if (apns !== null && registration.apns && apnsNow?.token === registration.apns.token && apnsNow.env === registration.apns.env &&
+          mayHear(kv, tenant, key, registration.person, clock())) {
         if (bearer === undefined) bearer = await providerToken(env, apns.keyId);
         if (bearer !== null) {
           const outcome = await sendApns(workspaceAlertRequest(apns, registration.apns, bearer, nowSeconds, count), fetchImpl);

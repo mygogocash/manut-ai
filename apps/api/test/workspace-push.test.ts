@@ -422,6 +422,28 @@ describe("a send that waits on the network", () => {
     expect(urls).toHaveLength(1);
   });
 
+  it("does not send to a Web Push address a device dropped while an earlier one was being sent to", async () => {
+    const { shop } = await workspace();
+    await event(shop, "approval");
+    const urls: string[] = [];
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (instance, state) => {
+      const env = (instance as unknown as { env: Parameters<typeof sendPending>[1] }).env;
+      const fetchImpl = (async (input: RequestInfo | URL) => {
+        urls.push(new Request(input).url);
+        // The other person's device turns off only its Web Push; the registration itself stays.
+        for (const [key, registration] of [...state.storage.kv.list<{ web?: { endpoint: string } }>({ prefix: "wpush:dev:" })]) {
+          if (registration.web?.endpoint !== urls[0]) {
+            const { web: _dropped, ...rest } = registration;
+            state.storage.kv.put(key, rest);
+          }
+        }
+        return new Response(null, { status: 201 });
+      }) as typeof fetch;
+      await sendPending(state.storage, env, Date.now(), fetchImpl);
+    });
+    expect(urls).toHaveLength(1);
+  });
+
   it("checks quiet hours at the moment of each send, not at the moment the alarm began", async () => {
     const { shop, owner, helper } = await workspace();
     const quiet = { start: "22:00", end: "08:00" };
@@ -549,6 +571,11 @@ describe("where events come from", () => {
     const failed = await routines(tenant, "/routines/finish", { routineId: routine.id, instant: now + 1000, status: "failed",
       reason: "model_down", nowMs: now });
     expect(failed.status).toBe(200);
+    expect(await pending(tenant)).toEqual({ question: 1, routine_stopped: 1, job_failed: 1 });
+    // A retried finish is answered with the same failed run and is not a second failure.
+    const retried = await routines(tenant, "/routines/finish", { routineId: routine.id, instant: now + 1000, status: "failed",
+      reason: "model_down", nowMs: now });
+    expect(retried.status).toBe(200);
     expect(await pending(tenant)).toEqual({ question: 1, routine_stopped: 1, job_failed: 1 });
     // The owner's own pause is a choice, not news.
     expect((await routines(tenant, "/routines/pause", { routineId: routine.id })).status).toBe(200);
