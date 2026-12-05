@@ -3,8 +3,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { usePlatform } from "./term-find-helpers";
 import { chatOpen, openChat, shortcutsPage, startDone, settingsFromMenu, openMore } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);

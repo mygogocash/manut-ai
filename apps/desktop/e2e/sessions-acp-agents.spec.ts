@@ -8,6 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { INSTALL } from "../src/sessions/agents";
+import { MOCK_PORT } from "./mockPort";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
@@ -17,7 +18,7 @@ const shellList: { id: string; install: string }[] = JSON.parse(readFileSync(new
 /** An agent's install line: a built-in's, or its row's in the shell's list (0.2.8's text for the five). */
 const install = (a: string) => (INSTALL as Record<string, string>)[a] ?? shellList.find((r) => r.id === a)!.install;
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string): Promise<void> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);

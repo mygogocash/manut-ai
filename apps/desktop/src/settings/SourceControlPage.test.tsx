@@ -6,8 +6,9 @@ import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../i18n";
 import { readTools, type SourceTools } from "../code/source";
 import { accountNames, SourceControlView } from "./SourceControlPage";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
 const noop = () => {};
 
 const ALL: SourceTools = readTools({

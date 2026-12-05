@@ -5,8 +5,9 @@
 // cell where that syllable was then drawn and hid it, and jumped two cells right on the next keystroke.
 import { expect, test, type Page } from "@playwright/test";
 import { openCode, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 test.use({ colorScheme: "dark", viewport: { width: 1280, height: 820 } });
 

@@ -9,11 +9,11 @@ import { EMPTY_SHOP, type ShopProfile } from "./shop";
 import type { FlowState, Making, Screen } from "./flow";
 import { Onboarding, OnboardingView } from "./Onboarding";
 import { HomePage } from "../pages/HomePage";
+import { withoutTags } from "../withoutTags";
 
 /** The text a person would read: tags and attribute values removed, entities decoded where tests compare them. */
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")

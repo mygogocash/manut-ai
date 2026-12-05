@@ -21,6 +21,7 @@ it is named for the device's role, not one platform.
 | `src/keychain.ts` | The vault the shared client asks for, over the plugin's one Keychain item, in the desktop's record format |
 | `src/nativePush.ts` | The shared client's `NativePush` over the push plugin: the device token and the Live Activity's tokens for the Mac, and the app's own activity on iOS 17.0 and 17.1 |
 | `src/grantFloor.ts` | Work at most (start a chat, send) where the Mac gives it, never Terminal, Manage or what stays on the machine (item 342, Gate G4), at the one road every request takes |
+| `src/api.ts` | The page's side of the API plugin (item 341a): `request`, `clear` and `signedIn`, the web app's `/v1/web/*` contract with no host, header or cookie in the page; wired into the screens by items 336 and 342 |
 | `src/passkeys.ts` | The passkey seam that item 243 fills |
 | `src/strings.ts` | The app's words, and the pages' few words about a browser or a tab said for the app |
 | `src/tour.ts` | The Simulator tour's taps (pairing, Practice, the sheet, the chat, the drawer, Needs you, More) and its Live Activity stops (a build made with `VITE_PHONE_TOUR=1` only) |
@@ -28,6 +29,7 @@ it is named for the device's role, not one platform.
 | `src-tauri/` | The Tauri shell: `tauri.conf.json` (the content policy, iOS 17), `capabilities/default.json`, and `gen/apple`, the Xcode project, with its `Info.plist`, entitlements and icon set |
 | `src-tauri/vault/` | The Keychain plugin: the crate (`src`, `build.rs`, `permissions`), its Swift plugin (`ios`) and the Keychain logic as a Swift package of its own (`core`), tested on any Mac |
 | `src-tauri/push/` | The push plugin (items 241 and 242), laid out as the vault is: Apple's registration and ActivityKit's tokens in its Swift plugin (`ios`), and PushCore (`core`), the activity's content, words and token forms, which the widget extension links too |
+| `src-tauri/api/` | The API plugin (item 341a, `docs/decisions/341a-phone-api.md`), laid out as the vault is: the crate checks the build's `VITE_API_ORIGIN` and hands it to the Swift plugin (`ios`), and ApiCore (`core`) holds which requests may leave the phone, the cookie jar the page never sees, its Keychain item (`xyz.manut.ios.api`) and the URLSession that follows no redirect |
 | `src-tauri/gen/apple/ManutActivity/` | The Live Activity's widget extension (`co.gogocash.gogocode.liveactivity`): its Lock Screen and Dynamic Island layouts |
 | `src-tauri/gen/apple/LiveWords/` | The activity's words in the app's four languages, written from the dictionaries by `test/liveWords.test.ts` (`UPDATE_LIVE_WORDS=1`) |
 | `scripts/ios-sim.mjs` | Builds for the Simulator, runs the app, the spikes or the tour there, and keeps screenshots |
@@ -40,6 +42,7 @@ pnpm --filter @manut/phone test                              # vitest, in jsdom
 pnpm --filter @manut/phone typecheck
 (cd apps/phone/src-tauri/vault/core && swift test)          # the Keychain logic, against a stand-in Keychain
 (cd apps/phone/src-tauri/push/core && swift test)           # the Live Activity's content, words and token forms
+(cd apps/phone/src-tauri/api/core && swift test)            # the API pipe's rules, cookie jar and URLSession, offline
 node apps/phone/scripts/ios-sim.mjs --tour                   # build, run in the iPhone Simulator, screenshot each stop
 node apps/phone/scripts/ios-sim.mjs --tour --no-build --device "iPad Air 11-inch (M4)"
 node apps/phone/scripts/ios-sim.mjs --spike                  # the spikes, in the Simulator's web view
