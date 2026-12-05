@@ -52,6 +52,8 @@ export const card = {
   "card.answeredElsewhere": "Answered elsewhere",
   "card.notAnswered": "Not answered",
   "card.notTaken": "it was not taken",
+  // item 216: an answer the core decided whose delivery to the agent failed; it is never sent again
+  "card.notDelivered": "Decided, but it did not reach the agent. Stop the turn to go on",
   "card.answeredWith": "Answered: {answer}",
   // an ask from one of several shops: a note passed on with it, and a helper asking the owner (the People board)
   "card.passedBy": "Passed on by {name}",

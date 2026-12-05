@@ -381,7 +381,7 @@ describe("the memory page's words", () => {
     expect(memoryWords.waitingLabel).toBe("Waiting for your OK: not used until you confirm");
     expect([memoryWords.confirm, memoryWords.correct, memoryWords.forget, memoryWords.remember, memoryWords.notConfirmed])
       .toEqual(["It's true", "Correct", "Forget", "Remember", "Not confirmed"]);
-    expect(memoryWords.tellTitle).toBe("Tell Buddy something to remember");
+    expect(memoryWords.tellTitle).toBe("Tell Manut something to remember");
     expect(memoryWords.tellHelp(0)).toBe("0 of 280 characters. The team uses it as soon as you save it.");
     expect(memoryWords.forgottenNote(1)).toBe(
       "1 text was forgotten. Only a fingerprint of it is kept, so the team does not learn it again.");
@@ -716,6 +716,8 @@ describe("the People page's words", () => {
     expect(said(409, "already_invited")).toBe(
       "That account already has an invite waiting. Send its link, or cancel it first.");
     expect(said(409, "already_helper")).toBe("That person is already a helper.");
+    expect(said(409, "helper_limit")).toBe(
+      "A shop can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first.");
     expect(said(400, "bad_identity")).toBe("Write a LINE ID, or an email address like name@example.com.");
     expect(said(400, "invalid_request")).toBe("Write a name of 1 to 80 characters, and a LINE ID or an email address.");
     expect(said(404, "unknown_invite")).toBe("That invite is already gone. The list was refreshed.");
@@ -871,6 +873,12 @@ describe("the audit log's words for the owner's people and for browser control",
     expect(said({ actor: op, action: "away.cleared", subject: { helperId: "helper-1" } })).toBe("ops@manut.test ended the cover.");
     expect(said({ actor: helper, action: "request.passed_on", subject: { requestId: "req_1", taskId: "t1" } }))
       .toBe("Helper helper-1 passed a request on to Fon.");
+    // What the owner lets one helper see (item 237i): one entry per switch, said as the People board says it.
+    const own = { kind: "owner" as const, id: "acct-1" };
+    expect(said({ actor: own, action: "helper.access_granted", subject: { helperId: "helper-1", access: "sales" } }))
+      .toMatch(/let a helper see sales and the AI budget\.$/);
+    expect(said({ actor: own, action: "helper.access_revoked", subject: { helperId: "helper-1", access: "chats" } }))
+      .toMatch(/stopped a helper seeing customer chats and orders\.$/);
   });
 
   it("names a helper, a removed helper and an invite by what the owner called them, once the people list knows them", () => {
@@ -1437,6 +1445,8 @@ describe("the audit log's words for the owner's Connections", () => {
     expect(said({ actor: shopSession, action: "signin.members_changed", subject: { signInId: "s1" } }))
       .toBe("Fon (the shop's own session) changed who may use a site sign-in.");
     expect(said({ actor: owner, action: "signin.members_changed" })).not.toContain("signin.members_changed");
+    expect(said({ actor: owner, action: "signin.renamed", subject: { signInId: "s1" } }))
+      .toBe("Fon (linked account owner-1) renamed a site sign-in.");
   });
 });
 

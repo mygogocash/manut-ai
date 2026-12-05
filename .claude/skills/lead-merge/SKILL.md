@@ -132,6 +132,23 @@ whole Rust suite, one cargo at a time (a second time by itself when the first ru
 at a time. It does not run the browser specs: run the Playwright specs for any menu, Settings page, chat box or lane's
 life the item changed (`apps/desktop`, `pnpm exec playwright test e2e/<spec>`). Then finish without `--ci`.
 
+## 2a. CodeRabbit reviews, the lead builds (4 Dec 2026)
+
+The owner, 4 Dec 2026: "for code reviewer please use coderabbit to do it so we can focus on building". The lead no longer
+reviews an item itself or sends a review agent. When a helper reports, the lead appends the item's queue line
+(`<worktree>:<pr>:<item>:<title>`) to `/tmp/lead-cc/cr-wait.txt` and starts the next item. `scripts/cr-sweep.sh`, run
+detached, takes it from there every 3 minutes:
+
+- `scripts/cr-state.sh <pr> --ask` reads CodeRabbit's word: `none` (it asks `@coderabbitai review` once a head, since
+  CodeRabbit skips drafts), `pending`, `clean`, or `open <n>` unresolved threads of CodeRabbit's.
+- `clean`: the entry moves to the merge queue with a merge message, and the queue merges it on green CI.
+- `open <n>`: one Sonnet helper starts in the item's worktree with `scripts/cr-fix-brief.md`, fixes the real findings
+  with tests, answers the rest on their threads, resolves them and asks CodeRabbit again. A worktree that already has a
+  helper in it is left until that helper ends.
+
+The lead still reads the diff itself where CodeRabbit cannot judge: a change to `packages/approval-core`'s rules, to how
+a secret is kept, or to what is allowed to send, post, pay or delete.
+
 ## 3. Merge, mark, push, clean up
 
 1. Write the merge message to a file (what it does for a person, the safety rule if it has one, what the lead checked,

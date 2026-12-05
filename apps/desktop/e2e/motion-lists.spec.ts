@@ -7,7 +7,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen } from "./start";
+import { chatOpen, openHistory } from "./start";
 import { ARRIVING_MS } from "../src/lib/firstPaint";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
@@ -144,7 +144,7 @@ test.describe("lists arrive once", () => {
     await page.getByTestId("menu-team").click();
     await expect(page.locator('[data-testid="page-team"] li.tli').first()).toBeVisible();
     await still(page);
-    await page.getByTestId("menu-history").click();
+    await openHistory(page);
     await expect(page.getByTestId("page-history")).toBeVisible();
     await still(page);
     await page.getByTestId("menu-team").click();
@@ -165,7 +165,7 @@ test.describe("lists arrive once", () => {
     await expect(page.getByTestId("page-home")).toBeVisible();
     await still(page);
     const home = page.getByTestId("page-home");
-    await page.getByTestId("home-ask").fill("hello");
+    await page.getByTestId("home-box").getByTestId("composer").fill("hello");
     await page.getByTestId("home-mode-pick").click().catch(() => {});
     await page.getByTestId("home-mode-chat").click().catch(() => {});
     // the mode menu (ModePicker.tsx) rises and fades on its own; what is measured is that Home does not rise again. A
@@ -214,6 +214,8 @@ test.describe("lists arrive once", () => {
     for (const at of ["start", "middle", "end"] as const) for (const r of home[at]) expect(r.y, `a Home ask never moves (${at})`).toBe(0);
     expect(home.start[0]!.opacity, "it starts out of sight").toBeLessThan(0.1);
     expect(home.end[0]!.opacity).toBe(1);
+    // New chat, pressed, takes its lit ground in the controls' short transition (item 323), which the frozen clock holds too
+    await release(page.getByTestId("sidebar"));
     await still(page);
     await page.getByTestId("menu-needs").click();
     await expect(page.getByTestId("needs-row").first()).toBeVisible();
@@ -230,8 +232,10 @@ test.describe("lists arrive once", () => {
     await expect(page.getByTestId("page-home")).toBeVisible();
     const home = await frames(page, "page-home", ".rows > li", "home-none-light");
     if (home.start.length) for (const r of home.start) expect(r.opacity).toBeLessThan(0.1);
+    // New chat's lit ground, held by the frozen clock as in the test above
+    await release(page.getByTestId("sidebar"));
     await still(page);
-    await page.getByTestId("menu-history").click();
+    await openHistory(page);
     await expect(page.getByTestId("page-history")).toBeVisible();
     await expect(page.getByTestId("history-row").first()).toBeVisible();
     const hist = await frames(page, "page-history", ".hist-li", "history-light");

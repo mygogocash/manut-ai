@@ -12,6 +12,7 @@ import "../accounts/accounts.css";
 import { AgentMark } from "../../sessions/AgentMark";
 import { getHost } from "../../sessions/host";
 import { getSessions } from "../../sessions/sessions";
+import { setProviderSignin } from "../../sessions/providerSignins";
 import { asksFirst, installLine } from "../../sessions/agents";
 import { isAppStore } from "../../appStore";
 import { Toggle } from "../../pages/kit";
@@ -71,6 +72,8 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
         if (!v.signin || !v.found || !signinAgent(v.id) || !host.providerSignin) continue;
         const s = await host.providerSignin(v.id).catch(() => null);
         if (s) setSignins((cur) => ({ ...cur, [v.id]: s }));
+        // the + menu shows the same read as "Not signed in" (item 260), so it does not ask the program again
+        setProviderSignin(v.id, s);
       }
     } catch (e) {
       setErr(errorText(e, ""));

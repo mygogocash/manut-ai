@@ -22,7 +22,7 @@
   align-items: center;
   gap: 8px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .prs-stack-btns {
   display: flex;
@@ -45,7 +45,7 @@
 }
 .prs-stack-ask pre {
   font-family: var(--aui-font-mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

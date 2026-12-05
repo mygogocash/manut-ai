@@ -14,23 +14,23 @@
 .kitp .mut {
   margin: 0;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 /* The desktop's own: the level's line and the line under it start where the rows' words do. */
 .kitp .lv,
 .kitp > .mut {
   margin: 0;
   padding: 0 10px;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .kitp .mono {
   font-family: var(--aui-font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   overflow-wrap: anywhere;
 }
 .kitp .lk {
   position: relative;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--aui-muted);
   text-decoration: underline;
@@ -60,7 +60,7 @@
   min-height: 44px;
   padding: 6px 10px;
   border-radius: var(--rad);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--aui-muted);
   text-align: center;
@@ -84,7 +84,7 @@
   border: 1px solid var(--line);
   border-radius: var(--rad-lg);
   background: var(--aui-subtle);
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 .kitp .banner.warn {
   border-color: transparent;
@@ -118,7 +118,7 @@
   background: var(--aui-surface);
   color: var(--ink);
   font-family: var(--aui-font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
 }
 
 /* Kit's lanes (Lanes.tsx): the canvas's Lanes band. A row is one lane: its title, who works on it, the branch Kit made for
@@ -135,14 +135,19 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
-.kitp .lane .tag.mono {
+/* The branch is quiet code text (Lanes.tsx `BranchName`, item 328) and gives way with an ellipsis; the state's tag is the UI kit's. */
+.kitp .lane .lane-branch {
   max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--aui-font-mono);
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
 }
-.kitp .lane .tag .when {
+.kitp .lane .k-tag .when {
   font-weight: 400;
 }
 .kitp .lane .lline {
@@ -174,7 +179,7 @@
   padding: 0 10px 4px 28px;
   list-style: disc;
   font-family: var(--aui-font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--aui-muted);
 }
 
@@ -183,12 +188,12 @@
    scale of the card's other lines (chat/cards/cards.css). */
 .card-kit-say {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-14);
   color: var(--ink);
 }
 .card-kit-key {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--danger);
 }
@@ -232,7 +237,7 @@
 .kitp .kitm-pair h4,
 .kitp .kitm-pair h5 {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   font-weight: 600;
 }
 .kitp .kitm-pair h5 {
@@ -267,7 +272,7 @@
   border: 1px solid var(--line);
   border-radius: var(--rad-lg);
   background: var(--aui-subtle);
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
 }
 .kitp .bb p {
   margin: 0;
@@ -321,7 +326,7 @@
 }
 .kitp .lane .lane-pin {
   color: var(--aui-muted);
-  font-size: 9px;
+  font-size: var(--fs-9);
 }
 .kitp .lane.settled {
   opacity: 0.7;
@@ -338,33 +343,34 @@
 .kitp .lane-away-word {
   display: block;
   padding: 4px 10px 0;
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 
 /* Why Open in <editor> failed (item 107): one quiet line in the app's own words, under the lane or at the top of the page. */
 .kitp .lane .lane-editor-why {
   display: block;
   padding: 6px 10px 2px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .kitp .kit-editor-why {
   margin: 0;
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 
 /* The Board keeps the list's row and one mark, wrapping its parts within a scrollable column. */
-.kitp .lane-views { display: inline-flex; gap: 8px; margin-left: auto; margin-right: 14px; }
-.kitp .lane-views [aria-pressed="true"] { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+/* the List and Board choice is a pair of the kit's chips (Lanes.tsx), which draw the chosen one filled; this only places the pair */
+.kitp .lane-views { display: inline-flex; gap: 6px; margin-left: auto; margin-right: 14px; }
 .kitp .lane-board { display: flex; gap: 12px; overflow-x: auto; align-items: flex-start; padding: 4px 2px 12px; margin-bottom: 10px; }
 .kitp .lane-column { flex: 0 0 280px; min-width: 0; }
-.kitp .lane-column h3 { font-size: 12px; font-weight: 600; margin: 0; padding: 8px 10px; }
+.kitp .lane-column h3 { font-size: var(--fs-12); font-weight: 600; margin: 0; padding: 8px 10px; }
 .kitp .lane-column .lane { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; padding-bottom: 6px; }
 .kitp .lane-column .rowl { flex-wrap: wrap; gap: 6px; text-align: left; }
 .kitp .lane-column .rowl .l1 { flex: 1 0 100%; white-space: normal; overflow-wrap: anywhere; }
 .kitp .lane-column .who { width: 100%; }
-.kitp .lane-column .tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.kitp .lane-column .k-tag, .kitp .lane-column .lane-branch { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .kitp .lane-column .lline { overflow-wrap: anywhere; }
-.kitp .lane-board-empty { font-size: 12px; padding: 0 10px; }
+.kitp .lane-board-empty { font-size: var(--fs-12); padding: 0 10px; }
+/* The owner's view of Kit's work is cards since item 328: room.css draws them. */

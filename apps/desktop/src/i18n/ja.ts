@@ -42,6 +42,7 @@ import { dw } from "./ja/dw";
 import { editor } from "./ja/editor";
 import { ef } from "./ja/ef";
 import { ew } from "./ja/ew";
+import { face } from "./ja/face";
 import { failed } from "./ja/failed";
 import { fb } from "./ja/fb";
 import { files } from "./ja/files";
@@ -104,6 +105,7 @@ import { paste } from "./ja/paste";
 import { pause } from "./ja/pause";
 import { peer } from "./ja/peer";
 import { people } from "./ja/people";
+import { phone } from "./ja/phone";
 import { pl } from "./ja/pl";
 import { plan } from "./ja/plan";
 import { plans } from "./ja/plans";
@@ -122,6 +124,7 @@ import { risk } from "./ja/risk";
 import { rm } from "./ja/rm";
 import { rn } from "./ja/rn";
 import { role } from "./ja/role";
+import { room } from "./ja/room";
 import { routines } from "./ja/routines";
 import { row } from "./ja/row";
 import { rp } from "./ja/rp";
@@ -151,6 +154,7 @@ import { src } from "./ja/src";
 import { ss } from "./ja/ss";
 import { st } from "./ja/st";
 import { stash } from "./ja/stash";
+import { states } from "./ja/states";
 import { sub } from "./ja/sub";
 import { suggest } from "./ja/suggest";
 import { tailscale } from "./ja/tailscale";
@@ -178,6 +182,7 @@ import { vault } from "./ja/vault";
 import { voice } from "./ja/voice";
 import { watch } from "./ja/watch";
 import { wf } from "./ja/wf";
+import { wfform } from "./ja/wfform";
 import { win } from "./ja/win";
 import { worktrees } from "./ja/worktrees";
 import { zone } from "./ja/zone";
@@ -225,6 +230,7 @@ export const ja: Record<Key, string> = {
   ...editor,
   ...ef,
   ...ew,
+  ...face,
   ...failed,
   ...fb,
   ...files,
@@ -287,6 +293,7 @@ export const ja: Record<Key, string> = {
   ...pause,
   ...peer,
   ...people,
+  ...phone,
   ...pl,
   ...plan,
   ...plans,
@@ -305,6 +312,7 @@ export const ja: Record<Key, string> = {
   ...rm,
   ...rn,
   ...role,
+  ...room,
   ...routines,
   ...row,
   ...rp,
@@ -334,6 +342,7 @@ export const ja: Record<Key, string> = {
   ...ss,
   ...st,
   ...stash,
+  ...states,
   ...sub,
   ...suggest,
   ...tailscale,
@@ -361,6 +370,7 @@ export const ja: Record<Key, string> = {
   ...voice,
   ...watch,
   ...wf,
+  ...wfform,
   ...win,
   ...worktrees,
   ...zone,
