@@ -32,7 +32,7 @@ function filesUnder(dir: string): string[] {
 function importsOf(text: string): string[] {
   const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
   const found: string[] = [];
-  for (const m of code.matchAll(/\b(?:import|export)\s[^"'`;]*?\bfrom\s*["']([^"']+)["']/g)) found.push(m[1]!);
+  for (const m of code.matchAll(/\b(?:import|export)(?![\w$])[^"'`;]*?\bfrom\s*["']([^"']+)["']/g)) found.push(m[1]!);
   for (const m of code.matchAll(/\bimport\s*["']([^"']+)["']/g)) found.push(m[1]!);
   for (const m of code.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) found.push(m[1]!);
   for (const m of code.matchAll(/@import\s+(?:url\()?\s*["']?([^"')\s;]+)/g)) found.push(m[1]!);
@@ -60,8 +60,12 @@ describe("importsOf", () => {
       '// import g from "g";',
       "/* import h from 'h'; */",
       'import type {\n  I,\n} from "i";',
+      'export*from"j";',
+      'import{k}from"k";',
+      'export{l}from"l";',
+      "const exports = 1; exports from_x;",
     ].join("\n");
-    expect(importsOf(text).sort()).toEqual(["./c", "./d.css", "@x/b/sub", "a", "e", "f.css", "i"]);
+    expect(importsOf(text).sort()).toEqual(["./c", "./d.css", "@x/b/sub", "a", "e", "f.css", "i", "j", "k", "l"]);
   });
 });
 
