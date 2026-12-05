@@ -25,7 +25,8 @@ screenshots of anything a person sees in `@STATE@/shots/@ITEM@/` and list them i
 
 Commit and push as you go (a usage limit may stop you; pushed work is kept). Before the pull request, merge every branch
 you are stacked on again, then `origin/alpha`. From the worktree:
-`.claude/skills/lead-merge/scripts/open-pr.sh @BRANCH@ - "@TITLE@" <body file>`; the body says what it is stacked on and
+`.claude/skills/lead-merge/scripts/open-pr.sh @BRANCH@ <issue number> "@TITLE@" <body file>`
+(the issue number is in your brief; pass `-` only when the brief names none, and say so in your report); the body says what it is stacked on and
 lists what is done, what is left and what needs the owner. Then wait for CI with
 `.claude/skills/lead-merge/scripts/ci-wait.sh @BRANCH@` and ask CodeRabbit again after later pushes. Do not merge.
 

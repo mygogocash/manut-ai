@@ -57,7 +57,7 @@ if [ "${LAUNCH_SKIP_INSTALL:-}" != 1 ]; then
   ( cd "$wt" && pnpm install --frozen-lockfile --prefer-offline > /dev/null 2>&1 ) || { echo "$item: install failed in $wt: helper not started"; exit 1; }
 fi
 stack=$LEAD_STATE/briefs/.stack-$item.$$
-mkdir -p -m 700 "$LEAD_STATE" "$LEAD_STATE/briefs" "$LEAD_STATE/shots/$item"
+safe_dirs "$LEAD_STATE" "$LEAD_STATE/briefs" "$LEAD_STATE/shots/$item"
 if [ -n "$bases" ]; then
   {
     echo "## Stacked on unmerged pull requests"

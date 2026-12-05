@@ -4,7 +4,7 @@
 // Run alone: node --test <this file>
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, statSync, symlinkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -71,6 +71,27 @@ describe("pending-stacks.sh", () => {
   });
 });
 
+describe("pending-stacks.sh, record edges", () => {
+  it("queues a last record that has no newline", () => {
+    const w = world("pending-nonl");
+    w.setState(501, "MERGED");
+    w.put("pending-stacks.txt", "501|/wt/a:520:336:a");
+    run(script("pending-stacks.sh"), [], w.env);
+    assert.deepEqual(w.lines("cr-wait.txt"), ["/wt/a:520:336:a"]);
+    assert.deepEqual(w.lines("pending-stacks.txt"), []);
+  });
+
+  it("keeps the line, and does not say queued, when the append fails", () => {
+    const w = world("pending-append");
+    w.setState(501, "MERGED");
+    w.put("pending-stacks.txt", "501|/wt/a:520:336:a\n");
+    mkdirSync(join(w.state, "cr-wait.txt"));
+    const r = run(script("pending-stacks.sh"), [], w.env);
+    assert.doesNotMatch(r.out, /queued: /);
+    assert.deepEqual(w.lines("pending-stacks.txt"), ["501|/wt/a:520:336:a"]);
+  });
+});
+
 describe("done-check.sh", () => {
   /** A stand-in helper: a script named claude run as `claude -p ...` with its working folder in `cwd`. */
   function helper(w, cwd, ...extra) {
@@ -116,6 +137,27 @@ describe("done-check.sh", () => {
     } finally { other.kill(); resumed.kill(); }
   });
 
+  it("counts a final pull request line with no newline", () => {
+    const w = world("done-nonl");
+    w.put("mine.txt", "456"); w.setState(456, "OPEN");
+    const r = run(script("done-check.sh"), [], w.env);
+    assert.equal(r.status, 1);
+    assert.match(r.out, /open: #456/);
+  });
+
+  it("finds a helper whose listed worktree path ends in a slash", async () => {
+    const w = world("done-slash");
+    w.put("mine.txt", "501\n"); w.setState(501, "MERGED");
+    w.put("mine-worktrees.txt", "/somewhere/cc-item343-pins/\n");
+    const h = helper(w, join(w.home, "cc-item343-pins"));
+    try {
+      await ready();
+      const r = run(script("done-check.sh"), [], w.env);
+      assert.equal(r.status, 1, r.out);
+      assert.match(r.out, /running: cc-item343-pins/);
+    } finally { h.kill(); }
+  });
+
   it("is never DONE with no pull requests listed", () => {
     const w = world("done-empty");
     const r = run(script("done-check.sh"), [], w.env);
@@ -142,6 +184,25 @@ describe("heartbeat.sh", () => {
     assert.match(r.out, /#501 OPEN Mobile Home/);
     assert.match(r.out, /== helpers by account/);
     assert.match(r.out, /== queue head\n503:12:queued first/);
+  });
+
+  it("matches the pull request field only, not an item id that equals another's number", () => {
+    const w = world("heartbeat-field");
+    w.put("mine.txt", "501\n"); w.setState(501, "OPEN");
+    w.put("merge-held.txt", "/wt/other:700:501:an unrelated hold\n/wt/mine:501:9:mine\n");
+    sh(join(w.bin, "sleep"), "exit 0");
+    const r = run(script("heartbeat.sh"), ["1"], w.env);
+    assert.match(r.out, /== held \(mine\)\n\/wt\/mine:501:9:mine\n== my PRs/);
+  });
+
+  it("ends early when one hold is cleared and another set between two polls", () => {
+    const w = world("heartbeat-swap");
+    w.put("mine.txt", "501\n502\n"); w.setState(501, "OPEN"); w.setState(502, "OPEN");
+    w.put("merge-held.txt", "/wt/a:501:1:first\n");
+    sh(join(w.bin, "sleep"), `d=$(dirname "$0"); n=$(cat "$d/slept" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$d/slept"
+[ $n = 2 ] && echo "/wt/b:502:2:second" > "${w.state}/merge-held.txt"; exit 0`);
+    const r = run(script("heartbeat.sh"), ["50"], w.env);
+    assert.match(r.out, /ended early/);
   });
 
   it("waits the whole time when nothing is held", () => {
@@ -242,6 +303,22 @@ echo "${w.home}/wt-$1-$2"`);
     assert.equal(r.status, 1);
     assert.match(r.out, /feat\/nope is not pushed yet/);
     assert.equal(existsSync(w.wt), false);
+  });
+
+  it("refuses a briefs folder that is a symlink, starting no helper", () => {
+    const w = repo("launch-symlink");
+    const elsewhere = join(w.home, "elsewhere"); mkdirSync(elsewhere);
+    symlinkSync(elsewhere, join(w.state, "briefs"));
+    const r = w.launch("--base", "feat/ok");
+    assert.equal(r.status, 1); assert.match(r.out, /not this user's own, mode 700/);
+    assert.equal(existsSync(join(elsewhere, "7-thing.md")), false);
+    assert.equal(existsSync(join(w.home, "claude-run.args")), false);
+  });
+
+  it("is executable in git, so the command in SKILL.md runs in a fresh checkout", () => {
+    for (const f of ["launch-helper.sh", "pending-stacks.sh", "heartbeat.sh", "done-check.sh", "watch-any.sh"]) {
+      assert.ok(statSync(script(f)).mode & 0o100, `${f} is not executable`);
+    }
   });
 
   it("needs its arguments", () => {

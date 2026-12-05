@@ -9,7 +9,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 f=$LEAD_STATE/pending-stacks.txt; [ -s "$f" ] || exit 0
 wait_file=$LEAD_STATE/cr-wait.txt
 keep=$(mktemp); merged=" "
-while IFS='|' read -r bases line; do
+# `|| [ -n "$line" ]` keeps a last record with no newline: read fails on it but has still filled the variables.
+while IFS='|' read -r bases line || [ -n "$line" ]; do
   [ -n "$line" ] || continue
   ok=1
   for b in $(echo "$bases" | tr ',' ' '); do
@@ -19,8 +20,9 @@ while IFS='|' read -r bases line; do
     if [ "$(gh pr view "$b" --repo "$REPO" --json state --jq .state 2>/dev/null)" = MERGED ]; then merged="$merged$b "; else ok=0; fi
   done
   if [ $ok = 1 ]; then
-    grep -qxF -- "$line" "$wait_file" 2>/dev/null || printf '%s\n' "$line" >> "$wait_file"
-    echo "queued: $line"
+    # A failed append keeps the line waiting, and "queued" is said only once it is in the file.
+    if grep -qxF -- "$line" "$wait_file" 2>/dev/null || printf '%s\n' "$line" >> "$wait_file"; then echo "queued: $line"
+    else printf '%s|%s\n' "$bases" "$line" >> "$keep"; echo "could not queue: $line" >&2; fi
   else
     printf '%s|%s\n' "$bases" "$line" >> "$keep"
   fi

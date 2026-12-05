@@ -2,7 +2,7 @@
 // Run alone: node --test <this file>
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -56,6 +56,22 @@ describe("launch-qa.sh", () => {
     assert.equal(w.launch("android", "/a/b").status, 2);
     assert.equal(w.launch("ios").status, 2);
     assert.equal(existsSync(join(w.home, "start.args")), false);
+  });
+
+  it("refuses a briefs folder that is a symlink, starting no helper", () => {
+    const w = world("symlink");
+    const elsewhere = join(w.home, "elsewhere"); mkdirSync(elsewhere);
+    symlinkSync(elsewhere, join(w.state, "briefs"));
+    const r = w.launch("ios", "/a/b");
+    assert.equal(r.status, 1); assert.match(r.out, /not this user's own, mode 700/);
+    assert.equal(existsSync(join(elsewhere, "qa-ios.md")), false);
+    assert.equal(existsSync(join(w.home, "claude-run.args")), false);
+  });
+
+  it("reads every page of the pull request list", () => {
+    const w = world("paginate");
+    w.launch("ios", "/a/b");
+    assert.match(readFileSync(join(w.bin, "gh.calls"), "utf8"), /--paginate/);
   });
 
   it("has a part for every area it accepts", () => {

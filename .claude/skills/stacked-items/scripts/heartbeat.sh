@@ -15,16 +15,19 @@ held() {
   local ids
   ids=$(sed 's/^#//' "$mine" 2>/dev/null | grep -E '^[0-9]+$' | paste -sd'|' -)
   [ -n "$ids" ] || return 0
-  grep -E ":($ids):" "$held_file" 2>/dev/null
+  # Only the second field is the pull request: the item id (the third) may be the same number as another pull request's.
+  awk -F: -v ids="$ids" 'BEGIN { n = split(ids, a, "|"); for (i = 1; i <= n; i++) want[a[i]] = 1 } $2 in want' "$held_file" 2>/dev/null
   return 0
 }
-count_held() { held | wc -l | tr -d ' '; }
-before=$(count_held)
+# The held pull requests by identity, so a hold cleared and another set between two polls still shows as new.
+held_ids() { held | awk -F: '{ print $2 }' | sort -u; }
+new_held() { [ -n "$(comm -13 <(printf '%s\n' "$before") <(held_ids))" ]; }
+before=$(held_ids)
 i=1
 while [ "$i" -le "$mins" ]; do
   sleep "$tick"
   [ $((i % 5)) = 0 ] && bash "$here/pending-stacks.sh"
-  [ "$(count_held)" -gt "$before" ] && { echo "(ended early: a pull request of mine is newly held)"; break; }
+  new_held && { echo "(ended early: a pull request of mine is newly held)"; break; }
   i=$((i + 1))
 done
 bash "$here/pending-stacks.sh"

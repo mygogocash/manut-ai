@@ -10,7 +10,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 mine=$LEAD_STATE/mine.txt
 if ! grep -q '[0-9]' "$mine" 2>/dev/null; then echo "no pull requests listed in $mine: not DONE"; exit 1; fi
 left=""
-while read -r p; do
+# `|| [ -n "$p" ]` keeps a last line with no newline: read fails on it but has still filled the variable.
+while read -r p || [ -n "$p" ]; do
   p=${p#\#}; [ -n "$p" ] || continue
   s=$(gh pr view "$p" --repo "$REPO" --json state --jq .state 2>/dev/null)
   [ "$s" = MERGED ] || left="$left #$p"
@@ -21,8 +22,8 @@ list=$LEAD_STATE/mine-worktrees.txt
 if [ -s "$list" ]; then
   for p in $(helper_pids); do
     cwd=$(proc_cwd "$p"); [ -n "$cwd" ] || continue
-    while read -r w; do
-      [ -n "$w" ] || continue; w=${w##*/}
+    while read -r w || [ -n "$w" ]; do
+      w=${w%/}; [ -n "$w" ] || continue; w=${w##*/}
       if in_worktree "$cwd" "$w"; then run="$run $w"; fi
     done < "$list"
   done

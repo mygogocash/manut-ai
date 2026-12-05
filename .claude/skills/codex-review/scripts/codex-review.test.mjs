@@ -2,7 +2,7 @@
 // Run alone: node --test <this file>
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -17,6 +17,7 @@ const sh = (file, body) => { writeFileSync(file, `#!/bin/bash\n${body}\n`); chmo
 function world(name, { exit = 0 } = {}) {
   const home = join(scratch, name), state = join(home, "state"), wt = join(home, "wt"), codexHome = join(home, "codex-home");
   for (const d of [state, wt, codexHome]) mkdirSync(d, { recursive: true });
+  chmodSync(state, 0o700);
   // The stand-in writes its report to the -o file, as codex does, and records the arguments, the brief and CODEX_HOME.
   sh(join(home, "codex"), `printf '%s\\n' "$@" > "${home}/args"; cat > "${home}/stdin"; echo "$CODEX_HOME" > "${home}/home"
 while [ $# -gt 0 ]; do [ "$1" = "-o" ] && echo "the report" > "$2"; shift; done; exit ${exit}`);
@@ -70,6 +71,16 @@ describe("codex-review.sh", () => {
     assert.equal(existsSync(join(w.home, "args")), false);
   });
 
+  it("refuses a report folder that is a symlink, writing through nothing", () => {
+    const w = world("symlink");
+    const elsewhere = join(w.home, "elsewhere"); mkdirSync(elsewhere);
+    symlinkSync(elsewhere, join(w.state, "codex"));
+    const r = w.review(w.wt, w.brief, "r");
+    assert.equal(r.status, 1); assert.match(r.out, /not this user's own, mode 700/);
+    assert.equal(existsSync(join(w.home, "args")), false);
+    assert.deepEqual(readdirSync(elsewhere), []);
+  });
+
   it("passes on Codex's own exit status", () => {
     const w = world("fails", { exit: 7 });
     const r = w.review(w.wt, w.brief, "r");
@@ -94,6 +105,12 @@ describe("render-brief.sh", () => {
     const r = render(join(templates, "audit-plan.md"));
     assert.equal(r.status, 1);
     assert.match(r.err, /@SKIP_ROWS@/);
+  });
+  it("stops with a nonzero status when a value breaks sed, instead of printing a blank brief", () => {
+    const r = render(join(templates, "build-from-audit.md"), "ITEM=9", "WT=/w", "BRANCH=feat/g", "AUDIT=audit-plan", "GAP=two\nlines");
+    assert.notEqual(r.status, 0);
+    assert.equal(r.out, "");
+    assert.match(r.err, /sed failed/);
   });
   it("renders the audit and the build-from-audit briefs", () => {
     assert.equal(render(join(templates, "audit-plan.md"), "SKIP_ROWS=rows with open pull requests").status, 0);

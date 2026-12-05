@@ -21,7 +21,18 @@ for candidate in "$HOME/.paradev/bin/codex" /opt/homebrew/bin/codex; do
   [ -n "$codex" ] || { [ -x "$candidate" ] && codex=$candidate; }
 done
 [ -n "$codex" ] || { echo "codex-review: no codex on this machine" >&2; exit 2; }
-out=$LEAD_STATE/codex; mkdir -p -m 700 "$LEAD_STATE" "$out"
+# Makes each folder this user's own, mode 700, or stops the script: `mkdir -p -m 700` sets the mode only on folders it
+# creates, and /tmp is shared, so a folder another account made first (with a symlink in it pointing at one of this
+# user's files) would otherwise be written through. claude-run.sh makes the same check before it reads a brief.
+safe_dirs() {
+  local d mode
+  for d in "$@"; do
+    mkdir -p -m 700 "$d" 2>/dev/null; [ -L "$d" ] || chmod 700 "$d" 2>/dev/null
+    mode=$(stat -c %a "$d" 2>/dev/null || stat -f %Lp "$d" 2>/dev/null)
+    [ -d "$d" ] && [ -O "$d" ] && [ ! -L "$d" ] && [ "$mode" = 700 ] || { echo "$(basename "$0"): $d is not this user's own, mode 700: nothing started" >&2; exit 1; }
+  done
+}
+out=$LEAD_STATE/codex; safe_dirs "$LEAD_STATE" "$out"
 rendered=$(mktemp "$out/brief-$name.XXXXXX")
 sed "s|@BASE@|$(printf '%s' "$base" | sed 's/[&|\\]/\\&/g')|g" "$brief" > "$rendered"
 left=$(grep -oE '@[A-Z][A-Z_]*@' "$rendered" | sort -u | tr '\n' ' ')

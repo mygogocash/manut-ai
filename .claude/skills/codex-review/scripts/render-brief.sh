@@ -11,7 +11,8 @@ for kv in "$@"; do
   k=${kv%%=*}; v=${kv#*=}
   args+=(-e "s|@$k@|$(printf '%s' "$v" | sed 's/[&|\\]/\\&/g')|g")
 done
-out=$(sed "${args[@]}" "$tpl")
+out=$(sed "${args[@]}" "$tpl") || { echo "render-brief: sed failed (a value with a newline?): nothing printed" >&2; exit 1; }
+[ -n "$out" ] || { echo "render-brief: the template rendered empty: nothing printed" >&2; exit 1; }
 left=$(printf '%s\n' "$out" | grep -oE '@[A-Z][A-Z_]*@' | sort -u | tr '\n' ' ')
 [ -z "$left" ] || { echo "render-brief: unfilled: $left" >&2; exit 1; }
 printf '%s\n' "$out"
