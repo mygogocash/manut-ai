@@ -7,6 +7,7 @@
 import type { Machines } from "@manut/machine-client";
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type { CloudTransport } from "./cloud/client";
+import type { PinnedTab } from "./shell/model";
 
 /** What the frame hands the host's Your Mac page. */
 export interface YourMacProps {
@@ -16,6 +17,14 @@ export interface YourMacProps {
   chats?: boolean;
   /** The clock, in milliseconds. */
   now: () => number;
+}
+
+/** Where the shell opens instead of where it would by itself (item 336): a chat, with its waiting approval up as a sheet, as a
+ *  tap on a notification or the Live Activity asks (apps/phone/src/nativePush.ts). `host` is the Mac's id in `Machines`. A
+ *  chat on a Mac the phone no longer holds is not opened, and the shell opens as it would have. */
+export interface ShellStart {
+  readonly host: string;
+  readonly chat: string;
 }
 
 export interface MobileHost {
@@ -28,6 +37,14 @@ export interface MobileHost {
    *  frame's account card signs in and lists the workspaces through it, beside the Your Mac page. Null where there is no
    *  cloud to reach: a build with no API, and practice, which reaches nothing. */
   cloud: CloudTransport | null;
+  /** The tabs the person pinned beside Home, Manut and More, at most two (Gate G2). None by default: item 335c's store
+   *  keeps them and item 339's long-press sets them. */
+  pinnedTabs?: readonly PinnedTab[];
+  /** One starting place, read when the shell first opens (a notification's tap). */
+  start?: ShellStart;
+  /** The person's own name, where the host knows it, for Home's greeting (item 337). Never guessed: left out, Home greets
+   *  without a name. The phone app knows none yet (a Mac pairing names the Mac, not the person). */
+  userName?: string;
 }
 
 const HostContext = createContext<MobileHost | null>(null);

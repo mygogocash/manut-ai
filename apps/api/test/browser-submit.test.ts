@@ -17,6 +17,7 @@ import {
 } from "../src/browser-writes";
 import type { Env } from "../src/index";
 import { dispatchApproved, startAttempt, workerPort, type JobFlags, type WorkerPort } from "../src/job-flow";
+import { routineWrite } from "../src/routine-setup";
 import type { BrowserStepView, NewBrowserStep } from "../src/sign-in-vault";
 import type { ActionProposalJSON, AttemptJSON, DraftJSON, TaskEventJSON } from "../src/task-object";
 import { tenantCall } from "../src/tenant-data";
@@ -815,5 +816,51 @@ describe("reporting a write step", () => {
     await refusal(await mac.report(step.stepId, { outcome: "done" }), 409, "attempt_ended");
     expect((await stored(s, requestId)).action.state).toBe("confirmed");
     expect((await landed(s, nam.job.attemptId)).map((event) => (event as { type: string }).type)).toEqual(["toolStarted"]);
+  });
+});
+
+describe("a write the owner approves while everyone is paused (item 239)", () => {
+  /// Pause everyone, or resume, as the routes write it (routines.ts `pauseTeam`).
+  async function team(s: Shop, paused: boolean) {
+    const response = await routineWrite(bindings, s.tenant, "/routines/team",
+      { paused, nowMs: Date.now(), actor: { kind: "owner", id: "owner-phone-1" } });
+    expect(response?.status).toBe(200);
+  }
+
+  it("is handed to its outpost once, and the job stops at its next step after the write begins", async () => {
+    const { s, signInId, mac } = await ready();
+    const nam = await attempt(s, "nam");
+    const { attemptId } = nam.job;
+    const requestId = await asked(nam, reply(signInId));
+
+    await team(s, true);
+    expect((await ownerDecides(s, requestId)).action).toBe("approved");
+    // Approved and not begun, the write holds the attempt, which the outpost's begin needs: nothing new may start.
+    expect(await nam.draft({ member: "nam", job: "reply", text: "a reply" })).toEqual({ ok: false, error: "team_paused" });
+    expect(await nam.browserStep({ kind: "read", outpostId: mac.id, url: CHAT } as unknown as NewBrowserStep))
+      .toEqual({ ok: false, error: "team_paused" });
+    expect(await nam.heartbeat()).toEqual({ ok: true, value: { leaseUntil: expect.any(Number) } });
+
+    // Carrying out what the owner approved goes through the pause, once.
+    const step = await queued(nam, submit(mac.id, requestId));
+    expect(await nam.browserStep(submit(mac.id, requestId))).toEqual({ ok: false, error: "request_queued" });
+    expect(await mac.take()).toHaveLength(1);
+    expect(await mac.take()).toEqual([]);
+    expect((await stored(s, requestId)).action.state).toBe("dispatching");
+
+    // Begun, nothing holds the attempt any more: the worker's next step is its safe point.
+    expect(await nam.browserStepOutcome(step.stepId)).toEqual({ ok: false, error: "team_paused", ended: true });
+    expect((await exported(s)).attempts).toEqual([expect.objectContaining({ id: attemptId, outcome: "cancelled",
+      reason: "team_paused" })]);
+    // The write itself settles from the outpost's report, and it cannot begin again.
+    await refusal(await mac.report(step.stepId, { outcome: "done" }), 409, "attempt_ended");
+    expect((await stored(s, requestId)).action.state).toBe("confirmed");
+    await refusal(await begin(s, requestId, { attemptId }), 409, "already_settled");
+    expect((await audit(s.tenant)).filter((entry) => entry.action === "dispatch.started")).toHaveLength(1);
+
+    // Resuming starts nothing: the stopped attempt stays ended.
+    await team(s, false);
+    expect(await nam.heartbeat()).toEqual({ ok: false, error: "stale_attempt", ended: true });
+    expect((await exported(s)).attempts).toHaveLength(1);
   });
 });

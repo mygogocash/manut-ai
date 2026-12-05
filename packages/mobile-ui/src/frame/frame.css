@@ -99,7 +99,7 @@
   white-space: nowrap;
   font-size: var(--fs-17);
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.45;
 }
 /* the title takes the focus when a page opens, so a screen reader says where it is; no ring on a heading */
 .pf-title:focus {
@@ -227,7 +227,7 @@
   margin: 0;
   font-size: 20px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.45;
 }
 .pf-hello-line {
   margin: 0;
@@ -367,7 +367,9 @@
   gap: 8px;
   padding: 8px var(--pf-r) calc(8px + var(--pf-safe-b)) var(--pf-l);
 }
-.pf-foot > * {
+/* The live region a screen reader hears (`.k-vh`) keeps the kit's one-pixel box: stretched to the foot's width it pushed the
+   page 16px wider than the screen (item 338). */
+.pf-foot > :not(.k-vh) {
   width: 100%;
   max-width: 720px;
   margin-right: auto;
@@ -390,7 +392,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
+  min-height: 48px;
   margin: 0;
   padding: 10px 16px;
   border: 1px solid var(--line);
@@ -398,15 +400,17 @@
   background: var(--soft);
   color: var(--mut);
   font-size: var(--fs-13-5);
-  line-height: 1.4;
+  line-height: 1.45;
 }
 .pf-pill > svg {
   flex: none;
 }
-/* Stop is the box's round button while a member works, at the flow's 44px. */
+/* Stop is the box's round button while a member works, at 48px like the rest of the composer (item 335d). */
 .pf .ui-ib.k-icon.pf-round,
 .pf .ui-ib.k-icon.pf-round:hover {
   flex: none;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   background: var(--pri);
   color: var(--onpri);
@@ -455,13 +459,13 @@
 }
 .pf-drawer.modal[data-open="true"] {
   transform: translateX(0);
-  box-shadow: 0 0 40px rgba(0, 0, 0, 0.25);
+  box-shadow: var(--sh);
 }
 .pf-scrim {
   position: fixed;
   inset: 0;
   z-index: 35;
-  background: rgba(17, 17, 16, 0.4);
+  background: var(--glass-scrim);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--tr-slide);
@@ -469,9 +473,6 @@
 .pf-scrim[data-open="true"] {
   opacity: 1;
   pointer-events: auto;
-}
-.r[data-t="dark"] .pf-scrim {
-  background: rgba(0, 0, 0, 0.55);
 }
 .pf-nav {
   display: flex;
@@ -596,7 +597,7 @@
   color: var(--aui-warning);
   font-size: var(--fs-12);
   font-weight: 600;
-  line-height: 1;
+  line-height: 1.45;
 }
 .pf-dot {
   flex: none;
@@ -629,7 +630,7 @@
   border-radius: 16px 16px 0 0;
   background: var(--aui-overlay);
   box-shadow:
-    0 -10px 40px rgba(0, 0, 0, 0.2),
+    var(--sh),
     0 0 0 1px var(--line);
   outline: none;
 }
@@ -703,7 +704,7 @@
   padding-top: 10px;
   padding-bottom: 10px;
   font-size: var(--fs-15);
-  line-height: 1.25;
+  line-height: 1.45;
   white-space: normal;
   text-align: center;
 }

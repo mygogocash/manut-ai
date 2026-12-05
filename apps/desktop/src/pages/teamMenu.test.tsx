@@ -10,10 +10,10 @@ import { MockHost, MockRuntime } from "../runtime/mock";
 import { createStore } from "../state/store";
 import { TeamView, teamRows, type TeamRow } from "./TeamPage";
 import { tryAction } from "./team";
+import { withoutTags } from "../withoutTags";
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")

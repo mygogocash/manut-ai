@@ -16,6 +16,11 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.onMachine": "{machine}에서",
   "phone.practice": "연습",
   "phone.practiceNote": "연습 중이에요. 가짜 Mac을 쓰고 있고, 이 휴대폰 밖으로는 아무것도 나가지 않아요.",
+  // the shell (item 336)
+  "phone.home": "홈",
+  "phone.back": "뒤로",
+  "phone.tabs": "섹션",
+  "phone.exitPractice": "나가기",
   // Manut's page
   "phone.morning": "좋은 아침이에요",
   "phone.afternoon": "좋은 오후예요",
@@ -25,11 +30,20 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.allClear": "확인할 일이 없어요",
   "phone.allClearBody": "팀이 무언가를 하기 전에 물어보면 여기에 표시돼요.",
   "phone.recent": "최근 채팅",
+  "phone.greetNamed": "{greeting}, {name}님",
+  "phone.homeAsk": "오늘은 어떤 일을 할까요?",
+  "phone.deck": "지금",
+  "phone.askAnything": "무엇이든 물어보세요",
+  "phone.cannotStart": "이 폰에서는 보고 답할 수 있지만 아직 채팅을 시작할 수는 없어요.",
   // the chat
   "phone.boxLocked": "메시지는 Mac에서 보내세요. 이 휴대폰에서는 보고 답할 수 있어요.",
   "phone.showAll": "모두 보기",
   "phone.showLess": "접기",
   "phone.backOnline": "다시 온라인이에요.",
+  "phone.sending": "보내는 중",
+  "phone.queued": "대기 중",
+  "phone.notSent": "보내지 못했어요",
+  "phone.tryAgain": "다시 시도",
   // the approval's sheet
   "phone.answerLater": "나중에 답하기",
 };

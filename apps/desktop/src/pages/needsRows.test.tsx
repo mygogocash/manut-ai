@@ -12,10 +12,10 @@ import { createStore, selectAsks } from "../state/store";
 import { holdAsks, resetAskDisplay } from "../windows/askDisplay";
 import { NeedsView, needRows, terminalNeedRows, type NeedRow } from "./NeedsPage";
 import type { SessionRec } from "../sessions/agents";
+import { withoutTags } from "../withoutTags";
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
