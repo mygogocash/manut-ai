@@ -159,7 +159,7 @@ export interface MockCall {
   /** history: the terminal's key (a session id or `panel-<n>`) */
   key?: string;
   /** title.run: what was asked for, and with which model and effort ("" for the agent's own) */
-  purpose?: "title" | "pull";
+  purpose?: "title" | "pull" | "commit";
   titleModel?: string;
   titleEffort?: string;
   /** source.tools: the CLIs were asked again */
@@ -1337,7 +1337,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     const a = this.g.__manutTitleRun;
     if (a && typeof a === "object" && "error" in a) throw new Error(String((a as { error: unknown }).error));
     const w = (a ?? {}) as Partial<TitleWords>;
-    return { title: w.title ?? "A written title", body: req.purpose === "pull" ? (w.body ?? "A written description") : "" };
+    return { title: w.title ?? "A written title", body: req.purpose !== "title" ? (w.body ?? "A written description") : "" };
   }
   async titleCancel(key: string) {
     this.log({ op: "title.cancel", key });

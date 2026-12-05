@@ -143,7 +143,7 @@ export interface TitleRequest {
   agent: string;
   model: string;
   effort: string;
-  purpose: "title" | "pull";
+  purpose: "title" | "pull" | "commit";
   key: string;
   material: string;
 }
