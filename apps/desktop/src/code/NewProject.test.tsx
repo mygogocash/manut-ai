@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../i18n";
-import { askRepo, expandHome, nameFor, NewProjectView, projectWhy, tildeOf, type NewProjectViewProps, type NewStep } from "./NewProject";
+import { askRepo, cannotStop, expandHome, nameFor, NewProjectView, projectWhy, tildeOf, type NewProjectViewProps, type NewStep } from "./NewProject";
 import { answerReviewAsk, resetReviewAsks } from "./reviewAsk";
 import type { NewProjectMade, RepoAsk } from "./source";
 
@@ -64,6 +64,19 @@ describe("the steps", () => {
     expect(pub).toContain("--public");
   });
 
+  it("holds the Yes while the ask runs: the kit's busy button takes no second press, so one ask settles once", () => {
+    const tag = (html: string, id: string) => html.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`))![0];
+    const idle = draw({ at: "ask", made: MADE, ask: ASK, busy: false, why: null });
+    // the Yes is the kit's primary button; idle it can be pressed
+    expect(tag(idle, "np-yes")).toMatch(/class="k-btn k-primary"/);
+    expect(tag(idle, "np-yes")).not.toMatch(/aria-busy|aria-disabled|disabled/);
+    const running = draw({ at: "ask", made: MADE, ask: ASK, busy: true, why: null });
+    expect(tag(running, "np-yes")).toMatch(/aria-busy="true"/);
+    expect(tag(running, "np-yes")).toMatch(/aria-disabled="true"/);
+    // the No and the way back are switched off while it runs. That the kit's busy button refuses the press itself is packages/ui-kit's test.
+    expect(tag(running, "np-no")).toMatch(/disabled=""/);
+  });
+
   it("what a Yes did, and a failure in the CLI's own words, masked", () => {
     const made = draw({ at: "done", made: MADE, done: { outcome: "created", pushed: false, url: "https://github.com/you/shop-site", number: 0, step: "", error: "" } });
     expect(words(made)).toContain(t("proj.created", { repo: "you/shop-site" }));
@@ -71,6 +84,45 @@ describe("the steps", () => {
     expect(words(failed)).toContain("name already exists");
     expect(failed).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
     expect(words(draw({ at: "done", made: MADE, done: { outcome: "failed", pushed: false, url: "", number: 0, step: "check", error: "changed" } }))).toContain(t("proj.check"));
+  });
+});
+
+// The Code page's switch of views takes the panel away (the Simple view draws no New project), and the page holds the switch while the panel
+// cannot safely go (CodePage.tsx; CodeRabbit on #476). That is when GitHub's ask is opening, since the request's id is known only when the
+// shell has answered and a panel closed before then has nothing to take back, and when an answer to the ask is settling, since a Yes runs
+// `gh repo create` once and its result is shown in this panel and nowhere else. The folder made on this Mac only is not held: it writes only
+// here, and the page lists the project whichever view is up.
+describe("when the panel cannot safely go", () => {
+  const FORM = { at: "form", path: "~/code/shop-site", busy: false, why: null } as const;
+  const REPO = { at: "repo", made: MADE, name: "shop-site", isPublic: false, busy: false, why: null } as const;
+  const WAITING = { at: "ask", made: MADE, ask: ASK, busy: false, why: null } as const;
+  const DONE = { outcome: "created", pushed: false, url: "https://github.com/you/shop-site", number: 0, step: "", error: "" } as const;
+
+  it("is so while GitHub's ask is opening and while an answer to it settles, and at no other step", () => {
+    const steps: [string, NewStep, boolean][] = [
+      ["closed", { at: "closed" }, false],
+      ["the folder, waiting for the person", FORM, false],
+      ["the folder, being made on this Mac", { ...FORM, busy: true }, false],
+      ["what was made", { at: "made", made: MADE }, false],
+      ["GitHub's step, waiting for the person", REPO, false],
+      ["GitHub's step, the ask opening", { ...REPO, busy: true }, true],
+      ["the ask, waiting for the person's answer", WAITING, false],
+      ["the ask, an answer settling", { ...WAITING, busy: true }, true],
+      ["what a Yes did", { at: "done", made: MADE, done: DONE }, false],
+      ["what a Yes did, when it failed", { at: "done", made: MADE, done: { ...DONE, outcome: "failed", step: "create", error: "no" } }, false],
+    ];
+    // an ask waiting for the person is not held: its id is kept, and closing the panel withdraws it on both sides (NewProject's `drop`)
+    for (const [name, step, held] of steps) expect(cannotStop(step), name).toBe(held);
+  });
+
+  // Closing the panel is how the hold would end early, so GitHub's step's Cancel waits while the ask opens, as the No beside a working Yes does.
+  // The top bar's New project button waits too, on the page's say-so, which only the browser spec can show: it needs the panel's effect to have run.
+  it("holds GitHub's step's Cancel while the ask is opening, and the folder's Cancel never", () => {
+    const cancel = (html: string) => html.match(/<button[^>]*data-testid="np-cancel"[^>]*>/)![0];
+    expect(cancel(draw(REPO))).not.toMatch(/disabled/);
+    expect(cancel(draw({ ...REPO, busy: true }))).toMatch(/disabled=""/);
+    // nothing in the folder's step reaches GitHub
+    expect(cancel(draw({ ...FORM, busy: true }))).not.toMatch(/disabled/);
   });
 });
 

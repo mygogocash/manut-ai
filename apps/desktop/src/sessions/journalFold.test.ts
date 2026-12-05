@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import replays from "../state/__fixtures__/real-agent-replay.json";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
-import { foldJournal, newerThan, olderThan } from "./journalFold";
+import { foldJournal, journalHeldIds, newerThan, olderThan } from "./journalFold";
 import type { Entry } from "./journalProtocol.gen";
 
 type Replay = { name: string; agent: string; events: Record<string, unknown>[] };
@@ -88,6 +88,51 @@ describe("a journal folded into a chat", () => {
     expect(olderThan(folded, ["c", "d"]).map((m) => m.id)).toEqual(["a", "b"]);
     expect(olderThan(folded, ["a", "b", "c", "d"])).toEqual([]);
     expect(olderThan(folded, []).map((m) => m.id)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("finds a chat's own messages by their whole run when an earlier run of the app used the same ids", () => {
+    // two runs of the app, each numbering the person's messages from local-s1; the snapshot is of the second
+    const folded = foldJournal(entries([
+      { event: "user.message", id: "local-s1", text: "old 1" },
+      { event: "message", id: "m1", text: "old answer 1" },
+      { event: "user.message", id: "local-s2", text: "old 2" },
+      { event: "message", id: "m2", text: "old answer 2" },
+      { event: "user.message", id: "local-s1", text: "new 1" },
+      { event: "message", id: "m3", text: "new answer 1" },
+      { event: "user.message", id: "local-s2", text: "new 2" },
+    ]));
+    expect(olderThan(folded, ["local-s1", "m3", "local-s2"]).map((m) => m.text)).toEqual(["old 1", "old answer 1", "old 2", "old answer 2"]);
+  });
+
+  it("leaves out a steer the agent refused, and only the one the drop followed, not a later message that reused its id", () => {
+    const got = foldJournal(entries([
+      { event: "user.message", id: "local-1", text: "refused steer" },
+      { event: "message.dropped", id: "local-1" },
+      { event: "user.message", id: "local-2", text: "taken steer" },
+      { event: "message.taken", id: "local-2" },
+      { event: "user.message", id: "local-1", text: "same id, new run" },
+    ]));
+    expect(got.map((m) => m.text)).toEqual(["taken steer", "same id, new run"]);
+  });
+
+  it("anchors on the first id the journal can hold, so a leading attachment bubble keeps the older history", () => {
+    const folded = foldJournal(entries([
+      { event: "user.message", id: "old", text: "old" },
+      { event: "message", id: "m1", text: "kept" },
+    ]));
+    const held = journalHeldIds(["local-f7", "r-r-m1"]);
+    expect(held).toEqual(["m1"]);
+    expect(olderThan(folded, held).map((m) => m.text)).toEqual(["old"]);
+    // the unfiltered ids found no anchor: this is what lost the history before
+    expect(olderThan(folded, ["local-f7", "m1"])).toEqual([]);
+  });
+
+  it("puts nothing above a chat whose messages the page of the journal does not reach", () => {
+    const folded = foldJournal(entries([
+      { event: "user.message", id: "x", text: "newer than the chat" },
+      { event: "message", id: "y", text: "newer still" },
+    ]));
+    expect(olderThan(folded, ["not-here"])).toEqual([]);
   });
 });
 

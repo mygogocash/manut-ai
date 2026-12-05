@@ -343,6 +343,17 @@ export function joinResume(raw: string | null | undefined, core: CoreList | null
   return parseResume(JSON.stringify({ ...rest, at: Math.max(own?.at ?? 0, core.at), sessions: core.list }));
 }
 
+/** Whether `raw` is a snapshot that leaves its sessions to the core (item 218): with the core unread it holds no list at all, which is
+ *  not the same as an empty one. */
+export function leavesListToCore(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    return (JSON.parse(raw) as { sessionsIn?: unknown } | null)?.sessionsIn === SESSIONS_IN_CORE;
+  } catch {
+    return false;
+  }
+}
+
 /** What a snapshot whose sessions the core holds says in `sessionsIn` (item 218); its own `sessions` are then empty. */
 export const SESSIONS_IN_CORE = "core";
 

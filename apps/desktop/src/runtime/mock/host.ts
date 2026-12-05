@@ -57,14 +57,14 @@ import {
   SKILL_SEED,
   type BotSeed,
 } from "./seed";
-import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
+import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
 import { PracticePeople, type PeopleResult } from "./people";
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
 import { PracticeConsent } from "./consent";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
 import { PracticeVault, type VaultResult } from "./vault";
-import { AgentBuddy, fileLine, NO_AGENTS, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
+import { AgentBuddy, fileLine, NO_AGENTS, pageKeeping, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t } from "../../i18n";
@@ -183,6 +183,10 @@ const splitKey = (key: string): [string, string | undefined] => {
   const at = key.indexOf("\u0000");
   return at < 0 ? [key, undefined] : [key.slice(0, at), key.slice(at + 1)];
 };
+/** Whether chat `key` exists again when the app starts anew (item 248): a bot's main chat does, a folder chat or a thread does
+ *  not, since Practice makes those afresh at every start and counts their ids from 1. What Buddy's box chose is kept past a
+ *  restart only for the chats that do (buddy.ts `PickKeeping`), or it would land on whichever thread is given that id next. */
+export const lastsAcrossRuns = (key: string): boolean => splitKey(key)[1] === undefined;
 
 export interface MockHostOptions {
   /** Seconds since epoch; tests pin it. */
@@ -1207,7 +1211,7 @@ export class MockHost {
       const cur = this.models[b.name];
       if (b.name === "buddy") {
         const same = (p.model === undefined || p.model === cur.model) && (p.provider === undefined || p.provider === cur.provider || (!cur.provider && p.provider === "none")) && (p.reasoning === undefined || p.reasoning === cur.reasoning);
-        if (!same) throw new OpError("bad_request", "Buddy answers through your coding agent; its model is chosen in that agent.");
+        if (!same) throw new OpError("bad_request", "Manut answers through your coding agent; its model is chosen in that agent.");
         return { ...cur };
       }
       if (p.provider !== undefined && !PROVIDERS.some((x) => x.slug === p.provider)) throw new OpError("bad_request", `unknown provider ${p.provider}`);
@@ -1229,7 +1233,7 @@ export class MockHost {
     },
     "agent.set": (p) => {
       const key = this.target(p);
-      if (this.needBot(p).name !== "buddy") throw new OpError("bad_request", "only Buddy's chat answers through your coding agent");
+      if (this.needBot(p).name !== "buddy") throw new OpError("bad_request", "only Manut's chat answers through your coding agent");
       const choice = { ...(typeof p.model === "string" ? { model: p.model } : {}), ...(typeof p.effort === "string" ? { effort: p.effort } : {}), ...(typeof p.approval === "string" ? { approval: p.approval } : {}) };
       try {
         return { box: this.mind.set(key, choice) };
@@ -1473,6 +1477,10 @@ export class MockHost {
       const changed = this.vault.members(p.signIn, p.members);
       return changed.ok ? { ok: true, value: { signIn: changed.value } } : changed;
     }),
+    "connections.renameSignIn": (p) => this.atVault(p.shop, () => {
+      const renamed = this.vault.renameSignIn(p.signIn, p.site);
+      return renamed.ok ? { ok: true, value: { signIn: renamed.value } } : renamed;
+    }),
     "connections.change": (p) => this.atVault(p.shop, () => {
       const { shop: _shop, signIn, ...fields } = p;
       const changed = this.vault.change(signIn, fields, this.now());
@@ -1558,7 +1566,7 @@ export class MockHost {
     if (this.made.length >= MADE_SHOPS_LIMIT) {
       throw new OpError("too_many_shops", `One account can make ${MADE_SHOPS_LIMIT} shops, and this one has.`);
     }
-    const shop: ShopRow = { id: `practice:made-${this.made.length + 1}`, name, owner: ownerName, role: "owner" };
+    const shop: ShopRow = { id: `${MADE_SHOP}${this.made.length + 1}`, name, owner: ownerName, role: "owner" };
     this.made.push(shop);
     this.shop = shop.id;
     this.soon(() => this.broadcast({ event: "shops.update", bot: "buddy" }));
@@ -1637,6 +1645,7 @@ let shared: MockHost | null = null;
 /** The one runtime every adapter in this page talks to, as every client of a real runtime would. */
 export function sharedHost(): MockHost {
   // Buddy answers through the coding agent on this computer: the shell's Buddy chat in the app, the stand-in agent in a
-  // plain browser (src/sessions/host.ts)
-  return (shared ??= new MockHost({ buddy: new AgentBuddy(() => getHost()) }));
+  // plain browser (src/sessions/host.ts). Its box's choices are kept past a restart in this page's storage (item 248), for
+  // the chats that exist again at the next start (`lastsAcrossRuns`).
+  return (shared ??= new MockHost({ buddy: new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)) }));
 }

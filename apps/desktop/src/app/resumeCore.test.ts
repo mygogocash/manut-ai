@@ -62,7 +62,11 @@ const kept = () => JSON.parse(values.get(RESUME_KEY) ?? "null") as Record<string
 
 describe("the boot reads the list from the core", () => {
   it("restores the core's list beside the view the page kept, and the page shown is still the session's", async () => {
-    stored([], 5, true);
+    // the snapshot's own list is stripped to its view, which still names the session the page showed
+    stored([row("s1")], 5, true);
+    expect(kept()).toMatchObject({ sessions: [], view: "session", session: "s1" });
+    // the restored sessions the page then holds, so the snapshot it writes after the boot still names the session shown
+    f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running", agentSession: "a" }];
     const c = core([row("s1"), row("s2", { agent: "codex" })], 4);
     const boot = await import("./resumeBoot");
     const booting = boot.bootResume(c.port);
@@ -73,6 +77,7 @@ describe("the boot reads the list from the core", () => {
     const [sessions, manual, at] = f.restore.mock.calls[0]!;
     expect((sessions as SavedSession[]).map((s) => s.id)).toEqual(["s1", "s2"]);
     expect([manual, at]).toEqual([false, 5]);
+    expect(kept()).toMatchObject({ view: "session", session: "s1" });
   });
 
   it("moves the list to the core the first time: restores the snapshot's own, then saves it there and keeps the view alone", async () => {
@@ -115,6 +120,45 @@ describe("the boot reads the list from the core", () => {
     }
   });
 
+  it("keeps the whole snapshot in storage while the core's save is on its way, and the view alone once the core has it", async () => {
+    f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running" }];
+    stored([], 3, true);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((done) => { release = done; });
+    const c = core([row("s1")], 2);
+    c.port.save = vi.fn(() => gate);
+    const boot = await import("./resumeBoot");
+    await boot.bootResume(c.port);
+    f.list = [...f.list, { id: "s2", agent: "codex", cwd: "/w/till", startedAt: 2, view: "chat", status: "draft" }];
+    boot.saveResumeNow();
+    await settle();
+    // a page that went now would leave the core's older list, so the new session must still be in this page's own copy
+    expect(parseResume(values.get(RESUME_KEY))?.sessions.map((s) => s.id)).toEqual(["s1", "s2"]);
+    release();
+    await settle();
+    expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
+  });
+
+  it("does not take a view-only snapshot for an empty list when the core cannot be read: nothing is pruned and no list is written", async () => {
+    vi.useFakeTimers();
+    try {
+      stored([], 3, true);
+      const c = core([row("s9")], 9, { read: "fails" });
+      const boot = await import("./resumeBoot");
+      const booting = boot.bootResume(c.port)!;
+      await vi.advanceTimersByTimeAsync(2_000);
+      await booting;
+      expect(f.restore).toHaveBeenCalledExactlyOnceWith([], false, 3, false);
+      boot.saveResumeNow();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(c.port.save).not.toHaveBeenCalled();
+      // what is kept still says the core holds the list, so the next boot that reads it restores the core's
+      expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the whole list in the snapshot again once the core refuses a save, and the next boot restores the newer of the two", async () => {
     f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running" }];
     stored([], 3, true);
@@ -146,6 +190,23 @@ describe("the boot reads the list from the core", () => {
     }
   });
 
+  it("an update's marker stays when the core's list could not be read, since only the view was written", async () => {
+    vi.useFakeTimers();
+    try {
+      stored([], 3, true);
+      const c = core([row("s1")], 2, { read: "fails" });
+      const boot = await import("./resumeBoot");
+      values.set(boot.MACHINE_UPDATE_HOLD, "1");
+      const booting = boot.bootResume(c.port)!;
+      await vi.advanceTimersByTimeAsync(2_000);
+      await booting;
+      await vi.advanceTimersByTimeAsync(10);
+      expect(values.has(boot.MACHINE_UPDATE_HOLD)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a lane whose wait ends before the store has resumed leaves the core's queue at once (item 259)", async () => {
     f.resumed = new Promise<void>(() => {});
     const queued = row("s2", { running: false, draft: true, queued: { first: "Issue 2", title: "#2 Issue", place: 0 } });
@@ -158,6 +219,7 @@ describe("the boot reads the list from the core", () => {
     flushResume();
     await settle();
     expect(c.saves).toHaveLength(1);
+    expect(c.saves[0]!.list.find((s) => s.id === "s2")).toBeDefined();
     expect(c.saves[0]!.list.find((s) => s.id === "s2")?.queued).toBeUndefined();
     expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
   });
@@ -181,16 +243,18 @@ describe("what is stored while the core has not confirmed", () => {
     expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
   });
 
-  it("stores nothing when the core cannot be read but the page's storage says it holds the list", async () => {
+  // Item 219's branch stored nothing here; the base (item 218 as alpha holds it, `listUnknown`) stores the view alone, still
+  // marked as leaving the list to the core. Either way an empty list never becomes the page's own, newer than the core's, which
+  // is what this checks.
+  it("never makes an empty list its own when the core cannot be read but the page's storage says it holds the list", async () => {
     stored([], 3, true);
-    const before = values.get(RESUME_KEY);
     const c = core([row("s9")], 9, { read: "fails" });
     const boot = await import("./resumeBoot");
     await boot.bootResume(c.port);
     boot.saveResumeNow();
     await settle();
     expect(c.port.save).not.toHaveBeenCalled();
-    expect(values.get(RESUME_KEY)).toBe(before);
+    expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
   });
 });
 
@@ -210,6 +274,8 @@ describe("joinResume", () => {
     expect(joinResume(values.get(RESUME_KEY), { saved: true, at: 1, list })?.sessions.map((s) => s.id)).toEqual(["s7"]);
     expect(joinResume(values.get(RESUME_KEY), { saved: false, at: 0, list: [] })?.sessions.map((s) => s.id)).toEqual(["s7"]);
     expect(joinResume(values.get(RESUME_KEY), { saved: true, at: 60, list })?.sessions.map((s) => s.id)).toEqual(["s1", "s2"]);
+    // the same time: a failed core save left the page's full copy, which is the newer state (a queued lane forgotten stays forgotten)
+    expect(joinResume(values.get(RESUME_KEY), { saved: true, at: 50, list })?.sessions.map((s) => s.id)).toEqual(["s7"]);
   });
   it("keeps the session shown in the view alone, which the store reads, and checks it against the core's list once joined", () => {
     stored([row("s2")], 50, true);

@@ -148,6 +148,13 @@ describe("cases.json, the rules' one case file", () => {
     expect(cases.model.some((c) => c.op.op !== "withdraw" && c.op.op !== "decide" && Number.isNaN(c.op.input.expiresAt))).toBe(true);
   });
 
+  it("holds a withdrawal repeated at a later time, an option with an empty id, and keeps an own __proto__ key", () => {
+    expect(cases.model.some((c) => c.op.op === "withdraw" && c.record?.status === "withdrawn" && c.now > c.record.withdrawnAt && c.next === null)).toBe(true);
+    expect(cases.model.some((c) => c.op.op === "open" && c.op.input.options.some((o) => o.id === ""))).toBe(true);
+    const copy = toCaseJson(JSON.parse('{"__proto__": {"a": 1}, "b": undefined}'.replace(', "b": undefined', ""))) as Record<string, unknown>;
+    expect(Object.keys(copy)).toEqual(["__proto__"]);
+  });
+
   it("the package's store answers every contract case as the file says", async () => {
     expect(await replayContract(cases.contract, (now) => new InMemoryApprovalStore({ now }))).toEqual([]);
   });

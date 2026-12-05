@@ -13,7 +13,7 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.waiting1": "1 件が待機中です。",
   "pause.kept": "{who}の作業はそのまま保存されます。",
   "pause.button": "全員を一時停止",
-  "pause.resume": "全員を再開",
+  "pause.resume": "再開",
   "pause.askTitle": "今すぐ全員を一時停止しますか？",
   "pause.stops": "{names}は次の安全なところで止まります。",
   "pause.stops1": "{names}は次の安全なところで止まります。",
@@ -43,4 +43,8 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.r.hint": "ボタン1つでチームのルーティンをすべて止めます。何かおかしいと感じて、まず確かめたいときに使ってください。",
   "pause.not1": "送信済みのものを取り消すことはありません。",
   "pause.not2": "ページを非公開にすることはありません。",
+  // what a screen reader hears once when the Paused banner arrives on a page (Banner `say`)
+  "pause.say": "全員が一時停止中です。",
+  // Resume, on the banner over every page, while it works (the kit's busy button holds its width)
+  "pause.resuming": "再開しています…",
 };

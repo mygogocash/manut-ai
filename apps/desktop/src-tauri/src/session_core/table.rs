@@ -90,8 +90,9 @@ struct State {
 pub struct Table {
     /// None keeps memory only (tests, and a computer with no home folder).
     path: Option<PathBuf>,
-    /// False for a list that is never written anywhere, whose saves say so.
-    durable: bool,
+    /// A list with no file because the computer has no home folder. It is kept in memory, but a save says it is not durable,
+    /// so the page keeps the list in its own snapshot too and a restart does not lose it.
+    volatile: bool,
     inner: Mutex<State>,
 }
 
@@ -157,20 +158,17 @@ impl Table {
             Some((at, list)) => (true, at, list),
             None => (false, 0, Vec::new()),
         };
-        Table { path: Some(path), durable: true, inner: Mutex::new(State { saved, at, list, last: None }) }
+        Table { path: Some(path), volatile: false, inner: Mutex::new(State { saved, at, list, last: None }) }
     }
 
     /// A list kept in memory only.
     pub fn memory() -> Table {
-        Table { path: None, durable: true, inner: Mutex::new(State { saved: false, at: 0, list: Vec::new(), last: None }) }
+        Table { path: None, volatile: false, inner: Mutex::new(State { saved: false, at: 0, list: Vec::new(), last: None }) }
     }
 
-    /// The list when the app has no folder to keep it in. It holds what is saved for this run, but every save says it was not
-    /// stored (`not_durable`), so the page keeps the whole list in its own snapshot and a restart does not lose it.
-    pub fn unstored() -> Table {
-        let mut t = Table::memory();
-        t.durable = false;
-        t
+    /// The list of a computer with no home folder: in memory, and every save says it was not written.
+    pub fn without_home() -> Table {
+        Table { volatile: true, ..Table::memory() }
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -215,11 +213,9 @@ impl Table {
         s.saved = true;
         s.at = at;
         s.list = list;
-        if !self.durable {
-            return Err("not_durable".into());
-        }
         if s.last.as_deref() == Some(text.as_str()) {
-            return Ok(());
+            // A table with no home still has nowhere to keep the list, so an identical retry says so again.
+            return if self.volatile { Err("memory_only".into()) } else { Ok(()) };
         }
         if let Some(path) = &self.path {
             if let Some(dir) = path.parent() {
@@ -228,6 +224,9 @@ impl Table {
             write_private(&path.with_extension("json.tmp"), path, text.as_bytes())?;
         }
         s.last = Some(text);
+        if self.volatile {
+            return Err("memory_only".into());
+        }
         Ok(())
     }
 
@@ -272,23 +271,6 @@ mod tests {
         json!({ "id": id, "agent": "claude", "cwd": "/w/till", "startedAt": 1, "view": "chat", "running": true,
                 "agentSession": "11111111-2222-4333-8444-555555555555", "account": "work", "mode": "default", "model": "opus",
                 "lane": { "name": "kit/a", "base": "main", "dir": "/w/lanes/a", "worktree": "/w/lanes" } })
-    }
-
-    #[test]
-    fn a_list_with_no_folder_to_keep_it_in_says_every_save_was_not_stored() {
-        let t = Table::unstored();
-        assert_eq!(t.save(1, vec![row("s1")]), Err("not_durable".to_string()));
-        assert_eq!(t.read().list.len(), 1, "it still serves this run");
-    }
-
-    #[test]
-    fn an_older_save_arriving_late_does_not_replace_a_newer_list() {
-        let t = Table::memory();
-        t.save(20, vec![row("s2")]).unwrap();
-        t.save(10, vec![row("s1")]).unwrap();
-        let got = t.read();
-        assert_eq!(got.at, 20);
-        assert_eq!(got.list[0]["id"], "s2");
     }
 
     #[test]
@@ -396,6 +378,24 @@ mod tests {
         t.save(2, vec![row("s1")]).unwrap();
         assert!(Table::open(path).read().saved);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_list_with_no_home_folder_says_its_save_is_not_durable() {
+        let t = Table::without_home();
+        assert_eq!(t.save(3, vec![row("s1")]), Err("memory_only".to_string()));
+        assert_eq!(t.save(3, vec![row("s1")]), Err("memory_only".to_string()), "an identical retry is still not kept");
+        assert_eq!(t.read().at, 3, "it is still kept for this run");
+    }
+
+    #[test]
+    fn an_older_save_arriving_late_does_not_replace_a_newer_list() {
+        let t = Table::memory();
+        t.save(20, vec![row("s2")]).unwrap();
+        t.save(10, vec![row("s1")]).unwrap();
+        let got = t.read();
+        assert_eq!(got.at, 20);
+        assert_eq!(got.list[0]["id"], "s2");
     }
 
     #[test]
