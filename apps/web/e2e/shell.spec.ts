@@ -43,7 +43,7 @@ const PLACES: Place[] = [
     },
     shows: "Only the owner can approve changes to the shop's own records. It waits for Lek.",
   },
-  { name: "manut", open: (page) => page.getByTestId("shell-tab-manut").tap(), shows: "Chat with Manut" },
+  { name: "manut", open: (page) => page.getByTestId("shell-tab-manut").tap(), shows: "Any time." },
   { name: "more", open: (page) => page.getByTestId("shell-tab-more").tap(), shows: "Workspaces" },
   {
     name: "workspaces, opened from more",
@@ -67,7 +67,8 @@ for (const scheme of ["light", "dark"] as const) {
         await page.getByLabel("6-digit code").fill(CODE);
         await page.getByRole("heading", { name: /^Good (morning|afternoon|evening), Fon$/ }).waitFor();
         await place.open(page);
-        await page.getByText(place.shows).first().waitFor({ state: "visible", timeout: 15_000 });
+        // Only the visible match: the Manut tab keeps its thread mounted, hidden, and it holds the same requests (item 342).
+        await page.getByText(place.shows).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 15_000 });
         // The shell is on screen: the three tabs, with the one the page belongs to marked.
         const tabs = page.getByRole("navigation", { name: "Sections" });
         await expect(tabs.getByRole("button")).toHaveCount(3);
@@ -93,7 +94,8 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByLabel("6-digit code").fill(CODE);
       await page.getByTestId("shell-tab-home").waitFor();
       await page.getByTestId("phone-home-needs").tap();
-      const thai = page.getByText(/ขออภัยที่พัสดุล่าช้า/).first();
+      // The visible one: the hidden Manut thread holds the same request (item 342).
+      const thai = page.getByText(/ขออภัยที่พัสดุล่าช้า/).filter({ visible: true }).first();
       await thai.waitFor();
       // the normal size first, which the helper measures every later size against
       await scaleText(page, 1);
