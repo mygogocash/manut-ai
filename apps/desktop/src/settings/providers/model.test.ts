@@ -159,7 +159,17 @@ describe("a row's line", () => {
     expect(statusLine(view({ path: "/gone", path_ok: false, found: null }), null, planName).tone).toBe("warn");
     expect(statusLine(view(), { logged_in: true, email: "me@example.com", plan: "max_20x" }, planName).text).toBe("Signed in as me@example.com · Max 20x");
     expect(statusLine(view(), { logged_in: false }, planName).text).toBe("Not signed in");
-    // an agent with no sign-in check of its own: installed, nothing invented
-    expect(statusLine(view({ id: "gemini", signin: false }), null, planName).text).toBe(t("ag.installed"));
+    // an agent with no sign-in check of its own: its sign-in is unknown, never "Signed in" (item 260b)
+    expect(statusLine(view({ id: "gemini", signin: false }), null, planName).text).toBe(t("prov.signinUnknown"));
+  });
+
+  it("says what an agent's last chat showed when it has no status command, and unknown before one (item 260b)", () => {
+    for (const id of ["omp", "opencode", "dsh", "kimi"]) {
+      expect(statusLine(view({ id, signin: false }), null, planName).text, id).toBe("Installed · sign-in unknown");
+      expect(statusLine(view({ id, signin: false }), { logged_in: false }, planName), id).toEqual({ text: "Not signed in, as its last chat said", tone: "warn" });
+      expect(statusLine(view({ id, signin: false }), { logged_in: true }, planName), id).toEqual({ text: "Signed in, as its last chat showed", tone: "ok" });
+    }
+    // turned off or not installed still says that first
+    expect(statusLine(view({ id: "omp", signin: false, found: null }), { logged_in: true }, planName).text).toBe(t("ag.notInstalled"));
   });
 });

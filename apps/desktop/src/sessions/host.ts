@@ -2,6 +2,7 @@
 // in a pseudo-terminal (src-tauri/src/sessions.rs) or in its structured chat mode on pipes
 // (src-tauri/src/agent_chat.rs). In a plain browser (dev, e2e against the mock bridge) there is no shell,
 // so a mock host echoes terminal typing and a mock agent answers chats with the same events.
+import type { Read } from "./journalProtocol.gen";
 import type { LaneFiles, FileView, FileSearch, FileSaved } from "../code/fileRead";
 import type { HistoryHost } from "./term/history";
 import { type AgentId, type AgentInfo } from "./agents";
@@ -55,6 +56,17 @@ export type ChatInput =
  *  `exit`. */
 export type ChatEvent = { event: string; [k: string]: unknown };
 
+/** A page of a session's journal (item 217), its type generated from the core's Rust. */
+export type JournalRead = Read;
+
+/** A chat the app's process still runs from an earlier page load (`chat_list`, item 213). */
+export interface HeldChat {
+  id: number;
+  session: string;
+  agent: string;
+  exited: boolean;
+}
+
 /** A conversation Claude Code or Codex keeps for a folder (src-tauri/src/past_chats.rs), listed read-only so it can be
  *  continued here. `at`: last change, seconds since the epoch. `named`: the title is a name, not the first words. */
 export interface PastChat {
@@ -80,6 +92,27 @@ export interface PastMsg {
  *  its saved copy's path in the text), Stop, an answer, and the chat box's choices: a model Claude Code listed in that
  *  chat, one of its own effort levels, and an approval level of `BUDDY_MODES` (src/runtime/mock/buddy.ts). The shell
  *  checks each against its own fixed list and refuses anything else. */
+/** One answer to an agent's ask, as the core takes it (`session_core/agent_asks.rs`, `Answer`). */
+export interface CoreAnswer {
+  /** Made for this press: the same id always gets the same receipt, and nothing more is sent for it. */
+  command_id: string;
+  request_id: string;
+  /** a choice for an approval; "answer" for a question */
+  option: string;
+  answer?: string | ClarifyAnswers;
+  /** an agent's ask is never revised, so every surface saw revision 1 */
+  seen_revision: number;
+  /** "local:owner" for a press on this Mac, or a paired phone's device id once its passkey answer checked out */
+  by: string;
+}
+
+/** What became of an answer in the core: decided and delivered, refused with nothing sent (approval-core's word, and who
+ *  decided first when someone did), or decided and not delivered, which is never sent again. */
+export type CoreReceipt =
+  | { status: "accepted" }
+  | { status: "refused"; code: string; decided_by?: string; option?: string }
+  | { status: "undelivered"; why: string };
+
 export type BuddyChatInput =
   | { kind: "send"; text: string }
   | { kind: "interrupt" }
@@ -120,8 +153,28 @@ export interface TitleWords {
 
 export interface SessionHost extends HistoryHost {
   readonly kind: "tauri" | "mock";
-  /** Stop anything an earlier page load left running (a webview reload keeps the shell alive). */
-  reset(): Promise<void>;
+  /** Stop anything an earlier page load left running (a webview reload keeps the shell alive), except the chats named in `keep`
+   *  by their SESSIONS id, which this page takes up again with `chatAdopt` (item 213). */
+  reset(keep?: string[]): Promise<void>;
+  /** The chats an earlier page load left running that this page may take up again (item 213). A host without it has none. */
+  chatList?(): Promise<HeldChat[]>;
+  /** Take up chat `id`, started for SESSIONS id `session`: its record comes first on `onEvent` as a replay (153h's markers, each
+   *  ask its agent still waits on among it), then it goes on live there. Nothing is written to the agent. */
+  chatAdopt?(id: number, session: string, onEvent: (ev: ChatEvent) => void): Promise<number>;
+  /** This page handled chat `id`'s turn ends up to the one whose `chat_seq` is `seq` (item 213). */
+  chatAck?(id: number, seq: number): Promise<void>;
+  /** One page of SESSIONS row `session`'s journal, oldest first: the newest entries before seq `before` (all, when none), as the
+   *  app's process kept them, masked (item 217, `session_core/journal.rs`). A host without it keeps no journal. */
+  journalRead?(session: string, before?: number): Promise<JournalRead>;
+  /** Forget the journal of every row but those in `keep` (item 217). */
+  journalPrune?(keep: string[]): Promise<void>;
+  /** The notice of chat `id`'s turn end whose `chat_seq` is `seq` (item 216b, `chat_notice`): given to the first page that asks and
+   *  to none after it, null once taken. A host without it sends no `chat_seq`, and its chats notify as they always did. */
+  chatNotice?(id: number, seq: number): Promise<import("./turnNotice").TurnNotice | null>;
+  /** Answer an ask of chat `id` in the core (item 216, `core_answer`): decided there once under approval-core's rules and only
+   *  then delivered to the agent. Only a chat of the app's own process keeps its asks there; a host without it (the browser
+   *  specs' mock) answers through `chatInput`. */
+  coreAnswer?(id: number, command: CoreAnswer): Promise<CoreReceipt>;
   /** Reads the existing switch before trying a saved daemon lane; missing support keeps today's Resume. */
   daemonEnabled?(): Promise<boolean>;
   agents(): Promise<AgentInfo[]>;
@@ -274,6 +327,9 @@ export interface SessionHost extends HistoryHost {
   laneCleanMerged?(cwd: string, held: string[]): Promise<LaneCleaned>;
   /** The lanes' working folders the app made for the repository `cwd` is in, newest first (only reads). */
   laneList?(cwd: string): Promise<KeptLane[]>;
+  /** What is in one lane folder the app made, read by itself: the list reads only the newest 20 of a repository (item 256). Only reads;
+   *  rejects `not_a_lane` for anything the app did not make. */
+  laneStatus?(worktree: string): Promise<KeptLane>;
   /** The developer's folders the app's lanes were made from, so the Code page lists a project whose last session closed while
    *  its lane's folder was kept (only reads). */
   laneProjects?(): Promise<string[]>;
@@ -284,8 +340,9 @@ export interface SessionHost extends HistoryHost {
   /** The main branch moving while Kit worked (src/code/moved.ts): what the person's own `git` says of `cwd`, read-only
    *  (src-tauri/src/git_moved.rs): its branch, the branch it started from, and the files each side changed since. `show`
    *  are the paths whose two diffs are wanted; `base` names the branch it started from (none: `origin/HEAD`'s, else
-   *  `main`, else `master`). null when there is nothing to say: not a repository, a detached HEAD, no git, the base itself. */
-  mainMoved(cwd: string, o?: { base?: string | null; show?: string[] }): Promise<GitView | null>;
+   *  `main`, else `master`); `branch` names the lane's branch (none: the one the folder has checked out), read from its own commits
+   *  when the folder is on another. null when there is nothing to say: not a repository, a detached HEAD, no git, the base itself. */
+  mainMoved(cwd: string, o?: { base?: string | null; branch?: string | null; show?: string[] }): Promise<GitView | null>;
   /** What really changed in the lane's own folder `worktree` since the lane started, from git (the Diff beside the lane): each file
    *  with its state and text, bounded. null when this host cannot read a folder; rejects for a folder the app did not make. */
   laneDiff(worktree: string): Promise<LaneFolder | null>;
@@ -372,6 +429,10 @@ export interface SessionHost extends HistoryHost {
   /** Agent `id`'s sign-in as its own status command says it (Cursor, Antigravity: `signinAgent`), or null when it says
    *  nothing. Never a token: whether it is signed in, and an email at most. */
   providerSignin?(id: string): Promise<SignIn | null>;
+  /** A session's one-press sign-in (item 260b): Claude Code's or Codex's own login for `account` (the one the session ran
+   *  as; absent: the one new sessions use), started by the shell with fixed arguments and its output never read. Resolves
+   *  to whether the agent is now signed in, and nothing else. */
+  agentSignIn?(agent: string, account?: string): Promise<boolean>;
   /** Settings › Agents: the person's own agents, read and checked by the shell from manut's own file, and the broken
    *  entries. */
   customList(): Promise<CustomList>;
