@@ -13,7 +13,7 @@
 // a commit's section is open. What a press on a line's number does is not kept here either: `useOpenLine` makes it, for `LanePane`
 // to hand down, so the view stays a plain function of its props.
 import { Button } from "@manut/ui-kit";
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { DiffView, type DiffFileControls, type DiffLayout, type DiffOpen } from "../chat/activity/Work";
 import { t, type Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
@@ -51,6 +51,8 @@ export interface PaneDiffProps {
   open?: DiffOpen;
   /** Why the last press did not open the file, in the app's own words; empty when it did or none was made. */
   openFailed?: string;
+  /** Draws the commit-message proposal for the files not committed yet (item 262); none unless the person turned titles on. */
+  commitWords?: (files: DiffFile[]) => ReactNode;
   whole: WholeList;
   /** The scopes, where the shell can read the lane's folder; none where only the chat's events say what changed (the Diff is then the
    *  whole list alone). */
@@ -195,7 +197,7 @@ function CommitSection({ s, layout, first, reading }: { s: Section; layout: Diff
 const NO_MARKS: ReadonlySet<string> = new Set();
 const nothing = () => undefined;
 
-export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent, viewed = NO_MARKS, onViewed = nothing, folds = OPEN_FILES, onFolds = nothing, read, open, openFailed }: PaneDiffProps) {
+export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent, viewed = NO_MARKS, onViewed = nothing, folds = OPEN_FILES, onFolds = nothing, read, open, openFailed, commitWords }: PaneDiffProps) {
   const scope: Scope = scopes?.scope ?? "all";
   const review = scopes?.review ?? null;
   const sections = sectionsOf(scope, whole, review);
@@ -329,6 +331,7 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
           )}
         </div>
       )}
+      {scope === "uncommitted" && !empty && !waiting && commitWords?.(sections[0]?.files ?? [])}
       {!one && !empty && !waiting && (
         <div className="pd-list" data-testid="lane-diff-list">
           {scope === "commits" ? (
