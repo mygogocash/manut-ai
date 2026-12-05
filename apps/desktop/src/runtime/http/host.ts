@@ -95,7 +95,8 @@ import type { RemovalApproval } from "../removalIntent";
 import { decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine } from "./shop";
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
-import { activityOf, jobOf, jobRows, teamStateOf } from "./work";
+import { activityOf, jobOf, jobRows, redoRefusal, teamStateOf } from "./work";
+import { decodeRedo, JOBS_REDO_PATH, redoNote, redoWords } from "./redo";
 
 /** A read of the shop while open, every minute. */
 export const POLL_MS = 60_000;
@@ -271,9 +272,9 @@ const memberWords = (code: string): string | null =>
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
 const TEAM_CHANGES = new Set(["team.pause", "team.resume", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.remove", "automations.pause", "automations.resume"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
- *  shown, as every write is: a conversation made then could not be sent to, a message is never held to be sent later, and a removal
+ *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
-const CHAT_WRITES = new Set(["chat.send", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
+const CHAT_WRITES = new Set(["chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
 
 export class HttpHost {
   readonly session: ApiSession;
@@ -308,6 +309,8 @@ export class HttpHost {
   private attempt = 0;
   private reading: Promise<ShopRead> | null = null;
   private offSession: (() => void) | null = null;
+  /** The shop and task of each redo sent and not yet answered, so a second for the same task is refused, not sent. */
+  private redoing = new Set<string>();
   private linkFns = new Set<(l: LinkState) => void>();
   private eventFns = new Set<(ev: HostEvent) => void>();
   /** How the card of an ask the person answered here closes, in the API's words, kept until the ask leaves the shop's
@@ -1214,6 +1217,40 @@ export class HttpHost {
     return state;
   }
 
+  /** Do it again with a note: `POST /v1/jobs/redo` with exactly `{ taskId, note }`, for a job of the shop viewed, which the person owns.
+   *  What the API would refuse for the job as the read shows it, or for the note, is refused here first, with nothing sent. The API
+   *  answers once the run ended, and the shop is read again before this answers, so the job view's next read shows the new draft. A
+   *  redo that got no answer is never sent again (a second would start a second run): the read that follows says whether it started. */
+  private async redoJob(p: OpMap["jobs.redo"]["params"]): Promise<OpMap["jobs.redo"]["result"]> {
+    // A kept read is not the live shop: a run must not start from a job only a kept read shows.
+    if (this.cache.kind === "showing") throw new OpError("offline", t("rt.offline"));
+    const { shop, snapshot } = this.ownedTeam(this.snapshot?.viewing);
+    const id = typeof p.job === "string" ? p.job : "";
+    const refused = redoRefusal(snapshot, id, this.now());
+    if (refused === "not_found") throw notFound();
+    if (refused) throw new OpError(refused, redoWords(refused) ?? t("rt.change.refused"));
+    const note = redoNote(p.note);
+    if ("refused" in note) throw new OpError(note.refused, redoWords(note.refused, note.blank) ?? t("rt.change.refused"));
+    // The job was checked against one read, so a second redo of the same task, sent while the first has no answer, would pass that
+    // check too and start a second run. It is refused as a running job is, until the first is answered.
+    const key = `${shop.id}\u0000${id}`;
+    if (this.redoing.has(key)) throw new OpError("running", redoWords("running") ?? t("rt.change.refused"));
+    this.redoing.add(key);
+    let json: unknown;
+    try {
+      json = await this.change(shop, JOBS_REDO_PATH, { taskId: id, note: note.note }, (code) => redoWords(code));
+    } catch (e) {
+      if (e instanceof OpError && e.code === "unavailable") throw new OpError("unavailable", t("job.redo.noReply"));
+      throw e;
+    } finally {
+      this.redoing.delete(key);
+    }
+    await this.refresh().catch(() => undefined);
+    const answered = decodeRedo(json);
+    if (!answered) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return answered;
+  }
+
   /** The team as a change of members answered it (`{ team }`), shown at once, and the Team page's state from it. */
   private showMembers(shop: ShopRow, json: unknown): TeamState {
     const answered = decodeTeam(json);
@@ -1597,7 +1634,9 @@ export class HttpHost {
         }
         return this.chat.send(p);
       },
-      "chat.steer": notYet,
+      // A member's job is one model call and a draft, so there is no turn to steer on Connected (docs/connected-writes.md, 5): no agent
+      // saw it, and the app sends the held message as the next one, as Practice does for a turn of Buddy's agent.
+      "chat.steer": (p) => (member(p), { status: "rejected" as const }),
       "chat.interrupt": notYet,
       // An answer to one of Buddy's first-week questions, with the owner session of the question's own shop (questions.ts, item 238a).
       "clarify.respond": (p) => (member(p), this.answerQuestion(p)),
@@ -1667,11 +1706,17 @@ export class HttpHost {
       },
       // Show older: the next page of the viewed shop's older tasks, which `jobs.list` and `activity.list` then list (older.ts).
       "jobs.older": () => this.showOlder(),
+      // A job's "Ask about this job" goes to Buddy, since a member has no conversations here, and a member's job that is not running, at
+      // a shop the person owns, can be done again with a note (`jobs.redo`).
       "jobs.get": async (p) => {
-        const job = jobOf(await this.current(), String(p.job));
+        const snapshot = await this.current();
+        const job = jobOf(snapshot, String(p.job));
         if (!job) throw notFound();
-        return job;
+        const viewed = snapshot.viewing ? partOf(snapshot, snapshot.viewing) : undefined;
+        const redo = viewed?.shop.role === "owner" && redoRefusal(snapshot, job.id, this.now()) === null;
+        return { ...job, ...(job.bot !== TEAM ? { askTo: TEAM } : {}), ...(redo ? { redo: true } : {}) };
       },
+      "jobs.redo": (p) => this.redoJob(p),
       // Replay as a test needs a route that runs a task again as a draft that sends nothing, which the API does not have yet
       // (item 237a). The connected runtime's members already draft and never send, so nothing is lost by waiting for it.
       "jobs.replay": notYet,
