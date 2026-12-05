@@ -20,7 +20,7 @@ it is named for the device's role, not one platform.
 | `src/setup.ts` | The API the build may reach, the name the app pairs by, the live backend and Practice mode's pretend Mac |
 | `src/keychain.ts` | The vault the shared client asks for, over the plugin's one Keychain item, in the desktop's record format |
 | `src/nativePush.ts` | The shared client's `NativePush` over the push plugin: the device token and the Live Activity's tokens for the Mac, and the app's own activity on iOS 17.0 and 17.1 |
-| `src/api.ts` | The page's side of the API plugin (item 341a): `request`, `clear` and `signedIn`, the web app's `/v1/web/*` contract with no host, header or cookie in the page; wired into the screens by items 336 and 342 |
+| `src/api.ts` | The page's side of the API plugin (item 341a): `request`, `clear` and `signedIn`, the web app's `/v1/web/*` contract with no host, header or cookie in the page, and `phoneTransport`, the shared cloud client's transport over it (item 341c), through which the account card on the pairing screen and More signs in, lists the workspaces and signs out |
 | `src/answerOnly.ts` | Watch and Answer only (the design's question 6), at the one road every request takes |
 | `src/passkeys.ts` | The passkey seam that item 243 fills |
 | `src/strings.ts` | The app's words, and the pages' few words about a browser or a tab said for the app |
