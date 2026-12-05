@@ -26,7 +26,7 @@ import { sessionFor } from "../runtime/http";
 import { useStore } from "../state/store";
 import type { SignInState } from "../runtime/http/session";
 import { pendingRestart, restartApp, saveRuntimeChoice, useSignIn } from "../runtime/link";
-import { parseOrigin, readRuntimeSetting, type OriginRefusal, type RuntimeSetting } from "../runtime/setting";
+import { builtInOrigin, parseOrigin, readRuntimeSetting, type OriginRefusal, type RuntimeSetting } from "../runtime/setting";
 import { Row } from "./DevRow";
 import { EmailSignIn } from "./EmailSignIn";
 import { RestartRow, RuntimeWords, SignedInRow, signedOutNotice } from "./SignInPanel";
@@ -239,7 +239,8 @@ export function SecondWindowRow() {
 export function DeveloperPage() {
   const [saved, setSaved] = useState<RuntimeSetting>(() => readRuntimeSetting());
   const [mode, setMode] = useState<Mode>(saved.mode);
-  const [originText, setOriginText] = useState(saved.mode === "connected" ? saved.origin : "");
+  // The build's own address (item 305) fills the field until another is saved: Developer is where it is overridden.
+  const [originText, setOriginText] = useState(saved.mode === "connected" ? saved.origin : (builtInOrigin() ?? ""));
   const [originError, setOriginError] = useState<OriginRefusal | null>(null);
   const [token, setToken] = useState("");
   const [nonce, setNonce] = useState("");
