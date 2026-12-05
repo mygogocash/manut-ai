@@ -10,8 +10,9 @@ import { forgetStartedRuntime } from "../runtime";
 import { RUNTIME_KEY } from "../runtime/setting";
 import { getStore } from "../state/store";
 import { LookEditorCard } from "./LookEditor";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const draw = (member: string) => renderToString(<LookEditorCard member={member} onClose={() => {}} onSaved={() => {}} />);
 /** The values of a radio group's chosen radios, read from its inputs whatever the order of their attributes. */
 const checkedIn = (html: string, group: string) =>

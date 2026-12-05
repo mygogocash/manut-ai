@@ -1,0 +1,110 @@
+/* Home (item 337). Kit tokens only, held to the stylesheet rules in packages/mobile-ui/README.md by test/shellCss.test.ts. The
+   cards and the pill reuse the frame's `.pf-card` and `.pf-pill`, so their touch sizes and focus rings are the ones already
+   tested; the rules here only place them. */
+.hs-page {
+  gap: 14px;
+}
+.hs-hello {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 20px 2px 4px;
+  text-align: center;
+}
+.hs-greet {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.hs-ask-line {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-15);
+  line-height: 1.5;
+}
+/* Card 1. It sits where it is: no handle, no gesture, nothing that moves it. */
+.pf-card.hs-needs {
+  min-height: 44px;
+  gap: 8px;
+  padding: 14px 16px;
+  box-shadow: var(--sh);
+}
+.hs-needs-head {
+  display: flex;
+  align-items: center;
+}
+.hs-clear {
+  margin: 0;
+  padding: 0 2px;
+  text-align: center;
+  color: var(--mut);
+  font-size: var(--fs-15);
+  line-height: 1.5;
+}
+/* The deck: a row that scrolls sideways and settles on a card. The page above it scrolls down; this scrolls across. */
+.hs-deck-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.hs-deck-title {
+  padding: 0 2px;
+}
+.hs-deck {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 2px 2px 8px;
+  list-style: none;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+.hs-deck:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.hs-slide {
+  flex: 0 0 min(84%, 300px);
+  min-width: 0;
+  scroll-snap-align: start;
+}
+.hs-slide > .hs-card {
+  height: 100%;
+}
+.hs-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+/* The composer, in the shell's pill slot: a pill that reads like a field and is a button. */
+.pf-pill.hs-ask {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--mut);
+  text-align: left;
+  box-shadow: var(--sh);
+}
+.hs-reason {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--mut);
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
