@@ -132,11 +132,19 @@ test("Change on a row opens Settings › Shortcuts at that action, with its Chan
   await expect(page.getByTestId("keysheet")).toHaveCount(0);
   await expect(page.getByTestId("settings-view")).toBeVisible();
   await expect(page.getByTestId("keys-details").getByTestId("keys-change")).toBeFocused();
-  // from Settings itself, the sheet's link takes the eye to the page's head
+  // from Settings itself, the sheet's link takes the eye to the head of the page. The window's title bar names the page, so the page
+  // draws no head of its own (item 326) and the link takes its scroller back to the start: first it is scrolled to the end
+  const body = page.getByTestId("settings-page-shortcuts");
+  await body.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  expect(await body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await page.keyboard.press(`${mod}+/`);
   await page.getByTestId("keysheet-settings").click();
   await expect(page.getByTestId("keysheet")).toHaveCount(0);
-  await expect(page.getByTestId("keyboard-head")).toBeInViewport();
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(page.getByTestId("settings-title")).toHaveText("Shortcuts");
+  await expect(body.locator("section").first()).toBeInViewport();
   // and Settings has its own button for the sheet
   await page.getByTestId("keys-sheet-open").click();
   await expect(page.getByTestId("keysheet")).toBeVisible();

@@ -95,13 +95,18 @@ describe("History's jobs", () => {
     expect(store.getState().ui).toMatchObject({ view: "job", job: "late-parcels", back: "history" });
   });
 
-  it("draws a job's row with a Job tag and its stage, and the Activity log button beside the search", async () => {
+  it("draws a job's row with its stage and no Job tag while every row is a job, and the Activity log button beside the search", async () => {
     setLang("en");
     const { store, jobs } = await demo();
     const days = historyDays(store.getSnapshot(), "", NOW, jobs);
     const html = renderToString(<HistoryView days={days} query="" hasThreads onQuery={noop} onActivity={noop} />);
     expect(count(html, 'data-testid="history-row"')).toBe(6);
-    expect(count(html, '<span class="tag">Job</span>')).toBe(6);
+    // the same chip on every row says nothing (item 307)
+    expect(count(html, '<span class="tag">Job</span>')).toBe(0);
+    // beside a chat the kind tells them apart, so the Job tag comes back
+    const chat = { ...days[0].rows[0], kind: undefined, key: "a-chat" };
+    const mixed = renderToString(<HistoryView days={[{ ...days[0], rows: [...days[0].rows, chat] }]} query="" hasThreads onQuery={noop} />);
+    expect(count(mixed, '<span class="tag">Job</span>')).toBe(days[0].rows.length);
     expect(html).toMatch(/<span class="tag run">Working<\/span>/);
     expect(html).toMatch(/<span class="tag ok">Checked<\/span>/);
     expect(html).toMatch(/<span class="tag warn">Needs you<\/span>/);
@@ -164,6 +169,16 @@ describe("Home's Recent work", () => {
     expect(text).toMatch(/Daily sales summary Ton Sent 06:52/);
     expect(count(html, 'data-testid="recent-row"')).toBe(2);
     expect(html.indexOf('data-testid="home-working"')).toBeLessThan(html.indexOf('data-testid="home-recent"'));
+  });
+
+  it("does not say nothing is running above a job its own row calls Working (item 307)", () => {
+    // Item 324's Home draws Working now only while someone works and has no "Nothing is running" line at all, so the
+    // line item 307 hid beside a Working row is never there, with or without one, and the row still says Working.
+    const running = home({ recent: [{ ...rows[0], word: "Working", cls: "tag run" }, rows[1]] });
+    expect(running).not.toContain('data-testid="home-idle"');
+    expect(running).not.toContain('data-testid="home-working"');
+    expect(running).toMatch(/<span class="tag run">Working<\/span>/);
+    expect(home({ recent: rows })).not.toContain('data-testid="home-idle"');
   });
 
   it("is not there when there is no work to show, or the runtime has none to give", () => {

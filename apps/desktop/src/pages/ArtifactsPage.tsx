@@ -275,7 +275,17 @@ export function ArtifactsView(p: ArtifactsViewProps) {
           </p>
         )}
         {ready && p.links.length === 0 && (
-          <Empty icon={<MenuIcon row="artifacts" />} title={t("art.none")} text={t("art.noneText")} testId="artifacts-empty" />
+          <Empty
+            icon={<MenuIcon row="artifacts" />}
+            title={t("art.none")}
+            text={t("art.noneText")}
+            testId="artifacts-empty"
+            action={
+              <button type="button" className="btn dark" disabled={!canShare} onClick={p.onShare} data-testid="art-empty-share">
+                {t("art.share")}
+              </button>
+            }
+          />
         )}
         {ready && p.links.length > 0 && (
           <section aria-labelledby="art-links-h">
