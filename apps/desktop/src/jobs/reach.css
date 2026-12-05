@@ -10,7 +10,7 @@
   min-width: 0;
   padding: 6px 1px 0;
   color: var(--muted);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
 }
 .rc-h {
   display: inline-flex;
@@ -38,7 +38,7 @@
   border-radius: 7px;
   background: var(--raise2);
   color: var(--ink);
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   font-weight: 500;
   line-height: 14px;
   text-align: center;

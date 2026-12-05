@@ -39,7 +39,7 @@
 /* monospace pill: picker rows and sent bubbles (text drawn as HTML, so the width may differ) */
 .sk-pill {
   font-family: var(--mono);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   padding: 1px 5px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--ink) 9%, transparent);
@@ -117,7 +117,7 @@
   flex: none;
   max-width: 30%;
   font-family: var(--mono);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -126,7 +126,7 @@
 .sk-kind {
   flex: none;
   margin-left: auto;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   font-weight: 560;
   color: var(--accent);
 }

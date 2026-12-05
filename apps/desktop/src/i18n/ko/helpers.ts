@@ -51,6 +51,7 @@ export const helpers: Record<keyof typeof en, string> = {
   // the Helpers card once the round runs (item 102h, src/jobs/HelperRunCard.tsx)
   "helpers.run.label": "이 라운드의 도우미 레인",
   "helpers.run.summary": "도우미 레인: 실행 중 {running} · 대기 {waiting} · 완료 {back}",
+  "helpers.run.progress": "Helper lanes back",
   "helpers.run.cap": "이 Mac에서 한 번에 {n}개",
   "helpers.run.link": "도우미 {n}: {title}",
   "helpers.run.open": "도우미 {n}의 채팅 열기",

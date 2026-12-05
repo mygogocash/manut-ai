@@ -8,7 +8,7 @@
 /* A file takes the room of a folder's chevron, so the names of one level line up. */
 .ft-chev { flex: none; width: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
 .ft-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.ft-mark { flex: none; min-width: 1.2em; text-align: center; font-size: var(--fs-11); font-weight: 600; }
+.ft-mark { flex: none; min-width: 1.2em; text-align: center; font-size: var(--fs-12); font-weight: 600; }
 .ft-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; align-self: center; }
 .ft-mark[data-mark="modified"], .ft-dot[data-mark="modified"] { color: var(--aui-warning); }
 .ft-mark[data-mark="added"], .ft-dot[data-mark="added"] { color: var(--ok); }

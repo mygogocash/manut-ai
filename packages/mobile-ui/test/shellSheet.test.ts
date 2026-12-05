@@ -40,6 +40,14 @@ describe("the shell's stylesheet", () => {
     expect(rule(".pf .ui-ib.k-icon.ps-round")).toMatchObject({ width: "44px", height: "44px" });
   });
 
+  it("lets the tab bar shrink inside the screen, so two long pinned labels never push a tab off the edge", () => {
+    expect(rule(".ps-tab-list")["min-width"]).toBe("0");
+    expect(rule(".ps-tab-list")["max-width"]).toBe("100%");
+    expect(rule(".ps-tab-item")["min-width"]).toBe("44px");
+    expect(rule(".ps-tab")["min-width"]).toBe("44px");
+    expect(rule(".ps-tab-word")["min-width"]).toBe("0");
+  });
+
   it("keeps each edge clear of its safe area", () => {
     for (const edge of ["top", "bottom", "left", "right"]) expect(css, edge).toContain(`env(safe-area-inset-${edge}`);
     expect(rule(".ps-top").padding).toContain("env(safe-area-inset-top");

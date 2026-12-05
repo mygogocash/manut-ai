@@ -1,4 +1,4 @@
-// Recent work: the newest jobs as a short list that opens each job's page. Home lists the team's, and a member's panel lists
+// Recent work: the newest jobs as a short list that opens each job beside the page, as the canvas (item 325). Home lists the team's, and a member's panel lists
 // that member's own, which is the canvas's member page ("Recent work", Member.dc.html). Both read the runtime's jobs (the
 // connected runtime's are the viewed shop's tasks) and show nothing where the runtime has none to give, so neither is ever a
 // made-up list.
@@ -40,7 +40,7 @@ export function recentRows(
     });
 }
 
-/** Home's list: each row is one button that opens the job's page (the menu pages' `.rows` and `.rowl`). */
+/** Home's list: each row is one button that opens the job as the canvas (the menu pages' `.rows` and `.rowl`). */
 export function RecentWorkList({ rows }: { rows: readonly RecentRow[] }) {
   return (
     <ul className="rows">
