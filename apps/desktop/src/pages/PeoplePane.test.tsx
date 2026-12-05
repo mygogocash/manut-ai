@@ -45,6 +45,7 @@ import { PeopleView, peopleOffered, RolesPane, SafetyPane, type PeopleProps } fr
 import { OWNER_LOOK } from "@manut/faces";
 import { personFace } from "../ui/face";
 import { PersonFace } from "../ui";
+import { withoutTags } from "../withoutTags";
 
 /** Tuesday 24 November 2026, 10:00 on this computer's clock. */
 const NOW = new Date(2026, 10, 24, 10, 0).getTime();
@@ -76,8 +77,7 @@ const props = (over: Partial<PeopleProps> = {}): PeopleProps => ({
   ...over,
 });
 const words = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
+  withoutTags(html)
     .replace(/&#x27;/g, "'")
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&")
