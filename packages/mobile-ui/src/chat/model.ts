@@ -3,8 +3,11 @@
 //
 // A receipt says only what this phone knows. `Sending` while the Mac has not answered the send; `Queued` once the Mac took
 // it, until it is in the chat's own messages (a message to a coding chat waits behind a turn or an ask on the Mac, and never
-// answers one); `Didn't send` when the Mac refused it or did not answer. Nothing here says a message was seen or read: a
-// verified read is item 343's, and a receipt that guesses one is a lie the person acts on.
+// answers one); `Didn't send` when the Mac refused it or did not answer. Once the message is in the chat, what the Mac says of
+// it is the receipt (item 343b, `threadReceipt`): `Seen` only from the Mac's read acknowledgement (`seenAt`, set when the
+// agent's session took the message), `Queued` while the Mac says its agent still holds it, and nothing from a Mac that says
+// neither. Nothing here guesses a read or shows one on a timer: a receipt that guesses one is a lie the person acts on.
+import type { Attachment } from "./attachRules";
 import { FAMILY } from "@manut/faces";
 import type { MessageView } from "@manut/machine-client";
 import { memberOf } from "../frame/model";
@@ -18,6 +21,23 @@ export interface Outgoing {
   readonly receipt: Receipt;
   /** The ids of the chat's messages when it was sent, so its own arrival is told from an older message with the same words. */
   readonly before: ReadonlySet<string>;
+  /** The text file that went with it (item 343b), shown by its name and length; Try again sends it again. */
+  readonly file?: Attachment;
+}
+
+/** What the Mac says of the person's newest message once it is in the chat (item 343b). */
+export type ThreadReceipt = "seen" | "queued";
+
+/** The receipt under the person's newest message in the chat, and which message it is, or null. It is shown once, as the
+ *  chat with Manut shows Seen, and not while a message of this phone's is still on its way, whose own receipt is the newer
+ *  word. `seen` only where the Mac sent its read acknowledgement; `queued` only where the Mac says its agent holds it. */
+export function threadReceipt(messages: readonly MessageView[], pending: readonly Outgoing[]): { readonly id: string; readonly receipt: ThreadReceipt } | null {
+  if (pending.length > 0) return null;
+  const mine = messages.findLast((m) => m.role === "user");
+  if (!mine) return null;
+  if (mine.seenAt !== undefined) return { id: mine.id, receipt: "seen" };
+  if (mine.queued) return { id: mine.id, receipt: "queued" };
+  return null;
 }
 
 /** How a chat's answers are drawn (Gate G7): in a bubble in the companion, the Manut tab's one conversation, for warmth; full
@@ -33,16 +53,18 @@ export function receiptOf(answer: Readonly<Record<string, unknown>> | null | und
 }
 
 /** The Mac's refusals that sending the same words again cannot change (item 342): its level for this phone, a passkey the
- *  phone could not give or the Mac did not accept (a live iPhone has none until item 243), and a Mac that no longer knows
- *  this phone. Each is shown as the Mac's refusal in its one plain line, with no Try again: the request is never retried,
- *  here or another way. What may pass (no answer, too late, busy) keeps Try again. */
-const FINAL: ReadonlySet<string> = new Set(["level", "passkey_failed", "passkey_refused", "forgotten"]);
+ *  phone could not give or the Mac did not accept (a live iPhone has none until item 243), a Mac that no longer knows this
+ *  phone, and a file the Mac would not take (item 343b). Each is shown as the Mac's refusal in its one plain line, with no
+ *  Try again: the request is never retried, here or another way. What may pass (no answer, too late, busy) keeps Try again. */
+const FINAL: ReadonlySet<string> = new Set(["level", "passkey_failed", "passkey_refused", "forgotten", "bad_file"]);
 
 export const finalRefusal = (note: string | null | undefined): boolean => note != null && FINAL.has(note);
 
 /** Whether `out` has arrived in the chat: one of the person's messages with its words that was not there when it was sent. */
 export function landed(out: Outgoing, messages: readonly MessageView[]): boolean {
-  return messages.some((m) => m.role === "user" && !out.before.has(m.id) && m.text.trim() === out.text.trim());
+  // One sent with a file arrives as a message that names a file: the Mac masks the name it shows, so a file is matched by
+  // being there rather than by its name.
+  return messages.some((m) => m.role === "user" && !out.before.has(m.id) && m.text.trim() === out.text.trim() && (!out.file || !!m.files?.length));
 }
 
 /** The receipts still to show: a message that has arrived is the chat's own now and carries none, even one this phone took

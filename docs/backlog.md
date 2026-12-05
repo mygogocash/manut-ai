@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 17, ready to build 40, waiting on another item 22, waiting on the owner 34, later 18, parked 4.
+In flight 17, ready to build 40, waiting on another item 23, waiting on the owner 34, later 18, parked 4.
 
 ## In flight (17)
 
@@ -30,7 +30,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 338 | `feat/mobile-chat` | Mobile Screen 2: persistent `Manut` companion thread and task chats (mobile redesign Phase 1, Gate G7): floating `@manut/faces` `MANUT_LOOK` rounded-square avatar and ... | Opus |
 | 339 | `feat/mobile-more` | Mobile Screens 3 and 4: `More` 2-column bento hub and slide-over `Drawer` (mobile redesign Phase 1): 2-column rounded bento grid (3 to 4 columns on tablet) with synced ... | Sonnet |
 | 342 | `feat/companion-ui` | Lift `answerOnly.ts`, companion rollover and unified timeline (mobile redesign Phase 2, Gate G4): replace watch-and-answer cap with grant-aware composer in ... | Opus |
-| 343 | `feat/attach-pins-seen` | Attachments (`+` sheet), server `pinned` metadata and honest `Seen` receipts (mobile redesign Phase 2): wire Cloud text attachments (up to 20k chars, masked via ... | Opus |
+| 343 | `` | Attachments (`+` sheet), server `pinned` metadata and honest `Seen` receipts (mobile redesign Phase 2): wire Cloud text attachments (up to 20k chars, masked via ... | Opus |
 
 ## Ready to build (40)
 
@@ -79,7 +79,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 326 | Settings as one window (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md`, brief ... | Sonnet |
 | 327 | My team and people on one page (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md` ... | Sonnet |
 
-## Waiting on another item (22)
+## Waiting on another item (23)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -91,6 +91,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 272b | A run's step that asked, the rest (item 272, "Left"): a "Go on from the next step" button on a run that stopped because its step had asked, which the person chooses and ... | 272 | Sonnet |
 | 273 | Richer workflows (`docs/code-editor.md:3310-3311`): steps that branch, wait or ask the person, and a run on another project's lane settings (a level per workflow, which ... | 271 | Opus |
 | 274b | The webhook-only link on Settings › Sharing and access (the rest of 274): shown there when it is on, with the same turn-off as the webhook card. Size S | 274 | Sonnet |
+| 277b | The rest of 277 (its helper's "Left"; `docs/multi-machine.md:1607`): the simulator tools' versions in a machine's status (Xcode's, the Android SDK's emulator and ... | 277 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 298c | Program servers after a session in the home folder (#321's folder rule, `docs/decisions/2026-12-03-mcp-servers.md`): a chat with no recent folder starts in a scratch ... | 298b | Sonnet |
 | 325 | The canvas beside the chat, for drafts and jobs (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | 324, 238f, 238g | Opus |

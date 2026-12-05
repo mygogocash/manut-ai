@@ -1558,6 +1558,51 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
   };
 
+  /**
+   * Words and one text file from a paired phone into session `id`'s chat (item 343b, serve.ts `send_file`), already checked and
+   * masked. The file is saved under the session's own folder and named in the text, as the composer's own attach does
+   * (`sendFiles`, `sentFiles.prepare`), and the message is held as `route` holds one: while a turn runs, while messages wait ahead
+   * of it, or while an ask or a question of this chat waits on the person, and never steered in, so it answers nothing. False
+   * when nothing was sent: no agent of the app's running there, the lane waits for another, or the copy could not be saved.
+   */
+  const routeFile = async (id: string, text: string, file: { readonly name: string; readonly text: string }): Promise<boolean> => {
+    const key = keys.get(id);
+    if (machineUpdateHeld() || !key || procs.get(id)?.kind !== "agent" || waitsFor(id)) return false;
+    const bytes = new TextEncoder().encode(file.text);
+    let b64 = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const out: OutFile = { name: file.name, size: bytes.length, kind: "file", url: null, attach: "file", read: async () => btoa(b64) };
+    let p: Prepared;
+    try {
+      p = await prepare(id, text, [out]);
+    } catch {
+      return false;
+    }
+    const t = text.trim();
+    const lid = `local-s${++localSeq}`;
+    if (mustHoldHere(id, key) || asksIn(store().getState(), key).length > 0) {
+      hold(
+        id,
+        key,
+        lid,
+        { ...p.input, id: lid },
+        () => store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), files: p.shown, held: true, posted: true }),
+        () => sentFiles.keep(id, t, p.saved),
+      );
+      return true;
+    }
+    const now = Date.now();
+    store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now, files: p.shown, posted: true });
+    sentFiles.keep(id, t, p.saved, now);
+    try {
+      await input(id, { ...p.input, id: lid });
+      return true;
+    } catch (e) {
+      store().dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
+      return false;
+    }
+  };
+
   /** Open a restored chat with its sent files back in their bubbles: each sent message's bubble is put down first
    *  with the files (read back from the saved copies), and the restored message with the same text and time takes
    *  them over; one sent with files and no text stays as it is. */
@@ -3362,6 +3407,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
      *  while any ask or question of it waits, and never steered in, so its words never answer anything. For a message the person
      *  sent on from a card that showed it whole (item 102k's Send there, item 103c's); false when the chat's agent cannot take it. */
     route: (id: string, text: string): Promise<boolean> => route(id, text),
+    /** Words and one text file from a paired phone, held as `route` holds a message, the file saved and named as the composer's
+     *  attach does (item 343b). */
+    routeFile: (id: string, text: string, file: { readonly name: string; readonly text: string }): Promise<boolean> => routeFile(id, text, file),
     /** Starts an ordinary lane at the person's Start lane on a card that showed its title, agent and brief whole (item 102k's, item
      *  103d's): in its agent's Ask mode, beside the person's drafts, not opened in front of them, the brief its first message. */
     openLane: (p: OpenLane, machineMay?: () => string | null): Promise<{ ok: true; id: string } | { ok: false; why: string }> => startOpenedLane(p, machineMay),

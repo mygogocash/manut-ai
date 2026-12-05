@@ -80,9 +80,11 @@ export function lastSent(c: Chat): MessageItem | undefined {
   return undefined;
 }
 
-/** Row `id` reached the bot at `now`: it reads "Read" (an earlier mark keeps its time). */
+/** Row `id` reached the bot at `now`: it reads "Read" (an earlier mark keeps its time). A row the agent still holds in its queue
+ *  (`wait`), or one Stop threw away unread, is not marked: a turn that starts then did not start with it, and the agent's own
+ *  `message.taken` marks it when it takes it (item 343b; a paired phone reads this mark as Seen). */
 export function markRead(c: Chat, id: string | undefined, now: number): Chat {
-  if (!id || !c.items.some((i) => i.kind === "user" && i.id === id && i.readAt === undefined && !i.held && !i.error)) return c;
+  if (!id || !c.items.some((i) => i.kind === "user" && i.id === id && i.readAt === undefined && !i.held && !i.error && !i.wait)) return c;
   return withItems(c, c.items.map((i) => (i.kind === "user" && i.id === id ? { ...i, readAt: now } : i)));
 }
 

@@ -40,6 +40,7 @@ export const FRAME_WORD_KEYS = [
   "phone.answerLater",
   "phone.sending",
   "phone.queued",
+  "phone.seen",
   "phone.notSent",
   "phone.tryAgain",
   "phone.yourMac",

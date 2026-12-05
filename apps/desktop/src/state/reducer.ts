@@ -591,8 +591,13 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           c,
           c.items.map((i) => {
             if (i.kind !== "user" || i.id !== id) return i;
-            const { wait: _old, ...rest } = i;
-            return wait ? { ...rest, wait } : rest;
+            const { wait: old, ...rest } = i;
+            if (wait) return { ...rest, wait };
+            // The agent took from its own queue a message it had said it queued: its session has it now, and this is when (item
+            // 343b, the read acknowledgement a paired phone shows as Seen). Only after its own `message.queued`, since the app's
+            // steer queue also says `message.taken` when it hands a held message over, which the agent has not read yet; that
+            // one is marked by the turn it starts.
+            return old === "queued" && rest.readAt === undefined ? { ...rest, readAt: now } : rest;
           }),
         ),
       );

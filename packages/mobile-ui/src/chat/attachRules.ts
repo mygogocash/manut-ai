@@ -5,8 +5,8 @@
 // these rules only spare the person a send that would be refused, and say why in their words.
 //
 // Only text. A picture, a PDF or any other binary file is refused here, by its type and again by its bytes, because keeping one
-// would be new storage, which the owner decides. A Mac chat gets no attachment at all: no request a phone may send a Mac
-// carries one (remote_gate_table.json).
+// would be new storage, which the owner decides. A coding chat on a Mac that lists `send_file` takes the same one text file
+// (item 343b; machine-client `readSentFile` holds the same limits, and the Mac's gate checks and masks it again).
 //
 // Nothing here keeps a file's words anywhere but the page's memory until it is sent, and nothing logs them.
 

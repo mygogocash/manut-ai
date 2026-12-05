@@ -19,13 +19,14 @@ async function setup() {
   const sinks = new Map<string, (e: ChatEvent) => void>();
   const chatStart = vi.fn(async (...[_a, _cwd, on, _resume, _acc, id]: Parameters<SessionHost["chatStart"]>) => { sinks.set(id!, on); return sinks.size; });
   const chatInput = vi.fn(async () => {});
+  const saveFile = vi.fn(async (_session: string, name: string, _bytes: Uint8Array) => `/files/${name}`);
   const laneWorktree = vi.fn(async (_cwd: string, names: string[]) => ({ branch: names[0], base: "main", dir: `/lanes/${names[0]}`, worktree: `/lanes/${names[0]}`, left: 0, from: "", local: "", config: 0, stayed: 0 }));
-  const host = { kind: "mock", agents: async () => ["claude", "codex"].map((id) => ({ id, label: id, path: "/stand-in", mode: "chat" })), reset: async () => {}, home: async () => "/w", branch: async () => "main", chatStart, chatInput, chatClose: async () => {}, pruneFiles: async () => {}, removeFiles: async () => {}, laneWorktree, machineMemory: async () => 8 * 1024 ** 3 } as unknown as SessionHost;
+  const host = { kind: "mock", agents: async () => ["claude", "codex"].map((id) => ({ id, label: id, path: "/stand-in", mode: "chat" })), reset: async () => {}, home: async () => "/w", branch: async () => "main", chatStart, chatInput, chatClose: async () => {}, pruneFiles: async () => {}, removeFiles: async () => {}, laneWorktree, machineMemory: async () => 8 * 1024 ** 3, saveFile } as unknown as SessionHost;
   const store = createStore(bridge);
   const sessions = createSessions(host, () => store);
   await sessions.loadAgents();
   const open = (agent: AgentId = "claude", may = () => null as string | null) => sessions.openLane({ agent, cwd: "/w/till", title: "From elsewhere", first: "Check the build", from: "remote" }, may);
-  return { sessions, store, open, sinks, chatStart, chatInput, laneWorktree, host };
+  return { sessions, store, open, sinks, chatStart, chatInput, laneWorktree, host, saveFile };
 }
 
 it.each(["claude", "codex"] as AgentId[])("starts %s with no mode named, so the shell chooses Ask even if the draft's mode was widened", async (agent) => {
@@ -104,4 +105,36 @@ it("routes words while a machine ask waits, exposes that ask to all connections,
   const server = new Server({ chats: fromStore(s.store), actions: storeActions(s.store), phones: { has: () => true, grant: () => ({ level: "watch", terminal: false, manage: false }), passkey: () => undefined, seen: async () => {} }, challenges: new DecisionChallenges(), rp: { id: "example.test", origin: "https://example.test" }, now: () => 0, push: () => {} });
   expect(await server.handle("connection-b", new TextEncoder().encode(JSON.stringify({ t: "reply", id: 1, chat, ask: "push", revision: 1, no: true })))).toMatchObject([{ t: "refused", reason: "ask_closed" }]);
   expect(s.chatInput.mock.calls.filter((call) => (call as unknown as [number, { kind: string }])[1].kind === "approve")).toHaveLength(1);
+});
+
+it("hands a phone's text file to the agent as the composer's attach does, holds it while an ask waits, and is read once the turn starts (item 343b)", async () => {
+  const s = await setup();
+  const opened = await s.open();
+  if (!opened.ok) throw new Error("not queued");
+  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  const id = opened.id, chat = `agent:${id}`;
+  s.chatInput.mockClear();
+  const file = { name: "notes.txt", text: "ราคา 120 บาท" };
+  expect(await s.sessions.routeFile(id, "Read this", file)).toBe(true);
+  // Saved under the session's own folder, whole, and named in the words the agent is sent.
+  const [session, name, bytes] = s.saveFile.mock.calls[0]!;
+  expect([session, name, new TextDecoder().decode(bytes)]).toEqual([id, "notes.txt", file.text]);
+  const input = (s.chatInput.mock.calls[0] as unknown as [number, { kind: string; text: string }])[1];
+  expect(input.kind).toBe("send");
+  expect(input.text).toContain("Read this");
+  expect(input.text).toContain("/files/notes.txt");
+  expect(input.text).not.toContain(file.text);
+  // A phone sees the file by name, and no Seen until the agent's turn starts with it.
+  const mine = () => fromStore(s.store).get(chat)!.items.filter((i) => i.kind === "message" && i.role === "user").at(-1) as { files?: unknown; seenAt?: number };
+  expect(mine()).toMatchObject({ files: [{ name: "notes.txt" }] });
+  expect(mine().seenAt).toBeUndefined();
+  s.sinks.get(id)!({ event: "turn.start" });
+  expect(mine().seenAt).toEqual(expect.any(Number));
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  // While an ask waits, the file waits with its words, held as `route` holds a message, and nothing reaches the agent.
+  s.sinks.get(id)!({ event: "approval.request", request_id: "push", title: "Push", command: "git push", choices: ["once", "deny"] });
+  s.chatInput.mockClear();
+  expect(await s.sessions.routeFile(id, "And this", { name: "more.txt", text: "more" })).toBe(true);
+  expect(s.chatInput).not.toHaveBeenCalled();
+  expect(fromStore(s.store).get(chat)!.items.some((i) => i.kind === "message" && i.text === "And this")).toBe(false);
 });
