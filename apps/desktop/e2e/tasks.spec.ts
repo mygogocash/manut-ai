@@ -17,8 +17,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatOpen, openCode, openSettings, startDone, openHistory } from "./start";
 import { taskLaneCalls, taskLaneTitles, taskSends } from "./task-lanes";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 const REPO = "rlaope/oh-my-hermes";
 const FOLDER = "/home/you/code/oh-my-hermes";

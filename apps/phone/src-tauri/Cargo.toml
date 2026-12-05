@@ -23,6 +23,9 @@ tauri-plugin-manut-push = { path = "push" }
 tauri-plugin-manut-haptics = { path = "haptics" }
 # The camera QR reader for pairing (scanner/, a Swift plugin; item 347).
 tauri-plugin-manut-scanner = { path = "scanner" }
+# The pipe to the API's /v1/web/* routes, with the owner's session in a cookie jar the page never sees (api/, a Swift
+# plugin; item 341a).
+tauri-plugin-manut-api = { path = "api" }
 
 [features]
 # The spike build's one extra command (src/lib.rs, `spike_report`): it prints the spike page's results to standard output,

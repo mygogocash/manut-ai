@@ -18,13 +18,13 @@ import { LOADING, type Load } from "./load";
 import { createStore } from "../state/store";
 import { MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, type MemoryUi } from "./memory";
 import { FORM_START, formProblem, ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutineForm, type RoutinesUi } from "./routines";
+import { withoutTags } from "../withoutTags";
 
 const NOW = Date.UTC(2026, 10, 22, 3, 0);
 const BOOT = NOW / 1000;
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&gt;/g, ">")
