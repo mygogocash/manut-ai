@@ -102,7 +102,9 @@ describe("the team's state", () => {
     const state = teamStateOf(snap([], { team: { paused: true, since: T - 60_000, members: ["ton"] }, routines: [routine("r1", false), routine("r2", true)] }));
     expect(state).toEqual({ paused: true, since: (T - 60_000) / 1000, members: ["ton"], routines: 1, running: [], holds: "routines",
       // the members the owner can still add from their templates (item 237e)
-      templates: ["nam", "pim"] });
+      templates: ["nam", "pim"], pausedMembers: {} });
+    // A member the owner paused alone, in seconds as `since` is.
+    expect(teamStateOf(snap([], { team: { paused: false, since: null, members: ["ton"], pausedMembers: { ton: T } } }))?.pausedMembers).toEqual({ ton: T / 1000 });
   });
 });
 
