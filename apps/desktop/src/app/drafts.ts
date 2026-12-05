@@ -21,6 +21,16 @@ export function setDraft(key: string, text: string): void {
   fns.emitSnapshot();
 }
 
+/** What a draft holds once a send has taken `sent` from it (item 248). A send that ends later than it began (Home makes a
+ *  thread first; a picture is attached first) leaves the box open, so words typed meanwhile are the next message's: they
+ *  stay, and what the send took does not come back with them. Words typed after the sent ones lose the gap between the two
+ *  (the Enter or the space the person put there). Anything else the person did to the sent words, such as editing them,
+ *  leaves the box as they made it: nothing they typed is ever dropped. */
+export function leftOfDraft(sent: string, now: string): string {
+  if (now === sent) return "";
+  return now.startsWith(sent) ? now.slice(sent.length).replace(/^\s+/, "") : now;
+}
+
 export function allDrafts(): Record<string, string> {
   return Object.fromEntries(drafts);
 }

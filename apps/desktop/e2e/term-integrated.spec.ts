@@ -10,7 +10,7 @@
 //      is the most visible one.
 // Chromium (Playwright's headless shell); nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
-import { openChat, openCode } from "./start";
+import { openChat, openCode, settingsFromMenu } from "./start";
 import { feed, mock, modKey, newTerminal, openApp, pointAt } from "./term-find-helpers";
 
 test.beforeEach(async () => {
@@ -36,7 +36,7 @@ const show = async (page: Page, id: string) => {
   await expect(page.getByTestId("terminal")).toHaveAttribute("data-session", id);
 };
 const settings = async (page: Page) => {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("term-settings")).toBeVisible();
 };

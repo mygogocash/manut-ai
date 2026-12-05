@@ -105,6 +105,14 @@ impl Approved {
         self.0.iter().map(|s| s.name.clone()).collect()
     }
 
+    /// No server, and the names a lane's start said of its servers: what a kept lane's replay is made with (item 268). The
+    /// replay discards every write, the one place a server goes, so it needs only the names its first events show.
+    // the helper that keeps lanes is macOS's alone (`agent_chat::daemon`)
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn notes_only(differs: Vec<String>, lane_files: Vec<String>) -> Approved {
+        Approved(Vec::new(), differs, lane_files, Vec::new())
+    }
+
     /// No server, and `names` as the approved ones a lane's entry differs for, for another module's test.
     #[cfg(test)]
     pub(crate) fn differing(names: &[&str]) -> Approved {

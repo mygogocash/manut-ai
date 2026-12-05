@@ -1,4 +1,3 @@
-// Whether the person asked the system for less motion. Moves that run from script (a scroll, a hand-off, a reveal)
-// ask this first and settle at once when it is true; the stylesheets do the same through the media query itself.
-export const prefersReducedMotion = (): boolean =>
-  typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Whether the person asked the system for less motion: the kit's one question (packages/ui-kit/src/motion.ts, moved there
+// in item 321 so the kit's overlays and the desktop's moves ask the same), passed on under the name the desktop imports.
+export { prefersReducedMotion } from "@manut/ui-kit";

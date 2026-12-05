@@ -14,13 +14,19 @@
 // finished, and a session that ended in an error is already the loudest thing a lane can say, so the weight and the line show only
 // over a lane that reads by its tests or by a rewind. Whether the person has looked is the sessions store's own `unseen` mark
 // (sessions/sessions.ts `flag` and `seen`, which already never flag the session on screen), so this file only reads it.
+import type { TagTone } from "@manut/ui-kit";
 import { dayTime } from "../app/time";
 import { t, type Key } from "../i18n";
 import type { CapsuleState } from "../ui/capsule";
 import { laneStatus, laneTag, type LaneFacts, type LaneStatus } from "./lane";
 
-/** The kit's status tones: ok, err, run, warn, and the plain one. */
+/** The coding agent's status tones: ok, err, run, warn, and the plain one. */
 export type LaneTone = ReturnType<typeof laneTag>["tone"];
+
+/** The tone of the UI kit's tag that draws a mark's tone (item 328, code/LaneTag.tsx): the marks say ok, err, run and warn, and the tag says
+ *  ok, bad, work and wait, drawing the dot that moves for work alone. A mark with no tone is idle. */
+export const TAG_TONE: Readonly<Record<LaneTone, TagTone>> = { ok: "ok", err: "bad", run: "work", warn: "wait", "": "idle" };
+export const tagTone = (tone: LaneTone): TagTone => TAG_TONE[tone];
 
 export interface LaneMark {
   /** The state, as `laneStatus` decided it. */
@@ -28,6 +34,8 @@ export interface LaneMark {
   tone: LaneTone;
   /** The state's words (one dictionary key), which a mark with no room for them gives a screen reader. */
   words: Key;
+  /** The slot those words have: how many tests passed, for a Checked lane whose run gave a count ("Checked: 14 tests passed"). */
+  vars?: { n: number };
   /** Whether the mark moves: only work in progress does. */
   pulses: boolean;
   /** The turn ended while the lane's chat was off screen, and the person has not opened it since. */
@@ -42,18 +50,23 @@ const LOOKED_AT_SHOWS: ReadonlySet<LaneStatus> = new Set<LaneStatus>(["reverted"
 
 /** The one mark of a lane in `status`. `unseen`: the sessions store says its last turn ended while the person was not looking and they
  *  have not opened it since. `capsule`: the state of the lane's running turn (ui/capsule.ts `capsuleOf`), kept only for a lane that is
- *  working. */
-export function laneMarkOf(status: LaneStatus, unseen = false, capsule?: CapsuleState | null): LaneMark {
-  const tag = laneTag(status);
+ *  working. `passed`: how many tests the last run passed (`passedOf`, a row's `passed`), which a Checked lane's words say. */
+export function laneMarkOf(status: LaneStatus, unseen = false, capsule?: CapsuleState | null, passed?: number | null): LaneMark {
+  const tag = laneTag(status, passed);
   return {
     status,
     tone: tag.tone,
     words: tag.key,
+    ...(tag.vars ? { vars: tag.vars } : {}),
     pulses: status === "working",
     notLooked: unseen && LOOKED_AT_SHOWS.has(status),
     ...(status === "working" && capsule ? { capsule } : {}),
   };
 }
+
+/** The mark's words as a person reads them, with their slot filled: the one place every list of lanes says a lane's state in words, so no
+ *  place can say a Checked lane without the count its neighbours say. */
+export const markWords = (m: Pick<LaneMark, "words" | "vars">): string => t(m.words, m.vars);
 
 /** The same from the facts a lane's state is read from, in `laneStatus`'s order of priority. */
 export const laneMarkFor = (facts: LaneFacts, unseen = false): LaneMark => laneMarkOf(laneStatus(facts), unseen);

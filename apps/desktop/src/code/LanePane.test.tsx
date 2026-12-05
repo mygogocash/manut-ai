@@ -2,11 +2,14 @@
 // Tests, and what each shows. Drawn with react-dom/server from props, and its buttons read from the elements it returns (the view
 // uses no hooks). The project is the canvas's baanmali-preorder, and the numbers are the canvas's (14 tests, `src/checkout.tsx`
 // +6 -1).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLang } from "../i18n";
+import { DICT, LANGS, setLang } from "../i18n";
 import type { DiffFile } from "../lib/protocol";
+import { getStore } from "../state/store";
 import type { LaneReview } from "./laneFolder";
 import type { PaneScopes } from "./PaneDiff";
 import { newestFirst } from "./changes";
@@ -33,7 +36,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-const { LanePaneView, ownFolderOf } = await import("./LanePane");
+const { LanePaneView, openCodeSettings, ownFolderOf } = await import("./LanePane");
 type LanePaneProps = Parameters<typeof LanePaneView>[0];
 
 const KEY = "sk-FAKE0000000000000000TEST";
@@ -52,6 +55,8 @@ const ran = (command: string, ok: boolean, output?: string): Ev[] => [
 ];
 const PASS14 = " Test Files  2 passed (2)\n      Tests  14 passed (14)\n";
 const FAIL1 = " FAIL  tests/promptpay.test.ts > locks the amount into the QR\n      Tests  1 failed | 13 passed (14)\n";
+/** A real run's output, as testRun.test.ts reads it (__fixtures__/test-output). */
+const fixture = (name: string) => readFileSync(join(__dirname, "__fixtures__", "test-output", `${name}.txt`), "utf8");
 
 /** The lane's own folder, and the canvas's project in it: a Vite app whose `dev` script pnpm runs. */
 const DIR = "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr";
@@ -100,7 +105,12 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(drawn);
   if (!isValidElement(node)) return [];
   const el = node as ReactElement<Record<string, unknown>>;
-  if (typeof el.type === "object" && "type" in el.type) return drawn((el.type as { type: (props: unknown) => ReactNode }).type(el.props));
+  if (typeof el.type === "object" && "type" in el.type) {
+    const inner = (el.type as { type: (props: unknown) => ReactNode }).type;
+    // Every kit button is drawn inside one memo component that holds the `useId` of its reason (packages/ui-kit, `Reasoned`). It is
+    // passed over to the button in its children, as a Fragment is, since a hook cannot be called outside a render.
+    return drawn(inner.name === "Reasoned" ? (el.props.children as ReactNode) : inner(el.props));
+  }
   if (typeof el.type === "function") return drawn((el.type as (props: unknown) => ReactNode)(el.props));
   return [...(typeof el.type === "string" ? [el] : []), ...drawn(el.props.children as ReactNode)];
 }
@@ -182,6 +192,61 @@ describe("the pane's four chips", () => {
   });
 });
 
+// item 251b: the canvas's Code board ends on this line, which says what the owner's view is and links to the setting that chooses it. The
+// pane is the developer's view, so the line is the way to the other.
+describe("the board's last line under the chips", () => {
+  const marked = (out: string, id: string) => out.indexOf(`data-testid="${id}"`);
+
+  it("is drawn once, between the chips and the view they pick, in the pane's own quiet text", () => {
+    const out = html(props());
+    expect(out.match(/data-testid="lane-pane-hint"/g)).toHaveLength(1);
+    expect(marked(out, "lane-chip-files")).toBeLessThan(marked(out, "lane-pane-hint"));
+    expect(marked(out, "lane-pane-hint")).toBeLessThan(marked(out, "lane-view-diff"));
+    expect(out).toMatch(/<p class="mut lp-hint" data-testid="lane-pane-hint">/);
+    expect(words(props())).toContain("An owner sees only Kit's note. A developer gets the Diff, the Preview and the Tests.");
+  });
+
+  it("is under every chip, since the chips are one group and the line belongs to the pane", () => {
+    for (const view of ["diff", "preview", "tests", "files"] as const) expect(html(props({ view })), view).toContain('data-testid="lane-pane-hint"');
+  });
+
+  it("has no link until the pane is told where it goes, and then one, a button that submits nothing and sends the person there once", () => {
+    expect(byId(props(), "lane-pane-hint-link")).toHaveLength(0);
+    expect(html(props())).not.toContain("Change what you see in Settings");
+    const onSettings = vi.fn();
+    const link = byId(props({ onSettings }), "lane-pane-hint-link");
+    expect(link).toHaveLength(1);
+    expect(link[0].type).toBe("button");
+    expect(link[0].props.type).toBe("button");
+    expect(link[0].props.className).toBe("lk");
+    expect(link[0].props.children).toBe("Change what you see in Settings");
+    (link[0].props.onClick as () => void)();
+    expect(onSettings).toHaveBeenCalledTimes(1);
+    // the link ends the line it belongs to
+    expect(words(props({ onSettings }))).toContain("the Tests. Change what you see in Settings");
+  });
+
+  it("goes to Settings › Under the hood › Code, where Show the code is", () => {
+    openCodeSettings();
+    const { ui } = getStore().getState();
+    expect(ui.view).toBe("settings");
+    expect(ui.settingsPage).toBe("code");
+  });
+
+  it("is said in each language with that language's own words, line and link", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const out = words(props({ onSettings: vi.fn() }));
+      expect(out, lang).toContain(DICT[lang]["lane.pane.viewHint"]);
+      expect(out, lang).toContain(DICT[lang]["lane.pane.viewLink"]);
+      if (lang !== "en") {
+        expect(DICT[lang]["lane.pane.viewHint"], lang).not.toBe(DICT.en["lane.pane.viewHint"]);
+        expect(DICT[lang]["lane.pane.viewLink"], lang).not.toBe(DICT.en["lane.pane.viewLink"]);
+      }
+    }
+  });
+});
+
 describe("Diff", () => {
   it("says Kit has changed no file yet when it has changed none", () => {
     const out = words(props());
@@ -239,7 +304,9 @@ describe("Diff", () => {
 describe("Preview", () => {
   const preview = (over: Partial<LanePaneProps> = {}) => props({ view: "preview", ...over });
   const withRun = (r: Partial<PreviewRun>, over: Partial<PreviewRecord> = {}) => preview({ preview: previewOf({ record: record({ run: run(r), ...over }) }) });
-  const press = (p: LanePaneProps, id: string) => (byId(p, id)[0].props.onClick as () => void)();
+  // a press is handed the click as React hands it: the kit's button, held while it works, turns that click away with it
+  const click = { preventDefault: () => undefined };
+  const press = (p: LanePaneProps, id: string) => (byId(p, id)[0].props.onClick as (e: typeof click) => void)(click);
   const ids = (p: LanePaneProps) => drawn(LanePaneView(p)).map((e) => e.props["data-testid"]).filter(Boolean);
 
   it("names the exact command before anything runs, with Start, which is what starts it", () => {
@@ -390,7 +457,12 @@ describe("Preview", () => {
     const p = withRun({ phase: "stopping", id: 3 });
     const stop = byId(p, "lane-preview-stop")[0];
     expect(stop.props["aria-busy"]).toBe(true);
-    expect(stop.props.children).toBe("Stopping");
+    // still focusable, so the keyboard is not thrown out of the place it was in, and unavailable to assistive technology
+    expect(stop.props["aria-disabled"]).toBe(true);
+    expect(stop.props.disabled).toBeUndefined();
+    // the kit's button holds both of its faces and shows the one that is not hidden: the verb, as the hand-built one said it
+    const shown = drawn(stop.props.children as ReactNode).filter((e) => e.props.className === "k-face" && e.props["aria-hidden"] === undefined);
+    expect(shown.map((f) => renderToString(f).replace(/<[^>]*>/g, ""))).toEqual(["Stopping"]);
     press(p, "lane-preview-stop");
     expect(p.preview.onStop).not.toHaveBeenCalled();
     expect(byId(p, "lane-preview-start")).toHaveLength(0);
@@ -533,10 +605,28 @@ describe("Tests", () => {
 
   it("counts the failing tests it does not name", () => {
     const many = Array.from({ length: 12 }, (_, i) => ` FAIL  a.test.ts > case ${i}`).join("\n");
-    const out = words(tests(ran("vitest run", false, `${many}\n      Tests  12 failed (14)\n`)));
-    expect(out).toContain("case 9");
-    expect(out).not.toContain("case 10");
-    expect(out).toContain("and 2 more");
+    const p = tests(ran("vitest run", false, `${many}\n      Tests  12 failed (14)\n`));
+    // the names the run is told by, not its output, which lists every one
+    const named = renderToString(byId(p, "lane-tests-names")[0]).replace(/<[^>]*>/g, " ");
+    expect(named).toContain("case 9");
+    expect(named).not.toContain("case 10");
+    expect(named).toContain("and 2 more");
+    expect(words(p)).toContain("case 10");
+  });
+
+  it("shows what the runner said was wrong under the failing test, as it printed it and with nothing worked out from it (item 250)", () => {
+    const p = tests(ran("pnpm test", false, fixture("vitest-fail")));
+    const wrong = byId(p, "lane-tests-wrong");
+    expect(wrong).toHaveLength(1);
+    expect(wrong[0].type).toBe("pre");
+    expect(wrong[0].props.children).toBe(["AssertionError: expected '59.00' to be '590.00' // Object.is equality", 'Expected: "590.00"', 'Received: "59.00"'].join("\n"));
+    // under the test's name, inside the list that names it
+    const list = renderToString(byId(p, "lane-tests-names")[0]);
+    expect(list).toContain("locks the amount into the QR");
+    expect(list.indexOf("locks the amount into the QR")).toBeLessThan(list.indexOf("lane-tests-wrong"));
+    // a run that said nothing about what was wrong has no block for it
+    expect(html(tests(ran("pnpm test", false, FAIL1)))).not.toContain("lane-tests-wrong");
+    expect(html(tests(ran("pnpm test", true, PASS14)))).not.toContain("lane-tests-wrong");
   });
 
   it("shows a run that could not be read as not confirmed, with why in words, and marks nothing as passed", () => {
@@ -582,9 +672,54 @@ describe("Tests", () => {
     expect(out).toContain("••••");
   });
 
-  it("shows none of the run's output: the lane never kept it", () => {
-    const noisy = `${PASS14}\nprinted by a test: a password hunter2-MARKER\n`;
-    expect(html(tests(ran("pnpm test", true, noisy)))).not.toContain("MARKER");
+  it("shows the end of the run's output under a fold that is closed until it is opened, with any key in it hidden (item 250)", () => {
+    const noisy = `${PASS14}\nprinted by a test: ${KEY} and more words\n`;
+    const p = tests(ran("pnpm test", true, noisy));
+    const fold = byId(p, "lane-tests-output");
+    expect(fold).toHaveLength(1);
+    expect(fold[0].type).toBe("details");
+    expect(fold[0].props.open).toBe(false);
+    const out = html(p);
+    expect(out).toContain("The end of what the run printed");
+    expect(out).not.toContain(KEY);
+    expect(out).toContain("printed by a test: ••••");
+    expect(words(p)).toContain("Tests 14 passed (14)");
+    // the output sits before when the run finished, inside the same box
+    expect(out.indexOf("lane-tests-output")).toBeLessThan(out.indexOf("lane-tests-at"));
+    // a step that handed on no output has no fold, and a view with no run has none either
+    expect(html(tests(ran("pnpm test", true)))).not.toContain("lane-tests-output");
+    expect(html(props({ view: "tests" }))).not.toContain("lane-tests-output");
+  });
+
+  it("draws the fold open where the person opened it, and tells what a press on it did, so the choice outlives a run that printed nothing", () => {
+    // The fold is gone from a run that handed on no output, and what is gone keeps nothing: the choice is the pane's (LanePane keeps it, as
+    // it keeps the Diff's folds), and the view draws the fold from it and says what a press did.
+    const events = ran("pnpm test", true, PASS14);
+    const quiet = ran("pnpm test", true);
+    const withFold = (e: Ev[], outputOpen: boolean, onOutputOpen = vi.fn()) => props({ view: "tests", tests: laneTests(feed(e)), outputOpen, onOutputOpen });
+    expect(byId(withFold(events, true), "lane-tests-output")[0].props.open).toBe(true);
+    expect(html(withFold(events, true))).toMatch(/<details[^>]*data-testid="lane-tests-output"[^>]* open=""/);
+    expect(byId(withFold(events, false), "lane-tests-output")[0].props.open).toBe(false);
+    expect(html(withFold(events, false))).not.toMatch(/<details[^>]* open=""/);
+    // a run with no output draws no fold, whatever the choice, and the next run that has one draws it as chosen
+    expect(html(withFold(quiet, true))).not.toContain("lane-tests-output");
+    expect(html(withFold(events, true))).toContain("lane-tests-output");
+    // a press on the fold says which way it went, as the browser has left the element
+    const said = vi.fn();
+    const toggle = byId(withFold(events, false, said), "lane-tests-output")[0].props.onToggle as (e: { currentTarget: { open: boolean } }) => void;
+    toggle({ currentTarget: { open: true } });
+    toggle({ currentTarget: { open: false } });
+    expect(said.mock.calls).toEqual([[true], [false]]);
+    // a view drawn with no choice given has the fold shut, as it was before the choice was kept
+    expect(byId(tests(events), "lane-tests-output")[0].props.open).toBe(false);
+  });
+
+  it("never shows a key in what was wrong, or in the output, whatever the test printed", () => {
+    const out = html(tests(ran("pnpm test", false, fixture("vitest-fail").replaceAll("59.00", KEY))));
+    expect(out).not.toContain(KEY);
+    expect(out).not.toContain("sk-FAKE");
+    expect(out).toContain("••••");
+    expect(byId(tests(ran("pnpm test", false, fixture("vitest-fail").replaceAll("59.00", KEY))), "lane-tests-wrong")[0].props.children).toContain("expected '••••' to be '590.00'");
   });
 
   it("shows what the board's Tests box shows, drawn from the result that was read: the command, then the count", () => {
@@ -596,15 +731,16 @@ describe("Tests", () => {
 describe("the pane's words", () => {
   it("are in all four languages, for the chips and for each view", () => {
     const passed = props({ view: "tests", tests: laneTests(feed(ran("pnpm test", true, PASS14))) });
-    for (const [lang, chips, line] of [
-      ["ko", ["Diff", "미리보기", "테스트"], "테스트 14개가 통과했어요."],
-      ["ja", ["Diff", "プレビュー", "テスト"], "テスト 14 件が成功しました。"],
-      ["zh", ["Diff", "预览", "测试"], "14 个测试通过。"],
+    for (const [lang, chips, line, fold] of [
+      ["ko", ["Diff", "미리보기", "테스트"], "테스트 14개가 통과했어요.", "실행이 출력한 내용의 끝부분"],
+      ["ja", ["Diff", "プレビュー", "テスト"], "テスト 14 件が成功しました。", "実行が出力した内容の末尾"],
+      ["zh", ["Diff", "预览", "测试"], "14 个测试通过。", "这次运行输出内容的末尾"],
     ] as const) {
       setLang(lang);
       const out = html(passed);
       for (const chip of chips) expect(out, `${lang} ${chip}`).toContain(chip);
       expect(out, lang).toContain(line);
+      expect(out, lang).toContain(fold);
       expect(html(props()), lang).not.toContain("Kit has not changed any file yet.");
       expect(html(props({ view: "preview" })), lang).not.toContain("Start runs this in the lane's own folder");
       const running = props({ view: "preview", preview: previewOf({ record: record({ run: run({ phase: "running", id: 3, url: "http://localhost:5173/" }) }) }) });

@@ -11,7 +11,7 @@ import { isMac } from "../../app/shortcuts";
 import { composing } from "../../lib/ime";
 import { Popover } from "../../ui";
 import { pickedFromRange, type NoteAt } from "../activity/diffNote";
-import { atText, carry, noteChip, QUOTE_MAX, type Scope } from "./carry";
+import { atText, carry, noteChip, QUOTE_MAX, type NoteChip, type Scope } from "./carry";
 import "../cards/cards.css";
 import "./carry.css";
 
@@ -50,14 +50,23 @@ function pickedIn(root: HTMLElement | null, sel: Selection | null): Picked | nul
   return { text: lines?.quote ?? text, ...(lines ? { at: lines.at } : {}), x: end.right, y: end.bottom, top: first.top };
 }
 
-export function SelectionNote({ chatKey, scope, box, onDone }: { chatKey: string; scope: Scope; box: RefObject<HTMLElement | null>; onDone?: () => void }) {
+/** Where a note goes when it is not one chat's box (item 254: a request's diff in Tasks, whose lane may not exist yet): `within` is
+ *  the element whose lines may be selected, `into` takes the chip and answers as `carry` does (the reason it was refused, or null),
+ *  and `hint` is one line the popover adds to say where the note will wait. The box's own use passes none of them. */
+export interface NoteTarget {
+  within: RefObject<HTMLElement | null>;
+  into: (chip: NoteChip) => "notes" | "threads" | "same" | null;
+  hint?: string;
+}
+
+export function SelectionNote({ chatKey, scope, box, target, onDone }: { chatKey: string; scope: Scope; box: RefObject<HTMLElement | null>; target?: NoteTarget; onDone?: () => void }) {
   const [sel, setSel] = useState<Picked | null>(null);
   const [open, setOpen] = useState<Picked | null>(null);
   const [note, setNote] = useState("");
   const [full, setFull] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   // the chat and, for a lane, the pane beside it: the selection must be in there
-  const root = () => box.current?.closest<HTMLElement>(".ss-lane-body") ?? box.current?.closest<HTMLElement>(".pane") ?? null;
+  const root = () => target?.within.current ?? box.current?.closest<HTMLElement>(".ss-lane-body") ?? box.current?.closest<HTMLElement>(".pane") ?? null;
   const rootRef = useRef(root);
   rootRef.current = root;
   const openRef = useRef(open);
@@ -96,7 +105,7 @@ export function SelectionNote({ chatKey, scope, box, onDone }: { chatKey: string
     if (!open) return;
     const chip = noteChip(open.text, note, scope, undefined, open.at);
     if (!chip) return close(true);
-    if (carry(chatKey, chip) === "notes") return setFull(true);
+    if ((target ? target.into(chip) : carry(chatKey, chip)) === "notes") return setFull(true);
     document.getSelection()?.removeAllRanges();
     setSel(null);
     close(true);
@@ -158,6 +167,11 @@ export function SelectionNote({ chatKey, scope, box, onDone }: { chatKey: string
           {open?.at && (
             <p className="sn-line sn-place" data-testid="note-at-place">
               {t("carry.at.line", { place: atText(open.at) })}
+            </p>
+          )}
+          {target?.hint && (
+            <p className="sn-line" data-testid="note-hint">
+              {target.hint}
             </p>
           )}
           {open && open.text.length > QUOTE_MAX && (

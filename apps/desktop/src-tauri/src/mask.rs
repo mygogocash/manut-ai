@@ -20,8 +20,10 @@ struct Secrets {
     /// replaced whole, first: private key blocks, provider-prefixed keys, JSON web tokens; with its kind: `word` (the match
     /// must stand alone as a word), `block` (a private key block, which a command masks through `blocks` instead), or ""
     whole: Vec<(Pattern, String)>,
-    /// a command's private key blocks: (pattern with (BEGIN)(body)(END) groups, the line break before the mask, no END)
-    blocks: Vec<(Pattern, String, bool)>,
+    /// a command's private key blocks: (pattern with (BEGIN)(body)(END) groups, no END)
+    blocks: Vec<(Pattern, bool)>,
+    /// the line break a block's body starts with, which goes before its mask line (item 205a)
+    block_break: Regex,
     block_begin: Regex,
     block_end: Regex,
     /// a fixed-length family broken over lines: (pattern, body length)
@@ -64,9 +66,38 @@ const JS_SPACE: &str = r"\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\
 /// What one stands for in JavaScript's `.`: anything but a line terminator. Rust's `.` refuses only `\n`.
 const JS_DOT: &str = r"[^\n\r\x{2028}\x{2029}]";
 
-/// What a character outside the BMP is written as when [`Pattern::units`] judges a match: two characters that every
-/// pattern treats as it treats one UTF-16 unit of such a character (no letter, digit, blank or punctuation).
-const UNIT: &str = "\u{E000}\u{E000}";
+/// What each UTF-16 unit of a character outside the BMP is written as when [`Pattern::wide`] has the text read as
+/// JavaScript reads it: a character every pattern treats as it treats such a unit (no letter, digit, blank, line end or
+/// punctuation, and in no class but a negated one, as a lone surrogate is in none).
+const UNIT: char = '\u{E000}';
+
+/// One match of a [`Pattern`] as [`Pattern::replace_all`] hands it on: its groups' places in the stretch of text it was
+/// found in. It stands in for `regex::Captures` because a match found in the UTF-16 view of a text ([`Pattern::wide`])
+/// has its places mapped back to the text itself.
+struct Caps<'t> {
+    text: &'t str,
+    groups: Vec<Option<(usize, usize)>>,
+}
+
+impl<'t> Caps<'t> {
+    fn of(text: &'t str, c: &regex::Captures) -> Self {
+        Caps { text, groups: c.iter().map(|g| g.map(|m| (m.start(), m.end()))).collect() }
+    }
+
+    /// Where the whole match is in its stretch.
+    fn span(&self) -> (usize, usize) {
+        self.groups[0].expect("a match has its group 0")
+    }
+}
+
+impl std::ops::Index<usize> for Caps<'_> {
+    type Output = str;
+
+    /// A group's text, empty when the group took no part in the match.
+    fn index(&self, i: usize) -> &str {
+        self.groups.get(i).copied().flatten().map_or("", |(a, b)| &self.text[a..b])
+    }
+}
 
 /// A pattern of secrets.json, compiled so it matches what JavaScript's RegExp matches with the same source and flags (and
 /// no `u` flag), which is how the package compiles it. The difference was not academic once the page stopped masking
@@ -83,21 +114,21 @@ struct Pattern {
     /// so the text is cut at each `\n` after a `\r` as well, which makes that place the end of a stretch, where Rust's
     /// CRLF `^` stands.
     starts: bool,
-    /// Set when a count stands on something a character outside the BMP can match: JavaScript counts that character as
-    /// two (its two UTF-16 units) and Rust as one. `rx` then has the count halved, so it finds every match JavaScript would
-    /// and some it would not, and this, the pattern with its own counts, judges each one found with each such character
-    /// written as [`UNIT`]. Only `kept`'s `name = value` line has such a count today (a value of 16 or more). When this
-    /// refuses a match, the search goes on one character further, which is exact only while every match `rx` can make at
-    /// one place counts the same characters, as that pattern's does (its value runs to the line's end). A new pattern with
-    /// such a count needs the differential check of item 205 (`differential_with_the_package` below, and its decision).
-    units: Option<Regex>,
+    /// Whether something in the pattern can match a character outside the BMP (a negated class, `.`, `\S`, `\D`, `\W`).
+    /// JavaScript, with no `u` flag, reads such a character as its two UTF-16 units: a count counts it as two, a `?` or a
+    /// single set takes one half of it, and a match may start or end between the halves. Rust reads it as one. So a text
+    /// that holds one is matched in its UTF-16 view, each unit written as [`UNIT`], where Rust reads what JavaScript reads
+    /// unit for unit, and each match is mapped back ([`Pattern::replace_in`]). Item 205 halved such a count instead and
+    /// judged each match found, which was exact only while every match at one place counted the same characters; this is
+    /// exact for any pattern (item 205a).
+    wide: bool,
 }
 
 impl Pattern {
     /// `t` with each match replaced by what `f` makes of it, the matches found as JavaScript's `replace` with a global
     /// RegExp finds them. `f` is also given where in `t` the stretch the match was found in starts, so the match's own
     /// offsets plus that are its place in `t`.
-    fn replace_all(&self, t: &str, mut f: impl FnMut(&regex::Captures, usize) -> String) -> String {
+    fn replace_all(&self, t: &str, mut f: impl FnMut(&Caps, usize) -> String) -> String {
         if !self.lines || !(t.contains(['\u{2028}', '\u{2029}']) || (self.starts && t.contains("\r\n"))) {
             return self.replace_in(t, 0, &mut f);
         }
@@ -114,28 +145,48 @@ impl Pattern {
     }
 
     /// One stretch of [`Pattern::replace_all`], which starts at `base` in the whole text.
-    fn replace_in(&self, t: &str, base: usize, f: &mut impl FnMut(&regex::Captures, usize) -> String) -> String {
-        let Some(units) = &self.units else {
-            return self.rx.replace_all(t, |c: &regex::Captures| f(c, base)).into_owned();
+    fn replace_in(&self, t: &str, base: usize, f: &mut impl FnMut(&Caps, usize) -> String) -> String {
+        if !(self.wide && t.chars().any(|ch| u32::from(ch) > 0xFFFF)) {
+            return self.rx.replace_all(t, |c: &regex::Captures| f(&Caps::of(t, c), base)).into_owned();
+        }
+        // The UTF-16 view: each character outside the BMP as two UNITs. `back` holds, for each character of the view, where
+        // it starts there, where the character it stands for starts in `t`, and whether it is the second half of one.
+        let mut w = String::with_capacity(t.len() + t.len() / 2);
+        let mut back: Vec<(usize, usize, bool)> = Vec::with_capacity(t.len() + 1);
+        for (at, ch) in t.char_indices() {
+            back.push((w.len(), at, false));
+            if u32::from(ch) > 0xFFFF {
+                w.push(UNIT);
+                back.push((w.len(), at, true));
+                w.push(UNIT);
+            } else {
+                w.push(ch);
+            }
+        }
+        back.push((w.len(), t.len(), false));
+        let place = |k: usize| back[back.partition_point(|x| x.0 < k)];
+        // A place between two halves, as the start of a stretch (the whole character on) or its end (the whole character in).
+        let down = |k: usize| place(k).1;
+        let up = |k: usize| match place(k) {
+            (_, at, true) => at + t[at..].chars().next().map_or(0, char::len_utf8),
+            (_, at, false) => at,
         };
         let mut out = String::with_capacity(t.len());
-        let (mut last, mut at) = (0, 0);
-        while let Some(c) = self.rx.captures_at(t, at) {
+        let mut last = 0;
+        for c in self.rx.captures_iter(&w) {
             let m = c.get(0).expect("match");
-            let step = |k: usize| k + t[k..].chars().next().map_or(1, char::len_utf8);
-            let wide: String = m.as_str().chars().map(|ch| if u32::from(ch) > 0xFFFF { UNIT.to_string() } else { ch.to_string() }).collect();
-            if units.is_match(&wide) {
-                out += &t[last..m.start()];
-                out += &f(&c, base);
-                last = m.end();
-                at = if m.is_empty() { step(m.end()) } else { m.end() };
+            let split = c.iter().flatten().any(|g| place(g.start()).2 || place(g.end()).2);
+            let (from, to) = (down(m.start()).max(last), up(m.end()));
+            out += &t[last..from];
+            if split {
+                // JavaScript would cut a character in two here, which no text can show. The whole match, widened to whole
+                // characters, is masked, so this only ever hides more than the package.
+                out += mask_mark();
             } else {
-                // A match JavaScript would not make here: it may still make one that starts further on.
-                at = step(m.start());
+                let groups = c.iter().map(|g| g.map(|g| (down(g.start()), up(g.end())))).collect();
+                out += &f(&Caps { text: t, groups }, base);
             }
-            if at > t.len() {
-                break;
-            }
+            last = to.max(from);
         }
         out + &t[last..]
     }
@@ -147,17 +198,29 @@ fn pattern(p: &str, flags: &str, names: &str, prefixes: &str) -> Pattern {
     let p = p.replace("{names}", names).replace("{prefixes}", prefixes);
     let (fold, lines) = (flags.contains('i'), flags.contains('m'));
     let build = |p: &str| RegexBuilder::new(p).multi_line(lines).crlf(lines).build().expect("secrets.json pattern");
-    let (loose, halved, starts) = js(&p, fold, lines, true);
-    let units = halved.then(|| build(&format!(r"\A(?:{})\z", js(&p, fold, lines, false).0)));
-    Pattern { rx: build(&loose), lines, starts, units }
+    let read = js(&p, fold, lines);
+    Pattern { rx: build(&read.source), lines, starts: read.starts, wide: read.wide }
 }
 
-/// A pattern of secrets.json that is only tested or searched, never used to replace: one with no `m` flag and no count
-/// [`Pattern::units`] would have to judge.
+/// A pattern of secrets.json that is only tested or searched, never used to replace: one with no `m` flag and no count or
+/// `?` on what a character outside the BMP can match, where Rust's one character and JavaScript's two units would differ.
 fn regex(p: &str, flags: &str, names: &str, prefixes: &str) -> Regex {
-    let p = pattern(p, flags, names, prefixes);
-    assert!(!p.lines && p.units.is_none(), "secrets.json: a pattern only tested needs no line or count handling");
-    p.rx
+    // Built as every other pattern is ([`pattern`]), so a pattern only tested reads its flags the same way.
+    let read = js(&p.replace("{names}", names).replace("{prefixes}", prefixes), flags.contains('i'), false);
+    assert!(!flags.contains('m') && !read.counted, "secrets.json: a pattern only tested needs no line or count handling");
+    pattern(p, flags, names, prefixes).rx
+}
+
+/// A pattern's source as [`js`] reads it, and what it found in it.
+struct Read {
+    /// the source as Rust's regex is to read it
+    source: String,
+    /// whether something in it can match a character outside the BMP ([`Pattern::wide`])
+    wide: bool,
+    /// whether a count of two or more, a bounded count or a `?` stands on such a thing
+    counted: bool,
+    /// whether a `^` stands in it with `lines` ([`Pattern::starts`])
+    starts: bool,
 }
 
 /// `p` rewritten so Rust's regex matches what JavaScript's RegExp matches with the same source and no `u` flag (item 205):
@@ -165,19 +228,19 @@ fn regex(p: &str, flags: &str, names: &str, prefixes: &str) -> Regex {
 /// after Thai text, which JavaScript sees as no word, is masked by both; `.` as anything but a line terminator; with `lines`
 /// (the `m` flag), `$` as either of Rust's line ends, LF and CRLF, so it stands before every `\r` and `\n`; with `fold`
 /// (the `i` flag) each ASCII letter as its two cases and nothing more, where Rust's own folding also lets `k` match the
-/// Kelvin sign and `s` the long s; and a `{` that starts no count, or a `}` or `]` outside a class, as itself. With
-/// `halve`, a count of two or more on something a character outside the BMP can match is halved, rounded up
-/// ([`Pattern::units`]); the second value says whether one was, and the third whether a `^` stands in a pattern with
-/// `lines` ([`Pattern::starts`]). A form the package's patterns do not use and this does
-/// not read (a back reference, a group other than `(` and `(?:`, a bounded count on such a thing, a count on a group that
-/// holds one) panics, so a new pattern fails the tests rather than matching otherwise than the package. So does a set or a
+/// Kelvin sign and `s` the long s; and a `{` that starts no count, or a `}` or `]` outside a class, as itself. What can
+/// match a character outside the BMP is noted ([`Read::wide`]), and such a pattern is matched on a text's UTF-16 view
+/// ([`Pattern::wide`]), so its counts and `?` need no rewriting. A form the package's patterns do not use and this does
+/// not read (a back reference, a group other than `(` and `(?:`, such a character itself) panics, so a new pattern fails
+/// the tests rather than matching otherwise than the package. So does a set or a
 /// character that can match U+2028 or U+2029 in a pattern with `lines` (the `m` flag): [`Pattern::replace_all`] matches
 /// such a pattern a line at a time, so it would miss a match JavaScript makes across one; and so does one with `lines` and a
 /// `^` that can match `\n`, which is matched a line at a time where a line ends in `\r\n`.
-fn js(p: &str, fold: bool, lines: bool, halve: bool) -> (String, bool, bool) {
+fn js(p: &str, fold: bool, lines: bool) -> Read {
     let c: Vec<char> = p.chars().collect();
     let mut out = String::new();
-    let mut halved = false;
+    // whether anything can match a character outside the BMP, and whether a count or a `?` stands on such a thing
+    let (mut any_wide, mut counted) = (false, false);
     // whether the pattern has a `^`, and whether anything in it can match `\n` (both read only with `lines`)
     let (mut starts, mut newline) = (false, false);
     // whether the last atom, or the group just closed, can match a character outside the BMP, and whether it was a group
@@ -251,15 +314,7 @@ fn js(p: &str, fold: bool, lines: bool, halve: bool) -> (String, bool, bool) {
                 Some((end, min, max)) => {
                     let text: String = c[i - 1..end].iter().collect();
                     i = end;
-                    if wide && (min >= 2 || max.is_some()) {
-                        assert!(!group, "secrets.json: a count on a group that can match a character outside the BMP");
-                        assert!(max.is_none(), "secrets.json: a bounded count on what can match a character outside the BMP");
-                        if halve {
-                            out += &format!("{{{},}}", min.div_ceil(2));
-                            halved = true;
-                            continue;
-                        }
-                    }
+                    counted |= wide && (min >= 2 || max.is_some());
                     out += &text;
                     continue;
                 }
@@ -269,8 +324,9 @@ fn js(p: &str, fold: bool, lines: bool, halve: bool) -> (String, bool, bool) {
                 }
             },
             '?' => {
-                // JavaScript's `?` on one character's worth takes one UTF-16 unit, half of a character outside the BMP.
-                assert!(!wide || group, "secrets.json: a ? on what can match a character outside the BMP");
+                // JavaScript's `?` on one character's worth takes one UTF-16 unit, half of a character outside the BMP,
+                // which the UTF-16 view ([`Pattern::wide`]) reads as JavaScript does.
+                counted |= wide && !group;
                 out.push('?');
                 continue;
             }
@@ -308,6 +364,7 @@ fn js(p: &str, fold: bool, lines: bool, halve: bool) -> (String, bool, bool) {
             newline |= one.is_match("\n");
         }
         out += &atom;
+        any_wide |= w;
         (wide, group) = (w, false);
         if let Some(g) = open.last_mut() {
             *g |= w;
@@ -318,7 +375,7 @@ fn js(p: &str, fold: bool, lines: bool, halve: bool) -> (String, bool, bool) {
         !(starts && newline),
         "secrets.json: a pattern with the m flag and a ^ can match a line feed, which mask.rs matches a line at a time where lines end in CRLF"
     );
-    (out, halved, starts)
+    Read { source: out, wide: any_wide, counted, starts }
 }
 
 /// A count at `c[i..]`, just after its `{`: `{n}`, `{n,}` or `{n,m}`, as where it ends (after its `}`), its least and its
@@ -449,8 +506,9 @@ fn secrets() -> &'static Secrets {
             whole: entries("whole").iter().map(|e| (compiled(e), e.get(2).and_then(Value::as_str).unwrap_or("").to_string())).collect(),
             blocks: entries("blocks")
                 .iter()
-                .map(|e| (pattern(e[0].as_str().expect("block pattern"), e.get(3).and_then(Value::as_str).unwrap_or(""), &names, &prefixes), e[1].as_str().expect("block break").to_string(), e.get(2).and_then(Value::as_str) == Some("unended")))
+                .map(|e| (pattern(e[0].as_str().expect("block pattern"), e.get(2).and_then(Value::as_str).unwrap_or(""), &names, &prefixes), e.get(1).and_then(Value::as_str) == Some("unended")))
                 .collect(),
+            block_break: only("blockBreak"),
             block_begin: only("blockBegin"),
             block_end: only("blockEnd"),
             split,
@@ -488,9 +546,9 @@ fn alone(s: &Secrets, t: &str, (from, to): (usize, usize)) -> bool {
 }
 
 /// Where a match found by [`Pattern::replace_all`] is in the whole text, given where its stretch starts there.
-fn placed(c: &regex::Captures, base: usize) -> (usize, usize) {
-    let m = c.get(0).expect("match");
-    (base + m.start(), base + m.end())
+fn placed(c: &Caps, base: usize) -> (usize, usize) {
+    let (from, to) = c.span();
+    (base + from, base + to)
 }
 
 /// Whether a `tokens` match has a key's shape (packages/mask-secrets `keyShaped`).
@@ -561,15 +619,18 @@ struct Reading {
 }
 
 /// The terminator a heredoc's word names, and whether it was quoted (packages/mask-secrets `heredocWord`): a plain word, a word in
-/// one pair of single or double quotes, or a word after one backslash. Any other form is not read.
+/// one pair of single or double quotes, or a word after one backslash, each with the carriage return a line ending in
+/// `\r\n` leaves on it, which the shell keeps in the word and finds again on the terminator's line (item 205a). Any other
+/// form is not read.
 fn heredoc_word(w: &str) -> Option<(String, bool)> {
     static PLAIN: OnceLock<Regex> = OnceLock::new();
     static QUOTED: OnceLock<Regex> = OnceLock::new();
-    if PLAIN.get_or_init(|| Regex::new(r"^[A-Za-z0-9_.-]+$").expect("plain heredoc word")).is_match(w) {
+    if PLAIN.get_or_init(|| Regex::new(r"^[A-Za-z0-9_.-]+\r?$").expect("plain heredoc word")).is_match(w) {
         return Some((w.to_string(), false));
     }
-    let m = QUOTED.get_or_init(|| Regex::new(r#"^(?:'([^']*)'|"([^"\\$`]*)"|\\([A-Za-z0-9_.-]+))$"#).expect("quoted heredoc word")).captures(w)?;
-    Some((m.get(1).or_else(|| m.get(2)).or_else(|| m.get(3)).map_or("", |x| x.as_str()).to_string(), true))
+    let m = QUOTED.get_or_init(|| Regex::new(r#"^(?:'([^']*)'|"([^"\\$`]*)"|\\([A-Za-z0-9_.-]+))(\r?)$"#).expect("quoted heredoc word")).captures(w)?;
+    let word = m.get(1).or_else(|| m.get(2)).or_else(|| m.get(3)).map_or("", |x| x.as_str());
+    Some((format!("{word}{}", &m[4]), true))
 }
 
 /// A quote being read: `'…'`, `"…"` or `$'…'`.
@@ -824,7 +885,7 @@ fn mask_blocks(s: &Secrets, mut t: String) -> String {
     if !t.contains("PRIVATE KEY") {
         return t;
     }
-    for (rx, sep, open) in &s.blocks {
+    for (rx, open) in &s.blocks {
         let data = lex(&t).data;
         t = rx.replace_all(&t, |c, base| {
             let (from, to) = placed(c, base);
@@ -838,6 +899,8 @@ fn mask_blocks(s: &Secrets, mut t: String) -> String {
             if !data[from..to].iter().all(|&d| d) {
                 return c[0].to_string();
             }
+            // the body's own line break, `\n` or `\r\n` (or either written out), so the block keeps its shape (item 205a)
+            let sep = s.block_break.find(&c[2]).map_or("\n", |m| m.as_str());
             format!("{}{}{}{}", &c[1], sep, s.mask, &c[3])
         });
     }
@@ -855,7 +918,7 @@ fn mask_tokens(s: &Secrets, rx: &Pattern, t: String, command: bool) -> String {
 
 /// A `split` match: the prefix and the body's pieces up to exactly `n` token characters become `mask` (the pieces
 /// after stay); left as it is when the pieces do not make exactly `n` at the end of one.
-fn split_token(c: &regex::Captures, n: usize, mask: &str) -> String {
+fn split_token(c: &Caps, n: usize, mask: &str) -> String {
     let body = &c[1];
     let mut k = 0;
     for (i, ch) in body.char_indices() {
@@ -1065,6 +1128,24 @@ mod tests {
         assert_eq!(marked(r"\bab", "", "\u{E01}ab"), "\u{E01}#");
         // a count on what a character outside the BMP can match counts it as two, as JavaScript's UTF-16 units
         assert_eq!(marked("[^ ]{4,}", "", "\u{1F600}\u{1F600} \u{1F600} \u{1F600}a abcd"), "# \u{1F600} \u{1F600}a #");
+        // exact for any count (item 205a): where the matches at one place count different characters, as with a bounded
+        // count or an alternation, JavaScript's first one in its order is taken, as on its own UTF-16 units
+        // (each answer here is what JavaScript's `replace` gives, run on the same pattern and text)
+        assert_eq!(marked("[^ ]{2,4}", "", "\u{1F600}a \u{1F600}\u{1F600} xyzw\u{1F600}"), "# # ##");
+        assert_eq!(marked("(?:[^ ]{4}|ab)c", "", "abc \u{1F600}\u{1F600}c \u{1F600}abc"), "# # #");
+        assert_eq!(marked("x[^ ]{3,}?y", "", "x\u{1F600}y x\u{1F600}ay xaby"), "x\u{1F600}y # xaby");
+        // a `?` takes one unit: half a character outside the BMP is no match for a pattern that needs a whole one more
+        assert_eq!(marked("a[^ ]?b", "", "a\u{1F600}b ab acb"), "a\u{1F600}b # #");
+        // where JavaScript's match would start or end between a character's two halves, the whole match is masked, widened
+        // to whole characters, so the core only ever hides more there (JavaScript would leave half a character)
+        let mask = mask_mark();
+        assert_eq!(marked("x[^ ]", "", "x\u{1F600}y"), format!("{mask}y"));
+        assert_eq!(marked("[^ x]y", "", "x\u{1F600}y"), format!("x{mask}"));
+        // the groups a replacer reads are the text's own, whole characters, wherever the match is
+        let groups = pattern("(=)([^ ]{4,})( #.*)?", "", "", "").replace_all("\u{1F600} =\u{1F600}\u{1F600} #\u{1F600}", |c, base| {
+            format!("[{}|{}|{}|{base}]", &c[1], &c[2], &c[3])
+        });
+        assert_eq!(groups, "\u{1F600} [=|\u{1F600}\u{1F600}| #\u{1F600}|0]");
         // a `{` that starts no count, and a `}` or `]` outside a class, are themselves
         assert_eq!(marked("a{b}]", "", "a{b}]"), "#");
     }
@@ -1076,10 +1157,18 @@ mod tests {
     /// since that is matched a line at a time where lines end in `\r\n`.
     #[test]
     fn a_form_the_translator_cannot_keep_exact_is_refused() {
-        let refused = |p: &str, lines: bool| std::panic::catch_unwind(|| js(p, false, lines, true)).is_err();
-        for p in [r"(a)\1", "a(?=b)", "a(?!b)", "(?<n>a)", "[^a]{2,5}", "[^a]?", "\u{1F600}", r"\p{L}", "[]"] {
+        let refused = |p: &str, lines: bool| std::panic::catch_unwind(|| js(p, false, lines)).is_err();
+        for p in [r"(a)\1", "a(?=b)", "a(?!b)", "(?<n>a)", "\u{1F600}", r"\p{L}", "[]"] {
             assert!(refused(p, false), "{p}");
         }
+        // a bounded count, a `?` or a count on a group, on what a character outside the BMP can match, is read on the
+        // text's UTF-16 view since item 205a, so it is no longer refused
+        for p in ["[^a]{2,5}", "[^a]?", "(?:a|[^b]){3,}"] {
+            assert!(!refused(p, false), "{p}");
+        }
+        // but a pattern that is only tested, never matched through the view, still may not hold one
+        assert!(std::panic::catch_unwind(|| regex("[^a]{2,5}", "", "", "")).is_err());
+        assert!(std::panic::catch_unwind(|| regex("[^a]+", "", "", "")).is_ok());
         for p in [r"a\sb", "a[^b]c", r"a\Wb", r"a[\s]b", r"a\u2028b", "a\u{2029}b"] {
             assert!(refused(p, true), "{p}");
             assert!(!refused(p, false), "{p}");
@@ -1185,6 +1274,24 @@ mod tests {
             let (kind, end) = (blocks[g.below(blocks.len())], ends[g.below(ends.len())]);
             let block = format!("-----BEGIN {kind}PRIVATE KEY-----{end}{secret}{end}-----END {kind}PRIVATE KEY-----");
             assert!(mask_secrets(&block) == "••••", "block {kind:?} {end:?}, run {run}");
+            // and in a command, a block a writer is handed, whatever its line ends, keeps its shape and is masked (205a)
+            let (nl, ended) = (["\n", "\r\n"][g.below(2)], g.below(2) == 0);
+            let lines = [&secret[..40], &secret[40..]];
+            let mut parts = vec!["-----BEGIN RSA PRIVATE KEY-----", lines[0], lines[1]];
+            if ended {
+                parts.push("-----END RSA PRIVATE KEY-----");
+            }
+            let block = parts.join(nl);
+            let mut commands = vec![format!("echo \"{block}{}\" > k.pem", if ended { "" } else { nl })];
+            if ended {
+                commands.push(format!("cat > k.pem <<'EOF'{nl}{block}{nl}EOF{nl}"));
+                commands.push(format!("cat > k.pem <<EOF{nl}{block}{nl}EOF"));
+            }
+            for command in commands {
+                let shown = show_command(&command);
+                assert!(!shown.unmasked && !lines.iter().any(|l| shown.text.contains(l)), "a command's block, {nl:?}, run {run}");
+                assert!(shown.text.contains(&format!("-----BEGIN RSA PRIVATE KEY-----{nl}••••")), "a command's block, {nl:?}, run {run}");
+            }
             // references and prose stay as they are, whatever the name
             let name: String = (0..1 + g.below(30)).map(|_| char::from(b'a' + g.below(26) as u8)).collect();
             let prose = format!("the token is in the vault\npassword: see {name}\nTOKEN=${{{}_TOKEN}}\nsk-css-{name}-styles", name.to_uppercase());

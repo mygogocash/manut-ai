@@ -333,7 +333,7 @@ for (const theme of THEMES) {
       ],
     });
     await mock("mock.ask", { bot: "friren", kind: "approval" });
-    await page.getByTestId("menu-home").click();
+    await page.getByTestId("menu-new").click();
     const rows = page.getByTestId("home-need");
     await expect(rows).toHaveCount(2);
     const plain = rows.filter({ hasText: "git status --short" });

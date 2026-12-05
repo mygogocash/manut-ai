@@ -35,10 +35,13 @@ import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./t
 import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
-import { getHost, type ChatEvent, type ChatInput, type PastChat, type SessionHost } from "./host";
+import { foldJournal, journalHeldIds, olderThan } from "./journalFold";
+import { getHost, type ChatEvent, type ChatInput, type HeldChat, type PastChat, type SessionHost } from "./host";
+import { heldByCore, noticeEvent } from "./turnNotice";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
+import { answerInCore, LOCAL_OWNER } from "./coreAnswer";
 import { localBot } from "../peers/peerKey";
-import { askOpen, folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
+import { askOpen, folderKey, getStore, notifyErrorsEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
 import { createSentFiles, type Prepared } from "./sentFiles";
 import { createSteerQueue } from "./steerQueue";
 import { createTerminals, loadXterm, type Adoptable, type Xterm } from "./terminals";
@@ -52,9 +55,9 @@ import type { DialVerdict } from "../measures/shell";
 import { chatContinues, chatNotContinuing, chatSpoke } from "../measures/start";
 import { readSaved, SAVED_READ_MS } from "../code/secrets";
 import { laneBranchNames, planLaneBranch, workDir, type LaneBranch, type LaneSource } from "../code/laneBranch";
-import { openFolderInEditor } from "../code/editor";
+import { openFolderInEditor, setFolderRows } from "../code/editor";
 import { startOf, worktreeSettings } from "../lib/worktrees";
-import { forgetLane, keptLanesChanged, noteLaneEvent } from "../code/laneStore";
+import { forgetLane, keptLanesChanged, noteKeptAtClose, noteLaneEvent } from "../code/laneStore";
 import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
 import { forgetPreview } from "../code/previewStore";
@@ -92,6 +95,7 @@ import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
 import { folderGroups, getFolderPrefs, orderFolders, pathKey } from "./folders";
 import { broughtBackNote, REWINDS, rewoundNote, TurnBook, turnTitle } from "./rewind";
 import { NO_RULES, signedOutSaid, errText } from "./sessionErrors";
+import { reportSignin, reportTurnSignin } from "./providerSignins";
 import { accountFor, TERM_REOPENS, termComesBack } from "./sessionPure";
 export { ACCOUNT_CLI, accountFor } from "./sessionPure";
 import { readRecent, readTitles, titleKey, TITLED, readOpens } from "./sessionBooks";
@@ -99,6 +103,10 @@ import "./sessionErrors";
 import type { ModelOption, SessionsState, AgentLive, Term, ChatProc } from "./sessionTypes";
 export type { ModelOption, SessionsState, AgentLive } from "./sessionTypes";
 
+/** The agents whose chats a page that loads takes up again (item 213): those whose adapter in the shell says every request its agent
+ *  waits on (`Adapter::adoptable`), so a replay puts the page exactly the asks that wait. Every other agent's chat stops on a load,
+ *  as before. */
+const TAKES_UP: readonly string[] = ["claude", "codex"];
 
 /** The time and a repeating timer, as the sessions store reads them: helper lanes' budgets (item 102h) run on it, and a test passes a
  *  stand-in clock. */
@@ -194,7 +202,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         groups: accounts,
       }),
     setList: (id, list) => patchRec(id, { reach: list.length ? [...list] : undefined }),
-    sendTo: (id, text) => send(id, text, "queue"),
+    sendTo: (id, text) => send(id, text, "queue", true),
     route: (id, text) => route(id, text),
     running: (id) => {
       const p = procs.get(id);
@@ -259,7 +267,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     startLane: (p) => startHelperLane(p),
     interrupt: (id) => input(id, { kind: "interrupt" }),
     steer: (id, text) => input(id, { kind: "steer", id: `local-s${++localSeq}`, text }),
-    send: (id, text) => send(id, text, "queue"),
+    // the budget's request for a report is the app's words to the helper, not the person's: the prompt history never learns it
+    send: (id, text) => send(id, text, "queue", true),
     endIdle: (id) => stopIdle(id),
     note: (id, text) => {
       const key = keys.get(id);
@@ -440,12 +449,23 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }
       // the project's own choices where it set them (item 99), every project's elsewhere
       const ws = worktreeSettings(r.cwd);
-      const plan = planLaneBranch({ title: r.title || r.promptTitle || "", current, prefix: ws.prefix });
-      if (plan.kind === "none") return false;
-      // a workflow's lane made with nobody there is the app's own doing (item 114): the shell reads the repository's config first
-      const start = { ...startOf(ws), ...(r.laneSource ? { source: r.laneSource } : {}), ...(unattended.has(id) ? { unattended: true } : {}) };
+      const title = r.title || r.promptTitle || "";
+      const plan = planLaneBranch({ title, current, prefix: ws.prefix });
+      // a workflow's lane is asked of the shell even when no branch could be read (item 235, CodeRabbit on #280): a project
+      // swapped since its run checked it, for a link leading nowhere, has none either, and only the shell's own look tells that
+      // from a folder that is no repository (`swapped`). No answer but a lane starts anything
+      if (plan.kind === "none" && !r.workflow) return false;
+      // a workflow's lane made with nobody there is the app's own doing (item 114): the shell reads the repository's config first.
+      // And every workflow's lane is made only from the folder its run checked (item 235): its cwd is that folder's real path,
+      // which the shell looks at again once git has made the lane's folder
+      const start = {
+        ...startOf(ws),
+        ...(r.laneSource ? { source: r.laneSource } : {}),
+        ...(unattended.has(id) ? { unattended: true } : {}),
+        ...(r.workflow ? { checked: r.cwd } : {}),
+      };
       if (machineStarts.get(id)?.()) return false;
-      const made = await host.laneWorktree(r.cwd, plan.names, start);
+      const made = await host.laneWorktree(r.cwd, plan.kind === "make" ? plan.names : laneBranchNames(title, 9, ws.prefix), start);
       if (!rec(id)) {
         // closed while its folder was made: the folder goes as a close takes it (nothing is in it yet)
         void letLaneGo({ name: made.branch, base: made.base, dir: made.dir, worktree: made.worktree }, r.cwd);
@@ -479,6 +499,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (r.laneSource) patchRec(id, { error: tr("lane.from.failed", { error: code }) });
       // the repository's own config names a program or another address, and nobody is there (item 114): the run says which
       if (unattended.has(id) && code.startsWith("config:")) laneConfig.set(id, code.slice("config:".length));
+      // the project's folder was swapped for a link as the lane was made (item 235): the run says so
+      if (r.workflow && code === "swapped") laneSwapped.add(id);
       const key = keys.get(id);
       if (key && /^root_|^bad_root$/.test(code)) {
         store().dispatch({ type: "system.note", bot: key, text: `${tr("worktrees.root.chat")} ${tr(`worktrees.root.${code}` as Key)}`, now: Date.now() });
@@ -495,7 +517,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!worktreeSettings(project).cleanDeleted) return;
     try {
       // the shell's clean-up also leaves a folder whose branch has commits on no remote; an older shell only knows Remove
-      if (host.laneRelease) await host.laneRelease(lane.worktree);
+      if (host.laneRelease) {
+        const got = await host.laneRelease(lane.worktree);
+        // the folder stays: say so now, since the kept list on the Code page is where it shows later (item 256)
+        if (!got.removed) noteKeptAtClose({ branch: lane.name, kept: got.kept, changed: got.changed, unpushed: got.unpushed });
+      }
       else await host.laneRemove(lane.worktree, { changed: 0, branch: false, ahead: null });
     } catch {
       /* kept: the Code page lists it */
@@ -517,7 +543,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     set({ notes });
   };
 
-  const ready = () => (resetDone ??= host.reset().catch(() => undefined));
+  /** The sessions whose chats this page takes up from the app's process instead of stopping them (item 213), set by `restore` before
+   *  the first `ready()`. */
+  let adoptKeep: string[] = [];
+  const ready = () => (resetDone ??= (adoptKeep.length ? host.reset(adoptKeep) : host.reset()).catch(() => undefined));
 
   const loadAgents = async () => {
     try {
@@ -563,9 +592,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       return;
     }
     if (ev.event === "turn.start") clearSuggestion(key);
-    const full = { ...ev, bot: key } as unknown as BridgeEvent;
+    // an ask the core decided whose answer did not reach the agent (item 216): over, in the card's own words, and never sent again
+    const said = ev.event === "prompt.expired" && ev.undelivered === true ? { ...ev, note: tr("card.notDelivered") } : ev;
+    const full = { ...said, bot: key } as unknown as BridgeEvent;
     store().dispatch({ type: "event", ev: full, now: Date.now() });
-    if (!quiet) notify?.(full);
+    // a message or turn end the core numbered is told once, at its turn's end, from the core's notice (item 216b, `takeNotice`)
+    if (!quiet && !heldByCore(ev, !!host.chatNotice)) notify?.(full);
   };
 
   /** Where an ask of chat `id` is asked, as Kit's dial reads it: null for what the dial does not read (not an ask, not a coding
@@ -710,6 +742,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       proc.adopted = ev.adopted !== false;
       proc.replaying = ev.history_missing !== true;
       proc.keptIdle = ev.idle === true;
+      // A chat of the app's own process taken up after a reload (item 213) replays as a kept lane does, but the terminal helper
+      // keeps nothing of it: the row is not flagged kept, so a later Resume starts it as any chat, and it is never idle-resumed.
+      if (ev.local === true) {
+        proc.local = true;
+        proc.keptIdle = false;
+        patchRec(id, { historyMissing: ev.history_missing === true || undefined, paused: undefined });
+        return;
+      }
       patchRec(id, { daemonKept: true, historyMissing: ev.history_missing === true || undefined, paused: undefined });
       // an issue lane taken up again that the helper says is idle has no first turn to end: its place is back (item 259)
       if (ev.idle === true) giveBack(id);
@@ -764,6 +804,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           replayVerdicts.set(got.ask.request_id, dialVerdict(got.ask, got.ctx));
         }
         dispatchChat(id, ev, true);
+        // a turn that ended while no page had handled its end (item 213): what is safe late runs once, here
+        if (ev.event === "turn.end" && ev.unhandled === true && proc.local) lateTurnEnd(id, proc, ev);
+        // a turn end whose notification no page has given yet (item 216b): this page asks the core for it, which gives it once
+        if (ev.event === "turn.end" && ev.notice === true && proc.local) takeNotice(id, proc, ev);
       }
       return;
     }
@@ -845,6 +889,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           const login = typeof ev.login === "string" ? ev.login : "";
           proc.noChat = tr("ss.signedOut", { agent: agentDef(agent).label, cmd: login });
           proc.signedOut = true;
+          // the + menu and Settings › Providers say so for an agent with no status command of its own (item 260b)
+          reportSignin(agent, false);
           patchLive(id, { signin: login });
           const key = keys.get(id);
           if (!key || !store().getState().chats[key]?.turn) endSignedOut(id, proc);
@@ -966,6 +1012,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           if (tasks && w) void noteChatPull(tasks, keys.get(id) ?? "", ev, { cwd: w.root, root: w.root, ...(w.home ? { home: w.home } : {}), ...(own ? { branch: own } : {}) }).catch(() => undefined);
         }
         if (ev.event === "turn.end") afterTurn(id, ev.outcome === "interrupted");
+        // a turn the agent answered says it is signed in, for the agents the app has no other way to ask (item 260b)
+        if (ev.event === "turn.end") reportTurnSignin(rec(id)?.agent ?? "", ev, proc.signedOut === true);
         // the files as the turn left them: what changes before the next turn reads as changed by hand (rewind.ts)
         if (ev.event === "turn.end") turns.afterTurn(id);
         // a turn began, the person's or the agent's own: the rewind before it can no longer be brought back
@@ -983,8 +1031,61 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           void readAgentTitle(id);
           void readBranch(id);
           if (ev.outcome === "done") void writeTitle(id);
+          // its notification, from the core's notice, before it is acknowledged (item 216b)
+          takeNotice(id, proc, ev);
+          // handled: a page that loads after this one does not take it for a turn end no page handled (item 213)
+          ackTurn(proc, ev);
         }
     }
+  };
+
+  /** Tell the shell this page has handled a turn's end (`chat_seq`, item 213), at once or as soon as the shell has given the
+   *  process's id: an adoption's replay comes before the id does. */
+  const ackTurn = (proc: ChatProc, ev: ChatEvent) => {
+    const seq = ev.chat_seq;
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= 0 || !host.chatAck) return;
+    if (proc.hostId === undefined) (proc.acks ??= []).push(seq);
+    else void host.chatAck(proc.hostId, seq).catch(() => undefined);
+  };
+  const flushAcks = (proc: ChatProc, id: string) => {
+    const acks = proc.acks;
+    proc.acks = undefined;
+    if (acks?.length && proc.hostId !== undefined && host.chatAck) void host.chatAck(proc.hostId, Math.max(...acks)).catch(() => undefined);
+    const notices = proc.notices;
+    proc.notices = undefined;
+    if (proc.hostId !== undefined) for (const seq of notices ?? []) void showNotice(id, proc.hostId, seq);
+  };
+
+  /** Turn end `ev` of a chat whose notification the core holds (item 216b): the notice is taken from the core, which gives it to one
+   *  page once, and said in this page's words, at once or as soon as the shell has given the process's id. Taken before it is shown:
+   *  a page that goes in between loses that one notification rather than a later page showing it again. */
+  const takeNotice = (id: string, proc: ChatProc, ev: ChatEvent) => {
+    const seq = ev.chat_seq;
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= 0 || !host.chatNotice) return;
+    if (proc.hostId === undefined) (proc.notices ??= []).push(seq);
+    else void showNotice(id, proc.hostId, seq);
+  };
+  const showNotice = async (id: string, hostId: number, seq: number) => {
+    const notice = await host.chatNotice?.(hostId, seq).catch(() => null);
+    const key = keys.get(id);
+    const said = notice && key ? noticeEvent(notice, notifyErrorsEnabled()) : null;
+    if (said && key) notify?.({ ...said, bot: key } as unknown as BridgeEvent);
+  };
+
+  /** A turn of a chat taken up after a reload whose end no page handled (item 213, the study's section 4): it ended while Manut AI
+   *  reloaded, or its page went before saying it had handled it. The replay has marked it finished; what runs now is only what is
+   *  safe late and needs nothing the old page kept of the turn: the row's finished mark, the agent's title and the branch, and a title
+   *  run, which `wantsTitle` skips once the chat has a title. Its notification is the core's (item 216b, `takeNotice`). The turn says
+   *  that its other follow-ups may not have run. No held message is sent and no helper, reach or workflow hears it. */
+  const lateTurnEnd = (id: string, proc: ChatProc, ev: ChatEvent) => {
+    const key = keys.get(id);
+    if (!key) return;
+    store().dispatch({ type: "system.note", bot: key, text: tr("ss.turnEndedReloading"), now: Date.now() });
+    if (ev.outcome === "done") flag(id, "end");
+    void readAgentTitle(id);
+    void readBranch(id);
+    if (ev.outcome === "done") void writeTitle(id);
+    ackTurn(proc, ev);
   };
 
   /** Mark the session's chat loaded in the store (empty, or with the messages saved before a restart), so the
@@ -1029,6 +1130,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
             ? [true]
             : [];
       proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), r.forkFrom ?? resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode, ...tail);
+      flushAcks(proc, id);
       // it said it is not signed in before manut knew its id: it is ended already, so only the process goes
       if (proc.signedOut) {
         void host.chatClose(proc.hostId).catch(() => undefined);
@@ -1074,6 +1176,48 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       patchRec(id, { status: "failed", error });
       tellEnd(id, "failed", { error });
     }
+  };
+
+  /** Item 217: put above session `id`'s chat the messages its journal holds from before the first one the chat shows, so a chat the
+   *  app started again draws the whole conversation and not only the snapshot's last 40 messages. The journal is the app's process's
+   *  (`session_core/journal.rs`), folded by the store's own reducer on a chat of its own (`journalFold.ts`); what goes above is
+   *  messages only, through `chat.older`, so nothing automatic runs. Ids keep the `r-` of a restored message, which a new run of the
+   *  agent never gives. A host with no journal, a read that fails, or a journal with nothing older changes nothing. */
+  const fillFromJournal = async (id: string) => {
+    if (!host.journalRead) return;
+    const got = await host.journalRead(id).catch(() => null);
+    const key = keys.get(id);
+    const chat = key ? store().getState().chats[key] : undefined;
+    if (!key || !chat || !got?.entries.length) return;
+    // every restore's prefix goes, however many restarts the message has been through (a restore keeps one, see `restore`)
+    const held = journalHeldIds(chat.messages.map((m) => m.id));
+    const older = olderThan(foldJournal(got.entries), held);
+    if (older.length) store().dispatch({ type: "chat.older", bot: key, messages: older.map((m) => ({ ...m, id: `r-${m.id}` })), older: null });
+  };
+
+  /** Take up chat `hostChat` of the app's own process, which the page before this one started for session `id` (item 213): its record
+   *  is replayed through 153h's markers, so the page rebuilds its state and runs nothing automatic, each ask its agent still waits on
+   *  shows once and only a press answers it, and the chat goes on live here. False when the shell has no such chat any more; nothing
+   *  was started then, and the caller does what a load did before. */
+  const adoptLocalChat = async (id: string, hostChat: number): Promise<boolean> => {
+    if (!host.chatAdopt || procs.has(id)) return false;
+    const proc: ChatProc = { kind: "agent", local: true };
+    procs.set(id, proc);
+    try {
+      proc.hostId = await host.chatAdopt(hostChat, id, onAgentEvent(id, proc));
+    } catch {
+      if (procs.get(id) === proc) procs.delete(id);
+      return false;
+    }
+    flushAcks(proc, id);
+    if (procs.get(id) !== proc) {
+      // closed while it was being taken up: it stops, as a chat closed while starting does
+      void host.chatClose(proc.hostId).catch(() => undefined);
+      return true;
+    }
+    // an exit replayed in the adoption has ended the row already
+    if (rec(id)?.status === "starting") patchRec(id, { status: "running", paused: undefined });
+    return true;
   };
 
   const loadHermesModels = async (id: string, bot: string) => {
@@ -1161,7 +1305,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   /** The local ids of messages the app itself sends (the helpers' report, item 102j), which are not the person speaking. */
   const fromApp = new Set<string>();
-  const input = async (id: string, i: ChatInput) => {
+  /** `by`: who decided an answer, for the core's record (item 216); a press on this Mac unless a paired phone's device id. */
+  const input = async (id: string, i: ChatInput, by: string = LOCAL_OWNER) => {
     if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
     const proc = procs.get(id);
     const r = rec(id);
@@ -1170,7 +1315,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (proc.hostId === undefined) throw new Error(tr("ss.stillStarting"));
       // a kept lane whose history cannot be rebuilt takes nothing through its adapter, a Stop of its turn included:
       // only its own Stop and Resume buttons, which close the process, act on it (the shell refuses the same)
-      if (proc.replaying || r.historyMissing) throw new Error(tr("resume.historyMissing"));
+      // A chat of the app's own process taken up after a reload past its bound (item 213) is the one exception, for its asks only:
+      // its adapter went on with it, so the answer to an ask it still holds reaches that ask exactly, through the same settle-once.
+      const answer = i.kind === "approve" || i.kind === "clarify";
+      if (proc.replaying || (r.historyMissing && !(proc.local && answer))) throw new Error(tr("resume.historyMissing"));
       // a message that starts a turn of a coding session: its files are kept first, so the turn can be rewound
       // (rewind.ts); a message that joins a running turn starts none
       const key = keys.get(id);
@@ -1193,7 +1341,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // Snapshotting before a send awaits the shell; the updater may have reserved the now-idle app while it waited.
         if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
         if (i.kind === "send" && key) release = beginMachineInput(store().actions, key, i.id);
-        if (i.kind === "approve" && daemonAsks.has(id, i.request_id)) {
+        // A chat of the app's own process, a chat taken up after a reload included, has its asks in the core (item 216): the answer
+        // is decided there once and only then delivered. A lane the terminal helper keeps is answered under the page's own record
+        // of its asks, as before, since the core does not read the helper's lanes.
+        if ((i.kind === "approve" || i.kind === "clarify") && host.coreAnswer && !(proc.kept && !proc.local)) {
+          await answerInCore(host, proc.hostId, i, by);
+        } else if (i.kind === "approve" && daemonAsks.has(id, i.request_id)) {
           const answer = i;
           await daemonAsks.settle(id, answer.request_id, answer.choice, () => host.chatInput(proc.hostId!, answer));
         } else if (i.kind === "clarify" && daemonAsks.has(id, i.request_id)) {
@@ -1285,8 +1438,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Send chat text: the bubble shows at once; a refusal marks it "Not sent". True when it went to the agent or waits for the
    *  running turn, false when nothing was sent. While a turn runs it waits (the steer queue); with `how` "steer" (the chat
    *  box's Cmd+Enter or Settings' choice, chat/box/keys.ts) it is handed to the running turn at once, as its ↵ does, when
-   *  the agent takes a steer and nothing waits ahead of it. */
-  const send = async (id: string, text: string, how?: FollowUp): Promise<boolean> => {
+   *  the agent takes a steer and nothing waits ahead of it. `posted`: a card put these words here, they are not the person's own
+   *  typing, so the prompt history never learns the row (`local.user`'s `posted`). */
+  const send = async (id: string, text: string, how?: FollowUp, posted?: boolean): Promise<boolean> => {
     if (machineUpdateHeld()) return false;
     const t = text.trim();
     const key = keys.get(id);
@@ -1296,11 +1450,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const st = store();
     const lid = `local-s${++localSeq}`;
     if (mustHoldHere(id, key)) {
-      hold(id, key, lid, { kind: "send", text: t, id: lid }, () => st.dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), held: true }));
+      hold(id, key, lid, { kind: "send", text: t, id: lid }, () => st.dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), held: true, ...(posted ? { posted } : {}) }));
       if ((how ?? savedFollowUp("code")) === "steer" && chatOf(key)?.turn && chatOf(key)?.queue?.[0] === lid) await queuePick(id, lid, "steer");
       return true;
     }
-    st.dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now() });
+    st.dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), ...(posted ? { posted } : {}) });
     // the first message that says something names the session until the agent or the person does
     const r = rec(id);
     if (r && !r.promptTitle) {
@@ -1331,10 +1485,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const asks = asksIn(store().getState(), key).length > 0;
     if (mustHoldHere(id, key) || asks) {
       const lid = `local-s${++localSeq}`;
-      hold(id, key, lid, { kind: "send", text: t, id: lid }, () => store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), held: true }));
+      hold(id, key, lid, { kind: "send", text: t, id: lid }, () => store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), held: true, posted: true }));
       return true;
     }
-    return send(id, t, "queue");
+    return send(id, t, "queue", true);
   };
 
   // ---- files --------------------------------------------------------------------------------
@@ -1400,7 +1554,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const key = keys.get(id)!;
     for await (const e of sentFiles.shownBack(id, msgs.length ? msgs[0].ts : -Infinity)) {
       if (store().getState().chats[key]?.loaded) return;
-      store().dispatch({ type: "local.user", bot: key, id: `local-f${e.mid}`, text: e.text, now: e.ts * 1000, files: e.files });
+      store().dispatch({ type: "local.user", bot: key, id: `local-f${e.mid}`, text: e.text, now: e.ts * 1000, files: e.files, replay: true });
     }
     openChat(id, model, msgs);
   };
@@ -1417,7 +1571,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         await send(id, text);
       },
       interrupt: () => input(id, { kind: "interrupt" }),
-      approve: (request_id: string, choice: ApprovalChoice) => input(id, { kind: "approve", request_id, choice }),
+      approve: (request_id: string, choice: ApprovalChoice, by?: string) => input(id, { kind: "approve", request_id, choice }, by),
       clarify: (request_id: string, answer: string | ClarifyAnswers) => input(id, { kind: "clarify", request_id, answer }),
     });
   };
@@ -1517,7 +1671,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * have. `unattended` (item 114): nobody is there, so the shell reads the repository's own config before it makes anything;
    * when that names a program or another address the answer is `{ why: "config", setting }`, with nothing started either.
    * `still` (item 109) is asked after the branch is read and again before the agent starts: once it says no, no folder is
-   * made, or no agent starts in the one made, the session goes, and the answer is `withdrawn`.
+   * made, or no agent starts in the one made, the session goes, and the answer is `withdrawn`. `cwd` is the project's real
+   * path as the run checked it, and the shell makes the lane only from that folder as it still is (item 235): when it was
+   * swapped for a link meanwhile, nothing is made or started and the answer is `swapped`.
    */
   const startWorkflowLane = async (p: {
     agent: AgentId;
@@ -1527,7 +1683,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     unattended?: boolean;
     made?: (id: string) => void;
     still?: () => boolean;
-  }): Promise<"started" | "failed" | "no_lane" | "withdrawn" | { why: "config"; setting: string }> => {
+  }): Promise<"started" | "failed" | "no_lane" | "withdrawn" | "swapped" | { why: "config"; setting: string }> => {
     // an agent that cannot ask before a tool runs has no lane of the app's (item 139); the runner offers none, so this only holds
     if (!asksFirst(p.agent)) return "failed";
     const id = `s${++seq}`;
@@ -1548,17 +1704,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     set({ list: [r, ...state.list] });
     if (p.still) workflowStill.set(id, p.still);
     p.made?.(id);
-    const started = await start(id, p.first).finally(() => {
+    // the app sends a saved workflow's first step, with nobody at the box when it runs unattended: the prompt history never learns its row
+    const started = await start(id, p.first, undefined, [], undefined, true).finally(() => {
       unattended.delete(id);
       workflowStill.delete(id);
     });
     const setting = laneConfig.get(id);
     laneConfig.delete(id);
+    const swapped = laneSwapped.delete(id);
     if (withdrawn.delete(id)) {
       laneless.delete(id);
       return "withdrawn";
     }
-    if (laneless.delete(id)) return setting !== undefined ? { why: "config", setting } : "no_lane";
+    if (laneless.delete(id)) return setting !== undefined ? { why: "config", setting } : swapped ? "swapped" : "no_lane";
     const key = keys.get(id);
     if (started && key) store().dispatch({ type: "system.note", bot: key, text: tr("wf.lane.note", { name: p.workflow }), now: Date.now() });
     return started ? "started" : "failed";
@@ -1663,7 +1821,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         try {
           const why = machineMay();
           if (why) { patchRec(id, { status: "failed", error: tr("rm.work.notStarted") }); return false; }
-          const started = await start(id, p.first, undefined, [], taskStart);
+          const started = await start(id, p.first, undefined, [], taskStart, true);
           return started && rec(id)?.status === "running";
         } catch {
           patchRec(id, { status: "failed", error: tr("rm.work.notStarted") });
@@ -1672,7 +1830,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       });
       return { ok: true, id };
     }
-    const started = await start(id, p.first).catch(() => false);
+    const started = await start(id, p.first, undefined, [], undefined, true).catch(() => false);
     if (laneless.delete(id)) return { ok: false, why: tr("reach.noLane") };
     if (!started) return { ok: false, why: tr("reach.notStarted") };
     const key = keys.get(id);
@@ -1754,7 +1912,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     openChat(id);
     const title = pickTitle(lead, folderName(lead.cwd)).title;
     store().dispatch({ type: "system.note", bot: `agent:${id}`, text: tr("helpers.run.laneNote", { n: p.index + 1, lead: title, branch: made.branch, folder: made.dir }), now: Date.now() });
-    const started = await start(id, p.first).catch(() => false);
+    // the brief is the lead's, wrapped as "not the person speaking" (helperBrief.ts): the prompt history never learns its row
+    const started = await start(id, p.first, undefined, [], undefined, true).catch(() => false);
     const now = rec(id);
     if (!started || !now) return { ok: false, why: tr("helpers.run.why.notStarted") };
     // the shell refused to start its agent (one whose own settings would skip asks, items 101a and 101b): its row says why
@@ -2101,6 +2260,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Workflow lanes being made with nobody there (item 114), and, for those the shell refused, the setting it named. */
   const unattended = new Set<string>();
   const laneConfig = new Map<string, string>();
+  /** Item 235: workflow lanes the shell refused because their project's folder was not the one their run checked. */
+  const laneSwapped = new Set<string>();
   /** Item 109: workflow lanes whose run is asked at each wait of its start whether it is still wanted (a webhook's delivery whose
    *  address the person may stop meanwhile), and those it no longer was: they made no lane folder, or started no agent in the one
    *  made, and are gone. A lane with no such question starts as it always did. */
@@ -2126,7 +2287,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return false;
   };
 
-  const start = async (id: string, first?: string, startedAs?: string, files: OutFile[] = [], admission?: symbol): Promise<boolean> => {
+  /** Starts session `id`'s agent, with `first` as its first message. `posted`: a card or another computer wrote that message, not the
+   *  person at this box, so the prompt history never learns its row (`local.user`'s `posted`). */
+  const start = async (id: string, first?: string, startedAs?: string, files: OutFile[] = [], admission?: symbol, posted?: boolean): Promise<boolean> => {
     if (machineUpdateHeld()) return false;
     if (runs.taskQueued(id) && admission !== taskStart) return false;
     const r0 = rec(id);
@@ -2206,7 +2369,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       const st = store();
       const key = keys.get(id)!;
       const lid = withFiles ? showWithFiles(id, key, text, withFiles) : `local-s${++localSeq}`;
-      if (!withFiles) st.dispatch({ type: "local.user", bot: key, id: lid, text, now: Date.now() });
+      if (!withFiles) st.dispatch({ type: "local.user", bot: key, id: lid, text, now: Date.now(), ...(posted ? { posted } : {}) });
       // the lane's own branch is there before the agent has a chance to change a file; a workflow's agent starts only in one. A
       // chat made by Continue with already has the lane it shares (item 97): no second folder or branch is made
       if (!r.lane && !(await startLane(id)) && (own || r.laneSource)) return refuseLaneless(id);
@@ -2253,7 +2416,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       try {
         // a restart queues the lane again at boot, which can be before the agents are listed
         if (state.agents === null) await loadAgents();
-        const ok = await start(id, first, undefined, [], taskStart);
+        // an issue's message holds its writer's words, which the prompt history must not carry into another chat's box
+        const ok = await start(id, first, undefined, [], taskStart, true);
         rename(id, title);
         return ok && rec(id)?.status === "running";
       } catch (e) {
@@ -2478,6 +2642,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     const list: SessionRec[] = [];
     const again: { id: string; resume: string }[] = [];
+    // chats the app's process still runs from the page before this one, taken up again (item 213)
+    const takeUps: string[] = [];
+    // chats drawn again from the journal once the shell answers (item 217): every chat row but those taken up or kept, whose replay
+    // brings their history itself
+    const fills: string[] = [];
+    const opened: Promise<void>[] = [];
     // issue lanes that were waiting for a place when the app closed: they wait again, in their saved order (item 259)
     const waiting: (SavedQueued & { id: string })[] = [];
     // generic ACP agents the shell has not described yet (it answers after this): whether they continue by themselves
@@ -2560,6 +2730,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // a helper lane is not started again by itself: it comes back paused, and its round, saved with its lead, comes back held
       // for the person's Land what they did and Report to Kit (items 102h and 102j-2)
       const auto = !manual && !terminalOnly && s.running && mode === "chat" && continuesItself(s) && !s.helperOf;
+      // a Claude Code or Codex chat the page before this one ran in the app's own process goes on there, and this page takes it up
+      // (item 213) rather than stopping it and leaving the row paused, as a kept lane is taken up (`keptLane` below, which a chat-mode
+      // row passes although `terminalOnly` keeps it from starting again by itself). Not a helper lane, which comes back paused with
+      // its round held, nor a lane the terminal helper keeps, which is taken up below as before.
+      const takeUp = !manual && s.running && mode === "chat" && !s.helperOf && !s.daemonKept && !s.forkFrom && TAKES_UP.includes(s.agent) && !!host.chatAdopt;
       // a TERMINALS Claude Code or Codex session that was running continues its own conversation in a fresh terminal;
       // an oh-my-hermes one starts again, and `omh` reopens what it dropped there
       const termAuto = !manual && !terminalOnly && s.running && mode === "terminal" && termComesBack(s);
@@ -2577,7 +2752,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // a chat agent comes back as its chat (its terminal view would start the program on sight)
         view: mode === "terminal" ? "terminal" : "chat",
         ...(s.open === "terminal" ? { open: s.open } : {}),
-        status: auto || termAuto || folderAuto || adoptable ? "starting" : s.failed ? "failed" : "exited",
+        status: auto || takeUp || termAuto || folderAuto || adoptable ? "starting" : s.failed ? "failed" : "exited",
         exitCode: s.running ? null : (s.exitCode ?? null),
         ...(s.error && !s.running ? { error: s.error } : {}),
         ...(s.agentSession ? { agentSession: s.agentSession } : {}),
@@ -2604,26 +2779,38 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(s.continuedIn ? { continuedIn: s.continuedIn } : {}),
         ...(s.job ? { job: s.job } : {}),
         ...(s.helperOf ? { helperOf: s.helperOf } : {}),
-        ...(s.running && !auto && !termAuto && !folderAuto && !adoptable ? { paused: true } : {}),
+        ...(s.running && !auto && !takeUp && !termAuto && !folderAuto && !adoptable ? { paused: true } : {}),
       };
       list.push(r);
       if (adoptable) adopts.set(s.id, { daemon: s.daemon!, auto: termAuto, ...(closedAt !== undefined ? { closedAt } : {}) });
       seq = Math.max(seq, Number(s.id.slice(1)) || 0);
       if (mode !== "terminal") {
         keys.set(s.id, `agent:${s.id}`);
-        if (s.daemonKept) daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
+        // a chat taken up from the app's process is the same process too, with its own message ids (item 213)
+        if (s.daemonKept || takeUp) {
+          daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
+          // These rows keep their saved ids, so this page's own counter starts above every one of them: a new message must never
+          // share an id with a restored row, or a failed send would mark both.
+          for (const message of s.messages ?? []) localSeq = Math.max(localSeq, Number(/^local-[sa](\d+)$/.exec(message.id)?.[1]) || 0);
+        }
         // fresh ids: the agent's own message ids start over in its new process
-        const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id}`, role: m.role, text: m.text, ts: m.ts }));
-        if (sentFiles.has(s.id)) void openWithFiles(s.id, s.model ?? "", msgs);
+        // one `r-` however many restarts: a message already restored once keeps the prefix it has, so its id still matches the journal's
+        const msgs: Msg[] = (s.messages ?? []).map((m) => ({ id: `r-${m.id.replace(/^(?:r-)+/, "")}`, role: m.role, text: m.text, ts: m.ts }));
+        // the journal fill below waits for these, since it finds the chat in the store only once it was opened
+        if (sentFiles.has(s.id)) opened.push(openWithFiles(s.id, s.model ?? "", msgs));
         else openChat(s.id, s.model ?? "", msgs);
       }
-      if (auto) again.push({ id: s.id, resume: (s.forkFrom ?? s.agentSession)! });
+      if (mode !== "terminal" && !takeUp && !s.daemonKept) fills.push(s.id);
+      if (takeUp) takeUps.push(s.id);
+      else if (auto) again.push({ id: s.id, resume: (s.forkFrom ?? s.agentSession)! });
       if (termAuto) termAgain.add(s.id);
       if (termAuto && TERM_REOPENS.includes(s.agent)) omhLater.push(s.id);
       if (folderAuto) folderAgain.push(s.id);
       if (!terminalOnly && mode === "terminal") histBack.add(s.id);
       else if (!manual && s.running && s.agentSession && !isBuiltin(s.agent) && !acpRow(s.agent) && !terminalOnly) later.push(s.id);
     }
+    // named before the first `ready()` below, so the reset that runs then stops every chat but these
+    adoptKeep = [...takeUps];
     // each keeps its link (a session saved before links existed, or a clash, gets a fresh one)
     const taken = new Set(state.list.map((r) => r.linkId).filter((x): x is string => !!x));
     for (const [i, r] of list.entries()) {
@@ -2652,6 +2839,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // the saved copies of sessions that are gone go; the ones kept show again in their bubbles
     const ids = list.map((r) => r.id);
     void ready().then(() => host.pruneFiles([...ids, ...draftFolders()]).catch(() => undefined));
+    // and the journals of sessions that are gone, then each chat kept is filled in from its own (item 217)
+    void ready().then(async () => {
+      await host.journalPrune?.(ids).catch(() => undefined);
+      await Promise.allSettled(opened);
+      await Promise.all(fills.map((id) => fillFromJournal(id)));
+    });
     // and the kept turns of sessions that are gone
     void ready().then(() => turns.prune(ids));
     // the kept history of terminals that are gone goes (the bottom panel's tabs keep theirs)
@@ -2682,6 +2875,40 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (go.length && typeof document !== "undefined") void loadXterm().then((m) => go.forEach((id) => startOffPage(m, id)));
     });
     if (again.length) void ready().then(() => Promise.all(again.filter(({ id }) => !procs.has(id)).map(({ id, resume: rid }) => startAgentChat(id, rid))));
+    if (takeUps.length) void ready().then(async () => {
+      const held = (await host.chatList?.().catch(() => [])) ?? [];
+      // The reset above kept each of these chats running in the shell before anything proved it would be taken up. One that is not
+      // (the list failed, the adoption was refused, or the row was closed or started otherwise meanwhile) is closed in the shell, so
+      // the paused row is the only life it has and a Resume never starts a second agent on the same conversation. It is looked up by
+      // session in the list, and a list that failed, or one that no longer names it, is asked once more for all of them together:
+      // a chat the shell still keeps for this session is this page's to close, whatever its agent, unless this page itself started it
+      // since its load (a chat the list names is any the shell records, this page's own among them).
+      let relisted: Promise<HeldChat[]> | undefined;
+      const closeKept = async (id: string) => {
+        const mine = (h: HeldChat) => h.session === id && ![...procs.values()].some((p) => p.hostId === h.id);
+        let chat = held.find(mine);
+        if (!chat) {
+          relisted ??= host.chatList?.().catch(() => []) ?? Promise.resolve([]);
+          chat = (await relisted).find(mine);
+        }
+        if (chat) await host.chatClose(chat.id).catch(() => undefined);
+      };
+      await Promise.all(takeUps.map(async (id) => {
+        const r = rec(id);
+        if (!r || procs.has(id) || r.status !== "starting") return closeKept(id);
+        // item 212: a chat taken up goes on by itself at this load, and its first event is timed
+        chatContinues(id);
+        const chat = held.find((h) => h.session === id && h.agent === r.agent);
+        if (chat && (await adoptLocalChat(id, chat.id))) return;
+        // the shell no longer has it (the app's process started again, or it ended and went), or it could not be taken up: the row waits
+        // for Resume, as every chat's did after a load before, and what the shell may still keep of it stops
+        if (rec(id)?.status === "starting" && !procs.has(id)) patchRec(id, { status: "exited", exitCode: null, paused: true });
+        chatNotContinuing(id);
+        // its history then comes from the journal, as for any chat the app started again (item 217)
+        void fillFromJournal(id);
+        await closeKept(id);
+      }));
+    });
     if (kept.length) void ready().then(async () => {
       // with the helper off, what it keeps runs on: a place held for such an issue lane stays held, as its row keeps its flag, until
       // its row is closed or a Resume reaches the helper (item 259)
@@ -3289,6 +3516,8 @@ export function getSessions(): SessionsStore {
     // e2e (mock host only): drive a terminal's foreground CLI the way the shell's event will
     if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) (window as unknown as { __manutSessions?: SessionsStore }).__manutSessions = s;
     setSessionKeyLookup((id) => s.chatKey(id));
+    // a folder's project, for an editor chosen for one project (code/editor.ts)
+    setFolderRows(() => s.getState().list);
     // the folder of the session in view opens in the Code page's list, wherever the person is (revealOpen.ts)
     watchOpenFolder(getStore(), s);
     s.setNotify((ev) => notifySessionEvent(ev, getStore().getState()));

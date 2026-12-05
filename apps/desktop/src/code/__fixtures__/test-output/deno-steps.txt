@@ -1,0 +1,9 @@
+Check steps_test.ts
+running 1 test from ./steps_test.ts
+promptpay > steps ...
+  builds the payload ... ok (0ms)
+  keeps the total ... ok (0ms)
+promptpay > steps ... ok (507µs)
+
+ok | 1 passed (2 steps) | 0 failed (1ms)
+
