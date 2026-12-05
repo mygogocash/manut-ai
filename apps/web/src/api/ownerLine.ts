@@ -44,3 +44,18 @@ export function canRetryOwnerCard(card: OwnerCard | undefined, replyState: Reply
   if (card.state === "failed" || card.state === "unknown") return true;
   return card.state === "sending" && now - Date.parse(card.lastTriedAt) >= CLAIM_LEASE_MS;
 }
+
+/// Whether `card` is an older record of one reply's card than `than`. The API counts a reply's pushes in `attempts` (`claimCard`,
+/// apps/api/src/owner-line-store.ts): each claim is the next attempt, the count never goes back (it goes on across owner links), and an
+/// attempt keeps its number as it goes from `sending` to its outcome and no further. So fewer attempts is older, and of one attempt the
+/// card still `sending` is older than the one that has its outcome. Two cards of one attempt that both have their outcome are one record,
+/// and neither is older.
+///
+/// The console asks it both ways round. Refresh reads the list again while a send is on its way, so a read asked before the send
+/// answered can come back after it, and so can a send's answer that was held up come after a read asked later; whichever card is the
+/// older of the two is the one that does not speak for the row. It is asked of two cards the API showed, so a read that shows no card
+/// has no answer here; the console's rule for that read is in `answerStands` (apps/web/src/ops/console/WaitingReplies.tsx).
+export function isOlderCard(card: OwnerCard, than: OwnerCard): boolean {
+  if (card.attempts !== than.attempts) return card.attempts < than.attempts;
+  return card.state === "sending" && than.state !== "sending";
+}
