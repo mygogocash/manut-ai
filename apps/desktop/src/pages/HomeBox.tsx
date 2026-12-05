@@ -57,6 +57,8 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
   const [sendError, setSendError] = useState<string | null>(null);
   // a send is on its way: its words are going, not left, so leaving Home meanwhile keeps nothing of them as a draft
   const going = useRef(false);
+  // a send with files is checking them before it hands them here (Composer `onSendingFiles`): its words are not left either
+  const checking = useRef(false);
   // an error line goes as soon as the person types again
   const typed = useSyncExternalStore(onDraftChange, () => getDraft(HOME_BOX), () => "");
   useEffect(() => setSendError(null), [typed]);
@@ -64,23 +66,25 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
   // Words left unsent in this box are a new chat's draft: leaving Home, or the app closing, keeps them in Drafts at the top of
   // this page (app/stash.ts), so the next new chat starts from an empty box and nothing typed is lost.
   useEffect(() => {
-    const keep = () => {
-      if (going.current) return;
+    const keep = (closing: boolean) => {
+      // A send on its way, checking its files (`checking`) or already handed here (`going`), holds these words: none of them are left.
+      if (going.current || checking.current) return;
       // The app closing with a file made by Attach as file in the box: the file goes with the page, so its words go to Drafts in front
-      // of what was typed, as leaving Home puts them (the box's own cleanup has done that already when Home is left, and none are
-      // kept then). Home's draft is not in the restart snapshot, so Drafts is where they come back from.
-      const unsent = unsentWordsOf(HOME_BOX);
+      // of what was typed. Home's draft is not in the restart snapshot, so Drafts is where they come back from. Leaving Home takes none
+      // of the kept words: the box's own cleanup has put its files' words in the draft already, and any still kept are a send's.
+      const unsent = closing ? unsentWordsOf(HOME_BOX) : "";
       const text = unsent ? wordsBack([unsent], getDraft(HOME_BOX)).text : getDraft(HOME_BOX);
-      dropUnsentWords(HOME_BOX);
+      if (closing) dropUnsentWords(HOME_BOX);
       if (!text.trim()) return;
       setDraft(HOME_BOX, "");
       void stashDraft({ text, from: HOME_BOX }).catch(() => undefined);
     };
-    window.addEventListener("pagehide", keep);
+    const closing = () => keep(true);
+    window.addEventListener("pagehide", closing);
     return () => {
-      window.removeEventListener("pagehide", keep);
+      window.removeEventListener("pagehide", closing);
       // after the box's own cleanup, which puts the text typed before an up-arrow walk back as the draft (Composer.tsx)
-      queueMicrotask(keep);
+      queueMicrotask(() => keep(false));
     };
   }, []);
 
@@ -143,6 +147,7 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
         sendTitle={t(after === "stay" ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })}
         onSend={(text, _how, key) => go(text, [], key)}
         onSendFiles={(text, files, _how, key) => go(text, files, key)}
+        onSendingFiles={(on) => (checking.current = on)}
         onStop={() => undefined}
         tools={
           shown && route ? (

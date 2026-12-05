@@ -13,7 +13,7 @@ import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { cutDraft } from "../../app/draftCut";
-import { draftLeftOut, getDraft, leftOfDraft, putWordsBack, setDraft, setUnsentWords } from "../../app/drafts";
+import { draftLeftOut, getDraft, leftOfDraft, markLeftOut, putWordsBack, setDraft, setUnsentWords } from "../../app/drafts";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
@@ -82,6 +82,7 @@ export function Composer({
   offline,
   onSend,
   onSendFiles,
+  onSendingFiles,
   onStop,
   reply,
   onClearReply,
@@ -131,6 +132,9 @@ export function Composer({
   /** Files with the text (a bot's main chat, a SESSIONS chat agent). Without it there is no +, drop or file paste. It throws
    *  when a file cannot go, or resolves to `false` when nothing was sent, and the box then keeps the text and the chips. */
   onSendFiles?: (text: string, files: OutFile[], how?: FollowUp, key?: "enter" | "cmd") => Promise<boolean | void>;
+  /** A send with files has begun (`true`), before its files are checked and handed over, and has ended (`false`), went or not. Told
+   *  even after the box has gone, as a send outlives its box: Home keeps no Drafts row of words a send still holds. */
+  onSendingFiles?: (on: boolean) => void;
   onStop: () => void;
   reply?: ReplyChip | null;
   onClearReply?: () => void;
@@ -230,9 +234,17 @@ export function Composer({
     },
     [bot.name],
   );
+  // Whether the draft a walk through earlier prompts began from had come back short (`leftOut`). The prompt on show is written as the
+  // draft while the walk lasts (a Retry or a queued message's edit joins onto what the box shows), which clears the mark, so it is put
+  // back when the walk returns to that draft or the box is left mid-walk. An edit ends the walk with the person's own text (`edit`).
+  const walkShort = useRef(false);
   useEffect(() => {
     keepDraft(text);
-  }, [keepDraft, text]);
+    if (!recall.current && walkShort.current) {
+      walkShort.current = false;
+      markLeftOut(bot.name);
+    }
+  }, [keepDraft, text, bot.name]);
   const [chips, setChips] = useState<Chip[]>([]);
   /** The words of the files made by Attach as file that are in the box unsent, kept beside the draft (app/drafts.ts `setUnsentWords`)
    *  and not in it: the draft is what the box shows, and other places read it while the box is open (a Retry puts the failed message
@@ -311,6 +323,7 @@ export function Composer({
     setAside(false);
     // the draft is no longer the one that came back short (the store forgets it as the text is written)
     setLeftOut(false);
+    walkShort.current = false;
     nowText.current = next;
     setText(next);
   };
@@ -335,8 +348,10 @@ export function Composer({
     send: (said) => void onSend(said),
   });
 
-  // the message's length against the box's limit (item 324, chat/parts/length.ts): null where the box has none
-  const len = maxChars ? lengthOf(text, maxChars) : null;
+  // The message's length against the box's limit (item 324, chat/parts/length.ts): null where the box has none. What is counted is what
+  // goes (`full`): the words typed, and the folders named and the notes brought in, which go with them as lines of their own. Counting
+  // the typed words alone let a message at the limit with a folder named pass the box and be turned away by the runtime as too long.
+  const len = maxChars ? lengthOf(full(), maxChars) : null;
   // at the limit the box takes no more words one by one: typing is refused before it lands, unless it replaces a selection. Text that
   // comes in whole (a paste, a drop) is kept, and so is what is already there (past the limit it is offered as a file), so no word is
   // ever cut off or turned away without a sign (chat/parts/length.ts `refusesInsert`).
@@ -464,8 +479,10 @@ export function Composer({
   const [mActive, setMActive] = useState(0);
   const [mDismissed, setMDismissed] = useState<string | null>(null);
   // A team with nobody else on it has one row to show, which says where to add a member: after a lone `@` only (typed, or put in by
-  // the + menu's Teammate row). A name typed after it (`@alice`) is the person's own words, which Enter must send, not a member to add.
-  const addRow = !!mentions && mentions.length === 0 && !!onAddMember && mFrag?.query === "";
+  // the + menu's Teammate row). A name typed after it (`@alice`) is the person's own words, which Enter must send, not a member to add,
+  // and so is one the caret sits inside (`@|alice`): the name is read on both sides of the caret, as `mentionAt` reads only before it.
+  const addRow =
+    !!mentions && mentions.length === 0 && !!onAddMember && mFrag?.query === "" && caret !== null && !/^[a-z0-9_-]/i.test(text.slice(caret));
   const mentioning = !!mFrag && focused && mKey !== mDismissed && (mItems.length > 0 || addRow) && !cmdOpen;
   const mAt = Math.min(mActive, Math.max(mItems.length - 1, 0));
   // a paused member that was picked: the list gives way to the offer to resume first; typing on, or moving the caret, drops it
@@ -564,6 +581,8 @@ export function Composer({
   /** A recalled prompt (or the draft back) fills the box, caret at the end; a picker its text would open stays shut,
    *  so the next arrow keeps walking. */
   const showRecalled = (el: HTMLTextAreaElement, step: Step) => {
+    // a walk begins: whether the draft it leaves had come back short, to mark it again when the walk returns to it
+    if (!recall.current && step.recall) walkShort.current = draftLeftOut(bot.name);
     recall.current = step.recall;
     const next = step.text;
     const f = fragmentAt(next, next.length);
@@ -847,7 +866,10 @@ export function Composer({
       // what the box accepted last (`nowText`), not what it drew last, so words handed to it in the task it was left in come back too.
       const { words, typed } = leaveWords(front.current, recall.current ? recall.current.draft : nowText.current, kept);
       if (words.length) putWordsBack(bot.name, words, typed);
-      else if (recall.current) setDraft(bot.name, typed);
+      else if (recall.current) {
+        setDraft(bot.name, typed);
+        if (walkShort.current) markLeftOut(bot.name);
+      }
     },
     [bot.name, owner],
   );
@@ -910,6 +932,7 @@ export function Composer({
     setSending(true);
     setErr(null);
     for (const c of good) handedOver.current.add(c.id);
+    onSendingFiles?.(true);
     // The words of the files here that Attach as file made. A box that goes while this send is on its way does not put them back as the
     // draft (the send has them, and may go), so a send that then fails has to: nothing went, and the box and its files are gone.
     const madeWords = [...asWords.current].filter(([id]) => good.some((c) => c.id === id)).map(([, words]) => words);
@@ -977,6 +1000,7 @@ export function Composer({
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setSending(false);
+      onSendingFiles?.(false);
     }
   };
 

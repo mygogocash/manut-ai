@@ -413,6 +413,39 @@ test.describe("Manut's chat in Practice", () => {
     await expect.poll(async () => (await unsent()).buddy ?? "").toMatch(/^b+\.?$/);
   });
 
+  test("a folder named goes with the words, so it counts against the limit: words at the limit with a folder wait, and go without it", async ({ page }) => {
+    const field = page.getByTestId("composer");
+    await field.fill("a".repeat(20_000));
+    await expect(page.getByTestId("composer-too-long")).toHaveCount(0);
+    await expect(page.getByTestId("send")).toBeEnabled();
+    await page.getByTestId("attach").click();
+    await page.getByTestId("attach-folder").click();
+    await expect(page.getByTestId("folder-chip")).toHaveAttribute("data-path", "/home/you/Shop");
+    // the message is now the words and the folder's line: past the limit, so the box says so and Send waits
+    await expect(page.getByTestId("composer-too-long")).toBeVisible();
+    await expect(page.getByTestId("send")).toBeDisabled();
+    // the folder taken out, the words alone fit again
+    await page.getByTestId("folder-chip").getByRole("button").click();
+    await expect(page.getByTestId("composer-too-long")).toHaveCount(0);
+    await expect(page.getByTestId("send")).toBeEnabled();
+  });
+
+  test("a walk through earlier prompts over a draft that came back short leaves the draft and its line as they were", async ({ page }) => {
+    await page.getByTestId("composer").fill("hello there");
+    await page.getByTestId("composer").press("Enter");
+    await expect(page.getByTestId("bubble-user").last()).toContainText("hello there");
+    await pasteAsFile(page, "a");
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+    // up shows the prompt sent before; nothing is typed, so the draft is still the one that came back short
+    await page.getByTestId("composer").press("Home");
+    await page.getByTestId("composer").press("ArrowUp");
+    await expect(page.getByTestId("composer")).toHaveValue("hello there");
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+  });
+
   test("a draft put back short keeps its line through a reload, until the person changes it", async ({ page }) => {
     await pasteAsFile(page, "a");
     await leaveAndReturn(page);
@@ -456,10 +489,11 @@ test.describe("Manut's chat in Practice", () => {
     await pasteAsFile(page, "a");
     await pasteAsFile(page, "b");
     await expect(page.getByTestId("attach-chip")).toHaveCount(2);
-    await page.getByTestId("attach-chip").nth(1).getByTestId("attach-remove").click();
+    // the first is taken out: had it come back it would fill the whole draft, so the draft being the second's shows it did not
+    await page.getByTestId("attach-chip").nth(0).getByTestId("attach-remove").click();
     await expect(page.getByTestId("attach-chip")).toHaveCount(1);
     await leaveAndReturn(page);
-    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+    await expect(page.getByTestId("composer")).toHaveValue("b".repeat(20_000));
     await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
   });
 

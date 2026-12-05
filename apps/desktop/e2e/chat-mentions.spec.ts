@@ -157,6 +157,16 @@ test("on a team of one, a name typed after @ is the person's words: no Add a mem
   // a name after it is not a member the box knows, and the row goes
   await composer(page).fill("Send this to @alice");
   await expect(page.getByTestId("mention-add")).toHaveCount(0);
+  // nor with the caret just after the @, inside the name
+  await composer(page).evaluate((el: HTMLTextAreaElement) => {
+    const at = el.value.indexOf("@") + 1;
+    el.setSelectionRange(at, at);
+    el.dispatchEvent(new Event("select", { bubbles: true }));
+  });
+  await composer(page).press("ArrowRight");
+  await composer(page).press("ArrowLeft");
+  await expect(page.getByTestId("mention-add")).toHaveCount(0);
+  await composer(page).press("End");
   await composer(page).press("Enter");
   await expect(page.getByTestId("bubble-user").last()).toContainText("Send this to @alice");
   await expect(composer(page)).toHaveValue("");

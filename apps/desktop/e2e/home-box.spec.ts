@@ -329,6 +329,36 @@ test.describe("Home's box is the chat's own", () => {
     await expect(homeAsk(page)).toHaveValue(/^a{19986}\n\nSummarise it$/);
   });
 
+  test("leaving Home while Send is still checking the file keeps nothing of that send in Drafts, and it then goes", async ({ page }) => {
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    // a slow disk: the file's first byte is held until the spec lets it go
+    await page.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      (window as unknown as { __letBytesGo: () => void }).__letBytesGo = open;
+      Blob.prototype.arrayBuffer = async function (this: Blob) {
+        await gate;
+        return read.call(this);
+      };
+    });
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    await openChat(page, "nam", "Nam");
+    await expect(box(page)).toHaveCount(0);
+    await page.evaluate(() => (window as unknown as { __letBytesGo: () => void }).__letBytesGo());
+    const sentMsg = page.getByTestId("bubble-user").last();
+    await expect(sentMsg).toContainText("Summarise it");
+    await expect(sentMsg.getByTestId("sent-files")).toContainText("message.txt");
+    // the words went, so neither they nor the file's are a draft or a Drafts row
+    await expect.poll(() => homeDraft(page)).toBe("");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await expect(page.getByTestId("home-drafts")).toHaveCount(0);
+  });
+
   test("a file made by Attach as file that went with a send leaves none of its words behind as Home's draft, or in Drafts (item 324)", async ({ page }) => {
     await pasteAsFile(page);
     await homeAsk(page).fill("Summarise it");

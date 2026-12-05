@@ -68,6 +68,14 @@ export function putWordsBack(key: string, kept: readonly string[], typed: string
   if (was !== leftOut.has(key)) fns.emitSnapshot();
 }
 
+/** Marks `key`'s draft again as the one put back short, once it is that draft again: a walk through earlier prompts wrote another text
+ *  over it for a while, which took the mark away (Composer `walkShort`). Nothing for an empty draft. */
+export function markLeftOut(key: string): void {
+  if (!drafts.has(key) || leftOut.has(key)) return;
+  leftOut.add(key);
+  fns.emitSnapshot();
+}
+
 /** Whether `key`'s draft was put back short of some of its words and is still as it was put back. */
 export function draftLeftOut(key: string): boolean {
   return leftOut.has(key);

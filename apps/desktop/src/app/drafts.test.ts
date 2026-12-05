@@ -2,7 +2,7 @@
 // own bookkeeping both ask it, so words typed while a slow send was on its way are never cleared with the ones that went.
 import { afterEach, describe, expect, it } from "vitest";
 import { cutDraft } from "./draftCut";
-import { allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, getDraft, leftOfDraft, leftOutKeys, loadDrafts, MAX_DRAFT, putWordsBack, setDraft, setUnsentWords, unsentWordsOf, wordsBack } from "./drafts";
+import { allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, getDraft, leftOfDraft, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, putWordsBack, setDraft, setUnsentWords, unsentWordsOf, wordsBack } from "./drafts";
 
 describe("leftOfDraft", () => {
   it("is empty when nothing was typed since: the send took everything", () => {
@@ -157,6 +157,18 @@ describe("putWordsBack: the draft and the note that some of its words were left 
     putWordsBack("kami", ["   "], "  ");
     expect(getDraft("kami")).toBe("");
     expect(draftLeftOut("kami")).toBe(false);
+  });
+
+  it("can be put back on a draft that is the one put back again, and never on an empty one", () => {
+    putWordsBack("kami", ["a".repeat(MAX_DRAFT + 1)], "");
+    const back = getDraft("kami");
+    setDraft("kami", "a prompt on show");
+    expect(draftLeftOut("kami")).toBe(false);
+    setDraft("kami", back);
+    markLeftOut("kami");
+    expect(draftLeftOut("kami")).toBe(true);
+    markLeftOut("nobody");
+    expect(draftLeftOut("nobody")).toBe(false);
   });
 
   it("is listed for the restart snapshot while the draft is the one put back, and comes back with it", () => {
