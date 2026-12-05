@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 describe("Mission Control for the signed-in tenant", () => {
-  it("lists its tasks as Buddy's jobs: one waiting for the owner is proposed, one whose reply went out is sent", async () => {
+  it("lists its tasks as Manut's jobs: one waiting for the owner is proposed, one whose reply went out is sent", async () => {
     const sent = taskJson({
       task: { id: "task-2", title: "Reply to Khun Nok", state: "completed", updatedAt: iso(T0 + 400_000) },
       actions: [actionJson({ id: "action-2", state: "confirmed", approval: { by: "owner-session", at: iso(T0 + 300_000) }, dispatch: { at: iso(T0 + 301_000) } })],
@@ -62,8 +62,8 @@ describe("Mission Control for the signed-in tenant", () => {
     const { events, keptMonths } = await req("activity.list", {});
     expect(keptMonths).toBeNull();
     expect(events.map((e: { id: string; status: string; title: string; approval: string }) => [e.id, e.status, e.title, e.approval])).toEqual([
-      ["task-2:action-2", "sent", t("rt.ev.sentReply", { who: "Buddy" }), t("rt.ev.youApproved")],
-      ["task-1:action-1", "needs_you", t("rt.ev.askReply", { who: "Buddy" }), t("rt.ev.waiting")],
+      ["task-2:action-2", "sent", t("rt.ev.sentReply", { who: "Manut" }), t("rt.ev.youApproved")],
+      ["task-1:action-1", "needs_you", t("rt.ev.askReply", { who: "Manut" }), t("rt.ev.waiting")],
     ]);
     expect(events[0]).toMatchObject({ kind: "msg", where: t("rt.ev.line"), undo: t("rt.ev.undoLine"), text: { body: "It left today.", private: true } });
     // the title never holds the customer's words: a hidden message cannot be found by them
@@ -75,6 +75,11 @@ describe("Mission Control for the signed-in tenant", () => {
     expect(await refusal(req("team.state", {}))).toEqual({ code: "not_yet", message: t("rt.notYetShow") });
     // a read's refusal is not the write's: it must not say that Connected only reads
     expect(t("rt.notYetShow")).not.toMatch(/only reads/);
+  });
+
+  it("cannot replay a job as a test until the API runs a task as a draft, and says so as every other write does", async () => {
+    const { req } = await connected({ tasks: [taskJson()] });
+    expect(await refusal(req("jobs.replay", { job: "task-1" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
   });
 
   it("cannot pause or resume a team it is not told of, or change a schedule, and says so as every other write does", async () => {

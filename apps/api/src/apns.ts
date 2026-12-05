@@ -237,8 +237,8 @@ export const ACTIVITY_ATTRIBUTES_TYPE = "ManutActivityAttributes";
 /// so a phone without the strings shows English. No sound: the alert that says "Your Mac needs you" already sounds, and
 /// a start that sounded too would ring twice for one ask.
 export const LIVE_ALERT_KEYS: Readonly<Record<Exclude<ActivityStatus, "done">, string>> = {
-  needs_you: "Buddy needs you",
-  working: "Buddy is working",
+  needs_you: "Manut needs you",
+  working: "Manut is working",
 };
 
 /// What a Live Activity push does: `start` a new one with the push-to-start token (iOS 17.2 and later), or `update` or

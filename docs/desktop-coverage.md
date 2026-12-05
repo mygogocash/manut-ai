@@ -24,7 +24,9 @@ Nothing here changes the plan. The rows proposed at the end are for the lead to 
   file such as `README.md`.
 - **Not read: the design canvas** (https://claude.ai/artifact/Qd8PtNKK48ji7cFU4SpTsG). It is a claude.ai artifact that
   a helper cannot read from its worktree, so nothing below comes from it except where the code or a document quotes it.
-  Comparing its boards with this list is one of the proposed rows.
+  Comparing its boards with this list is one of the proposed rows. Row 237 (4 Dec) compared the boards the documents
+  and the code quote and added plan rows 237a to 237h (`docs/decisions/237-canvas-audit.md`); the boards no document
+  quotes are row 237d's. Its two finds here were the job page and the activity log; row 237a (4 Dec) added the job page's three answers to "not yet" under Sessions and history, and the activity log is not in the tables yet.
 
 ## How to read it
 
@@ -44,7 +46,7 @@ gap, or the owner row that collects the check or decision.
 
 ## Counts
 
-485 of the 745 features are done, 46 partly, 73 missing, 63 wait on the owner and 78 are left for later.
+485 of the 746 features are done, 47 partly, 73 missing, 63 wait on the owner and 78 are left for later.
 
 | Area | done | partly | missing | owner | later | All |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -52,7 +54,7 @@ gap, or the owner row that collects the check or decision.
 | Agents and lanes | 68 | 17 | 15 | 19 | 15 | 134 |
 | The code editor and source control | 83 | 4 | 7 | 4 | 10 | 108 |
 | Terminals | 24 | 1 | 2 | 2 | 10 | 39 |
-| Sessions and history | 112 | 8 | 15 | 3 | 9 | 147 |
+| Sessions and history | 112 | 9 | 15 | 3 | 9 | 148 |
 | Settings and keys | 81 | 5 | 4 | 4 | 5 | 99 |
 | The second window | 0 | 1 | 2 | 2 | 2 | 7 |
 | Other machines and the phone | 10 | 2 | 8 | 8 | 7 | 35 |
@@ -61,7 +63,7 @@ gap, or the owner row that collects the check or decision.
 | Updates and release | 7 | 1 | 0 | 5 | 0 | 13 |
 | Accounts and shops | 9 | 1 | 6 | 4 | 3 | 23 |
 | Accessibility and languages | 6 | 0 | 0 | 1 | 1 | 8 |
-| **All** | **485** | **46** | **73** | **63** | **78** | **745** |
+| **All** | **485** | **47** | **73** | **63** | **78** | **746** |
 
 ## Where documents disagree
 
@@ -497,6 +499,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 
 | Feature | State | Promised at | Code | Row | Left |
 | --- | --- | --- | --- | --- | --- |
+| A job's three answers to "not yet": Something was wrong, Do this whenever, Replay as a test | partly | the canvas's Job.dc.html, "A job, two depths"; row 237a | `src/pages/JobPage.tsx`, `src/pages/jobActions.ts`; `jobs.replay` in `src/runtime/mock/host.ts` | 237a | On Connected, Replay as a test waits for an API route that runs a task as a draft, a correction message is refused until the connected runtime takes thread messages, the routine button is hidden, and the correction is kept in the job's conversation rather than on the job itself |
 | A closed lane's conversation in the + menu's past conversations | missing | `docs/code-editor.md:3344` | `src/sessions/newMenu.ts`; `src-tauri/src/past_chats.rs` (lists by project folder); import never offers folders under ~/.manut (doc 3566-3567) | proposed 256 | Map a lane's conversation to its project |
 | A file both sides changed in the same way no longer counted as needing both | missing | `docs/code-editor.md:3364` | `src-tauri/src/git_moved.rs` (a rename counts as delete plus add, doc 2793) | proposed 253 | Compare the blobs |
 | A kept folder whose repository moved on disk is listed again | missing | `docs/code-editor.md:3342` | `src/code/KeptLanes.tsx` (a moved repository unchecked) | proposed 256 | Re-find the repository or let the person point to it |
@@ -769,7 +772,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | A helper a shell's startup file leaves running is not listed as a command | missing | `docs/code-editor.md:3368` | unchecked | proposed 270 | Not seen in practice yet |
 | A long-lived sh -c an agent keeps for its own use is not listed as a command | missing | `docs/code-editor.md:3367` | unchecked | proposed 270 | A rule to tell it apart |
 | Commands an agent runs some other way than sh -c listed as running commands | missing | `docs/code-editor.md:2848` | `src-tauri/src/running.rs` walks sh -c under agents; other agents unchecked | proposed 270 | Readers for OpenCode, ACP agents and others |
-| Machines kept for a role | partly | `docs/t3code-parity.md:73` | the machine's side and Settings are built (`src/remote/role.ts`, `src/settings/MachineRole.tsx`, `docs/multi-machine.md` part 14, 278e); nothing in `src/machines/` | 278e; proposed 278f, 278g | 278f (the clients' pick, the chip, the machines page) and 278g (`set_role`) |
+| Machines kept for a role | partly | `docs/t3code-parity.md:73` | the machine's side and Settings are built (`src/remote/role.ts`, `src/settings/MachineRole.tsx`, `docs/multi-machine.md` part 14, 278e); the pick, the chip, the greyed list and the machines page's role line are in `src/machines/` and `src/settings/MachinesPage.tsx` (278f) | 278e, 278f; proposed 278g | 278g (`set_role`) |
 | Open in an editor on another machine | missing | `docs/t3code-parity.md:79` | designed in `docs/multi-machine.md` (part 15, item 278), no editor opening in `src/machines/` | proposed 278 | 278h to 278k |
 | Thread switching on a bad connection | missing | `docs/t3code-parity.md:40` | designed in `docs/multi-machine.md` (part 13, item 278), not built | proposed 278 | 278a to 278d |
 | What keeps running shown inside an open session | missing | `docs/code-editor.md:3365` | `src/code/KitPanel.tsx:386` mounts the panel on the Code page only | proposed 270 | A panel in the session view |
@@ -858,7 +861,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | A folder swapped for a link between the project check and git making the lane | missing | `docs/code-editor.md:3306` | `src-tauri/src/workflows.rs` (project check); a re-check at lane creation unchecked | proposed 235 | Re-check the real path after the lane is made |
 | A form to write a workflow | missing | row 77b ("Open") | workflows are files only (`wf.folder.hint`: "One JSON file for each workflow") | 77b; proposed 271 |  |
 | A run on another project's lane settings | missing | `docs/code-editor.md:3310` | `src/code/kitAsks.ts:36-47` (careful) | proposed 273 | A per-workflow level (a safety decision) |
-| A webhook-only mode without the relay; a redelivery more than a day after a pull request opened | missing | row 109 ("left") | none | proposed 274 |  |
+| A webhook-only mode without the phone switch; a redelivery more than a day after a pull request opened | built | row 109 ("left"), row 274 | `remote/host.test.ts`, `remote/mode.test.ts`, `workflows/WorkflowsPage.test.tsx`, `apps/api/test/workflow-hooks.test.ts` | 274 |  |
 | A workflow run that survives a restart | missing | row 77b ("Open") | `src/workflows/history.ts` ends a run with `app_closed` | 77b; proposed 272 |  |
 | The workflow allowance kept outside the app's web storage | missing | `docs/code-editor.md:3304` | `src/workflows/allow.ts` (localStorage manut.workflows.allowed) | proposed 235 | Keep the allowance where only the app writes it (the shell's own file or the keychain) |
 | Workflow steps that branch, wait or ask the person | missing | `docs/code-editor.md:3311` | `src/workflows/file.ts` (a step is a plain message, 1 to 20 steps) | proposed 273 | A richer step format |

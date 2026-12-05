@@ -38,6 +38,7 @@ import {
   type ReportedStep,
   type SignInView,
   type StepBinding,
+  type StepRow,
   type VaultEnv,
 } from "./sign-in-vault";
 import type { AttemptJSON, TaskDocJSON } from "./task-object";
@@ -138,6 +139,11 @@ function stepsAnswer(steps: OutpostStep[]): Response {
 /// 5. A write step (`submit`) needs `officeExternalWrites` as well at step 2, and once the vault has taken it, the task
 ///    object's one-use begin gate moves its approved write to dispatching before it leaves (browser-writes.ts,
 ///    `handOutSubmit`): only then does the outpost get it, with the approved write's values.
+/// 6. Each step handed out shows in the attempt's events as a running tool call (`toolStarted`, through the task
+///    object's control path, as the outcome lands), so the person sees what the outpost is doing while it does it, and
+///    the report later ends that row. A row that could not land holds nothing back: the step is handed out all the same,
+///    and its report lands the row whole. A report taken back lands no end, since nothing may land then; the step's own
+///    state says how it ended.
 ///
 /// Each step handed out or refused writes `browser_step.fetched`, by the outpost, with ids only.
 async function fetchSteps(request: Request, env: RedeemEnv, flags: JobFlags): Promise<Response> {
@@ -182,16 +188,21 @@ async function fetchSteps(request: Request, env: RedeemEnv, flags: JobFlags): Pr
   // Past the vault's check the outpost is known, so its id is one the vault minted.
   const outpostId = String(fields.outpostId);
   const actor = { kind: "outpost", id: outpostId } as const;
-  const taken = handed.body.taken as { step: OutpostStep; binding: StepBinding; revision?: number }[];
+  const taken = handed.body.taken as { step: OutpostStep; binding: StepBinding; row: StepRow; revision?: number }[];
   const out: OutpostStep[] = [];
   for (const entry of taken) {
     if (entry.step.kind === "submit") {
+      // A write's row shows only once the gate began it: a step the gate refused never ran.
       const begun = await handOutSubmit(env, tenant, outpostId, entry);
-      if (begun) out.push(begun);
+      if (begun) {
+        await landEvents(env, tenant, entry.binding, [startedEvent(entry.row)]);
+        out.push(begun);
+      }
       continue;
     }
     await appendAudit(env, tenant, { actor, action: "browser_step.fetched", subject: { ...entry.binding, outpostId },
       outcome: "ok" });
+    await landEvents(env, tenant, entry.binding, [startedEvent(entry.row)]);
     out.push(entry.step);
   }
   for (const { code, binding } of handed.body.refused as { code: string; binding: StepBinding }[]) {
@@ -261,18 +272,29 @@ async function takeReport(request: Request, env: RedeemEnv, flags: JobFlags): Pr
   return json({ step: { stepId: step.stepId, state: step.outcome } });
 }
 
+/// A step's row as it starts, a tool call in the agent event contract, titled from what the worker asked for.
+function startedEvent(row: StepRow): Record<string, unknown> {
+  return { type: "toolStarted", id: row.stepId, call: { kind: "web", title: stepTitle(row), output: "",
+    status: "running", edits: [], startedAt: row.queuedAt } };
+}
+
 /// Lands a reported step's outcome in the attempt's events, through the task object's control path, as a tool call
 /// in the agent event contract: `toolStarted` as it was queued, then `toolUpdated` with how it ended (a read's text, or
-/// a failure's code). Every reader of the timeline shows it with no new kind of event. Answers whether it landed, the
-/// attempt no longer runs, or the task could not be written.
+/// a failure's code). Every reader of the timeline shows it with no new kind of event. The start went in once already as
+/// the step was handed out (`fetchSteps`), and goes again here: a reader keeps one row per call id and a start that
+/// arrives a second time changes nothing in it, while one that never landed is made whole now. Answers whether it landed,
+/// the attempt no longer runs, or the task could not be written.
 async function landOutcome(env: RedeemEnv, tenant: string, binding: StepBinding, step: ReportedStep):
   Promise<"landed" | "attempt_ended" | "task_unavailable"> {
-  const events = [
-    { type: "toolStarted", id: step.stepId, call: { kind: "web", title: stepTitle(step), output: "",
-      status: "running", edits: [], startedAt: step.queuedAt } },
+  return landEvents(env, tenant, binding, [startedEvent(step),
     { type: "toolUpdated", id: step.stepId, update: { status: step.outcome === "done" ? "completed" : "failed",
-      output: step.text ?? step.code ?? "" } },
-  ];
+      output: step.text ?? step.code ?? "" } }]);
+}
+
+/// Appends events to a step's attempt through the task object's control path: only while the attempt runs, never
+/// extending its lease. Answers whether they landed, the attempt no longer runs, or the task could not be written.
+async function landEvents(env: RedeemEnv, tenant: string, binding: StepBinding, events: Record<string, unknown>[]):
+  Promise<"landed" | "attempt_ended" | "task_unavailable"> {
   try {
     const response = await env.TASK.get(env.TASK.idFromName(binding.taskId)).fetch(new Request(
       `https://task/attempts/${encodeURIComponent(binding.attemptId)}/outpost-events`, { method: "POST",
@@ -289,7 +311,7 @@ async function landOutcome(env: RedeemEnv, tenant: string, binding: StepBinding,
 }
 
 /// What the attempt's events call a step, in plain words, from what the worker asked for: never anything it read.
-function stepTitle(step: ReportedStep): string {
+function stepTitle(step: StepRow): string {
   if (step.kind === "open") return `Open ${step.url ?? "a page"}`;
   if (step.kind === "read") return step.selector !== null ? `Read ${step.selector}` : "Read the page";
   if (step.kind === "submit") return submitTitle(step.action, step.site);
@@ -629,6 +651,7 @@ const OWNER_VAULT_ROUTES: ReadonlyMap<string, Readonly<{ GET?: typeof LIST; POST
     POST: { keys: ["site", "origins", "username", "password", "members"], strings: [] } }],
   ["/v1/vault/sign-ins/password", { POST: { keys: ["signInId", "password"], strings: ["signInId", "password"] } }],
   ["/v1/vault/sign-ins/members", { POST: { keys: ["signInId", "members"], strings: ["signInId"] } }],
+  ["/v1/vault/sign-ins/rename", { POST: { keys: ["signInId", "site"], strings: ["signInId", "site"] } }],
   ["/v1/vault/sign-ins/change", { POST: { keys: ["signInId", "origins", "username", "password"], strings: ["signInId"],
     stringsOrNull: ["password"] } }],
   ["/v1/vault/sign-ins/remove", { POST: { keys: ["signInId"], strings: ["signInId"] } }],
@@ -645,6 +668,7 @@ const OWNER_SIGN_IN_CHANGES: Readonly<Record<string, { path: string; action: Aud
   "/v1/vault/sign-ins": { path: "/sign-ins", action: "signin.created" },
   "/v1/vault/sign-ins/password": { path: "/sign-ins/password", action: "signin.password_replaced" },
   "/v1/vault/sign-ins/members": { path: "/sign-ins/members", action: "signin.members_changed" },
+  "/v1/vault/sign-ins/rename": { path: "/sign-ins/rename", action: "signin.renamed" },
   "/v1/vault/sign-ins/change": { path: "/sign-ins/change", action: "signin.changed", keptPassword: "signin.narrowed" },
   "/v1/vault/sign-ins/remove": { path: "/sign-ins/remove", action: "signin.removed" },
 };
