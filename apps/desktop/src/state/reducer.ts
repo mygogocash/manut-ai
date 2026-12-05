@@ -158,6 +158,8 @@ export type Action =
   /** The canvas beside the place shown: a job or its draft, or null to close it (item 325). The activity log, after it, is a page that returns to where it was opened from. */
   | { type: "ui.canvas"; canvas: CanvasRef | null }
   | { type: "ui.activity" }
+  /** Manut's update feed (item 333a), returning to where it was opened from. */
+  | { type: "ui.updates" }
   /** A page of the side menu fills the main column; `find` also asks History's search box for the focus. */
   | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string }
   /** A history move restores navigation fields only. It never replays the action that opened the place. */
@@ -886,6 +888,8 @@ export function reduce(state: AppState, a: Action): AppState {
       // The canvas and the side panel share the room right of the chat, and only one stands there (the redesign has no
       // standing right panel): opening the canvas closes the panel, and the panel closes the canvas (below).
       return { ...state, ui: { ...state.ui, canvas: a.canvas, ...(a.canvas ? { panelOpen: false, panelMax: false } : {}) } };
+    case "ui.updates":
+      return { ...state, ui: { ...state.ui, view: "updates", back: backOf(state.ui) } };
     case "ui.activity":
       return { ...state, ui: { ...state.ui, view: "activity", back: backOf(state.ui) } };
     case "ui.navigate":

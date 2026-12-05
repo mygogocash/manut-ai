@@ -1632,6 +1632,10 @@ export class MockHost {
     "artifacts.removalDecision": () => this.practiceLinks(),
     "artifacts.remove": () => this.practiceLinks(),
 
+    // ---- Manut's update feed (item 333a): Practice has no shop in the cloud to post from, so its feed is empty, and the Manut page
+    // shows only Kit's coding jobs on this Mac.
+    "updates.list": () => ({ shop: this.shop, posts: [], next: null }),
+
     // ---- Settings › People: the sample owner, helper and invite, which only the person's own shop has. The list is the shop
     // being viewed; a change acts on the shop its list was read for, as on the connected runtime.
     "people.list": () => this.atPeople(this.shop, () => ({ ok: true, value: this.people.list(OWN_SHOP, this.now()) })),

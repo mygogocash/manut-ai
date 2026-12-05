@@ -57,6 +57,7 @@ import type { AttemptJSON, DraftJSON, TaskDocJSON, TaskEventJSON } from "./task-
 import { readRoutines } from "./routine-setup";
 import { heldFor } from "./routine-store";
 import { credStub, tenantCall, type TenantDataEnv } from "./tenant-data";
+import { postUpdate } from "./update-store";
 
 const WORKER_MEMBERS = ["nam", "pim", "ton"] as const;
 export type WorkerMember = (typeof WORKER_MEMBERS)[number];
@@ -143,6 +144,9 @@ export type WorkerRunInput = {
   /// the day it first ran for, not of yesterday again), and the owner's note, which the model reads as the owner's words.
   /// No new task is made: the run is a new attempt on this one.
   again?: { taskId: string; day: string; note: string };
+  /// The routine runner's own job: its routine's run posts how it ended to Manut's feed (routine-store.ts), so the job does
+  /// not post a second line about the same work.
+  quiet?: true;
 };
 
 /// How a job went. `member` is who did it: the member asked, or the one it was passed to, with `passedFrom` naming
@@ -164,6 +168,19 @@ type Inputs = { shop: PilotShopRecord; message: InboundMessage | null; day: stri
 
 /// Runs one job for a shop. See the module note for the order of things.
 export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options: JobOptions): Promise<WorkerRun> {
+  const run = await runJob(env, input, options);
+  // Manut's feed says how a job that started ended, from the member who did it (update-store.ts): its task's id, and a
+  // failure's code, never the draft. A refusal started nothing and says nothing there, and an ask is in Needs you already.
+  // The post waits for its answer only so a test can read it at once; it never throws and never changes the job's answer.
+  if (!input.quiet && run.ok && (run.outcome === "done" || run.outcome === "failed")) {
+    await postUpdate(env, input.tenant, { kind: run.outcome === "done" ? "job.done" : "job.failed", member: run.member,
+      at: Date.now(), opens: { task: run.taskId }, params: { taskId: run.taskId,
+        ...(run.outcome === "failed" && /^[a-z][a-z0-9_]{0,63}$/.test(run.reason) ? { reason: run.reason } : {}) } });
+  }
+  return run;
+}
+
+async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: JobOptions): Promise<WorkerRun> {
   const { tenant, job } = input;
   const refused = await workGate(env, tenant, options.flags, false);
   if (refused) return refused;

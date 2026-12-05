@@ -42,6 +42,7 @@ import { CustomizePage } from "../pages/CustomizePage";
 import { HistoryPage } from "../pages/HistoryPage";
 import { CanvasHost } from "../canvas/CanvasHost";
 import { ActivityPage } from "../pages/ActivityPage";
+import { UpdatesPage } from "../pages/UpdatesPage";
 import { Onboarding } from "../onboarding/Onboarding";
 import { isFirstRunOpen } from "../onboarding/flow";
 import { ImportPast, useImportOffer } from "../importPast/ImportPast";
@@ -188,6 +189,8 @@ export function App() {
           <PluginsPage />
         ) : shown === "tasks" ? (
           <TasksPage />
+        ) : shown === "updates" ? (
+          <UpdatesPage />
         ) : shown === "activity" ? (
           <ActivityPage />
         ) : shown === "session" ? (

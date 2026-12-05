@@ -643,6 +643,9 @@ let automations, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
 let team; // My team: null while the team ops are off, else { paused, since, removals: Map, refuse: Map }
+// Manut's updates (item 333a): the posts `updates.list` answers, newest first, as the API's `GET /v1/feed` would after decoding, or
+// "refused" while mock.updates set it to refuse. Empty after every reset, as a new shop's feed is.
+let updatePosts = [];
 let held = false; // mock.hold: scripted steps wait while it is on (see `schedule`)
 let startDelayMs = 50; // mock.startDelay: how long a message taken off the queue waits before its own turn starts (see `endTurn`)
 // How long the last message taken off a queue waited, measured here, before its turn started: `mock.startDelay` with no `ms` answers it, so a
@@ -810,6 +813,7 @@ function acctFind(p) {
 }
 
 function reset() {
+  updatePosts = [];
   held = false;
   startDelayMs = 50;
   lastStartWaitedMs = null;
@@ -1825,6 +1829,13 @@ const OPS = {
   }),
   // ---- automations: read from every bot's jobs.json; changes only through the bot's cron.manage
   "automations.list": () => ({ automations: automations.map(automationRow) }),
+  // ---- Manut's updates (item 333a): pages of 50 after the post `before` names, as the API reads them
+  "updates.list": (p) => {
+    if (updatePosts === "refused") throw new OpError("unavailable", "Manut's updates can't be read right now.");
+    const from = typeof p.before === "string" ? updatePosts.findIndex((x) => x.id === p.before) + 1 : 0;
+    const page = updatePosts.slice(from, from + 50);
+    return { shop: "pilot:mock", posts: page, next: from + 50 < updatePosts.length ? page[page.length - 1].id : null };
+  },
   "automations.add": (p) => {
     const b = needWritable(p);
     for (const [k, n] of [["name", 120], ["schedule", 200], ["prompt", 8000]])
@@ -2120,6 +2131,11 @@ const OPS = {
       restartNext.delete(p.bot);
       held.back();
     }
+    return {};
+  },
+  // mock.updates {posts} gives the feed these posts (newest first, `at` in ms); {refused: true} makes it refuse to be read
+  "mock.updates": (p) => {
+    updatePosts = p.refused === true ? "refused" : Array.isArray(p.posts) ? p.posts : [];
     return {};
   },
   "mock.pluginLoad": (p) => {
