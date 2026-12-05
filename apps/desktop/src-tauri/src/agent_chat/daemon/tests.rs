@@ -674,6 +674,31 @@ fn a_replayed_usage_line_is_not_recorded_and_a_live_one_is() {
     assert!(file.exists(), "a live line was not recorded");
 }
 
+/// Slice b of Manut AI's own MCP servers: a Codex lane's thread is handed the app's servers as a chat's is, from the seed
+/// the lane's adapter is made from; the lane's record never keeps them (a replay discards what its adapter writes, and a
+/// record that another version of the app reads has no field it does not know); a Claude Code lane's seed takes none, since
+/// its servers are in its file.
+#[test]
+fn a_codex_lanes_thread_is_handed_the_apps_servers_and_its_record_keeps_none() {
+    let mut config = serde_json::Map::new();
+    config.insert("mcp_servers.shop-db".into(), json!({"command": "/bin/sh", "env_vars": ["MANUT_MCP_1"]}));
+    let codex = seed("codex").with_servers(&config);
+    let (mut state, _) = State::new(codex.clone(), true).unwrap();
+    let thread = state
+        .lines(b"{\"id\":1,\"result\":{}}\n", true)
+        .into_iter()
+        .flat_map(|(_, step)| step.write)
+        .filter_map(|w| serde_json::from_str::<Value>(&w).ok())
+        .find(|w| w["method"] == "thread/start")
+        .expect("a thread is started");
+    assert_eq!(thread["params"]["config"], Value::Object(config.clone()));
+    let record = serde_json::to_string(&codex).unwrap();
+    assert!(!record.contains("mcp_servers") && !record.contains("MANUT_MCP_"), "{record}");
+    let read_back: Seed = serde_json::from_str(&record).unwrap();
+    assert!(read_back.servers.is_empty());
+    assert!(seed("claude").with_servers(&config).servers.is_empty());
+}
+
 // ---- Item 268: the replays of oh-my-pi, the ACP agents and the custom agents, each proved before it is kept --------------
 
 /// One thing that happened to a live lane, in order: a line the agent printed whose automatic reply (if any) reached it, a

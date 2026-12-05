@@ -80,6 +80,11 @@ pub(super) struct Seed {
     fork: bool,
     key: String,
     account_home: Option<String>,
+    /// The app's own MCP servers for a Codex lane's threads ([`Codex::with_servers`]), names alone. Not kept in the lane's
+    /// record: only the first start writes a thread's settings to Codex, a replay discards what its adapter writes, and a
+    /// record an older or a newer app reads never has a field it does not know.
+    #[serde(skip)]
+    servers: serde_json::Map<String, Value>,
     /// Item 268's fields. Absent from a Claude Code or Codex seed, so a tape written before it still reads, and one written
     /// now reads the same as before for those two.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,9 +115,19 @@ impl Seed {
             fork,
             key: key.into(),
             account_home: None,
+            servers: serde_json::Map::new(),
             custom: None,
             mcp: None,
         })
+    }
+
+    /// The app's own MCP servers for a Codex lane (`mcp_servers::for_codex`'s settings); a Claude Code lane's are in its
+    /// file, named on its command line, so it takes none here.
+    pub(super) fn with_servers(mut self, config: &serde_json::Map<String, Value>) -> Self {
+        if self.agent == "codex" {
+            self.servers = config.clone();
+        }
+        self
     }
 
     /// The account home the agent runs with, from the variable that agent reads for it (`accounts::home_var`); none for an
@@ -181,7 +196,8 @@ impl Seed {
             Kind::Codex => Ok(Box::new(
                 Codex::new(&self.cwd, self.resume.as_deref())
                     .forking(self.fork)
-                    .starting_in(mode.unwrap_or("ask")),
+                    .starting_in(mode.unwrap_or("ask"))
+                    .with_servers(self.servers.clone()),
             )),
             // as `adapter_for` makes it: pi's RPC under oh-my-pi's own name
             Kind::Omp => {

@@ -526,6 +526,26 @@ pub(crate) mod mac {
         }
     }
 
+    /// Whether an item of `service` is there for `account`, from a search that asks for no data, no reference and no
+    /// attributes (`SecItemCopyMatching` with no `kSecReturn*` key), so the value never leaves the keychain and the
+    /// keychain has nothing to ask the person about. A page that only shows "kept" uses this and never [`read_in`]
+    /// (`mcp_servers.rs`, slice b).
+    pub fn kept_in(keychain: &SecKeychain, service: &str, account: &str) -> Result<bool, &'static str> {
+        use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
+        let found = ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .keychains(std::slice::from_ref(keychain))
+            .service(service)
+            .account(account)
+            .limit(Limit::Max(1))
+            .search();
+        match found {
+            Ok(_) => Ok(true),
+            Err(e) if e.code() == NOT_FOUND => Ok(false),
+            Err(_) => Err("keychain"),
+        }
+    }
+
     pub fn write_in(keychain: &SecKeychain, service: &str, account: &str, value: &str) -> Result<(), &'static str> {
         keychain.set_generic_password(service, account, value.as_bytes()).map_err(|_| "keychain")
     }
