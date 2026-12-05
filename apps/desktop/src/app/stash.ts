@@ -35,6 +35,8 @@ interface DraftFile {
   size: number;
   kind: OutFile["kind"];
   path: string;
+  /** When the file was last changed (ms), as the box knew it; none in a draft kept before item 324 kept it. */
+  modified?: number;
 }
 
 export interface Stashed {
@@ -191,7 +193,7 @@ export async function stashDraft(d: { text: string; files?: readonly OutFile[]; 
   try {
     for (const f of outs) {
       const path = await files().saveFile(folder!, f.name, bytesOf(await f.read()));
-      kept.push({ name: f.name, size: f.size, kind: f.kind, path });
+      kept.push({ name: f.name, size: f.size, kind: f.kind, path, ...(typeof f.modified === "number" ? { modified: f.modified } : {}) });
     }
   } catch (e) {
     removeFolder(folder);
@@ -258,10 +260,15 @@ export function takeLoose(key: string): File[] {
 export async function filesOf(e: Stashed): Promise<{ files: File[]; missing: string[] }> {
   const out: File[] = [];
   const missing: string[] = [];
-  for (const f of e.files) {
+  // Each file comes back with the change time it was saved with, so the box tells it from every other file as it did before it was
+  // set aside (`fileSig`: name, size and change time). The copies are removed below once read, so two different files the box took
+  // for one would lose the second for good. A draft kept before the time was saved gives each file a time of its own instead.
+  const now = Date.now();
+  for (const [i, f] of e.files.entries()) {
     try {
       const bytes = await files().readFile(f.path);
-      out.push(new File([bytes as BlobPart], f.name, { type: blobType(f.name) }));
+      const lastModified = typeof f.modified === "number" ? f.modified : now - i;
+      out.push(new File([bytes as BlobPart], f.name, { type: blobType(f.name), lastModified }));
     } catch {
       missing.push(f.name);
     }

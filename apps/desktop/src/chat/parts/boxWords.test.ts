@@ -1,7 +1,28 @@
 // Words handed to a chat's open box reach that box and no other, nothing is taken when none is open, and a box that holds them in front
 // of its text writes its draft from the two apart, so what the person typed keeps its room first.
 import { describe, expect, it } from "vitest";
-import { frontAfter, handWords, leaveWords, listenForWords, releaseWords, typedAfter } from "./boxWords";
+import { frontAfter, handSpent, handWords, leaveWords, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
+
+describe("what a send took, told to a chat's box that opened again while it was on its way", () => {
+  it("reaches the box open for that chat only, and nothing when none is open", () => {
+    const kami: string[] = [];
+    const off = listenForSpent("kami", (taken) => kami.push(taken));
+    expect(handSpent("kami", "Translate a message")).toBe(true);
+    expect(handSpent("ton", "Translate a message")).toBe(false);
+    expect(kami).toEqual(["Translate a message"]);
+    off();
+    expect(handSpent("kami", "again")).toBe(false);
+    expect(kami).toEqual(["Translate a message"]);
+  });
+
+  it("is apart from words handed back: a box listening for one is not handed the other", () => {
+    const words: string[][] = [];
+    const off = listenForWords("kami", (w) => words.push([...w]));
+    expect(handSpent("kami", "sent")).toBe(false);
+    expect(words).toEqual([]);
+    off();
+  });
+});
 
 describe("words handed to a chat's open box", () => {
   it("reach the box open for that chat, and only that one", () => {
@@ -51,7 +72,13 @@ describe("words handed to a chat's open box", () => {
 describe("what was typed after the words in front of a box's text", () => {
   it("is the rest of the text without the blank line the box put between them", () => {
     expect(typedAfter("the words", "the words\n\nSummarise it")).toBe("Summarise it");
-    expect(typedAfter("the words", "the words  \n\n  Summarise it")).toBe("Summarise it");
+    // only the box's blank line goes: the person's indents and the lines under them are theirs
+    expect(typedAfter("front", "front\n\n  first\n    second")).toBe("  first\n    second");
+    expect(typedAfter("front", "front\n\n\nthird line down")).toBe("\nthird line down");
+    // one of the two line breaks taken out by the person: the other is still the box's
+    expect(typedAfter("front", "front\nSummarise it")).toBe("Summarise it");
+    // spaces put after the words are the person's too
+    expect(typedAfter("the words", "the words  \n\n  Summarise it")).toBe("  \n\n  Summarise it");
   });
 
   it("is empty, not absent, when nothing was typed after them", () => {

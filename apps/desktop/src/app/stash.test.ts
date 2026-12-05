@@ -241,6 +241,25 @@ describe("taking a draft into another chat", () => {
     expect(ops.filter((op) => op.startsWith("chat."))).toEqual([]);
   });
 
+  it("files come back with the change time they were saved with, so two of one name and size stay two", async () => {
+    world();
+    // two pasted pictures: the same name and size, told apart only by when they were made
+    const d = (await stashDraft({ text: "", files: [{ ...out("a.png", "A"), modified: 1_000 }, { ...out("b.png", "B"), modified: 2_000 }], from: "kami" }))!;
+    expect(d.files.map((f) => f.modified)).toEqual([1_000, 2_000]);
+    // and they survive the list being read back from storage after a restart
+    reloadStash();
+    const { files } = await filesOf(takeDraft(d.id)!);
+    expect(files.map((f) => f.lastModified)).toEqual([1_000, 2_000]);
+  });
+
+  it("a draft kept before the change time was saved gives each file a time of its own", async () => {
+    world();
+    const d = (await stashDraft({ text: "", files: [out("a.png", "A"), out("b.png", "B")], from: "kami" }))!;
+    expect(d.files.every((f) => f.modified === undefined)).toBe(true);
+    const { files } = await filesOf(takeDraft(d.id)!);
+    expect(new Set(files.map((f) => f.lastModified)).size).toBe(2);
+  });
+
   it("a file whose saved copy is gone (a restart in a browser) is named, and the rest still come", async () => {
     const w = world();
     const d = (await stashDraft({ text: "two files", files: [out("a.png", "A"), out("b.png", "B")], from: "kami" }))!;

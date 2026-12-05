@@ -49,6 +49,7 @@ export function chipsFor(files: File[], have: number): Chip[] {
       sig: fileSig(f),
       name: f.name || "pasted",
       size: f.size,
+      modified: f.lastModified,
       kind,
       attach: attachKind(f.name, f.type),
       url: !reason && kind !== "file" ? URL.createObjectURL(f) : null,

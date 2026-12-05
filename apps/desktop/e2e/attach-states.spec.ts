@@ -255,6 +255,30 @@ test("Attach as file with twenty files already in the box makes no file and keep
   await expect(chips(page).filter({ hasText: "message.txt" })).toHaveCount(1);
 });
 
+test("a twenty-first file turned away is taken when dropped again once a file is out, in its red chip's place and with no Already attached", async ({ page }) => {
+  await dropMany(page, 21);
+  await page.getByTestId("attach-many").click();
+  const late = page.locator('[data-testid=attach-chip][data-name="f21.txt"]');
+  await expect(late).toHaveClass(/\bbad\b/);
+  await expect(chips(page)).toHaveCount(21);
+  // a file goes out, which makes room, and the same twenty-first file is dropped again
+  await chips(page).filter({ hasText: "f1.txt" }).first().getByTestId("attach-remove").click();
+  await expect(chips(page)).toHaveCount(20);
+  const dt = await page.evaluateHandle(() => {
+    const d = new DataTransfer();
+    d.items.add(new File(["file 21"], "f21.txt", { type: "text/plain", lastModified: 1021 }));
+    return d;
+  });
+  const pane = page.locator(".pane");
+  for (const type of ["dragenter", "dragover", "drop"]) await pane.dispatchEvent(type, { dataTransfer: dt });
+  // it is in the box once, and good: the red chip gave it its place, and nothing said it was already there
+  await expect(late).toHaveCount(1);
+  await expect(late).not.toHaveClass(/\bbad\b/);
+  await expect(chips(page)).toHaveCount(20);
+  await expect(page.locator("[data-testid=attach-chip].bad")).toHaveCount(0);
+  await expect(page.getByTestId("composer-toasts").locator(".k-toast")).toHaveCount(0);
+});
+
 test("Attach as file pressed in the task after a file was added counts that file too, so the box never holds a twenty-first", async ({ page }) => {
   await dropMany(page, 19);
   await expect(page.getByTestId("attach-many")).toHaveText(/^19 files · \d/);

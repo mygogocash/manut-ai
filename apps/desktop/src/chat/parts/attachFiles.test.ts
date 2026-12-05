@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachKind, badgeFor, chipKey, fileSig, heldFiles, leftAfter, limitReason, MAX_BYTES, previewKind, promptText, withoutSame } from "./attachFiles";
+import { attachKind, badgeFor, chipKey, fileSig, heldFiles, leftAfter, limitReason, MAX_BYTES, previewKind, promptText, takeFiles, withoutSame } from "./attachFiles";
 
 describe("attachFiles", () => {
   it("routes images, PDFs and everything else to the matching Hermes attach call", () => {
@@ -68,6 +68,20 @@ describe("the same file twice", () => {
     const first = file("image.png", "png", 1000);
     const second = file("image.png", "png", 1001);
     expect(withoutSame([second], [fileSig(first)]).same).toBe(0);
+  });
+
+  it("a file turned away by a red chip (a twenty-first) is taken when chosen again, in that chip's place", () => {
+    const chip = (id: string, f: File, reason: string | null = null) => ({ id, sig: fileSig(f), reason });
+    const chips = [chip("c1", file("a.txt")), chip("c21", file("late.txt"), "Over 20 files")];
+    const { fresh, same, stale } = takeFiles(chips, [file("late.txt")]);
+    expect(fresh.map((f) => f.name)).toEqual(["late.txt"]);
+    expect(same).toBe(0);
+    expect(stale.map((c) => c.id)).toEqual(["c21"]);
+    // a file whose chip will go is still left out, and takes no chip's place
+    expect(takeFiles(chips, [file("a.txt")])).toEqual({ fresh: [], same: 1, stale: [] });
+    // a chip that could not be read when a send began stays and holds the message; the file put right comes in beside it
+    const broken = [{ ...chip("c2", file("menu.txt"), "Can't read this file"), broken: true as const }];
+    expect(takeFiles(broken, [file("menu.txt")])).toMatchObject({ same: 0, stale: [] });
   });
 });
 

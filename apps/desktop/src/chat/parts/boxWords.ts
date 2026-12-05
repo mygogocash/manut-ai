@@ -5,26 +5,57 @@
 // which puts them in front of what it holds. With no box open the caller keeps them as the draft instead.
 type Take = (words: readonly string[]) => void;
 
-const boxes = new Map<string, Set<Take>>();
-
-/** The box of chat `key` takes words handed to it. Returns the way to stop, for an effect's cleanup. */
-export function listenForWords(key: string, take: Take): () => void {
-  const set = boxes.get(key) ?? new Set<Take>();
-  set.add(take);
-  boxes.set(key, set);
-  return () => {
-    set.delete(take);
-    // an empty set must not keep the key alive
-    if (set.size === 0 && boxes.get(key) === set) boxes.delete(key);
+/** The boxes open for each chat, each with what it does when something is handed to it. */
+function channel<F extends (arg: never) => void>() {
+  const boxes = new Map<string, Set<F>>();
+  return {
+    listen(key: string, fn: F): () => void {
+      const set = boxes.get(key) ?? new Set<F>();
+      set.add(fn);
+      boxes.set(key, set);
+      return () => {
+        set.delete(fn);
+        // an empty set must not keep the key alive
+        if (set.size === 0 && boxes.get(key) === set) boxes.delete(key);
+      };
+    },
+    hand(key: string, arg: Parameters<F>[0]): boolean {
+      const set = boxes.get(key);
+      if (!set?.size) return false;
+      set.forEach((fn) => fn(arg as never));
+      return true;
+    },
   };
 }
 
+const words = channel<Take>();
+
+/** The box of chat `key` takes words handed to it. Returns the way to stop, for an effect's cleanup. */
+export function listenForWords(key: string, take: Take): () => void {
+  return words.listen(key, take);
+}
+
 /** Hands `words` to the box open for chat `key`. False when there is none, and then nothing was taken. */
-export function handWords(key: string, words: readonly string[]): boolean {
-  const set = boxes.get(key);
-  if (!set?.size) return false;
-  set.forEach((take) => take(words));
-  return true;
+export function handWords(key: string, put: readonly string[]): boolean {
+  return words.hand(key, put);
+}
+
+// A send that went after the box that began it had gone (Home opens the chat it starts, and the person may come back to Home before
+// the send ends). A box for that chat that opened again meanwhile read its draft while the words were still in it, and does not read it
+// again, so it would show the sent words, write them back as the draft at its next edit, and send them again at the next Enter. The
+// send tells that box what it took, and the box takes those words out as the box that began the send would have (Composer `spend`):
+// words typed after them stay.
+type Spent = (taken: string) => void;
+const spent = channel<Spent>();
+
+/** The box of chat `key` takes out of what it holds the words a send took, when that send ends after the box that began it has gone. */
+export function listenForSpent(key: string, take: Spent): () => void {
+  return spent.listen(key, take);
+}
+
+/** Tells the box open for chat `key` that a send took `taken`. False when no box is open, and then there is nothing to take them from. */
+export function handSpent(key: string, taken: string): boolean {
+  return spent.hand(key, taken);
 }
 
 // The box shows the handed words and what the person typed whole, but the draft it writes holds 20,000 characters, and what the person
@@ -32,10 +63,12 @@ export function handWords(key: string, words: readonly string[]): boolean {
 // not the person's. So the box remembers which words are in front of its text, and writes its draft from the two apart.
 
 /** What the person typed after the handed `words`, when `all`, the box's text, still begins with them; null when it does not (they were
- *  edited, or the text is another's). The blank line the box put between them is not something the person typed. */
+ *  edited, or the text is another's). The blank line the box put between them (`takeWords`: two line breaks) is not something the
+ *  person typed, so it goes, or what is left of it if they took one out. Every other space and line break is theirs and stays: a
+ *  list they indented keeps its indents. */
 export function typedAfter(words: string, all: string): string | null {
   if (!words || !all.startsWith(words)) return null;
-  return all.slice(words.length).replace(/^\s+/, "");
+  return all.slice(words.length).replace(/^\n{1,2}/, "");
 }
 
 /** The words in front of a box's text once `put` goes in front of `held`: words handed before, if `held` still begins with them, are

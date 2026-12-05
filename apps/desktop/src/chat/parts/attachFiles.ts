@@ -58,6 +58,24 @@ export function withoutSame(files: readonly File[], have: Iterable<string>): { f
   return { fresh, same: files.length - fresh.length };
 }
 
+/** What the box does with `files` chosen while it holds `chips` (item 324). A file already in the box as a chip that will go is left out,
+ *  as `withoutSame` leaves it. A red chip is never what keeps a file out: a file turned away (a twenty-first, one too big, one that
+ *  could not be read) is chosen again once there is room or once it has been put right. The new choice takes the place of a chip
+ *  that was turned away for the count or the size (`stale`, the chips to take out), so the box never shows that file twice. A chip whose
+ *  file could not be read when a send began (`broken`) stays where it is: it holds the message until the person takes it out, as the
+ *  flow says, whatever else is added. */
+export function takeFiles<C extends { id: string; sig: string; reason: string | null; broken?: true }>(
+  chips: readonly C[],
+  files: readonly File[],
+): { fresh: File[]; same: number; stale: C[] } {
+  const { fresh, same } = withoutSame(
+    files,
+    chips.filter((c) => !c.reason).map((c) => c.sig),
+  );
+  const again = new Set(fresh.map(fileSig));
+  return { fresh, same, stale: chips.filter((c) => c.reason && !c.broken && again.has(c.sig)) };
+}
+
 /** The chips that stay once a send or a save (Cmd+S) has taken the files whose ids are in `took` (item 324). Only those leave. A red
  *  chip stays, as it was never taken. So does a file that was added while the work ran (a paste or a drop, or words made a file by
  *  Attach as file), since the box stays open then and that file is the next message's: taking it out with the rest would lose it. */

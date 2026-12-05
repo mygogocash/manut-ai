@@ -238,6 +238,32 @@ test.describe("Home's box is the chat's own", () => {
     await expect(first.locator('img[alt="shelf.png"]')).toHaveCount(1);
   });
 
+  test("a Home box opened again while the send was on its way lets go of the words that went, and keeps what was typed after them", async ({ page }) => {
+    await pickMode(page, "make");
+    await hold(page, "newThread");
+    await homeAsk(page).fill("Translate a message");
+    await homeAsk(page).press(CMD);
+    await expect(homeSend(page)).toBeDisabled();
+    // away and back while the send is on its way: the box that opens reads its draft, which still holds the words being sent
+    await openChat(page, "nam", "Nam");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("Translate a message");
+    await homeAsk(page).press("End");
+    await homeAsk(page).pressSequentially(" Next");
+    await release(page, "newThread");
+    // the send went: the open box no longer holds its words, only what was typed after them, and so does the draft
+    await expect(homeAsk(page)).toHaveValue("Next");
+    await expect.poll(() => homeDraft(page)).toBe("Next");
+    // the next edit does not write the sent words back, and Enter sends only what is left
+    await homeAsk(page).pressSequentially("!");
+    await expect.poll(() => homeDraft(page)).toBe("Next!");
+    await homeAsk(page).press(CMD);
+    await expect(page.getByTestId("home-started")).toContainText(/Sent to .+: Next!/);
+    await expect(page.getByTestId("home-started")).not.toContainText("Translate");
+    await expect(homeAsk(page)).toHaveValue("");
+  });
+
   test("words typed while Enter's send is on its way are in Home's box when the person comes back, not lost with the ones that went", async ({ page }) => {
     await pickMode(page, "make");
     await hold(page, "newThread");
@@ -297,7 +323,10 @@ test.describe("Home's box is the chat's own", () => {
     await homeAsk(page).fill("Summarise it");
     await homeAsk(page).press("Enter");
     await chatOpen(page, "buddy", "Manut");
-    await expect(page.getByTestId("bubble-user").last()).toContainText("Summarise it");
+    // the words went, and the file with them, in the same message
+    const sentMsg = page.getByTestId("bubble-user").last();
+    await expect(sentMsg).toContainText("Summarise it");
+    await expect(sentMsg.getByTestId("sent-files")).toContainText("message.txt");
     // Home shown again: the file and the words went, so the box is empty and Drafts holds nothing
     await page.getByTestId("menu-new").click();
     await homeOpen(page);

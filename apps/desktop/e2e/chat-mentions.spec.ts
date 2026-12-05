@@ -143,6 +143,25 @@ test("Add a member takes the lone @ out for good: it is not back when the person
   await expect(page.getByTestId("mention-add")).toHaveCount(0);
 });
 
+test("on a team of one, a name typed after @ is the person's words: no Add a member row, and Enter sends them", async ({ page }) => {
+  await page.evaluate(async () => {
+    const mod = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as {
+      getStore(): { getState(): { bots: { name: string }[] }; dispatch(a: unknown): void };
+    };
+    const store = mod.getStore();
+    store.dispatch({ type: "bots", bots: store.getState().bots.filter((b) => b.name === "buddy") });
+  });
+  // a lone @ still offers the row
+  await composer(page).fill("Send this to @");
+  await expect(page.getByTestId("mention-add")).toBeVisible();
+  // a name after it is not a member the box knows, and the row goes
+  await composer(page).fill("Send this to @alice");
+  await expect(page.getByTestId("mention-add")).toHaveCount(0);
+  await composer(page).press("Enter");
+  await expect(page.getByTestId("bubble-user").last()).toContainText("Send this to @alice");
+  await expect(composer(page)).toHaveValue("");
+});
+
 test("typing on drops the offer, and the box keeps what was typed", async ({ page }) => {
   await pauseTeam(page);
   await composer(page).fill("ask @");

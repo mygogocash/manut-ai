@@ -5,7 +5,7 @@ import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
 import { AttachButton, Chips, chipsFor, pluginName, useDropZone, type Chip } from "./Attach";
-import { leftAfter, withoutSame } from "./attachFiles";
+import { leftAfter, takeFiles } from "./attachFiles";
 import "./attach.css";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
 import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillTokens";
@@ -34,7 +34,7 @@ import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
 import { lengthOf, refusesInsert, wordsAsFile } from "./length";
 import { listenInBox } from "./boxNotes";
-import { frontAfter, handWords, leaveWords, listenForWords, releaseWords, typedAfter } from "./boxWords";
+import { frontAfter, handSpent, handWords, leaveWords, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
 const MAX_H = 200;
 
@@ -442,8 +442,9 @@ export function Composer({
   const mItems = useMemo(() => (mFrag && mentions ? matchMembers(mentions, mFrag.query) : []), [mentions, mKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [mActive, setMActive] = useState(0);
   const [mDismissed, setMDismissed] = useState<string | null>(null);
-  // a team with nobody else on it has one row to show, which says where to add a member
-  const addRow = !!mentions && mentions.length === 0 && !!onAddMember;
+  // A team with nobody else on it has one row to show, which says where to add a member: after a lone `@` only (typed, or put in by
+  // the + menu's Teammate row). A name typed after it (`@alice`) is the person's own words, which Enter must send, not a member to add.
+  const addRow = !!mentions && mentions.length === 0 && !!onAddMember && mFrag?.query === "";
   const mentioning = !!mFrag && focused && mKey !== mDismissed && (mItems.length > 0 || addRow) && !cmdOpen;
   const mAt = Math.min(mActive, Math.max(mItems.length - 1, 0));
   // a paused member that was picked: the list gives way to the offer to resume first; typing on, or moving the caret, drops it
@@ -684,16 +685,39 @@ export function Composer({
     edit([put, held].filter((w) => w.trim()).join("\n\n"));
   };
   useEffect(() => listenForWords(bot.name, (words) => takeWords.current(words)), [bot.name]);
+  // Words a send took after the box that began it had gone (boxWords.ts `handSpent`): this box opened again meanwhile and read its draft
+  // while they were still in it. They come out of what it holds as they would have from the box that sent them (`spend`), so its next
+  // edit does not write them back as the draft and its next Enter does not send them twice; what was typed after them stays. Mid-walk
+  // through earlier prompts, what it holds is the text typed before the walk, as for `takeWords`.
+  const takeSpent = useRef<(taken: string) => void>(() => undefined);
+  takeSpent.current = (taken) => {
+    const held = recall.current ? recall.current.draft : nowText.current;
+    const left = leftOfDraft(taken, held);
+    if (left !== held) edit(left);
+  };
+  useEffect(() => listenForSpent(bot.name, (taken) => takeSpent.current(taken)), [bot.name]);
+  /** A send went and took `taken`: out of this box if it is still open, else out of the box open for this chat now, if any. */
+  const wentFrom = (taken: string) => {
+    if (mounted.current) spend(taken);
+    else handSpent(bot.name, taken);
+  };
   const add = useCallback(
     (files: File[]) => {
       setErr(null);
-      // a chip whose file could not be read does not count: the same file may be added again once it can be read
-      const { fresh, same } = withoutSame(files, latest.current.filter((c) => !c.broken).map((c) => c.sig));
+      // A red chip does not count: a file turned away (could not be read, a twenty-first) may be chosen again once it can go, and the
+      // new choice takes the red chip's place, which is counted afresh against the room left (attachFiles.ts `takeFiles`).
+      const { fresh, same, stale } = takeFiles(latest.current, files);
       if (same) say(t("att.already"));
       if (fresh.length) {
-        const made = chipsFor(fresh, latest.current.filter((c) => !c.reason).length);
-        latest.current = [...latest.current, ...made];
-        setChips((cur) => [...cur, ...made]);
+        const gone = new Set(stale.map((c) => c.id));
+        for (const c of stale) {
+          if (c.url) URL.revokeObjectURL(c.url);
+          asWords.current.delete(c.id);
+        }
+        const kept = latest.current.filter((c) => !gone.has(c.id));
+        const made = chipsFor(fresh, kept.filter((c) => !c.reason).length);
+        latest.current = [...kept, ...made];
+        setChips((cur) => [...cur.filter((c) => !gone.has(c.id)), ...made]);
       }
       ref.current?.focus();
     },
@@ -852,7 +876,7 @@ export function Composer({
         }
       }
       if (took === false) return;
-      spend(taken);
+      wentFrom(taken);
       setFolders([]);
       sentCarried();
       return;
@@ -899,7 +923,7 @@ export function Composer({
         releaseFailed();
         return;
       }
-      spend(taken);
+      wentFrom(taken);
       // the + waits for the send (`sending`), so no folder can be named meanwhile: the ones named went with it
       setFolders([]);
       sentCarried();
