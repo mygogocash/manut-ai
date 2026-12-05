@@ -41,7 +41,8 @@
 /// - `GET /browser-steps/view?stepId=&taskId=&attemptId=`: a step as the worker that queued it sees it.
 /// - `POST /browser-steps/pending` `{ outpostId, credentialHash }`: the outpost's steps waiting to be handed out.
 /// - `POST /browser-steps/take` `{ outpostId, credentialHash, take, refuse }`: hands those the Worker let through out,
-///   once each, and refuses the rest.
+///   once each, and refuses the rest. Each taken step comes with its row (`StepRow`), what the attempt's events show of
+///   it while it runs.
 /// - `POST /browser-steps/report` `{ stepId, outpostId, credentialHash, outcome, code?, text? }`: the outpost's report,
 ///   once, held until the Worker has landed it in the attempt's events.
 /// - `POST /browser-steps/settle` `{ stepId, code? }`: the Worker's word on a held report: landed, or refused.
@@ -974,6 +975,15 @@ export type ReportedStep = {
   text: string | null;
 };
 
+/// What the attempt's events show of a step: its row's title comes from these, never from anything it read or typed.
+/// Handed to the Worker with each step it hands out, so the row shows while the step runs, and again with its report.
+export type StepRow = Pick<ReportedStep, "stepId" | "kind" | "url" | "selector" | "site" | "action" | "queuedAt">;
+
+function rowOf(step: StepRecord): StepRow {
+  return { stepId: step.id, kind: step.kind, url: step.url, selector: step.selector, site: step.site,
+    action: step.action ?? null, queuedAt: step.queuedAt };
+}
+
 function isStepFailure(value: unknown): value is (typeof STEP_FAILURES)[number] {
   return typeof value === "string" && (STEP_FAILURES as readonly string[]).includes(value);
 }
@@ -1294,7 +1304,7 @@ async function takeSteps(storage: DurableObjectStorage, tenant: string, body: Re
   const nowMs = Date.now();
   const at = new Date(nowMs).toISOString();
   const writes: Record<string, StepRecord> = {};
-  const taken: { step: OutpostStep; binding: StepBinding; revision?: number }[] = [];
+  const taken: { step: OutpostStep; binding: StepBinding; row: StepRow; revision?: number }[] = [];
   const refused: { code: string; binding: StepBinding }[] = [];
   const waiting = async (stepId: string) => {
     const step = await stepOf(storage, tenant, stepId);
@@ -1319,7 +1329,7 @@ async function takeSteps(storage: DurableObjectStorage, tenant: string, body: Re
     }
     const handed: StepRecord = { ...step, state: "taken", takenAt: at };
     writes[keys.step(step.id)] = handed;
-    taken.push({ step: handedStep(handed, allowed.origins), binding: bindingOfStep(step),
+    taken.push({ step: handedStep(handed, allowed.origins), binding: bindingOfStep(step), row: rowOf(step),
       ...(typeof step.revision === "number" ? { revision: step.revision } : {}) });
   }
   await putAll(storage, writes);
@@ -1397,9 +1407,8 @@ async function reportStep(storage: DurableObjectStorage, vaultKeys: SignInVaultK
   const held: StepRecord = { ...again, state: "reported", reportedAt: new Date(nowMs).toISOString(), outcome,
     ...(withheld ? { code: "text_withheld", text: null } : { code: said.code, text: said.text }) };
   await storage.put(keys.step(held.id), held);
-  return json({ binding: bindingOfStep(held), step: { stepId: held.id, kind: held.kind, url: held.url,
-    selector: held.selector, site: held.site, action: held.action ?? null, queuedAt: held.queuedAt, outcome,
-    code: held.code, text: held.text } satisfies ReportedStep });
+  return json({ binding: bindingOfStep(held), step: { ...rowOf(held), outcome, code: held.code, text: held.text } satisfies
+    ReportedStep });
 }
 
 /// The Worker's word on a reported step: landed in the attempt's events, so it stands as the outpost said; or, with a
