@@ -13,7 +13,9 @@
 .cm-mirror {
   position: absolute;
   top: 0;
-  left: 0;
+  /* where the textarea starts: a field with side padding (the box's rows, box.css) sets the textarea in, and an absolute box is
+     placed from the padding edge, so the mirror takes the same inset or its pills sit left of their words */
+  left: var(--cm-inset, 0);
   overflow: hidden;
   pointer-events: none;
   color: transparent;
@@ -21,7 +23,7 @@
   font: inherit;
   font-size: var(--fs-msg);
   line-height: var(--lh-box);
-  padding: 5px 0;
+  padding: var(--py-box) 0;
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }

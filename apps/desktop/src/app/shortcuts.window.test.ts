@@ -13,9 +13,9 @@ vi.mock("../windows/openInWindow", () => ({ openFromKey: (...a: unknown[]) => as
 
 const { onShortcutKey } = await import("./shortcuts");
 
-const CHORD: Chord = { meta: true, ctrl: false, alt: false, shift: true, code: "KeyO" };
+const CHORD: Chord = { meta: true, ctrl: false, alt: false, shift: true, code: "KeyU" };
 const press = (target: unknown = null) => {
-  const e = { key: "o", code: "KeyO", metaKey: true, ctrlKey: false, altKey: false, shiftKey: true, repeat: false, target, defaultPrevented: false, preventDefault: vi.fn() };
+  const e = { key: "u", code: "KeyU", metaKey: true, ctrlKey: false, altKey: false, shiftKey: true, repeat: false, target, defaultPrevented: false, preventDefault: vi.fn() };
   onShortcutKey(e as unknown as KeyboardEvent);
   return e;
 };
@@ -56,7 +56,7 @@ describe("the person's key for Open in its own window", () => {
     await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
     // the element that had the keyboard, and no lane in view (the page shown is not a lane's)
     expect(asked.mock.calls[0]).toEqual([target, null]);
-    const held = { key: "o", code: "KeyO", metaKey: true, ctrlKey: false, altKey: false, shiftKey: true, repeat: true, target, defaultPrevented: false, preventDefault: vi.fn() };
+    const held = { key: "u", code: "KeyU", metaKey: true, ctrlKey: false, altKey: false, shiftKey: true, repeat: true, target, defaultPrevented: false, preventDefault: vi.fn() };
     onShortcutKey(held as unknown as KeyboardEvent);
     await new Promise((r) => setTimeout(r, 0));
     expect(asked).toHaveBeenCalledTimes(1);

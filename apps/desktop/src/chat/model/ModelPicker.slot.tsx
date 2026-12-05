@@ -18,6 +18,7 @@ import { filterRows, modelRows, vendorsPresent, type ModelRow } from "./modelSea
 import { t, tx } from "../../i18n";
 import { composing } from "../../lib/ime";
 import { useBotReady } from "../connect/ready";
+import { offerModelMenu } from "../box/askModel";
 
 export const slot = "modelPicker";
 
@@ -48,6 +49,8 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
     setOpen(false);
     setNote(null);
   }, [bot.name]);
+  // the thread's "Try a faster model" (chat/box/askModel.ts) opens this list; the person picks in it as ever
+  useEffect(() => offerModelMenu(bot.name, () => setOpen(true)), [bot.name]);
   useEffect(() => {
     if (!open) return;
     setQuery("");

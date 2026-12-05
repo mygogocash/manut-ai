@@ -56,6 +56,43 @@ async function layoutProblems(page: Page): Promise<string[]> {
   });
 }
 
+/// The names the practice world's customers go by. The console never shows a customer's name or the words of a message
+/// (the owner, 5 Dec 2026: match the spec), so none of them may be on any page of it.
+const CUSTOMERS = /Khun (Ploy|Arthit|Nok|Mai|Fah|Joy)/;
+
+test.describe("the console's first page", () => {
+  test("is Shops, as the spec says, before anything is pressed, and holds no customer's name", async ({ page }) => {
+    await openConsole(page);
+    // No press of Shops here: this is the page the console opens on, not one shop's page.
+    await page.getByRole("heading", { name: "Shops", exact: true }).waitFor();
+    await expect(page.getByRole("navigation", { name: "Console" }).getByRole("button", { name: "Shops", exact: true }))
+      .toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("list", { name: "Every shop" }).getByRole("listitem")).toHaveCount(2);
+    // A shop's own page has tabs and this one has none, and there is no page of customers' messages.
+    await expect(page.getByRole("tab")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Customer messages" })).toHaveCount(0);
+    await expect(page.getByText(CUSTOMERS)).toHaveCount(0);
+    expect(await layoutProblems(page)).toEqual([]);
+  });
+
+  test("shows one shop's counts, states and reasons and no customer's name or words, and the shop's page has no Messages tab", async ({ page }) => {
+    await openConsole(page);
+    await page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
+    await page.getByRole("heading", { name: "Baan Mali", exact: true }).waitFor();
+    await settled(page);
+    // The approvals waiting are a count and an age, not what they would send.
+    await expect(page.locator("dt", { hasText: "Approvals waiting" }).locator("xpath=following-sibling::dd[1]"))
+      .toHaveText(/^\d+ · oldest /);
+    await expect(page.getByText(CUSTOMERS)).toHaveCount(0);
+
+    // The shop's own page, from the side menu, opens on its LINE account and has no tab of messages.
+    await page.getByRole("navigation", { name: "Console" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
+    await expect(page.getByRole("tab", { name: "LINE account", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Messages" })).toHaveCount(0);
+    await expect(page.getByText(CUSTOMERS)).toHaveCount(0);
+  });
+});
+
 test.describe("the Shops page at phone width", () => {
   test("is a list of cards, never a table, each with the same four facts", async ({ page }) => {
     await openShops(page);
@@ -102,6 +139,31 @@ test.describe("the Shops page at phone width", () => {
     await ask.getByRole("button", { name: "Cancel", exact: true }).tap();
     await expect(ask).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Pause this shop's team…", exact: true })).toBeFocused();
+  });
+
+  test("lists one shop's approvals waiting a row each, with no customer's name, fitting the screen, and sends the owner's card again", async ({ page }) => {
+    await openShops(page);
+    await page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
+    await page.getByRole("heading", { name: "Baan Mali", exact: true }).waitFor();
+    await settled(page);
+    // The practice world's three replies waiting for Fon, the oldest first: two cards that may not have arrived, each offered again,
+    // and one that did. Each row is times and the card's state, never what the reply says or who it is to.
+    const rows = page.getByRole("list", { name: "Approvals waiting, oldest first" }).getByRole("listitem");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.first()).toContainText(/^Waiting since .+ · link works until .+/);
+    await expect(page.getByText(CUSTOMERS)).toHaveCount(0);
+    const sends = page.getByRole("button", { name: "Send the card again", exact: true });
+    await expect(sends).toHaveCount(2);
+    for (const scale of TEXT_SCALES) {
+      await setTextScale(page, scale);
+      expect(await layoutProblems(page), `at text size ${percent(scale)}`).toEqual([]);
+    }
+
+    await sends.first().tap();
+    // The card went this time: its row says so and offers no send, and the other row still does.
+    await expect(rows.first()).toContainText(/Card sent to Fon on LINE at \d\d:\d\d\./);
+    await expect(sends).toHaveCount(1);
+    await expect(page.getByText(CUSTOMERS)).toHaveCount(0);
   });
 
   test("opens a shop from the keyboard on its card's name, and comes back with focus on that card", async ({ page }) => {
