@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 16, ready to build 25, waiting on another item 21, waiting on the owner 34, later 18, parked 4.
+In flight 17, ready to build 24, waiting on another item 21, waiting on the owner 35, later 18, parked 4.
 
-## In flight (16)
+## In flight (17)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -29,9 +29,10 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 299b | `` | CI that spends minutes only on what merges (the lead's CI review, 4 Dec: 61% of a morning's 6,341 job-minutes went to helpers' push runs later cancelled, 14% to alpha ... | Opus |
 | 299c | `` | The merge queue runs ahead (CI on Depot since #491, about 7 minutes a run and already paid for, while the queue took one entry at a time: about 45 entries at 20 to 30 ... | Opus |
 | 307 | `feat/pages-polish` | The pages and Settings tidied (the lead's visual UI review of 4 Dec 2026, Practice, light and dark, 1280 and 900 wide): Artifacts' empty page with its one action and a ... | Sonnet |
+| 335d | `feat/shell-css` | Evolve `frameCss.test.ts` into `shellCss.test.ts` (mobile redesign Phase 0): enforce zero hex literals, allowed tokens only, zero custom `@keyframes`, motionless ... | Sonnet |
 | 341 | `` | Dual Cloud Shop Bridge (mobile redesign Phase 2): Swift `URLSession` `manut-api` plugin (`apps/phone/src-tauri/api/`) mirroring `api_link.rs` allowlist, zero-redirect ... | Opus |
 
-## Ready to build (25)
+## Ready to build (24)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -61,7 +62,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 282 | Lane review, Viewed and project-command words in ko, ja and zh (`docs/code-editor.md:1534`; rows 145, 146, 167h): the English copies left in those dictionaries ... | Sonnet |
 | 329 | First run: a link, one question, the chat (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | Sonnet |
 | 335c | Non-secret `MobilePrefsStore` and Swift `manut-prefs` plugin (mobile redesign Phase 0): strictly allowlisted non-secret UI prefs (`theme`, `oledDark`, `textSize` ... | Sonnet |
-| 335d | Evolve `frameCss.test.ts` into `shellCss.test.ts` (mobile redesign Phase 0): enforce zero hex literals, allowed tokens only, zero custom `@keyframes`, motionless ... | Sonnet |
 
 ## Waiting on another item (21)
 
@@ -89,7 +89,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 349 | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | 341, 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 206, 244, 346, 347, 348, 349 | Opus |
 
-## Waiting on the owner (34)
+## Waiting on the owner (35)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -114,6 +114,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 265 | The second window answers everything main's card does (`docs/second-window.md:255-256`, `:352`): an agent's question (today refused with no effect), Allow for the ... | 191 to try it |
 | 266 | A TERMINALS terminal shown in the second window (`docs/second-window.md:660-664`, "a later item"): a placeholder in main instead of a terminal whose keys are refused ... | 191 to try it |
 | 267 | The terminal daemon reconnecting in the same run (`docs/terminal-daemon.md:831`): after its connection to the helper dies, the app reconnects and replays instead of ... | 153j to turn it on |
+| 268b | The approved MCP servers of a kept ACP lane (left by #389, `docs/decisions/268-kept-lanes-acp.md`): they stay out of the seed, so the lane's first `session/new` carries ... | the owner |
 | 278g | Changing a role from afar (part 14, question 10): `set_role` with Work and Manage and a passkey each time naming the new role, added to `REQUEST_TABLE` with its ... | and the owner's yes to question 10 |
 | 278j | The browser page's editor (part 15, question 11): CodeMirror 6 in `apps/web`, pinned as 165's is, for 278i's saves, with the same banner and words | and the owner's yes to question 11 |
 | 283 | The real checks of Manut AI on more than one machine (items 108a to 108n, all switched off): an hour of the app hidden with the relay steady ... | the owner |
