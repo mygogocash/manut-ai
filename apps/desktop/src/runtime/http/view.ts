@@ -111,7 +111,7 @@ const asking = (snapshot: ShopSnapshot) => new Set(snapshot.approvals.filter(isA
 
 /** The team: Buddy, online once the shop has been read and working while a task of his is; then, for a shop the person
  *  owns, each member the shop has on, in the roster's order, working while a job of theirs runs and held while Pause
- *  everyone is on. Buddy is never held: the lead keeps answering, so the owner can ask why. */
+ *  everyone is on or the owner paused them alone. Buddy is never held: the lead keeps answering, so the owner can ask why. */
 export function team(snapshot: ShopSnapshot | null): Bot[] {
   const bot = (name: string): Bot => ({
     name,
@@ -123,7 +123,7 @@ export function team(snapshot: ShopSnapshot | null): Bot[] {
     model: "",
     provider: "",
     avatar_rev: null,
-    ...(name !== TEAM && snapshot?.team?.paused ? { paused: true } : {}),
+    ...(name !== TEAM && (snapshot?.team?.paused || snapshot?.team?.pausedMembers?.[name] !== undefined) ? { paused: true } : {}),
   });
   return [bot(TEAM), ...(snapshot?.team?.members.filter((m) => m !== TEAM) ?? []).map(bot)];
 }

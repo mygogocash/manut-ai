@@ -17,8 +17,8 @@ export type TeamLine =
   | { kind: "doing"; text: string; since: number | null }
   /** waiting on the person: the newest ask in the store's one-line words, and how many more wait behind it */
   | { kind: "asks"; text: string; more: number }
-  /** held by Pause everyone since then (seconds), when the runtime says */
-  | { kind: "paused"; since: number | null }
+  /** held by Pause everyone, or by the owner pausing this member alone (`alone`), since then (seconds), when the runtime says */
+  | { kind: "paused"; since: number | null; alone?: boolean }
   /** the last turn stopped, and the reason it gave ("" when it gave none) */
   | { kind: "stuck"; reason: string }
   /** nothing to do: when the last finished job moved (seconds), when the runtime lists one */
@@ -51,6 +51,8 @@ export function teamLine(i: {
   jobs: readonly JobRow[];
   error: string | undefined;
   pausedSince: number | null;
+  /** when the owner paused this member alone (seconds), while that holds */
+  pausedAlone?: number | null;
 }): TeamLine | null {
   switch (i.status) {
     case "offline":
@@ -68,6 +70,9 @@ export function teamLine(i: {
       return newest.length ? { kind: "asks", text: askText(newest[0].item), more: newest.length - 1 } : null;
     }
     case "paused":
+      // Pause everyone says the wider pause; a member paused alone says it was the owner who paused it (the flow's "the status
+      // says who paused it").
+      if (i.pausedSince === null && i.pausedAlone !== null && i.pausedAlone !== undefined) return { kind: "paused", since: i.pausedAlone, alone: true };
       return { kind: "paused", since: i.pausedSince };
     case "stuck":
       return { kind: "stuck", reason: reasonOf(i.error) };
@@ -86,6 +91,7 @@ export function lineWords(line: TeamLine, nowMs: number): { words: string; meta:
     case "asks":
       return { words: line.text, meta: line.more > 0 ? t("needs.more", { n: line.more }) : null };
     case "paused":
+      if (line.alone) return { words: line.since === null ? t("team.line.pausedByYou") : t("team.line.pausedByYouSince", { since: sinceText(line.since, nowMs) }), meta: null };
       return { words: line.since === null ? t("team.line.paused") : t("team.line.pausedSince", { since: sinceText(line.since, nowMs) }), meta: null };
     case "stuck":
       return { words: line.reason || t("team.line.stuck"), meta: null };

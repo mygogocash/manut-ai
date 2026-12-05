@@ -29,15 +29,15 @@ export function asksOf(asks: readonly Ask[], member: string): Ask[] {
 /** What a member's menu on the Team page can do, in the order it lists them. These are the actions the sidebar's member rows
  *  had before the side menu replaced them: a new thread with the member, pinning them to the top of the list, and restarting
  *  the agent that serves them (Start for one that is not running). The page adds its own three: Edit look (item 322), for every
- *  member but Manut, Pause (item 327), drawn for every member but Manut and unavailable until a runtime can pause one member
- *  alone, and Remove from team, where the runtime lets the owner choose the team. */
-export type MemberAction = "new" | "pin" | "unpin" | "restart" | "start" | "look" | "pause" | "remove";
+ *  member but Manut, Pause (item 327), or Resume for a member the owner paused alone, drawn for every member but Manut and
+ *  unavailable where the runtime cannot pause one member alone, and Remove from team, where the runtime lets the owner choose the team. */
+export type MemberAction = "new" | "pin" | "unpin" | "restart" | "start" | "look" | "pause" | "resume" | "remove";
 
 /** The actions a member's menu offers. A new thread needs a member the runtime can reach, and not one that runs on another
  *  computer (the thread would start there). A restart is offered only where the runtime can restart an agent (`canRestart`,
  *  the runtime's own `restart` capability), as the app offers nothing a runtime cannot do; for a member that is not running it
  *  reads Start. Pinning works everywhere: it is only the order of this list, kept on this computer. */
-export function memberActions(m: { pinned: boolean; offline: boolean; remote: boolean; canRestart: boolean }): Exclude<MemberAction, "look" | "pause" | "remove">[] {
+export function memberActions(m: { pinned: boolean; offline: boolean; remote: boolean; canRestart: boolean }): Exclude<MemberAction, "look" | "pause" | "resume" | "remove">[] {
   return [
     ...(!m.offline && !m.remote ? (["new"] as const) : []),
     m.pinned ? "unpin" : "pin",

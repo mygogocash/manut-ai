@@ -69,6 +69,7 @@ export const google: Record<keyof typeof en, string> = {
   "google.err.month": "请选择已结束的月份。",
   "google.err.paused": "你的团队已暂停，所以 Ton 不会开始新的工作。请先恢复团队，再重新请求。",
   "google.err.memberOff": "这家店里 Ton 已关闭。",
+  "google.err.memberPaused": "Ton 已暂停，所以不会开始新的工作。请先在“我的团队”中恢复 Ton，再重新请求。",
   "google.err.consent": "在店主许可之前，Ton 不能为这家店做云端工作。",
   "google.err.switchedOff": "云端工作目前已关闭。",
   "google.err.failed": "没有成功。请稍后重试。",

@@ -37,6 +37,9 @@ describe("why a member is not at work", () => {
   it("is when Pause everyone began, or only that they are paused when the runtime did not say", () => {
     expect(teamLine({ ...base, status: "paused", pausedSince: 4_000 })).toEqual({ kind: "paused", since: 4_000 });
     expect(teamLine({ ...base, status: "paused" })).toEqual({ kind: "paused", since: null });
+    // A member the owner paused alone says so; Pause everyone over it says the wider pause.
+    expect(teamLine({ ...base, status: "paused", pausedAlone: 3_000 })).toEqual({ kind: "paused", since: 3_000, alone: true });
+    expect(teamLine({ ...base, status: "paused", pausedSince: 4_000, pausedAlone: 3_000 })).toEqual({ kind: "paused", since: 4_000 });
   });
 
   it("is the reason the last turn gave for stopping, its first line only and no longer than a line can show", () => {
@@ -87,6 +90,7 @@ describe("the words of a line", () => {
     expect(lineWords({ kind: "paused", since: at(10, 30) }, NOW).words).toBe("Paused 10:30. Starts nothing new.");
     expect(lineWords({ kind: "paused", since: at(15, 10, 21) }, NOW).words).toBe("Paused Yesterday 15:10. Starts nothing new.");
     expect(lineWords({ kind: "paused", since: null }, NOW).words).toBe("Paused. Starts nothing new.");
+    expect(lineWords({ kind: "paused", since: at(10, 30), alone: true }, NOW).words).toBe("Paused by you 10:30. Starts nothing new.");
   });
 
   it("says why the member stopped, or that the last job stopped part way when nobody said why", () => {

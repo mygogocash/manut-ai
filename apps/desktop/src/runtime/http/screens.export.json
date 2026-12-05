@@ -629,7 +629,8 @@
         }
       ],
       "holds": "routines",
-      "templates": []
+      "templates": [],
+      "pausedMembers": {}
     },
     "chat": [
       [
