@@ -19,6 +19,8 @@ permissions:
 jobs:
   deploy:
     name: Deploy to dev
+    # Secrets plus cache restores stay on GitHub's branch-scoped cache, as release-desktop.yml does.
+    # Depot Cache is repository-wide, so any branch could poison this deployment's cache (#490, 5 Dec 2026).
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: dev

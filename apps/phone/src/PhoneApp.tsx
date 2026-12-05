@@ -1,12 +1,13 @@
-// The app's one screen (items 240 and 330): the chat-first frame (src/frame/PhoneFrame.tsx) over the shared client the web
-// app's Your Mac pages use, in the web app's tokens (the kit's variables under `.r`, light or dark as the phone is set),
-// with what the app adds around it: Practice mode from the pairing screen ("Try without a Mac", so App Review needs no Mac,
-// docs/ios-design.md question 9), and a way to ask for Face ID again after the person closed it.
-import { Banner, Button } from "@manut/ui-kit";
+// The app's one screen (items 240 and 330): the chat-first frame (@manut/mobile-ui/frame, inside this app's host in
+// src/host.tsx) over the shared client the web app's Your Mac pages use, in the web app's tokens (the kit's variables
+// under `.r`, light or dark as the phone is set), with what the app adds around it: Practice mode from the pairing screen
+// ("Try without a Mac", so App Review needs no Mac, docs/ios-design.md question 9), and a way to ask for Face ID again
+// after the person closed it.
+import { Button } from "@manut/ui-kit";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import type { AppStrings } from "../../web/src/app/strings";
 import { useColorScheme } from "../../web/src/ui/marks";
-import { BareFrame, PhoneFrame } from "./frame/PhoneFrame";
+import { BareFrame, PhoneFrame } from "./host";
 import type { PhoneSetup, VaultWatch } from "./setup";
 import type { PhoneWords } from "./strings";
 
@@ -25,25 +26,12 @@ export function PhoneApp({ s, words, setup, watch, clock }: { s: AppStrings; wor
 
   let body: ReactNode;
   if (practice) {
-    // Practice says so for as long as it lasts, at the top of every page, with the way out of it where there is one.
-    const note = live ? (
-      <Banner
-        tone="info"
-        action={
-          <Button kind="secondary" testId="phone-leave-practice" onClick={() => setPractice(null)}>
-            {words.leavePractice}
-          </Button>
-        }
-        testId="phone-practice-note"
-      >
-        {words.frame["phone.practiceNote"]}
-      </Banner>
-    ) : (
-      <Banner tone="info" testId="phone-practice-only">
-        {words.practiceOnly}
-      </Banner>
-    );
-    body = <PhoneFrame key={`practice-${round}`} s={s} words={words} backend={practice.backend} practice={practice.practice} bar={<div className="pf-notes">{note}</div>} {...same} />;
+    // Practice says so for as long as it lasts, at the top of every page, as the shell's compact "Practice · Exit" pill
+    // (item 336), with the way out of it where there is one. A screen reader hears the whole sentence.
+    const note = live
+      ? { note: words.frame["phone.practiceNote"], exit: () => setPractice(null) }
+      : { note: words.practiceOnly, testId: "phone-practice-only" };
+    body = <PhoneFrame key={`practice-${round}`} s={s} words={words} backend={practice.backend} practice={practice.practice} practiceNote={note} {...same} />;
   } else if (live && (vault.refusal === "cancelled" || vault.refusal === "locked")) {
     // The vault was not opened, so the pages would only say the Macs could not be read. This says why, and asks again.
     body = (

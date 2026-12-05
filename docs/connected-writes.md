@@ -273,6 +273,11 @@ and faces, and Buddy's model, are settings an owner may never touch.
   from the API. Checking whether it started.", and the read. Never sent again: a second press would start a second run.
 - **Practice instead.** `chat.steer` is taken while the chat's turn runs, and a turn of Buddy's agent takes none: it is
   refused and the app sends the message next (`mock/host.ts:930-936`). The job view's ask goes to the member's demo thread.
+- **Built (item 238g, 4 Dec 2026).** The API route (`apps/api/src/jobs-redo.ts`, `jobToRedo` in `workers.ts`, and `ownerNote` in
+  `@manut/agent-prompts`, which puts the note in the member's system prompt between `<<<owner-note` and `owner-note>>>`); on the
+  desktop `jobs.redo` (`src/runtime/http/redo.ts`, the host's `redoJob`), the job view's Do it again box, a job's `askTo` and
+  `redo` from `jobs.get`, and `chat.steer` answering `rejected`. Practice answers `jobs.redo` "not yet" and offers no box. The
+  decisions are `docs/decisions/238g-job-redo.md`.
 
 ### 6. Rename a member or change its face (`bots.rename`, `bots.set_avatar`)
 
