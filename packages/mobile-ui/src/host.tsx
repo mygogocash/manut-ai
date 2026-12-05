@@ -6,6 +6,7 @@
 // each as a field of its own when it is built.
 import type { Machines } from "@manut/machine-client";
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
+import type { MobilePrefsStore } from "./prefsSchema";
 import type { PinnedTab } from "./shell/model";
 
 /** What the frame hands the host's Your Mac page. */
@@ -37,6 +38,14 @@ export interface MobileHost {
   pinnedTabs?: readonly PinnedTab[];
   /** One starting place, read when the shell first opens (a notification's tap). */
   start?: ShellStart;
+  /** The phone's non-secret preferences (item 335c): the tabs and chats a person pinned, kept between runs. A host with none
+   *  still pins, for as long as the page is open (more/usePrefs.ts). */
+  prefs?: MobilePrefsStore;
+  /** Opens Search (item 340 builds it and gives this). While there is none, no Search pill or button is drawn, since a control
+   *  whose item is not built is left out, never shown dead. */
+  onSearch?: () => void;
+  /** Opens Settings (item 340), from the gear at the top right of More and the Account button in the drawer. None until 340. */
+  onSettings?: () => void;
 }
 
 const HostContext = createContext<MobileHost | null>(null);
