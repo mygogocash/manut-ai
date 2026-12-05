@@ -5,6 +5,7 @@ import { acc } from "./ja/acc";
 import { acct } from "./ja/acct";
 import { acpreg } from "./ja/acpreg";
 import { act } from "./ja/act";
+import { addm } from "./ja/addm";
 import { ag } from "./ja/ag";
 import { art } from "./ja/art";
 import { ashare } from "./ja/ashare";
@@ -105,6 +106,7 @@ import { paste } from "./ja/paste";
 import { pause } from "./ja/pause";
 import { peer } from "./ja/peer";
 import { people } from "./ja/people";
+import { phone } from "./ja/phone";
 import { pl } from "./ja/pl";
 import { plan } from "./ja/plan";
 import { plans } from "./ja/plans";
@@ -123,6 +125,7 @@ import { risk } from "./ja/risk";
 import { rm } from "./ja/rm";
 import { rn } from "./ja/rn";
 import { role } from "./ja/role";
+import { room } from "./ja/room";
 import { routines } from "./ja/routines";
 import { row } from "./ja/row";
 import { rp } from "./ja/rp";
@@ -191,6 +194,7 @@ export const ja: Record<Key, string> = {
   ...acct,
   ...acpreg,
   ...act,
+  ...addm,
   ...ag,
   ...art,
   ...ashare,
@@ -291,6 +295,7 @@ export const ja: Record<Key, string> = {
   ...pause,
   ...peer,
   ...people,
+  ...phone,
   ...pl,
   ...plan,
   ...plans,
@@ -309,6 +314,7 @@ export const ja: Record<Key, string> = {
   ...rm,
   ...rn,
   ...role,
+  ...room,
   ...routines,
   ...row,
   ...rp,

@@ -15,12 +15,12 @@ spec and the app's code disagree on behaviour, the code wins. Each such call is 
 | --- | --- |
 | `tokens.json`, `app.css` | The 51 colours in light and dark (text at 4.5 to 1 or more), the kit's names (`--aui-*`, `--hov`, `--soft`, `--rad*`) and the brand mark's colours |
 | `controls.css` | Every control's look in every state: hover, focus (a 2px ring for the keyboard only), pressed, disabled (45%) and busy |
-| `Button` | `primary`, `secondary`, `quiet`, `danger`, `icon` and `send`; `busy` keeps its width, and `why` says why it can't be pressed |
+| `Button` | `primary`, `secondary`, `quiet`, `danger`, `icon` and `send`; `busy` keeps its width, and `why` says why it can't be pressed (the button stays one element as the reason comes and goes, so a focused one keeps its focus) |
 | `Field` | A label above, the box, and one line under it for help or the error (shown once the field is left); counts near a `limit` |
 | `Switch`, `Checkbox` | The 44 by 28 on and off switch, and the 18px checkbox |
 | `Chip`, `Segmented`, `Tag` | A choice or a filter; the one segmented switch (`Modes`, item 281b) with arrow keys; a state in a word and a dot |
 | `Menu` | A menu button: verbs, Delete last after a line, and the keys of the WAI-ARIA menu button |
-| `useToasts`, `ToastShelf` | A note for 4s, or 8s with Undo, that stops its time while it is hovered or focused |
+| `useToasts`, `ToastShelf` | A note for 4s, or 8s with Undo or one next step (`action`: a quiet button that does it and closes the note), that stops its time while it is hovered or focused; `say` is what a screen reader hears when the host makes the sentence |
 | `Banner` | A state that lasts (`info`, `warn`, `bad`, `ok`), said once to a screen reader |
 | `EmptyState`, `Skeleton` | Nothing yet, with one way to start; the shape of what is coming after 0.2s, "Loading" said after 1s, a line after 10s |
 | `Tabs`, `TabPanel`, `TextLink` | Tabs with roving focus; words that go somewhere |

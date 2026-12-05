@@ -12,7 +12,7 @@
 //
 // Nothing here sends, posts, pays or deletes: a button only calls its caller, and an action that reaches outside goes
 // through an approval there (packages/approval-core). A danger button that deletes opens the ask first.
-import { useId, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from "react";
+import { cloneElement, memo, useId, type ButtonHTMLAttributes, type MouseEvent, type ReactElement, type ReactNode } from "react";
 import { IconButton } from "./IconButton";
 import { Spinner } from "./Spinner";
 
@@ -50,25 +50,61 @@ export type ButtonProps = WordButtonProps | IconKindButtonProps;
 
 const KIND_CLASS: Record<ButtonKind, string> = { primary: " k-primary", secondary: "", quiet: " k-quiet", danger: " k-danger" };
 
+type Described = { "aria-describedby"?: string | undefined };
+
+/** The button. It is a plain function with no hook of its own, which a test that walks a view's elements and calls each function
+ *  component as a function (the desktop's `drawn`, item 328) can call as it calls the rest. The one hook a reason needs, `useId`,
+ *  is in `Reasoned`, which every button is drawn inside, with a reason or without one: a reason that comes or goes while the
+ *  button has the focus then changes nothing above the `<button>`, so React keeps it and the focus stays (CodeRabbit on #476). The
+ *  second child is the reason's place, empty until `Reasoned` fills it, so what a walker sees is the shape this has always had:
+ *  the button, then its reason. */
 export function Button(props: ButtonProps) {
-  const reasonId = useId();
+  const { host, why } = draw(props);
+  return (
+    <Reasoned why={why}>
+      {host}
+      {null}
+    </Reasoned>
+  );
+}
+
+/** Draws the button it is given, and beside it the reason that describes the button, when there is one. It is a `memo` component
+ *  on purpose: its type is an object and not a function, so a walker that calls every function component passes over it to the
+ *  button in its children, as it passes over a Fragment, and `useId` is never called outside a render. The reason is read as the
+ *  button's description, from beside it: inside, it would be read as part of its name too. */
+const Reasoned = memo(function Reasoned({ why, children }: { why: string | undefined; children: [ReactElement<Described>, null] }) {
+  const id = useId();
+  const [host] = children;
+  if (why === undefined) return <>{host}{null}</>;
+  const described = [host.props["aria-describedby"], id].filter(Boolean).join(" ");
+  return (
+    <>
+      {cloneElement(host, { "aria-describedby": described })}
+      <span id={id} className="k-vh">
+        {why}
+      </span>
+    </>
+  );
+});
+
+function draw(props: ButtonProps): { host: ReactElement<Described>; why: string | undefined } {
   if (props.kind === "icon" || props.kind === "send") {
     const { kind, label, children, ...common } = props;
-    const s = shared(common, reasonId);
+    const s = shared(common);
     const name = s.busy && s.busyLabel ? s.busyLabel : label;
     const cls = `${kind === "send" ? "k-send" : "k-icon"}${s.className ? ` ${s.className}` : ""}`;
-    return (
-      <>
+    return {
+      why: s.why,
+      host: (
         <IconButton {...s.attrs} label={name} title={s.why ?? s.title ?? name} className={cls}>
           {s.busy ? <Spinner size={14} tone="current" /> : children}
         </IconButton>
-        {s.reason}
-      </>
-    );
+      ),
+    };
   }
 
   const { kind = "secondary", children, ...common } = props;
-  const s = shared(common, reasonId);
+  const s = shared(common);
   let face: ReactNode = children;
   if (s.busyLabel !== undefined) {
     // both faces in one cell, one shown: as wide busy as idle, and only the shown one is read
@@ -91,31 +127,31 @@ export function Button(props: ButtonProps) {
       </>
     );
   }
-  return (
-    <>
+  return {
+    why: s.why,
+    host: (
       <button {...s.attrs} title={s.why ?? s.title} className={`k-btn${KIND_CLASS[kind]}${s.className ? ` ${s.className}` : ""}`}>
         {face}
       </button>
-      {s.reason}
-    </>
-  );
+    ),
+  };
 }
 
-/** What every kind does alike: the press it refuses while busy or held for a reason, and how it says so. */
-function shared(c: Common, reasonId: string) {
+/** What every kind does alike: the press it refuses while busy or held for a reason, and how it says so. The caller's own
+ *  `aria-describedby` stays in `attrs`; `Reasoned` adds the reason's id to it. */
+function shared(c: Common) {
   const { why, disabled, busy, busyLabel, type = "button", testId, onClick, title, className, ...rest } = c;
   // A busy button and one with a reason stay in the tab order and refuse the press themselves; `disabled` alone is the
   // browser's own, which also takes the button out of the tab order.
   const held = Boolean(busy) || why !== undefined;
-  const described = [rest["aria-describedby"], why !== undefined ? reasonId : undefined].filter(Boolean).join(" ");
   return {
     attrs: {
       ...rest,
       type,
-      disabled: disabled && !held ? true : undefined,
+      // given as it came (`false` too), so a host that draws or tests the element sees what it passed
+      disabled: held ? undefined : disabled,
       "aria-disabled": held || undefined,
       "aria-busy": busy || undefined,
-      "aria-describedby": described || undefined,
       "data-testid": testId,
       onClick: (e: MouseEvent<HTMLButtonElement>) => {
         if (held) {
@@ -125,12 +161,6 @@ function shared(c: Common, reasonId: string) {
         onClick?.(e);
       },
     },
-    // The reason is read as the button's description, from beside it: inside, it would be read as part of its name too.
-    reason: why !== undefined ? (
-      <span id={reasonId} className="k-vh">
-        {why}
-      </span>
-    ) : null,
     busy: Boolean(busy),
     busyLabel,
     why,

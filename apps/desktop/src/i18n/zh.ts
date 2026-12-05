@@ -5,6 +5,7 @@ import { acc } from "./zh/acc";
 import { acct } from "./zh/acct";
 import { acpreg } from "./zh/acpreg";
 import { act } from "./zh/act";
+import { addm } from "./zh/addm";
 import { ag } from "./zh/ag";
 import { art } from "./zh/art";
 import { ashare } from "./zh/ashare";
@@ -105,6 +106,7 @@ import { paste } from "./zh/paste";
 import { pause } from "./zh/pause";
 import { peer } from "./zh/peer";
 import { people } from "./zh/people";
+import { phone } from "./zh/phone";
 import { pl } from "./zh/pl";
 import { plan } from "./zh/plan";
 import { plans } from "./zh/plans";
@@ -123,6 +125,7 @@ import { risk } from "./zh/risk";
 import { rm } from "./zh/rm";
 import { rn } from "./zh/rn";
 import { role } from "./zh/role";
+import { room } from "./zh/room";
 import { routines } from "./zh/routines";
 import { row } from "./zh/row";
 import { rp } from "./zh/rp";
@@ -191,6 +194,7 @@ export const zh: Record<Key, string> = {
   ...acct,
   ...acpreg,
   ...act,
+  ...addm,
   ...ag,
   ...art,
   ...ashare,
@@ -291,6 +295,7 @@ export const zh: Record<Key, string> = {
   ...pause,
   ...peer,
   ...people,
+  ...phone,
   ...pl,
   ...plan,
   ...plans,
@@ -309,6 +314,7 @@ export const zh: Record<Key, string> = {
   ...rm,
   ...rn,
   ...role,
+  ...room,
   ...routines,
   ...row,
   ...rp,

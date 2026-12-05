@@ -1042,6 +1042,7 @@ export class TaskObject extends DurableObject {
       if (attemptJob[2] === "draft") return this.storeDraft(request, attemptId);
       return this.endAttempt(request, attemptId);
     }
+    if (request.method === "GET" && url.pathname === "/attempts/current") return this.currentAttempt(request);
     if (request.method === "GET" && url.pathname === "/requests") return this.listRequests(request, url);
     const requestItem = url.pathname.match(/^\/requests\/([^/]+)(\/decision|\/allowance)?$/);
     if (requestItem) {
@@ -1753,6 +1754,26 @@ export class TaskObject extends DurableObject {
       return { status: 200, body: this.closeAttemptSync(kv, doc, attempt, outcome, reason, nowS,
         `attempt:end:${attemptId}`) };
     }));
+  }
+
+  /// `GET /attempts/current` with `x-control`: the task's newest claim and whether it runs now, for the owner's Stop
+  /// (jobs-stop.ts), so a client never names an attempt and cannot stop an old one. The fence never leaves: it is the
+  /// worker's alone. `running` is the claim being active with neither its lease nor its deadline lapsed, as
+  /// `runningAttemptSync` reads it, except that a claim waiting for the owner is not running: it does nothing, and what
+  /// it waits on is a request, which only a decision closes. Only the task's own shop reads it: a task with no tenant (the
+  /// operator's) or another shop's answers 404, as a task that is not there does.
+  private async currentAttempt(request: Request): Promise<Response> {
+    if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    const doc = await this.load();
+    const tenant = request.headers.get("x-tenant") ?? "";
+    if (!doc || !tenant || doc.tenantId !== tenant) return Response.json({ error: "not_found" }, { status: 404 });
+    const id = await this.ctx.storage.get<string>("current-attempt");
+    const attempt = id ? await this.ctx.storage.get<AttemptJSON>(`attempt:${id}`) : undefined;
+    if (!attempt) return Response.json({ attempt: null, running: false });
+    const nowS = Date.now() / 1000;
+    const { fence: _fence, ...shown } = attempt;
+    return Response.json({ attempt: shown,
+      running: attempt.status === "active" && attempt.leaseUntil > nowS && attempt.deadline > nowS });
   }
 
   /// `POST /attempts/sweep` with `x-control`: ends every active attempt that stopped reporting (its lease lapsed:

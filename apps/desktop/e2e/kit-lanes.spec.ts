@@ -157,7 +157,7 @@ test("is Checked only after a run whose output says its tests passed, with their
   await send(page, id, "/kit pass");
   // the canvas's one tag, with the number of tests that passed (item 250)
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Checked: 14 tests passed");
-  await expect(lane(page, id).getByTestId("lane-state")).toHaveClass(/\bok\b/);
+  await expect(lane(page, id).getByTestId("lane-state")).toHaveAttribute("data-mark", "ok");
   // the turn ends while the person is on the Code page, so the lane is not looked at (item 167b) and its line says when it finished first;
   // a turn that ended before the page changed was looked at, which e2e/lane-mark.spec.ts holds, so the words are optional here. The
   // stand-in agent edits one file (src/checkout.tsx) before it runs the tests, and the line says both, as the canvas's does
@@ -170,7 +170,7 @@ test("is Tests failed after a run that failed, with how many, and which test", a
   await openCode(page);
   const row = lane(page, id);
   await expect(row.getByTestId("lane-state")).toHaveText("Tests failed");
-  await expect(row.getByTestId("lane-state")).toHaveClass(/\berr\b/);
+  await expect(row.getByTestId("lane-state")).toHaveAttribute("data-mark", "err");
   await expect(row.getByTestId("lane-line")).toHaveText(/^(Finished at \d\d:\d\d\. )?1 of 14 tests failed\. Nothing is live\.$/);
   await expect(row.getByTestId("lane-failed")).toHaveText("promptpay > locks the amount into the QR");
 });
@@ -189,7 +189,7 @@ test("is Working while the turn runs, names the step and the time, and says noth
   await openCode(page);
   await send(page, id, "/kit slow");
   const state = lane(page, id).getByTestId("lane-state");
-  await expect(state).toHaveClass(/\brun\b/);
+  await expect(state).toHaveAttribute("data-mark", "run");
   await expect(state).toContainText("Running tests");
   await expect(state).toContainText(/\d+s/);
   await expect(lane(page, id).getByTestId("lane-line")).toHaveText("Kit works on a separate branch. Nothing is live.");
