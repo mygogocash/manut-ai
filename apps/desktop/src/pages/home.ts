@@ -4,6 +4,7 @@
 // store already holds, so nothing on Home is a made-up number.
 import { t, type Key } from "../i18n";
 import type { AgentBox, Bot } from "../lib/protocol";
+import type { AgentId } from "../sessions/agents";
 import { askText, type Actions, type ApprovalItem, type Ask, type BoxChange, type Chat, type ClarifyItem, type OutFile } from "../state/store";
 import { riskOf } from "../chat/cards/risk";
 import { maskCommand, revealHidden, showCommand } from "../lib/secrets";
@@ -70,31 +71,51 @@ export function kitOf(listed: readonly string[]): string | null {
   return listed.includes(KIT) ? KIT : null;
 }
 
-/** The modes Home offers. Make is a conversation with Kit, so it is left out while the team has no Kit, as the app
- *  leaves out anything the runtime cannot do; the Code row of the menu still leads to the terminals. */
-export function offeredModes(kit: string | null): HomeMode[] {
-  return HOME_MODES.filter((m) => m !== "make" || kit !== null);
+/** Kit on this Mac (item 251f; `docs/code-editor.md`, "The owner's view of Kit's work", open question 3). Where the team has no
+ *  Kit, which is Connected's (`apps/api/src/routine-setup.ts` has no job for Kit), Make can still be asked as a lane that runs here,
+ *  in the project and with the agent the person chose on Code's first visit, on their own coding plan and never the shop's AI
+ *  budget. `agentWord` is the agent as this Mac names it ("Claude Code"), for the words that say where a Make goes; `account` is
+ *  how the lane names the account it runs as, as the + menu's Chat with Kit does ("as work@…"; "" for the CLI's own login).
+ *  pages/macKit.ts says when a Mac has one. */
+export interface MacKit {
+  agent: AgentId;
+  agentWord: string;
+  folder: string;
+  account: string;
 }
 
-/** Where an ask goes: a new thread under a member, or that member's main chat. */
-export interface AskRoute {
-  to: "thread" | "main";
-  bot: string;
+/** The modes Home offers. Make is a conversation with Kit, so it is left out while the team has no Kit and this Mac has none
+ *  either (`mac`), as the app leaves out anything the runtime cannot do; the Code row of the menu still leads to the terminals. A
+ *  team's Kit comes first: where there is one, `mac` changes nothing, so Practice's Make is as it was. */
+export function offeredModes(kit: string | null, mac: MacKit | null = null): HomeMode[] {
+  return HOME_MODES.filter((m) => m !== "make" || kit !== null || mac !== null);
 }
+
+/** Where an ask goes: a new thread under a member, that member's main chat, or a lane on this Mac. */
+export type AskRoute = { to: "thread" | "main"; bot: string } | { to: "lane"; mac: MacKit };
 
 /** Where each mode sends an ask. Chat goes to Buddy's main chat, the one place where Buddy both answers and hands work
  *  to the team, opening a thread for a job: a question and a job reach the same place, which is what lets Chat and
  *  Team be one mode. (The canvas's Chat started a new thread with Buddy instead, where Buddy could answer but not hand
  *  work on.) Make starts a new thread with Kit: the app holds a coding conversation as a member's thread since threads
- *  replaced chat-mode coding sessions (src/sessions/entry.ts), and a terminal session takes no first prompt. Null while
- *  there is nobody to take the ask. `home` is the member homeBot names (Buddy). */
-export function askRoute(mode: HomeMode, home: string | null, kit: string | null): AskRoute | null {
-  if (mode === "make") return kit ? { to: "thread", bot: kit } : null;
+ *  replaced chat-mode coding sessions (src/sessions/entry.ts), and a terminal session takes no first prompt. Where the team
+ *  has no Kit, Make starts a lane on this Mac instead while the Mac has one (`mac`, item 251f), and a team's Kit is never
+ *  passed over for it. Null while there is nobody to take the ask. `home` is the member homeBot names (Buddy). */
+export function askRoute(mode: HomeMode, home: string | null, kit: string | null, mac: MacKit | null = null): AskRoute | null {
+  if (mode === "make") {
+    if (kit) return { to: "thread", bot: kit };
+    return mac ? { to: "lane", mac } : null;
+  }
   return home ? { to: "main", bot: home } : null;
 }
 
-/** Where a send from Home went: the member's main chat, or the thread it started. */
-export type Sent = { to: "main"; bot: string } | { to: "thread"; bot: string; thread: string };
+/** Where a send from Home went: the member's main chat, the thread it started, or the lane (its session's id). */
+export type Sent = { to: "main"; bot: string } | { to: "thread"; bot: string; thread: string } | { to: "lane"; lane: string };
+
+/** What starts a lane: the Code page's own box does (`startNextLane`, code/NextStep.tsx), handed in here because the Code page
+ *  reaches this file back through the chat box, and these rules stay free of it. Its answer is the session's id, or null when
+ *  nothing was started. */
+export type StartLane = (p: { agent: AgentId; folder: string; text: string; account: string }) => string | null;
 
 /** What goes with the words (item 248): the files attached in the box, and, for a new thread, the model, effort and approval
  *  level picked in the box before the thread existed (a main chat has its own, which the box changes as it is picked). */
@@ -107,8 +128,22 @@ export interface AskExtra {
  *  there, `newThreadWith` opens a new thread and sends its first message. With `stay` (Cmd+Enter, item 95) nothing is
  *  opened: `sendAway` sends to the main chat where it is, and the new thread is made without opening it. Files are attached
  *  first by the same actions, as a chat's box does, so one that cannot be sends nothing and throws. Null when the thread
- *  could not be made, so the ask box keeps the words. */
-export async function sendAsk(actions: Pick<Actions, "sendTo" | "sendAway" | "newThreadWith">, route: AskRoute, text: string, stay = false, extra: AskExtra = {}): Promise<Sent | null> {
+ *  could not be made, so the ask box keeps the words. A lane is Kit's work on this Mac and never the team's, so it is
+ *  started by `startLane` and no action above runs: nothing is sent to the runtime, and it takes words alone (Home's box
+ *  offers no + for it). It opens in front whichever key sent it, as the Code page's box opens the lane it starts (`stay`
+ *  belongs to the team's chats), and null when nothing was started. */
+export async function sendAsk(
+  actions: Pick<Actions, "sendTo" | "sendAway" | "newThreadWith">,
+  route: AskRoute,
+  text: string,
+  stay = false,
+  extra: AskExtra = {},
+  startLane?: StartLane,
+): Promise<Sent | null> {
+  if (route.to === "lane") {
+    const lane = startLane?.({ agent: route.mac.agent, folder: route.mac.folder, text, account: route.mac.account }) ?? null;
+    return lane === null ? null : { to: "lane", lane };
+  }
   if (route.to === "main") {
     await (stay ? actions.sendAway(route.bot, text, extra.files) : actions.sendTo(route.bot, text, extra.files));
     return { to: "main", bot: route.bot };
