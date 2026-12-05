@@ -17,7 +17,7 @@
 // row dragged onto the open terminal splits it there (splitDrag.ts).
 import { ProjectIcon } from "../code/ProjectIcon";
 import { projectWhy } from "../code/NewProject";
-import { makeScratch } from "./scratch";
+import { makeScratch, scratchWhen } from "./scratch";
 import { FromBranch } from "../code/FromBranch";
 import { sourceName, type LaneSource } from "../code/laneBranch";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
@@ -1181,7 +1181,9 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
       live = false;
     };
   }, [cwd]);
-  const name = folderName(cwd);
+  // a scratch folder (a chat with no project, item 258) is named by when it was made, so the person can find it
+  const when = scratchWhen(cwd);
+  const name = when ? t("sessions.scratchName", { when }) : folderName(cwd);
   // a shell asked to start here ran in another folder: this one is no longer on disk (Remove from list still works)
   const gone = useGoneFolders().includes(cwd);
   // its removal stopped half done and its choices could not be put back: the folder stays listed without them, and says so (sessions/removeFromList.ts)
@@ -1197,7 +1199,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
         e.preventDefault();
         const side = e.currentTarget.closest(".side")?.getBoundingClientRect();
         const right = (side?.right ?? innerWidth) - 6;
-        setMenu({ x: Math.max(6, Math.min(e.clientX, right - MENU_W_PX)), y: Math.max(6, Math.min(e.clientY, innerHeight - menuHeight(added ? 5 : 4) - 6)) });
+        setMenu({ x: Math.max(6, Math.min(e.clientX, right - MENU_W_PX)), y: Math.max(6, Math.min(e.clientY, innerHeight - menuHeight((added ? 5 : 4) + (when && !added ? 1 : 0)) - 6)) });
       }}
     >
       <button type="button" className="tg-open" aria-expanded={!shut} aria-label={t(shut ? "term.folderOpen" : "term.folderClose", { name })} onClick={toggle} data-testid="term-group-toggle">
@@ -1251,7 +1253,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
           </div>
         )
       )}
-      {menu && <FolderMenu at={menu} cwd={cwd} all={all} added={added} onDismiss={() => setMenu(null)} />}
+      {menu && <FolderMenu at={menu} cwd={cwd} all={all} added={added} scratch={!!when} onDismiss={() => setMenu(null)} />}
     </div>
   );
 }
@@ -1259,7 +1261,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
 /** A folder header's right-click menu: New terminal here (the + menu's Shell in that folder), Collapse others,
  *  Show in Finder, New folder… (as the background menu's) and, only for a folder the person added, Remove from list
  *  (the list forgets it; nothing on disk changes and its sessions go on). */
-function FolderMenu({ at, cwd, all, added, onDismiss }: { at: { x: number; y: number }; cwd: string; all: string[]; added: boolean; onDismiss: () => void }) {
+function FolderMenu({ at, cwd, all, added, scratch, onDismiss }: { at: { x: number; y: number }; cwd: string; all: string[]; added: boolean; scratch: boolean; onDismiss: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -1278,6 +1280,9 @@ function FolderMenu({ at, cwd, all, added, onDismiss }: { at: { x: number; y: nu
     ["term-folder-reveal", revealWord(), () => void getHost().reveal(cwd).catch(() => undefined), "folder"],
     ["term-folder-add", t("term.newFolder"), () => void addTermFolder(), "folder-plus"],
     ...(canMove ? ([["term-folder-move", t("move.menu"), () => openMoveProject({ folder: cwd }), "laptop"]] as [string, string, () => void, IconName][]) : []),
+    // a scratch folder not yet kept: Keep as a project lists it as one (a folder the person added), which Remove from list then takes
+    // off again, leaving the files where they are. Nothing here deletes a folder from the disk.
+    ...(scratch && !added ? ([["term-folder-keep", t("sessions.keepProject"), () => setFolderPrefs(addFolder(getFolderPrefs(), cwd)), "folder-plus"]] as [string, string, () => void, IconName][]) : []),
     ...(added ? ([["term-folder-remove", t("term.folderRemove"), () => removeFromList(cwd), "minus"]] as [string, string, () => void, IconName][]) : []),
   ];
   return (

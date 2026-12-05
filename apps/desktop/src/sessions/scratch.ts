@@ -43,3 +43,10 @@ export async function makeScratch(host: Pick<SessionHost, "projectNew">, home: s
   }
   return { ok: false, why: "not_empty" };
 }
+
+/** When a scratch folder was made, as "2026-12-04 09:05", read from its name; null for any folder that is not one of ours (a folder the
+ *  person made by hand in the same place, say), so only a folder this app made gets the scratch name and the Keep item. */
+export function scratchWhen(cwd: string): string | null {
+  const m = cwd.replace(/\/+$/, "").match(new RegExp(`/${SCRATCH_DIR}/chat-(\\d{4}-\\d{2}-\\d{2})-(\\d{2})(\\d{2})(?:-\\d+)?$`));
+  return m ? `${m[1]} ${m[2]}:${m[3]}` : null;
+}
