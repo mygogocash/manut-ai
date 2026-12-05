@@ -6,8 +6,10 @@
 //
 // Each tile has a More button and a menu, in the flow's order: Message, Edit look, Pause, then what the members had before
 // (Pin to top, Restart) and Remove… last, after a line. team.ts decides what a member's menu offers and teamTiles.ts `memberMenu`
-// puts the page's own entries among them; the tiles below carry what each entry does. Pause is drawn and unavailable: no runtime
-// pauses one member alone, and the menu says so rather than hide it.
+// puts the page's own entries among them; the tiles below carry what each entry does. Pause holds that member alone (`team.pauseMember`,
+// Pause everyone's hold for one member), and the member's tile then says Paused, who paused it and since when, and its menu offers
+// Resume in Pause's place; its asks stay in Needs you, answerable. Where the runtime cannot pause one member, Pause is drawn and
+// unavailable, and the menu says so rather than hide it.
 //
 // Adding a member is the page's dialog (AddMember.tsx), reached by the top bar's Add, the Add a member tile and, on a team of
 // Manut alone, the three suggested roles. People who help are the section under the tiles (TeamPeople.tsx).
@@ -116,6 +118,8 @@ export interface TeamRowOptions {
   jobs?: readonly JobRow[];
   /** when Pause everyone began (seconds), while it holds */
   pausedSince?: number | null;
+  /** each member the owner paused alone, with when it began (seconds) */
+  pausedMembers?: Readonly<Record<string, number>>;
 }
 
 /** The rows for the listed members, each opening that member's chat, with the menu of what else can be done with them. */
@@ -127,7 +131,7 @@ export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): Team
     const pinned = s.ui.pinned.includes(b.name);
     // Edit look, Pause and Remove are the page's to add (TeamPage, below): the look editor is the page's, pausing one member is
     // drawn and not built, and removing is offered where the runtime lets the owner choose the team.
-    const run: Record<Exclude<MemberAction, "look" | "pause" | "remove">, () => void | Promise<unknown>> = {
+    const run: Record<Exclude<MemberAction, "look" | "pause" | "resume" | "remove">, () => void | Promise<unknown>> = {
       new: () => s.newThread(b.name),
       pin: () => s.pinBot(b.name, true),
       unpin: () => s.pinBot(b.name, false),
@@ -144,7 +148,7 @@ export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): Team
       description: b.description,
       status,
       open: () => void s.selectBot(b.name),
-      line: teamLine({ status, turn: chat?.turn, asks: mine, jobs: (opts.jobs ?? []).filter((j) => j.bot === b.name), error: chat?.lastTurn?.error, pausedSince: opts.pausedSince ?? null }),
+      line: teamLine({ status, turn: chat?.turn, asks: mine, jobs: (opts.jobs ?? []).filter((j) => j.bot === b.name), error: chat?.lastTurn?.error, pausedSince: opts.pausedSince ?? null, pausedAlone: opts.pausedMembers?.[b.name] ?? null }),
       ...(status === "needs" && newest ? { look: () => void s.jumpToAsk(newest.bot, newest.item.id) } : {}),
       ...(pinned ? { pinned } : {}),
       ...(b.is_default ? { lead: true } : {}),
@@ -263,6 +267,8 @@ function itemLabel(action: MemberAction): string {
       return t("face.edit");
     case "pause":
       return t("team.menu.pause");
+    case "resume":
+      return t("team.menu.resume");
     case "remove":
       return t("team.menu.remove");
   }
@@ -847,6 +853,28 @@ function ShopTeam({ shop }: { shop: string | null }) {
       setBusy(false);
     }
   };
+  // Pausing one member, or resuming it (the redesign's "Pause or remove one member"): Pause everyone's hold for that member alone, asked
+  // of the runtime with nothing asked of the person first, since it sends, posts, pays and deletes nothing and takes nothing back. Its
+  // asks stay in Needs you, answerable. What the runtime refused is said with the member's name and the runtime's own words, which say
+  // whether anything changed (a change with no answer is read again, never sent again).
+  const pauseOne = async (name: string, displayName: string, paused: boolean) => {
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const order = sharedPause.issueMember(shop);
+      const next = await (paused ? s.teamResumeMember(name) : s.teamPauseMember(name));
+      // An answer older than one already settled is not drawn: it would put back a team without the newer hold.
+      if (sharedPause.settleMember(next, shop, order)) setState({ kind: "ready", value: next });
+      // Resuming one member while Pause everyone is still on does not put it back to work, so the toast must not say it did.
+      sayToast(t(paused ? (next.paused ? "team.pauseOne.resumedHeld" : "team.pauseOne.resumed") : "team.pauseOne.paused", { name: displayName }));
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String((e as { message?: unknown })?.message ?? e);
+      setError(t(paused ? "team.pauseOne.resumeFailed" : "team.pauseOne.failed", { name: displayName, why }));
+    } finally {
+      setBusy(false);
+    }
+  };
   const askRemove = (name: string, displayName: string) => {
     const intent = new RemovalIntent({
       open: () => s.teamRemoval(name),
@@ -882,7 +910,9 @@ function ShopTeam({ shop }: { shop: string | null }) {
   const online = s.conn === "open";
   // The members the team's state lists: a tile that is not one of them (a standalone profile) is on the page but not on the team.
   const listed = state.kind === "ready" ? state.value.members : [];
-  const drawnRows = teamRows(s, { jobs, pausedSince });
+  // Who the owner paused alone: absent where the runtime cannot pause one member, and then each Pause is drawn with that reason.
+  const pausedMembers = state.kind === "ready" ? state.value.pausedMembers : undefined;
+  const drawnRows = teamRows(s, { jobs, pausedSince, pausedMembers });
   // The names the tiles use: the removal's question, and the toast and Undo after it, call a member as its tile does, so of two members
   // called Nok the question names "Nok · Books" and not a Nok that could be either. The approval still names the member by its id
   // (CodeRabbit, 5 Dec 2026).
@@ -895,7 +925,11 @@ function ShopTeam({ shop }: { shop: string | null }) {
       menu: memberMenu({
         own,
         look: r.name !== BUDDY && !helped ? () => openLook(r.name) : null,
-        pause: !lead && !helped,
+        pause: lead || helped ? null : {
+          paused: pausedMembers?.[r.name] !== undefined,
+          // Only a member the team lists can be paused alone: a tile that is not on the team (a standalone profile) is not the runtime's to hold.
+          run: pausedMembers && listed.includes(r.name) ? () => void pauseOne(r.name, tileName(r, twice), pausedMembers[r.name] !== undefined) : null,
+        },
         remove: removable({ templates, lead, name: r.name, members: listed }) ? () => askRemove(r.name, tileName(r, twice)) : null,
         offline: !online,
       }),
