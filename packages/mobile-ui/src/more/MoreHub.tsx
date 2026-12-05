@@ -1,0 +1,268 @@
+// More, the shell's third tab (item 339, Gate G2 in docs/decisions/2026-12-05-mobile-redesign.md; the owner's reference
+// 3df2ec7c): a two-column bento grid of rounded tiles (three or four columns on a tablet), each a title at its top left and an
+// icon at its bottom left in a member's `--face-*-wear` hue (item 335a), and under the grid one line that says a tile can be held
+// to pin it to the tab bar.
+//
+// The grid holds only what exists now. A tile whose item is not built, or that this person may not use, is not given to it by the
+// host, so it is left out, never greyed. A tile opens its page; it never reaches a Mac. Pinning is a person's own shortcut:
+//
+// - a long press on a tile pins it (or unpins it), kept in the preferences store as `pinnedTabs`;
+// - the same is a button of the tile's own menu ("Pin to tab bar"), which the keyboard (Tab to the tile's options, or the menu
+//   key on the tile) and a screen reader reach, since a long press cannot be done without a finger;
+// - at most two are pinned, and a third asks which of the two to replace, in a dialog that takes the focus.
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { keepTab } from "../frame/AskSheet";
+import { DotsIcon, PinIcon } from "../frame/icons";
+import { isPinnableTab, type PinnableTab } from "../prefsSchema";
+import { fill, type MoreWords } from "../strings/frame";
+import { replaceTab, toggleTab } from "./pins";
+import { usePrefs } from "./usePrefs";
+import "./more.css";
+
+/** The members' hues a tile's icon wears (`--face-<hue>-wear`, item 335a). Never the working blue: blue means Working only. */
+export type Hue = "mali" | "kit" | "nok" | "ploy" | "arm" | "t1" | "t2";
+
+export interface MoreTile {
+  /** The id the tab is pinned by: one of the store's pinnable tabs (`needs`, `machines`, `shops`). */
+  id: PinnableTab;
+  title: string;
+  hue: Hue;
+  icon: ReactNode;
+  /** What waits (Needs you's count), in the corner and in the tile's name for a screen reader. */
+  badge?: number;
+  /** The tile's name for a screen reader, where its title alone would not say enough (a count). */
+  name?: string;
+  open: () => void;
+}
+
+/** How long a finger rests on a tile before it counts as a long press, in milliseconds. */
+export const HOLD_MS = 500;
+/** How far a finger may drift while it rests, in CSS pixels, before it is a scroll and not a hold. */
+const DRIFT_PX = 10;
+
+export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly MoreTile[] }) {
+  const { prefs, update } = usePrefs();
+  const known = new Set<string>(tiles.map((t) => t.id));
+  // Pins this host cannot open are not counted, as the tab bar leaves them out.
+  const pinned = prefs.pinnedTabs.filter((id) => known.has(id));
+  const [menu, setMenu] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState<PinnableTab | null>(null);
+  const [said, setSaid] = useState("");
+  const held = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+  const fired = useRef(false);
+  const back = useRef<HTMLElement | null>(null);
+  const titleId = useId();
+  const dialog = useRef<HTMLDivElement>(null);
+  const byId = new Map(tiles.map((t) => [t.id, t] as const));
+
+  const save = (tabs: readonly string[]) => update({ pinnedTabs: tabs.filter(isPinnableTab) });
+  const toggle = (tile: MoreTile) => {
+    const next = toggleTab(pinned, tile.id);
+    if (next.kind === "choose") {
+      back.current = document.activeElement as HTMLElement | null;
+      setChoosing(tile.id);
+      return;
+    }
+    save(next.tabs);
+    setSaid(fill(next.kind === "pinned" ? words.pinned : words.unpinned, { name: tile.title }));
+  };
+  const replace = (out: PinnableTab) => {
+    if (!choosing) return;
+    const tile = byId.get(choosing);
+    save(replaceTab(pinned, out, choosing));
+    if (tile) setSaid(fill(words.pinned, { name: tile.title }));
+    setChoosing(null);
+  };
+
+  const rest = () => {
+    if (held.current) clearTimeout(held.current.timer);
+    held.current = null;
+  };
+  useEffect(() => rest, []);
+  // The picker takes the focus, and gives it back to where the person was when it goes.
+  useEffect(() => {
+    if (choosing) dialog.current?.querySelector<HTMLElement>("button")?.focus();
+    else if (back.current) {
+      back.current.focus();
+      back.current = null;
+    }
+  }, [choosing]);
+  // A tap outside an open menu closes it, as does Escape (below).
+  useEffect(() => {
+    if (menu === null) return;
+    const away = (e: Event) => {
+      if (!(e.target instanceof Element) || !e.target.closest("[data-menu-of]")) setMenu(null);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [menu]);
+
+  const press = (tile: MoreTile) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      fired.current = false;
+      rest();
+      const timer = setTimeout(() => {
+        held.current = null;
+        fired.current = true;
+        toggle(tile);
+      }, HOLD_MS);
+      held.current = { timer, x: e.clientX, y: e.clientY };
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const at = held.current;
+      if (at && Math.hypot(e.clientX - at.x, e.clientY - at.y) > DRIFT_PX) rest();
+    },
+    onPointerUp: rest,
+    onPointerCancel: rest,
+    onPointerLeave: rest,
+    // A hold that pinned is not also a tap: the page must not open under the finger that just pinned it.
+    onClick: (e: MouseEvent) => {
+      if (fired.current) {
+        fired.current = false;
+        e.preventDefault();
+        return;
+      }
+      tile.open();
+    },
+    onContextMenu: (e: MouseEvent) => {
+      // The menu key, Shift+F10 and a right click open the tile's own menu; a long press on a phone must not open the system's.
+      e.preventDefault();
+      if (!fired.current) setMenu(tile.id);
+    },
+  });
+
+  return (
+    <div className="pf-scroll">
+      <div className="pf-page mh-page">
+        <ul className="mh-grid" data-testid="more-grid" inert={choosing !== null || undefined}>
+          {tiles.map((tile) => {
+            const on = pinned.includes(tile.id);
+            const open = menu === tile.id;
+            return (
+              <li key={tile.id} className="mh-cell" data-menu-of={tile.id} data-hue={tile.hue}>
+                {/* The tile is a card, not a button: the button that opens it holds its title and spreads over the whole card (more.css),
+                    and the tile's own menu button sits in the card's foot, so no button lies over another. */}
+                <div className="mh-tile">
+                  <button
+                    type="button"
+                    className="mh-open"
+                    data-testid={`more-tile-${tile.id}`}
+                    data-pinned={on || undefined}
+                    aria-label={tile.name}
+                    {...press(tile)}
+                    onKeyDown={(e: KeyboardEvent) => {
+                      fired.current = false;
+                      if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                        e.preventDefault();
+                        setMenu(tile.id);
+                      }
+                    }}
+                  >
+                    <span className="mh-title">{tile.title}</span>
+                    {tile.badge ? (
+                      <span className="mh-badge" aria-hidden="true">
+                        {tile.badge}
+                      </span>
+                    ) : null}
+                  </button>
+                  <div className="mh-foot">
+                    <span className="mh-icon" aria-hidden="true">
+                      {tile.icon}
+                    </span>
+                    {on && (
+                      <span className="mh-pin" aria-hidden="true">
+                        <PinIcon />
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="mh-more"
+                      aria-label={fill(words.options, { name: tile.title })}
+                      aria-haspopup="menu"
+                      aria-expanded={open}
+                      data-testid={`more-options-${tile.id}`}
+                      onClick={() => setMenu(open ? null : tile.id)}
+                    >
+                      <DotsIcon />
+                    </button>
+                  </div>
+                </div>
+                {open && (
+                  <ul
+                    className="mh-menu"
+                    role="menu"
+                    aria-label={tile.title}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.stopPropagation();
+                        setMenu(null);
+                        e.currentTarget.parentElement?.querySelector<HTMLElement>(".mh-more")?.focus();
+                      }
+                    }}
+                  >
+                    <li role="none">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="mh-item"
+                        data-testid={`more-pin-${tile.id}`}
+                        ref={(el) => el?.focus()}
+                        onClick={() => {
+                          setMenu(null);
+                          toggle(tile);
+                        }}
+                      >
+                        {on ? words.unpin : words.pin}
+                      </button>
+                    </li>
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        <p className="mh-hint" data-testid="more-hint" inert={choosing !== null || undefined}>
+          {words.hint}
+        </p>
+        <p className="k-vh" role="status" data-testid="more-said">
+          {said}
+        </p>
+        {choosing && (
+          <div className="mh-scrim" onClick={() => setChoosing(null)}>
+            <div
+              ref={dialog}
+              className="mh-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={titleId}
+              data-testid="more-replace"
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  setChoosing(null);
+                } else keepTab(e, dialog.current);
+              }}
+            >
+              <h2 id={titleId} className="mh-dialog-title">
+                {words.replaceTitle}
+              </h2>
+              {pinned.map((id) => {
+                const tile = byId.get(id as PinnableTab);
+                return tile ? (
+                  <button key={id} type="button" className="mh-choice" data-testid={`more-replace-${id}`} onClick={() => replace(tile.id)}>
+                    {fill(words.replaceWith, { name: tile.title })}
+                  </button>
+                ) : null;
+              })}
+              <button type="button" className="mh-choice mh-cancel" data-testid="more-replace-cancel" onClick={() => setChoosing(null)}>
+                {words.cancel}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
