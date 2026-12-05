@@ -159,7 +159,12 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
   /// asked for: they may have scrolled while it came.
   const putOlder = useCallback((page: Pager) => {
     const at = scroller.current;
-    anchor.current = at ? { height: at.scrollHeight, top: at.scrollTop } : null;
+    // A place is kept only when the page adds messages above the held ones. An empty page (every segment left was removed)
+    // changes no dependency of the layout effect, so a place kept for it would be used by the next send and move the
+    // reader up the thread instead of leaving them at the newest message.
+    const held = new Set((pagerNow.current?.messages ?? []).map((one) => one.key));
+    const adds = page.messages.some((one) => !held.has(one.key));
+    anchor.current = at && adds ? { height: at.scrollHeight, top: at.scrollTop } : null;
     // Earlier messages go above whatever is held now, a message sent meanwhile included.
     setPager((current) => {
       if (!current) return page;
@@ -403,7 +408,14 @@ function PassOn({ s, api, ask, live, onPassedOn }: { s: AppStrings; api: PilotAp
     }
     setState("busy");
     try {
-      const answer = await api.webPassOn({ shop: ask.shop.id, requestId: ask.approval.record.request.id, note: trimmed });
+      const post = () => api.webPassOn({ shop: ask.shop.id, requestId: ask.approval.record.request.id, note: trimmed });
+      let answer = await post();
+      // An ended workspace session is opened again once, as the companion's reads and the approvals listing do, and the note
+      // is posted again. A 401 means the note was not accepted, so posting it again cannot send it twice.
+      if (answer.status === 401 && (answer.body as { error?: unknown } | null)?.error !== "signed_out") {
+        await api.webShops();
+        answer = await post();
+      }
       if (answer.status === 200) {
         setState("done");
         onPassedOn();

@@ -398,3 +398,68 @@ describe("what review of #520 found, round 5", () => {
     expect(within(card).queryByRole("button")).toBeNull();
   });
 });
+
+describe("what review of #520 found, round 7", () => {
+  it("keeps no place for an older page that adds nothing, so the next send leaves the reader at the newest message", async () => {
+    const removed: string[] = [];
+    // The send never answers, so the layout effect that its pending entry starts is the one looked at: an answer would run it again.
+    const segment = Array.from({ length: 60 }, (_, i) => ({ id: `m${i + 1}`, from: i % 2 ? "buddy" : "owner", text: `t ${i + 1}`, at: new Date(NOW - (40 - i) * 60_000).toISOString() }));
+    const { api, needs } = await world({
+      webCompanionSend: () => new Promise(() => {}),
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-b", segment: 2 }, earlier: [{ id: "cht-a", segment: 1 }] } }),
+      webChatThread: async (_shop, id, page) => {
+        // The earlier segment was removed since the companion was read, so scrolling up finds nothing to add.
+        if (id === "cht-a") return (removed.push(id), { status: 404, body: {} });
+        const end = page?.before ? segment.findIndex((one) => one.id === page.before) : segment.length;
+        const start = Math.max(0, end - (page?.limit ?? 50));
+        return { status: 200, body: { messages: segment.slice(start, end), next: start > 0 ? segment[start]!.id : null } };
+      },
+    });
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(5000);
+    try {
+      show(api, needs);
+      await screen.findAllByTestId("companion-earlier");
+      const scroller = screen.getByTestId("companion-scroll");
+      // Two older reads take the live segment's 60 messages, and the third finds only the removed segment, which adds nothing.
+      for (let i = 0; i < 4 && removed.length === 0; i += 1) {
+        await act(async () => {
+          fireEvent.scroll(scroller, { target: { scrollTop: 0 } });
+        });
+        await waitFor(() => expect(screen.queryByTestId("companion-earlier")?.getAttribute("aria-busy") ?? null).toBeNull());
+      }
+      expect(removed).toEqual(["cht-a"]);
+      await waitFor(() => expect(screen.queryByTestId("companion-earlier")).toBeNull());
+      scroller.scrollTop = 0;
+      fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+      });
+      expect(scroller.scrollTop).toBe(5000);
+    } finally {
+      height.mockRestore();
+    }
+  });
+
+  it("opens an ended workspace session again once before it posts a pass-on note again", async () => {
+    const { api, needs, passOn } = await world();
+    const calls: string[] = [];
+    let ended = true;
+    const shops = vi.fn(async () => (calls.push("shops"), (ended = false), { signedIn: true, shops: PRACTICE_SHOPS }) as never);
+    const flaky: PilotApi = {
+      ...api,
+      webShops: shops,
+      webPassOn: async (input) => {
+        calls.push("pass");
+        return ended ? { status: 401, body: { error: "session_ended" } } : passOn(input);
+      },
+    };
+    show(flaky, needs);
+    const form = (await screen.findAllByTestId("companion-pass-on"))[0]!;
+    fireEvent.change(within(form).getByLabelText(s.companion.passOnNote("Lek")), { target: { value: "Please look." } });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: s.companion.passOn("Lek") }));
+    });
+    expect(await screen.findByTestId("companion-passed")).toBeTruthy();
+    expect(calls).toEqual(["pass", "shops", "pass"]);
+  });
+});
