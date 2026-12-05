@@ -183,3 +183,15 @@ describe("an ask's sheet", () => {
     expect(answers(sent)).toEqual([]);
   });
 });
+
+describe("reselecting the Manut tab", () => {
+  it("leaves the chat that is open as the root", async () => {
+    show();
+    await dismissSheet();
+    fireEvent.click(screen.getByTestId("shell-tab-manut"));
+    await waitFor(() => expect(title()).toBe("Shop launch plan"));
+    fireEvent.click(screen.getByTestId("shell-tab-manut"));
+    expect(title()).toBe("Shop launch plan");
+    expect(current()).toBe("manut");
+  });
+});

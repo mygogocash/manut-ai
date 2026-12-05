@@ -137,18 +137,17 @@ describe("shortcuts", () => {
     keyCode: o.keyCode,
   });
 
-  it("⌘N opens the + menu; ⌘⇧] and ⌘⇧[ move between sessions (Ctrl elsewhere)", () => {
-    expect(shortcutFor(k("n", { meta: true }), true)).toEqual({ kind: "new-session" });
-    expect(shortcutFor(k("n", { ctrl: true }), false)).toEqual({ kind: "new-session" });
-    expect(shortcutFor(k("n", { ctrl: true }), true)).toBeNull();
-    // ⌘T opens it too on macOS, like a new tab; Ctrl+T elsewhere stays the program's (a terminal's transpose)
-    expect(shortcutFor(k("t", { meta: true }), true)).toEqual({ kind: "new-session" });
-    expect(shortcutFor(k("T", { meta: true }), true)).toEqual({ kind: "new-session" });
+  it("⌘⇧N opens the + menu, and ⌘N is a new chat instead (item 301); ⌘⇧] and ⌘⇧[ move between sessions (Ctrl elsewhere)", () => {
+    expect(shortcutFor(k("n", { meta: true, shift: true }), true)).toEqual({ kind: "new-session" });
+    expect(shortcutFor(k("n", { ctrl: true, shift: true }), false)).toEqual({ kind: "new-session" });
+    expect(shortcutFor(k("n", { ctrl: true, shift: true }), true)).toBeNull();
+    expect(shortcutFor(k("n", { meta: true }), true)).toEqual({ kind: "new-chat" });
+    // ⌘T is no key now, and Ctrl+T elsewhere stays the program's (a terminal's transpose)
+    expect(shortcutFor(k("t", { meta: true }), true)).toBeNull();
     expect(shortcutFor(k("t", { ctrl: true }), false)).toBeNull();
-    expect(shortcutFor(k("t", { meta: true, shift: true }), true)).toBeNull();
-    // the Korean layout: the key that stands where T / N do
-    expect(shortcutFor(k("ㅅ", { meta: true, code: "KeyT" }), true)).toEqual({ kind: "new-session" });
-    expect(shortcutFor(k("ㅜ", { meta: true, code: "KeyN" }), true)).toEqual({ kind: "new-session" });
+    // the Korean layout: the key that stands where N does
+    expect(shortcutFor(k("ㅜ", { meta: true, shift: true, code: "KeyN" }), true)).toEqual({ kind: "new-session" });
+    expect(shortcutFor(k("ㅜ", { meta: true, code: "KeyN" }), true)).toEqual({ kind: "new-chat" });
     expect(shortcutFor(k("ㅅ", { meta: true, code: "KeyS" }), true)).toBeNull();
     // ⇧ turns ] into } on a US layout; the physical key decides
     expect(shortcutFor(k("}", { meta: true, shift: true, code: "BracketRight" }), true)).toEqual({ kind: "session", step: 1 });

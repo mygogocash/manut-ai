@@ -41,6 +41,10 @@ describe("Add context: a mention, an action, a folder", () => {
     expect(addAt("", 0)).toEqual({ text: "@", caret: 1 });
     expect(addAt("ask", 3)).toEqual({ text: "ask @", caret: 5 });
     expect(addAt("ask ", 4)).toEqual({ text: "ask @", caret: 5 });
+    // the Skills row (item 324): a $ the same way, mid-text too, so the skill list opens as when it is typed
+    expect(addAt("", 0, "$")).toEqual({ text: "$", caret: 1 });
+    expect(addAt("use  today", 4, "$")).toEqual({ text: "use $ today", caret: 5 });
+    expect(addAt("use", 3, "$")).toEqual({ text: "use $", caret: 5 });
   });
 
   it("puts an action picked from the + in front of what was typed", () => {

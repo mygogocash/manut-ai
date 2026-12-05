@@ -1,0 +1,86 @@
+// The words of every kept message, found by History's search (item 302). A thread's messages are read once, kept lowercased in
+// this index with a stamp of how the thread looked then, and read again only when its row says it changed (a new last-activity
+// time or message count). So the first search of a session reads each chat once, at a bounded number at a time, and every later
+// keystroke scans memory only. Measured in messageIndex.test.ts: 3,000 chats of 20 messages are searched in a few tens of
+// milliseconds, which is why a plain scan of the index is enough and no inverted index is built.
+
+/** One kept message as the index holds it. */
+export interface IndexedMessage {
+  id: string;
+  text: string;
+  /** `text` lowercased once, so a keystroke does not lowercase every message again */
+  lower: string;
+}
+
+/** Where a search found a chat: the first message that holds the words, and the line of it that does. */
+export interface MessageHit {
+  /** the message's id, which the chat is opened at */
+  id: string;
+  /** the matching line, cut around the words when it is long */
+  line: string;
+}
+
+/** How many characters of a long line are shown, with the words about a third of the way in. */
+const LINE_MAX = 120;
+
+/** The line of `text` that holds the lowercased `q` at `at`, cut to a readable length around it. */
+export function lineAround(text: string, at: number, qLen: number): string {
+  const start = text.lastIndexOf("\n", at - 1) + 1;
+  const nl = text.indexOf("\n", at);
+  const line = text.slice(start, nl === -1 ? text.length : nl);
+  if (line.length <= LINE_MAX) return line.trim();
+  const from = Math.max(0, at - start - Math.floor(LINE_MAX / 3));
+  const to = Math.min(line.length, from + LINE_MAX);
+  // a cut that ends inside the words would hide them; the window always holds them, as qLen is under the window
+  const keep = Math.max(to, Math.min(line.length, at - start + qLen));
+  return `${from > 0 ? "…" : ""}${line.slice(from, keep).trim()}${keep < line.length ? "…" : ""}`;
+}
+
+/** What a thread looked like when it was read: a change in either means its messages are read again. */
+export const stampOf = (row: { last?: number; started_at: number; message_count: number }): string => `${row.last ?? row.started_at}:${row.message_count}`;
+
+export class MessageIndex {
+  private docs = new Map<string, { stamp: string; msgs: IndexedMessage[] }>();
+
+  /** Keeps `messages` of chat `key` as they were at `stamp`. Messages with no words (a file only) are not kept. */
+  set(key: string, stamp: string, messages: readonly { id?: string; text: string }[]): void {
+    const msgs: IndexedMessage[] = [];
+    messages.forEach((m, i) => {
+      if (m.text.trim()) msgs.push({ id: m.id ?? `#${i}`, text: m.text, lower: m.text.toLowerCase() });
+    });
+    this.docs.set(key, { stamp, msgs });
+  }
+
+  /** Whether chat `key` is held as it stands at `stamp`. */
+  fresh(key: string, stamp: string): boolean {
+    return this.docs.get(key)?.stamp === stamp;
+  }
+
+  /** Forgets every chat not in `keep` (a removed chat's words must not be found). */
+  retain(keep: ReadonlySet<string>): void {
+    for (const k of this.docs.keys()) if (!keep.has(k)) this.docs.delete(k);
+  }
+
+  get size(): number {
+    return this.docs.size;
+  }
+
+  /** The chats among `keys` with a message that holds `query` (any case, the spaces around it ignored), each with its first match.
+   *  An empty query finds nothing: the page lists everything then, without a line under any row. */
+  search(query: string, keys: Iterable<string>): Map<string, MessageHit> {
+    const q = query.trim().toLowerCase();
+    const out = new Map<string, MessageHit>();
+    if (!q) return out;
+    for (const key of keys) {
+      const doc = this.docs.get(key);
+      if (!doc) continue;
+      for (const m of doc.msgs) {
+        const at = m.lower.indexOf(q);
+        if (at === -1) continue;
+        out.set(key, { id: m.id, line: lineAround(m.text, at, q.length) });
+        break;
+      }
+    }
+    return out;
+  }
+}

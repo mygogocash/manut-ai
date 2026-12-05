@@ -54,13 +54,15 @@ function recording(backend: MacBackend, sent: Message[], hold?: { when: (message
 const ANSWERING = new Set(["allow", "reply", "stop", "start", "send"]);
 const answers = (sent: readonly Message[]) => sent.filter((message) => ANSWERING.has(String(message.t)));
 
-function show(options: { machines?: number; relay?: "on" | "off"; hold?: { when: (message: Message) => boolean; until: Promise<void> } } = {}) {
+function show(options: { machines?: number; relay?: "on" | "off"; unreachable?: boolean; hold?: { when: (message: Message) => boolean; until: Promise<void> } } = {}) {
   // Only the date is faked: the pretend Mac's timers and the page's waits are real.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
   const pretend: PracticeBackend = practiceBackend({ paired: true, machines: options.machines ?? 1, ...(options.relay ? { relay: options.relay } : {}) });
   const sent: Message[] = [];
-  const backend = recording(answerOnly(pretend), sent, options.hold);
+  const reached = recording(answerOnly(pretend), sent, options.hold);
+  // A phone that is online while its Mac does not answer: the connect itself ends "lost".
+  const backend: MacBackend = options.unreachable ? { ...reached, connect: async () => ({ ok: false, end: { why: "lost" } }) } : reached;
   const view = render(<PhoneFrame s={s} words={phoneWords} backend={backend} practice={pretend} />);
   return { sent, pretend, view };
 }
@@ -529,14 +531,24 @@ describe("two Macs", () => {
 
 describe("when the Mac cannot be reached", () => {
   it("opens on Manut's page with the Mac's own words for why, and does not say that nothing needs the person", async () => {
-    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-    show();
+    show({ unreachable: true });
     expect(await screen.findByTestId("phone-note-down")).toBeTruthy();
     expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.manut"]);
     expect(screen.getByTestId("phone-note-down").textContent).toContain(m.down("lost", null));
     expect(screen.queryByText(f["phone.allClear"])).toBeNull();
     expect(screen.queryByText(m.noChatsBody)).toBeNull();
     // nothing waits to be sent: an answer needs the Mac's own fresh challenge, so there is none to queue
+    expect(screen.queryByTestId("phone-sheet")).toBeNull();
+  });
+
+  it("a phone that opens offline says so at once, without trying the Mac, and still never says that nothing needs the person", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    show();
+    expect(await screen.findByTestId("phone-note-down")).toBeTruthy();
+    expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.manut"]);
+    expect(screen.getByTestId("phone-note-down").textContent).toContain(m.down("offline", null));
+    expect(screen.queryByText(f["phone.allClear"])).toBeNull();
+    expect(screen.queryByText(m.noChatsBody)).toBeNull();
     expect(screen.queryByTestId("phone-sheet")).toBeNull();
   });
 

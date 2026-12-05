@@ -108,8 +108,6 @@ function manutPage(chats: readonly PhoneChat[]): Page {
   return chat ? { kind: "chat", place: placeOf(chat) } : { kind: "manut" };
 }
 
-const samePage = (a: Page, b: Page): boolean => (a.kind === "chat" && b.kind === "chat" ? samePlace(a.place, b.place) : a.kind === b.kind);
-
 export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = Date.now, bar, unpaired }: FrameProps) {
   const m = s.mac;
   const f = words.frame;
@@ -240,8 +238,10 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     const target: Page | undefined =
       tab === "home" ? { kind: "home" } : tab === "more" ? { kind: "more" } : tab === "manut" ? manutPage(chats) : PINNABLE[tab.slice(4)];
     if (!target) return;
-    // The tab the person is on takes them back to its root, as a tab bar does; the root itself is left as it is.
-    if (stack && samePage(stack[0], target)) {
+    // The tab the person is on takes them back to its root, as a tab bar does; the root itself is left as it is. The tab is read
+    // from the root, not by resolving Manut's page again: a chat that arrived since would otherwise look like another page and
+    // replace the open root, throwing away what was stacked above it.
+    if (stack && tabOf(stack[0], pinnedIds) === tab) {
       if (stack.length > 1) moveTo(rootOf(stack[0]));
       return;
     }
