@@ -37,7 +37,7 @@ describe("the shell's stylesheet", () => {
     expect(rule(".ps-tab")["min-height"]).toBe("44px");
     expect(rule(".ps-practice-exit")["min-height"]).toBe("44px");
     expect(rule(".pf-shell")["--ps-round"]).toBe("44px");
-    expect(rule(".pf .ui-ib.k-icon.ps-round")).toMatchObject({ width: "var(--ps-round)", height: "var(--ps-round)" });
+    expect(rule(".pf .ui-ib.k-icon.ps-round")).toMatchObject({ width: "44px", height: "44px" });
   });
 
   it("keeps each edge clear of its safe area", () => {

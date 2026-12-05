@@ -58,8 +58,9 @@
 }
 /* A round glass button: the kit's icon button, 44 points, on the shared glass. */
 .pf .ui-ib.k-icon.ps-round {
-  width: var(--ps-round);
-  height: var(--ps-round);
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
   border: 1px solid var(--glass-border);
   border-radius: 50%;
   background: var(--glass-bg);
@@ -221,8 +222,16 @@
 /* ---- what the person asked of their phone -------------------------------------------------------------------------- */
 /* Less transparency: solid surfaces and no blur (the --glass-* tokens turn solid too, app.css). */
 @media (prefers-reduced-transparency: reduce) {
-  .pf .ui-ib.k-icon.ps-round,
-  .ps-practice,
+  .pf .ui-ib.k-icon.ps-round {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--aui-overlay);
+  }
+  .ps-practice {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--aui-overlay);
+  }
   .ps-tab-list {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
