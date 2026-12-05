@@ -3,7 +3,7 @@
 // which re-exports every name here, so a UI node still imports the view model from the store alone.
 import type { BridgeStatus } from "../lib/bridge";
 import type { Lang } from "../i18n";
-import type { FlowState } from "../onboarding/flow";
+import type { FirstHello, FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
 import type { ThemeId } from "../theme/themes";
 import type { FacePick } from "@manut/faces";
@@ -514,6 +514,8 @@ export interface Ui {
   /** The first-run setup while it fills the window (src/onboarding), or null. `view` stays where the app will be when
    *  the setup ends, which is Home. */
   firstRun: FlowState | null;
+  /** The first chat's hello, shown once after a first run (src/onboarding/flow.ts `FirstHello`), or null. */
+  hello: FirstHello | null;
 }
 
 export interface FocusAsk {

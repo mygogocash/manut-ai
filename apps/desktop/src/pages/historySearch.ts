@@ -34,7 +34,9 @@ export async function fillIndex(
     if (index.fresh(key, stamp)) continue;
     const open = chats[threadKey(e.bot, e.row.thread)];
     // a chat that still has older pages holds only part of the thread: it is read whole instead
-    if (open?.loaded && !open.older) {
+    // and one that holds fewer messages than its row counts is behind it (a reconnect re-reads the rows, not the thread chats, so another
+    // client's messages sent meanwhile are missing): it is read again, or they would stay unsearchable under the new stamp
+    if (open?.loaded && !open.older && open.messages.length >= e.row.message_count) {
       index.set(key, stamp, open.messages);
       continue;
     }
