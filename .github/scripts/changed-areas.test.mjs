@@ -1,7 +1,7 @@
 // Tests for changed-areas.mjs, run by `node --test` (the root `pnpm test` does, and CI's first job). A wrong answer
 // here would skip a check without anyone seeing, so the rules that keep the skipping safe are each pinned.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -548,6 +548,44 @@ describe("Depot runner assignments (ticket 490)", () => {
     return block;
   };
   const runner = (text) => /\n {4}runs-on: ([^\n]+)/.exec(text)?.[1];
+  const restoresCache = (steps) => /\buses:\s*["']?(?:actions\/cache(?:\/(?:restore|save))?@|Swatinem\/rust-cache@|\.\/\.github\/actions\/setup-workspace\b)|^\s+cache:/mi.test(steps);
+  const secretCacheJobsOnDepot = (text) => {
+    // Ignore comments and inspect each job separately so a cache in another job cannot taint a secret-only job.
+    const jobs = text.replace(/^\s*#.*$/gm, "").split("\njobs:\n")[1] ?? "";
+    return jobs.split(/\n(?= {2}[\w-]+:\n)/).flatMap((block) => {
+      const [header, steps = ""] = block.split(/\n {4}steps:\s*\n/);
+      const secrets = [...steps.matchAll(/\bsecrets\.([\w]+)/gi)].map((match) => match[1].toUpperCase());
+      // The header includes matrix labels as well as runs-on, so a matrix cannot hide a Depot runner.
+      return secrets.some((name) => name !== "GITHUB_TOKEN") && restoresCache(steps) && /\bdepot-/.test(header)
+        ? [/^\s*([\w-]+):/.exec(block)[1]] : [];
+    });
+  };
+
+  it("keeps every job with a non-GITHUB_TOKEN secret and a cache restore off Depot's repository-wide cache", () => {
+    const unsafe = readdirSync(join(root, ".github/workflows")).filter((name) => name.endsWith(".yml"))
+      .flatMap((name) => secretCacheJobsOnDepot(readFileSync(join(root, ".github/workflows", name), "utf8"))
+        .map((job) => `${name}: ${job}`));
+    assert.deepEqual(unsafe, [], "Secrets plus cache restores must use GitHub's branch-scoped cache (ticket 490).");
+  });
+
+  it("recognises all guarded cache paths, direct and matrix runners, and the GITHUB_TOKEN exception", () => {
+    const example = (runner, steps) => `\njobs:\n  guarded:\n${runner}\n    steps:\n${steps}\n`;
+    const secret = "      - run: sign\n        env:\n          KEY: ${{ secrets.SIGNING_KEY }}";
+    const depot = "    runs-on: depot-ubuntu-24.04";
+    for (const cache of [
+      "      - uses: actions/cache@v5",
+      "      - uses: actions/cache/restore@v5",
+      "      - uses: Swatinem/rust-cache@v2",
+      "      - uses: ./.github/actions/setup-workspace",
+      "      - uses: pnpm/action-setup@v6\n        with:\n          cache: true",
+    ]) {
+      assert.deepEqual(secretCacheJobsOnDepot(example(depot, `${cache}\n${secret}`)), ["guarded"], cache);
+      assert.deepEqual(secretCacheJobsOnDepot(example("    runs-on: ubuntu-latest", `${cache}\n${secret}`)), [], cache);
+      assert.deepEqual(secretCacheJobsOnDepot(example(depot, `${cache}\n${secret.replace("SIGNING_KEY", "GITHUB_TOKEN")}`)), [], cache);
+      assert.deepEqual(secretCacheJobsOnDepot(example(depot, `${secret}\n  cached:\n${depot}\n    steps:\n${cache}`)), [], cache);
+    }
+    assert.deepEqual(secretCacheJobsOnDepot(example("    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [macos-latest, depot-macos-latest]", `      - uses: Swatinem/rust-cache@v2\n${secret}`)), ["guarded"]);
+  });
 
   it("gives the short CI jobs two CPUs and the test jobs four, with the Rust matrix choosing its own runner", () => {
     const ci = workflow("ci");
@@ -573,17 +611,21 @@ describe("Depot runner assignments (ticket 490)", () => {
     ]);
   });
 
-  it("moves the automation and nightly jobs while retaining Ubuntu 22.04 for AppImage and GitHub for Windows", () => {
-    for (const name of ["deploy-dev", "promote-alpha"]) {
-      assert.deepEqual([...workflow(name).matchAll(/runs-on: ([^\n]+)/g)].map((m) => m[1]), ["depot-ubuntu-24.04"], name);
-    }
+  it("keeps cache-free automation on Depot and secret-holding cached jobs on GitHub", () => {
+    assert.equal(runner(job(workflow("deploy-dev"), "deploy")), "ubuntu-latest");
+    const promote = job(workflow("promote-alpha"), "promote");
+    assert.equal(runner(promote), "depot-ubuntu-24.04");
+    assert.equal(restoresCache(promote), false, "promote restores no cache");
     const nightly = workflow("nightly-desktop");
-    for (const name of ["decide", "feed"]) assert.equal(runner(job(nightly, name)), "depot-ubuntu-24.04", name);
+    for (const name of ["decide", "feed"]) {
+      assert.equal(runner(job(nightly, name)), "depot-ubuntu-24.04", name);
+      assert.equal(restoresCache(job(nightly, name)), false, `${name} restores no cache`);
+    }
     assert.equal(runner(job(nightly, "build")), "${{ matrix.os }}");
     assert.deepEqual([...job(nightly, "build").matchAll(/- label: ([^\n]+)\n {12}os: ([^\n]+)/g)].map((m) => [m[1], m[2]]), [
-      ["Mac (Apple silicon)", "depot-macos-latest"],
-      ["Mac (Intel)", "depot-macos-latest"],
-      ["Linux", "depot-ubuntu-22.04-4"],
+      ["Mac (Apple silicon)", "macos-latest"],
+      ["Mac (Intel)", "macos-latest"],
+      ["Linux", "ubuntu-22.04"],
       ["Windows", "windows-latest"],
     ]);
   });

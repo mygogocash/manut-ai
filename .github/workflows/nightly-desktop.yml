@@ -54,6 +54,7 @@ env:
 jobs:
   decide:
     name: Did alpha change
+    # This job restores no cache, so it can stay on Depot (#490, 5 Dec 2026).
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -121,19 +122,19 @@ jobs:
       matrix:
         include:
           - label: Mac (Apple silicon)
-            os: depot-macos-latest
+            os: macos-latest
             target: aarch64-apple-darwin
             args: --target aarch64-apple-darwin
             # an ad hoc identity so an Apple silicon Mac can run it at all, as the unsigned stable build does
             extra: ',"bundle":{"macOS":{"signingIdentity":"-"}}'
           - label: Mac (Intel)
-            os: depot-macos-latest
+            os: macos-latest
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
             extra: ',"bundle":{"macOS":{"signingIdentity":"-"}}'
           # Ubuntu 22.04 keeps the AppImage's glibc floor compatible with its current users (ticket 490).
           - label: Linux
-            os: depot-ubuntu-22.04-4
+            os: ubuntu-22.04
             target: ""
             args: --bundles appimage,deb
             extra: ""
@@ -142,6 +143,8 @@ jobs:
             target: ""
             args: --bundles nsis
             extra: ""
+    # Secrets plus cache restores stay on GitHub's branch-scoped cache, as release-desktop.yml does.
+    # Depot Cache is repository-wide, so any branch could poison this signing build's cache (#490, 5 Dec 2026).
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     # The nightly key is a secret of this environment, which only runs of `main` may use, so a branch pushed with its own
@@ -211,6 +214,7 @@ jobs:
     name: Publish the nightly feed
     needs: [decide, build]
     if: ${{ needs.build.result == 'success' }}
+    # This job restores no cache, so it can stay on Depot (#490, 5 Dec 2026).
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 15
     permissions:
