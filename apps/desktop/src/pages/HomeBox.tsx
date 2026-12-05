@@ -42,6 +42,10 @@ export interface HomeBoxProps {
   onSent: (sent: Sent, words: string, stay: boolean) => void;
 }
 
+// How many Home boxes are open: a box that was left mid-check hands its failed words to Drafts only when none is, as an open one
+// reads the draft itself.
+let homesOpen = 0;
+
 export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: HomeBoxProps) {
   const s = useStore();
   const member = route ? s.bots.find((b) => b.name === route.bot) : undefined;
@@ -59,6 +63,8 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
   const going = useRef(false);
   // a send with files is checking them before it hands them here (Composer `onSendingFiles`): its words are not left either
   const checking = useRef(false);
+  // what an unmounted box still does when its check ends (see the cleanup of the effect below)
+  const afterCheck = useRef<(() => void) | null>(null);
   // an error line goes as soon as the person types again
   const typed = useSyncExternalStore(onDraftChange, () => getDraft(HOME_BOX), () => "");
   useEffect(() => setSendError(null), [typed]);
@@ -82,9 +88,27 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       void stashDraft({ text, from: HOME_BOX }).catch(() => undefined);
     };
     const closing = () => keep(true);
-    window.addEventListener("pagehide", closing);
-    return () => {
+    const detach = () => {
       window.removeEventListener("pagehide", closing);
+      afterCheck.current = null;
+    };
+    window.addEventListener("pagehide", closing);
+    homesOpen += 1;
+    return () => {
+      homesOpen -= 1;
+      // A person who left Home while a send was still checking its files has kept nothing in Drafts (the send goes on and may go), so
+      // nothing owns those words if the app then closes or the check ends in a failure. This box stays the owner past its unmount: its
+      // close listener stays until the check ends, and the end of a check that failed, with no Home open to take the words back,
+      // puts them in Drafts as a close would have.
+      if (checking.current) {
+        afterCheck.current = () => {
+          detach();
+          // a send that went has emptied the draft, so only a failed one has words left; another Home open holds them as its own
+          if (homesOpen === 0) keep(false);
+        };
+      } else {
+        detach();
+      }
       // after the box's own cleanup, which puts the text typed before an up-arrow walk back as the draft (Composer.tsx)
       queueMicrotask(() => keep(false));
     };
@@ -149,7 +173,11 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
         sendTitle={t(after === "stay" ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })}
         onSend={(text, _how, key) => go(text, [], key)}
         onSendFiles={(text, files, _how, key) => go(text, files, key)}
-        onSendingFiles={(on) => (checking.current = on)}
+        onSendingFiles={(on) => {
+          checking.current = on;
+          // after the Composer's own failure handling, which has put a failed send's words back as the draft
+          if (!on) queueMicrotask(() => afterCheck.current?.());
+        }}
         onStop={() => undefined}
         tools={
           shown && route ? (
