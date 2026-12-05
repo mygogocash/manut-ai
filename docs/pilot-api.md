@@ -4293,3 +4293,32 @@ feed is not pinged by a chat write: the desktop reads the conversations each tim
 
 **Real answers (item 102l-4).** On in dev since 3 Dec 2026, where they wait only for the owner's key; staging and production
 wait for the owner's go.
+
+## Buddy's hosted allowance (item 304)
+
+Buddy in the desktop app answers, by default, through a free allowance on Manut AI's own model key. It is built and **off**:
+the allowance's size and the prices are the owner's decisions, not made yet (`apps/api/src/buddy-hosted.ts`). The var
+`BUDDY_HOSTED` must be exactly `"on"` and the gateway must have its provider key (`ANTHROPIC_API_KEY`); no environment sets
+the switch. `BUDDY_FREE_ALLOWANCE_SATANG` (a string of digits, whole satang a shop a Bangkok month) sets the allowance; the
+constant of the same name is 0 until the owner sets it, and a value that is not a whole number reads as 0.
+
+**`GET /v1/buddy/hosted`** answers `{ on, allowanceSatang, spentSatang }` with `cache-control: no-store`, so the desktop can
+show the hosted choice as "coming soon" or available. Off, it answers `{ on: false, allowanceSatang: null, spentSatang: null }`
+and reads nothing, not even a session. On, it needs the owner's session (401 without one, 403 `owner_only` for a helper) and
+answers the smaller of the shop's cap and the allowance, and the shop's spend this month in whole satang (rounded up).
+
+**`POST /v1/buddy/hosted/chat`** with `{ system, messages: [{ role: "user" | "assistant", text }] }`: `system` and each text
+are non-empty (at most 16,000 and 20,000 characters), at most 100 messages, the first from the user, no other keys, the body
+at most 256 KB; anything else is 400 `invalid_request`. Off, it answers 404 `{ "error": "not_enabled" }` before the session,
+the body or any store is read. On, it answers `{ "text": "..." }` in one piece: this slice does not stream. The call is one
+call through the model gateway (`docs/model-gateway.md`) on `claude-haiku-5-5` with at most 1,024 output tokens, so the
+gateway holds the worst case before the provider is asked and settles at the provider's own counts. It needs the shop's consent to cloud work, as the shop's own chat does: 403 `consent_required` before the meter is read or the provider asked. Answers: 402
+`{ "error": "allowance_used" }` (the allowance, or the shop's cap, would be passed; nothing is held or sent), 403
+`not_counted_in`, 502 or 503 `provider_error` with `retryable`, 503 `not_configured` or `hosted_unavailable`.
+
+**How the allowance is enforced.** The gateway's cap is one number per shop, so the allowance is a spend check read from the
+same meter and month just before the gateway's own hold: the month's spend, plus holds, plus this call's worst case must be
+within the allowance, else 402 before anything is held. The gateway's hold then guards the shop's cap as always. Two calls
+racing past the check can overshoot the allowance (never the cap) by one call's worst case, a fraction of a satang. The
+allowance counts all of the shop's model spend this month, the team's calls included, since the meter keeps no per-feature
+total. While on, every try counts in `CHAT_LIMITER`; while off nothing does.

@@ -17,7 +17,7 @@ const ASK: RepoAsk = { id: "a".repeat(32), kind: "repo", repo: "shop-site", fold
 
 function draw(step: NewStep, over: Partial<NewProjectViewProps> = {}) {
   return renderToString(
-    <NewProjectView step={step} home={HOME} onPath={noop} onChoose={noop} onMake={noop} onGithub={noop} onName={noop} onPublic={noop} onAsk={noop} onYes={noop} onNo={noop} onChange={noop} onClose={noop} onOpenUrl={noop} {...over} />,
+    <NewProjectView step={step} home={HOME} onPath={noop} onChoose={noop} onMake={noop} onFromGithub={noop} onFromFolder={noop} onUrl={noop} onClone={noop} canClone onGithub={noop} onName={noop} onPublic={noop} onAsk={noop} onYes={noop} onNo={noop} onChange={noop} onClose={noop} onOpenUrl={noop} {...over} />,
   );
 }
 
@@ -34,6 +34,38 @@ describe("the steps", () => {
     expect(words(html)).toContain(t("proj.make"));
     // the home folder itself is not a project
     expect(draw({ at: "form", path: "~/", busy: false, why: null })).toMatch(/<button[^>]*disabled=""[^>]*data-testid="np-make"/);
+  });
+
+  it("the folder step offers an existing project from GitHub only where the host can clone", () => {
+    const form: NewStep = { at: "form", path: "~/", busy: false, why: null };
+    expect(draw(form)).toContain('data-testid="np-from-github"');
+    expect(draw(form, { canClone: false })).not.toContain('data-testid="np-from-github"');
+  });
+
+  it("the clone step: the address, the folder, Clone the project only for an address GitHub could own, and the running clone says so", () => {
+    const step: NewStep = { at: "clone", url: "a/shop-site", path: "~/shop-site", own: false, busy: false, why: null };
+    const html = draw(step);
+    expect(html).toContain('value="a/shop-site"');
+    expect(words(html)).toContain(t("proj.clone"));
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="np-clone-go"/);
+    expect(draw({ ...step, url: "https://evil.example/a/b" })).toMatch(/<button[^>]*disabled=""[^>]*data-testid="np-clone-go"/);
+    expect(words(draw({ ...step, busy: true }))).toContain(t("proj.cloning", { name: "shop-site", secs: 0 }));
+    expect(draw({ ...step, busy: true })).toContain('role="status"');
+    expect(words(draw({ at: "cloned", made: { ...MADE, name: "shop-site" } }))).toContain(t("proj.cloned", { name: "shop-site" }));
+  });
+
+  it("while a clone runs the address and the folder cannot be edited, so the words name the clone that is running", () => {
+    const step: NewStep = { at: "clone", url: "a/shop-site", path: "~/shop-site", own: false, busy: true, why: null };
+    const html = draw(step);
+    expect(html).toMatch(/<input[^>]*disabled=""[^>]*data-testid="np-clone-url"/);
+    expect(html).toMatch(/<input[^>]*disabled=""[^>]*data-testid="np-path"/);
+    expect(draw({ ...step, busy: false })).not.toMatch(/<input[^>]*disabled=""[^>]*data-testid="np-clone-url"/);
+  });
+
+  it("a clone's refusal is said in words, and git's own line is masked", () => {
+    expect(projectWhy("not_github")).toBe(t("proj.why.not_github"));
+    expect(projectWhy("clone_failed:fatal: repository not found")).toBe(t("proj.why.clone_failed", { error: "fatal: repository not found" }));
+    expect(projectWhy("clone_failed:fatal: unable to access https://x:ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/a/b")).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
   });
 
   it("what was made, with Make it on GitHub too beside it and no ask yet", () => {

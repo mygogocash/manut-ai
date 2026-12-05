@@ -66,6 +66,7 @@ import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
 import { PracticeVault, type VaultResult } from "./vault";
 import { AgentBuddy, fileLine, NO_AGENTS, pageKeeping, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
+import { aiChoice, ChoosingBuddy, KeyBuddy, onAiChoice } from "../ownKey";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t } from "../../i18n";
@@ -1667,5 +1668,15 @@ export function sharedHost(): MockHost {
   // Buddy answers through the coding agent on this computer: the shell's Buddy chat in the app, the stand-in agent in a
   // plain browser (src/sessions/host.ts). Its box's choices are kept past a restart in this page's storage (item 248), for
   // the chats that exist again at the next start (`lastsAcrossRuns`).
-  return (shared ??= new MockHost({ buddy: new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)) }));
+  // Item 304: which road answers is the person's choice in Settings › Buddy's AI (ownKey.ts): their own key, kept in the
+  // keychain by the shell, or the coding agent; Manut AI's hosted allowance stays "coming soon" here, since Practice has
+  // no backend to ask whether it is on.
+  if (shared) return shared;
+  const chooser = new ChoosingBuddy(new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)), new KeyBuddy(() => getHost()), {
+    choice: aiChoice,
+    keys: () => getHost().ownKeyStatus(),
+    hosted: async () => false,
+  });
+  onAiChoice(() => void chooser.pick());
+  return (shared = new MockHost({ buddy: chooser }));
 }

@@ -24,6 +24,7 @@ export default defineConfig({
       "@manut/machine-client": workspace("../../packages/machine-client/src/index.ts"),
       // The shared mobile views (item 335b): the frame first, since a name is matched as the start of an import.
       "@manut/mobile-ui/frame": workspace("../../packages/mobile-ui/src/frame/index.ts"),
+      "@manut/mobile-ui/prefs": workspace("../../packages/mobile-ui/src/prefsSchema.ts"),
       "@manut/mobile-ui": workspace("../../packages/mobile-ui/src/index.ts"),
       "@manut/people-rules": workspace("../../packages/people-rules/src/index.ts"),
       "@manut/promptpay": workspace("../../packages/promptpay/src/index.ts"),

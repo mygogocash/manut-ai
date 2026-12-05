@@ -16,6 +16,7 @@ import { att } from "./en/att";
 import { auto } from "./en/auto";
 import { aw } from "./en/aw";
 import { awake } from "./en/awake";
+import { bai } from "./en/bai";
 import { bb } from "./en/bb";
 import { bot } from "./en/bot";
 import { box } from "./en/box";
@@ -209,6 +210,7 @@ export const en = {
   ...auto,
   ...aw,
   ...awake,
+  ...bai,
   ...bb,
   ...bot,
   ...box,

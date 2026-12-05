@@ -280,7 +280,7 @@ export function NextFootView({ c, recent, onFolder, onChoose, simple = false }: 
           aria-label={`${t("sessions.folder")}: ${name}`}
           aria-haspopup="dialog"
           aria-expanded={open}
-          disabled={!c.folder}
+          // not disabled with no folder: when the scratch folder could not be made, the menu is how the person picks one
           onClick={() => setOpen((v) => !v)}
           data-testid="next-folder"
         >
@@ -389,7 +389,7 @@ export function NextStep({ root, simple = false, nothing = false, focus = true }
     shownRoot.current = root;
     setChosen(null);
   }, [root]);
-  const folder = chosen ?? (root || draftFolder(ss.recent, ss.home));
+  const folder = chosen ?? (root || draftFolder(ss.recent, ss.scratch));
   const [picked, setPicked] = useState<AgentId | null>(start.agent);
   useEffect(() => {
     keptChips.root = root;

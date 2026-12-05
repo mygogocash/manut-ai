@@ -15,6 +15,7 @@ import { att } from "./ja/att";
 import { auto } from "./ja/auto";
 import { aw } from "./ja/aw";
 import { awake } from "./ja/awake";
+import { bai } from "./ja/bai";
 import { bb } from "./ja/bb";
 import { bot } from "./ja/bot";
 import { box } from "./ja/box";
@@ -208,6 +209,7 @@ export const ja: Record<Key, string> = {
   ...auto,
   ...aw,
   ...awake,
+  ...bai,
   ...bb,
   ...bot,
   ...box,
