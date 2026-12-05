@@ -1,0 +1,316 @@
+// Buddy's AI (item 304): the choice as kept, the plain words for each failure, the conversation sent, Buddy answering
+// through a key with streaming, and the choosing Buddy taking the road the person picked.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { setLang } from "../i18n";
+import type { BuddyMind, BuddyOut, BuddyTurn } from "./mock/buddy";
+import { MockHost } from "../sessions/host";
+import { ChoosingBuddy, decodeHosted, failureSaid, KeyBuddy, linesFor, parseChoice, readChoice, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
+
+afterEach(() => setLang("en"));
+
+/** A turn's out that records what the runtime would be told. */
+function recorder() {
+  const seen: { steps: string[]; said: string[]; end: string | null } = { steps: [], said: [], end: null };
+  let done: () => void = () => {};
+  const ended = new Promise<void>((r) => (done = r));
+  const out: BuddyOut = {
+    step: (_e, f) => seen.steps.push(String(f.text)),
+    say: (s) => seen.said.push(s),
+    ask: () => {
+      throw new Error("the key's road never asks");
+    },
+    question: () => {
+      throw new Error("the key's road never asks");
+    },
+    withdrawn: () => {},
+    end: (o) => {
+      seen.end = o;
+      done();
+    },
+  };
+  return { seen, out, ended };
+}
+
+const turn = (text = "hello"): BuddyTurn => ({ key: "buddy", text, before: [], prompt: "You are Buddy." });
+
+/** A shell stand-in that answers each chat with `events`. */
+function shell(events: KeyEvent[], kept = { openai: true, anthropic: false }): OwnKeyHost & { chats: unknown[][]; stops: number[] } {
+  const h = {
+    chats: [] as unknown[][],
+    stops: [] as number[],
+    ownKeyStatus: async () => kept,
+    ownKeySave: async () => {},
+    ownKeyClear: async () => {},
+    ownKeyTest: async () => "ok" as const,
+    ownKeyChat: async (provider: string, system: string, lines: unknown, onEvent: (ev: KeyEvent) => void) => {
+      h.chats.push([provider, system, lines]);
+      queueMicrotask(() => events.forEach(onEvent));
+      return 7;
+    },
+    ownKeyStop: async (id: number) => {
+      h.stops.push(id);
+    },
+  };
+  return h;
+}
+
+describe("the choice of road", () => {
+  it("reads a kept choice field by field, and anything else as automatic with OpenAI", () => {
+    expect(parseChoice(JSON.stringify({ runtime: "own", provider: "anthropic" }))).toEqual({ runtime: "own", provider: "anthropic" });
+    expect(parseChoice(JSON.stringify({ runtime: "bypass", provider: "gemini" }))).toEqual({ runtime: "auto", provider: "openai" });
+    expect(parseChoice("{not json")).toEqual({ runtime: "auto", provider: "openai" });
+    expect(parseChoice(null)).toEqual({ runtime: "auto", provider: "openai" });
+    // the store holds only the road and the provider, never a key
+    const kept = new Map<string, string>();
+    const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
+    writeChoice(store, { runtime: "agent", provider: "anthropic", key: "sk-secret" } as AiChoice);
+    expect([...kept.values()][0]).toBe('{"runtime":"agent","provider":"anthropic"}');
+    expect(readChoice(store)).toEqual({ runtime: "agent", provider: "anthropic" });
+    expect(readChoice({ getItem: () => { throw new Error("blocked"); }, setItem: () => {} })).toEqual({ runtime: "auto", provider: "openai" });
+  });
+
+  it("takes the hosted allowance as on only when the backend says exactly so", () => {
+    expect(decodeHosted({ on: true, allowanceSatang: 0 })).toBe(true);
+    for (const v of [{ on: "true" }, { on: 1 }, null, "on", {}]) expect(decodeHosted(v)).toBe(false);
+  });
+});
+
+describe("the words for a key that could not answer", () => {
+  it("says what to do in plain words, in every language, never the provider's own text", () => {
+    expect(failureSaid("bad_key", "openai")).toContain("OpenAI did not accept this key");
+    expect(failureSaid("no_credit", "anthropic")).toContain("Your Anthropic account has no credit left");
+    expect(failureSaid("model", "anthropic")).toContain("claude-sonnet-5-5");
+    expect(failureSaid("offline", "openai")).toContain("internet connection");
+    expect(failureSaid("none", "openai")).toContain("Settings › Manut's AI");
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      expect(failureSaid("bad_key", "openai")).toContain("OpenAI");
+      expect(failureSaid("bad_key", "openai")).not.toContain("did not accept");
+    }
+  });
+});
+
+describe("the conversation sent with each message", () => {
+  it("starts with the person, joins two lines of one role, and keeps the newest within its size", () => {
+    expect(linesFor([], "hi")).toEqual([{ role: "user", text: "hi" }]);
+    expect(linesFor([{ role: "assistant", text: "welcome" }, { role: "user", text: "a" }, { role: "assistant", text: "b" }, { role: "user", text: "c" }], "d")).toEqual([
+      { role: "user", text: "a" },
+      { role: "assistant", text: "b" },
+      { role: "user", text: "c\n\nd" },
+    ]);
+    const long = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? ("assistant" as const) : ("user" as const), text: `${i}`.padEnd(5_000, "x") }));
+    const sent = linesFor(long, "now");
+    expect(new TextEncoder().encode(JSON.stringify(sent)).length).toBeLessThanOrEqual(150_000 + 1_000);
+    expect(sent[sent.length - 1].text.endsWith("now")).toBe(true);
+    expect(sent[0].role).toBe("user");
+  });
+
+  it("budgets the conversation in the bytes JSON writes, so control characters cannot push a short question over the limit", () => {
+    // 40,000 control characters are 240,000 bytes in JSON: by characters they looked small
+    const before = [
+      { role: "user" as const, text: "\u0001".repeat(20_000) },
+      { role: "assistant" as const, text: "\u0001".repeat(20_000) },
+      { role: "user" as const, text: "ok" },
+      { role: "assistant" as const, text: "fine" },
+    ];
+    const sent = linesFor(before, "and now?");
+    expect(new TextEncoder().encode(JSON.stringify(sent)).length).toBeLessThan(200_000);
+    expect(sent[sent.length - 1].text.endsWith("and now?")).toBe(true);
+  });
+});
+
+describe("Buddy through a key", () => {
+  it("streams each piece as it comes, then says the whole answer once", async () => {
+    const host = shell([{ event: "delta", text: "Hel" }, { event: "delta", text: "lo" }, { event: "done" }]);
+    const b = new KeyBuddy(() => host);
+    const r = recorder();
+    b.send(turn(), r.out);
+    await r.ended;
+    expect(r.seen).toEqual({ steps: ["Hel", "lo"], said: ["Hello"], end: "done" });
+    expect(host.chats[0]).toEqual(["openai", "You are Buddy.", [{ role: "user", text: "hello" }]]);
+    expect(b.who()).toEqual({ model: "OpenAI (your key)", provider: "openai" });
+  });
+
+  it("ends a wrong key or no credit with the plain reason, after anything already said", async () => {
+    const r = recorder();
+    new KeyBuddy(() => shell([{ event: "error", kind: "bad_key" }])).send(turn(), r.out);
+    await r.ended;
+    expect(r.seen.said).toEqual([failureSaid("bad_key", "openai")]);
+    expect(r.seen.end).toBe("error");
+    const r2 = recorder();
+    new KeyBuddy(() => shell([{ event: "delta", text: "Part" }, { event: "error", kind: "no_credit" }]), "anthropic").send(turn(), r2.out);
+    await r2.ended;
+    expect(r2.seen.said).toEqual([`Part\n\n${failureSaid("no_credit", "anthropic")}`]);
+  });
+
+  it("says where to add a key when none is kept, and Stop ends the request in the shell", async () => {
+    const host = shell([]);
+    host.ownKeyChat = async () => {
+      throw new Error("none");
+    };
+    const r = recorder();
+    new KeyBuddy(() => host).send(turn(), r.out);
+    await r.ended;
+    expect(r.seen.said[0]).toContain("No OpenAI key is saved yet");
+    const slow = shell([]);
+    const b = new KeyBuddy(() => slow);
+    const r2 = recorder();
+    b.send(turn(), r2.out);
+    b.interrupt("buddy");
+    await vi.waitFor(() => expect(slow.stops).toEqual([7]));
+    expect(r2.seen.end).toBeNull();
+  });
+
+  it("offers one model and no other level, and takes no file", async () => {
+    const b = new KeyBuddy(() => shell([]), "anthropic");
+    expect(b.box("buddy")).toMatchObject({ agent: "anthropic", model: "claude-sonnet-5-5", models: [{ id: "claude-sonnet-5-5" }], approvals: ["default"] });
+    expect(() => b.set("buddy", { model: "claude-opus-5-5" })).toThrow();
+    expect(() => b.set("buddy", { approval: "bypassPermissions" })).toThrow();
+    await expect(b.saveFile("a.txt", new Uint8Array())).rejects.toThrow(/coding agent/);
+    expect(b.commands()).toEqual([]);
+  });
+});
+
+/** A coding-agent Buddy stand-in: answers with its name, or none when `there` is false. */
+function agentMind(there: boolean): BuddyMind & { sent: number } {
+  const m = {
+    sent: 0,
+    who: () => ({ model: there ? "Claude Code" : "No coding agent", provider: there ? "claude" : "" }),
+    onWho: () => () => {},
+    ready: async () => {},
+    send: (_t: BuddyTurn, out: BuddyOut) => {
+      m.sent += 1;
+      out.say("from the agent");
+      out.end("done");
+    },
+    interrupt: () => {},
+    approve: () => {},
+    answer: () => {},
+    close: () => {},
+    closeAll: () => {},
+    box: () => ({ agent: "claude", label: "Claude Code", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default", "plan"], approval: "default" }),
+    set: () => {
+      throw new Error("x");
+    },
+    onBox: () => () => {},
+    commands: () => [],
+    saveFile: async () => "/x",
+  };
+  return m;
+}
+
+describe("the choosing Buddy", () => {
+  const roads = (choice: AiChoice, kept = { openai: false, anthropic: false }) => ({ choice: () => choice, keys: async () => kept, hosted: async () => false });
+
+  it("on automatic answers through a kept key first, then the agent, and with neither says how to set one up", async () => {
+    const agent = agentMind(true);
+    const keyed = new ChoosingBuddy(agent, new KeyBuddy(() => shell([{ event: "delta", text: "k" }, { event: "done" }], { openai: false, anthropic: true })), roads({ runtime: "auto", provider: "openai" }, { openai: false, anthropic: true }));
+    const r = recorder();
+    keyed.send(turn(), r.out);
+    await r.ended;
+    expect(r.seen.said).toEqual(["k"]);
+    expect(keyed.who().provider).toBe("anthropic");
+    expect(agent.sent).toBe(0);
+
+    const viaAgent = new ChoosingBuddy(agentMind(true), new KeyBuddy(() => shell([])), roads({ runtime: "auto", provider: "openai" }));
+    const r2 = recorder();
+    viaAgent.send(turn(), r2.out);
+    await r2.ended;
+    expect(r2.seen.said).toEqual(["from the agent"]);
+
+    // a ChatGPT user with nothing set up is told the quickest way, not to open a terminal
+    const neither = new ChoosingBuddy(agentMind(false), new KeyBuddy(() => shell([])), roads({ runtime: "auto", provider: "openai" }));
+    const r3 = recorder();
+    neither.send(turn(), r3.out);
+    await r3.ended;
+    expect(r3.seen.said[0]).toContain("paste a key from your own OpenAI (ChatGPT) or Anthropic account");
+    expect(r3.seen.end).toBe("error");
+  });
+
+  it("keeps to the road chosen, and says the hosted allowance is coming while it is off", async () => {
+    const agent = agentMind(true);
+    const own = new ChoosingBuddy(agent, new KeyBuddy(() => shell([{ event: "error", kind: "bad_key" }])), roads({ runtime: "own", provider: "openai" }));
+    const r = recorder();
+    own.send(turn(), r.out);
+    await r.ended;
+    expect(r.seen.said).toEqual([failureSaid("bad_key", "openai")]);
+    expect(agent.sent).toBe(0);
+    const hosted = new ChoosingBuddy(agentMind(true), new KeyBuddy(() => shell([])), roads({ runtime: "hosted", provider: "openai" }));
+    const r2 = recorder();
+    hosted.send(turn(), r2.out);
+    await r2.ended;
+    expect(r2.seen.said[0]).toContain("free allowance is not open yet");
+  });
+});
+
+describe("the stand-in shell", () => {
+  it("keeps only keys of each provider's shape and answers through one in Practice", async () => {
+    const host = new MockHost({});
+    await expect(host.ownKeySave("openai", "hello")).rejects.toThrow("refused");
+    await expect(host.ownKeySave("anthropic", "sk-test-0000000000000000000000")).rejects.toThrow("refused");
+    await host.ownKeySave("openai", "sk-test-0000000000000000000000");
+    expect(await host.ownKeyStatus()).toEqual({ openai: true, anthropic: false });
+    expect(await host.ownKeyTest("openai")).toBe("ok");
+    expect(await host.ownKeyTest("anthropic")).toBe("none");
+    const r = recorder();
+    new KeyBuddy(() => host).send(turn("สวัสดี"), r.out);
+    await r.ended;
+    expect(r.seen.said[0]).toContain("You said: สวัสดี");
+    await host.ownKeySave("openai", "sk-bad-000000000000000000000000");
+    expect(await host.ownKeyTest("openai")).toBe("bad_key");
+    await host.ownKeyClear("openai");
+    expect(await host.ownKeyStatus()).toEqual({ openai: false, anthropic: false });
+  });
+
+  it("a Stop that comes while the road is still being chosen means the provider is never asked", async () => {
+    let release: (k: { openai: boolean; anthropic: boolean }) => void = () => {};
+    const slow = { choice: (): AiChoice => ({ runtime: "own", provider: "openai" }), keys: () => new Promise<{ openai: boolean; anthropic: boolean }>((r) => (release = r)), hosted: async () => false };
+    const host = shell([{ event: "delta", text: "k" }, { event: "done" }]);
+    const buddy = new ChoosingBuddy(agentMind(true), new KeyBuddy(() => host), slow);
+    const r = recorder();
+    buddy.send(turn(), r.out);
+    buddy.interrupt("buddy");
+    release({ openai: true, anthropic: false });
+    await new Promise((res) => setTimeout(res, 20));
+    expect(host.chats).toHaveLength(0);
+    expect(r.seen.end).toBe(null);
+    // closing the conversation does the same
+    const r2 = recorder();
+    buddy.send(turn(), r2.out);
+    buddy.close("buddy");
+    release({ openai: true, anthropic: false });
+    await new Promise((res) => setTimeout(res, 20));
+    expect(host.chats).toHaveLength(0);
+  });
+
+  it("a slower earlier pick cannot write its road over a later one's", async () => {
+    const releases: Array<(k: { openai: boolean; anthropic: boolean }) => void> = [];
+    let choice: AiChoice = { runtime: "own", provider: "openai" };
+    const roadsNow = { choice: () => choice, keys: () => new Promise<{ openai: boolean; anthropic: boolean }>((r) => releases.push(r)), hosted: async () => false };
+    const buddy = new ChoosingBuddy(agentMind(true), new KeyBuddy(() => shell([])), roadsNow);
+    // the constructor's own pick is the first, still waiting on keys
+    choice = { runtime: "agent", provider: "openai" };
+    const second = buddy.pick();
+    await second;
+    expect(buddy.who().provider).toBe("claude");
+    choice = { runtime: "own", provider: "anthropic" };
+    const third = buddy.pick();
+    releases[releases.length - 1]({ openai: false, anthropic: true });
+    await third;
+    expect(buddy.who().provider).toBe("anthropic");
+    // the first (own, openai) answers last and must not move the road back
+    releases[0]({ openai: true, anthropic: true });
+    await new Promise((res) => setTimeout(res, 10));
+    expect(buddy.who().provider).toBe("anthropic");
+  });
+
+  it("an explicit choice of the coding agent does not wait on the keychain read", async () => {
+    const stuck = { choice: (): AiChoice => ({ runtime: "agent", provider: "openai" }), keys: () => new Promise<never>(() => {}), hosted: async () => false };
+    const agent = agentMind(true);
+    const buddy = new ChoosingBuddy(agent, new KeyBuddy(() => shell([])), stuck);
+    const r = recorder();
+    buddy.send(turn(), r.out);
+    await r.ended;
+    expect(agent.sent).toBe(1);
+  });
+});
