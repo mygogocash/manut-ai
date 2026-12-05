@@ -52,6 +52,17 @@ function appOwn(path: string, root: string): boolean {
  *  `name::$DATA` as the file itself. */
 const fold = (part: string) => part.normalize("NFC").toUpperCase().toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
 
+/** Whether `written` is a git settings file inside a `.git` folder (`.git/config`, a submodule's `.git/modules/<name>/config`,
+ *  a worktree's `config.worktree`), compared as `guardedPath` compares. A remote's address there can hold a key, which
+ *  `git remote -v` asks before printing (item 234b), so reading the file asks too, at every level: always rather than only
+ *  while the settings hold a key, since a tool's read is answered without a read of the settings, and it is a file an
+ *  agent has no everyday reason to read. */
+export function gitConfigFile(written: string, where: Pick<Where, "cwd" | "home">): boolean {
+  const list = parts(resolve(written, where.cwd, where.home) ?? written).list.map(fold);
+  const name = list[list.length - 1] ?? "";
+  return (name === "config" || name === "config.worktree") && list.slice(0, -1).includes(".git");
+}
+
 /** Whether a change to `written` is one the dial never lets go alone: a path into one of the folders above or to one of
  *  the files, compared after `.` and `..` are taken out and by name whatever its letter case, from the project's folder
  *  (a project kept inside a folder of that name is not one). A Windows short name (`PACKAG~1.JSO`) may be any of them. */

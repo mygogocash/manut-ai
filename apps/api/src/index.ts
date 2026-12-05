@@ -39,6 +39,7 @@ import { pilotRoute } from "./pilot";
 import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
 import { jobsStopRoute } from "./jobs-stop";
+import { jobsRedoRoute } from "./jobs-redo";
 import { relayEnabled, relayPath, relayRoute, relaySourceGroup } from "./relay";
 import { webPushKey } from "./web-push";
 import { apnsConfig } from "./apns";
@@ -316,8 +317,12 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   else if (pathname === "/v1/google/callback") binding = env.GOOGLE_CALLBACK_LIMITER;
   // Making a shop of one's own (self-serve.ts, and its web proxy in web-session.ts) wakes AUTH to read the session and
   // then makes a shop, so every try counts, any method, before anything is read; but only while sign-ups are open: while
-  // they are closed both routes answer sign_ups_closed and touch nothing at all.
-  else if ((pathname === "/v1/shops/new" || pathname === "/v1/web/shops/new") && signUpsOpen(env)) {
+  // they are closed every one of these routes answers sign_ups_closed and touches nothing at all.
+  // The first workspace signing in makes (self-serve.ts, `firstShopRoute`) is the same make, counted the same way.
+  else if (
+    (pathname === "/v1/shops/new" || pathname === "/v1/shops/first" || pathname === "/v1/web/shops/new") &&
+    signUpsOpen(env)
+  ) {
     binding = env.SELF_SERVE_SHOP_LIMITER;
   }
   // Relay upgrades count per source group like everything above, so rotating addresses inside one prefix gains nothing
@@ -1039,6 +1044,10 @@ export default {
     // approval, since it ends work and sends nothing. Its requests close only by approval-core's own rule.
     const stopped = await jobsStopRoute(request, url, env);
     if (stopped) return stopped;
+    // The owner asking for a member's job again with a note (jobs-redo.ts): a new attempt on the same task, which only drafts, so
+    // no approval is asked; what would leave the app still asks through approval-core.
+    const redone = await jobsRedoRoute(request, url, env, { flags: () => featureFlags(env) });
+    if (redone) return redone;
 
     // Capability flags and kill switches. Operator only: sessions never
     // reach this, so a compromised device cannot re-enable cloud work.

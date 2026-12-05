@@ -11,6 +11,7 @@ import { currentKeys, defaultKeys, forgetKeys, KEYS_KEY, resetKeys, setKeys, typ
 import { fixedKeys, listedKeyActions, sheetGroups } from "../app/keyList";
 import { EVERYDAY_PAGES } from "./pages";
 import { leavesToButton, recordPress, refusalWords, ShortcutsView, type Note, type Recording, type ShortcutsViewProps } from "./ShortcutsPage";
+import { withoutTags } from "../withoutTags";
 
 const storage = new Map<string, string>();
 beforeEach(() => {
@@ -38,7 +39,7 @@ const rowOf = (html: string, action: KeyAction) => {
   const end = html.indexOf('<div class="st-row"', at);
   return html.slice(start, end < 0 ? undefined : end);
 };
-const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const text = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 
 describe("the page", () => {
   it("is one of Settings' everyday pages, in the You group right after General and Appearance", () => {
@@ -55,11 +56,12 @@ describe("the page", () => {
     expect(text(html)).toContain("Press Change and then the keys you want. Your shortcuts are kept on this Mac only.");
     expect(html.indexOf("keys-group-go")).toBeLessThan(html.indexOf("keys-group-chat"));
     expect(rowOf(html, "search")).toContain("⌘K");
-    // ⌘N and ⌘T both begin as New chat, each its own key with a mark to remove it
-    const chat = rowOf(html, "new-session");
+    // ⌘N and ⌘⇧O both begin as New chat, each its own key with a mark to remove it; the new session is ⌘⇧N, on the Code page (item 301)
+    const chat = rowOf(html, "new-chat");
     expect(chat).toContain("⌘N");
-    expect(chat).toContain("⌘T");
+    expect(chat).toContain("⇧⌘O");
     expect(chat.match(/data-testid="keys-remove"/g)).toHaveLength(2);
+    expect(rowOf(html, "new-session")).toContain("⇧⌘N");
   });
 
   it("draws the team's nine, the scripts' nine and Stop as rows to set, a family with its note and no Add", () => {

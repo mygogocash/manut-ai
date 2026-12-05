@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen } from "./start";
 import { motionDone } from "./motion";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -182,7 +183,8 @@ test("a Recent row dragged onto the box adds one chip that opens to show exactly
 test("Bring context from… in the + menu, by keyboard only", async ({ page }) => {
   await withThread(page);
   await page.getByTestId("composer").focus();
-  await page.keyboard.press("Shift+Tab");
+  // the + is under the words since the box went into two rows (item 324), so it is the next stop after them, not the one before
+  await page.keyboard.press("Tab");
   await expect(page.getByTestId("attach")).toBeFocused();
   await page.keyboard.press("Enter");
   await tabTo(page, "attach-bring");
@@ -195,7 +197,7 @@ test("Bring context from… in the + menu, by keyboard only", async ({ page }) =
   await expect(page.getByTestId("carry-chip")).toContainText("Receipt QR plan");
   await expect(page.getByTestId("composer")).toBeFocused();
   // Esc closes the list and brings nothing
-  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await tabTo(page, "attach-bring");
   await page.keyboard.press("Enter");

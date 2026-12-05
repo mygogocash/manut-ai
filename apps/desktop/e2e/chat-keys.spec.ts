@@ -14,9 +14,10 @@
 // reset's rules in src/chat/box/later.test.ts; this spec presses them.
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, homeAsk, homeOpen, homeSend, openChat, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 const CMD = "ControlOrMeta+Enter";
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -61,8 +62,9 @@ test.describe("Home's box", () => {
   });
 
   test("Cmd+Enter sends and stays on Home, with one line that says where it went and opens it", async ({ page }) => {
-    // Chat, the mode Home opens on, sends to Buddy's main chat (the owner, 3 Dec 2026: the canvas's Chat and Team as one)
-    await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
+    // Chat, the mode Home opens on, sends to Buddy's main chat (the owner, 3 Dec 2026: the canvas's Chat and Team as one). It is
+    // the strip's first choice over the box (item 324)
+    await expect(page.getByTestId("nc-strip").getByRole("radio", { name: /^Chat/ })).toHaveAttribute("aria-checked", "true");
     await ask(page).fill("Translate a message");
     await ask(page).press(CMD);
     const line = page.getByTestId("home-started");
@@ -82,8 +84,7 @@ test.describe("Home's box", () => {
   });
 
   test("Cmd+Enter in Make starts Kit's thread without opening it, and the line opens that thread", async ({ page }) => {
-    await page.getByTestId("home-mode-pick").click();
-    await page.getByTestId("home-mode-make").click();
+    await page.getByTestId("nc-strip").getByRole("radio", { name: /^Make with / }).click();
     await ask(page).fill("Build a pre-order page");
     await ask(page).press(CMD);
     await expect(page.getByTestId("home-started")).toContainText("Sent to Kit: Build a pre-order page");
@@ -268,6 +269,51 @@ test.describe("Drafts at the top of Home", () => {
     await page.getByTestId("menu-new").click();
     await expect(page.getByTestId("home-drafts")).toHaveCount(0);
   });
+
+  test("Cmd+S takes only what it saved: words typed and a file pasted while a file is still being copied stay in the box (item 324)", async ({ page }) => {
+    await openChat(page, "buddy", "Manut");
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByTestId("attach").click();
+    await page.getByTestId("attach-files").click();
+    await (await chooser).setFiles([{ name: "shelf.png", mimeType: "image/png", buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) }]);
+    await expect(page.getByTestId("attach-chips").locator("[data-testid=attach-remove]")).toHaveCount(1);
+    await box(page).fill("Which shelf is the jasmine candle on?");
+    // the copy of the file waits until the test lets it go: the box stays open meanwhile, as it does for a slow save
+    await page.evaluate(async () => {
+      const stash = (await import(/* @vite-ignore */ "/src/app/stash.ts" as string)) as { setDraftFiles(f: () => unknown): void };
+      stash.setDraftFiles(() => ({
+        saveFile: (_folder: string, name: string) =>
+          new Promise<string>((resolve) => {
+            (window as unknown as { __copied: () => void }).__copied = () => resolve(`/saved/${name}`);
+          }),
+        readFile: async () => new Uint8Array(),
+        removeFiles: async () => undefined,
+      }));
+    });
+    await box(page).press("ControlOrMeta+s");
+    // the save is waiting on the copy: it reads the file first, and asks for the copy after, which is when the hook above is set. More
+    // words are typed, and another file is pasted, once it waits
+    await expect(page.getByTestId("send")).toBeDisabled();
+    await page.waitForFunction(() => typeof (window as unknown as { __copied?: unknown }).__copied === "function");
+    await box(page).pressSequentially(" And the blue one?");
+    await box(page).evaluate((el) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1])], "late.png", { type: "image/png" }));
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await expect(page.getByTestId("attach-chip")).toHaveCount(2);
+    await page.evaluate(() => (window as unknown as { __copied: () => void }).__copied());
+    await expect(page.getByTestId("composer-stashed")).toBeVisible();
+    // what was saved left the box; what came after it is the next draft's and stays, the pasted file with it
+    await expect(box(page)).toHaveValue("And the blue one?");
+    await expect(page.getByTestId("attach-chip")).toHaveCount(1);
+    await expect(page.getByTestId("attach-chip")).toContainText("late.png");
+    // and the draft that was put aside holds the words and the file that were in the box when the keys were pressed
+    await page.getByTestId("menu-new").click();
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page)).toContainText("Which shelf is the jasmine candle on?");
+    await expect(rows(page)).toContainText("1 file");
+  });
 });
 
 test.describe("send when the limit resets", () => {
@@ -390,8 +436,7 @@ test.describe("shots", () => {
         await ask(page).fill(words);
         await ask(page).press("ControlOrMeta+s");
       }
-      await page.getByTestId("home-mode-pick").click();
-    await page.getByTestId("home-mode-chat").click();
+      await page.getByTestId("nc-strip").getByRole("radio", { name: /^Chat/ }).click();
       await ask(page).fill("Translate a message");
       await ask(page).press(CMD);
       await expect(page.getByTestId("home-started")).toBeVisible();

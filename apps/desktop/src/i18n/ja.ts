@@ -7,6 +7,7 @@ import { acpreg } from "./ja/acpreg";
 import { act } from "./ja/act";
 import { addm } from "./ja/addm";
 import { ag } from "./ja/ag";
+import { ans } from "./ja/ans";
 import { art } from "./ja/art";
 import { ashare } from "./ja/ashare";
 import { ask } from "./ja/ask";
@@ -88,6 +89,7 @@ import { mode } from "./ja/mode";
 import { move } from "./ja/move";
 import { mp } from "./ja/mp";
 import { nav } from "./ja/nav";
+import { nc } from "./ja/nc";
 import { needs } from "./ja/needs";
 import { nextstep } from "./ja/nextstep";
 import { note } from "./ja/note";
@@ -143,6 +145,7 @@ import { several } from "./ja/several";
 import { shops } from "./ja/shops";
 import { side } from "./ja/side";
 import { signin } from "./ja/signin";
+import { signup } from "./ja/signup";
 import { sims } from "./ja/sims";
 import { skills } from "./ja/skills";
 import { skl } from "./ja/skl";
@@ -196,6 +199,7 @@ export const ja: Record<Key, string> = {
   ...act,
   ...addm,
   ...ag,
+  ...ans,
   ...art,
   ...ashare,
   ...ask,
@@ -277,6 +281,7 @@ export const ja: Record<Key, string> = {
   ...move,
   ...mp,
   ...nav,
+  ...nc,
   ...needs,
   ...nextstep,
   ...note,
@@ -332,6 +337,7 @@ export const ja: Record<Key, string> = {
   ...shops,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,

@@ -43,8 +43,8 @@ describe("the shell's stylesheet", () => {
   it("lets the tab bar shrink inside the screen, so two long pinned labels never push a tab off the edge", () => {
     expect(rule(".ps-tab-list")["min-width"]).toBe("0");
     expect(rule(".ps-tab-list")["max-width"]).toBe("100%");
-    expect(rule(".ps-tab-item")["min-width"]).toBe("0");
-    expect(rule(".ps-tab")["min-width"]).toBe("56px");
+    expect(rule(".ps-tab-item")["min-width"]).toBe("44px");
+    expect(rule(".ps-tab")["min-width"]).toBe("44px");
     expect(rule(".ps-tab-word")["min-width"]).toBe("0");
   });
 
@@ -57,7 +57,21 @@ describe("the shell's stylesheet", () => {
   it("tucks the tab bar away with the keyboard and docks the pill 8 to 12 points above it", () => {
     expect(rule(".ps-tabs[hidden]").display).toBe("none");
     expect(rule(".pf-shell")["--ps-dock"]).toBe("10px");
-    expect(rule(".pf-shell[data-kb] .ps-pill")["padding-bottom"]).toBe("var(--ps-dock)");
+    // With the keyboard only part way up the Home indicator's strip is still uncovered (the body's --pf-safe-b is 0), so the pill
+    // keeps what the keyboard has not yet taken of it.
+    const pad = rule(".pf-shell[data-kb] .ps-pill")["padding-bottom"]!;
+    expect(pad).toContain("var(--ps-dock)");
+    expect(pad).toContain("env(safe-area-inset-bottom");
+    expect(pad).toContain("var(--pf-kb");
+  });
+
+  it("keeps the tab row inside the bar: it may shrink, its labels give way, and each tab stays a 44-point target", () => {
+    expect(rule(".ps-tab-list")).toMatchObject({ "min-width": "0", "max-width": "100%" });
+    // The item keeps the 44-point floor itself (CodeRabbit round 2), so a long label gives way inside it and never squeezes
+    // the tab under a finger's width; the label's own min-width of 0 is what lets it shrink.
+    expect(rule(".ps-tab-item")["min-width"]).toBe("44px");
+    expect(rule(".ps-tab-word")["min-width"]).toBe("0");
+    expect(rule(".ps-tab")).toMatchObject({ "min-width": "44px", "min-height": "44px" });
   });
 
   it("sizes text on the shared scale, with a line height Thai's marks fit in", () => {

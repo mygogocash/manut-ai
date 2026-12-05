@@ -46,6 +46,9 @@ export interface MobileHost {
   onSearch?: () => void;
   /** Opens Settings (item 340), from the gear at the top right of More and the Account button in the drawer. None until 340. */
   onSettings?: () => void;
+  /** The person's own name, where the host knows it, for Home's greeting (item 337). Never guessed: left out, Home greets
+   *  without a name. The phone app knows none yet (a Mac pairing names the Mac, not the person). */
+  userName?: string;
 }
 
 const HostContext = createContext<MobileHost | null>(null);

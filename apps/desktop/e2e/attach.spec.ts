@@ -6,8 +6,9 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || join(homedir(), ".hermes/profiles/kami/cache/scratch/manut-v02");
 const PNG = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "media", "chart.png"));
 const PDF = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
@@ -40,7 +41,7 @@ async function openFriren(page: Page) {
   await expect(page.getByTestId("composer")).toBeEnabled();
 }
 
-/** Picks files through the + menu's one "Add photos and files" item and the system file chooser. */
+/** Picks files through the + menu's one "Files" item and the system file chooser. */
 async function pickFiles(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[]) {
   await page.getByTestId("attach").click();
   const chooser = page.waitForEvent("filechooser");
@@ -67,7 +68,7 @@ test.beforeEach(async () => {
   expect((await mock("mock.reset")).ok).toBe(true);
 });
 
-test("the + sits at the composer's left edge, level with Send, always there", async ({ page }) => {
+test("the + sits at the left of the bar under the words, level with Send, always there", async ({ page }) => {
   await openFriren(page);
   const plus = page.getByTestId("attach");
   await expect(plus).toBeVisible();
@@ -76,17 +77,18 @@ test("the + sits at the composer's left edge, level with Send, always there", as
   const input = (await page.getByTestId("composer").boundingBox())!;
   const send = (await page.getByTestId("send").boundingBox())!;
   const box = (await page.getByTestId("composer-box").boundingBox())!;
-  expect(Math.round(p.width)).toBe(26);
-  expect(Math.round(p.height)).toBe(26);
-  expect(p.x + p.width).toBeLessThanOrEqual(input.x); // typed text starts after it
+  // the design system's Composer (item 324): a 34px circle, Send's size, in the bar under the text in every chat
+  expect(Math.round(p.width)).toBe(34);
+  expect(Math.round(p.height)).toBe(34);
+  expect(p.y).toBeGreaterThanOrEqual(input.y + input.height - 0.5); // the words run across the box above it
   expect(p.x - box.x).toBeLessThan(14); // at the far-left edge
   expect(Math.abs(p.y + p.height / 2 - (send.y + send.height / 2))).toBeLessThanOrEqual(2);
   const style = await plus.evaluate((e) => {
     const s = getComputedStyle(e);
     return { radius: s.borderRadius, border: s.borderTopStyle, bg: s.backgroundImage };
   });
-  // gray outline, never the brand gradient; the corner is --r, the design kit's 8px radius since the fork's restyle
-  expect(style).toEqual({ radius: "8px", border: "solid", bg: "none" });
+  // a hairline circle, never the brand gradient
+  expect(style).toEqual({ radius: "999px", border: "solid", bg: "none" });
 });
 
 test("the + menu has one file item and Plugins ›, the plugins open beside it; the picker adds chips; × removes one; a drop adds one", async ({ page }) => {
@@ -118,12 +120,12 @@ test("the + menu has one file item and Plugins ›, the plugins open beside it; 
   expect(Math.round((await chips.nth(2).locator(".att-thumb").boundingBox())!.width)).toBe(24);
   await expect(chips.nth(2).locator(".att-name")).toBeVisible();
 
-  // the menu: two rows, ONE file item for every kind of file and "Plugins ›"; it opens entirely above the composer,
-  // from its left edge
+  // the menu: ONE file item for every kind of file, Skills (Friren has some), Bring context and "Plugins ›", each of the
+  // flow's rows with the key that picks it (item 324); it opens entirely above the composer, from its left edge
   await page.getByTestId("attach").click();
   const menu = page.getByTestId("attach-menu");
   await expect(menu).toBeVisible();
-  await expect(menu.locator(":scope > [role=menuitem]")).toHaveText([/^Add photos and files.*O$/, /^Bring context from…$/, /^Skills and tools›$/]);
+  await expect(menu.locator(":scope > [role=menuitem]")).toHaveText([/^FilesF$/, /^Skills\$$/, /^Bring context from…$/, /^Skills and tools›$/]);
   await expect(menu.getByText(/Photos & videos|Paste from clipboard/)).toHaveCount(0);
   expect(await page.getByTestId("attach-file-input").getAttribute("accept")).toBeNull(); // pictures, videos, documents alike
   // the menu slides in 3px: measure once it has settled

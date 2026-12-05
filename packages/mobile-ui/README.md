@@ -12,6 +12,8 @@ anything looks or acts.
 | `src/frame/` (the `@manut/mobile-ui/frame` entry) | The phone's chat-first frame (item 330, `docs/design/redesign/flows/machines.md`): `PhoneFrame.tsx` (what opens first, the top bar, the pages, the sheet's rules), `ChatPage.tsx` (one chat with its states, asks, working line, Stop and the locked box), `AskSheet.tsx` (an approval as a bottom sheet: closing is never an answer), `Drawer.tsx`, `Pages.tsx` (Manut's greeting, Needs you, the notes on a Mac that is away, More), `model.ts` (the rules without the drawing), `hooks.ts` (the clock, the keyboard's inset, the tablet, one finger's swipe), `Face.tsx` and `icons.tsx`, and `frame.css` (the kit's variables only). Its own entry, so the web's `/app/`, which draws none of it, never takes its stylesheet or the faces |
 | `src/shell/` (the `@manut/mobile-ui/shell` entry) | The mobile shell (item 336, `docs/decisions/336-mobile-shell.md`): `MobileShell.tsx` (the round floating buttons, the title, the top right's slot, the Practice pill, the page's pill slot, the tab bar of Home, Manut and More with up to two pinned tabs, the keyboard's tuck, the tablet's sidebar inert under a modal, and Back), `ShellDrawer.tsx` (a drawer of plain rows, for the web), `model.ts` (the tabs, the back stack, the tuck) and `shell.css`. The phone's frame mounts it; the web's `/app/` mounts it behind `VITE_MOBILE_SHELL=1` |
 | `src/more/` (item 339) | More's bento grid (`MoreHub.tsx`), its gear and Search pill slots (`MoreChrome.tsx`), the pin rules (`pins.ts`) and `usePrefs`; `more.css`. The drawer's pins, dots and swipe are in `src/frame/Drawer.tsx`. `src/prefsSchema.ts` (the `@manut/mobile-ui/prefs` entry) is item 335c's preferences schema and store, moved here so both hosts import one copy |
+| `src/screens/home/` | Home (item 337, `docs/decisions/337-mobile-home.md`): `HomeScreen.tsx` (greeting, the stationary Needs you card, the swipeable deck), `HomeComposer` (the 48pt pill), `model.ts` (greeting, deck from a function per source), `sources.ts` (the Mac sources) and `PhoneHome.tsx` (the phone frame's feed) |
+| `src/chat/` | The chat screen's own parts (item 338, `docs/decisions/338-mobile-chat.md`): `ChatTitle.tsx` (the floating title: Manut's rounded-square face and pill for the companion, a task chat's title), `Composer.tsx` (the 48pt pill and send button), `model.ts` (which chat is the companion, bubbled or full-width answers, and the honest receipts: Sending, Queued, Didn't send, never Seen) and `chat.css`. `ChatPage.tsx` draws them; the shell's `float` gives the page its one scroll-under blur (`.ps-blur`) and the top's height as `--ps-top-h` |
 | `src/asks/AskCards.tsx` | The ask cards a Mac's chat shows: `ApprovalCard` (Allow once and No), `QuestionCard`, `SettledAsk`, `CommandBox`, `NoteBanner` and `answerOf`. Each answers only through the `MacRemote` it is handed, which the Mac settles through approval-core |
 | `src/mac/` | `useMachines` (the one list of Macs a screen draws from), `Notify` (the notifications switch) and `MachineWork.tsx` (send a message, start a chat, revoke a device, a picture in a reply) |
 | `src/strings/mac.ts` | `MacStrings` and `macEn`, every word of the Mac pages, with the management, preview, simulator and file words |
@@ -44,18 +46,20 @@ Read these before you write a `.css` file here (item 336's shell, first). `test/
 `.css` file, so a new one is held to all of them the day it lands, with no list to add it to. A failure names the file, the
 rule's number and the rule that broke.
 
+0. **Flat rules.** No rule is nested in another (no `&`, no at-rule inside a rule): the test's reader sees only the outer block, so
+   a nested one would pass unchecked.
 1. **No colour literal.** No hex, `rgb()`, `rgba()`, `hsl()` (or `hwb`, `lab`, `oklch`, `color-mix`) and no named colour. Only
    `transparent` and `currentColor`. Colours, scrims and shadows are the kit's tokens: `--glass-scrim`, `--sh`, `--line`.
 2. **Only tokens that exist.** Every `var(--x)` is defined in `@manut/ui-kit` (`app.css`, `motion.css`, `type-scale.css`,
    `controls.css`) or in the same stylesheet. `--pf-kb` is the one set at run time (by `src/frame/hooks.ts`). A renamed kit
    token fails here.
 3. **The kit's motion.** No `@keyframes`. Every `animation` and `transition` reads a `--tr-*`, `--anim-*` or `--move-*`
-   token (or is `none`); no time written out.
+   token (or is `none` or a zero time); no time written out, and the sheet defines no token of those names itself.
 4. **The ask sheet never moves.** A rule whose selector names `.pf-sheet` (the `AskSheet`, and `.pf-sheet-*`) sets no `transform`,
    `translate`, `transition` or `animation`, so an approval's buttons never shift under a thumb. A sheet that slides is
    `.pf-modal-sheet`, and only by `var(--tr-slide)`.
 5. **Touch targets.** Every rule for a `button`, `a`, `input`, `select`, `textarea`, `[role=button]` or a class in the test's
-   `TOUCH_CLASSES` (`.k-btn`, `.ui-ib`, `.pf-row`, `.pf-card`, `.pf-pill`, `.pf-round`) sets `height` or `min-height` of 44px or
+   `TOUCH_CLASSES` (`.k-btn`, `.ui-ib`, `.pf-row`, `.pf-card`, `.pf-pill`, `.pf-round`, and the chat's `.pc-composer`, `.pc-input`, `.pc-send`, `.pc-again`) sets `height` or `min-height` of 44px or
    more (or the kit's `--touch` token), or sits under another rule for the same target that does. The ask sheet's buttons
    and the composer's (`.pf-pill`, `.pf-round`, `.pf-send`, `.pf-box`) are 48px or more. A class that is a button in your
    markup and is not in `TOUCH_CLASSES` is not seen: add it there.

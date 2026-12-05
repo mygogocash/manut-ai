@@ -1,8 +1,9 @@
 // Right panel tabs: Details · Terminal · Schedule · Worktrees · Diff · Runs, all read-only. Plus the default faces.
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, openChat } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -167,9 +168,11 @@ test("the closed panel takes no focus; it comes after the chat in tab order", as
   await page.goto("/");
   await chatOpen(page);
   await expect(page.getByTestId("details")).toHaveAttribute("inert", "");
-  // from the composer (focused on open), Tab reaches the box's model button (in the box since item 85f), then leaves
-  // the page instead of entering the hidden panel
+  // from the composer (focused on open), Tab walks the box as it is drawn (since item 324 the + under the words, then the model
+  // button, which has been in the box since item 85f), then leaves the page instead of entering the hidden panel
   await expect(page.getByTestId("composer")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".cw").getByTestId("attach")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.locator(".cw").getByTestId("model-pill")).toBeFocused();
   await page.keyboard.press("Tab");
