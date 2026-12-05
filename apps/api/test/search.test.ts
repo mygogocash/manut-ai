@@ -46,7 +46,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-type Planted = { title: string; messages: { from?: "owner" | "buddy"; text: string; at: number }[] };
+type Planted = { title: string; messages: { from?: "owner" | "buddy"; text: string; at: number;
+  file?: { name: string; text: string } }[] };
 
 /// Threads and messages written straight into the shop's object, in chat-store.ts's own keys and shapes, so a test controls
 /// every message's time and can hold more history than a route would let it write in a test's time. Answers the threads' ids,
@@ -63,7 +64,8 @@ async function plantChat(tenant: string, threads: Planted[]): Promise<string[]> 
       const entries: Record<string, unknown> = {};
       thread.messages.forEach((message, at) => {
         entries[`chat-msg:${enc(tenant)}:${id}:${String(at + 1).padStart(6, "0")}`] =
-          { id: `m${at + 1}`, from: message.from ?? "owner", text: message.text, at: message.at };
+          { id: `m${at + 1}`, from: message.from ?? "owner", text: message.text, at: message.at,
+            ...(message.file ? { file: message.file } : {}) };
       });
       const keys = Object.keys(entries);
       for (let i = 0; i < keys.length; i += 128) {
@@ -212,6 +214,15 @@ describe("the chat scan's bounds", () => {
       ({ text: n === 0 ? `orchid ${"x".repeat(big)}` : "y".repeat(big), at: T0 + n })) }]);
     const found = await search(owner.headers, "q=orchid");
     expect(found.body).toEqual({ hits: [], partial: true });
+
+    // A file's words are read with their message though not searched, so they count too; its name is searched.
+    const filed = await setupShop("Baan Ploy");
+    const filedOwner = await linkedOwner(filed);
+    await plantChat(filed.tenant, [{ title: "Files", messages: Array.from({ length: 30 }, (_, n) =>
+      ({ text: n === 0 ? "peony" : "see the file", at: T0 + n, file: { name: n === 29 ? "tulip list.txt" : "notes.txt",
+        text: "z".repeat(big) } })) }]);
+    expect((await search(filedOwner.headers, "q=peony")).body).toEqual({ hits: [], partial: true });
+    expect((await search(filedOwner.headers, "q=tulip")).body).toMatchObject({ hits: [{ kind: "message" }] });
 
     const small = await setupShop("Khao Soi Nimman");
     const smallOwner = await linkedOwner(small);

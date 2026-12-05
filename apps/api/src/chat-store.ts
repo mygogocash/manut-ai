@@ -455,7 +455,7 @@ function exportChat(kv: SyncKvStorage, tenant: string): { threads: (ThreadView &
 
 /// The bounds of one search of the chat (item 348a; docs/decisions/348a-search-api.md has the arithmetic). Messages are one
 /// key each, so a search reads newest first and stops at the first of: SEARCH_MAX_KEYS message keys read, SEARCH_MAX_CHARS
-/// characters of message text compared, or SEARCH_MAX_MS by the object's clock (which workerd moves only between I/O, so in
+/// characters (UTF-16 units) of message records read, a file's words included, or SEARCH_MAX_MS by the object's clock (which workerd moves only between I/O, so in
 /// practice the two counts are what bind). Stopping at a bound with history left unread answers `partial: true`.
 export const SEARCH_MAX_KEYS = 1_000;
 export const SEARCH_MAX_CHARS = 500_000;
@@ -524,7 +524,8 @@ function searchChat(kv: SyncKvStorage, tenant: string, needle: string, limit: nu
     const message = next.buffered.shift()!;
     next.bound = next.buffered[0]?.at ?? message.at;
     const text = message.file ? `${message.text}\n${message.file.name}` : message.text;
-    chars += text.length;
+    // A file's words are read with the record though not searched, so they count towards what one search may read.
+    chars += text.length + (message.file?.text.length ?? 0);
     const snippet = snippetOf(text, needle);
     if (snippet !== null) {
       hits.push({ kind: "message", threadId: next.thread.id, messageId: message.id, from: message.from, at: message.at,
