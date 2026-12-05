@@ -21,11 +21,13 @@ mod disk;
 mod design_mode;
 mod dsh_chat;
 mod fg;
+mod frame_hook;
 mod folder_open;
 mod gh_me;
 mod git_branch;
 mod git_moved;
 mod git_pull;
+mod git_settings;
 mod lane;
 mod lane_clean;
 mod lane_config;
@@ -1291,6 +1293,14 @@ async fn session_branch(cwd: String) -> Result<String, String> {
     Ok(git_branch::branch(std::path::Path::new(&cwd)))
 }
 
+/// What the person's git settings make a git step in `cwd` do, for Kit's dial (item 234b, git_settings.rs): the names of
+/// remotes, branches and formats, and yes or no, never a value that could hold a key; null when git could not list them.
+#[tauri::command]
+async fn session_git(cwd: String) -> Result<Option<git_settings::GitSettings>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || git_settings::read(&home, std::path::Path::new(&cwd))).await.map_err(|e| e.to_string())
+}
+
 /// A lane's own working folder (src/code/laneBranch.ts): a git worktree under `~/.manut/lanes`, on the first of `names` that no
 /// branch has, made from the commit the folder `cwd` is on. The developer's folder is not touched (its branch, index, stash
 /// and HEAD stay as they are), and nothing is pushed or merged. The page sends only names of the form `kit/<words>`; a
@@ -1494,6 +1504,17 @@ async fn workflows_folder() -> Result<String, String> {
 async fn workflows_write(name: String, text: String) -> Result<String, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || workflows::write_new(&home, &name, &text).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Settings › Workflows' form, editing (item 271b): replaces a workflow file with new text, only while the file is still the text
+/// whose SHA-256 is `was` (workflows.rs `replace`), and answers its path, or a short code (`name`, `too_big`, `link`, `missing`,
+/// `changed`, `unwritable`). The new text is not allowed to run: the person allows it again on its card.
+#[tauri::command]
+async fn workflows_replace(name: String, text: String, was: String) -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::replace(&home, &name, &text, &was).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2775,10 +2796,37 @@ fn app_invoke<R: tauri::Runtime>(invoke: tauri::ipc::Invoke<R>, commands: impl F
 /// after the page's own (src/code/previewFrame.ts) and beside the CSP's `frame-src`, which WebKit applies first. Both of the
 /// app's own windows, main and the fixed secondary (`windows::is_app_window`, by label and not by the registry, so a revoked
 /// secondary is held to it as well); the outpost's has its own guard (outpost/browser.rs), which is asked before this one.
+///
+/// On macOS each of the two windows also gets the frame hook (item 269, `frame_hook`), in front of wry's hook, as its
+/// webview is made: it knows the window from its frames, so the window loads only the app's own pages and a frame only
+/// loopback pages (preview.rs `app_window_may_load_for`). wry's hook below still asks the one rule for both, so the two
+/// together only ever refuse more than either alone.
 fn app_window_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("app-window")
         .on_navigation(|webview, url| !windows::is_app_window(webview.label()) || preview::app_window_may_load(url.as_str()))
+        .on_webview_ready(|webview| {
+            if windows::is_app_window(webview.label()) {
+                let dev = app_dev_origin(webview.config().build.dev_url.as_ref());
+                frame_hook::install(&webview, app_window_decide(dev));
+            }
+        })
         .build()
+}
+
+/// The dev server's origin, which serves the app's own pages in a debug build only. A release build loads none, so it has
+/// none, whatever the config names.
+fn app_dev_origin(dev_url: Option<&tauri::Url>) -> Option<String> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    dev_url.map(|url| url.origin().ascii_serialization()).filter(|origin| origin != "null")
+}
+
+/// The app window's rule as the frame hook asks it: an address that could not be read is refused.
+fn app_window_decide(dev: Option<String>) -> frame_hook::Decide {
+    std::sync::Arc::new(move |url: Option<&tauri::Url>, navigating| {
+        url.is_some_and(|url| preview::app_window_may_load_for(url.as_str(), navigating, dev.as_deref()))
+    })
 }
 
 /// Item 213: when main's page begins loading another, every chat it started lets go of that page's channel, which nothing would
@@ -2887,6 +2935,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         term_share_prune,
         term_share_take,
         session_branch,
+        session_git,
         lane_worktree,
         lane_branches,
         lane_helper_worktree,
@@ -2917,6 +2966,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         workflows_read,
         workflows_folder,
         workflows_write,
+        workflows_replace,
         workflows_project,
         workflows_allowed,
         workflows_allow,
@@ -3093,6 +3143,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         threads_mcp::threads_mcp_reply,
         tailscale::tailscale_state,
         simulators::simulators_found,
+        simulators::simulators_versions,
         simulators::simulators_list,
         simulators::simulators_start,
         simulators::simulators_stop,
@@ -3443,6 +3494,34 @@ mod tests {
         }
         // the outpost's window shows the shop's sites: its own guard decides, and this one lets it be
         assert!(guard.on_navigation(outpost.as_ref(), &url("https://example.com/")));
+        // Making the windows' webviews puts the frame hook on the app's two only; in the mock runtime there is no WKWebView,
+        // so this shows only that it does not fail for any of the three.
+        for window in [&main, &secondary, &outpost] {
+            guard.webview_created(window.as_ref().clone());
+        }
+    }
+
+    /// The frame hook's decision for the app's windows (item 269): the window held to the app's pages, a frame to loopback
+    /// ones, an address it could not read refused, and the dev server's origin named only in a debug build.
+    #[test]
+    fn the_app_windows_frame_hook_tells_the_window_from_its_frames() {
+        use crate::frame_hook::Navigating::{Frame, Page};
+        let url = |u: &str| tauri::Url::parse(u).unwrap();
+        let dev = super::app_dev_origin(Some(&url("http://localhost:5207")));
+        assert_eq!(dev.as_deref(), if cfg!(debug_assertions) { Some("http://localhost:5207") } else { None });
+        assert_eq!(super::app_dev_origin(None), None);
+        let decide = super::app_window_decide(Some("http://localhost:5207".to_owned()));
+        assert!(decide(Some(&url("tauri://localhost/")), Page));
+        assert!(decide(Some(&url("http://localhost:5207/")), Page));
+        assert!(!decide(Some(&url("http://localhost:5173/")), Page), "a preview's page never takes the window");
+        assert!(decide(Some(&url("http://localhost:5173/")), Frame));
+        assert!(decide(Some(&url("about:srcdoc")), Frame));
+        assert!(!decide(Some(&url("tauri://localhost/")), Frame), "the app's own page never loads in a frame");
+        assert!(!decide(Some(&url("http://localhost:5207/")), Frame), "nor the dev server that serves it");
+        assert!(!decide(Some(&url("https://example.com/")), Frame));
+        assert!(!decide(Some(&url("https://example.com/")), Page));
+        assert!(!decide(None, Page));
+        assert!(!decide(None, Frame));
     }
 
     /// The guard, the window-event hook and the command that makes the secondary only work if `run` installs them; a mock runtime

@@ -12,7 +12,7 @@
 // not cover whole (a plan, a tool that is not a file tool, a path the shell cut short, a change that names no file)
 // is left as it is.
 import { kitDecide, type Connection, type KitAction, type KitDecision } from "@manut/member-grants";
-import { IN_GIT_DIR, folderOf, guardedPath, insideProject, readCommand, ruleCovers, type ReadCommand, type Rule, type Say, type Where } from "./command";
+import { IN_GIT_DIR, folderOf, gitConfigFile, guardedPath, insideProject, readCommand, ruleCovers, type ReadCommand, type Rule, type Say, type Where } from "./command";
 import type { KitProject } from "./project";
 import type { AskTool } from "../lib/protocol";
 
@@ -76,8 +76,15 @@ const outsideOf = (paths: string[], where: Where, mayUse: readonly string[]) =>
     return abs === null || !insideProject(abs, where.root, mayUse);
   });
 
-/** `p` as an absolute path from where the ask runs, or null when it cannot be known. */
+/** An address rather than a path (`ssh://host/etc/hosts`, `file:///etc`): oh-my-pi's tools take its own as paths
+ *  (`ssh://` reads another machine, `vault://` an Obsidian vault, `local://` its own files), and no folder here holds
+ *  one (item 234b). */
+const ADDRESS = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+
+/** `p` as an absolute path from where the ask runs, or null when it cannot be known: `~user`, `~` with no home folder,
+ *  and an address, which would otherwise read as a name in the folder the ask runs in. */
 function absolute(p: string, where: Where): string | null {
+  if (ADDRESS.test(p)) return null;
   if (p === "~" || p.startsWith("~/")) return where.home ? where.home + p.slice(1) : null;
   if (p.startsWith("~")) return null;
   if (p.startsWith("/") || /^[A-Za-z]:[\\/]|^\\\\/.test(p)) return p;
@@ -145,7 +152,8 @@ function readTool(tool: unknown, where: Where): AskRead | null {
   if (!cwd && (t.kind === "command" || paths?.some(relative))) return null;
   const at: Where = { ...where, cwd: cwd ?? where.root };
   const allowed = where.allowed ?? [];
-  const folder = (outside: string[]) => (outside.length ? folderOf(outside[0], at) : null);
+  // an address has no folder here that "Allow this folder" could add
+  const folder = (outside: string[]) => (outside.length && !ADDRESS.test(outside[0]) ? folderOf(outside[0], at) : null);
 
   if (t.kind === "command") {
     const line = text(t.line);
@@ -161,6 +169,8 @@ function readTool(tool: unknown, where: Where): AskRead | null {
   if (!paths) return null;
   if (t.kind === "read") {
     const outside = outsideOf(paths, at, allowed);
+    // git's own settings file can hold a key in a remote's address, which `git remote -v` asks before printing (item 234b)
+    if (paths.some((p) => gitConfigFile(p, at))) return { what: "read", action: "unknown", outside, folder: folder(outside), saves: false, rule: null, say: { key: "kit.say.gitKey" } };
     return { what: "read", action: "read", outside, folder: folder(outside), saves: false, rule: null, say: { key: "kit.say.readFile", vars: { path: listed(paths, at) } } };
   }
   if (t.kind !== "edit" && t.kind !== "write" && t.kind !== "delete") return null;
@@ -202,6 +212,7 @@ function readWords(ask: AskWords, where: Where): AskRead | null {
     const path = ask.command.trim();
     if (!path || cut(path)) return null;
     const outside = outsideOf([path], at, where.allowed ?? []);
+    if (gitConfigFile(path, at)) return { what: "read", action: "unknown", outside, folder: outside.length ? folderOf(path, at) : null, saves: false, rule: null, say: { key: "kit.say.gitKey" } };
     return { what: "read", action: "read", outside, folder: outside.length ? folderOf(path, at) : null, saves: false, rule: null, say: { key: "kit.say.readFile", vars: { path } } };
   }
   const isCommand = ask.title === RUN || (ask.command.trim() !== "" && !/^Allow .+\?$/s.test(ask.title));

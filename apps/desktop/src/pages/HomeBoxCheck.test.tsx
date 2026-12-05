@@ -1,0 +1,80 @@
+// @vitest-environment jsdom
+// A Home box left while its files were being checked (CodeRabbit on #506): when the check ends, the old box stashes the shared Home draft
+// only if no new box has taken it over, or it would move the new box's words to Drafts.
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearDrafts, getDraft, setDraft } from "../app/drafts";
+import { MockHost, MockRuntime } from "../runtime/mock";
+import { createStore } from "../state/store";
+import { HOME_BOX } from "./home";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const stash = vi.hoisted(() => ({ stashDraft: vi.fn(async () => undefined) }));
+vi.mock("../app/stash", async (orig) => ({ ...(await orig<typeof import("../app/stash")>()), stashDraft: stash.stashDraft }));
+// the Composer is not under test: it hands its file-check callback to the test, which drives it as a send with files would
+const composer = vi.hoisted(() => ({ props: null as null | { onSendingFiles: (on: boolean) => void } }));
+vi.mock("../chat/parts/Composer", () => ({
+  Composer: (p: { onSendingFiles: (on: boolean) => void }) => {
+    composer.props = p;
+    return null;
+  },
+}));
+
+const { HomeBox } = await import("./HomeBox");
+
+describe("a Home box left during a file check", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  const draw = () => createElement(HomeBox, { mode: "chat", route: { to: "main", bot: "buddy" }, after: "open", onSent: () => {} });
+  beforeEach(async () => {
+    const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await store.actions.init();
+    stash.stashDraft.mockClear();
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    clearDrafts();
+  });
+
+  it("does not stash a replacement box's words when the check ends", async () => {
+    act(() => root.render(draw()));
+    act(() => composer.props?.onSendingFiles(true));
+    const old = composer.props!;
+    // the box's own cleanup runs a microtask after it unmounts, while the check is still on
+    await act(async () => root.render(null));
+    // Home is reopened and the person types into the new box
+    await act(async () => root.render(draw()));
+    setDraft(HOME_BOX, " second");
+    await act(async () => {
+      old.onSendingFiles(false);
+      await Promise.resolve();
+    });
+    expect(stash.stashDraft).not.toHaveBeenCalled();
+  });
+
+  it("leaves the restored words as Home's draft, and keeps them in Drafts only if the page then closes", async () => {
+    act(() => root.render(draw()));
+    const old = composer.props!;
+    act(() => old.onSendingFiles(true));
+    setDraft(HOME_BOX, "restored");
+    await act(async () => root.render(null));
+    await act(async () => {
+      old.onSendingFiles(false);
+      await Promise.resolve();
+    });
+    // the words are Home's draft for the next box to find, not a Drafts row yet
+    expect(stash.stashDraft).not.toHaveBeenCalled();
+    expect(getDraft(HOME_BOX)).toBe("restored");
+    await act(async () => {
+      window.dispatchEvent(new Event("pagehide"));
+      await Promise.resolve();
+    });
+    expect(stash.stashDraft).toHaveBeenCalledWith(expect.objectContaining({ text: "restored" }));
+  });
+});
