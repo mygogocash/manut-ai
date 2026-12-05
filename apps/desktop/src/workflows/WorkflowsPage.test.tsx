@@ -49,6 +49,8 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       onRunNow={noop}
       onOpenLane={noop}
       onStopAfter={noop}
+      onGoOn={noop}
+      isBarred={over.isBarred}
       onAllow={noop}
       onDisallow={noop}
       hooks={{}}
@@ -127,6 +129,23 @@ describe("Settings › Workflows", () => {
     expect(text).toContain("24 Nov, 02:00 · Skipped · The app was not open.");
     expect(text).toContain("Failed · step 1 of 2 · A step failed. 2 tests failed");
     expect(text).toContain("Done · step 2 of 2");
+  });
+
+  it("offers Go on from the next step on the newest run that stopped because its step had asked, in every language (item 272b)", () => {
+    const asked = run({ id: "r5", state: "stopped", why: "resume_asked", steps: 3, reached: 2, session: "s1", digest: shown, done: 1 });
+    const on = { ...WORKFLOW_DEFAULTS, on: true };
+    expect(draw({ settings: on, runs: [asked], allowed })).toContain('data-testid="workflow-go-on"');
+    // not on an older run, not while Workflows is off, not for another ending
+    expect(draw({ settings: on, runs: [run({ id: "r6" }), asked], allowed })).not.toContain('data-testid="workflow-go-on"');
+    expect(draw({ runs: [asked], allowed })).not.toContain('data-testid="workflow-go-on"');
+    expect(draw({ settings: on, runs: [{ ...asked, why: "person" }], allowed })).not.toContain('data-testid="workflow-go-on"');
+    // not for a run of other text than the one allowed now, nor for a run the runner will refuse (barred)
+    expect(draw({ settings: on, runs: [{ ...asked, digest: "b".repeat(64) }], allowed })).not.toContain('data-testid="workflow-go-on"');
+    expect(draw({ settings: on, runs: [asked], allowed, isBarred: (id) => id === "r5" })).not.toContain('data-testid="workflow-go-on"');
+    for (const l of LANGS) {
+      setLang(l);
+      expect(words(draw({ settings: on, runs: [asked], allowed })), l).toContain(words(t("wf.goOn")));
+    }
   });
 
   it("says why Run now did not start, and what the folder is when it is not there", () => {
@@ -466,8 +485,20 @@ describe("Settings › Workflows", () => {
       expect(runLine(run({ by: "webhook", event: "github.pull_request.opened", state: "skipped", why: "event" }))).toContain("Its file does not start on that webhook now.");
     });
 
+    it("says in the history that a run went on after a restart, and why one did not (item 272)", () => {
+      pinComputerZone("Asia/Bangkok");
+      expect(runLine(run({ state: "running", reached: 2, resumed: 1 }))).toContain("Running · step 2 of 2 · went on after the app opened again");
+      expect(runLine(run({ state: "stopped", why: "resume_asked" }))).toContain("had asked before doing something, so that step was not sent again");
+      expect(runLine(run({ state: "stopped", why: "resume_unsure" }))).toContain("whether it finished is not known");
+      for (const l of LANGS) {
+        setLang(l);
+        for (const why of ["resume_asked", "resume_unsure"] as const) expect(runLine(run({ state: "stopped", why, resumed: 1 })), l).not.toMatch(/wf\.(why|resumed)/);
+      }
+      setLang("en");
+    });
+
     it("has its words in every language", () => {
-      const hooks = { [ID]: { file: "pay.json", event: "stripe.payment_intent.succeeded" as const, at: 1, kept: false } };
+      const hooks ={ [ID]: { file: "pay.json", event: "stripe.payment_intent.succeeded" as const, at: 1, kept: false } };
       for (const l of LANGS) {
         setLang(l);
         const html = draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [], hookNotes: { "pay.json": { why: "timeout" } } });

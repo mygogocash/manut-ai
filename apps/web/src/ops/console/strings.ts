@@ -97,6 +97,20 @@ export type ConsoleStrings = {
     approvals: string;
     noApprovals: string;
     approvalsValue: (count: number, oldest: string) => string;
+    /// The approvals waiting, one row each, as a screen reader names the list.
+    waitingList: string;
+    /// A row of that list: when the reply began to wait and when its approval link stops working, each a clock time, with the date
+    /// when it is another day. Nothing of what the reply says or who it is to.
+    waitingRow: (since: string, until: string) => string;
+    /// A send of the owner's card again that the API refused before any push, so nothing went: `why` is the refusal in words. Not
+    /// 409 `card_sending`, which the API also answers after a push whose record lost its claim to a newer push: that is `cardUnsure`.
+    cardNotSent: (why: string) => string;
+    /// A send whose answer did not come back, or that the API failed part way, or that it answered `card_sending`, so it may have
+    /// gone. LINE takes every push of one card under one retry key, so another press is safe.
+    cardUnsure: (why: string) => string;
+    /// `why`, for a send the console gave up on after `READ_TIMEOUT_MS` with no answer: the API may have pushed the card before it went
+    /// quiet, which is why this is said inside `cardUnsure` and never `cardNotSent`.
+    cardTimedOut: string;
     spend: string;
     pages: string;
     couldntRead: string;
@@ -105,6 +119,9 @@ export type ConsoleStrings = {
     /// The same banner beside a pause: while a failed pause has not been followed by a good read of the team (what became of it is not
     /// known), and once a pause is confirmed or the team is found paused (something was changed), so it does not say that nothing was.
     couldntLoadNeutral: string;
+    /// The shop's own record could not be read again (Refresh asks for it with the rest), so what is drawn from it, whether LINE is linked,
+    /// may be out of date.
+    recordStale: string;
     tryAgain: string;
   };
 
@@ -211,12 +228,18 @@ export const consoleStrings: ConsoleStrings = {
     approvals: "Approvals waiting",
     noApprovals: "None waiting.",
     approvalsValue: (count, oldest) => `${count.toLocaleString("en-US")} · oldest ${oldest}`,
+    waitingList: "Approvals waiting, oldest first",
+    waitingRow: (since, until) => `Waiting since ${since} · link works until ${until}`,
+    cardNotSent: (why) => `Not sent. ${why}`,
+    cardUnsure: (why) => `Not sure the card was sent. ${why} LINE never shows it twice, so sending it again is safe.`,
+    cardTimedOut: "The API did not answer in time.",
     spend: "Spend this month",
     pages: "Open",
     couldntRead: "Could not be read",
     loading: "Loading this workspace",
     couldntLoad: "Couldn't read all of this workspace. Nothing was changed.",
     couldntLoadNeutral: "Couldn't read all of this workspace.",
+    recordStale: "Couldn't read this workspace's record again, so what it says about LINE may be out of date.",
     tryAgain: "Try again",
   },
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, useApi, type AuditEntry, type Shop } from "../api";
 import { formatStamp } from "../format";
+import { withoutNoteWords } from "./console/redact";
 import { useLoad } from "./useLoad";
 import {
   auditNamesOf,
@@ -39,7 +40,8 @@ export function AuditView({ shops, tenant: chosen, onForget }: {
   const shop = shops?.find((s) => s.tenant === tenant) ?? null;
   const first = useLoad(shop ? () => api.listAudit(shop.tenant, { limit: AUDIT_PAGE_SIZE }) : null,
     `audit:${shop?.tenant ?? ""}`);
-  const people = useLoad(shop ? () => api.getPeople(shop.tenant) : null, `audit-people:${shop?.tenant ?? ""}`);
+  // Only the names are used here, so the helpers' notes are dropped on arrival, as the People page drops them (console/redact.ts).
+  const people = useLoad(shop ? () => api.getPeople(shop.tenant).then(withoutNoteWords) : null, `audit-people:${shop?.tenant ?? ""}`);
   const names = people.data ? auditNamesOf(people.data) : NO_NAMES;
   const [older, setOlder] = useState<Older | null>(null);
   const [olderBusy, setOlderBusy] = useState(false);

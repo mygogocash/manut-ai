@@ -39,26 +39,83 @@ const REDRIVE: i32 = -6;
 /// only if the system keeps answering so, which it did not once.
 const TRIES: usize = 4;
 
-/// A pseudo-terminal, as portable-pty makes it. Where the system's own request to open again is met, it is opened again; any
-/// other error is the system's own, with its number (`os_error`), or the error's words where there is no number.
+/// What `open` waits between tries when the machine's pool of pseudo-terminals is full, in milliseconds. The pool
+/// (`kern.tty.ptmx_max`) is shared by every process on the machine, so on a CI host that is shared between jobs, or a Mac
+/// that is busy, it can be full for a moment because of other programs and not because of anything this process holds.
+/// `/dev/ptmx` then fails with ENXIO (macOS and Linux both say "no such device" when no terminal number is left) or EAGAIN,
+/// and a terminal that another program closes a few milliseconds later makes the next try go through. The waits add up to
+/// under two seconds, which is long enough to ride out a passing peak and short enough that a pool that stays full is still
+/// reported, with its number, before a person wonders whether the app froze.
+const POOL_FULL_BACKOFF_MS: [u64; 8] = [25, 50, 100, 200, 400, 400, 400, 400];
+
+/// A pseudo-terminal, as portable-pty makes it. Where the system's own request to open again is met, it is opened again at
+/// once; where the machine's pool of terminals is full, it is opened again after a short wait, a few times; any other error is
+/// the system's own, with its number (`os_error`), or the error's words where there is no number.
 pub(crate) fn open(size: PtySize) -> io::Result<PtyPair> {
-    open_with(TRIES, || native_pty_system().openpty(size))
+    open_pacing(TRIES, std::thread::sleep, || native_pty_system().openpty(size))
+}
+
+/// Whether the system's `errno` for a failed open means "try again": the kernel's own request to open again, or the pool
+/// being full for now. Every other number (too many open files, too many in the system, a permission) is still true on the
+/// next try, so it is not retried: waiting would only hide a real limit. (The numbers are libc's, so they are right for each
+/// system: ENXIO is 6 on both macOS and Linux, EAGAIN is 35 on macOS and 11 on Linux.)
+fn retry_reason(errno: i32) -> Option<Retry> {
+    if errno == REDRIVE {
+        return Some(Retry::Redrive);
+    }
+    // This module also builds on Windows, where libc is not a dependency and a pseudo-terminal is never `/dev/ptmx`.
+    #[cfg(unix)]
+    if errno == libc::ENXIO || errno == libc::EAGAIN {
+        return Some(Retry::PoolFull);
+    }
+    None
+}
+
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(unix), allow(dead_code))]
+enum Retry {
+    /// Open again at once: the kernel redoes it itself in all but a lost race.
+    Redrive,
+    /// Open again after a wait: another program holds the last terminal numbers.
+    PoolFull,
 }
 
 /// `open` with the way of opening and the number of tries given, so that a test can show the redrive without the system.
-fn open_with<T, E>(tries: usize, mut open: impl FnMut() -> Result<T, E>) -> io::Result<T>
+/// A full pool waits as `POOL_FULL_BACKOFF_MS` says, with the real clock.
+#[cfg(test)]
+fn open_with<T, E>(tries: usize, open: impl FnMut() -> Result<T, E>) -> io::Result<T>
+where
+    E: Deref<Target = dyn Error + Send + Sync + 'static>,
+{
+    open_pacing(tries, std::thread::sleep, open)
+}
+
+/// The same with the waiting given too, so that a test can see the waits without making them. `tries` counts the redrives
+/// (made at once); the waits for a full pool count apart, by `POOL_FULL_BACKOFF_MS`.
+fn open_pacing<T, E>(
+    tries: usize,
+    mut pause: impl FnMut(std::time::Duration),
+    mut open: impl FnMut() -> Result<T, E>,
+) -> io::Result<T>
 where
     E: Deref<Target = dyn Error + Send + Sync + 'static>,
 {
     let mut tried = 0;
+    let mut waited = 0;
     loop {
         tried += 1;
         match open() {
             Ok(opened) => return Ok(opened),
             Err(failed) => {
                 let system = os_error(&*failed);
-                if tried < tries && system.as_ref().and_then(io::Error::raw_os_error) == Some(REDRIVE) {
-                    continue;
+                match system.as_ref().and_then(io::Error::raw_os_error).and_then(retry_reason) {
+                    Some(Retry::Redrive) if tried < tries => continue,
+                    Some(Retry::PoolFull) if waited < POOL_FULL_BACKOFF_MS.len() => {
+                        pause(std::time::Duration::from_millis(POOL_FULL_BACKOFF_MS[waited]));
+                        waited += 1;
+                        continue;
+                    }
+                    _ => {}
                 }
                 return Err(system.unwrap_or_else(|| io::Error::other(failed.to_string())));
             }
@@ -171,8 +228,9 @@ mod tests {
         assert_eq!((calls, failed.raw_os_error()), (TRIES, Some(REDRIVE)));
         assert!(failed.to_string().contains("-6"), "{failed}");
         // a limit is still there on the next try: given at once, with its number (too many open files, too many open files in
-        // the system, no such device, and a resource that is short for now: written as numbers, as libc is not on every system)
-        for code in [24, 23, 6, 35] {
+        // the system: written as numbers, as libc is not on every system). No such device and "try again" are not here since
+        // item 299: they mean the machine's pool of terminals is full for now, and `a_full_pool_is_waited_for...` shows them.
+        for code in [24, 23] {
             let mut calls = 0;
             let failed = open_with(TRIES, || -> Result<(), Failure> {
                 calls += 1;
@@ -197,6 +255,51 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!((calls, failed.raw_os_error()), (1, Some(REDRIVE)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_redrive_and_a_full_pool_are_worth_trying_again() {
+        assert_eq!(retry_reason(REDRIVE), Some(Retry::Redrive));
+        assert_eq!(retry_reason(libc::ENXIO), Some(Retry::PoolFull));
+        assert_eq!(retry_reason(libc::EAGAIN), Some(Retry::PoolFull));
+        for errno in [libc::EMFILE, libc::ENFILE, libc::EACCES, libc::ENOMEM, libc::EINTR, 0, -1] {
+            assert_eq!(retry_reason(errno), None, "errno {errno}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_full_pool_is_waited_for_a_bounded_time_and_then_given_with_its_number() {
+        // full for three tries, then a terminal: three waits, in order, and the open goes through
+        let mut calls = 0;
+        let mut waits = Vec::new();
+        let opened = open_pacing(TRIES, |w| waits.push(w), || {
+            calls += 1;
+            if calls <= 3 { Err(said_by_portable_pty(libc::ENXIO, "Device not configured")) } else { Ok("a terminal") }
+        });
+        assert_eq!((opened.unwrap(), calls), ("a terminal", 4));
+        let ms: Vec<u128> = waits.iter().map(|w| w.as_millis()).collect();
+        assert_eq!(ms, [25, 50, 100]);
+        // EAGAIN is the same, and a pool that never empties is given up on after the waits there are, with ENXIO's number
+        for code in [libc::ENXIO, libc::EAGAIN] {
+            let mut calls = 0;
+            let mut waited = std::time::Duration::ZERO;
+            let failed = open_pacing(TRIES, |w| waited += w, || -> Result<(), Failure> {
+                calls += 1;
+                Err(said_by_portable_pty(code, "full"))
+            })
+            .unwrap_err();
+            assert_eq!((calls, failed.raw_os_error()), (POOL_FULL_BACKOFF_MS.len() + 1, Some(code)));
+            assert!(waited < std::time::Duration::from_secs(2), "{waited:?}");
+        }
+        // any other error is given at once, with no wait
+        let mut waits = 0;
+        let failed = open_pacing(TRIES, |_| waits += 1, || -> Result<(), Failure> {
+            Err(said_by_portable_pty(libc::EMFILE, "Too many open files"))
+        })
+        .unwrap_err();
+        assert_eq!((waits, failed.raw_os_error()), (0, Some(libc::EMFILE)));
     }
 
     #[cfg(unix)]

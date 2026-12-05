@@ -68,6 +68,14 @@ describe("what the store asks of the runtime for Mission Control", () => {
     await expect(actions.missionJob("no-such-job")).rejects.toMatchObject({ code: "not_found" });
   });
 
+  it("offers no Do it again in Practice, whose demo jobs are told and not run, and refuses one sent anyway as not yet (item 238g)", async () => {
+    const { actions } = await demoStore();
+    const job = await actions.missionJob("late-parcels");
+    expect(job.redo).toBeUndefined();
+    expect(job.askTo).toBeUndefined();
+    await expect(actions.missionRedo("late-parcels", "Shorter")).rejects.toMatchObject({ code: "not_yet" });
+  });
+
   it("pauses the team and the members' rows say so, then resumes and they do not", async () => {
     const { actions, getState } = await demoStore();
     expect(getState().bots.some((b) => b.paused)).toBe(false);

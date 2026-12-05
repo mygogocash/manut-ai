@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, ApiProvider, type ModelUsage, type PilotApi, type ReadOptions, type ReplyAction, type RoutinesView, type Shop, type Team } from "../src/api";
+import { ApiError, ApiProvider, type ModelUsage, type OwnerCard, type PilotApi, type ReadOptions, type ReplyAction, type RoutinesView, type Shop,
+  type Team } from "../src/api";
 import { READ_TIMEOUT_MS } from "../src/ops/console/deadline";
 import { OneShop } from "../src/ops/console/OneShop";
 import { routinesWords } from "../src/ops/words";
@@ -68,12 +69,26 @@ function fact(label: string): HTMLElement {
   return screen.getByText(label, { selector: "dt" }).nextElementSibling as HTMLElement;
 }
 
+/// The count of approvals waiting, without the rows listed under it.
+function approvals(): string | null {
+  return fact("Approvals waiting").firstChild?.textContent ?? null;
+}
+
+/// The rows of the approvals waiting, each as the lines it is drawn in: when it began to wait and when its link stops working, then
+/// where its card stands, then its button and what a press of it said, where it has them.
+function waitingRows(): string[][] {
+  const list = screen.queryByRole("list", { name: "Approvals waiting, oldest first" });
+  if (!list) return [];
+  return within(list).getAllByRole("listitem").map((row) => [...row.children].map((line) => line.textContent ?? ""));
+}
+
 async function settled() {
   await waitFor(() => expect(fact("Approvals waiting").textContent).not.toBe("Loading"));
 }
 
+// The first link opens the shop's own page (its LINE account, payments, data and owner link). There is no page of messages.
 const OPEN_LABELS = [
-  "Messages for Baan Mali", "Drafts for Baan Mali", "Audit for Baan Mali", "Memory for Baan Mali", "People for Baan Mali",
+  "Shop page for Baan Mali", "Drafts for Baan Mali", "Audit for Baan Mali", "Memory for Baan Mali", "People for Baan Mali",
   "Model spend for Baan Mali", "Connections for Baan Mali", "Routines for Baan Mali",
 ];
 
@@ -100,7 +115,7 @@ describe("one shop's facts", () => {
   it("says the team's state, what failed last and why, the approvals waiting by how long, and this month's spend", async () => {
     show(reads());
     expect(screen.getByRole("heading", { name: "Baan Mali" })).toBeTruthy();
-    await waitFor(() => expect(fact("Approvals waiting").textContent).toBe("2 · oldest 2 h"));
+    await waitFor(() => expect(approvals()).toBe("2 · oldest 2 h"));
     const team = fact("Team");
     expect(team.querySelector(".tag")?.textContent).toBe("On");
     expect(within(team).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Nam On", "Pim On", "Ton On"]);
@@ -139,18 +154,18 @@ describe("one shop's facts", () => {
     // One approval, proposed half a minute before the clock the page is drawn at.
     const listActions = vi.fn(async () => [reply("proposed", new Date(NOW - 30_000).toISOString())]);
     const { rerender } = show(reads({ listActions }));
-    await waitFor(() => expect(fact("Approvals waiting").textContent).toBe("1 · oldest under 1 min"));
+    await waitFor(() => expect(approvals()).toBe("1 · oldest under 1 min"));
     await act(async () => {
       vi.advanceTimersByTime(10 * 60_000);
     });
-    expect(fact("Approvals waiting").textContent).toBe("1 · oldest 10 min");
+    expect(approvals()).toBe("1 · oldest 10 min");
     expect(listActions).toHaveBeenCalledTimes(1);
     // Offline the page says it is frozen, so the age stands where it was.
     rerender({ online: false });
     await act(async () => {
       vi.advanceTimersByTime(10 * 60_000);
     });
-    expect(fact("Approvals waiting").textContent).toBe("1 · oldest 10 min");
+    expect(approvals()).toBe("1 · oldest 10 min");
   });
 
   it("reads this month's spend again when the Bangkok month turns while the page is open, and does not call the last month's figure this month's while it is read", async () => {
@@ -469,6 +484,640 @@ describe("one shop's states", () => {
   });
 });
 
+describe("the approvals waiting, one row each", () => {
+  // The owner linked on LINE, so a card goes to them for each reply (docs/pilot-api.md, "Owner messages on LINE").
+  const LINKED: Shop = { ...SHOP, ownerLinkedAt: "2026-12-01T03:00:00.000Z" };
+  const OLDER = "2026-12-04T05:00:00.000Z"; // 12:00 in Bangkok, two hours before the page's clock
+  const NEWER = "2026-12-04T06:55:00.000Z"; // 13:55
+  const FAILED: OwnerCard = { state: "failed", attempts: 1, lastTriedAt: OLDER, reason: "provider_429" };
+  const SENT: OwnerCard = { state: "sent", attempts: 1, lastTriedAt: NEWER, sentAt: NEWER };
+  /// What a send answers when LINE took the card, at the page's clock (14:00 in Bangkok).
+  const SENT_NOW: OwnerCard = { state: "sent", attempts: 2, lastTriedAt: new Date(NOW).toISOString(), sentAt: new Date(NOW).toISOString() };
+
+  /// A reply that waits for the owner, with its card where one was tried.
+  function waiting(proposedAt: string, ownerCard?: OwnerCard): ReplyAction {
+    return { ...reply("proposed", proposedAt), ...(ownerCard ? { ownerCard } : {}) };
+  }
+
+  /// The reply as an API could send it, with a customer's name and words beside its own, which no route answers today.
+  function leaky(action: ReplyAction): ReplyAction {
+    return Object.assign({ ...action }, { displayName: "Khun Ploy", customerName: "Khun Ploy",
+      customerMessage: "ยังไม่ได้รับของเลยค่ะ", text: "ยังไม่ได้รับของเลยค่ะ" });
+  }
+
+  /// Everything the page has drawn: its words, its markup, and each attribute's own value (see ConsoleNoCustomerWords.test.tsx).
+  function drawnIn(container: HTMLElement): string {
+    const values = [...container.querySelectorAll("*")].flatMap((element) => [...element.attributes].map((attribute) => attribute.value));
+    return [container.textContent ?? "", container.innerHTML, ...values].join("\n");
+  }
+
+  /// Each line a button is described by, from the elements its `aria-describedby` names.
+  function descriptionsOf(button: HTMLElement): string[] {
+    return (button.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean)
+      .map((id) => document.getElementById(id)?.textContent ?? `(no element ${id})`);
+  }
+
+  it("lists each reply still waiting, oldest first, with when it began to wait, when its link stops working and where its card stands", async () => {
+    show(reads({
+      listActions: vi.fn(async () => [
+        waiting(NEWER, SENT),
+        reply("confirmed", "2026-12-04T05:30:00.000Z"),
+        waiting("2026-12-03T09:00:00.000Z", FAILED),
+      ]),
+    }), { shop: LINKED });
+    await settled();
+    expect(approvals()).toBe("2 · oldest 22 h");
+    expect(waitingRows()).toEqual([
+      ["Waiting since 3 December 16:00 · link works until 16:00", "The card to Fon did not go out: LINE refused it (provider_429).",
+        "Send the card again"],
+      ["Waiting since 13:55 · link works until 5 December 13:55", "Card sent to Fon on LINE at 13:55."],
+    ]);
+  });
+
+  it("draws no customer's name, no words of a reply and no approval link, even when the API sends them beside each reply", async () => {
+    const { container } = show(reads({
+      listActions: vi.fn(async () => [leaky(waiting(OLDER, FAILED)), leaky(waiting(NEWER)), leaky(reply("confirmed", OLDER))]),
+    }), { shop: LINKED });
+    await settled();
+    // The rows were drawn, so a page with nothing on it does not pass.
+    expect(waitingRows()).toHaveLength(2);
+    const drawn = drawnIn(container);
+    for (const word of ["Khun Ploy", "ยังไม่ได้รับของเลยค่ะ", "ขออภัยที่พัสดุล่าช้านะคะ", "https://web.test/approve/x"]) {
+      expect(drawn, word).not.toContain(word);
+    }
+  });
+
+  it("sends the owner's card again once on a press, naming the shop and the reply alone, and says where the card stands after", async () => {
+    const answer = deferred<OwnerCard>();
+    const retryOwnerCard = vi.fn((_tenant: string, _actionId: string, _options?: ReadOptions) => answer.promise);
+    // Two replies wait with a failed card each, so a Send wired to the wrong row is noticed: the press is made on the second row.
+    const FAILED_NEWER: OwnerCard = { state: "failed", attempts: 1, lastTriedAt: NEWER, reason: "provider_429" };
+    const api = reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED), waiting(NEWER, FAILED_NEWER)]), retryOwnerCard });
+    show(api, { shop: LINKED });
+    const sends = await screen.findAllByRole("button", { name: "Send the card again" });
+    expect(sends).toHaveLength(2);
+    const send = sends[1]!;
+    // Pressed from the keyboard, as a screen reader's user would: the button has focus.
+    send.focus();
+    fireEvent.click(send);
+    // A second press while the first is on its way sends nothing more.
+    fireEvent.click(send);
+    expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+    // The shop and the reply, and nothing else but the means to take the request back (the deadline of a send, below).
+    const [tenant, actionId, options] = retryOwnerCard.mock.calls[0]!;
+    expect([tenant, actionId]).toEqual(["t1", `a-${NEWER}`]);
+    expect(Object.keys(options ?? {})).toEqual(["signal"]);
+    const busy = screen.getByRole("button", { name: "Sending" });
+    expect(busy.hasAttribute("disabled")).toBe(true);
+    expect(busy.getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => {
+      answer.resolve(SENT_NOW);
+    });
+    // The second row took the answer, and the first is as it was, with its own send still on offer.
+    expect(waitingRows()).toEqual([
+      ["Waiting since 12:00 · link works until 5 December 12:00", "The card to Fon did not go out: LINE refused it (provider_429).", "Send the card again"],
+      ["Waiting since 13:55 · link works until 5 December 13:55", "Card sent to Fon on LINE at 14:00."],
+    ]);
+    // The button went with the card's trouble, and focus is not dropped with it: it is on what the card now is.
+    expect(screen.getAllByRole("button", { name: /^Send the card/ })).toHaveLength(1);
+    expect(document.activeElement?.textContent).toBe("Card sent to Fon on LINE at 14:00.");
+    expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+    // The answer says where the card stands, so the list is not read again for it.
+    expect(api.listActions).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the card was not sent when the API refuses it, says why, and offers it again", async () => {
+    const retryOwnerCard = vi.fn(async (_tenant: string, _actionId: string): Promise<OwnerCard> => {
+      throw new ApiError(409, "owner_not_linked");
+    });
+    show(reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED)]), retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Not sent. Fon is not linked on LINE, so there is nowhere to send it.");
+    // The row still says where the card stood, and the send can be tried again.
+    expect(waitingRows()[0]!.slice(0, 3)).toEqual([
+      "Waiting since 12:00 · link works until 5 December 12:00", "The card to Fon did not go out: LINE refused it (provider_429).",
+      "Send the card again",
+    ]);
+    expect(screen.getByRole("button", { name: "Send the card again" }).hasAttribute("disabled")).toBe(false);
+    expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not say the card was not sent when the API answers card_sending, since a push may already have reached LINE", async () => {
+    // The API answers 409 card_sending both while another push holds the claim and when this push lost its claim to a newer one after
+    // LINE had been asked (`settle` in apps/api/src/owner-line.ts), so unlike the other refusals it does not say that nothing went.
+    const retryOwnerCard = vi.fn(async (_tenant: string, _actionId: string): Promise<OwnerCard> => {
+      throw new ApiError(409, "card_sending");
+    });
+    show(reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED)]), retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    const words = (await screen.findByRole("alert")).textContent;
+    expect(words).toBe(
+      "Not sure the card was sent. The card is being sent right now. Refresh in a minute to see how it went. " +
+        "LINE never shows it twice, so sending it again is safe.");
+    expect(words).not.toMatch(/^Not sent/);
+    // Nothing is known about the card from it, so the row says what it did before and the send stays on offer.
+    expect(waitingRows()[0]!.slice(0, 3)).toEqual([
+      "Waiting since 12:00 · link works until 5 December 12:00", "The card to Fon did not go out: LINE refused it (provider_429).",
+      "Send the card again",
+    ]);
+    expect(screen.getByRole("button", { name: "Send the card again" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("says it is not sure the card was sent when the API could not be reached, and that sending it again is safe", async () => {
+    const retryOwnerCard = vi.fn(async (_tenant: string, _actionId: string): Promise<OwnerCard> => {
+      throw new ApiError(0, "network");
+    });
+    show(reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED)]), retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Not sure the card was sent. Could not reach the API. Check the connection and try again. " +
+        "LINE never shows it twice, so sending it again is safe.");
+  });
+
+  it("offers a send only where the card may not have arrived, and says Send the card where none was sent to the owner", async () => {
+    show(reads({
+      listActions: vi.fn(async () => [
+        waiting("2026-12-04T01:00:00.000Z"),
+        waiting("2026-12-04T02:00:00.000Z", { state: "unknown", attempts: 1, lastTriedAt: "2026-12-04T02:00:00.000Z",
+          reason: "provider_unreachable" }),
+        // Pushed half a minute ago: its claim holds for two minutes, and the API would answer card_sending.
+        waiting("2026-12-04T03:00:00.000Z", { state: "sending", attempts: 1, lastTriedAt: new Date(NOW - 30_000).toISOString() }),
+        waiting("2026-12-04T04:00:00.000Z", { state: "sent", attempts: 1, lastTriedAt: "2026-12-04T04:00:00.000Z",
+          sentAt: "2026-12-04T04:00:00.000Z" }),
+      ]),
+    }), { shop: LINKED });
+    await settled();
+    expect(waitingRows()).toEqual([
+      ["Waiting since 08:00 · link works until 5 December 08:00", "No card was sent to Fon on LINE.", "Send the card"],
+      ["Waiting since 09:00 · link works until 5 December 09:00",
+        "Not sure the card reached Fon: LINE did not answer. Sending it again is safe, since LINE never shows it twice.",
+        "Send the card again"],
+      ["Waiting since 10:00 · link works until 5 December 10:00", "Sending the card to Fon on LINE."],
+      ["Waiting since 11:00 · link works until 5 December 11:00", "Card sent to Fon on LINE at 11:00."],
+    ]);
+  });
+
+  it("says nothing of a card and offers none when the owner is not linked on LINE and none was tried", async () => {
+    show(reads({ listActions: vi.fn(async () => [waiting(OLDER)]) }));
+    await settled();
+    expect(waitingRows()).toEqual([["Waiting since 12:00 · link works until 5 December 12:00"]]);
+    expect(screen.queryByRole("button", { name: /^Send the card/ })).toBeNull();
+  });
+
+  it("names each send by its row for a screen reader, and turns it off while offline with the reason", async () => {
+    const retryOwnerCard = vi.fn();
+    // Two rows, so a description shared across rows (the first row's text read for every button) is noticed.
+    const failedNewer: OwnerCard = { state: "failed", attempts: 1, lastTriedAt: NEWER, reason: "provider_429" };
+    const { rerender } = show(reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED), waiting(NEWER, failedNewer)]), retryOwnerCard }),
+      { shop: LINKED });
+    const [first, send] = await screen.findAllByRole("button", { name: "Send the card again" });
+    expect(descriptionsOf(first!)).toEqual(["Waiting since 12:00 · link works until 5 December 12:00"]);
+    expect(descriptionsOf(send!)).toEqual(["Waiting since 13:55 · link works until 5 December 13:55"]);
+    rerender({ online: false });
+    expect(send!.hasAttribute("disabled")).toBe(true);
+    expect(descriptionsOf(send!)).toEqual(["Waiting since 13:55 · link works until 5 December 13:55", "Actions are off while you are offline."]);
+    fireEvent.click(send!);
+    expect(retryOwnerCard).not.toHaveBeenCalled();
+  });
+
+  it("tells the console when the API refuses the key during a send, and shows no error of its own", async () => {
+    const retryOwnerCard = vi.fn(async (_tenant: string, _actionId: string): Promise<OwnerCard> => {
+      throw new ApiError(403, "forbidden");
+    });
+    const { onRefused } = show(reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED)]), retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    await waitFor(() => expect(onRefused).toHaveBeenCalled());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not tell the console about a refusal that arrives after the page was left, which may hold another key by then", async () => {
+    const slow = deferred<OwnerCard>();
+    const retryOwnerCard = vi.fn((_tenant: string, _actionId: string) => slow.promise);
+    const { onRefused, unmount } = show(reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED)]), retryOwnerCard }),
+      { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => {
+      slow.reject(new ApiError(403, "forbidden"));
+    });
+    expect(onRefused).not.toHaveBeenCalled();
+  });
+
+  it("lets a newer read speak for the card, in place of what a send answered or said", async () => {
+    let card: OwnerCard = FAILED;
+    const listActions = vi.fn(async () => [waiting(OLDER, card)]);
+    const retryOwnerCard = vi.fn()
+      .mockResolvedValueOnce(SENT_NOW)
+      // The route's own code when it could not record the outcome after asking LINE to push the card (apps/api/src/owner-line.ts).
+    .mockRejectedValueOnce(new ApiError(503, "card_unavailable"));
+    show(reads({ listActions, retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    await screen.findByText("Card sent to Fon on LINE at 14:00.");
+
+    // The owner was linked again since, and the card for them went unanswered: a Refresh reads the list again. The API's count of a
+    // reply's pushes goes on across owner links, so that card is the third attempt, after the two this reply has had.
+    card = { state: "unknown", attempts: 3, lastTriedAt: OLDER, reason: "provider_unreachable" };
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(/^Not sure the card reached Fon/);
+    expect(screen.queryByText("Card sent to Fon on LINE at 14:00.")).toBeNull();
+
+    // A send that fails says so, and a read after it takes its words away with the trouble it was about.
+    fireEvent.click(screen.getByRole("button", { name: "Send the card again" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^Not sure the card was sent\./);
+    card = { ...SENT_NOW, attempts: 4 };
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("Card sent to Fon on LINE at 14:00.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(listActions).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the card a send answered with when a read asked before the answer comes back after it", async () => {
+    // Refresh was pressed, and then the card was sent again. The read of the list is slow, so it answers after the send does, and it
+    // carries the card as it stood before the send (the first attempt, which failed); the send answered the second.
+    const slow = deferred<ReplyAction[]>();
+    const listActions = vi.fn().mockResolvedValueOnce([waiting(OLDER, FAILED)]).mockReturnValueOnce(slow.promise);
+    const retryOwnerCard = vi.fn().mockResolvedValueOnce(SENT_NOW);
+    show(reads({ listActions, retryOwnerCard }), { shop: LINKED });
+    const send = await screen.findByRole("button", { name: "Send the card again" });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(listActions).toHaveBeenCalledTimes(2));
+    fireEvent.click(send);
+    await screen.findByText("Card sent to Fon on LINE at 14:00.");
+
+    await act(async () => {
+      // A second reply that only this read holds, so a Refresh that was ignored altogether is noticed.
+      slow.resolve([waiting(OLDER, FAILED), waiting(NEWER)]);
+    });
+    // The read is a newer object than the one the answer was kept against, but it is older than the card: the row does not say the
+    // card failed again, and does not offer the send for a card that went. The reply the read added is drawn.
+    expect(waitingRows()).toEqual([
+      ["Waiting since 12:00 · link works until 5 December 12:00", "Card sent to Fon on LINE at 14:00."],
+      ["Waiting since 13:55 · link works until 5 December 13:55", "No card was sent to Fon on LINE.", "Send the card"],
+    ]);
+    expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the card a send answered with through a press that fails, when a read asked before the answer came in after it", async () => {
+    // As above, but the first press was answered with a card that failed again, so the send is still on offer for a second press.
+    const refusedAgain: OwnerCard = { state: "failed", attempts: 2, lastTriedAt: new Date(NOW).toISOString(), reason: "provider_403" };
+    const slow = deferred<ReplyAction[]>();
+    const listActions = vi.fn().mockResolvedValueOnce([waiting(OLDER, FAILED)]).mockReturnValueOnce(slow.promise);
+    const retryOwnerCard = vi.fn().mockResolvedValueOnce(refusedAgain).mockRejectedValueOnce(new ApiError(0, "network"));
+    show(reads({ listActions, retryOwnerCard }), { shop: LINKED });
+    const send = await screen.findByRole("button", { name: "Send the card again" });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(listActions).toHaveBeenCalledTimes(2));
+    fireEvent.click(send);
+    await screen.findByText("The card to Fon did not go out: LINE refused it (provider_403).");
+    await act(async () => {
+      slow.resolve([waiting(OLDER, FAILED)]);
+    });
+    expect(screen.queryByText("The card to Fon did not go out: LINE refused it (provider_429).")).toBeNull();
+
+    // The second press could not reach the API: it changed nothing known about the card, which is still the one the first press
+    // answered with, and not the older one the late read carried.
+    fireEvent.click(screen.getByRole("button", { name: "Send the card again" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^Not sure the card was sent\./);
+    expect(waitingRows()[0]!.slice(0, 3)).toEqual([
+      "Waiting since 12:00 · link works until 5 December 12:00", "The card to Fon did not go out: LINE refused it (provider_403).",
+      "Send the card again",
+    ]);
+  });
+
+  it("does not keep a card that went to an owner who is gone: a read that shows no card speaks for the row after an answer", async () => {
+    // The list shows no card both before a first push and for an owner link that has moved on, so a read with none cannot be told from
+    // a late one. The row takes it as the newer, since it must never say a card was sent to someone who is no longer the owner.
+    let card: OwnerCard | undefined = FAILED;
+    const listActions = vi.fn(async () => [waiting(OLDER, card)]);
+    show(reads({ listActions, retryOwnerCard: vi.fn().mockResolvedValueOnce(SENT_NOW) }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    await screen.findByText("Card sent to Fon on LINE at 14:00.");
+
+    card = undefined;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("No card was sent to Fon on LINE.");
+    expect(screen.queryByText("Card sent to Fon on LINE at 14:00.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Send the card" })).toBeTruthy();
+  });
+
+  it("does not hide the send for an answer that came in after a read showing no card, as when the owner linked again while the card was on its way", async () => {
+    // The press claimed the second attempt for the owner linked then. The owner linked again while LINE was being asked, which the API
+    // does not stop: it records that push as sent (`settleCard` does not look at the owner link), and the list shows a card only for the
+    // owner linked now, so a Refresh made meanwhile shows none. The answer comes in against that read. It is for an owner who is gone,
+    // and the owner linked now has no card: the row says so and offers to send it, and does not say the card was sent.
+    const held = deferred<OwnerCard>();
+    const listActions = vi.fn().mockResolvedValueOnce([waiting(OLDER, FAILED)]).mockResolvedValueOnce([waiting(OLDER)]);
+    const retryOwnerCard = vi.fn(() => held.promise);
+    show(reads({ listActions, retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("No card was sent to Fon on LINE.");
+
+    await act(async () => {
+      held.resolve(SENT_NOW);
+    });
+    expect(waitingRows()).toEqual([
+      ["Waiting since 12:00 · link works until 5 December 12:00", "No card was sent to Fon on LINE.", "Send the card"],
+    ]);
+    expect(screen.queryByText("Card sent to Fon on LINE at 14:00.")).toBeNull();
+    expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("says where the card stands after a first send, for a reply that had no card, since the press was made on that very read", async () => {
+    // The list shows no card both before a first push and for an owner link that has moved on, so the answer can only be told from the
+    // second by the read its press was made on: here there was no other read, and the owner is the one the card went to.
+    const retryOwnerCard = vi.fn().mockResolvedValueOnce({ ...SENT_NOW, attempts: 1 });
+    show(reads({ listActions: vi.fn(async () => [waiting(OLDER)]), retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card" }));
+    await screen.findByText("Card sent to Fon on LINE at 14:00.");
+    expect(waitingRows()).toEqual([["Waiting since 12:00 · link works until 5 December 12:00", "Card sent to Fon on LINE at 14:00."]]);
+    expect(screen.queryByRole("button", { name: /^Send the card/ })).toBeNull();
+    expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the shop record could not be read again, and offers to read it again", async () => {
+    // Refresh reads the record with the rest. If that read failed, the page still holds the old record, and what it says about LINE
+    // may be out of date, so the page says that, and its button asks for the record again.
+    const onReloadShop = vi.fn();
+    const { rerender } = show(reads(), { onReloadShop });
+    await screen.findAllByText(/Waiting since/);
+    expect(screen.queryByText(/record again/)).toBeNull();
+    rerender({ recordStale: true, onReloadShop });
+    expect(screen.getByText("Couldn't read this shop's record again, so what it says about LINE may be out of date.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onReloadShop).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the first send of a card once Refresh shows the owner linked, which the shop record said not a moment before", async () => {
+    // The owner links LINE while this page is open. The reply has no card yet, and the page was given a shop with no owner link, so it
+    // offers nothing; Refresh asks the Shops page to read the record again, and the send appears when the record says linked.
+    const onReloadShop = vi.fn();
+    const { rerender } = show(reads({ listActions: vi.fn(async () => [waiting(OLDER)]) }), { onReloadShop });
+    await screen.findByText(/Waiting since/);
+    expect(screen.queryByRole("button", { name: /^Send the card/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(onReloadShop).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /^Send the card/ })).toBeNull();
+    rerender({ shop: LINKED, onReloadShop });
+    expect(await screen.findByRole("button", { name: "Send the card" })).toBeTruthy();
+  });
+
+  it("lets a read of the card mid-push, asked after the press, land after the answer without taking the card back", async () => {
+    // The press claims the second attempt, and a read asked while it is being pushed shows that attempt still sending. If that read
+    // answers after the send does, it is the same attempt before its outcome, so the outcome stands.
+    const slow = deferred<ReplyAction[]>();
+    const listActions = vi.fn().mockResolvedValueOnce([waiting(OLDER, FAILED)]).mockReturnValueOnce(slow.promise);
+    const heldSend = deferred<OwnerCard>();
+    const retryOwnerCard = vi.fn(() => heldSend.promise);
+    show(reads({ listActions, retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    await waitFor(() => expect(retryOwnerCard).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(listActions).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      heldSend.resolve(SENT_NOW);
+    });
+    await screen.findByText("Card sent to Fon on LINE at 14:00.");
+
+    await act(async () => {
+      // The second reply is only in this read: its row appearing shows the read was applied, not ignored.
+      slow.resolve([waiting(OLDER, { state: "sending", attempts: 2, lastTriedAt: new Date(NOW).toISOString() }), waiting(NEWER)]);
+    });
+    expect(waitingRows()).toHaveLength(2);
+    expect(screen.getByText("Waiting since 13:55 · link works until 5 December 13:55")).toBeTruthy();
+    expect(screen.getByText("Card sent to Fon on LINE at 14:00.")).toBeTruthy();
+    expect(screen.queryByText("Sending the card to Fon on LINE.")).toBeNull();
+  });
+
+  it("keeps the card of a read that shows a later attempt when the answer of a send held up on its way comes in after it", async () => {
+    // The press claimed the second attempt. Before its answer came back the card was pushed again from somewhere else (another tab, or
+    // another operator) and went: the third attempt. Refresh read that, and the read came in before the first press's answer did. The
+    // answer is the older card, and the row must not take the later attempt back for it: that would say the card failed and offer the
+    // send again for a card that went.
+    const held = deferred<OwnerCard>();
+    const sentAgain: OwnerCard = { ...SENT, attempts: 3 };
+    const listActions = vi.fn().mockResolvedValueOnce([waiting(OLDER, FAILED)]).mockResolvedValueOnce([waiting(OLDER, sentAgain)]);
+    const retryOwnerCard = vi.fn(() => held.promise);
+    show(reads({ listActions, retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("Card sent to Fon on LINE at 13:55.");
+
+    await act(async () => {
+      held.resolve({ state: "failed", attempts: 2, lastTriedAt: new Date(NOW).toISOString(), reason: "provider_403" });
+    });
+    expect(waitingRows()).toEqual([["Waiting since 12:00 · link works until 5 December 12:00", "Card sent to Fon on LINE at 13:55."]]);
+    expect(screen.queryByRole("button", { name: /^Send the card/ })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps what a read shows of a later attempt through a late failed answer, and through a press that then fails", async () => {
+    // As above, but the later attempt is one that went unanswered, so the send stays on offer and a second press can be made. Neither
+    // the late answer nor the press that cannot reach the API may bring the older failure back over what the read says: the second
+    // press changed nothing that is known about the card, and so it carries nothing forward.
+    const held = deferred<OwnerCard>();
+    const third: OwnerCard = { state: "unknown", attempts: 3, lastTriedAt: NEWER, reason: "provider_unreachable" };
+    const listActions = vi.fn().mockResolvedValueOnce([waiting(OLDER, FAILED)]).mockResolvedValueOnce([waiting(OLDER, third)]);
+    const retryOwnerCard = vi.fn().mockReturnValueOnce(held.promise).mockRejectedValueOnce(new ApiError(0, "network"));
+    show(reads({ listActions, retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText(/^Not sure the card reached Fon/);
+    await act(async () => {
+      held.resolve({ state: "failed", attempts: 2, lastTriedAt: new Date(NOW).toISOString(), reason: "provider_403" });
+    });
+    expect(screen.queryByText(/provider_403/)).toBeNull();
+    expect(waitingRows()[0]!.slice(1, 3)).toEqual([
+      "Not sure the card reached Fon: LINE did not answer. Sending it again is safe, since LINE never shows it twice.",
+      "Send the card again",
+    ]);
+
+    // A second press that cannot reach the API changes nothing known either: the row goes on saying what the read says.
+    fireEvent.click(screen.getByRole("button", { name: "Send the card again" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^Not sure the card was sent\./);
+    expect(screen.queryByText(/provider_403/)).toBeNull();
+    expect(waitingRows()[0]![1]).toBe(
+      "Not sure the card reached Fon: LINE did not answer. Sending it again is safe, since LINE never shows it twice.");
+  });
+
+  it("gives up on a send the API never answers, says it is not sure the card was sent, takes the request back, and lets it be tried again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const never = deferred<OwnerCard>();
+    const retryOwnerCard = vi.fn().mockReturnValueOnce(never.promise).mockResolvedValueOnce(SENT_NOW);
+    show(reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED)]), retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    expect(retryOwnerCard).toHaveBeenCalledTimes(1);
+    const first = retryOwnerCard.mock.calls[0]![2].signal as AbortSignal;
+    expect(first.aborted).toBe(false);
+
+    // Not before the deadline: a send is given as long as a read is, and the row says it is being sent until then.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS - 1_000);
+    });
+    expect(screen.getByRole("button", { name: "Sending" }).hasAttribute("disabled")).toBe(true);
+    expect(first.aborted).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    // The API may have pushed the card before it went quiet, so the row says it is not sure, never that nothing was sent. The request
+    // is taken back, the button is on again, and the card is as the list last said.
+    expect(first.aborted).toBe(true);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Not sure the card was sent. The API did not answer in time. LINE never shows it twice, so sending it again is safe.");
+    expect(waitingRows()[0]!.slice(0, 3)).toEqual([
+      "Waiting since 12:00 · link works until 5 December 12:00", "The card to Fon did not go out: LINE refused it (provider_429).",
+      "Send the card again",
+    ]);
+    expect(screen.getByRole("button", { name: "Send the card again" }).hasAttribute("disabled")).toBe(false);
+
+    // An answer that comes after the row gave up is not heard of: the next press or read says where the card stands.
+    await act(async () => {
+      never.resolve({ state: "sent", attempts: 2, lastTriedAt: new Date(NOW).toISOString(), sentAt: new Date(NOW).toISOString() });
+    });
+    expect(screen.queryByText("Card sent to Fon on LINE at 14:00.")).toBeNull();
+
+    // A second press has a deadline of its own, and is answered as any press is.
+    fireEvent.click(screen.getByRole("button", { name: "Send the card again" }));
+    await screen.findByText("Card sent to Fon on LINE at 14:00.");
+    expect(retryOwnerCard).toHaveBeenCalledTimes(2);
+    const second = retryOwnerCard.mock.calls[1]![2].signal as AbortSignal;
+    expect(second).not.toBe(first);
+    expect(second.aborted).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("leaves no deadline running behind a send that was answered in time", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const retryOwnerCard = vi.fn().mockResolvedValueOnce(SENT_NOW);
+    show(reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED)]), retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    await screen.findByText("Card sent to Fon on LINE at 14:00.");
+    const signal = retryOwnerCard.mock.calls[0]![2].signal as AbortSignal;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS * 2);
+    });
+    expect(signal.aborted).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Card sent to Fon on LINE at 14:00.")).toBeTruthy();
+  });
+
+  it("leaves a reply whose link ran out while the page was open to the API, which refuses its card, and the row says so", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // Proposed 23 h 59 min 50 s before the page's clock: its link runs out ten seconds after the page is drawn. The page does not hide
+    // it on its own clock, which may be wrong; the API, which tells it by its own, refuses the send.
+    const lastSeconds = new Date(NOW - 24 * 60 * 60_000 + 10_000).toISOString();
+    const retryOwnerCard = vi.fn(async (_tenant: string, _actionId: string): Promise<OwnerCard> => {
+      throw new ApiError(409, "reply_not_waiting");
+    });
+    show(reads({ listActions: vi.fn(async () => [waiting(lastSeconds, FAILED)]), retryOwnerCard }), { shop: LINKED });
+    await waitFor(() => expect(approvals()).toBe("1 · oldest 23 h"));
+    await act(async () => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(approvals()).toBe("1 · oldest 24 h");
+    fireEvent.click(screen.getByRole("button", { name: "Send the card again" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Not sent. This reply no longer waits for Fon, so it needs no card.");
+  });
+
+  it("counts a send's answer in the offline note's time while its row shows it, and not once the list could not be read again", async () => {
+    // Everything is read at 14:00. The send is pressed, the browser goes offline, and the answer comes back at 14:03: the row shows
+    // what the send answered, so the note says 14:03, as it does for a pause's answer.
+    let reachable = true;
+    function unlessUnreachable<T>(value: T) {
+      return vi.fn(async () => {
+        if (!reachable) throw new ApiError(0, "network");
+        return value;
+      });
+    }
+    const answer = deferred<OwnerCard>();
+    const { rerender } = show(reads({
+      getRoutines: unlessUnreachable(routinesView("t1")),
+      getModelUsage: unlessUnreachable(usage("t1", 41250, 100000)),
+      listActions: unlessUnreachable([waiting(OLDER, FAILED)]),
+      retryOwnerCard: vi.fn(() => answer.promise),
+    }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    rerender({ online: false });
+    expect(screen.getByText("Offline. Showing shops as of 14:00. Actions are off.")).toBeTruthy();
+    vi.setSystemTime(NOW + 3 * 60_000);
+    await act(async () => {
+      answer.resolve(SENT_NOW);
+    });
+    expect(screen.getByText("Card sent to Fon on LINE at 14:00.")).toBeTruthy();
+    expect(screen.getByText("Offline. Showing shops as of 14:03. Actions are off.")).toBeTruthy();
+
+    // Back online at 14:05, nothing can be read: every fact is "Could not be read", and the rows go with the list, the send's answer
+    // among them. Offline again, the note gives no time, since nothing it could name is on screen.
+    reachable = false;
+    vi.setSystemTime(NOW + 5 * 60_000);
+    rerender({ online: true });
+    await waitFor(() => expect(fact("Approvals waiting").textContent).toBe("Could not be read"));
+    expect(waitingRows()).toEqual([]);
+    rerender({ online: false });
+    expect(screen.getByText(NOTHING_LOADED)).toBeTruthy();
+  });
+
+  it("does not count the arrival of an answer that is not on screen in the offline note's time", async () => {
+    // The first press's answer is held up, and a Refresh shows the third attempt sent in the meantime: the answer is the older card, it
+    // does not stand, and the row shows the read's card. Its arrival, three minutes later, is not the time of anything shown, so the
+    // note says when the shown card was read.
+    const held = deferred<OwnerCard>();
+    const listActions = vi.fn().mockResolvedValueOnce([waiting(OLDER, FAILED)]).mockResolvedValueOnce([waiting(OLDER, { ...SENT, attempts: 3 })]);
+    const { rerender } = show(reads({ listActions, retryOwnerCard: vi.fn(() => held.promise) }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("Card sent to Fon on LINE at 13:55.");
+
+    vi.setSystemTime(NOW + 3 * 60_000);
+    await act(async () => {
+      held.resolve({ state: "failed", attempts: 2, lastTriedAt: new Date(NOW).toISOString(), reason: "provider_403" });
+    });
+    expect(screen.getByText("Card sent to Fon on LINE at 13:55.")).toBeTruthy();
+    rerender({ online: false });
+    expect(screen.getByText("Offline. Showing shops as of 14:00. Actions are off.")).toBeTruthy();
+  });
+
+  it("keeps the card a send answered with when a later press of it fails, rather than the older one the list was read with", async () => {
+    // LINE refused the card again on the first press, with another reason, and the second press could not reach the API.
+    const refusedAgain: OwnerCard = { state: "failed", attempts: 2, lastTriedAt: new Date(NOW).toISOString(), reason: "provider_403" };
+    const retryOwnerCard = vi.fn()
+      .mockResolvedValueOnce(refusedAgain)
+      .mockRejectedValueOnce(new ApiError(0, "network"));
+    show(reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED)]), retryOwnerCard }), { shop: LINKED });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    await screen.findByText("The card to Fon did not go out: LINE refused it (provider_403).");
+    fireEvent.click(screen.getByRole("button", { name: "Send the card again" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^Not sure the card was sent\./);
+    expect(waitingRows()[0]!.slice(0, 3)).toEqual([
+      "Waiting since 12:00 · link works until 5 December 12:00", "The card to Fon did not go out: LINE refused it (provider_403).",
+      "Send the card again",
+    ]);
+    expect(retryOwnerCard).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves focus where the operator moved it while a send was on its way", async () => {
+    const answer = deferred<OwnerCard>();
+    show(reads({ listActions: vi.fn(async () => [waiting(OLDER, FAILED)]), retryOwnerCard: vi.fn(() => answer.promise) }),
+      { shop: LINKED });
+    const send = await screen.findByRole("button", { name: "Send the card again" });
+    send.focus();
+    fireEvent.click(send);
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    refresh.focus();
+    await act(async () => {
+      answer.resolve(SENT_NOW);
+    });
+    expect(screen.getByText("Card sent to Fon on LINE at 14:00.")).toBeTruthy();
+    expect(document.activeElement).toBe(refresh);
+  });
+});
+
 describe("moving around from one shop", () => {
   it("starts with focus on the shop's name, so a screen reader is told where it is", () => {
     show(reads());
@@ -503,10 +1152,23 @@ describe("moving around from one shop", () => {
 });
 
 describe("pausing a shop's team", () => {
-  it("is the only thing an operator may do here: no button to approve, send, post or spend", async () => {
+  it("is the only thing an operator may do here for a shop with no card to send: no button to approve, send, post or spend", async () => {
     show(reads());
     await settled();
     expect(buttonNames()).toEqual(["All workspaces", "Refresh", ...OPEN_LABELS, "Pause this workspace's team…"]);
+  });
+
+  it("has beside it only the owner's own card to send again, for a reply whose card did not arrive: nothing to approve, copy or propose", async () => {
+    // The owner decided on 5 Dec 2026 to give the console this one send back: it goes to the owner, from Manut AI's own LINE account,
+    // and approves nothing and sends nothing to a customer.
+    const linked: Shop = { ...SHOP, ownerLinkedAt: "2026-12-01T03:00:00.000Z" };
+    const failed = { ...reply("proposed", "2026-12-04T05:00:00.000Z"),
+      ownerCard: { state: "failed" as const, attempts: 1, lastTriedAt: "2026-12-04T05:00:00.000Z", reason: "provider_429" } };
+    const sent = { ...reply("proposed", "2026-12-04T06:55:00.000Z"),
+      ownerCard: { state: "sent" as const, attempts: 1, lastTriedAt: "2026-12-04T06:55:00.000Z", sentAt: "2026-12-04T06:55:00.000Z" } };
+    show(reads({ listActions: vi.fn(async () => [sent, failed]) }), { shop: linked });
+    await settled();
+    expect(buttonNames()).toEqual(["All shops", "Refresh", "Send the card again", ...OPEN_LABELS, "Pause this shop's team…"]);
   });
 
   it("asks first: it names the shop, needs a reason in words, starts on Cancel, and says why Pause is off", async () => {
