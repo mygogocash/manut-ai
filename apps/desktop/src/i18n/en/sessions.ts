@@ -4,6 +4,8 @@ export const sessions = {
   "sessions.recent": "Recent",
   "sessions.back": "Back",
   "sessions.new": "New chat or terminal",
+  // the Terminals band's + button: its own name, since the empty-state row beside it is already "New chat or terminal"
+  "sessions.newBand": "Add a chat or terminal to this list",
   "sessions.home": "Home",
   "sessions.start": "Start",
   "sessions.agent": "Agent",

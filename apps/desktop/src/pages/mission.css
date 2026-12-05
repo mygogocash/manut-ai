@@ -276,6 +276,10 @@
   color: var(--ink);
 }
 .mpage .lk {
+  /* a link is a target: 24px tall at least (QA round 2); its ::after reached past that, but the box itself was 20px */
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   position: relative;
   font-size: var(--fs-13);
   font-weight: 500;
@@ -434,7 +438,8 @@
   flex-wrap: nowrap;
   align-items: flex-start;
   gap: 12px;
-  padding: 6px 10px;
+  /* 4px, not 6px: the title is 24px tall now (QA round 2), so a row keeps the height it had */
+  padding: 4px 10px;
 }
 .actv .rowl.ev.on {
   background: var(--hov);
@@ -457,6 +462,9 @@
 }
 .actv .evtitle {
   font-weight: 500;
+  display: flex;
+  align-items: center;
+  min-height: 24px;
   text-align: left;
 }
 .actv .evsub {
