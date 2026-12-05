@@ -6,7 +6,10 @@ import { t } from "../i18n";
 export interface RemovalApproval { id: string; revision: number }
 
 export class RemovalIntent {
-  private readonly opening: Promise<{ ok: true; approval: RemovalApproval } | { ok: false; error: unknown }>;
+  private opening: Promise<{ ok: true; approval: RemovalApproval } | { ok: false; error: unknown }>;
+  // A failed opening left no approval behind, so the next destructive press opens a fresh request instead of replaying
+  // the stored error for good. A successful opening is never replaced: a lost final reply must reuse the same approval.
+  private reopen = false;
   private approved = false;
   private cancelled = false;
   private busy = false;
@@ -45,8 +48,15 @@ export class RemovalIntent {
     if (this.busy || this.cancelled) throw new Error(t("rt.change.refused"));
     this.busy = true;
     try {
+      if (this.reopen) {
+        this.reopen = false;
+        this.opening = this.actions.open().then(approval => ({ ok: true as const, approval }), error => ({ ok: false as const, error }));
+      }
       const opened = await this.opening;
-      if (!opened.ok) throw opened.error;
+      if (!opened.ok) {
+        this.reopen = true;
+        throw opened.error;
+      }
       if (!this.approved) {
         await this.actions.decide(opened.approval, true);
         this.approved = true;

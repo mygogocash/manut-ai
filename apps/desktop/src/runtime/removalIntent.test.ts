@@ -101,6 +101,18 @@ describe("a removal confirmation", () => {
     expect(decide).not.toHaveBeenCalled();
   });
 
+  it("a press after a failed opening opens a fresh request, then keeps that approval", async () => {
+    let calls = 0;
+    const open = vi.fn(async () => { if (++calls === 1) throw new Error("offline"); return approval; });
+    const decide = vi.fn(async () => undefined);
+    const intent = new RemovalIntent({ open, decide });
+    await expect(intent.approve()).rejects.toThrow("offline");
+    await expect(intent.approve()).resolves.toEqual(approval);
+    await intent.approve();
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(decide.mock.calls).toEqual([[approval, true]]);
+  });
+
   it("an uncertain decision never invents a new approval", async () => {
     const open = vi.fn(async () => approval);
     const decide = vi.fn(async () => { throw new Error("no reply"); });

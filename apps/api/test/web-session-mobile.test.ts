@@ -207,7 +207,9 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["GET", `/v1/web/schedules?shop=${encodeURIComponent(sampleShop)}`],
     ["POST", "/v1/web/routines/pause", { shop: sampleShop, routineId: "rt-1" }],
     ["POST", "/v1/web/routines/resume", { shop: sampleShop, routineId: "rt-1" }],
-    ["POST", "/v1/web/routines/remove", { shop: sampleShop, routineId: "rt-1" }],
+    ["POST", "/v1/web/routines/removal", { shop: sampleShop, routineId: "rt-1", name: "Morning" }],
+    ["POST", "/v1/web/routines/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
+    ["POST", "/v1/web/routines/remove", { shop: sampleShop, routineId: "rt-1", approval: "ap-1" }],
     ["POST", "/v1/web/routines/allowance", { shop: sampleShop, routineId: "rt-1", scope: "order_status_reply" }],
     ["POST", "/v1/web/routines/allowance/revoke", { shop: sampleShop, routineId: "rt-1" }],
     ["POST", "/v1/web/team/pause", { shop: sampleShop }],
@@ -708,7 +710,17 @@ describe("routines, schedules, team, questions and night allowance", () => {
     expect((revokedTwice.body.routine as { allowance: unknown }).allowance).toBeNull();
 
     // Remove the routine.
-    const removedRoutine = await browser.send("POST", "/v1/web/routines/remove", { shop: owned.tenant, routineId: routine.id });
+    // Removing is a delete, so it goes through the shared removal approval: open, settle once, then remove with the yes.
+    const openRoutine = await browser.send("POST", "/v1/web/routines/removal", { shop: owned.tenant, routineId: routine.id, name: "Night replies" });
+    expect(openRoutine.status).toBe(200);
+    const routineReq = openRoutine.body.request as { id: string; revision: number };
+    expect((await browser.send("POST", "/v1/web/routines/removal/decision", {
+      shop: owned.tenant,
+      approval: routineReq.id,
+      seenRevision: routineReq.revision,
+      approve: true,
+    })).status).toBe(200);
+    const removedRoutine = await browser.send("POST", "/v1/web/routines/remove", { shop: owned.tenant, routineId: routine.id, approval: routineReq.id });
     expect(removedRoutine.status).toBe(200);
     expect(removedRoutine.body).toEqual({ removed: routine.id });
 
@@ -772,7 +784,9 @@ describe("routines, schedules, team, questions and night allowance", () => {
       ["GET", `/v1/web/schedules?shop=${encodeURIComponent(helped.tenant)}`],
       ["POST", "/v1/web/routines/pause", { shop: helped.tenant, routineId: routine.id }],
       ["POST", "/v1/web/routines/resume", { shop: helped.tenant, routineId: routine.id }],
-      ["POST", "/v1/web/routines/remove", { shop: helped.tenant, routineId: routine.id }],
+      ["POST", "/v1/web/routines/removal", { shop: helped.tenant, routineId: routine.id, name: "Night replies" }],
+      ["POST", "/v1/web/routines/removal/decision", { shop: helped.tenant, approval: routineReq.id, seenRevision: 1, approve: true }],
+      ["POST", "/v1/web/routines/remove", { shop: helped.tenant, routineId: routine.id, approval: routineReq.id }],
       ["POST", "/v1/web/routines/allowance", { shop: helped.tenant, routineId: routine.id, scope: "order_status_reply" }],
       ["POST", "/v1/web/routines/allowance/revoke", { shop: helped.tenant, routineId: routine.id }],
       ["POST", "/v1/web/team/pause", { shop: helped.tenant }],

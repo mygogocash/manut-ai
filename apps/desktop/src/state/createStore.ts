@@ -197,9 +197,11 @@ export interface Actions {
   routineCreate(shop: string | null, params: NewRoutine): Promise<{ routine: RoutineRow }>;
   routinePause(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineResume(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  routineRemoval(shop: string | null, routine: string, name: string): Promise<OpMap["routine.removal"]["result"]>;
+  routineRemovalDecision(shop: string | null, approval: OpMap["routine.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
+  routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
   routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
-  routineRemove(shop: string | null, routine: string): Promise<{ routine: string }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
@@ -1506,7 +1508,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineCreate: (shop, params) => bridge.request("routine.create", { shop, ...params }),
     routinePause: (shop, routine) => bridge.request("routine.pause", { shop, routine }),
     routineResume: (shop, routine) => bridge.request("routine.resume", { shop, routine }),
-    routineRemove: (shop, routine) => bridge.request("routine.remove", { shop, routine }),
+    routineRemoval: (shop, routine, name) => bridge.request("routine.removal", { shop, routine, name }),
+    routineRemovalDecision: (shop, approval, approve) => bridge.request("routine.removalDecision", { shop, approval, approve }),
+    routineRemove: (shop, routine, approval) => bridge.request("routine.remove", { shop, routine, approval }),
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),

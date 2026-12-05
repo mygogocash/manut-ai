@@ -242,8 +242,20 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
   ["/v1/web/routines/resume", {
     POST: { method: "POST", innerPath: "/v1/routines/resume", keys: { exact: ["routineId"] }, target: callRoutines },
   }],
+  // A routine is removed through the shared removal approval (item 238b): open the exact ask, settle it once, then remove with the yes.
+  ["/v1/web/routines/removal", {
+    POST: { method: "POST", innerPath: "/v1/routines/removal", keys: { exact: ["routineId", "name"] }, target: callRoutines },
+  }],
+  ["/v1/web/routines/removal/decision", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/routines/removal/decision",
+      keys: { exact: ["approval", "seenRevision", "approve"] },
+      target: callRoutines,
+    },
+  }],
   ["/v1/web/routines/remove", {
-    POST: { method: "POST", innerPath: "/v1/routines/remove", keys: { exact: ["routineId"] }, target: callRoutines },
+    POST: { method: "POST", innerPath: "/v1/routines/remove", keys: { exact: ["routineId", "approval"] }, target: callRoutines },
   }],
   ["/v1/web/routines/allowance", {
     POST: {
