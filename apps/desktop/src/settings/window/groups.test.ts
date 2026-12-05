@@ -35,7 +35,7 @@ describe("the groups", () => {
 
 describe("what an owner is shown", () => {
   it("is You (their details, their keys, their voice), the Shop's team, people and permission, then the App's own pages", () => {
-    expect(pagesOf("you", owner)).toEqual(["general", "appearance", "shortcuts", "voice"]);
+    expect(pagesOf("you", owner)).toEqual(["general", "appearance", "shortcuts", "ai", "voice"]);
     expect(pagesOf("shop", owner)).toEqual(["bots", "people", "consent"]);
     expect(pagesOf("app", owner)).toEqual(["updates", "remote", "machines"]);
   });
@@ -64,7 +64,7 @@ describe("whether a page may be opened", () => {
   });
 
   it("is the pages an owner is listed, a team member's page and the developer pages", () => {
-    for (const id of ["voice", "bots", "people", "consent", "remote", "machines", "terminal", "providers", "bot:kami"]) expect(mayOpen(id, owner), id).toBe(true);
+    for (const id of ["ai", "voice", "bots", "people", "consent", "remote", "machines", "terminal", "providers", "bot:kami"]) expect(mayOpen(id, owner), id).toBe(true);
   });
 
   it("is not Permission or People where the runtime has none, and never a page that does not exist", () => {
@@ -75,7 +75,7 @@ describe("whether a page may be opened", () => {
 
   it("is everything but Permission for a helper: their own pages, the team, People, App and the developer pages", () => {
     expect(mayOpen("consent", helper)).toBe(false);
-    for (const id of ["appearance", "shortcuts", "voice", "updates", "remote", "machines", "bots", "people", "bot:kami", "terminal", "providers", "developer"]) {
+    for (const id of ["appearance", "shortcuts", "ai", "voice", "updates", "remote", "machines", "bots", "people", "bot:kami", "terminal", "providers", "developer"]) {
       expect(mayOpen(id, helper), id).toBe(true);
     }
   });

@@ -72,6 +72,9 @@ export interface ShopTeam {
   since: number | null;
   /** the members on, in the roster's order (`nam`, `pim`, `ton`), then any this build does not know, as written */
   members: string[];
+  /** true when the API says its pause stops a running job at its next safe point (`jobs: "safe_point"`, item 239). An API
+   *  that does not say so is read as one whose pause holds only the routines, so the page never promises more than it does. */
+  stopsJobs?: boolean;
 }
 
 /** One of the team's routines as `GET /v1/routines` says it, the timing in the API's words (`@manut/routine-rules`). */
@@ -380,7 +383,8 @@ function membersOf(v: unknown): string[] {
 export function decodeTeam(json: unknown): ShopTeam | null {
   const team = isObj(json) && isObj(json.team) ? json.team : null;
   if (!team || typeof team.paused !== "boolean") return null;
-  return { paused: team.paused, since: team.paused ? ms(team.since) : null, members: membersOf(team.members) };
+  return { paused: team.paused, since: team.paused ? ms(team.since) : null, members: membersOf(team.members),
+    ...(team.jobs === "safe_point" ? { stopsJobs: true } : {}) };
 }
 
 /** `GET /v1/routines`' routines, in the order the API listed them (the order they were made). One with no id is kept in

@@ -1,0 +1,97 @@
+// The job canvas's rules, kept apart from the canvas so they can be tested without one (item 325): how a job's steps read
+// (done, the current one, one that waits on the owner, one that failed, one a stop cut short), what the tag in the header
+// says, when the controls that follow a finished job show, and how a long job folds its finished steps.
+//
+// The steps are the job's trace as the runtime reports it, each in the words the runtime gives (`found`), with nothing
+// made up: the flow draws later steps as hollow rows, but no runtime says what a job will do before it does it, so a canvas
+// shows the steps that happened and the one under way. A job that waits for the owner's yes ends with that wait, since the
+// runtime does say so (its stage is `proposed`). Money is integer satang, written by job.ts.
+import { t, type Key } from "../i18n";
+import type { Job, JobStage } from "../runtime/mission";
+import { satangText, stepTime } from "../pages/job";
+
+/** How a step stands. `waiting` is the owner's yes; `stopped` is the step a stop, a pause or a failure cut short. */
+export type StepState = "done" | "current" | "waiting" | "failed" | "stopped";
+
+export interface CanvasStep {
+  /** what the step did, in the runtime's words */
+  words: string;
+  state: StepState;
+  /** how long it took, or null for the wait on the owner, which is not work */
+  time: string | null;
+  /** what it cost, or null when it cost nothing */
+  cost: string | null;
+  /** the current step has run this long without ending, which the canvas says without alarm */
+  slow: boolean;
+}
+
+/** A step under way this long is slow (the flow's "Slow": after 30s on one step it says so). */
+export const SLOW_MS = 30_000;
+/** Over this many steps, the finished ones fold into a count (the flow's "Long job"). */
+export const FOLD_OVER = 12;
+
+/** The stages a job is still going in: it works, waits for the owner, or is held by Pause everyone. */
+const GOING: ReadonlySet<JobStage> = new Set<JobStage>(["proposed", "approved", "working", "paused"]);
+/** The stages after which a step still marked running did not finish. */
+const CUT: ReadonlySet<JobStage> = new Set<JobStage>(["cancelled", "paused", "failed", "partly"]);
+
+/** Whether the job has ended, so Stop gives way to Do it again, Something was wrong and Replay. */
+export const jobEnded = (stage: JobStage): boolean => !GOING.has(stage);
+
+export function canvasSteps(job: Pick<Job, "stage" | "trace">): CanvasStep[] {
+  const steps = job.trace.map((s): CanvasStep => {
+    // A run still marked running on a job that waits for the owner is waiting with it, not working: it wrote the request and
+    // holds its place until the answer, so it is never announced as the current work (CodeRabbit on #527).
+    const running: StepState = CUT.has(job.stage) ? "stopped" : job.stage === "proposed" ? "waiting" : jobEnded(job.stage) ? "done" : "current";
+    const state: StepState = s.result === "fail" ? "failed" : s.result === "stopped" ? "stopped" : s.result === "running" ? running : "done";
+    return { words: s.found, state, time: stepTime(s.ms), cost: s.costSatang === null ? null : satangText(s.costSatang), slow: state === "current" && s.ms >= SLOW_MS };
+  });
+  if (job.stage === "proposed") steps.push({ words: t("canvas.askStep"), state: "waiting", time: null, cost: null, slow: false });
+  return steps;
+}
+
+/** What a screen reader hears for a step: its state first ("Done: read the last 6 messages"), as the flow asks. */
+export function stepSaid(step: Pick<CanvasStep, "state" | "words">): string {
+  return t(`canvas.st.${step.state}` as Key, { words: step.words });
+}
+
+/** The step the canvas announces politely as it changes: the work under way first, then the newest wait (the owner's yes is
+ *  the last row), and only when neither is left the newest step that failed or was cut short. An earlier failed attempt is
+ *  history, so a live attempt after it is the one announced, and so is a retry that finished: the newest step decides, and an
+ *  old failure before a step that is done is not announced over it (CodeRabbit on #527). Null when that newest step is done,
+ *  so a finished job announces nothing more. */
+export function liveStep(steps: readonly CanvasStep[]): CanvasStep | null {
+  const newest = (...states: StepState[]) => {
+    for (let i = steps.length - 1; i >= 0; i--) if (states.includes(steps[i].state)) return steps[i];
+    return null;
+  };
+  const live = newest("current") ?? newest("waiting");
+  if (live) return live;
+  const last = newest("failed", "stopped", "done");
+  return last && last.state !== "done" ? last : null;
+}
+
+/** The tag in the canvas's header, in the kit's tones: blue works, amber waits on the owner, green is done, red needs a look. */
+const TAG: Record<JobStage, { word: Key; tone: "work" | "wait" | "ok" | "bad" | "idle" }> = {
+  proposed: { word: "canvas.tag.waiting", tone: "wait" },
+  approved: { word: "canvas.tag.working", tone: "work" },
+  working: { word: "canvas.tag.working", tone: "work" },
+  paused: { word: "canvas.tag.paused", tone: "idle" },
+  sent: { word: "canvas.tag.done", tone: "ok" },
+  checked: { word: "canvas.tag.done", tone: "ok" },
+  drafted: { word: "canvas.tag.done", tone: "ok" },
+  cancelled: { word: "canvas.tag.stopped", tone: "idle" },
+  failed: { word: "canvas.tag.look", tone: "bad" },
+  partly: { word: "canvas.tag.look", tone: "wait" },
+};
+
+export const canvasTag = (stage: JobStage): { word: Key; tone: "work" | "wait" | "ok" | "bad" | "idle" } => TAG[stage];
+
+/** A long job's list: the finished steps before the first that is not finished fold into a count, unless shown. Only a job of
+ *  more than FOLD_OVER steps folds, and never its last step, so there is always a step to read. */
+export function foldSteps(steps: readonly CanvasStep[], shown: boolean): { folded: number; rest: readonly CanvasStep[] } {
+  if (shown || steps.length <= FOLD_OVER) return { folded: 0, rest: steps };
+  const first = steps.findIndex((s) => s.state !== "done");
+  const folded = first === -1 ? steps.length - 1 : first;
+  return folded > 0 ? { folded, rest: steps.slice(folded) } : { folded: 0, rest: steps };
+}

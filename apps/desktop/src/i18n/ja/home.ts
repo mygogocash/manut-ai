@@ -33,6 +33,7 @@ export const home: Record<keyof typeof en, string> = {
   "home.seeHistory": "履歴を見る",
   "home.sendOpens": "送ってチャットを開く（{mod}Enter で送ってここにとどまる）",
   "home.sendStays": "送ってここにとどまる（{mod}Enter で送ってチャットを開く）",
+  "home.sendLane": "このMacの {folder} で {agent} を使ってレーンを始めて開く",
   "home.started": "{name} に送りました：{words}",
   "home.open": "開く",
   "home.brand": "Manut AI",

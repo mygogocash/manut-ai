@@ -533,7 +533,8 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
   LINE id. The activity log is each draft a member wrote (`drafted`, a new status; a reply's words private), each action
   waiting for the owner (`needs_you`) and each one that went out (`sent`, with who approved it), newest first, and it
   claims no span (`keptMonths: null`), since the tasks are kept until the shop deletes them. `team.state` is the team, the
-  routines a pause would hold and the jobs running now, with `holds: "routines"`; for a shop the person helps at it is
+  routines a pause would hold and the jobs running now (each one whose request waits in Needs you marked `waiting`), with
+  `holds: "jobs"` when the team's read says `jobs: "safe_point"` and `holds: "routines"` otherwise; for a shop the person helps at it is
   refused, "Only Noi can see and change the team at Ran Pa Noi.", and for the signed-in tenant it is still "not yet".
 - **The owner's writes.** Pausing and resuming one of the team's routines (Customize's routines, and the Automations
   page's pause for a team routine) is `POST /v1/routines/pause` or `/resume` with exactly `{ routineId }`; Pause everyone
@@ -548,11 +549,19 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
   these sends, posts, pays or deletes anything, and approvals still settle only through the decide route. Making and removing
   a routine and the owner's say over what the team knows are Customize › Memory and routines, below. Buddy's chat is Buddy's
   chat on Connected, below. A schedule of the shop's own and every other write stay "not yet".
-- **Pause everyone's words.** apps/api's pause holds the team's routines and nothing else: a job already running finishes
-  and a request keeps its own expiry. The page's canvas words ("stop at the next safe point", "Nothing expires while the
-  team is paused") would promise the owner what the API does not do, so `TeamState.holds` says which pause it is and the
-  page says "Nam, Pim and Ton run no routines until you resume.", "Jobs already running are not stopped." and "Requests in
-  Needs you keep waiting until they expire." for the API's (`pause.ts` `pauseWords`). Practice keeps the canvas's.
+- **Pause everyone's words.** Since item 239 apps/api's pause holds the team's routines and stops each running job at its
+  next safe point: the worker's next call to its port ends its attempt (`cancelled`, `team_paused`), and no attempt starts
+  while paused, a pass-on to another member included. A job whose request waits for the owner is not stopped while it
+  waits, since ending it would supersede the request and a pause never cancels or answers an ask, nor while an action the
+  owner approved has not begun; held, it may only read and carry out that approved action (once, through the begin gate),
+  and every other step answers `team_paused`. Its next step once nothing holds it is its safe point. Resuming starts nothing. A request keeps its own expiry, so the canvas's "Nothing
+  expires while the team is paused" is still not said. The team's read says `jobs: "safe_point"`, and with it
+  `TeamState.holds` is `jobs`: the page says the canvas's "{names} stop at the next safe point.", "What has already gone
+  out stays out." and its hint, and the API's own "A job waiting for your answer keeps waiting. Requests in Needs you keep
+  waiting until they expire."; each job still running says it stops at the next safe point or waits for the owner's answer
+  (`pause.ts` `pauseWords`, `pausedJobLine`). An API without `jobs`, and an offline copy kept before, read as
+  `holds: "routines"`, whose words promise only the routines ("Nam, Pim and Ton run no routines until you resume.", "Jobs
+  already running are not stopped."). Practice keeps the canvas's.
 - **Offline.** Each shop's record in the kept read holds that shop's own read under its id: its asks, and for a shop the
   person owns its tasks (with each run and the newest draft), schedules, attention items, team and routines, copied field
   by field (since version 5 of the file, from the task list: a task no longer keeps how many entries its log holds, which

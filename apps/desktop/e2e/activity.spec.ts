@@ -4,8 +4,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { chatOpen } from "./start";
 import { tokenColor } from "./tokens";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS_DIR || "test-results/activity-shots";
 
 test.use({ colorScheme: "dark" });
@@ -77,7 +78,7 @@ test("live line slides through steps with a skill chip, then collapses with deta
     return { bg: cs.backgroundImage, size: cs.fontSize, font: cs.fontFamily };
   });
   expect(chipStyle.bg).toContain("linear-gradient");
-  expect(chipStyle.size).toBe("11px");
+  expect(chipStyle.size).toBe("12px");
   expect(chipStyle.font).toMatch(/mono|Menlo/i);
   await page.screenshot({ path: `${SHOTS}/activity-live.png` });
 

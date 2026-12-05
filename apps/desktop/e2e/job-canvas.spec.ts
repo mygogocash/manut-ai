@@ -1,0 +1,193 @@
+// The canvas beside the chat (item 325; docs/design/redesign/flows/team.md "Watch a job" and "Stop, do it again, something was wrong,
+// replay"; flows/chat.md "Read and use an answer"), in Practice, whose sample shop has jobs (the mock bridge the rest of the suite uses
+// has none). What a string render cannot do is here: the draft card under Pim's answer opening the draft beside the chat with the chat
+// still there, Esc closing it and the focus going back to the card, the divider holding both sides at 320px by pointer and by keys,
+// Stop on a working job, and a job that waits on the owner pointing to Needs you.
+// Shots: MANUT_SHOTS=<dir> (canvas-<what>.png).
+import { expect, test, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { openHistory } from "./start";
+
+const PORT = Number(process.env.MANUT_PORT || 5307);
+const SHOTS = process.env.MANUT_SHOTS || "";
+
+test.use({
+  permissions: ["clipboard-read", "clipboard-write"],
+  storageState: {
+    cookies: [],
+    origins: [
+      {
+        origin: `http://127.0.0.1:${PORT}`,
+        localStorage: [
+          { name: "manut.onboarded", value: "1" },
+          { name: "manut.lang", value: "en" },
+          { name: "manut.notify.quiet", value: "00:00-00:00" },
+        ],
+      },
+    ],
+  },
+});
+
+test.beforeEach(async ({ page }) => {
+  // Practice is the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts)
+  await page.addInitScript(() => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+  });
+});
+
+async function shot(page: Page, what: string) {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  await page.mouse.move(2, 810);
+  await page.waitForTimeout(350);
+  await page.screenshot({ path: join(SHOTS, `canvas-${what}.png`), animations: "disabled", caret: "initial" });
+}
+
+async function pimChat(page: Page) {
+  await page.goto("/");
+  await page.getByTestId("menu-team").click();
+  await page.getByTestId("team-pim").click();
+  await expect(page.getByTestId("draft-card")).toBeVisible();
+}
+
+/** Opens a job of the sample shop from History, by its title. */
+async function openJob(page: Page, title: string) {
+  await page.goto("/");
+  await openHistory(page);
+  await page.getByTestId("history-row").filter({ hasText: title }).first().click();
+  await expect(page.getByTestId("canvas-title")).toHaveText(title);
+}
+
+const width = async (page: Page, testid: string) => (await page.getByTestId(testid).boundingBox())!.width;
+
+test("a draft card under Pim's answer opens the draft beside the chat, and Esc closes it back to the card", async ({ page }) => {
+  await pimChat(page);
+  const card = page.getByTestId("draft-card");
+  await expect(card).toHaveAccessibleName("Open Pim's draft beside the chat");
+  await card.click();
+  const canvas = page.getByTestId("canvas");
+  await expect(canvas).toBeVisible();
+  await expect(canvas).toHaveAccessibleName("Draft, beside the chat");
+  await expect(page.getByTestId("canvas-draft")).toContainText("12.12 is almost here");
+  await expect(page.getByTestId("canvas-draft-note")).toHaveText("Nothing goes out from here. Anything Pim sends or posts asks you first.");
+  // the chat is still there beside it, with its own box, and neither is under 320px
+  await expect(page.getByTestId("composer").first()).toBeVisible();
+  expect(await width(page, "canvas")).toBeGreaterThanOrEqual(320);
+  const stage = (await page.getByTestId("stage").boundingBox())!;
+  expect(stage.width - (await width(page, "canvas"))).toBeGreaterThanOrEqual(320);
+  await shot(page, "draft-beside-chat");
+  // the draft waits for the owner's yes in Needs you: the canvas has no Post of its own, and its one Send is the chat's box, whose words
+  // are a question to Pim about the job
+  await expect(canvas.getByRole("button", { name: /^Post/ })).toHaveCount(0);
+  const sends = await canvas.getByRole("button", { name: /^Send/ }).count();
+  expect(sends).toBe(await page.getByTestId("job-ask-box").getByRole("button", { name: /^Send/ }).count());
+  await expect(page.getByTestId("canvas-open-needs")).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(canvas).toHaveCount(0);
+  await expect(card).toBeFocused();
+});
+
+test("the divider drags, and moves with the arrow keys, never leaving either side under 320px", async ({ page }) => {
+  await pimChat(page);
+  await page.getByTestId("draft-card").click();
+  const divider = page.getByTestId("canvas-divider");
+  const box = (await divider.boundingBox())!;
+  // dragged far right, the canvas stops at 320px
+  await page.mouse.move(box.x + box.width / 2, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 2000, box.y + 200, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => width(page, "canvas")).toBe(320);
+  // dragged far left, the chat keeps 320px
+  const left = (await divider.boundingBox())!;
+  await page.mouse.move(left.x + left.width / 2, left.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(0, left.y + 200, { steps: 4 });
+  await page.mouse.up();
+  const stage = (await page.getByTestId("stage").boundingBox())!;
+  await expect.poll(async () => Math.round(stage.width - (await width(page, "canvas")))).toBe(320);
+  // the keys: → narrows by 16px, Enter goes back to half and half
+  await divider.focus();
+  const before = await width(page, "canvas");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => width(page, "canvas")).toBe(before - 16);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => Math.abs((await width(page, "canvas")) - stage.width / 2)).toBeLessThan(2);
+});
+
+test("a working job shows its steps with Stop, and stopping it strikes the step it cut short", async ({ page }) => {
+  await openJob(page, "Replies about weekend orders");
+  await expect(page.getByTestId("canvas-tag")).toHaveText("Working");
+  const steps = page.getByTestId("canvas-step");
+  await expect(steps).toHaveCount(3);
+  await expect(steps.nth(2)).toHaveAttribute("data-state", "current");
+  await expect(page.getByTestId("canvas-steps")).toContainText("1 of 3 accepted");
+  await expect(page.getByTestId("canvas-live")).toHaveText("Now: 1 of 3 accepted");
+  // the job is beside History, which stays the place shown
+  await expect(page.getByTestId("history-row").first()).toBeVisible();
+  await shot(page, "job-working");
+
+  // a step opens in place to say how long it took and what it cost
+  await steps.nth(1).getByRole("button").click();
+  await expect(page.getByTestId("canvas-step-more")).toHaveText("Took 18 s · Cost ฿0.45");
+  await shot(page, "job-step-open");
+
+  await page.getByTestId("job-stop").click();
+  await expect(page.getByTestId("canvas-tag")).toHaveText("Stopped");
+  await expect(page.getByTestId("job-stop-note")).toHaveText("Stopped by you");
+  await expect(page.getByTestId("job-stop")).toHaveCount(0);
+  await expect(steps.nth(2)).toHaveAttribute("data-state", "stopped");
+  // once it ended, the controls that follow it: Something was wrong and Replay (Practice's demo jobs are not done again)
+  await expect(page.getByTestId("job-wrong")).toBeVisible();
+  await expect(page.getByTestId("canvas-replay")).toBeVisible();
+  await expect(page.getByTestId("job-redo")).toHaveCount(0);
+  await shot(page, "job-stopped");
+});
+
+test("a finished job is Done, and Something was wrong opens its form in the canvas", async ({ page }) => {
+  await openJob(page, "Replies about late parcels");
+  await expect(page.getByTestId("canvas-tag")).toHaveText("Done");
+  await expect(page.getByTestId("canvas-step")).toHaveCount(6);
+  await expect(page.getByTestId("job-stop")).toHaveCount(0);
+  await shot(page, "job-done");
+  await page.getByTestId("job-wrong").click();
+  await expect(page.getByTestId("job-wrong-text")).toBeFocused();
+  await expect(page.getByTestId("job-wrong-send")).toBeDisabled();
+  // Esc closes the form first, and only the next Esc closes the canvas
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("job-wrong-panel")).toHaveCount(0);
+  await expect(page.getByTestId("canvas")).toBeVisible();
+  // the focus is back on the button that opened the form, inside the canvas, so that next Esc is the canvas's
+  await expect(page.getByTestId("job-wrong")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("canvas")).toHaveCount(0);
+});
+
+test("a job that waits on the owner ends with that wait and points to the request in Needs you", async ({ page }) => {
+  await openJob(page, "12.12 teaser post");
+  await expect(page.getByTestId("canvas-tag")).toHaveText("Waiting for you");
+  await expect(page.getByTestId("canvas-step").last()).toHaveAttribute("data-state", "waiting");
+  await shot(page, "job-waiting");
+  await page.getByTestId("canvas-open-needs").click();
+  await expect(page.getByTestId("page-needs")).toBeVisible();
+  // the canvas stays beside the page it went to, so the job is still there to read
+  await expect(page.getByTestId("canvas")).toBeVisible();
+});
+
+test("a narrow window shows the canvas over the chat, full width, closed by its button", async ({ page }) => {
+  await page.setViewportSize({ width: 760, height: 760 });
+  await pimChat(page);
+  await page.getByTestId("draft-card").click();
+  await expect(page.getByTestId("canvas")).toHaveAttribute("data-over", "true");
+  await expect(page.getByTestId("canvas-divider")).toHaveCount(0);
+  // the chat under it is out of sight, so it takes no focus until the canvas closes
+  const covered = page.getByTestId("stage").locator(".stage-page");
+  await expect(covered).toHaveAttribute("inert", "");
+  await shot(page, "draft-narrow");
+  await page.getByTestId("canvas-close").click();
+  await expect(page.getByTestId("canvas")).toHaveCount(0);
+  await expect(covered).not.toHaveAttribute("inert", "");
+  await expect(page.getByTestId("draft-card")).toBeFocused();
+});

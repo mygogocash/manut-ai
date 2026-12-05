@@ -118,8 +118,9 @@ export const GONE: Readonly<Record<string, string>> = { kilo: "Kilo Code" };
 
 /** Tooltip on the session header's Terminal toggle: whether the terminal view continues the same
  *  conversation or starts the agent's own terminal UI fresh. */
-export function terminalNote(agent: AgentId): string {
+export function terminalNote(agent: AgentId, hasConversation = true): string {
   if (agent === "claude") return t("ss.termClaude");
+  if (agent === "codex" && hasConversation) return t("ss.termCodex");
   if (agent === "omh") return t("ss.termOmh");
   return t("ss.termFresh", { agent: agentDef(agent).label });
 }

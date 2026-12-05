@@ -16,11 +16,11 @@ import { HomeView, needsYouRows, workingRows, type HomeAskRow, type HomeViewProp
 import { HomeBox, type HomeBoxProps } from "./HomeBox";
 import { DraftsView, draftWords, type DraftRow } from "./HomeDrafts";
 import { HOME_BOX } from "./home";
+import { withoutTags } from "../withoutTags";
 
 /** The text a person would read: tags and attribute values removed, entities decoded where tests compare them. */
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
@@ -290,6 +290,36 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
   it("Send's tooltip says what it does here, and what Cmd+Enter does instead", () => {
     expect(tagOf(drawBox(), "send")).toMatch(/title="Send and open the chat \((⌘|Ctrl\+)Enter sends and stays here\)"/);
     expect(tagOf(drawBox({ after: "stay" }), "send")).toMatch(/title="Send and stay here \((⌘|Ctrl\+)Enter sends and opens the chat\)"/);
+  });
+
+  // Item 251f: Make on Connected starts a lane on this Mac, and the person is told so before they press Send.
+  const LANE = { to: "lane", mac: { agent: "claude", agentWord: "Claude Code", folder: "/Users/mali/baanmali-preorder", account: "" } } as const;
+
+  it("Send's tooltip says where a Make goes when it starts a lane on this Mac, and says nothing of Cmd+Enter, which a lane ignores", () => {
+    const send = tagOf(drawBox({ mode: "make", route: LANE }), "send");
+    expect(send).toMatch(/title="Start a lane in baanmali-preorder with Claude Code on this Mac and open it"/);
+    expect(send).not.toMatch(/Enter sends/);
+    // the lane's words win over Settings' stay, and a team's route keeps the two tooltips above
+    expect(tagOf(drawBox({ mode: "make", route: LANE, after: "stay" }), "send")).toContain("Start a lane in baanmali-preorder");
+    expect(drawBox({ mode: "make", route: { to: "thread", bot: "kit" } })).not.toContain("Start a lane");
+  });
+
+  it("offers no + and no member's controls for a lane, which starts with words alone and is no member's chat", () => {
+    getStore().dispatch({ type: "agentBox", key: "buddy", box: BOX });
+    const html = drawBox({ mode: "make", route: LANE });
+    expect(html).not.toContain('data-testid="attach"');
+    expect(html).not.toContain('data-testid="model-pill"');
+  });
+
+  it("says where a lane goes in every language, with the folder and the agent in the words", () => {
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      const send = tagOf(renderToString(createElement(HomeBox, { mode: "make", route: LANE, after: "open", onSent: noop })), "send");
+      expect(send, lang).toMatch(/title="[^"]*baanmali-preorder[^"]*Claude Code[^"]*"|title="[^"]*Claude Code[^"]*baanmali-preorder[^"]*"/);
+      expect(send, lang).not.toContain("Start a lane");
+      expect(send, lang).not.toContain("{folder}");
+    }
+    setLang("en");
   });
 
   it("is Home's own box for no chat: its key is `home`, which Drafts writes as Home", () => {
