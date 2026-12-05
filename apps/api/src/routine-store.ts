@@ -32,6 +32,7 @@ import { actorOr, auditPutSync, type AuditActor, type AuditRecord } from "./audi
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { rememberWithin } from "./memory-store";
+import { checkFace, cleanName, MAX_FACE_BODY_BYTES } from "./team-face";
 import { OWNER_SESSION } from "./people";
 import { shopSessionWorks } from "./people-store";
 import { memberRemoval } from "./removal-approval";
@@ -91,6 +92,11 @@ export type Team = {
   /// on and stays on (item 237e: a shop that already has its members keeps them). A shop its owner makes starts with an
   /// empty list, and the owner adds each member from its template (`/routines/team/add`).
   members: WorkerMember[] | null;
+  /// The display names the owner gave members (item 238h). Display only: no prompt reads one.
+  names?: Partial<Record<WorkerMember, string>>;
+  /// When each member's face last changed, as a revision the app compares to know whether to read it again. A member with
+  /// no entry has no face; the picture itself is `faceKey`'s own record, so a busy minute's read never carries it.
+  faceRevs?: Partial<Record<WorkerMember, number>>;
   /// The members the owner paused one at a time (the redesign's "Pause or remove one member"), each with when it began.
   /// Absent in a record kept before a member could be paused alone, which reads as nobody paused. A member paused alone
   /// is held exactly as Pause everyone holds the whole team (`heldFor`): its routines skip their runs and nothing new
@@ -153,6 +159,8 @@ const keys = {
   state: (tenant: string) => `routines:${enc(tenant)}`,
   allRuns: (tenant: string) => `routine-run:${enc(tenant)}:`,
   runs: (tenant: string, routineId: string) => `routine-run:${enc(tenant)}:${routineId}:`,
+  face: (tenant: string, member: WorkerMember) => `team-face:${enc(tenant)}:${member}`,
+  allFaces: (tenant: string) => `team-face:${enc(tenant)}:`,
   /// Whole seconds, base 36 and fixed width, so a routine's runs list in the order of their instants.
   run: (tenant: string, routineId: string, instantMs: number) =>
     `routine-run:${enc(tenant)}:${routineId}:${Math.floor(instantMs / 1000).toString(36).padStart(9, "0")}`,
@@ -282,6 +290,14 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
         [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routine.id), reverse: true, limit: 1 })].map(([, run]) => run));
       return json({ ...state, lastRuns });
     }
+    if (route === "GET /routines/face") {
+      const member = url.searchParams.get("member");
+      if (!isMember(member)) return json({ error: "invalid_request" }, 400);
+      const state = readState(kv, tenant);
+      const rev = state.team.faceRevs?.[member];
+      const face = kv.get<string>(keys.face(tenant, member));
+      return rev === undefined || face === undefined ? json({ error: "not_found" }, 404) : json({ rev, data: face });
+    }
     if (route === "GET /routines/runs") {
       const routineId = url.searchParams.get("routineId") ?? "";
       if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);
@@ -296,12 +312,14 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
       return json({ allowance: routine ? activeAllowance(routine) : null });
     }
     if (route === "GET /routines/export") {
-      return json({ ...readState(kv, tenant), runs: [...kv.list<RoutineRun>({ prefix: keys.allRuns(tenant) })].map(([, run]) => run) });
+      const faces = [...kv.list<string>({ prefix: keys.allFaces(tenant) })].map(([key, data]) =>
+        ({ member: key.slice(keys.allFaces(tenant).length), data }));
+      return json({ ...readState(kv, tenant), faces, runs: [...kv.list<RoutineRun>({ prefix: keys.allRuns(tenant) })].map(([, run]) => run) });
     }
     return json({ error: "not_found" }, 404);
   }
   if (request.headers.get("x-routines") !== "1") return json({ error: "forbidden" }, 403);
-  const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+  const parsed = await readJsonBody<unknown>(request, route === "POST /routines/face" ? MAX_FACE_BODY_BYTES + 1024 : MAX_BODY_BYTES);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   const body = parsed.value;
   if (!isRecord(body) || !isValidTenant(body.tenant)) return json({ error: "invalid_request" }, 400);
@@ -447,6 +465,50 @@ const WRITES: Readonly<Record<string, Write>> = {
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: body.paused ? "team.paused" : "team.resumed", subject: {}, outcome: "ok" });
     return ok({ team: state.team });
+  },
+
+  /// `{ member, name, nowMs }`: a member's display name, `""` to go back to the roster's. The log names the member, never
+  /// the name.
+  "POST /routines/name": (kv, tenant, body, actor) => {
+    const { member, nowMs } = body;
+    const name = cleanName(body.name);
+    if (!isMember(member) || name === null || !isTime(nowMs)) return refuse(400, "invalid_request");
+    const state = readState(kv, tenant);
+    if (!memberOn(state.team, member)) return refuse(400, "member_off");
+    const names = { ...state.team.names };
+    if (name === "") delete names[member];
+    else names[member] = name;
+    state.team = { ...state.team, names };
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "team.renamed", subject: { memberId: member }, outcome: "ok" });
+    return ok({ member, name });
+  },
+
+  /// `{ member, face, nowMs }`: a member's picture as a checked data URL, or null to take it away. Its revision is the
+  /// time it changed, kept above the last one, so a revision never comes back after a change. The log names the member,
+  /// never the picture.
+  "POST /routines/face": (kv, tenant, body, actor) => {
+    const { member, face, nowMs } = body;
+    if (!isMember(member) || !isTime(nowMs) || (face !== null && typeof face !== "string")) return refuse(400, "invalid_request");
+    const checked = face === null ? null : checkFace(face);
+    if (checked && !checked.ok) return refuse(checked.error === "face_too_large" ? 413 : 400, checked.error);
+    const state = readState(kv, tenant);
+    if (!memberOn(state.team, member)) return refuse(400, "member_off");
+    const faceRevs = { ...state.team.faceRevs };
+    const had = faceRevs[member];
+    if (checked === null) {
+      if (had === undefined) return ok({ member, faceRev: null });
+      delete faceRevs[member];
+      kv.delete(keys.face(tenant, member));
+    } else {
+      const rev = Math.max(nowMs, Math.max(0, ...Object.values(faceRevs)) + 1);
+      faceRevs[member] = rev;
+      kv.put(keys.face(tenant, member), checked.data);
+    }
+    state.team = { ...state.team, faceRevs };
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "team.face_changed", subject: { memberId: member }, outcome: "ok" });
+    return ok({ member, faceRev: faceRevs[member] ?? null });
   },
 
   /// `{ member, paused, nowMs }`: the owner pauses one member, or resumes it. It is Pause everyone's hold for one member
@@ -622,6 +684,7 @@ const WRITES: Readonly<Record<string, Write>> = {
 /// Part of the TenantObject's tenant wipe: the setup and every run.
 export async function wipeRoutineTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
   const doomed = [keys.state(tenant), ...(await storage.list({ prefix: keys.allRuns(tenant) })).keys(),
+    ...(await storage.list({ prefix: keys.allFaces(tenant) })).keys(),
     ...(await storage.list({ prefix: `member-removal:${enc(tenant)}:` })).keys()];
   for (let i = 0; i < doomed.length; i += 128) await storage.delete(doomed.slice(i, i + 128));
 }

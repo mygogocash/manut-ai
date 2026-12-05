@@ -328,6 +328,13 @@ and faces, and Buddy's model, are settings an owner may never touch.
 - **Practice instead.** A member's model is the demo's list. Buddy's is the one his coding agent runs, chosen in the agent
   box (`agent.set`), and `chat.set_model` refuses a change for him (`mock/host.ts:1129-1147`).
 
+- **Built (item 238h, 4 Dec 2026).** The API half is `apps/api/src/team-face.ts` (the checks) with the routes in `routines.ts` and the
+  records in `routine-store.ts`, tested in `apps/api/test/team-face.test.ts` and, for "a name is in no prompt", `workers.test.ts`;
+  the desktop's is `src/runtime/http/identity.ts` with `renameMember`, `setFace` and `faceOf` in `host.ts`, tested in `identity.test.ts`.
+  Each choice where the build differs from what is written above is a row in `docs/decisions/238h-member-face.md`: a face's bytes sit
+  under their own key and only a revision is in the read, the cache file's version stays 6, and the log names a member by a new
+  subject key `memberId`.
+
 ## What stays not yet
 
 - `agent.set` (`host.ts:1369`): Connected's `agent.box` answers none, so no screen sends it.

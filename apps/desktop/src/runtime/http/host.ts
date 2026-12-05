@@ -80,6 +80,7 @@ import { shopRoutines, teamRoutineRow } from "./customize";
 import { closingFor, helperNames, RECENT_PATH, recentOf, type AskedOf, type DecidedContext } from "./decided";
 import { DeviceWatch, readDevices } from "./devices";
 import { FEED_DEBOUNCE_MS, FEED_TICKET_PATH, feedUrl, ShopFeeds, ticketOf, type Look, type OpenSocket } from "./feed";
+import { decodeFace, faceReadPath, faceRefusal, identityWords, nameToSend, TEAM_FACE_PATH, TEAM_NAME_PATH } from "./identity";
 import { memoryHandlers } from "./memory";
 import { addPage, askOlder, dropOlder, forgetAsk, keepOlder, nextCursor, olderOf, type TaskList } from "./older";
 import { ownerCodeHandlers } from "./ownerCode";
@@ -266,7 +267,7 @@ const scheduleSig = (s: ShopSnapshot) =>
   ]);
 
 /** The signature of what the team shows: who is on it, and each one's status, work and pause. */
-const teamSig = (s: ShopSnapshot | null) => JSON.stringify(team(s).map((b) => [b.name, b.status, b.running, b.paused ?? false]));
+const teamSig = (s: ShopSnapshot | null) => JSON.stringify(team(s).map((b) => [b.name, b.display_name, b.avatar_rev, b.status, b.running, b.paused ?? false]));
 
 /** The API's refusals of a change to who is on the team (item 237e), in words; null for one the general words cover. */
 const memberWords = (code: string): string | null =>
@@ -274,7 +275,7 @@ const memberWords = (code: string): string | null =>
     : code === "approval_expired" ? t("team.members.expired") : null;
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.remove", "automations.pause", "automations.resume"]);
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.remove", "automations.pause", "automations.resume", "bots.rename", "bots.set_avatar"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -1471,6 +1472,82 @@ export class HttpHost {
     if (scheduleSig(was) !== scheduleSig(this.snapshot)) this.emit({ event: "routines.update", bot: TEAM });
   }
 
+  // ---- A member's name and face -----------------------------------------------------------------------------------
+
+  /** The pictures read so far, by shop and member, each with the revision it was read at: a face is read again only when the minute's
+   *  read says its revision moved. Held in memory and never kept on disk (cache.ts), so a kept read shows no face. */
+  private readonly faces = new Map<string, { rev: number; data: string }>();
+
+  /** The shop and member a change to a member's look is for: the shop viewed, owned by the person, and a member of its team. Manut
+   *  keeps his name and face and is refused with nothing sent. */
+  private lookOf(bot: unknown): { shop: ShopRow; member: string } {
+    // The team is the shop's first: a person in no shop has none (not yet), and a shop they help at is its owner's.
+    const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    if (bot === TEAM) throw new OpError("buddy_keeps", t("rt.face.buddyKeeps"));
+    return { shop, member: String(bot) };
+  }
+
+  /** `bots.rename`: `POST /v1/team/name` with exactly `{ member, name }`, the name trimmed and one line of at most 64 characters, for
+   *  the shop viewed. `""` goes back to the roster's own name. The name shown is the one the API answers, which it has masked. */
+  private async renameMember(p: OpMap["bots.rename"]["params"]): Promise<OpMap["bots.rename"]["result"]> {
+    const { shop, member } = this.lookOf(p.bot);
+    const checked = nameToSend(p.name);
+    if (!checked.ok) throw new OpError(checked.code, identityWords(checked.code) ?? t("rt.change.refused"));
+    const json = await this.change(shop, TEAM_NAME_PATH, { member, name: checked.name }, identityWords);
+    if (!isObj(json) || json.member !== member || typeof json.name !== "string") throw new OpError("unavailable", t("rt.change.unreadable"));
+    const name = json.name;
+    this.showTeam(shop.id, (w) => {
+      const names = { ...w.team.names };
+      if (name === "") delete names[member];
+      else names[member] = name;
+      return { ...w, team: { ...w.team, names } };
+    });
+    return { display_name: name || memberName(member) };
+  }
+
+  /** `bots.set_avatar`: `POST /v1/team/face` with exactly `{ member, face }`, a PNG, JPEG or WebP data URL, or null for `clear`. The
+   *  face just sent is held under the revision the API answers, so the picture is not read back. */
+  private async setFace(p: OpMap["bots.set_avatar"]["params"]): Promise<OpMap["bots.set_avatar"]["result"]> {
+    const { shop, member } = this.lookOf(p.bot);
+    const clear = p.clear === true;
+    if (!clear) {
+      const refused = faceRefusal(p.data);
+      if (refused) throw new OpError(refused, identityWords(refused) ?? t("rt.change.refused"));
+    }
+    const json = await this.change(shop, TEAM_FACE_PATH, { member, face: clear ? null : p.data }, identityWords);
+    const rev = isObj(json) && json.member === member ? json.faceRev : undefined;
+    if (!(rev === null || (typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0))) throw new OpError("unavailable", t("rt.change.unreadable"));
+    const key = `${shop.id}\n${member}`;
+    if (rev === null) this.faces.delete(key);
+    else if (typeof p.data === "string") this.faces.set(key, { rev, data: p.data });
+    this.showTeam(shop.id, (w) => {
+      const faceRevs = { ...w.team.faceRevs };
+      if (rev === null) delete faceRevs[member];
+      else faceRevs[member] = rev;
+      return { ...w, team: { ...w.team, faceRevs } };
+    });
+    return { avatar_rev: rev };
+  }
+
+  /** `bots.avatar`: a member's picture, `{ rev: null, data: null }` for none. The revision is the minute's read's; the picture is the
+   *  one held for it, or else read once with `GET /v1/team/face?member=`. A read that fails shows no picture and is tried again by the
+   *  next ask, never kept as an answer. Manut has none. */
+  private async faceOf(bot: unknown): Promise<OpMap["bots.avatar"]["result"]> {
+    const none = { rev: null, data: null };
+    const viewing = this.snapshot?.viewing;
+    const part = bot === TEAM || viewing === undefined ? undefined : partOf(this.snapshot, viewing);
+    const rev = part?.work?.team.faceRevs[String(bot)];
+    if (!part?.work || part.shop.role !== "owner" || rev === undefined) return none;
+    const key = `${part.shop.id}\n${String(bot)}`;
+    const held = this.faces.get(key);
+    if (held && held.rev === rev) return held;
+    const answer = await this.shopSessions.read(part.shop.id, faceReadPath(String(bot)));
+    const face = answer.kind === "ok" ? decodeFace(answer.json) : null;
+    if (!face) return none;
+    this.faces.set(key, face);
+    return face;
+  }
+
   // ---- Buddy's first-week questions -------------------------------------------------------------------------------
 
   /** The owner's answer to one of Buddy's first-week questions (`clarify.respond`; item 238a, docs/connected-writes.md, 1):
@@ -1662,7 +1739,7 @@ export class HttpHost {
       "agent.set": notYet,
       "skills.list": (p) => (member(p), { skills: [] }),
       "commands.list": (p) => (member(p), { commands: [] }),
-      "bots.avatar": (p) => (member(p), { rev: null, data: null }),
+      "bots.avatar": (p) => (member(p), this.faceOf(p.bot)),
       "bots.restart_scope": (p) => (member(p), { gateway: p.bot, bots: [{ name: p.bot, display_name: memberName(p.bot) }] }),
       // What the API does not have is read as empty, so a screen that asks never waits on it.
       "elsewhere.list": (p) => (member(p), { sessions: [] }),
@@ -1756,8 +1833,8 @@ export class HttpHost {
         if (p.bot !== TEAM || !this.chat.knows(p.thread)) throw notFound();
         return this.chat.older(p.thread, p.before);
       },
-      "bots.rename": notYet,
-      "bots.set_avatar": notYet,
+      "bots.rename": (p) => (member(p), this.renameMember(p)),
+      "bots.set_avatar": (p) => (member(p), this.setFace(p)),
       "bots.restart": notYet,
       "automations.add": notYet,
       "automations.pause": (p) => this.switchAutomation(p, false),

@@ -209,6 +209,24 @@ describe("Nam, sales chat", () => {
     expect(sent!.messages.at(-1)).toEqual({ role: "user", content: `Customer message:\n${words}` });
   });
 
+  it("never puts a name or a face the owner gave a member in front of the model (item 238h)", async () => {
+    const s = await shop();
+    const write = (path: string, body: Record<string, unknown>) => tenantCall(bindings, s.tenant, path, { method: "POST",
+      headers: { "content-type": "application/json", "x-routines": "1" },
+      body: JSON.stringify({ tenant: s.tenant, nowMs: Date.now(), actor: OPS, ...body }) });
+    expect((await write("/routines/name", { member: "pim", name: "Captain Zed" })).status).toBe(200);
+    const png = `data:image/png;base64,${btoa("\x89PNG\r\n\x1a\n-zed-face-bytes")}`;
+    expect((await write("/routines/face", { member: "pim", face: png })).status).toBe(200);
+    const model = recording();
+    expect((await run(s, "pim", { kind: "post", topic: "rainy season specials" }, { provider: model.provider })).ok).toBe(true);
+    expect(model.requests.length).toBeGreaterThan(0);
+    const sent = JSON.stringify(model.requests);
+    // The prompt keeps the roster's name for the member, whatever the owner's app draws.
+    expect(sent).not.toContain("Zed");
+    expect(sent).not.toContain("zed-face");
+    expect(sent).not.toContain("base64");
+  });
+
   it("drafts after practice too, saying the reply needs the owner's approval, and still asks for nothing", async () => {
     const s = await shop();
     const messageId = await customerWrites(s, "Do you deliver on Sunday?");

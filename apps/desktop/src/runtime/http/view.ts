@@ -115,14 +115,15 @@ const asking = (snapshot: ShopSnapshot) => new Set(snapshot.approvals.filter(isA
 export function team(snapshot: ShopSnapshot | null): Bot[] {
   const bot = (name: string): Bot => ({
     name,
-    display_name: memberName(name),
+    // The name the owner gave the member, when they gave one; the roster's own otherwise, and always for Manut.
+    display_name: (name !== TEAM && snapshot?.team?.names[name]) || memberName(name),
     is_default: name === TEAM,
     description: name === TEAM || !MEMBERS[name] ? "" : t(MEMBERS[name].role),
     status: snapshot ? "online" : "offline",
     running: snapshot ? working(snapshot, name) : false,
     model: "",
     provider: "",
-    avatar_rev: null,
+    avatar_rev: (name !== TEAM && snapshot?.team?.faceRevs[name]) || null,
     ...(name !== TEAM && (snapshot?.team?.paused || snapshot?.team?.pausedMembers?.[name] !== undefined) ? { paused: true } : {}),
   });
   return [bot(TEAM), ...(snapshot?.team?.members.filter((m) => m !== TEAM) ?? []).map(bot)];

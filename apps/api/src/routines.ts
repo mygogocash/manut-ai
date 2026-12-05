@@ -55,6 +55,7 @@ import {
   routineWrite,
   teamView,
 } from "./routine-setup";
+import { checkFace, cleanName, MAX_FACE_BODY_BYTES } from "./team-face";
 import { authCall, tenantCall, type TenantDataEnv } from "./tenant-data";
 import { runWorker, type WorkerJob } from "./workers";
 
@@ -111,7 +112,8 @@ const MEMBER_ROUTES: Readonly<Record<string, { path: string; keys: string[]; set
 /// A session's routes: its own routines, its own team, and the answer to one of its own first-week questions.
 const SESSION_ROUTES = new Set(["GET /v1/routines", "POST /v1/routines", "POST /v1/routines/pause",
   "POST /v1/routines/resume", "POST /v1/routines/remove", "POST /v1/team/pause", "POST /v1/team/resume",
-  "POST /v1/questions/answer", "POST /v1/routines/allowance", "POST /v1/routines/allowance/revoke", ...Object.keys(MEMBER_ROUTES)]);
+  "POST /v1/questions/answer", "POST /v1/team/name", "POST /v1/team/face", "GET /v1/team/face", "POST /v1/routines/allowance",
+  "POST /v1/routines/allowance/revoke", ...Object.keys(MEMBER_ROUTES)]);
 
 /// Entry point from the Worker, after the ingress gates and the admin gate. Answers null for any other path.
 export async function routinesRoute(request: Request, url: URL, env: RoutineEnv, ctx: ExecutionContext):
@@ -126,8 +128,9 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
   const tenant = caller.shop;
   let body: Record<string, unknown> | null = null;
-  if (route !== "GET /v1/routines") {
-    const read = await bodyOf(request);
+  if (request.method === "POST") {
+    // A face is a picture: its route takes a body of its own size, and no other route's grows.
+    const read = await bodyOf(request, route === "POST /v1/team/face" ? MAX_FACE_BODY_BYTES + 1024 : MAX_BODY_BYTES);
     if (read instanceof Response) return read;
     // The shop is the session's: a body that names one is refused rather than read as another shop.
     if ("tenant" in read) return json({ error: "invalid_request" }, 400);
@@ -139,6 +142,7 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   const shop = await readShop(env, tenant);
   if (shop === undefined) return json({ error: "shop_unavailable" }, 503);
   if (shop === null) return json({ error: "not_found" }, 404);
+  if (route === "GET /v1/team/face") return readFace(env, tenant, url.searchParams.get("member"));
   if (!body) return listRoutines(env, tenant, true);
   const memberRoute = MEMBER_ROUTES[route];
   if (memberRoute) {
@@ -200,8 +204,8 @@ async function allowanceChange(route: string, env: RoutineEnv, tenant: string, b
   return routineAnswer(answer, nowMs);
 }
 
-async function bodyOf(request: Request): Promise<Record<string, unknown> | Response> {
-  const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+async function bodyOf(request: Request, limit = MAX_BODY_BYTES): Promise<Record<string, unknown> | Response> {
+  const parsed = await readJsonBody<unknown>(request, limit);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   return isRecord(parsed.value) ? parsed.value : json({ error: "invalid_request" }, 400);
 }
@@ -246,6 +250,10 @@ async function change(route: string, env: RoutineEnv, tenant: string, body: Reco
     case "POST /v1/team/pause":
     case "POST /v1/team/resume":
       return pauseTeam(env, tenant, route.endsWith("pause"), actor);
+    case "POST /v1/team/name":
+      return hasExactly(body, ["member", "name"]) ? renameMember(env, tenant, body, actor) : json({ error: "invalid_request" }, 400);
+    case "POST /v1/team/face":
+      return hasExactly(body, ["member", "face"]) ? changeFace(env, tenant, body, actor) : json({ error: "invalid_request" }, 400);
     case "POST /v1/questions/answer":
       // Exactly `{ questionId, text }`: the owner's route takes no more than it reads, as the owner's memory routes do, so
       // a client's claim never even looks as if it were read. Everything else is the operator's own relay, below.
@@ -271,6 +279,65 @@ async function listRoutines(env: RoutineEnv, tenant: string, withQuestions = fal
 /// there.
 function unansweredQuestions(state: RoutineState): { id: string; text: string }[] {
   return state.questions.filter((question) => question.factId === undefined).map(({ id, text }) => ({ id, text }));
+}
+
+const TEAM_MEMBERS = ["nam", "pim", "ton"] as const;
+const isTeamMember = (value: unknown): value is (typeof TEAM_MEMBERS)[number] =>
+  typeof value === "string" && (TEAM_MEMBERS as readonly string[]).includes(value);
+
+/// What a write to a member's name or face answers: the store's own answer, or why it could not be reached. A name or a face
+/// that was not kept says so, and a refusal the store made is passed on as it made it. Manut is no member of this team: the
+/// app's words name him everywhere, so a request for him is an invalid one like any other member that does not exist.
+async function teamWrite(env: RoutineEnv, tenant: string, path: string, body: Record<string, unknown>): Promise<Response> {
+  const response = await routineWrite(env, tenant, path, { ...body, nowMs: Date.now() });
+  if (!response) return json({ error: "routines_unavailable" }, 503);
+  const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!answer) return json({ error: "routines_unavailable" }, 503);
+  if (response.ok) return json(answer);
+  const error = typeof answer.error === "string" ? answer.error : "";
+  return [400, 413].includes(response.status) && /^[a-z_]{1,32}$/.test(error) ? json({ error }, response.status)
+    : json({ error: "routines_unavailable" }, 503);
+}
+
+/// `POST /v1/team/name` with exactly `{ member, name }` (item 238h): one line of at most 64 characters, masked; `""` goes
+/// back to the roster's name. Display only: no prompt, draft or message to a customer carries it.
+async function renameMember(env: RoutineEnv, tenant: string, body: Record<string, unknown>, actor: AuditActor):
+  Promise<Response> {
+  const name = cleanName(body.name);
+  if (!isTeamMember(body.member) || name === null) return json({ error: "invalid_request" }, 400);
+  return teamWrite(env, tenant, "/routines/name", { member: body.member, name, actor });
+}
+
+/// `POST /v1/team/face` with exactly `{ member, face }`: a PNG, JPEG or WebP data URL checked by its first bytes and its
+/// size, or null to take the face away.
+async function changeFace(env: RoutineEnv, tenant: string, body: Record<string, unknown>, actor: AuditActor):
+  Promise<Response> {
+  if (!isTeamMember(body.member)) return json({ error: "invalid_request" }, 400);
+  if (body.face !== null) {
+    const checked = checkFace(body.face);
+    if (!checked.ok) return json({ error: checked.error }, checked.error === "face_too_large" ? 413 : 400);
+  }
+  return teamWrite(env, tenant, "/routines/face", { member: body.member, face: body.face, actor });
+}
+
+/// `GET /v1/team/face?member=` answers `{ rev, data }`, or 404 `not_found` for a member with no face.
+async function readFace(env: RoutineEnv, tenant: string, member: string | null): Promise<Response> {
+  if (!isTeamMember(member)) return json({ error: "invalid_request" }, 400);
+  try {
+    const response = await tenantCall(env, tenant,
+      `/routines/face?tenant=${enc(tenant)}&member=${member}`);
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return json({ error: "not_found" }, 404);
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      return json({ error: "routines_unavailable" }, 503);
+    }
+    return json(await response.json());
+  } catch {
+    return json({ error: "routines_unavailable" }, 503);
+  }
 }
 
 const NEW_ROUTINE_FIELDS = ["name", "action", "trigger", "timeZone", "asksFirst", "member"];

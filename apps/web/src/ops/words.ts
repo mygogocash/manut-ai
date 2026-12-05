@@ -526,6 +526,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
       : "ran a routine",
   "team.paused": () => "paused everyone",
   "team.resumed": () => "resumed everyone",
+  "team.renamed": () => "renamed a team member",
+  "team.face_changed": () => "changed a team member's picture",
   "team.member_added": (entry) => `added ${entry.subject.memberId ?? "a member"} to the team`,
   "team.member_removed": (entry) => `removed ${entry.subject.memberId ?? "a member"} from the team`,
   "team.member_paused": (entry) => `paused ${entry.subject.memberId ?? "a member"}`,

@@ -698,7 +698,7 @@ export interface ShopWorkJson {
   tasks: unknown[];
   schedules: unknown[];
   attention: unknown[];
-  team: { paused: boolean; since: string | null; members: string[]; jobs?: "safe_point"; pausedMembers?: Record<string, string> };
+  team: { paused: boolean; since: string | null; members: string[]; names?: Record<string, string>; faceRevs?: Record<string, number>; jobs?: "safe_point"; pausedMembers?: Record<string, string> };
   routines: Record<string, unknown>[];
   questions: QuestionJson[];
 }

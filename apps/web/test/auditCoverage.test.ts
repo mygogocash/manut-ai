@@ -45,6 +45,8 @@ const API_AUDIT_ACTIONS = [
   "routine.ran",
   "team.paused",
   "team.resumed",
+  "team.renamed",
+  "team.face_changed",
   "team.member_added",
   "team.member_removed",
   "team.member_paused",
