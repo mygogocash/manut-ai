@@ -6,6 +6,8 @@ import { keyedProps, useKeyShown } from "../../app/keyHints";
 
 import { t } from "../../i18n";
 import { PanelButton } from "./PanelButton";
+import { spentWords } from "./costWords";
+import type { ChatSpent } from "../../state/usage";
 
 /** Header: avatar + name (toggles Details), the places chip slot, and on the right the right panel's button. No model
  *  and no other company's mark here (item 85f, docs/design-audit.md finding 7): the model and its effort are in the
@@ -30,8 +32,21 @@ export function Header({ bot }: { bot: Bot }) {
       </button>
       {Places && <Places bot={bot} />}
       <div className="head-right" data-testid="head-right">
+        <CostLine spent={s.chats[bot.name]?.spent} />
         <PanelButton bot={bot} />
       </div>
     </header>
+  );
+}
+
+/** The canvas's cost line (item 247): what this chat's answers used since it was opened, as its runtime reported them. A chat
+ *  whose runtime reported nothing draws nothing, never "฿0", since nothing reported is not nothing spent. */
+export function CostLine({ spent }: { spent: ChatSpent | undefined }) {
+  const what = spentWords(spent);
+  if (!spent || !what) return null;
+  return (
+    <span className="head-cost" title={t("cost.lineTitle", { what, n: spent.turns })} data-testid="head-cost">
+      {t("cost.line", { what })}
+    </span>
   );
 }

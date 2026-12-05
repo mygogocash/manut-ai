@@ -1795,7 +1795,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 580095,
+          "output_tokens": 1943
+        }
       }
     ],
     "name": "claude-12-work.jsonl"
@@ -2277,7 +2281,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 141986,
+          "output_tokens": 1485
+        }
       }
     ],
     "name": "claude-12-thinking.jsonl"
@@ -2345,7 +2353,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 33243,
+          "output_tokens": 4
+        }
       },
       {
         "event": "rewound",
@@ -2380,7 +2392,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 34480,
+          "output_tokens": 5
+        }
       }
     ],
     "name": "claude-12-rewind.jsonl"
@@ -3039,7 +3055,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 84616,
+          "output_tokens": 264
+        }
       },
       {
         "agent": "claude",
@@ -3119,7 +3139,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 43211,
+          "output_tokens": 202
+        }
       }
     ],
     "name": "claude-13-late-ask.jsonl"
@@ -3281,7 +3305,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 127453,
+          "output_tokens": 532
+        }
       },
       {
         "agent": "claude",
@@ -3322,7 +3350,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 43603,
+          "output_tokens": 74
+        }
       }
     ],
     "name": "claude-13-late-ask-inside.jsonl"
@@ -3430,7 +3462,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 84492,
+          "output_tokens": 217
+        }
       },
       {
         "agent": "claude",
@@ -3599,7 +3635,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 82336,
+          "output_tokens": 129
+        }
       },
       {
         "background": 0,
@@ -5283,7 +5323,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 93565,
+          "output_tokens": 873
+        }
       },
       {
         "event": "turn.start"
@@ -5382,7 +5426,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 96214,
+          "output_tokens": 325
+        }
       }
     ],
     "name": "claude-9-subagents.jsonl"
@@ -7914,7 +7962,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 90084,
+          "output_tokens": 91
+        }
       }
     ],
     "name": "claude-9-queued.jsonl"

@@ -35,6 +35,7 @@ import { conn } from "./en/conn";
 import { consent } from "./en/consent";
 import { cont } from "./en/cont";
 import { copy } from "./en/copy";
+import { cost } from "./en/cost";
 import { ctl } from "./en/ctl";
 import { customize } from "./en/customize";
 import { daemon } from "./en/daemon";
@@ -230,6 +231,7 @@ export const en = {
   ...consent,
   ...cont,
   ...copy,
+  ...cost,
   ...ctl,
   ...customize,
   ...daemon,

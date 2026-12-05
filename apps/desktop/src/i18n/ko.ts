@@ -34,6 +34,7 @@ import { conn } from "./ko/conn";
 import { consent } from "./ko/consent";
 import { cont } from "./ko/cont";
 import { copy } from "./ko/copy";
+import { cost } from "./ko/cost";
 import { ctl } from "./ko/ctl";
 import { customize } from "./ko/customize";
 import { daemon } from "./ko/daemon";
@@ -229,6 +230,7 @@ export const ko: Record<Key, string> = {
   ...consent,
   ...cont,
   ...copy,
+  ...cost,
   ...ctl,
   ...customize,
   ...daemon,

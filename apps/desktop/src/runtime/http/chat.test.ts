@@ -94,7 +94,7 @@ describe("a message to Manut", () => {
     expect(turn(events)).toEqual([
       { event: "turn.start", bot: "buddy", since: expect.any(Number) },
       { event: "message", bot: "buddy", id: `${chatId(1)}/m2`, text: answerTo("How were sales today?") },
-      { event: "turn.end", bot: "buddy", outcome: "done" },
+      { event: "turn.end", bot: "buddy", outcome: "done", usage: { cost_satang: 3 } },
       { event: "thread.added", bot: "buddy", thread: chatId(1), title: "How were sales today?" },
     ]);
     // the next message of the same chat goes to the conversation the first made
@@ -174,7 +174,7 @@ describe("a conversation made with New thread", () => {
     expect(turn(events)).toEqual([
       { event: "turn.start", bot: "buddy", session: row.thread, since: expect.any(Number) },
       { event: "message", bot: "buddy", session: row.thread, id: `${chatId(1)}/m2`, text: answerTo("Plan next week's posts") },
-      { event: "turn.end", bot: "buddy", session: row.thread, outcome: "done" },
+      { event: "turn.end", bot: "buddy", session: row.thread, outcome: "done", usage: { cost_satang: 3 } },
     ]);
     await req("chat.send", { bot: "buddy", session: row.thread, text: "Only Monday and Thursday" });
     expect(posts(api)[1]).toEqual([OWNER_A, { thread: chatId(1), text: "Only Monday and Thursday" }]);
@@ -818,7 +818,12 @@ describe("reading the API's answers", () => {
       thread: { id: chatId(1), title: "Hi", createdAt: Date.parse(thread.createdAt), updatedAt: Date.parse(thread.updatedAt), messageCount: 2 },
       message: { id: "m1", from: "owner", text: "Hi", at: Date.parse(owner.at) },
       answer: { id: "m2", from: "buddy", text: "Hello!", at: Date.parse(buddy.at), stopReason: "end_turn" },
+      costSatang: 3,
     });
+    // a cost that is not whole satang is left out, and the answer is still read (item 247)
+    for (const costSatang of [0.5, -1, "3", null, 2 ** 60]) expect(decodeExchange({ thread, message: owner, answer: buddy, costSatang })).not.toHaveProperty("costSatang");
+    expect(decodeExchange({ thread, message: owner, answer: buddy, costSatang: 0 })).toHaveProperty("costSatang", 0);
+    expect(decodeExchange({ thread, message: owner, answer: buddy })?.answer.text).toBe("Hello!");
     expect(decodeExchange({ thread, message: buddy, answer: owner })).toBeNull();
     expect(decodeExchange({ thread: { ...thread, createdAt: "yesterday" }, message: owner, answer: buddy })).toBeNull();
     expect(decodeExchange({ thread, message: owner })).toBeNull();

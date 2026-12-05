@@ -34,6 +34,7 @@ import { conn } from "./zh/conn";
 import { consent } from "./zh/consent";
 import { cont } from "./zh/cont";
 import { copy } from "./zh/copy";
+import { cost } from "./zh/cost";
 import { ctl } from "./zh/ctl";
 import { customize } from "./zh/customize";
 import { daemon } from "./zh/daemon";
@@ -229,6 +230,7 @@ export const zh: Record<Key, string> = {
   ...consent,
   ...cont,
   ...copy,
+  ...cost,
   ...ctl,
   ...customize,
   ...daemon,

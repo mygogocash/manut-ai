@@ -75,6 +75,7 @@ import {
 import { folderKey, isSessionChat } from "./chatRoutes";
 import { liveBeside, unsteer, consumeSteers, lastSent, markRead, ackSteer, reduceQueue, type QueueAction } from "./queue";
 import { askOpen } from "./selectors";
+import { addUsage, readUsage } from "./usage";
 
 // ---- reducer --------------------------------------------------------------------------------
 
@@ -505,6 +506,10 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         if (ev.outcome === "done" && c.turn && c.steerAck) base = ackSteer(base, c.turn.streaming.slice(c.steerAck.from));
         // stopped before the turn read what was steered in: Hermes dropped it, so it says so and waits for Send / Delete
         if (ev.outcome === "interrupted" && c.steeredUnread?.length) base = unsteer(base, c.steeredUnread);
+        // what the turn used, when its runtime said (item 247): kept on the turn for its activity line, and added to the chat's
+        // tally for the header's cost line; a turn that reported nothing adds nothing, and is never counted as free
+        const usage = c.turn ? readUsage(ev.usage) : null;
+        if (usage) base = { ...patchTurn(base, (t) => ({ ...t, usage })), spent: addUsage(base.spent, usage) };
         return { ...endTurn(base, now, ev.outcome, ev.error), early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       });
     case "bot.status":

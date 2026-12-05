@@ -714,6 +714,15 @@ export interface BridgeError {
 
 // ---- events ---------------------------------------------------------------------------------
 
+/** What one turn's model calls used, as its runtime reports it (item 247). Each field is there only when the runtime knows it:
+ *  Connected knows what its answer cost (`cost_satang`, the gateway's price rounded up to whole satang), a coding agent knows its
+ *  tokens and nothing it charged, since it runs on the person's own plan. Money is integer satang, never a float. */
+export interface TurnUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cost_satang?: number;
+}
+
 interface EventBase {
   bot: string;
   /** Set on events of a folder chat (`folder.open`); absent for the bot's main chat. */
@@ -879,8 +888,9 @@ export type BridgeEvent =
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `note`, when the
    *  runtime knows more than the reason, says it in words ("Already decided by Mint at 19:42"). */
   | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; note?: string })
-  /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. */
-  | (EventBase & { event: "turn.end"; outcome: "done" | "interrupted" | "ended" | "error"; error?: string })
+  /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. `usage`: what the turn's model calls used, when the
+   *  runtime knows (item 247); absent when it does not, which is never read as nothing used. */
+  | (EventBase & { event: "turn.end"; outcome: "done" | "interrupted" | "ended" | "error"; error?: string; usage?: TurnUsage })
   | (EventBase & { event: "bot.status"; status: BotStatus; running: boolean })
   | (EventBase & { event: "elsewhere.update" })
   | (EventBase & { event: "bots.update" })
