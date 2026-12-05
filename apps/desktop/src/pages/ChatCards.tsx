@@ -4,6 +4,7 @@
 // bot's `cron.manage remove`, its `plugins.manage toggle`.
 import { useState } from "react";
 import type { Automation } from "../lib/protocol";
+import { memberName } from "../lib/lead";
 import { useStore, type PluginAddedItem, type RoutineAddedItem } from "../state/store";
 import { t } from "../i18n";
 import { RunOnce } from "./RunOnce";
@@ -18,7 +19,7 @@ export function RoutineAddedCard({ bot, item }: { bot: string; item: RoutineAdde
   const s = useStore();
   const [state, setState] = useState<"idle" | "confirm" | "busy" | "undone">("idle");
   const [err, setErr] = useState<string | null>(null);
-  const botName = s.bots.find((b) => b.name === bot)?.display_name ?? bot;
+  const botName = memberName(s.bots, bot);
   // the freshest copy the Automations list has (a later pause or edit shows here too)
   const live = s.automations?.find((a) => a.bot === bot && a.id === item.routine_id);
   const gone = state === "undone";
@@ -95,7 +96,7 @@ export function PluginAddedCard({ bot, item }: { bot: string; item: PluginAddedI
   const s = useStore();
   const [off, setOff] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const botName = s.bots.find((b) => b.name === bot)?.display_name ?? bot;
+  const botName = memberName(s.bots, bot);
   const label = item.title || item.name;
   const adds = addsOf({ tools: item.tools, hooks: item.hooks, category: "" });
   const turnOff = async () => {

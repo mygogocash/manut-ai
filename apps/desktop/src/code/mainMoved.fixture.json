@@ -5,6 +5,7 @@
   "fork": "a1b3c5d7e9f0a2b4c6d8e0f1a3b5c7d9e1f3a5b7",
   "ours": ["src/checkout.tsx", "src/promptpay.ts", "tests/checkout.test.ts"],
   "theirs": ["README.md", "src/checkout.tsx"],
+  "same": [],
   "both": [
     {
       "path": "src/checkout.tsx",

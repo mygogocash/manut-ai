@@ -1,0 +1,195 @@
+/* The look editor (item 322, LookEditor.tsx): the update confirm's card (sidebar.css .upd-dlg), wider, with the face large on
+   the left and the choices on the right, as the team flow draws it. A swatch is the colour's ground with its figure at the
+   centre, so both of the pair show; hovering one rings it in the line colour and the chosen one is ringed in ink, the ring
+   set off from the swatch by the card's own colour. Each thing is a small face wearing it, in the colour chosen. */
+.le {
+  width: min(560px, calc(100vw - 48px));
+}
+.le-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  margin: 10px 0 0;
+}
+.le-face {
+  margin-top: 4px;
+}
+.le-side {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.le-set {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.le-set > legend,
+.le-lbl {
+  padding: 0;
+  margin: 0 0 6px;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--ink);
+}
+.le-sws {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.le-sw,
+.le-acc {
+  position: relative;
+  cursor: pointer;
+}
+/* the radio itself covers its swatch or thing, unseen and over the small face drawn after it, so a click anywhere on it chooses
+   and the keyboard moves as a radio group's */
+.le-sw > input,
+.le-acc > input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.le-dot {
+  display: block;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--sw-fg) 0 26%, var(--sw) 28%);
+  box-shadow: 0 0 0 2px var(--pop), 0 0 0 3px transparent;
+  transition: box-shadow var(--tr-hover);
+}
+.le-sw:hover .le-dot {
+  box-shadow: 0 0 0 2px var(--pop), 0 0 0 4px var(--line-strong);
+}
+.le-sw > input:checked + .le-dot {
+  box-shadow: 0 0 0 2px var(--pop), 0 0 0 4px var(--ink);
+}
+.le-sw > input:focus-visible + .le-dot,
+.le-acc > input:focus-visible ~ .le-acc-l {
+  outline: 2px solid var(--line-strong);
+  outline-offset: 4px;
+}
+.le-accs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.le-acc {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 2px;
+  border-radius: var(--r);
+  transition: background-color var(--tr-hover);
+}
+.le-acc:hover {
+  background: var(--hov);
+}
+.le-acc-f {
+  border-radius: 22.5%;
+  box-shadow: 0 0 0 2px var(--pop), 0 0 0 3px transparent;
+}
+.le-acc > input:checked ~ .le-acc-f {
+  box-shadow: 0 0 0 2px var(--pop), 0 0 0 4px var(--ink);
+}
+.le-acc-l {
+  font-size: var(--fs-12);
+  color: var(--muted);
+  text-align: center;
+}
+.le-acc > input:checked ~ .le-acc-l {
+  color: var(--ink);
+  font-weight: 600;
+}
+.le-set:disabled .le-sw,
+.le-set:disabled .le-acc {
+  cursor: default;
+}
+.le-set:disabled .le-acc:hover {
+  background: none;
+}
+.le-name {
+  display: grid;
+  gap: 0;
+}
+.le-in {
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--r);
+  border: 1px solid var(--aui-border-strong);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+.le-in:focus {
+  outline: none;
+  border-color: var(--ink);
+}
+/* a name this runtime cannot change yet (LookEditor.tsx `renames`): shown as it is, never looking like a field to type in,
+   with why below it */
+.le-in[readonly] {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+}
+.le-hint {
+  margin-top: 5px;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+/* the member's id in the hint, in the mono face as Settings' own hint sets it (settings.css .be-hint code), with no chip: the
+   base chip's colour hardly shows on the card in either theme, which left only its padding, read as spaces around the word */
+.le-hint code {
+  padding: 0;
+  background: none;
+  font-family: var(--mono);
+  font-size: var(--fs-12);
+  color: var(--ink);
+}
+.le-why,
+.le-err {
+  margin: 12px 0 0;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.le-err {
+  color: var(--danger);
+}
+.le .upd-dlg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.le .upd-dlg-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.le-spin {
+  --spin: currentColor;
+  width: 10px;
+  height: 10px;
+}
+.le-ask {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.le-q {
+  flex: 1 1 100%;
+  color: var(--ink);
+}
+@media (max-width: 520px) {
+  .le-body {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+}

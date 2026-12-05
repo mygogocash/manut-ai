@@ -1,6 +1,6 @@
 /* Manut AI's design tokens for the desktop app.
 
-   Two layers. The first is the design system itself: the values of packages/ui-kit/tokens.json (version 0.2), under
+   Two layers. The first is the design system itself: the values of packages/ui-kit/tokens.json (version 0.3), under
    the same names packages/ui-kit/app.css gives them (`--aui-*`, `--main`, `--soft`, `--hov`…), for dark and light.
    src/theme/tokens.test.ts reads tokens.json and fails when a value here drifts from it, so change the tokens there
    first. The second layer is the names the screens were written against in Oh My Hermes (`--bg`, `--raise`,
@@ -56,6 +56,32 @@
   --aui-amber: #e0b43a;
   --aui-red: #e5484d;
   --face-ink: #1f2022;
+  /* the brand mark's ground and figure, and each member's face (version 0.3, the redesign approved on 4 Dec 2026):
+     a face carries its own ground, so it reads the same on any page in either theme */
+  --mark-ground: #e3e1db;
+  --mark-figure: #1f2022;
+  --face-mali-ground: #f6d5cb;
+  --face-mali-figure: #3a1d15;
+  --face-mali-wear: #d0573a;
+  --face-kit-ground: #d6e2fa;
+  --face-kit-figure: #16264a;
+  --face-kit-wear: #3d6fd8;
+  --face-nok-ground: #d3eedd;
+  --face-nok-figure: #123522;
+  --face-nok-wear: #2f9e62;
+  --face-ploy-ground: #eadcf6;
+  --face-ploy-figure: #2d1840;
+  --face-ploy-wear: #8a4fc0;
+  --face-arm-ground: #f5e8c4;
+  --face-arm-figure: #3a2d0b;
+  --face-arm-wear: #b8871a;
+  --face-t1-ground: #f9d9e6;
+  --face-t1-figure: #3d1426;
+  --face-t1-wear: #d6487f;
+  --face-t2-ground: #dceff3;
+  --face-t2-figure: #0f3640;
+  --face-t2-wear: #2a8ca3;
+  --face-person-ground: #e3e1db;
 
   /* ---- layer 2: the names the screens use --------------------------------------------------- */
 
