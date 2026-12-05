@@ -2052,6 +2052,14 @@ session closed.
   the frame loads, whatever the CSP says, and it also keeps anything from taking the window to another site. It cannot tell the
   frame from the window, so it lets both load loopback pages and the app's own pages: the sandbox keeps the frame from moving the
   window, and the CSP keeps the app's pages out of the frame.
+- **The window told from the frame (item 269).** On macOS each of the two app windows also gets a hook in front of wry's as its
+  webview is made (`frame_hook.rs`, the outpost's navigation delegate lifted out so both use it; lib.rs `app_window_guard`'s
+  `on_webview_ready`). It reads WebKit's navigation action, which names the frame a navigation is for, and asks
+  `app_window_may_load_for`: the window loads only the app's own pages, `about:blank` and, in a debug build, the dev server that
+  serves them (its origin as Tauri's config names it at run time); a frame loads only `about:blank`, `about:srcdoc` and loopback
+  pages by `loopback_url`'s rule with any path, never the app's own pages nor, in a debug build, the dev server's origin. It cancels
+  what that refuses and hands the rest to wry's delegate, which still asks the one rule above, so a navigation goes ahead only when
+  both allow it. On Linux and Windows the hook is not put in place and wry's hook alone judges, as before.
 - **No way into the app.** Tauri (2.12.5) puts its scripts, the invoke key among them, in the main frame only on macOS and Linux
   (WKWebView's and WebKitGTK's main-frame user scripts), so the frame has no `__TAURI_INTERNALS__`. It can still reach wry's `ipc`
   message handler and the `ipc://` scheme, and both reach Tauri, which drops a call without the key unanswered; a call with the key
@@ -2077,10 +2085,12 @@ session closed.
 
 The tests: `previewFrame.test.ts` (the shared table, which address is framed and why not, the sandbox's tokens, the CSP),
 `LanePane.test.tsx` (the frame in each state, Reload, the words why, the four languages), `previewHost.test.ts` (the mock's address,
-the stubbed shell, and that only a plain browser reads it), `preview.rs` (the shared table, and what the app's window may load),
-and lib.rs's tests: every command the page may call, and twelve plugin commands, sent through Tauri's own check from a preview's
-origin are refused and none runs, in Tauri's mock runtime with the app's own capabilities (`tauri`'s `test` feature, for tests
-only), and the window's hook refuses another site in the main window and leaves the outpost's to its own.
+the stubbed shell, and that only a plain browser reads it), `preview.rs` (the shared table, what the app's window may load, and
+what the window and a frame each may load, never more than the one rule lets through), and lib.rs's tests: every command the page
+may call, and twelve plugin commands, sent through Tauri's own check from a preview's origin are refused and none runs, in Tauri's
+mock runtime with the app's own capabilities (`tauri`'s `test` feature, for tests only), the window's hook refuses another site in
+the main window and leaves the outpost's to its own, and the frame hook's decision tells the window from its frames. That the
+delegate is really asked with the frame is not tested in a test: the mock runtime has no WKWebView (see the item 269 pull request).
 
 ### Where a lane works
 
@@ -3371,6 +3381,18 @@ an agent that runs commands another way is not read yet. An agent run from a She
 helpers are not commands: a list that showed them, with a Stop, would be a list nobody trusts. A command is listed once
 it has run 5 seconds, so a `git status` never flickers in; a dev server is listed 5 seconds after it starts.
 
+**A command that left its parent** (item 270). `nohup vite &` or a double fork is adopted by the system's first process, so a
+walk down from the shell cannot reach it, but it keeps the session or the process group the terminal's shell gave it. For a
+terminal whose shell leads its own session (a pty's does), `running.rs` (`detached`) also lists the top of each tree of
+processes that carry that session or group and are no longer under the shell; a leftover shell that waits for its person is
+walked as a login shell instead. A chat or an agent is never read this way (a chat's program shares the app's own session,
+and an agent's helpers are not commands), and a process that started a new session and group (`setsid`, a true daemon) is
+still not found. Stop goes through the same checks as any command's.
+
+**Inside an open session** (item 270). A lane's pane shows `SessionRunning` above its open view: the commands that chat
+started, with how long, the port and Stop, drawn only while it has one and read from the same feed as the Code page's list.
+A terminal's own session view does not show it yet.
+
 **What a row shows.** The command as a person recognises it: a program by its own name and arguments, a node script by
 its package (`pnpm dev`, not `node …/pnpm.cjs dev`), a shell's `-c` as the script it was given, and Claude Code's wrapper
 (`source snapshot … && eval '<the command>' < /dev/null && pwd -P >| …`) as the command inside it. Any key in it is
@@ -4046,16 +4068,19 @@ and a closed lane's conversation in the + menu (Left for later).
 - A lane after a restart keeps its branch and its folder, but what its events showed (its test runs, Reverted) is of the run
   before and starts again.
 - The main branch moving: the merge's result shown by the app as a diff after Kit merges (today Kit is asked to show it, and
-  asked not to push). A lane whose folder Kit switched is read from its branch's commits only (item 253), so its uncommitted
-  work and untracked files are not in that note.
-- What keeps running, inside an open session: the list is on the Code page, for the project Kit's panel shows, and an
-  open session does not show its own commands. Also: Windows has no reader, so the page draws nothing there; a command
-  that left its parent for good (a daemon) is no longer found; a long-lived `sh -c` that an agent keeps for its own use
-  would be listed as a command; and so might a helper a shell's startup file leaves running (not seen yet).
+  asked not to push), and a file both sides changed in the very same way is still counted as needing both changes. A lane
+  whose folder Kit switched is read from its branch's commits only (item 253), so its uncommitted work and untracked files
+  are not in that note.
+- What keeps running (item 270 built a first slice: a lane's pane shows its own commands, and a terminal's command that left
+  its shell is found by the session or group it kept). Left: a terminal's own session view does not show its commands;
+  commands an agent runs other than by `sh -c` (OpenCode, the ACP agents) are not listed; a command that left its group
+  and session (`setsid`) and one an agent detached are not found; Windows has no reader, so the page draws nothing there; a
+  long-lived `sh -c` that an agent keeps for its own use would be listed as a command; and so might a helper a shell's
+  startup file leaves running (not seen yet).
 - The preview of a lane, past its second slice: Windows (an environment list of its own and the package manager's `.cmd` shim,
   and for the page in the pane, a frame that does not hold Tauri's scripts, which WebView2 puts in every frame); the page in the
-  pane at `[::1]` (no CSP source names it); the shell's hook telling the frame from the window, so the window could load only the
-  app's own pages and the frame only loopback ones (on macOS the outpost's delegate in front of wry's shows how); a
+  pane at `[::1]` (no CSP source names it); on Linux, the shell's hook telling the frame from the window (macOS has it since item
+  269; WebKitGTK's own decide-policy signal would be the way); a
   preview from the Code page's lane row, where only the session view has one; the owner's own secrets once a vault exists
   (`previewSecrets` already takes them as `added`); an address read from the ports a preview listens on when it prints none; a
   preview kept through a reload or a restart of the app (every one stops); and a lane that runs in its own terminal, which has no

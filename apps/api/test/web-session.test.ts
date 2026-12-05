@@ -448,6 +448,19 @@ describe("a sign-in that is over", () => {
     return `srt:${await sha256Hex(browser.jar.get(SIGN_IN_COOKIE)!.split(".").at(-1)!)}`;
   }
 
+  it("renews a person whose access token expired but whose browser still sent it", async () => {
+    const { browser } = await ownerAndHelper();
+    const hash = await sha256Hex(browser.jar.get(ACCESS_COOKIE)!);
+    await runInDurableObject(auth(), async (_instance, state) => {
+      const record = await state.storage.get<Record<string, unknown>>(`sat:${hash}`);
+      await state.storage.put(`sat:${hash}`, { ...record, exp: Date.now() / 1000 - 60 });
+    });
+    const listed = await browser.shops();
+    expect(listed.status).toBe(200);
+    expect(listed.body.shops).toHaveLength(2);
+    expect(browser.jar.get(ACCESS_COOKIE)).not.toBeUndefined();
+  });
+
   it("reads and decides nothing once the sign-in is past its 90 days, and clears every shop cookie", async () => {
     const { owned, browser } = await ownerAndHelper();
     await browser.shops();
@@ -527,6 +540,24 @@ describe("signing out", () => {
     stale.jar.delete(ACCESS_COOKIE);
     expect((await stale.shops()).body).toEqual({ error: "signed_out", emailSignIn: true });
     expect((await new Browser().send("POST", "/v1/web/sign-out", {})).body).toEqual({ signedOut: true, shopsEnded: 0 });
+  });
+
+  it("never uses a shop cookie another sign-in opened, as when a late response lands after an account switch", async () => {
+    const { owned, browser } = await ownerAndHelper();
+    await browser.shops();
+    const ownedCookie = await shopCookieName(owned.tenant);
+    const value = browser.jar.get(ownedCookie)!;
+    expect((await browser.approvals(owned.tenant)).status).toBe(200);
+    const other = new Browser();
+    expect((await other.signIn(address("dao"))).status).toBe(200);
+    other.jar.set(ownedCookie, value);
+    const refused = await other.approvals(owned.tenant);
+    expect(refused.status).toBe(401);
+    expect(refused.body).toEqual({ error: "session_ended", shop: owned.tenant });
+    // A cookie with no binding, as one set before it existed, is not used either.
+    const unbound = new Browser();
+    for (const [name, held] of browser.jar) unbound.jar.set(name, name === ownedCookie ? value.slice(value.indexOf("!") + 1) : held);
+    expect((await unbound.approvals(owned.tenant)).status).toBe(401);
   });
 
   it("ends the last person's sessions when another signs in on the same browser", async () => {

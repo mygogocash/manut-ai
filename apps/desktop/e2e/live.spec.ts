@@ -7,8 +7,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatOpen, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 // Screenshots stay out of the repo (LIVE_SHOTS dir, else Playwright's ignored test-results).
 const SHOTS = process.env.LIVE_SHOTS || "test-results/live-shots";
 

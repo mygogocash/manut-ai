@@ -8,8 +8,9 @@ import { setLang, t } from "../../i18n";
 import { FileReview } from "../../runtime/fileReview";
 import type { LinkRead } from "../../runtime/skillBundle";
 import { InstallSkillsView, type InstallSkillsViewProps } from "./InstallSkills";
+import { withoutTags } from "../../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 const BUNDLE: LinkRead = { read: "r1", title: "Shop skills", skills: [
   { name: "promptpay", files: [{ path: "SKILL.md", text: "Make a QR." }, { path: "qr.sh", text: "#!/bin/sh\necho qr\n" }, { path: "scripts/qr", text: "echo qr\n" }] },
   { name: "stock", files: [{ path: "SKILL.md", text: "Count." }] },

@@ -5,18 +5,25 @@ import "@manut/ui-kit/controls.css";
 import type { MacBackend } from "@manut/machine-client";
 import { MobileHostProvider, type MobileHost, type YourMacProps } from "@manut/mobile-ui";
 import {
+  ChatTitle,
   HomeIcon,
+  HomeComposer,
+  HomeScreen,
   MemberFace,
   MobileShell,
   MoreIcon,
   NeedsIcon,
   ShellDrawer,
+  composerState,
+  greetName,
+  partOfDay,
   useKeyboardInset,
   useWide,
   type DrawerRow,
+  type HomeCard,
   type TabId,
 } from "@manut/mobile-ui/shell";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MacTab } from "./mac/MacTab";
 import type { PracticeBackend } from "./mac/practice";
 import type { AppStrings } from "./strings";
@@ -33,6 +40,15 @@ import type { AppStrings } from "./strings";
 
 /// Where the shell is: a view of the app, or More, which only the shell has.
 export type ShellView = "today" | "needs" | "chat" | "shops" | "mac" | "more";
+
+/// What Home shows of the signed-in person's workspaces (item 337): their name where a workspace holds it, how many requests
+/// wait with the oldest one's line, and whether the first read of them has come back.
+export interface ShellHome {
+  name: string | null;
+  waiting: number;
+  oldest: string | null;
+  read: boolean;
+}
 
 /// The page each view was opened from, for its Back button. A tab's root has none.
 const PARENT: Partial<Record<ShellView, ShellView>> = { needs: "today", shops: "more", mac: "more" };
@@ -56,8 +72,10 @@ export interface OwnerShellProps {
   practice: string | null;
   /// The offline note the app shows over its pages, or nothing.
   notes?: ReactNode;
-  /// The view's own content, as the app draws it without the shell. More is the shell's own.
+  /// The view's own content, as the app draws it without the shell. More and, signed in, Home are the shell's own.
   body: ReactNode;
+  /// What Home draws from (signed in only); the other views read none of it.
+  home?: ShellHome | null;
   mac: { backend: MacBackend; practice: PracticeBackend | null };
 }
 
@@ -70,13 +88,31 @@ function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend |
   return { YourMac };
 }
 
-export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, mac }: OwnerShellProps) {
+export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, home, mac }: OwnerShellProps) {
   const w = s.shell;
   const wide = useWide();
   const keyboard = useKeyboardInset();
   const drawerId = useId();
   const [menu, setMenu] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  // Whether the page on screen draws its own level-one heading (Needs you, Workspaces, Your machines). If so that is the
+  // heading a screen reader hears, and the shell's title, still visible, is hidden from it so the name is not said twice.
+  const [ownHeading, setOwnHeading] = useState(false);
+  // Run after every render on purpose: what the page draws can change with no prop of this component changing (Your machines
+  // draws its heading only once it has loaded). The setState is guarded, so it settles after one more pass.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    const own = page.current?.querySelector<HTMLElement>("h1") ?? null;
+    const has = own != null;
+    // The page's heading can arrive after the view took the focus on the shell's title (a page still loading). Hiding a
+    // focused element drops the focus, so hand it to the heading first, but only if the title still holds it.
+    if (own && !ownHeading && title.current && document.activeElement === title.current) {
+      own.tabIndex = -1;
+      own.focus();
+    }
+    if (has !== ownHeading) setOwnHeading(has);
+  });
   const host = useMemo(() => webHost(s, mac.backend, mac.practice), [s, mac.backend, mac.practice]);
   const drawerOpen = !wide && menu;
 
@@ -88,7 +124,10 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
       first.current = false;
       return;
     }
-    title.current?.focus();
+    // The page's own heading takes it when there is one (it is only focusable by script once given a tabindex).
+    const own = page.current?.querySelector<HTMLElement>("h1");
+    if (own) own.tabIndex = -1;
+    (own ?? title.current)?.focus();
   }, [view]);
   useEffect(() => {
     if (wide) setMenu(false);
@@ -140,6 +179,25 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
   ];
   const drawerWords = { menu: w.menu, closeMenu: w.closeMenu };
 
+  // Home: the greeting, the one Needs you card (which opens the Needs you view, where each request has its own buttons) and the
+  // deck. The morning brief is item 333's, so its card says it is not on yet, as Today did. The cloud has no pill yet: a chat
+  // is started from the Manut tab (item 338).
+  const deck: HomeCard[] = [{ id: "brief", source: "brief", title: s.briefTitle, line: s.briefWaits, go: null }];
+  const homeWords = { "phone.greetNamed": w.greetNamed, "phone.homeAsk": w.homeAsk, "phone.deck": w.deck, "phone.allClear": w.allClear, "phone.needsYouCount": w.needsYouCount };
+  const homeView =
+    view === "today" && signedIn && home ? (
+      <HomeScreen
+        words={homeWords}
+        greeting={s.greeting(partOfDay(Date.now()), null)}
+        name={greetName(home.name)}
+        needs={home.waiting > 0 && home.oldest !== null ? { count: home.waiting, title: home.oldest } : null}
+        clear={home.read && home.waiting === 0}
+        deck={deck}
+        open={() => undefined}
+        openNeeds={() => go("needs")}
+      />
+    ) : null;
+
   const content =
     view === "more" ? (
       <ul className="pf-cards" data-testid="shell-more">
@@ -166,11 +224,19 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         words={w}
         tab={tabOfView(view)}
         onTab={onTab}
-        title={titleOf[view]}
+        // The Chat view is the web's own chat with Manut, the companion (item 338): Manut's face and name float at the top
+        // centre over the one blur, with no bar. What it holds is the app's Chat view as before; the lifelong thread that
+        // fills it is item 342's.
+        title={view === "chat" ? <ChatTitle companion name={w.manut} title={w.manut} /> : titleOf[view]}
+        float={view === "chat"}
         titleRef={title}
+        titleHidden={ownHeading}
         back={parent ? () => go(parent) : null}
         menu={wide ? null : { open: menu, controls: drawerId, onOpen: () => setMenu(true) }}
         practice={practice ? { note: practice } : null}
+        // The cloud cannot start a chat from Home until item 338, so the pill slot says so in the phone's one line, by the same
+        // rule the phone uses, rather than showing nothing.
+        pill={homeView ? <HomeComposer words={{ "phone.askAnything": "", "phone.cannotStart": w.cannotStart }} state={composerState(false)} onStart={() => go("chat")} /> : null}
         notes={notes}
         keyboard={keyboard}
         wide={wide}
@@ -179,12 +245,14 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         sidebar={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal={false} open close={() => setMenu(false)} id={drawerId} />}
         drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} />}
       >
-        <div className="pf-scroll">
-          {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
-          <div className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
-            {content}
+        {homeView ?? (
+          <div className="pf-scroll">
+            {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
+            <div ref={page} className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
+              {content}
+            </div>
           </div>
-        </div>
+        )}
       </MobileShell>
     </MobileHostProvider>
   );
