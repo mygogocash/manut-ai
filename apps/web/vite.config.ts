@@ -45,6 +45,7 @@ export default defineConfig({
       // The mobile shell (item 336), which `/app/` loads only with its switch on (src/app/shellSwitch.ts). Before the
       // package's main entry, whose name is the start of this one.
       "@manut/mobile-ui/shell": workspace("../../packages/mobile-ui/src/shell/index.ts"),
+      "@manut/mobile-ui/prefs": workspace("../../packages/mobile-ui/src/prefsSchema.ts"),
       // The shared mobile views (item 335b): the Your Mac tab's ask cards, forms and words. Only `/app/` imports them.
       "@manut/mobile-ui":workspace("../../packages/mobile-ui/src/index.ts"),
       "@manut/people-rules": workspace("../../packages/people-rules/src/index.ts"),

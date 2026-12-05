@@ -32,7 +32,7 @@ function macs(over: { offered?: NotifyOffered; on?: boolean; note?: "denied" | n
 
 function prefs(over: Partial<SettingsPrefs> = {}) {
   const set = vi.fn();
-  const value: SettingsPrefs = { theme: "light", oledDark: false, textSize: "normal", set, ...over };
+  const value: SettingsPrefs = { theme: "light", oledDark: false, textSize: "medium", set, ...over };
   return { value, set };
 }
 
@@ -135,8 +135,8 @@ describe("rows, each only where it works now", () => {
     expect([...theme.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Light", "Dark", "System"]);
     fireEvent.click(within(theme).getByText("Dark"));
     expect(set).toHaveBeenLastCalledWith({ theme: "dark" });
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Text size" })).getByText("Larger"));
-    expect(set).toHaveBeenLastCalledWith({ textSize: "larger" });
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Text size" })).getByText("Large"));
+    expect(set).toHaveBeenLastCalledWith({ textSize: "large" });
   });
 
   it("offers pure black only while the screen is dark", () => {

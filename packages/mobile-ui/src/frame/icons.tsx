@@ -71,9 +71,54 @@ export const CloseIcon = () => (
   </Icon>
 );
 
+/** Your Mac, a tile of More (item 339). */
+export const MacIcon = () => (
+  <Icon size={26}>
+    <rect x="3.5" y="5" width="17" height="11" rx="2" />
+    <path d="M8 20h8M12 16v4" />
+  </Icon>
+);
+
+/** Workspaces, a tile of More on `/app/` (item 339). */
+export const WorkspaceIcon = () => (
+  <Icon size={26}>
+    <path d="M4 9l8-5 8 5v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Z" />
+    <path d="M9 20v-6h6v6" />
+  </Icon>
+);
+
 export const SearchIcon = () => (
   <Icon size={20}>
-    <path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM20 20l-4-4" />
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="M16 16l4 4" />
+  </Icon>
+);
+
+export const GearIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8" />
+  </Icon>
+);
+
+export const PinIcon = () => (
+  <Icon size={18}>
+    <path d="M9 4h6l-1 6 3 3v1.5H7V13l3-3Zm3 10.5V20" />
+  </Icon>
+);
+
+export const AccountIcon = () => (
+  <Icon size={20}>
+    <circle cx="12" cy="9" r="3.5" />
+    <path d="M5 20c.8-3.6 3.4-5.5 7-5.5s6.2 1.9 7 5.5" />
+  </Icon>
+);
+
+export const DotsIcon = () => (
+  <Icon size={20}>
+    <circle cx="6" cy="12" r="1.2" fill="currentColor" />
+    <circle cx="12" cy="12" r="1.2" fill="currentColor" />
+    <circle cx="18" cy="12" r="1.2" fill="currentColor" />
   </Icon>
 );
 
@@ -86,11 +131,5 @@ export const InfoIcon = () => (
 export const ChevronIcon = () => (
   <Icon size={16}>
     <path d="m9 6 6 6-6 6" />
-  </Icon>
-);
-
-export const SettingsIcon = () => (
-  <Icon>
-    <path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM19 12l1.6-1.2-1.6-2.8-1.9.6a7 7 0 0 0-1.5-.9L15.3 5H12.7l-.3 1.7a7 7 0 0 0-1.5.9l-1.9-.6L7.4 9.8 9 12l-1.6 2.2 1.6 2.8 1.9-.6a7 7 0 0 0 1.5.9l.3 1.7h2.6l.3-1.7a7 7 0 0 0 1.5-.9l1.9.6 1.6-2.8Z" />
   </Icon>
 );

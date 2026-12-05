@@ -35,7 +35,7 @@ export function searchSourcesOf(machines: Machines, chats: readonly PhoneChat[],
       id: `${entry.id}\n${project.id}`,
       title: project.name,
       ...(opts.multi && machine ? { meta: machine } : {}),
-      open: () => go({ kind: opts.canStart ? "new" : "more" }),
+      open: () => go({ kind: opts.canStart ? "new" : "mac" }),
     }));
   });
   return { waiting: waiting.map((c) => item(c, true)), chats: rest.map((c) => item(c, false)), projects };

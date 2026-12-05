@@ -10,12 +10,10 @@ import { maskSecrets } from "@manut/mask-secrets";
 export type Theme = "light" | "dark" | "system";
 export const THEMES: readonly Theme[] = ["light", "dark", "system"];
 
-/** Four steps, as `--ui-scale` takes them (the shell's type scale is the size times it). */
-export type TextSize = "small" | "normal" | "large" | "larger";
-export const TEXT_SIZES: readonly TextSize[] = ["small", "normal", "large", "larger"];
-
-/** `--ui-scale` for each text size. */
-export const TEXT_SCALE: Readonly<Record<TextSize, number>> = { small: 0.9, normal: 1, large: 1.15, larger: 1.3 };
+/** The three steps the prefs store keeps (prefsSchema.ts `MOBILE_TEXT_SIZES`), which the kit's type scale reads from
+ *  `html[data-text]` (packages/ui-kit/type-scale.css). */
+export type TextSize = "small" | "medium" | "large";
+export const TEXT_SIZES: readonly TextSize[] = ["small", "medium", "large"];
 
 /** The phone's look, as a store holds it (item 335c's non-secret prefs; item 339 hands it to the host). `set` changes
  *  some of it and keeps the rest. Nothing in it is a secret, a chat or a query. */
@@ -51,13 +49,6 @@ export interface HostSettings {
 export function isDark(theme: Theme): boolean {
   if (theme !== "system") return theme === "dark";
   return typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
-}
-
-/** The text size nearest to a `--ui-scale` that is not one of the four. */
-export function textSizeOf(scale: number): TextSize {
-  let best: TextSize = "normal";
-  for (const size of TEXT_SIZES) if (Math.abs(TEXT_SCALE[size] - scale) < Math.abs(TEXT_SCALE[best] - scale)) best = size;
-  return best;
 }
 
 // ---- Search -----------------------------------------------------------------------------------------------------------

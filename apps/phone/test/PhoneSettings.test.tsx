@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { practiceBackend } from "../../web/src/app/mac/practice";
 import { answerOnly } from "../src/answerOnly";
+import { createMemoryPrefsStore } from "@manut/mobile-ui/prefs";
 import { PhoneFrame, type PhoneFrameProps } from "../src/host";
 import { phoneStrings, phoneWords } from "../src/strings";
 
@@ -43,7 +44,7 @@ function recording(backend: MacBackend, sent: Message[]): MacBackend {
 const ANSWERING = new Set(["allow", "reply", "stop", "start", "send"]);
 const answers = (sent: readonly Message[]) => sent.filter((message) => ANSWERING.has(String(message.t)));
 
-function show(extra: Partial<Pick<PhoneFrameProps, "practiceNote">> = {}) {
+function show(extra: Partial<Pick<PhoneFrameProps, "practiceNote" | "prefs">> = {}) {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
   const pretend = practiceBackend({ paired: true });
@@ -74,7 +75,7 @@ describe("Settings", () => {
   it("opens from More's top right as a modal page sheet, and the page behind it is out of reach", async () => {
     show();
     await toMore();
-    fireEvent.click(screen.getByTestId("phone-settings"));
+    fireEvent.click(screen.getByTestId("more-settings"));
     const sheet = await screen.findByTestId("settings-sheet");
     expect(sheet.getAttribute("aria-modal")).toBe("true");
     expect(document.querySelector("main.pf-main")?.hasAttribute("inert")).toBe(true);
@@ -86,13 +87,13 @@ describe("Settings", () => {
   it("is on More only: the other pages keep their New chat or nothing at the top right", async () => {
     show();
     await sheetOf();
-    expect(screen.queryByTestId("phone-settings")).toBeNull();
+    expect(screen.queryByTestId("more-settings")).toBeNull();
   });
 
   it("shows this app's version under the info button, its language, Face ID's guard is Practice-free, and what the Macs say", async () => {
     show();
     await toMore();
-    fireEvent.click(screen.getByTestId("phone-settings"));
+    fireEvent.click(screen.getByTestId("more-settings"));
     await screen.findByTestId("settings-sheet");
     fireEvent.click(screen.getByTestId("settings-about"));
     expect(screen.getByTestId("settings-version").textContent).toBe("Version 0.1.0");
@@ -107,7 +108,7 @@ describe("Settings", () => {
     const exit = vi.fn();
     const { sent } = show({ practiceNote: { note: f["phone.practiceNote"], exit } });
     await toMore();
-    fireEvent.click(screen.getByTestId("phone-settings"));
+    fireEvent.click(screen.getByTestId("more-settings"));
     await screen.findByTestId("settings-sheet");
     const out = screen.getByRole("button", { name: "Exit Practice" });
     expect(out.classList.contains("pm-danger")).toBe(true);
@@ -120,7 +121,7 @@ describe("Settings", () => {
   it("closing it by Escape answers nothing", async () => {
     const { sent } = show();
     await toMore();
-    fireEvent.click(screen.getByTestId("phone-settings"));
+    fireEvent.click(screen.getByTestId("more-settings"));
     await screen.findByTestId("settings-sheet");
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("settings-sheet")).toBeNull());
@@ -131,7 +132,7 @@ describe("Settings", () => {
     const set = vi.spyOn(Storage.prototype, "setItem");
     show();
     await toMore();
-    fireEvent.click(screen.getByTestId("phone-settings"));
+    fireEvent.click(screen.getByTestId("more-settings"));
     await screen.findByTestId("settings-sheet");
     fireEvent.click(screen.getByTestId("settings-about"));
     fireEvent.keyDown(document, { key: "Escape" });
@@ -140,11 +141,31 @@ describe("Settings", () => {
   });
 });
 
+afterEach(() => document.documentElement.removeAttribute("data-text"));
+
+describe("the look prefs, from the store", () => {
+  it("draws Theme and Text size from the store, changes them there, and puts them on the page", async () => {
+    const prefs = createMemoryPrefsStore();
+    show({ prefs });
+    await toMore();
+    fireEvent.click(screen.getByTestId("more-settings"));
+    await screen.findByTestId("settings-sheet");
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Theme" })).getByText("Dark"));
+    await waitFor(() => expect(prefs.get().theme).toBe("dark"));
+    // pure black is offered now that the screen is dark, and Text size reaches the page's own scale
+    fireEvent.click(await screen.findByRole("switch", { name: "Pure black in dark" }));
+    await waitFor(() => expect(prefs.get().oledDark).toBe(true));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Text size" })).getByText("Large"));
+    await waitFor(() => expect(document.documentElement.getAttribute("data-text")).toBe("large"));
+    expect(prefs.get()).toMatchObject({ theme: "dark", oledDark: true, textSize: "large" });
+  });
+});
+
 describe("Search", () => {
   it("opens from More's pill with the keyboard up at once, the tab bar under it out of reach", async () => {
     show();
     await toMore();
-    fireEvent.click(screen.getByTestId("phone-search-pill"));
+    fireEvent.click(screen.getByTestId("more-search"));
     const overlay = await screen.findByTestId("search-overlay");
     expect(document.activeElement).toBe(screen.getByTestId("search-input"));
     expect(document.querySelector("main.pf-main")?.hasAttribute("inert")).toBe(true);
@@ -159,7 +180,7 @@ describe("Search", () => {
     fireEvent.click(screen.getByTestId("phone-sheet-later"));
     await waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
     fireEvent.click(screen.getByTestId("phone-menu"));
-    fireEvent.click(screen.getByTestId("phone-row-search"));
+    fireEvent.click(screen.getByTestId("phone-drawer-search"));
     await screen.findByTestId("search-overlay");
     expect(screen.getByTestId("phone-drawer").hasAttribute("inert")).toBe(true);
   });
@@ -168,7 +189,7 @@ describe("Search", () => {
     const { sent } = show();
     await toMore();
     const before = answers(sent).length;
-    fireEvent.click(screen.getByTestId("phone-search-pill"));
+    fireEvent.click(screen.getByTestId("more-search"));
     await screen.findByTestId("search-overlay");
     fireEvent.change(screen.getByTestId("search-input"), { target: { value: "launch" } });
     const waiting = screen.getByTestId("search-waiting");
@@ -186,11 +207,11 @@ describe("Search", () => {
     const set = vi.spyOn(Storage.prototype, "setItem");
     show();
     await toMore();
-    fireEvent.click(screen.getByTestId("phone-search-pill"));
+    fireEvent.click(screen.getByTestId("more-search"));
     await screen.findByTestId("search-overlay");
     fireEvent.change(screen.getByTestId("search-input"), { target: { value: "launch" } });
     fireEvent.click(screen.getByTestId("search-close"));
-    fireEvent.click(await screen.findByTestId("phone-search-pill"));
+    fireEvent.click(await screen.findByTestId("more-search"));
     expect((await screen.findByTestId("search-input") as HTMLInputElement).value).toBe("");
     expect(set).not.toHaveBeenCalled();
   });

@@ -1,6 +1,6 @@
 // What Settings and Search decide, without the drawing (src/settings/model.ts, item 340).
 import { describe, expect, it, vi } from "vitest";
-import { SNIPPET_AFTER, SNIPPET_BEFORE, isDark, searchOf, textSizeOf, type SearchItem, type SearchSources } from "../src/settings/model";
+import { SNIPPET_AFTER, SNIPPET_BEFORE, isDark, searchOf, type SearchItem, type SearchSources } from "../src/settings/model";
 
 const item = (id: string, title: string, over: Partial<SearchItem> = {}): SearchItem => ({ id, title, open: vi.fn(), ...over });
 const sources = (over: Partial<SearchSources> = {}): SearchSources => ({ waiting: [], chats: [], projects: [], ...over });
@@ -69,11 +69,5 @@ describe("the look", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("dark") }));
     expect(isDark("system")).toBe(true);
     vi.unstubAllGlobals();
-  });
-
-  it("names the text size nearest a scale", () => {
-    expect(textSizeOf(1)).toBe("normal");
-    expect(textSizeOf(1.5)).toBe("larger");
-    expect(textSizeOf(0.5)).toBe("small");
   });
 });

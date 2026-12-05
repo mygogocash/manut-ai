@@ -7,7 +7,8 @@
     ".": "./src/index.ts",
     "./frame": "./src/frame/index.ts",
     "./frame.css": "./src/frame/frame.css",
-    "./shell": "./src/shell/index.ts"
+    "./shell": "./src/shell/index.ts",
+    "./prefs": "./src/prefsSchema.ts"
   },
   "scripts": {
     "test": "vitest run",

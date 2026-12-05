@@ -120,9 +120,8 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
   const themeName: Record<Theme, string> = { light: w["phone.set.themeLight"], dark: w["phone.set.themeDark"], system: w["phone.set.themeSystem"] };
   const sizeName: Record<TextSize, string> = {
     small: w["phone.set.textSmall"],
-    normal: w["phone.set.textNormal"],
+    medium: w["phone.set.textNormal"],
     large: w["phone.set.textLarge"],
-    larger: w["phone.set.textLarger"],
   };
   const person = host.person;
   const budget = host.budget;

@@ -355,6 +355,7 @@ export function OwnerApp() {
             mac={mac}
             asks={needs?.ok ? needs.asks : []}
             {...(phase.name === "in" ? { account: shellAccount(phase.shops, online && !offline, signingOut, signOutError, () => void signOut()) } : {})}
+            mode={mode}
           />
         </Suspense>
       </div>

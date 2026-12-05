@@ -303,3 +303,25 @@
   outline: 2px solid var(--aui-focus);
   outline-offset: 1px;
 }
+
+/* The kit's segmented switch is 28 points tall; in Settings it is a press target, so each choice is 44 (and wraps at a large
+   text size rather than being cut). */
+.pm-stack .ui-modes {
+  height: auto;
+  min-height: 44px;
+}
+.pm-stack .ui-mode {
+  min-height: 44px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* The kit's switch is drawn 44 by 28; its press area is made 44 tall as well, without changing how it looks. */
+.pm-row .k-switch {
+  position: relative;
+}
+.pm-row .k-switch::before {
+  content: "";
+  position: absolute;
+  inset: -8px 0;
+}

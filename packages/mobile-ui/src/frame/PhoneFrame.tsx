@@ -12,20 +12,21 @@
 // The Your Mac page itself (pairing, the Macs and their controls) is the host's (host.tsx `YourMac`).
 import type { MacBackend } from "@manut/machine-client";
 import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-kit";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { useMobileHost } from "../host";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { MobileHostProvider, useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
+import { MoreAction, MoreHub, MorePill, usePrefs, type MoreTile } from "../more";
 import { SearchOverlay } from "../settings/SearchOverlay";
 import { SettingsSheet } from "../settings/SettingsSheet";
+import { useSettingsPrefs } from "../settings/useLook";
 import { MobileShell, PracticePill, type PracticeNote } from "../shell/MobileShell";
-import { pinTab, popOff, pushOnto, rootOf, topOf, type Stack, type TabId } from "../shell/model";
-import { shellWordsOf, type MobileStrings, type MobileWords } from "../strings/frame";
+import { pinTab, popOff, pushOnto, rootOf, topOf, type PinnedTab, type Stack, type TabId } from "../shell/model";
+import { fill, moreWordsOf, shellWordsOf, type MobileStrings, type MobileWords } from "../strings/frame";
 import { AskSheet } from "./AskSheet";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
 import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
-import { NewChatIcon, SearchIcon, SettingsIcon } from "./icons";
-import { searchSourcesOf } from "./searchSources";
+import { MacIcon, NeedsIcon, NewChatIcon } from "./icons";
 import {
   EDGE_PX,
   chatLive,
@@ -42,14 +43,16 @@ import {
   type PhoneChat,
 } from "./model";
 import { HomePage, ManutPage, MorePage, NeedsPage, NewPage } from "./Pages";
+import { searchSourcesOf } from "./searchSources";
 import "./frame.css";
 
 /** How long the app waits for every Mac's chats before it opens on what it has: a Mac that is slow to answer does not keep a
  *  person from the chat another has already sent. */
 export const SETTLE_MS = 4000;
 
-/** The pinned tabs this frame can open (MobileHost `pinnedTabs`): Needs you, the tile Gate G2 names. */
-const PINNABLE: Readonly<Record<string, Page>> = { needs: { kind: "needs" } };
+/** The pinned tabs this frame can open (MobileHost `pinnedTabs`, or the preferences store's `pinnedTabs`): Needs you, the tile Gate
+ *  G2 names, and Your Mac. Each is also a tile of More (item 339). */
+const PINNABLE: Readonly<Record<string, Page>> = { needs: { kind: "needs" }, machines: { kind: "mac" } };
 
 export interface FrameProps {
   s: MobileStrings;
@@ -94,6 +97,8 @@ function tabOf(root: Page, pinned: ReadonlySet<string>): TabId {
       return "home";
     case "needs":
       return pinned.has("needs") ? pinTab("needs") : "home";
+    case "mac":
+      return pinned.has("machines") ? pinTab("machines") : "more";
     case "more":
     case "new":
       return "more";
@@ -115,9 +120,12 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const m = s.mac;
   const f = words.frame;
   const shellWords = shellWordsOf(f);
-  const sw = words.settings;
   const machines = useMachines(backend);
-  const { YourMac, pinnedTabs, start, settings } = useMobileHost();
+  const host = useMobileHost();
+  const { YourMac, pinnedTabs: hostPins, start, onSearch, settings } = host;
+  const sw = words.settings;
+  const lookPrefs = useSettingsPrefs();
+  const { prefs } = usePrefs();
   const wide = useWide();
   const keyboard = useKeyboardInset();
   const now = useNow(clock);
@@ -131,6 +139,17 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   // Settings (a page sheet) or Search (a full-screen overlay), opened from More and the drawer (item 340). Either is modal: the page
   // under it is out of reach, and closing it only closes it.
   const [top, setTop] = useState<"settings" | "search" | null>(null);
+  // The host a screen under the shell sees: this frame draws Settings and Search itself (they need its Macs and chats), so it
+  // gives More and the drawer the two ways in. With no words for them, none is given and nothing is drawn dead.
+  const openSettings = useCallback(() => {
+    setMenu(false);
+    setTop("settings");
+  }, []);
+  const openSearch = useCallback(() => {
+    setMenu(false);
+    setTop("search");
+  }, []);
+  const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
   const frame = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   // Where the focus goes after the next render: the page's title when a page was opened (so a screen reader says where it
@@ -147,7 +166,15 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const remote = (place && entries.find((e) => e.id === place.host)?.remote) || null;
   const view = remote?.view ?? null;
   const modal = !wide;
-  const pinnedIds = new Set((pinnedTabs ?? []).map((t) => t.id).filter((id) => Object.hasOwn(PINNABLE, id)));
+  const waitingCount = chats.filter((c) => c.row.state === "needs_you").length;
+  // The tabs pinned beside the three: the host's own list where it gives one, else what the person pinned on More, kept in the
+  // preferences store. Each is named in the frame's words.
+  const labelOf = (id: string): PinnedTab =>
+    id === "needs"
+      ? { id, label: f["phone.needsYou"], ...(waitingCount > 0 ? { badge: waitingCount } : {}) }
+      : { id, label: f["phone.yourMac"] };
+  const pinnedTabs: readonly PinnedTab[] = hostPins ?? prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id)).map(labelOf);
+  const pinnedIds = new Set(pinnedTabs.map((t) => t.id).filter((id) => Object.hasOwn(PINNABLE, id)));
 
   useBackOnline(machines, () => toasts.say(f["phone.backOnline"]));
 
@@ -253,10 +280,6 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     }
     moveTo(rootOf(target));
   };
-  const openSearch = () => {
-    setMenu(false);
-    setTop("search");
-  };
   const closeMenu = () => {
     refocus.current = "menu";
     setMenu(false);
@@ -297,6 +320,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
         ? f["phone.needsYou"]
         : page?.kind === "more"
           ? f["phone.more"]
+          : page?.kind === "mac"
+            ? f["phone.yourMac"]
           : page?.kind === "new"
             ? f["phone.newChat"]
             : page?.kind === "home"
@@ -323,6 +348,21 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {
+    // What exists now, and nothing that does not: Needs you (with its count) and Your Mac. A tile opens its page on top of More,
+    // so Back returns here.
+    const tiles: MoreTile[] = [
+      {
+        id: "needs",
+        title: f["phone.needsYou"],
+        hue: "arm",
+        icon: <NeedsIcon />,
+        ...(waitingCount > 0 ? { badge: waitingCount, name: fill(f["phone.needsYouCount"], { count: waitingCount }) } : {}),
+        open: () => go({ kind: "needs" }, true),
+      },
+      { id: "machines", title: f["phone.yourMac"], hue: "kit", icon: <MacIcon />, open: () => go({ kind: "mac" }, true) },
+    ];
+    content = <MoreHub words={moreWordsOf(f)} tiles={tiles} />;
+  } else if (page.kind === "mac") {
     content = <MorePage machines={machines} now={clock} />;
   } else if (page.kind === "new") {
     content = <NewPage m={m} machines={machines} done={() => go({ kind: "manut" })} />;
@@ -333,6 +373,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
 
   const sheetAskView = sheetView?.phase === "paired" && sheetView.open ? sheetView.open.view.asks.find((a) => a.id === sheet?.ask) : undefined;
   return (
+    <MobileHostProvider host={shellHost}>
     <MobileShell
       words={shellWords}
       tab={stack ? tabOf(stack[0], pinnedIds) : null}
@@ -343,25 +384,16 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       back={back}
       menu={modal ? { open: menu, controls: drawerId, onOpen: () => setMenu(true) } : null}
       action={
-        sw && page?.kind === "more" ? (
-          // Settings sits at the top right of More (Gate G2's chrome); New chat is a drawer row there.
-          <Button kind="icon" label={sw["phone.set.title"]} className="ps-round" onClick={() => setTop("settings")} testId="phone-settings">
-            <SettingsIcon />
-          </Button>
+        page?.kind === "more" ? (
+          <MoreAction words={moreWordsOf(f)} />
         ) : canStart ? (
           <Button kind="icon" label={f["phone.newChat"]} className="ps-round" onClick={() => go({ kind: "new" })} testId="phone-new">
             <NewChatIcon />
           </Button>
         ) : null
       }
-      pill={
-        sw && page?.kind === "more" ? (
-          <button type="button" className="pm-launch" onClick={() => setTop("search")} data-testid="phone-search-pill">
-            <SearchIcon />
-            <span>{sw["phone.find.search"]}</span>
-          </button>
-        ) : null
-      }
+      pill={page?.kind === "more" && (sw || onSearch) ? <MorePill words={moreWordsOf(f)} /> : undefined}
+      pinned={pinnedTabs}
       practice={pill}
       notes={bar}
       keyboard={keyboard}
@@ -369,8 +401,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       modal={modalOpen}
       rootRef={frame}
       rootProps={edge}
-      sidebar={<Drawer m={m} words={f} chats={chats} page={page} now={now} canStart={canStart} multi={multi} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn} {...(sw ? { search: openSearch, searchLabel: sw["phone.find.search"] } : {})} />}
-      drawer={<Drawer m={m} words={f} chats={chats} page={page} now={now} canStart={canStart} multi={multi} go={go} modal open={menu} close={closeMenu} id={drawerId} {...(sw ? { search: openSearch, searchLabel: sw["phone.find.search"] } : {})} />}
+      sidebar={<Drawer m={m} words={f} chats={chats} page={page} now={now} canStart={canStart} multi={multi} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn} />}
+      drawer={<Drawer m={m} words={f} chats={chats} page={page} now={now} canStart={canStart} multi={multi} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
       overlay={
         <>
           {sheet && sheetRemote && sheetView?.phase === "paired" && sheetView.open && sheetAskView?.kind === "approval" && (
@@ -385,7 +417,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
               close={closeSheet}
             />
           )}
-          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={settings ?? { version: "" }} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={() => setTop(null)} />}
+          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={{ ...(settings ?? { version: "" }), prefs: lookPrefs }} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={() => setTop(null)} />}
           {sw && top === "search" && <SearchOverlay words={sw} sources={searchSourcesOf(machines, chats, { multi, canStart, go })} close={() => setTop(null)} />}
           <ToastShelf notes={toasts.notes} onGone={toasts.gone} />
         </>
@@ -393,5 +425,6 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     >
       {content}
     </MobileShell>
+    </MobileHostProvider>
   );
 }

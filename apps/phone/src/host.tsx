@@ -6,7 +6,7 @@
 // Keychain, or Practice mode's pretend Mac) and Practice mode, as it was before the move: its pairing, passkeys, camera and
 // terminal are the platform's, and it stays in the web app until a later item moves it (docs/decisions/335b-mobile-ui.md).
 import type { MacBackend } from "@manut/machine-client";
-import { MobileHostProvider, type HostSettings, type MobileHost, type PinnedTab, type ShellStart, type YourMacProps } from "@manut/mobile-ui";
+import { MobileHostProvider, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type ShellStart, type YourMacProps } from "@manut/mobile-ui";
 import { PhoneFrame as SharedFrame, type FrameProps } from "@manut/mobile-ui/frame";
 import { useMemo } from "react";
 import { MacTab } from "../../web/src/app/mac/MacTab";
@@ -17,11 +17,11 @@ import { APP_VERSION } from "./version";
 export { BareFrame, SETTLE_MS } from "@manut/mobile-ui/frame";
 
 /** This app's host: the Your Mac page drawn from the app's own words, backend and Practice mode. */
-export function phoneHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null, start?: ShellStart, pinnedTabs?: readonly PinnedTab[], settings?: HostSettings): MobileHost {
+export function phoneHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null, start?: ShellStart, pinnedTabs?: readonly PinnedTab[], prefs?: MobilePrefsStore, settings?: HostSettings): MobileHost {
   function YourMac({ machines, chats, now }: YourMacProps) {
     return <MacTab s={s} backend={backend} machines={machines} {...(chats === undefined ? {} : { chats })} practice={practice} now={now} />;
   }
-  return { YourMac, ...(start ? { start } : {}), ...(pinnedTabs ? { pinnedTabs } : {}), ...(settings ? { settings } : {}) };
+  return { YourMac, ...(start ? { start } : {}), ...(pinnedTabs ? { pinnedTabs } : {}), ...(prefs ? { prefs } : {}), ...(settings ? { settings } : {}) };
 }
 
 export interface PhoneFrameProps extends Omit<FrameProps, "s" | "practice"> {
@@ -31,27 +31,30 @@ export interface PhoneFrameProps extends Omit<FrameProps, "s" | "practice"> {
   /** Where to open, from a notification's or the Live Activity's tap (src/nativePush.ts). Today's pushes carry only counts,
    *  so the app passes none yet; the shell opens the chat with its approval up when one is given. */
   start?: ShellStart;
-  /** The tabs pinned beside the three. None today: item 335c's store keeps them, and item 339's long-press sets them. */
+  /** The tabs pinned beside the three, where a test or a tour fixes them. The app gives none: what a person pinned on More is
+   *  kept in `prefs` and read from there. */
   pinnedTabs?: readonly PinnedTab[];
+  /** The phone's preferences (src/prefs.ts, item 335c): the pins, kept in UserDefaults, or in memory in Practice mode. */
+  prefs?: MobilePrefsStore;
 }
 
 /** The shared frame inside this app's host. */
-export function PhoneFrame({ s, backend, practice, start, pinnedTabs, ...rest }: PhoneFrameProps) {
+export function PhoneFrame({ s, backend, practice, start, pinnedTabs, prefs, ...rest }: PhoneFrameProps) {
   // One host for as long as the words, the backend, Practice mode and the starting place stay the same, so the Your Mac
   // page is not drawn anew on every render of the frame.
   const startHost = start?.host, startChat = start?.chat;
   // What Settings shows that only this app knows: its version, its language (English today), and, with the real vault and not
-  // Practice's pretend Mac, that Face ID guards the keys to the paired Macs. It has no sign-in, workspace, budget or look
-  // prefs yet (items 341, 344 and 339's store), so those rows are not drawn.
+  // Practice's pretend Mac, that Face ID guards the keys to the paired Macs. It has no sign-in, workspace or budget yet
+  // (items 341 and 344), so those rows are not drawn; the look prefs are the store above, read by the frame.
   const live = practice === null;
   const host = useMemo(
     () =>
-      phoneHost(s, backend, practice, startHost !== undefined && startChat !== undefined ? { host: startHost, chat: startChat } : undefined, pinnedTabs, {
+      phoneHost(s, backend, practice, startHost !== undefined && startChat !== undefined ? { host: startHost, chat: startChat } : undefined, pinnedTabs, prefs, {
         version: APP_VERSION,
         language: "English",
         ...(live ? { faceId: true } : {}),
       }),
-    [s, backend, practice, startHost, startChat, pinnedTabs, live],
+    [s, backend, practice, startHost, startChat, pinnedTabs, prefs, live],
   );
   return (
     <MobileHostProvider host={host}>

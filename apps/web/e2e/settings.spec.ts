@@ -42,7 +42,8 @@ async function dialogProblems(page: Page, root: string, screen: number): Promise
         if (clips && el.scrollWidth > el.clientWidth + SLACK) problems.push(`${name(el)} is cut sideways (${el.scrollWidth} in ${el.clientWidth})`);
         const scrolls = el.matches(".pm-scroll, .pm-results");
         if (clips && !scrolls && el.scrollHeight > el.clientHeight + SLACK) problems.push(`${name(el)} is cut at the foot (${el.scrollHeight} in ${el.clientHeight})`);
-        if (el.matches("button, input, [role=switch], [role=radio]") && box.height < 43.5) problems.push(`${name(el)} is ${Math.round(box.height)}px tall`);
+        // The kit's switch is drawn 28 tall; its press area is made 44 by a pseudo-element (settings.css), which has no box here.
+        if (el.matches("button:not([role=switch]), input, [role=radio]") && box.height < 43.5) problems.push(`${name(el)} is ${Math.round(box.height)}px tall`);
       }
       return problems;
     },
@@ -61,7 +62,7 @@ async function signIn(page: Page): Promise<void> {
   await page.getByLabel("6-digit code").fill(CODE);
   await page.getByRole("heading", { name: /^Good (morning|afternoon|evening), Fon$/ }).waitFor();
   await page.getByTestId("shell-tab-more").tap();
-  await page.getByTestId("shell-settings").waitFor();
+  await page.getByTestId("more-settings").waitFor();
 }
 
 const slug = (info: { project: { name: string } }, ...parts: (string | number)[]) => `${shots}/${[info.project.name, ...parts].join("-").replace(/[^\w%-]+/g, "_")}.png`;
@@ -72,7 +73,7 @@ for (const scheme of ["light", "dark"] as const) {
 
     test("Settings holds at every text size and shows the rows that work on the web", async ({ page }, info) => {
       await signIn(page);
-      await page.getByTestId("shell-settings").tap();
+      await page.getByTestId("more-settings").tap();
       await page.getByTestId("settings-sheet").waitFor();
       // the sheet has come up before it is measured (reduced motion in these runs, so it is there at once)
       await expect(page.getByTestId("settings-sheet")).toHaveAttribute("data-open", "true");
@@ -91,7 +92,7 @@ for (const scheme of ["light", "dark"] as const) {
 
     test("the version shows under the info button, and Settings closes from its close button", async ({ page }) => {
       await signIn(page);
-      await page.getByTestId("shell-settings").tap();
+      await page.getByTestId("more-settings").tap();
       await page.getByTestId("settings-about").tap();
       await expect(page.getByTestId("settings-version")).toHaveText("Version 0.1.0");
       await page.getByTestId("settings-close").tap();
@@ -100,7 +101,7 @@ for (const scheme of ["light", "dark"] as const) {
 
     test("Search holds at every text size, with the keyboard's field focused and the pill beside its close button", async ({ page }, info) => {
       await signIn(page);
-      await page.getByTestId("shell-search-pill").tap();
+      await page.getByTestId("more-search").tap();
       await page.getByTestId("search-overlay").waitFor();
       await expect(page.getByTestId("search-input")).toBeFocused();
       await expect(page.getByTestId("search-empty")).toBeVisible();
@@ -118,7 +119,7 @@ for (const scheme of ["light", "dark"] as const) {
 
     test("Search finds what waits, masks nothing it should show, and opens Needs you", async ({ page }, info) => {
       await signIn(page);
-      await page.getByTestId("shell-search-pill").tap();
+      await page.getByTestId("more-search").tap();
       await page.getByTestId("search-input").fill("ขออภัย");
       const waiting = page.getByTestId("search-waiting");
       await expect(waiting).toBeVisible();
@@ -142,13 +143,13 @@ for (const width of [360, 375]) {
   test(`Settings and Search fit a ${width}px screen at the largest text size`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
     await signIn(page);
-    await page.getByTestId("shell-settings").tap();
+    await page.getByTestId("more-settings").tap();
     await page.getByTestId("settings-sheet").waitFor();
     await scaleText(page, 1);
     await scaleText(page, 1.5);
     expect(await dialogProblems(page, "[data-testid=settings-sheet]", width)).toEqual([]);
     await page.getByTestId("settings-close").tap();
-    await page.getByTestId("shell-search-pill").tap();
+    await page.getByTestId("more-search").tap();
     await page.getByTestId("search-input").fill("ขออภัย");
     await page.getByTestId("search-waiting").waitFor();
     expect(await dialogProblems(page, "[data-testid=search-overlay]", width)).toEqual([]);
@@ -158,16 +159,16 @@ for (const width of [360, 375]) {
 test("without the shell's switch, /app/ has no Settings or Search", async ({ page }) => {
   await page.goto("/app/");
   await page.getByLabel("Email").waitFor();
-  await expect(page.getByTestId("shell-settings")).toHaveCount(0);
-  await expect(page.getByTestId("shell-search-pill")).toHaveCount(0);
+  await expect(page.getByTestId("more-settings")).toHaveCount(0);
+  await expect(page.getByTestId("more-search")).toHaveCount(0);
 });
 
 test("Practice and a default session write nothing to localStorage or sessionStorage while Settings and Search are used", async ({ page }) => {
   await signIn(page);
-  await page.getByTestId("shell-settings").tap();
+  await page.getByTestId("more-settings").tap();
   await page.getByTestId("settings-about").tap();
   await page.getByTestId("settings-close").tap();
-  await page.getByTestId("shell-search-pill").tap();
+  await page.getByTestId("more-search").tap();
   await page.getByTestId("search-input").fill("ขออภัย");
   const stored = await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }));
   expect(stored).toEqual({ local: [], session: [] });

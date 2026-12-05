@@ -22,7 +22,6 @@ export const SETTINGS_WORD_KEYS = [
   "phone.set.textSmall",
   "phone.set.textNormal",
   "phone.set.textLarge",
-  "phone.set.textLarger",
   "phone.set.language",
   "phone.set.budget",
   "phone.set.budgetUsed",
