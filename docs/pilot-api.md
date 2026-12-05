@@ -3558,6 +3558,12 @@ first-week questions, memory, budget, vault sign-ins and outposts, Google Sheets
 other route keeps taking a bearer and nothing else. Signing in by email is off (`email_not_configured`) until the owner
 turns it on, so the app can sign no one in today.
 
+The iPhone app speaks this same contract through its `manut-api` plugin (`apps/phone/src-tauri/api`, item 341a), since
+its page cannot reach the API with fetch. The plugin is the app's browser: it keeps these cookies in a jar of its own (one
+Keychain item) that the page never sees, and sends each `/v1/web/` request with `x-manut-web: 1`, the API's own origin in
+`Origin` and the jar's cookies, and no `Sec-Fetch-Site`. Outside these routes it reaches only `GET /v1/health` and
+`POST /v1/auth/email/code`, with no cookie.
+
 **The cookies.** Each is `__Host-` (this exact host, every path), `Secure`, `HttpOnly` and `SameSite=Strict`:
 
 | Cookie | Value | Lasts |
