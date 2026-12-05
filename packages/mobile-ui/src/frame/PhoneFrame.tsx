@@ -210,7 +210,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     const to = refocus.current;
     refocus.current = null;
     if (to === "title") title.current?.focus();
-    else if (to === "menu") frame.current?.querySelector<HTMLElement>("[data-menu]")?.focus();
+    // A page with Back has no menu button, so the focus falls back to Back: shut, the drawer is inert and would drop it.
+    else if (to === "menu") frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]")?.focus();
   });
 
   /** Moves to the stack `next`: the Mac of the chat left goes back to its list, unless the page now on screen is a chat of

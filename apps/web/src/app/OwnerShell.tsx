@@ -6,12 +6,14 @@ import type { MacBackend } from "@manut/machine-client";
 import { MobileHostProvider, type MobileHost, type YourMacProps } from "@manut/mobile-ui";
 import {
   HomeIcon,
+  HomeComposer,
   HomeScreen,
   MemberFace,
   MobileShell,
   MoreIcon,
   NeedsIcon,
   ShellDrawer,
+  composerState,
   greetName,
   partOfDay,
   useKeyboardInset,
@@ -205,6 +207,9 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         back={parent ? () => go(parent) : null}
         menu={wide ? null : { open: menu, controls: drawerId, onOpen: () => setMenu(true) }}
         practice={practice ? { note: practice } : null}
+        // The cloud cannot start a chat from Home until item 338, so the pill slot says so in the phone's one line, by the same
+        // rule the phone uses, rather than showing nothing.
+        pill={homeView ? <HomeComposer words={{ "phone.askAnything": "", "phone.cannotStart": w.cannotStart }} state={composerState(false)} onStart={() => go("chat")} /> : null}
         notes={notes}
         keyboard={keyboard}
         wide={wide}

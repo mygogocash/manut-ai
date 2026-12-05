@@ -414,6 +414,20 @@ describe("the swipe in from the edge", () => {
     expect(screen.getByTestId("phone-sheet")).toBeTruthy();
   });
 
+  it("hands the focus to Back when the drawer closes over a page that has Back and no menu button", async () => {
+    show();
+    await dismissSheet();
+    fireEvent.click(screen.getByTestId("shell-tab-home"));
+    fireEvent.click(await screen.findByTestId("phone-home-needs"));
+    const back = await screen.findByTestId("shell-back");
+    expect(screen.queryByTestId("phone-menu")).toBeNull();
+    swipe(screen.getByTestId("phone-frame"), [5, 300], [120, 304]);
+    await waitFor(() => expect(drawerOpen()).toBe(true));
+    fireEvent.keyDown(drawer(), { key: "Escape" });
+    expect(drawerOpen()).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(back));
+  });
+
   it("still opens it from the edge when nothing is in the way", async () => {
     show();
     await dismissSheet();
