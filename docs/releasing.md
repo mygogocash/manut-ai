@@ -96,7 +96,7 @@ updater`) and the nightly feed as its updater config, so it trusts only nightly 
 With no such variable the run stops before building and says why, and the feed job refuses a night whose signatures name
 another key. Nothing else is signed: no Apple secret is read, the Mac app is ad hoc, the Windows installer is unsigned.
 
-- **The row in each build (items 141c and 111f).** Settings > General > Updates shows the channel to people as Stable
+- **The row in each build (items 141c and 111f).** Settings > Updates (a page of its own since item 326) shows the channel to people as Stable
   or "Alpha (early builds)", with a line in an owner's words: newer features sooner, may have rough edges, back to
   Stable any time. Inside, the channel is still named `nightly`, as are the workflow, the feed and the key. A build
   offers Alpha only when it was made holding the alpha key (below); one made without it offers Stable only, with a line
