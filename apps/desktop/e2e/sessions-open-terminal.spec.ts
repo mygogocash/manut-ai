@@ -2,10 +2,11 @@
 // host): the choice and its memory, Start running the program in a terminal and never a chat, how a session opened
 // as a terminal ends, restarts and comes back after manut restarts, and OpenCode both ways.
 import { expect, test, type Page } from "@playwright/test";
+import { MOCK_PORT } from "./mockPort";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 test.use({ colorScheme: "dark" });
 

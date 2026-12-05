@@ -5,8 +5,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { appendFileSync } from "node:fs";
 import { homeOpen, openCode } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const MEASURE = process.env.MANUT_MEASURE || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {

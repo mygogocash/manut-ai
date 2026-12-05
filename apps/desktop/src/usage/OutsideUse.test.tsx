@@ -5,6 +5,7 @@ import { renderToString } from "react-dom/server";
 import { DICT, LANGS, setLang, t } from "../i18n";
 import { OutsideView, type Read } from "./OutsideUse";
 import type { OutsideReport } from "./outside";
+import { withoutTags } from "../withoutTags";
 
 const NOW = 1_795_176_000;
 const report = (tool: string, over: Partial<OutsideReport> = {}): OutsideReport => ({
@@ -24,7 +25,7 @@ const report = (tool: string, over: Partial<OutsideReport> = {}): OutsideReport 
 });
 const view = (p: Partial<Parameters<typeof OutsideView>[0]>) =>
   renderToString(<OutsideView on reads={{}} open={null} onOpen={() => {}} openSettings={() => {}} now={NOW} {...p} />);
-const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+const text = (html: string) => withoutTags(html).replace(/\s+/g, " ").trim();
 
 describe("Outside Manut AI lines", () => {
   it("offers the switch, and reads nothing, while it is off", () => {
