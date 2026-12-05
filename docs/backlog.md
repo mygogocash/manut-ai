@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 16, ready to build 40, waiting on another item 25, waiting on the owner 34, later 18, parked 4.
+In flight 20, ready to build 40, waiting on another item 22, waiting on the owner 34, later 18, parked 4.
 
-## In flight (16)
+## In flight (20)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -22,6 +22,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 299b | `chore/ci-spend` | CI that spends minutes only on what merges (the lead's CI review, 4 Dec: 61% of a morning's 6,341 job-minutes went to helpers' push runs later cancelled, 14% to alpha ... | Opus |
 | 299c | `chore/queue-lookahead` | The merge queue runs ahead (CI on Depot since #491, about 7 minutes a run and already paid for, while the queue took one entry at a time: about 45 entries at 20 to 30 ... | Opus |
 | 303 | `feat/text-size-all` | Text size for the whole app, and chat text that meets contrast (the lead's UX cross-check, 4 Dec 2026): Settings > Look > Text size moves every font size from 9px to ... | Sonnet |
+| 305 | `feat/self-serve-signup` | Sign up on your own (the UX cross-check, 4 Dec: no self-serve path to real use; the owner chose "Email sign-in, workspace made"): a release or nightly build carries its ... | Opus |
 | 307 | `feat/pages-polish` | The pages and Settings tidied (the lead's visual UI review of 4 Dec 2026, Practice, light and dark, 1280 and 900 wide): Artifacts' empty page with its one action and a ... | Sonnet |
 | 335a | `feat/mobile-tokens` | Plan sync, shared mobile design tokens, motion and hover hygiene (mobile redesign Phase 0, Gate G1 approved 5 Dec 2026 in ... | Opus |
 | 335b | `feat/mobile-ui` | Extract `@manut/mobile-ui` and the `MobileHost` adapter (mobile redesign Phase 0, Gate G3): create `packages/mobile-ui` with zero `apps/*` imports and no `fonts.css` ... | Opus |
@@ -29,6 +30,9 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 336 | `feat/mobile-shell` | Floating liquid-glass chrome, 3-tab bottom bar and dual-host mount (mobile redesign Phase 1, Gates G2 and G3): floating top buttons, strict 3-tab bar (`Home`, `Manut` ... | Opus |
 | 337 | `feat/mobile-home` | Mobile Screen 1: Home (mobile redesign Phase 1): time-of-day greeting, stationary non-dismissible `Needs you` Card #1 when approvals wait, stacked swipeable proactive ... | Sonnet |
 | 338 | `feat/mobile-chat` | Mobile Screen 2: persistent `Manut` companion thread and task chats (mobile redesign Phase 1, Gate G7): floating `@manut/faces` `MANUT_LOOK` rounded-square avatar and ... | Opus |
+| 339 | `feat/mobile-more` | Mobile Screens 3 and 4: `More` 2-column bento hub and slide-over `Drawer` (mobile redesign Phase 1): 2-column rounded bento grid (3 to 4 columns on tablet) with synced ... | Sonnet |
+| 342 | `feat/companion-thread` | Lift `answerOnly.ts`, companion rollover and unified timeline (mobile redesign Phase 2, Gate G4): replace watch-and-answer cap with grant-aware composer in ... | Opus |
+| 346 | `feat/mobile-voice` | Mobile voice dictation, Voice Mode and Call UI (mobile redesign Phase 3, Gate G6, `docs/voice.md`): Swift `manut-voice` (`SFSpeechRecognizer` and `AVSpeechSynthesizer` ... | Opus |
 | 347 | `feat/haptics-scanner` | Native iOS haptics and camera QR scanner (mobile redesign Phase 3): Swift `manut-haptics` (`UIImpactFeedbackGenerator`, respecting `prefers-reduced-motion`, zero haptics ... | Sonnet |
 
 ## Ready to build (40)
@@ -78,7 +82,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 326 | Settings as one window (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md`, brief ... | Sonnet |
 | 327 | My team and people on one page (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md` ... | Sonnet |
 
-## Waiting on another item (25)
+## Waiting on another item (22)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -97,13 +101,10 @@ Everything each depends on is done, and nothing waits on the owner.
 | 325 | The canvas beside the chat, for drafts and jobs (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | 324, 238f, 238g | Opus |
 | 329 | First run: a link, one question, the chat (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | 324 | Sonnet |
 | 335c | Non-secret `MobilePrefsStore` and Swift `manut-prefs` plugin (mobile redesign Phase 0): strictly allowlisted non-secret UI prefs (`theme`, `oledDark`, `textSize` ... | 335b | Sonnet |
-| 339 | Mobile Screens 3 and 4: `More` 2-column bento hub and slide-over `Drawer` (mobile redesign Phase 1): 2-column rounded bento grid (3 to 4 columns on tablet) with synced ... | 335c, 336 | Sonnet |
 | 340 | Mobile Screens 5 and 6: iOS inset-grouped `Settings` modal sheet and bottom-anchored `Search` overlay (mobile redesign Phase 1): `.pf-modal-sheet` Settings (`Workspace` ... | 335c, 336, 339 | Sonnet |
 | 341 | Dual Cloud Shop Bridge (mobile redesign Phase 2): Swift `URLSession` `manut-api` plugin (`apps/phone/src-tauri/api/`) mirroring `api_link.rs` allowlist, zero-redirect ... | 336, 337, 338, 339, 340 | Opus |
-| 342 | Lift `answerOnly.ts`, companion rollover and unified timeline (mobile redesign Phase 2, Gate G4): replace watch-and-answer cap with grant-aware composer in ... | 341 | Opus |
 | 343 | Attachments (`+` sheet), server `pinned` metadata and honest `Seen` receipts (mobile redesign Phase 2): wire Cloud text attachments (up to 20k chars, masked via ... | 341, 342 | Opus |
 | 344 | Live `More` and `Settings` controls (mobile redesign Phase 2): wire Workspace switcher, `Scheduled` routines (including night `order_status_reply` allowance via ... | 341 | Sonnet |
-| 346 | Mobile voice dictation, Voice Mode and Call UI (mobile redesign Phase 3, Gate G6, `docs/voice.md`): Swift `manut-voice` (`SFSpeechRecognizer` and `AVSpeechSynthesizer` ... | 337, 338, 342 | Opus |
 | 348 | Full-text global search API and Mac search RPC (mobile redesign Phase 3): `GET /v1/search` and `/v1/web/search` (rate-limited, tenant and role scoped, masked via ... | 340, 341 | Opus |
 | 349 | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | 341, 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 206, 244, 346, 347, 348, 349 | Opus |

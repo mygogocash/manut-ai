@@ -4,6 +4,7 @@ import { t } from "../i18n";
 import { harness, harnessByName } from "../harness/registry";
 import type { LaneBranch, LaneSource } from "../code/laneBranch";
 import type { ReachEntry } from "../jobs/reachList";
+import type { WorkflowLevel } from "../workflows/level";
 
 // The agent programs a session can run, and the pure helpers the sidebar and the session views share.
 // Two kinds, both decided by the shell (it refuses anything else):
@@ -118,8 +119,9 @@ export const GONE: Readonly<Record<string, string>> = { kilo: "Kilo Code" };
 
 /** Tooltip on the session header's Terminal toggle: whether the terminal view continues the same
  *  conversation or starts the agent's own terminal UI fresh. */
-export function terminalNote(agent: AgentId): string {
+export function terminalNote(agent: AgentId, hasConversation = true): string {
   if (agent === "claude") return t("ss.termClaude");
+  if (agent === "codex" && hasConversation) return t("ss.termCodex");
   if (agent === "omh") return t("ss.termOmh");
   return t("ss.termFresh", { agent: agentDef(agent).label });
 }
@@ -430,6 +432,9 @@ export interface SessionRec {
   /** A lane a workflow started (src/workflows/): the workflow's name. Nobody may be watching it, so Kit's dial reads its asks at
    *  the most careful level, Asks every time, with no kept rule, whatever the project's dial says. Saved with the session. */
   workflow?: string;
+  /** Item 273: the level a workflow's lane reads its asks at, as its file names it, under the project's own dial
+   *  (code/kitAsks.ts `workflowLevel`); none: Asks every time. Saved with the session. */
+  workflowLevel?: WorkflowLevel;
   /** Helpers is on in this lane's box (item 102e, src/jobs/leadLanes.ts): its agent is told how to ask for helper lanes, and a request
    *  becomes a Start helpers card. Only a lane's chat with a folder of its own may have it. Saved with the session. */
   helpers?: true;
@@ -834,9 +839,11 @@ export function draftAgent(list: Recent[], all: AgentInfo[] | null): AgentId {
   return first ? first.id : (last ?? AGENTS[0].id);
 }
 
-/** The folder a New session chat starts in: the last folder used, else the home folder ("" until it is known). */
-export function draftFolder(list: Recent[], home: string | null): string {
-  return recentFolders(list)[0] ?? home ?? "";
+/** The folder a New session chat starts in: the last folder used, else the app's scratch folder ("" until it is known). Never the home
+ *  folder: a session there is noted as a folder an agent works in, which holds back every program of Manut AI's MCP servers (item 298c),
+ *  so the home folder is used only when a person picks it from the chip. */
+export function draftFolder(list: Recent[], scratch: string | null): string {
+  return recentFolders(list)[0] ?? scratch ?? "";
 }
 
 /** The folder chip's menu: the recent folders (newest first), then the home folder unless it is one of them. */

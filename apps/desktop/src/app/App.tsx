@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { KitWordsProvider } from "@manut/ui-kit";
 import { unlistedName } from "../lib/lead";
 import "../theme/fonts.css";
@@ -40,7 +40,7 @@ import { CodePage } from "../pages/CodePage";
 import { ArtifactsPage } from "../pages/ArtifactsPage";
 import { CustomizePage } from "../pages/CustomizePage";
 import { HistoryPage } from "../pages/HistoryPage";
-import { JobPage } from "../pages/JobPage";
+import { CanvasHost } from "../canvas/CanvasHost";
 import { ActivityPage } from "../pages/ActivityPage";
 import { Onboarding } from "../onboarding/Onboarding";
 import { isFirstRunOpen } from "../onboarding/flow";
@@ -108,6 +108,9 @@ export function App() {
   // it, which is where closing it lands (the store's `back`, with a session only while it is still open). Everything below that
   // reads which place is showing reads this, so the chat's panel and the terminal stay as they were under the window.
   const settingsOpen = s.ui.view === "settings";
+  // A canvas in a room too narrow for both is drawn over the page (item 325), so the page under it takes no focus, as under
+  // Settings: Shift+Tab out of the canvas would otherwise reach a chat control nobody can see. Beside it, both take the keys.
+  const [covered, setCovered] = useState(false);
   const shown = settingsOpen ? (s.ui.back === "session" && !s.ui.session ? "chat" : s.ui.back) : s.ui.view;
   // the terminal panel's next tab starts in the open thread's folder (the bot's main chat: home)
   const threadCwd = shown === "chat" && bot && s.ui.thread ? ((s.threads[bot.name] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? null) : null;
@@ -174,16 +177,18 @@ export function App() {
         {/* The page is inert under the Settings window: it stays mounted behind it, and a field of it that takes the focus late (a new session's
             composer, once its folder is read) would otherwise get the keys the window's own Tab handler cannot bring back. The terminal below
             is left out of it, as before: Settings' GitHub sign-in opens a tab there and the page that asked for it stays open to hear it end.
-            `display: contents` keeps the page's own boxes where they were in the column. */}
-        <div style={{ display: "contents" }} inert={settingsOpen}>
+            `display: contents` keeps the page's own boxes where they were in the column.
+            The stage holds the page and, while one is open, the canvas beside it (item 325). With no canvas both boxes are
+            `display: contents`, so the page lays out exactly as before; with one they become a row, and the page stays the same
+            element either way, so opening a canvas never redraws the chat (its draft, its scroll, a turn streaming in). */}
+        <div className={`stage${s.ui.canvas ? " on" : ""}`} data-testid="stage">
+        <div className="stage-page" inert={settingsOpen || (covered && !!s.ui.canvas)}>
         {MenuPageView ? <MenuPageView /> : shown === "automations" ? (
           <AutomationsPage />
         ) : shown === "plugins" ? (
           <PluginsPage />
         ) : shown === "tasks" ? (
           <TasksPage />
-        ) : shown === "job" ? (
-          <JobPage key={s.ui.job ?? ""} />
         ) : shown === "activity" ? (
           <ActivityPage />
         ) : shown === "session" ? (
@@ -191,6 +196,8 @@ export function App() {
             <SessionView />
           </Suspense>
         ) : <Chat />}
+        </div>
+        <CanvasHost inert={settingsOpen} onOver={setCovered} />
         </div>
         {term.mounted && (
           <Suspense fallback={null}>

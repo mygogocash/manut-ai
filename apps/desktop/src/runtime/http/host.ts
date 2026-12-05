@@ -275,7 +275,7 @@ const memberWords = (code: string): string | null =>
     : code === "approval_expired" ? t("team.members.expired") : null;
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.remove", "automations.pause", "automations.resume"]);
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.remove", "automations.pause", "automations.resume"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -1339,6 +1339,16 @@ export class HttpHost {
     return this.showMembers(shop, await this.change(shop, "/v1/team/add", { member }, memberWords));
   }
 
+  /** Pauses or resumes one member of the shop viewed: `POST /v1/team/member/pause` or `/resume` with exactly `{ member }`. It is
+   *  apps/api's Pause everyone for that member alone (the same hold, `pauseHold`): its routines skip, nothing new starts for it and a
+   *  job of its already running stops at its next safe point, and its requests stay in Needs you, answerable. Only a member the read lists on the team is
+   *  sent; Buddy, the lead, is never paused alone. The answer is the team as it now stands, shown at once. */
+  private async pauseMember(member: unknown, paused: boolean): Promise<TeamState> {
+    const { shop } = this.teamMember(member, true);
+    return this.showMembers(shop, await this.change(shop, paused ? "/v1/team/member/pause" : "/v1/team/member/resume",
+      { member }, memberWords));
+  }
+
   /** Opens the shared removal approval for exactly this member: `POST /v1/team/removal` with `{ member }`. The request is held
    *  here, live, until the member is removed; nothing of it is kept offline. */
   private async memberRemoval(member: unknown): Promise<RemovalApproval> {
@@ -1809,6 +1819,8 @@ export class HttpHost {
       "jobs.stop": (p) => this.stopJob(p.job),
       "team.pause": () => this.pauseTeam(true),
       "team.resume": () => this.pauseTeam(false),
+      "team.pauseMember": (p) => this.pauseMember(p.member, true),
+      "team.resumeMember": (p) => this.pauseMember(p.member, false),
       "team.add": (p) => this.addMember(p.member),
       "team.removal": (p) => this.memberRemoval(p.member),
       "team.removalDecision": (p) => this.decideMemberRemoval(p.approval, p.approve),

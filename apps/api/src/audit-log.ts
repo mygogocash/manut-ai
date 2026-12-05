@@ -74,6 +74,9 @@ export const AUDIT_ACTIONS = [
   // 237e). Each names the member by its roster id (`nam`, `pim`, `ton`), which no person wrote.
   "team.member_added",
   "team.member_removed",
+  // The owner pausing one member, or resuming it (the redesign's "Pause or remove one member"), by the member's roster id.
+  "team.member_paused",
+  "team.member_resumed",
   "template.applied",
   "question.answered",
   // The people around the shop (people-store.ts): the owner's changes from their own session or through the console, and

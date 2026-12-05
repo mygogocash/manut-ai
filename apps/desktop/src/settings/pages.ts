@@ -21,6 +21,7 @@ import { MachinesPage } from "./MachinesPage";
 import { VoicePage } from "./VoicePage";
 import { AppearancePage } from "./AppearancePage";
 import { UpdatesPage } from "./UpdatesPage";
+import { BuddyAiPage } from "./BuddyAiPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 import { ComputerPage } from "./ComputerPage";
 import { McpSkillsPage } from "./mcp/McpSkillsPage";
@@ -42,6 +43,7 @@ export type Page = { id: string; label: Key; icon: IconName; where: "everyday" |
 /** Providers opens at its accounts when asked for `accounts`, the id of the page it took in with item 74. */
 const ProvidersView = ({ page }: PageViewProps) => createElement(ProvidersPage, { focus: page === "accounts" ? "accounts" : undefined });
 const CodeView = () => createElement(CodePreferences);
+const BuddyAiRoute = () => createElement(BuddyAiPage);
 
 /** Every App page, in the order Settings' list shows each part's pages. */
 export const PAGES: Page[] = [
@@ -51,6 +53,9 @@ export const PAGES: Page[] = [
   { id: "appearance", label: "set.appearance", icon: "eye", where: "everyday", group: "you", view: AppearancePage },
   // every keyboard shortcut by group: set, add, remove and reset a key, kept on this Mac only (item 99, ShortcutsPage.tsx)
   { id: "shortcuts", label: "set.shortcuts", icon: "keyboard", where: "everyday", group: "you", view: ShortcutsPage },
+  // where Manut's answers come from: automatic, the person's own AI key (kept in the keychain), a coding agent; Manut AI's
+  // free allowance shown as coming soon (item 304, BuddyAiPage.tsx)
+  { id: "ai", label: "bai.page", icon: "sparkle", where: "everyday", group: "you", view: BuddyAiRoute },
   // the chat box's microphone and voice mode: the language spoken, this Mac or Apple, the voice (VoicePage.tsx)
   { id: "voice", label: "set.voice", icon: "mic", where: "everyday", group: "you", view: VoicePage },
   // how the app's own update is going and which channel it follows (UpdatesPage.tsx)

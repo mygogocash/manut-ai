@@ -32,6 +32,8 @@ export type EndWhy =
   | "off"
   /** the lane was closed */
   | "closed_lane"
+  /** item 273: the person pressed End the run at one of its ask steps */
+  | "asked"
   /** the app closed while it ran, and the run could not go on after it opened again (item 272: Workflows off, an old record, or
    *  its lane did not come back running) */
   | "app_closed"
@@ -108,7 +110,7 @@ export interface RunRec {
 }
 
 const STATES: readonly RunState[] = ["running", "done", "failed", "stopped", "skipped"];
-const WHYS: readonly string[] = ["agent", "start", "send", "turn", "ended", "interrupted", "person", "off", "closed_lane", "app_closed", "resume_asked", "resume_unsure", "closed", "asleep", "busy", "not_allowed", "changed", "missing", "link", "too_broad", "app_folder", "not_repo", "no_git", "unchecked", "moved", "no_lane", "config", "event", "unreadable", "withdrawn", "swapped"];
+const WHYS: readonly string[] = ["agent", "start", "send", "turn", "ended", "interrupted", "person", "off", "closed_lane", "app_closed", "resume_asked", "resume_unsure", "closed", "asleep", "busy", "not_allowed", "changed", "missing", "link", "too_broad", "app_folder", "not_repo", "no_git", "unchecked", "moved", "no_lane", "config", "event", "unreadable", "withdrawn", "swapped", "asked"];
 const BY: readonly string[] = ["person", "schedule", "webhook"];
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const short = (v: unknown, max: number): string | undefined => (typeof v === "string" && v && v.length <= max ? v : undefined);
