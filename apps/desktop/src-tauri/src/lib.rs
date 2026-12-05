@@ -26,6 +26,7 @@ mod gh_me;
 mod git_branch;
 mod git_moved;
 mod git_pull;
+mod git_settings;
 mod lane;
 mod lane_clean;
 mod lane_config;
@@ -1289,6 +1290,14 @@ async fn project_icon(icons: State<'_, Arc<project_icon::Icons>>, cwd: String) -
 #[tauri::command]
 async fn session_branch(cwd: String) -> Result<String, String> {
     Ok(git_branch::branch(std::path::Path::new(&cwd)))
+}
+
+/// What the person's git settings make a git step in `cwd` do, for Kit's dial (item 234b, git_settings.rs): the names of
+/// remotes, branches and formats, and yes or no, never a value that could hold a key; null when git could not list them.
+#[tauri::command]
+async fn session_git(cwd: String) -> Result<Option<git_settings::GitSettings>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || git_settings::read(&home, std::path::Path::new(&cwd))).await.map_err(|e| e.to_string())
 }
 
 /// A lane's own working folder (src/code/laneBranch.ts): a git worktree under `~/.manut/lanes`, on the first of `names` that no
@@ -2906,6 +2915,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         term_share_prune,
         term_share_take,
         session_branch,
+        session_git,
         lane_worktree,
         lane_branches,
         lane_helper_worktree,
@@ -3114,6 +3124,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         threads_mcp::threads_mcp_reply,
         tailscale::tailscale_state,
         simulators::simulators_found,
+        simulators::simulators_versions,
         simulators::simulators_list,
         simulators::simulators_start,
         simulators::simulators_stop,

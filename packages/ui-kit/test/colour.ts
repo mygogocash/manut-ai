@@ -31,3 +31,14 @@ export function mixInSrgb(colour: string, share: number, other: string): string 
   const byte = (i: 0 | 1 | 2) => Math.round(a[i] * share + b[i] * (1 - share)).toString(16).padStart(2, "0");
   return `#${byte(0)}${byte(1)}${byte(2)}`;
 }
+
+/** Alpha-composites an `rgba(r, g, b, a)` fill over an opaque `#rrggbb` background in sRGB, returning `#rrggbb`. */
+export function compositeRgba(rgba: string, bgHex: string): string {
+  const m = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)$/i.exec(rgba.trim());
+  if (!m) throw new Error(`not an rgba() colour: ${rgba}`);
+  const fg = [Number(m[1]), Number(m[2]), Number(m[3])] as const;
+  const alpha = Number(m[4]);
+  const bg = channels(bgHex);
+  const byte = (i: 0 | 1 | 2) => Math.round(fg[i] * alpha + bg[i] * (1 - alpha)).toString(16).padStart(2, "0");
+  return `#${byte(0)}${byte(1)}${byte(2)}`;
+}
