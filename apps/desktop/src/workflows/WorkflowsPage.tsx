@@ -8,6 +8,10 @@
 // until then Run now cannot be pressed and the card says why. The press allows the text the card drew (its digest), never the
 // file as it may be by the time the press lands.
 //
+// Item 235: the shell keeps what was allowed (allow.ts). The page kept it in its web storage before, and drops what it finds
+// there unread, so above the list it says once, until the person presses OK, why the workflows they allowed before are not
+// allowed yet. It names none of them: anything in the page could have written that record.
+//
 // Item 109: a workflow whose file names a `webhook` says what starts it under Steps and project, and once it is allowed its card
 // offers a webhook address (hooks.ts): GitHub's with a secret made here and shown once, Stripe's with the secret Stripe makes,
 // pasted in. The address rides the relay link of Settings › Sharing and access, so the card says when that is off, or when
@@ -19,7 +23,8 @@
 // first) is reverted, so the server goes back to the secret GitHub has.
 //
 // `WorkflowsView` draws a given state so a test can draw each one; `WorkflowsPage` reads the workflows store and acts.
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { WorkflowForm } from "./WorkflowForm";
 import "./workflows.css";
 import { t } from "../i18n";
 import { Toggle } from "../pages/kit";
@@ -132,12 +137,19 @@ export interface WorkflowsViewProps {
   refused: Record<string, RunRefusal>;
   /** what the person allowed, by file */
   allowed: Allowances;
+  /** item 235: say, until the person presses OK, why the workflows they allowed before wait to be allowed again */
+  askAgain: boolean;
+  onAskedAgain: () => void;
   agents: AgentInfo[] | null;
   now: number;
   onOn: (on: boolean) => void;
   onKeptText: (text: string) => void;
   onKeptSave: () => void;
   onShowFolder: () => void;
+  /** item 271: the form that writes a workflow, when open (`form`), the button that opens it, and the file it last saved */
+  form?: ReactNode;
+  onNewWorkflow?: () => void;
+  savedFile?: string | null;
   onRunNow: (file: string) => void;
   onOpenLane: (session: string) => void;
   onStopAfter: (file: string) => void;
@@ -481,6 +493,27 @@ export function WorkflowsView(p: WorkflowsViewProps) {
       </p>
 
       <div className="st-gh">{t("wf.list")}</div>
+      {p.askAgain && (
+        <div className="wf-again" role="status" data-testid="workflows-ask-again">
+          <span>{t("wf.again")}</span>
+          <button type="button" className="st-btn" onClick={p.onAskedAgain} data-testid="workflows-ask-again-ok">
+            {t("wf.again.ok")}
+          </button>
+        </div>
+      )}
+      {p.form}
+      {!p.form && p.onNewWorkflow && (
+        <div className="wf-new">
+          <button type="button" className="st-btn" onClick={p.onNewWorkflow} disabled={p.folder.state === "link"} data-testid="workflows-new">
+            {t("wfform.new")}
+          </button>
+        </div>
+      )}
+      {p.savedFile && (
+        <p className="st-note" role="status" data-testid="workflows-saved">
+          {t("wfform.saved", { file: p.savedFile })}
+        </p>
+      )}
       {readable.length === 0 && bad.length === 0 && (
         <p className="st-note" data-testid="workflows-none">
           {t("wf.none")}
@@ -620,6 +653,9 @@ export function WorkflowsPage() {
   const app = useStore();
   const [keptText, setKeptText] = useState(String(settings.skippedKept));
   const [now, setNow] = useState(() => Date.now());
+  // item 271: the form that writes a workflow, and the file it saved last
+  const [formOpen, setFormOpen] = useState(false);
+  const [savedFile, setSavedFile] = useState<string | null>(null);
   // the folder is read again as the page opens, so a file saved a moment ago is listed
   useEffect(() => {
     void getWorkflows().refresh();
@@ -671,6 +707,8 @@ export function WorkflowsPage() {
       waiting={waiting}
       refused={wf.refused}
       allowed={wf.allowed}
+      askAgain={wf.askAgain}
+      onAskedAgain={() => getWorkflows().askedAgain()}
       agents={ss.agents}
       now={now}
       onOn={(on) => getWorkflows().setOn(on)}
@@ -679,6 +717,26 @@ export function WorkflowsPage() {
         const n = keptOf(keptText);
         if (n !== null) getWorkflows().setSkippedKept(n);
       }}
+      onNewWorkflow={() => {
+        setSavedFile(null);
+        setFormOpen(true);
+      }}
+      savedFile={savedFile}
+      form={
+        formOpen ? (
+          <WorkflowForm
+            agents={ss.agents}
+            files={wf.files}
+            onCancel={() => setFormOpen(false)}
+            onSaved={(file) => {
+              setFormOpen(false);
+              setSavedFile(file);
+              // read the folder again so the new card shows, not yet allowed
+              void getWorkflows().refresh();
+            }}
+          />
+        ) : null
+      }
       onShowFolder={() => {
         void (async () => {
           try {
@@ -696,7 +754,7 @@ export function WorkflowsPage() {
       onOpenLane={(session) => getStore().actions.openSession(session)}
       onStopAfter={(file) => getWorkflows().stopAfterStep(file)}
       onAllow={(file, digest) => void getWorkflows().allow(file, digest)}
-      onDisallow={(file) => getWorkflows().disallow(file)}
+      onDisallow={(file) => void getWorkflows().disallow(file)}
       hooks={wf.hooks}
       relayHooks={relayHooks}
       unreadableHooks={unreadableHooks}

@@ -947,6 +947,32 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## The Seatbelt spike's profile (item 224)
+
+The Seatbelt profile around a lane's agent (`src-tauri/src/seatbelt/`, behind a switch that is off) starts from OpenAI
+Codex's.
+
+### OpenAI Codex (openai/codex)
+
+Source: <https://github.com/openai/codex> at `1396b2e0e72648cb63530dd2e968ee8dd8508da3`, in `codex-rs/sandboxing/src/`:
+`seatbelt_base_policy.sbpl`, `seatbelt_network_policy.sbpl` and `seatbelt_preferences_policy.sbpl`, copied as
+`src-tauri/src/seatbelt/base_policy.sbpl`, `network_policy.sbpl` and `preferences_policy.sbpl` with a header added to each
+saying so (the only change); and parts of `codex-rs/sandboxing/src/seatbelt.rs` (the write roots as `-D` parameters, the
+anchor denies, the excluded subpaths, the link refusal, the fcntl deny and the full-network section), rewritten in
+`src-tauri/src/seatbelt/mod.rs`, whose header says what changed. Under the Apache License, Version 2.0, reproduced in full
+under Android notification tones above. Codex's `NOTICE` file, carried as Section 4(d) asks:
+
+```
+OpenAI Codex
+Copyright 2025 OpenAI
+
+This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
+Copyright (c) 2016-2022 Florian Dehau
+Copyright (c) 2023-2025 The Ratatui Developers
+```
+
+Nothing derived from Ratatui is taken here.
+
 ## Rust crates
 
 The desktop app's Rust side (`src-tauri/Cargo.toml`) links the crates the Cargo lockfile lists, each under its own

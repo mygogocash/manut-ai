@@ -8,7 +8,7 @@
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  font-size: 14px;
+  font-size: var(--fs-14);
   line-height: 1.5;
   color: var(--ink);
 }
@@ -31,7 +31,7 @@
   border-radius: var(--rad);
   background: var(--aui-subtle);
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .prs-group + .prs-group {
   margin-top: 16px;
@@ -73,7 +73,7 @@
   display: block;
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .prs-row .l2 {
   overflow: hidden;
@@ -101,13 +101,13 @@
   margin: 0;
   padding: 8px 10px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .prs-err {
   margin: 0 0 8px;
   padding: 8px 10px;
   color: var(--danger);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .prs-wait {
   display: grid;
@@ -140,14 +140,14 @@
   gap: 8px;
   padding: 10px 16px 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .prs-dh-n {
   font-variant-numeric: tabular-nums;
 }
 .prs-title {
   margin: 4px 16px 4px;
-  font-size: 17px;
+  font-size: var(--fs-17);
   line-height: 1.4;
   font-weight: 600;
 }
@@ -157,7 +157,7 @@
 }
 .prs .mono {
   font-family: var(--aui-font-mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .prs-acts {
   display: flex;
@@ -178,7 +178,7 @@
 }
 .pr-merge p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .pr-merge .rv-why {
   color: var(--danger);
@@ -197,7 +197,7 @@
   border: 1px solid var(--line);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -237,7 +237,7 @@
   margin: 0;
   max-width: 696px;
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--fs-14);
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -249,10 +249,10 @@
   gap: 12px;
   min-height: 32px;
   padding: 4px 10px;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .prs-check .l2 {
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .prs-check[data-state="passed"] .l2 {
   color: var(--ok);
@@ -271,7 +271,7 @@
 .prs-add,
 .prs-del {
   flex: none;
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
@@ -308,8 +308,8 @@
 .prs-comment { padding: 8px 10px; border-left: 2px solid transparent; }
 .prs-comment[data-current="true"] { border-left-color: var(--aui-primary); background: var(--hov); }
 .prs-comment > p { margin: 0 0 4px; }
-.prs-comment .prs-text { font-size: 13px; }
-.prs-pull-diff .mut { color: var(--aui-muted); font-size: 13px; }
+.prs-comment .prs-text { font-size: var(--fs-13); }
+.prs-pull-diff .mut { color: var(--aui-muted); font-size: var(--fs-13); }
 
 /* An approval stays in the page, with its whole message wrapping inside the request's column. */
 .prs-action-editor {

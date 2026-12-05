@@ -110,6 +110,9 @@ const DECIDED = new Set(["already_decided"]);
 const ENDED = new Set(["changed", "superseded", "expired", "not_found"]);
 /** What the HTTP runtime says when no answer came back at all (runtime/http/answer.ts). */
 const NO_REPLY = "unknown";
+/** What the core says of an answer it decided whose delivery to the agent failed (item 216, `sessions/coreAnswer.ts`). Decided,
+ *  so never this caller's to send again, and not known to have reached the agent: read as an answer whose fate is unknown. */
+const UNDELIVERED = "undelivered";
 
 type Pending = Promise<Settlement>;
 // By the store's own actions object, so every wrapper of one store shares one book and two stores never share a reservation.
@@ -171,6 +174,8 @@ function after(store: Store2, bot: string, id: string, choice: ApprovalChoice, r
   // A stand-in store that answers nothing, whose card is marked answered with this choice, was taken.
   if (run === undefined && now?.resolved === choice) return { kind: "accepted", choice };
   const said = store.getState().lastError;
+  // the core's own word comes first: the agent's `prompt.expired` that says the same may already have closed the card
+  if (run && !run.ok && run.code === UNDELIVERED) return { kind: "unknown", words: said || t("card.notDelivered") };
   if (!now) return elsewhere("gone", said || t("card.notAnswered"));
   if (now.resolved || now.expired) return closed(now);
   const code = run && !run.ok ? run.code : undefined;

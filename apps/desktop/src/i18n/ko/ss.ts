@@ -112,6 +112,7 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.noChatMode": "{agent}가 채팅 모드로 답하지 않았어요. 오래된 버전일 수 있어요: {install}",
   "ss.noChatModeUpdate": "{agent}가 채팅 모드로 답하지 않았어요. 오래된 버전일 수 있어요. 직접 업데이트한 뒤 채팅을 다시 시작하세요.",
   "ss.newConversation": "이전 대화를 찾지 못해 여기서 새 대화를 시작했어요.",
+  "ss.turnEndedReloading": "이 턴은 Manut AI가 다시 불러오는 동안 끝나서, 다른 후속 작업은 실행되지 않았을 수 있어요.",
   "ss.mcpDiffers": "이 레인에서는 시작하지 않았어요: {names}. 레인의 .mcp.json 항목이 프로젝트 폴더에서 승인한 것과 달라요.",
   "ss.mcpLaneFiles": "이 레인에서는 시작하지 않았어요: {names}. 레인 자체 폴더의 파일을 실행하는데, 그 파일은 레인의 에이전트가 바꿀 수 있어요. 프로젝트 폴더의 채팅에서는 시작돼요.",
   "ss.notes.read": "이 프로젝트의 {names}을(를) 읽었어요.",
@@ -146,5 +147,7 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.noAsksCheck": "{agent} 자체 설정이 먼저 묻도록 되어 있는지 Manut AI가 확인하지 못해서 시작하지 않았어요. 이 폴더의 터미널에서 omp config list --json이 작동하는지, PI_CONFIG_FILES가 설정되어 있지 않은지 확인한 뒤 채팅을 다시 시작하세요.",
   // oh-my-pi in a folder whose own tools, plugins or .env variables would act as it starts (item 139b)
   "ss.ompProjectCode": "이 폴더에는 자체 코드나 변수({what})가 있어서, 시작하자마자 아무것도 묻기 전에 실행되거나 적용되기 때문에 {agent}를 시작하지 않았어요. 그것들을 쓰려면 이 폴더를 {agent}의 터미널 세션에서 여세요. 쓰지 않으려면 {what}을(를) 지운 뒤(.env라면 PI_ 또는 OMP_로 시작하는 줄만) 채팅을 다시 시작하세요.",
+  "ss.projectFiles": "이 폴더에는 {agent}용 자체 설정({what})이 있어서, 아무것도 묻기 전에 프로그램을 실행하거나 도구를 쓸 수 있기 때문에 시작하지 않았어요. 그것들을 쓰려면 이 폴더를 {agent}의 터미널 세션에서 여세요(거기서는 직접 물어봐요). 쓰지 않으려면 필요한 것을 내 {agent} 설정으로 옮기고 {what}을(를) 지운 뒤 채팅을 다시 시작하세요.",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
+  "ss.plan": "Your {agent} plan",
 };

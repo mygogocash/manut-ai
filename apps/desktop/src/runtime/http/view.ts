@@ -17,6 +17,7 @@
 // as the API wrote it rather than hidden.
 import { isUnknown, mayDecide } from "@manut/approval-core";
 import { t, type Key } from "../../i18n";
+import { MEMBER_TEMPLATES } from "../mission";
 import type { Automation, Bot, EventOf, Msg, Routine } from "../../lib/protocol";
 import type { ThreadOpenResult, ThreadRow } from "../../threads/types";
 import { answerable, askId, choicesOf, detailOf, isAsk, shopAskId, type ShopApproval } from "./approvals";
@@ -30,17 +31,12 @@ export const TEAM = "buddy";
 /** States in which someone on the team is working on the task (not waiting on the owner, a service or its turn). */
 const WORKING = new Set(["running", "verifying", "recovering"]);
 
-/** The members the API's team can have, by the name each goes by and what each does, in the onboarding's own words
- *  (`@manut/member-grants`' roster past Buddy; apps/api workers.ts). A member this build does not know is listed by the
- *  API's own name for it, with no words. */
-const MEMBERS: Readonly<Record<string, { name: string; role: Key }>> = {
-  nam: { name: "Nam", role: "onb.team.sales" },
-  pim: { name: "Pim", role: "onb.team.content" },
-  ton: { name: "Ton", role: "onb.team.books" },
-};
+/** The members the API's team can have, by the name each goes by and what each does (mission.ts, the members' templates). A
+ *  member this build does not know is listed by the API's own name for it, with no words. */
+const MEMBERS = MEMBER_TEMPLATES;
 
 /** The name a member goes by. */
-export const memberName = (bot: string): string => (bot === TEAM ? "Buddy" : (MEMBERS[bot]?.name ?? bot));
+export const memberName = (bot: string): string => (bot === TEAM ? "Manut" : (MEMBERS[bot]?.name ?? bot));
 
 /** The member a task is: the one whose run has it now, the newest claimed (a job passed on is the member it went to, once
  *  they took it up), when that is one of the team; else Buddy, who leads the rest. */

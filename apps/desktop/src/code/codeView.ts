@@ -1,19 +1,21 @@
 // What this Mac draws of Kit's work (item 251a; `docs/code-editor.md`, "The owner's view of Kit's work"): "owner" is Kit's note and
 // its one button, "developer" is the code too. It is a view and never a role. It changes what is drawn, never what may be done or who
 // decides, it is never sent to the API, and approval-core keeps its two roles. The person sets it and nothing else does, on this Mac
-// account only, beside Code's other choices (`codeVisitState.ts`). Nothing reads it yet but the two places that set it (Settings ›
-// Under the hood › Code and the first visit's fourth card); the rows after 251a draw each view from it.
+// account only, beside Code's other choices (`codeVisitState.ts`). It is decided when the app starts (`windows/main.tsx`, item 251b), so a
+// first lane never turns an owner into a developer, and read by the places that set it (Settings › Under the hood › Code and the first
+// visit's fourth card) and by every screen that draws either view: a lane's header and body (`sessions/SessionView.tsx`).
 import { useSyncExternalStore } from "react";
 import { changes } from "../lib/changes";
 import { writeStored } from "../state/prefs";
 import { parseRecent, RECENT_KEY } from "../sessions/agents";
 import { CODE_PREFS_KEY, parseCodePreferences } from "./codeVisitState";
 import { KIT_KEY, parseProjects } from "./project";
+import { CODE_VIEW_KEY, CODE_VIEWS, isCodeView, type CodeView } from "./viewChoice";
 
-export const CODE_VIEW_KEY = "manut.code.view";
-export const CODE_VIEWS = ["owner", "developer"] as const;
-export type CodeView = (typeof CODE_VIEWS)[number];
-export const isCodeView = (v: unknown): v is CodeView => (CODE_VIEWS as readonly unknown[]).includes(v);
+// The key and the two values are `viewChoice.ts`'s (the lane's own window reads them without reaching this file); they are named here as
+// they always were, so that nothing that imports them changes.
+export { CODE_VIEW_KEY, CODE_VIEWS, isCodeView };
+export type { CodeView };
 
 /** A read of one key, which says apart a key with nothing in it from a key that could not be read at all (no storage, or storage
  *  that throws). The default below needs the difference: the first is a fact found absent, the second is a fact not known. */
