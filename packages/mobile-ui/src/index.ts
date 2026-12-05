@@ -9,4 +9,6 @@ export { answerOf, ApprovalCard, CommandBox, NoteBanner, QuestionCard, SettledAs
 export { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./mac/MachineWork";
 export { Notify } from "./mac/Notify";
 export { useMachines } from "./mac/useMachines";
+export type { HostSettings, SettingsPrefs, TextSize, Theme } from "./settings/model";
+export { SEARCH_WORD_KEYS, SETTINGS_WORD_KEYS, settingsWordsOf, type SettingsWords } from "./settings/words";
 export type { MobilePrefsStore } from "./prefsSchema";
