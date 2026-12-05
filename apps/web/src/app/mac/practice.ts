@@ -49,7 +49,7 @@ function sampleChats(now: number): ChatView[] {
   return [
     {
       chat: "launch",
-      title: "Shop launch plan",
+      title: "October launch plan",
       state: "needs_you",
       step: "Waiting for your answer",
       messages: [
@@ -70,7 +70,7 @@ function sampleChats(now: number): ChatView[] {
           ts: ago(12),
           title: "Send a LINE broadcast",
           command: 'line broadcast --to all-customers --text "October sale: 20% off everything, Friday to Sunday. Show this message at the till."',
-          cwd: "/Users/fon/shop",
+          cwd: "/Users/fon/website",
           offers: ["once", "deny"],
         },
         {
@@ -94,7 +94,7 @@ function sampleChats(now: number): ChatView[] {
     },
     {
       chat: "site",
-      title: "Tidy the shop's website",
+      title: "Tidy the website",
       state: "done",
       step: null,
       messages: [
@@ -109,9 +109,20 @@ function sampleChats(now: number): ChatView[] {
 
 const isOpen = (view: ChatView) => view.asks.some((a) => a.open);
 
-/// The preview the pretend Mac shows (item 108g): a small PNG of a shop page, made once, sent as the one picture of a window that
+/// The preview the pretend Mac shows (item 108g): a small PNG of a web page, made once, sent as the one picture of a window that
 /// never changes. Its frame is a UUID, as the real machine's is.
 const PREVIEW_VIEW = "0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f";
+/// What a real, up-to-date Mac reports beside its work, so every line of Practice's machine card reads as a sentence. This is
+/// only the pretend Mac's sample: a live Mac that reports none of these still shows "Not reported", which is the truth.
+export const PRACTICE_REPORT = {
+  version: "1.4.0",
+  update: { newest: "1.4.0", state: "idle", reason: null },
+  asks: 1,
+  keepAwake: true,
+  tailscale: "off",
+  roads: { relay: true, tailnet: false, local: true },
+  tools: { ios: true, android: false },
+} as const;
 /** The pretend machine's phone simulators (item 110), as a real machine's `sim_list` names them. */
 const PRACTICE_SIMULATORS = [
   { id: "ios:0A1B2C3D-4E5F-4061-8293-A4B5C6D7E8F9", name: "iPhone 18 Pro", platform: "ios", system: "iOS 27.2", state: "on" },
@@ -193,8 +204,8 @@ class PracticeLink implements MacLink {
     const chat = typeof message.chat === "string" ? this.#chats.find((c) => c.chat === message.chat) : undefined;
     const refuse = (reason: string) => ({ t: "refused", request: message.t, reason });
     switch (message.t) {
-      case "status": return { t: "status", status: { name: this.#mac.hostId.startsWith("P") ? "Practice Mac" : "Practice Mac mini", memory: null, atOnce: 2, working: this.#chats.filter((c) => c.state === "working").length, waiting: 0, disk: { level: "ok", free: 100_000_000_000 }, agents: [{ id: "claude", name: "Claude Code", ready: true }] }, grant: this.#grant(), requests: ["list", "open", "catchup", "search", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke", "view_open", "view_input", "view_close", "sim_list", "sim_power"], binding: JSON.stringify(["machine-work", JSON.stringify([this.#mac.deviceId, this.#journal])]) };
-      case "projects": return { t: "projects", projects: [{ id: "shop", name: "Shop website", identity: { remote: "github.com/practice/shop", first: "first" } }] };
+      case "status": return { t: "status", status: { name: this.#mac.hostId.startsWith("P") ? "Practice Mac" : "Practice Mac mini", memory: null, atOnce: 2, working: this.#chats.filter((c) => c.state === "working").length, waiting: 0, disk: { level: "ok", free: 100_000_000_000 }, ...PRACTICE_REPORT, asks: this.#chats.reduce((n, c) => n + c.asks.filter((a) => a.open).length, 0), agents: [{ id: "claude", name: "Claude Code", ready: true, installed: true, enabled: true, signedIn: true }] }, grant: this.#grant(), requests: ["list", "open", "catchup", "search", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke", "view_open", "view_input", "view_close", "sim_list", "sim_power"], binding: JSON.stringify(["machine-work", JSON.stringify([this.#mac.deviceId, this.#journal])]) };
+      case "projects": return { t: "projects", projects: [{ id: "website", name: "Website", identity: { remote: "github.com/practice/website", first: "first" } }] };
       case "start":
       case "send":
       case "revoke": {

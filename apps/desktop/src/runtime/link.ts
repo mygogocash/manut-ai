@@ -9,7 +9,7 @@ import type { RuntimeKind } from "./adapter";
 import { forgetShop, sessionFor, sharedHttpHost, type CacheView, type HttpHost, type LinkState } from "./http";
 import type { SignInState } from "./http/session";
 import { runtimeKind, startedRuntime } from "./index";
-import { hostOf, writeRuntimeSetting, type RuntimeSetting } from "./setting";
+import { builtInOrigin, hostOf, writeRuntimeSetting, type RuntimeSetting } from "./setting";
 
 const LINK_KEY: Record<LinkState, Key> = {
   open: "mode.connected",
@@ -80,6 +80,25 @@ const none = () => () => {};
 export function startedOrigin(): string | null {
   const setting = startedRuntime();
   return setting.mode === "connected" && runtimeKind(setting) === "http" ? setting.origin : null;
+}
+
+/** The API an owner signs in to from Welcome and Settings › General (item 305): the one the app started on, else, while it
+ *  runs Practice, the address the build carries (`builtInOrigin`), so a fresh install signs in with nothing typed. Null with
+ *  neither (a build with no address, on Practice; or the e2e suite's runtime). `started` and `kind` are for tests. */
+export function signInOrigin(
+  started: RuntimeSetting = startedRuntime(),
+  kind: RuntimeKind = runtimeKind(started),
+  built: string | null = builtInOrigin(),
+): string | null {
+  if (started.mode === "connected") return kind === "http" ? started.origin : null;
+  return kind === "mock" ? built : null;
+}
+
+/** Whether a sign-in that just finished at `origin` should move this computer onto it: the app runs Practice and the
+ *  person signed in at the build's own address, so the next start opens their workspace (item 305). A sign-in at the API
+ *  the app already runs changes nothing, and neither does any other origin. */
+export function movesOnto(origin: string, started: RuntimeSetting = startedRuntime(), built: string | null = builtInOrigin()): boolean {
+  return started.mode === "practice" && built !== null && origin === built;
 }
 
 /** The connected host this page started with, or null on any other runtime. */

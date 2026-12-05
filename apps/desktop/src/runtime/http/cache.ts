@@ -190,7 +190,7 @@ function workOf(w: ShopWork) {
     tasks: w.tasks.map(taskOf),
     schedules: w.schedules.map(scheduleOf),
     attention: w.attention.map(attentionOf),
-    team: { paused: w.team.paused, since: w.team.since, members: w.team.members, ...(w.team.stopsJobs ? { stopsJobs: true } : {}) },
+    team: { paused: w.team.paused, since: w.team.since, members: w.team.members, ...(w.team.stopsJobs ? { stopsJobs: true } : {}), ...(w.team.pausedMembers ? { pausedMembers: { ...w.team.pausedMembers } } : {}) },
     routines: w.routines.map((r) => ({
       id: r.id,
       name: r.name,
@@ -297,7 +297,13 @@ function readTeam(v: unknown): ShopTeam | null {
   // `stopsJobs` is optional in the file: a copy kept before item 239 has none, and reads as a pause that holds routines only,
   // whose words promise less, never more, until the next live read says otherwise.
   if (v.stopsJobs !== undefined && v.stopsJobs !== true) return null;
-  return { paused: v.paused, since: v.since, members: v.members, ...(v.stopsJobs ? { stopsJobs: true } : {}) };
+  const team = { paused: v.paused, since: v.since, members: v.members, ...(v.stopsJobs ? { stopsJobs: true } : {}) };
+  // Who was paused alone came after version 6 was sealed, so a kept read from before has none, which reads as nobody paused
+  // alone. One that is there but cannot be read makes the team unreadable, as any other field does.
+  if (v.pausedMembers === undefined) return team;
+  const kept = v.pausedMembers;
+  if (!isObj(kept) || !Object.entries(kept).every(([m, at]) => (v.members as string[]).includes(m) && isNum(at))) return null;
+  return { ...team, pausedMembers: { ...(kept as Record<string, number>) } };
 }
 
 function readRoutine(v: unknown): TeamRoutine | null {

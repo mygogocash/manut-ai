@@ -14,9 +14,10 @@
 // reset's rules in src/chat/box/later.test.ts; this spec presses them.
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, homeAsk, homeOpen, homeSend, openChat, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 const CMD = "ControlOrMeta+Enter";
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);

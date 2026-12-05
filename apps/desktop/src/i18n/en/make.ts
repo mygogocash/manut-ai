@@ -36,4 +36,5 @@ export const make = {
   "make.fail.rate_limited": "Too many tries from this computer. Wait a minute, then try again.",
   "make.fail.unavailable": "Your shop wasn't made just now. Try again in a minute.",
   "make.failed": "That didn't work. Try again.",
+  "make.fail.too_many_from_here": "Manut AI has made as many new workspaces from this network today as it can. Try again tomorrow.",
 };

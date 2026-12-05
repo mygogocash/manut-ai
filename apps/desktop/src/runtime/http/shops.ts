@@ -253,11 +253,22 @@ export class ShopSessions {
    *  docs/pilot-api.md, "Making a shop of your own"), and keeps the owner session the API answers with the sign-in, as
    *  opening a shop keeps one, so the shop is read with its own session from the first read. A request that got no answer is
    *  never sent again from here: the API may have made the shop, and the next read of the person's shops says so. */
-  async make(input: { name: string; ownerName: string; template: string | null }): Promise<Made> {
+  make(input: { name: string; ownerName: string; template: string | null }): Promise<Made> {
+    return this.makeAt("/v1/shops/new", { name: input.name, ownerName: input.ownerName, template: input.template });
+  }
+
+  /** Makes the person's first workspace (`POST /v1/shops/first`, exactly `{ name, ownerName }`; docs/pilot-api.md, "Your first
+   *  workspace"), which the API makes only while they are in none: otherwise it is refused 409 `has_workspace`, and the next
+   *  read of their list has the one they are in, unless that make is still counting, which the host asks about again. Kept and answered as `make`'s. */
+  first(input: { name: string; ownerName: string }): Promise<Made> {
+    return this.makeAt("/v1/shops/first", { name: input.name, ownerName: input.ownerName });
+  }
+
+  private async makeAt(path: string, body: Record<string, unknown>): Promise<Made> {
     // Taken before the request goes out, as for opening a shop: a sign-out while it is on its way means the session it
     // brings back is ended there and not kept here. The shop is the person's all the same, and opens again with the sign-in.
     const chain = this.session.signInChain;
-    const answer = await this.session.write("/v1/shops/new", { name: input.name, ownerName: input.ownerName, template: input.template });
+    const answer = await this.session.write(path, body);
     if (answer.kind === "ok") {
       const made = decodeMade(answer.json);
       if (!made) return { kind: "unavailable" };

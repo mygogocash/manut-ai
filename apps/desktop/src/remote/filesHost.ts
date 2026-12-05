@@ -62,14 +62,19 @@ export function wireFile(raw: unknown): WireFile {
   return { path: view.path, kind, content, cut: view.cut, ...(view.hash !== undefined && !content.includes(MASK) ? { hash: view.hash } : {}) };
 }
 
+/** The folder the local Files pane reads for this chat (SessionView's `filesDir`): a lane's own, for its chat and never for a
+ *  terminal's row. Null for a chat that is not one of this app's lanes here (Kit's and Buddy's, a session that made no folder
+ *  of its own, or none). Opening a lane in an editor from afar (item 278k, editorsHost.ts) finds its folder by this same rule. */
+export function laneDir(sessions: FilesDeps["sessions"], chat: string): string | null {
+  const rec = sessions.byKey(chat);
+  return (rec && rec.view !== "terminal" ? rec.lane?.dir : undefined) || null;
+}
+
 export function machineFiles(d: FilesDeps): MachineFiles {
-  /** The folder the local Files pane reads for this chat (SessionView's `filesDir`): a lane's own, for its chat and never for a
-   *  terminal's row. Otherwise the word that refuses the request: `no_lane` for a chat that is not one of this app's lanes
-   *  here (Kit's and Buddy's, a session that made no folder of its own, or none), `path_refused` for a path no lane could list,
-   *  and `not_offered` for a shell without the command (the save's, with `save`). */
+  /** `laneDir`'s folder, or the word that refuses the request: `no_lane` for a chat with none, `path_refused` for a path no lane
+   *  could list, and `not_offered` for a shell without the command (the save's, with `save`). */
   const admit = (chat: string, path: string | null, save = false): { dir: string } | { why: string } => {
-    const rec = d.sessions.byKey(chat);
-    const dir = rec && rec.view !== "terminal" ? rec.lane?.dir : undefined;
+    const dir = laneDir(d.sessions, chat);
     if (!dir) return { why: "no_lane" };
     // The page's own rule before the shell's: a parent, an absolute path, git's own folder, a home path or a name the masker
     // would change is refused here without starting git.

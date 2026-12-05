@@ -15,8 +15,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
 import { chatOpen, openChat, openCode, openThread, openHistory } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || process.env.MANUT_SHOTS_DIR || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
