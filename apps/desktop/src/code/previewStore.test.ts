@@ -10,9 +10,9 @@ import { applyPreviewPorts, previewDisplayRun, chatOfPreview, forgetPreview, ope
 import { answerScriptCard, getScriptHost, MockScriptHost, resetScriptCards, scriptCards, setScriptHost, subscribeScriptCards, type ScriptMockGlobals } from "./laneScripts";
 
 const KEY = "agent:s1";
-const DIR = "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr";
+const DIR = "/home/you/.manut/lanes/northlight-portal/promptpay-qr";
 const PACKAGE = JSON.stringify({ scripts: { dev: "vite" } });
-const SHOP: Need = { name: "PROMPTPAY_SHOP_ID", kind: "shop_id" };
+const SHOP: Need = { name: "PROMPTPAY_ID", kind: "shop_id" };
 
 type Call = { op: string; [k: string]: unknown };
 
@@ -191,7 +191,7 @@ describe("Start", () => {
       packageJson: PACKAGE,
       // Kit's change reads the shop ID, the folder's .env.example names a Stripe key: both on samples; PORT is left to the project
       env: [
-        ["PROMPTPAY_SHOP_ID", "0000000000"],
+        ["PROMPTPAY_ID", "0000000000"],
         ["STRIPE_SECRET_KEY", "sample-value"],
       ],
     });
@@ -299,7 +299,7 @@ describe("Start", () => {
     await startPreview(KEY, DIR, []);
     expect(host.ops()).toEqual(["read", "start"]);
     // another lane has its own
-    await startPreview("agent:s2", "/home/you/.manut/lanes/baanmali-preorder/stock-sync", []);
+    await startPreview("agent:s2", "/home/you/.manut/lanes/northlight-portal/invoice-sync", []);
     expect(host.ops()).toEqual(["read", "start", "read", "start"]);
   });
 

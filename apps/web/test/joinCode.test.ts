@@ -17,8 +17,8 @@ describe("the join page's small rules", () => {
   });
 
   it("hides an address but for its first character and its domain", () => {
-    expect(maskEmail("fon@baanmali.example")).toBe("f•••@baanmali.example");
-    expect(maskEmail("m@baanmali.example")).toBe("m•••@baanmali.example");
+    expect(maskEmail("fon@northlight.example")).toBe("f•••@northlight.example");
+    expect(maskEmail("m@northlight.example")).toBe("m•••@northlight.example");
     expect(maskEmail("not-an-address")).toBe("not-an-address");
   });
 
@@ -43,7 +43,7 @@ describe("the join page's small rules", () => {
   });
 
   it("reads an address as the API does", () => {
-    expect(normalizeEmail("  Mint@BaanMali.example ")).toBe("mint@baanmali.example");
+    expect(normalizeEmail("  Mint@northlight.example ")).toBe("mint@northlight.example");
     for (const bad of ["", "mint", "mint@", "@x", "mi nt@x.example", "a@b@c", `${"a".repeat(250)}@b.example`]) {
       expect(normalizeEmail(bad), bad).toBeNull();
     }

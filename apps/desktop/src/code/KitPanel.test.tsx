@@ -1,5 +1,5 @@
 // Kit on the Code page, drawn with react-dom/server from props, and its buttons read from the elements it returns (the
-// view uses no hooks). The project is the canvas's baanmali-preorder.
+// view uses no hooks). The project is the canvas's northlight-portal.
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,7 +16,7 @@ import { emptyProject } from "./project";
 // Machine rows subscribe to the app's client; these pure panel tests supply them separately in machines/screens.test.tsx.
 vi.mock("../machines/MachineRows", () => ({ MachineRows: () => createElement("div", { "data-testid": "remote-machines" }) }));
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 
 function props(over: Partial<KitPanelProps> = {}): KitPanelProps {
   return {
@@ -79,7 +79,7 @@ describe("how much Kit does alone", () => {
   });
 
   it("names the project, and offers the others when the page lists several", () => {
-    expect(html(props())).toContain("baanmali-preorder");
+    expect(html(props())).toContain("northlight-portal");
     expect(byId(props(), "kit-project")).toHaveLength(0);
     const p = props({ projects: [root, "/Users/fon/storefront"] });
     expect(byId(p, "kit-project")).toHaveLength(1);
@@ -111,7 +111,7 @@ describe("what was stopped, and what is allowed", () => {
     const p = props({ project: { ...emptyProject(), blocked: [{ what: "read", path: "~/Documents/tax-2026.xlsx", folder: "/Users/fon/Documents", at: 1 }] } });
     const out = html(p);
     expect(out).toContain("Blocked");
-    expect(out).toContain("Kit tried to read a file outside baanmali-preorder. It was stopped.");
+    expect(out).toContain("Kit tried to read a file outside northlight-portal. It was stopped.");
     expect(out).toContain("~/Documents/tax-2026.xlsx");
     (byId(p, "kit-allow-folder")[0].props.onClick as () => void)();
     expect(p.onAllow).toHaveBeenCalledWith("/Users/fon/Documents");
@@ -120,7 +120,7 @@ describe("what was stopped, and what is allowed", () => {
   it("offers no Allow this folder for a folder the project is in", () => {
     const p = props({ project: { ...emptyProject(), blocked: [{ what: "command", path: "~", folder: "/Users/fon", at: 1 }] } });
     expect(byId(p, "kit-allow-folder")).toHaveLength(0);
-    expect(html(p)).toContain("Kit tried to run a command outside baanmali-preorder. It was stopped.");
+    expect(html(p)).toContain("Kit tried to run a command outside northlight-portal. It was stopped.");
   });
 
   it("says a lane's stopped step was outside the lane's own folder", () => {
@@ -229,7 +229,7 @@ describe("the lanes", () => {
 describe("the main-moved note under the dial", () => {
   const lane = (dir?: string) => ({ name: "kit/x", base: "main", ...(dir ? { dir, worktree: dir } : {}) });
   it("stands down when every session of the project works in a lane's folder of its own", () => {
-    expect(onlyInOwnFolders([{ cwd: root, status: "running", lane: lane("/Users/fon/.manut/lanes/baanmali-preorder/x") }], root)).toBe(true);
+    expect(onlyInOwnFolders([{ cwd: root, status: "running", lane: lane("/Users/fon/.manut/lanes/northlight-portal/x") }], root)).toBe(true);
     // a session in the developer's folder: Kit works there, and the note reads it
     expect(onlyInOwnFolders([{ cwd: root, status: "running", lane: lane("/l/x") }, { cwd: root, status: "running" }], root)).toBe(false);
     expect(onlyInOwnFolders([{ cwd: root, status: "exited", lane: lane() }], root)).toBe(false);
@@ -286,9 +286,9 @@ describe("the panel in both views (item 251e)", () => {
 
     it("names the project over the dial by its name alone, with no path even on hover, where the developer's keeps the path", () => {
       const own = html(full("owner"));
-      expect(own).toMatch(/<span data-testid="kit-project-name">baanmali-preorder<\/span>/);
+      expect(own).toMatch(/<span data-testid="kit-project-name">northlight-portal<\/span>/);
       expect(own).not.toContain(`title="${root}"`);
-      expect(html(full("developer"))).toMatch(new RegExp(`<span class="mono" title="${root}" data-testid="kit-project-name">baanmali-preorder</span>`));
+      expect(html(full("developer"))).toMatch(new RegExp(`<span class="mono" title="${root}" data-testid="kit-project-name">northlight-portal</span>`));
     });
 
     it("puts what a screen reader is told of a card in the cards' polite region", () => {
@@ -337,7 +337,7 @@ describe("the panel in both views (item 251e)", () => {
       (byId(p, "kit-level-everything_in_project")[0].props.onClick as () => void)();
       expect(p.onLevel).toHaveBeenCalledWith("everything_in_project");
       // the project it is for, and the picker when the page lists several
-      expect(html(p)).toContain("baanmali-preorder");
+      expect(html(p)).toContain("northlight-portal");
       expect(byId(full("owner", { projects: [root, "/Users/fon/storefront"] }), "kit-project")).toHaveLength(1);
     });
   });
@@ -370,7 +370,7 @@ describe("the panel in both views (item 251e)", () => {
     it("lists what was stopped, with Allow this folder, and what is allowed, each of which can be taken back", () => {
       const p = full(view, { project: { ...emptyProject(), blocked: [{ what: "read", path: "~/Documents/tax-2026.xlsx", folder: "/Users/fon/Documents", at: 1 }], rules: [{ words: ["pnpm", "add"] }], folders: ["/Users/fon/Documents"] } });
       const out = html(p);
-      for (const words of ["Kit tried to read a file outside baanmali-preorder. It was stopped.", "~/Documents/tax-2026.xlsx", "Always allowed in this project", "pnpm add …", "Folders Kit may read"]) expect(out, words).toContain(words);
+      for (const words of ["Kit tried to read a file outside northlight-portal. It was stopped.", "~/Documents/tax-2026.xlsx", "Always allowed in this project", "pnpm add …", "Folders Kit may read"]) expect(out, words).toContain(words);
       (byId(p, "kit-allow-folder")[0].props.onClick as () => void)();
       expect(p.onAllow).toHaveBeenCalledWith("/Users/fon/Documents");
       const takeBack = drawn(KitPanelView(p)).filter((e) => e.props.children === "Take back");
@@ -441,7 +441,7 @@ describe("the owner's Code page with no project yet (items 251e and 328)", () =>
       </OwnerEmpty>,
     );
     expect(out).toContain('data-testid="owner-empty" data-view="owner"');
-    expect(out).toMatch(/data-testid="owner-empty".*data-testid="next-step".*Nothing is being built.*Ask Kit for an order form, a shop page or a price list\..*data-testid="composer".*data-testid="next-suggestions"/);
+    expect(out).toMatch(/data-testid="owner-empty".*data-testid="next-step".*Nothing is being built.*Ask Kit for an order form, a page for what you offer or a price list\..*data-testid="composer".*data-testid="next-suggestions"/);
     expect(out).toMatch(/aria-label="Starters" data-testid="next-suggestions"/);
     expect([...out.matchAll(/data-testid="next-s-(\w+)"/g)].map((m) => m[1])).toEqual(["order", "shop", "prices"]);
     for (const gone of ['data-testid="lanes-empty"', 'data-testid="lanes-band"', 'data-testid="lane-new"', 'data-testid="remote-machines"']) expect(out, gone).not.toContain(gone);

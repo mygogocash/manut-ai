@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { openCode } from "./start";
 import { mock, usePlatform } from "./term-find-helpers";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** The shell and its bridge, stood in the page before it loads. `shell` makes, reads and closes the window as the test says (`openMode`,
  *  `view`); `bridge` is main's side of the mailbox: it keeps what main publishes, hands main one request at a time and keeps what main
@@ -450,7 +450,7 @@ test("a switch of shop brings the lane back first, with what its window passed o
     await openSession(page, id);
     await expect(placeholder(page)).toHaveCount(0);
     await expect(composer(page)).toHaveValue("typed in the window before the switch");
-    await expect(page.getByTestId("session-moved-note")).toContainText("The shop or the connection changed, so the lane is back here.");
+    await expect(page.getByTestId("session-moved-note")).toContainText("The workspace or the connection changed, so the lane is back here.");
     expect((await stood(page)).closed).toBe(1);
     // nothing was sent by the move or by the switch
     expect(await sends(page)).toEqual(["Add a PromptPay QR to the checkout."]);

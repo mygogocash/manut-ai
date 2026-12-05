@@ -16,7 +16,7 @@ export const home = {
   "home.chip.chat2": "Explain yesterday’s sales",
   "home.chip.chat3": "Draft a 12.12 post",
   "home.chip.chat4": "Set a routine",
-  "home.chip.make1": "Build a pre-order page",
+  "home.chip.make1": "Build a client portal page",
   "home.chip.make2": "Fix the stock sync",
   "home.chip.make3": "Make a booking form",
   "home.chip.make4": "Add PromptPay to checkout",
@@ -29,7 +29,6 @@ export const home = {
   "home.working": "Working now",
   "home.seeTeam": "See the team",
   "home.idle": "Nothing is running right now.",
-  // the shop the first-run setup took, on Home under the brand
   "home.forHelped": "Helping {owner} at {shop}",
   "home.recent": "Recent work",
   "home.seeHistory": "See history",

@@ -8,7 +8,7 @@ import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
 
 const BAAN_MALI = PRACTICE_SHOPS[0]!.id;
 const KHAO_SOI = PRACTICE_SHOPS[1]!.id;
-const EMAIL = "fon@baanmali.example";
+const EMAIL = "fon@northlight.example";
 
 /// A storage that records every write, so a test can say nothing was kept.
 function recordingStorage() {
@@ -71,7 +71,7 @@ describe("signing in to practice", () => {
   });
 });
 
-describe("the practice shops", () => {
+describe("the practice workspaces", () => {
   it("lists what waits, newest asked first, and what was answered lately, as approval-core's wire records", async () => {
     const api = await signedIn();
     expect(ids(await api.webApprovals(BAAN_MALI, "open"))).toEqual(["practice-bm-books", "practice-bm-free", "practice-bm-late"]);

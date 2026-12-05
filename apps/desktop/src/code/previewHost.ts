@@ -132,9 +132,9 @@ type MockGlobals = { __manutMockPreview?: MockPreviewControl; __manutPreviewCall
 /** The canvas's project: a Vite app with a `dev` script and pnpm's lockfile, whose `.env.example` names the shop ID and a Stripe
  *  key (with a sample that looks like a real key, so it is a secret by its value too). */
 export const MOCK_PROJECT: PreviewProject = {
-  packageJson: JSON.stringify({ name: "baanmali-preorder", private: true, scripts: { dev: "vite", build: "vite build", deploy: "wrangler deploy" } }, null, 2),
+  packageJson: JSON.stringify({ name: "northlight-portal", private: true, scripts: { dev: "vite", build: "vite build", deploy: "wrangler deploy" } }, null, 2),
   files: [".env.example", "index.html", "package.json", "pnpm-lock.yaml", "src", "vite.config.ts"],
-  envExample: "# PromptPay ID the QR code pays to\nPROMPTPAY_SHOP_ID=\n\n# Stripe, for cards\nSTRIPE_SECRET_KEY=sk_test_replace_me\nVITE_SHOP_NAME=Baan Mali\n",
+  envExample: "# PromptPay ID the QR code pays to\nPROMPTPAY_ID=\n\n# Stripe, for cards\nSTRIPE_SECRET_KEY=sk_test_replace_me\nVITE_STUDIO_NAME=Northlight Studio\n",
 };
 
 const ESC = "\u001b";
@@ -201,7 +201,7 @@ export class MockPreviewHost implements PreviewHost {
     const run: FakeRun = { dir, emit: onEvent, timers: [], pid: 40_000 + id, started: Date.now(), argv: ["node", `/usr/local/lib/node_modules/${manager}/bin/${manager}.cjs`, "run", script] };
     this.runs.set(id, run);
     const later = (ms: number, fn: () => void) => run.timers.push(setTimeout(fn, ms));
-    later(0, () => onEvent({ event: "lines", lines: ["", `> baanmali-preorder@0.0.0 ${script} ${dir}`, "> vite", ""] }));
+    later(0, () => onEvent({ event: "lines", lines: ["", `> northlight-portal@0.0.0 ${script} ${dir}`, "> vite", ""] }));
     if (mode === "serve") {
       const url = this.control.url ?? MOCK_URL;
       later(this.control.delay, () => {

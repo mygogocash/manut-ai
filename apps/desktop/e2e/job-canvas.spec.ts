@@ -69,7 +69,7 @@ test("a draft card under Pim's answer opens the draft beside the chat, and Esc c
   const canvas = page.getByTestId("canvas");
   await expect(canvas).toBeVisible();
   await expect(canvas).toHaveAccessibleName("Draft, beside the chat");
-  await expect(page.getByTestId("canvas-draft")).toContainText("12.12 is almost here");
+  await expect(page.getByTestId("canvas-draft")).toContainText("The spring portfolio is almost here");
   await expect(page.getByTestId("canvas-draft-note")).toHaveText("Nothing goes out from here. Anything Pim sends or posts asks you first.");
   // the chat is still there beside it, with its own box, and neither is under 320px
   await expect(page.getByTestId("composer").first()).toBeVisible();
@@ -166,7 +166,7 @@ test("a finished job is Done, and Something was wrong opens its form in the canv
 });
 
 test("a job that waits on the owner ends with that wait and points to the request in Needs you", async ({ page }) => {
-  await openJob(page, "12.12 teaser post");
+  await openJob(page, "Spring launch teaser post");
   await expect(page.getByTestId("canvas-tag")).toHaveText("Waiting for you");
   await expect(page.getByTestId("canvas-step").last()).toHaveAttribute("data-state", "waiting");
   await shot(page, "job-waiting");

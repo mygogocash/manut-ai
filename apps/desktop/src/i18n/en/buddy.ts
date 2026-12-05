@@ -1,6 +1,6 @@
 export const buddy = {
-  // Manut in Practice: Manut answers through the coding agent on this computer, with the person's own sign-in (src/runtime/mock/buddy.ts)
-  "buddy.hello": "Hi, I'm Manut. In Practice the shop, its orders and its team are a sample, and nothing here reaches a real customer.\n\nI answer through a coding agent you already have on this computer, such as Claude Code, signed in with your own account, and I ask you before I change or send anything. Try `/approve`, `/clarify`, `/interview` and `/delegate` to see how the team asks before it acts.",
+  // Buddy in Practice: Buddy answers through the coding agent on this computer, with the person's own sign-in (src/runtime/mock/buddy.ts)
+  "buddy.hello": "Hi, I'm Manut. In Practice the data you see is a sample, and nothing here reaches a real customer. A folder you choose on this computer is real.\n\nI answer through a coding agent you already have on this computer, such as Claude Code, signed in with your own account, and I ask you before I change or send anything. Try `/approve`, `/clarify`, `/interview` and `/delegate` to see how the team asks before it acts.",
   "buddy.anyAgent": "Your coding agent",
   "buddy.noAgent": "No coding agent",
   "buddy.none": "I answer through a coding agent on this computer, signed in with your own account, and none I can use is installed yet. Claude Code works: its install line is in the Code page's + menu, under More agents. Once it is installed, run {cmd} in a terminal to sign in, then send your message again.",

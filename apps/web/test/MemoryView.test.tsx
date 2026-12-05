@@ -14,8 +14,8 @@ import { deferred, renderWithApi, stubApi } from "./helpers";
 const NOW = Date.parse("2026-11-23T03:00:00Z");
 
 const SHOPS: Shop[] = [
-  { tenant: "shop_baanmali", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_baanmali", consent: false },
-  { tenant: "shop_sabaitea", name: "Sabai Tea", ownerName: "Dao", consent: false },
+  { tenant: "shop_baanmali", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_baanmali", consent: false },
+  { tenant: "shop_sabaitea", name: "Willow Tutoring", ownerName: "Dao", consent: false },
 ];
 
 const KNOWN = "What your team knows";
@@ -24,12 +24,12 @@ const KNOWN = "What your team knows";
 const WAITING = "Waiting for your OK: not used until you confirm";
 const TELL = "Tell Manut something to remember";
 
-// Baan Mali's sample facts, the board's own: two a customer said, which wait, and two of the five the team knows. What a customer said
+// Northlight Studio's sample facts, the board's own: two a customer said, which wait, and two of the five the team knows. What a customer said
 // is never drawn (the console holds no message text and no customer's name), so these are the words the page must not show.
 const CLOSED = "Closed on Mondays";
-const DISCOUNT = "Customers expect 20% off when they buy 5 sets";
-const JASMINE = "Jasmine is the best seller";
-const WRAPPING = "Gift wrapping is free in December.";
+const DISCOUNT = "Clients expect 20% off when they book 5 projects";
+const JASMINE = "Brand identity is the most asked for project";
+const WRAPPING = "Rush work costs 25% more.";
 // A fact's source line is shown whatever the row is doing, so it finds a row while its words are being edited.
 const JASMINE_SOURCE = "From the last 90 days of orders";
 const WRAPPING_SOURCE = "Told to the team by Fon";
@@ -60,15 +60,15 @@ function fact(id: string, text: string, overrides: Partial<Fact> = {}): Fact {
 }
 
 describe("the Memory page", () => {
-  it("opens from the side menu beside Audit, and shows the board's groups for the chosen shop, newest first", async () => {
+  it("opens from the side menu beside Audit, and shows the board's groups for the chosen workspace, newest first", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     renderWithApi(<OpsConsole />, fakeApi(readOperatorKey));
 
-    // The console opens on the Shops table, which also lists Baan Mali, so the menu is asked for by its landmark.
+    // The console opens on the Shops table, which also lists Northlight Studio, so the menu is asked for by its landmark.
     const menu = await screen.findByRole("navigation", { name: "Console" });
     const nav = within(menu).getByRole("button", { name: "Memory" });
     expect(within(menu).getByRole("button", { name: "Audit" })).toBeTruthy();
-    await within(menu).findByRole("button", { name: "Baan Mali" });
+    await within(menu).findByRole("button", { name: "Northlight Studio" });
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { level: 1, name: "Memory" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
@@ -82,14 +82,14 @@ describe("the Memory page", () => {
     const known = texts(KNOWN);
     expect(known).toHaveLength(5);
     // Newest first: what the sheet taught the team two days ago, down to what Fon said twelve days ago.
-    expect(known.map((text) => ["costs ฿118", "best seller", "Reply warmly", "Free shipping", "Gift wrapping"].findIndex((part) => text.includes(part)))).toEqual([0, 1, 2, 3, 4]);
+    expect(known.map((text) => ["takes about 12 hours", "most asked for", "Reply warmly", "start at ฿8,000", "Rush work"].findIndex((part) => text.includes(part)))).toEqual([0, 1, 2, 3, 4]);
     // The two things customers said wait, and say only that.
     expect(texts(WAITING)).toEqual([`${WAITING_CUSTOMER}Not confirmed`, `${WAITING_CUSTOMER}Not confirmed`]);
     expect(screen.getByRole("form", { name: TELL })).toBeTruthy();
 
     // Going back to a shop leaves the Memory page.
-    fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Sabai Tea" })).toBeTruthy();
+    fireEvent.click(within(menu).getByRole("button", { name: "Willow Tutoring" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Willow Tutoring" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
 
@@ -98,11 +98,11 @@ describe("the Memory page", () => {
     await screen.findByRole("list", { name: KNOWN });
 
     const source = (words: string) => rowWith(KNOWN, words).textContent ?? "";
-    expect(source("Gift wrapping")).toContain("Told to the team by Fon");
-    expect(source("Free shipping")).toContain("From your price list, 3 November");
+    expect(source("Rush work")).toContain("Told to the team by Fon");
+    expect(source("start at ฿8,000")).toContain("From your price list, 3 November");
     expect(source("Reply warmly")).toContain("Learned from 12 of your edits");
-    expect(source("best seller")).toContain("From the last 90 days of orders");
-    expect(source("costs ฿118")).toContain("From your cost sheet in Google Sheets");
+    expect(source("most asked for")).toContain("From the last 90 days of orders");
+    expect(source("takes about 12 hours")).toContain("From your cost sheet in Google Sheets");
     // The band says it once; the rows only say where.
     expect(texts(KNOWN).some((text) => text.includes("Where it came from"))).toBe(false);
     for (const row of rowsOf(KNOWN)) {
@@ -123,12 +123,12 @@ describe("the Memory page", () => {
         fact("f3", "What the owner said"),
       ],
     };
-    memoryView(stubApi({ getMemory: async () => memory }), [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }], "t1");
+    memoryView(stubApi({ getMemory: async () => memory }), [{ tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: false }], "t1");
     await screen.findByRole("list", { name: KNOWN });
 
     expect(texts(WAITING)).toEqual([`${WAITING_CUSTOMER}Not confirmed`]);
     expect(texts(KNOWN).filter((text) => text.includes(CONFIRMED_CUSTOMER))).toEqual([CONFIRMED_CUSTOMER]);
-    // The owner's own fact is the shop's knowledge, and keeps its words and its buttons.
+    // The owner's own fact is the workspace's knowledge, and keeps its words and its buttons.
     expect(within(rowWith(KNOWN, "What the owner said")).getByRole("button", { name: "Correct" })).toBeTruthy();
     // The customer's rows have no button at all: an operator cannot relay the owner's say over words they cannot read.
     for (const row of [...rowsOf(WAITING), rowWith(KNOWN, CONFIRMED_CUSTOMER)]) expect(within(row).queryAllByRole("button")).toEqual([]);
@@ -138,7 +138,7 @@ describe("the Memory page", () => {
   });
 
 
-  it("has nothing waiting, and no waiting group, for a shop whose team knows nothing yet", async () => {
+  it("has nothing waiting, and no waiting group, for a workspace whose team knows nothing yet", async () => {
     memoryView(fakeApi(), SHOPS, "shop_sabaitea");
     expect(await screen.findByText("Nothing yet. Tell Manut something to remember below.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: KNOWN })).toBeNull();
@@ -158,7 +158,7 @@ describe("telling Manut something to remember", () => {
     expect(box.placeholder).toBe(TELL);
     expect(save.disabled).toBe(true);
 
-    const typed = "We wrap gifts for free in December";
+    const typed = "We charge 25% more for rush work";
     fireEvent.change(box, { target: { value: `  ${typed}  ` } });
     expect(within(form).getByText(`${[...typed].length} of 280 characters. The team uses it as soon as you save it.`)).toBeTruthy();
     expect(save.disabled).toBe(false);
@@ -186,11 +186,11 @@ describe("telling Manut something to remember", () => {
     expect(save.disabled).toBe(true);
     expect(remember).not.toHaveBeenCalled();
 
-    fireEvent.change(box, { target: { value: "gift wrapping is free  in DECEMBER." } });
+    fireEvent.change(box, { target: { value: "rush work costs  25% MORE." } });
     expect(box.getAttribute("aria-invalid")).toBeNull();
     fireEvent.click(save);
     expect((await within(form).findByRole("alert")).textContent).toBe("The team already knows this: a fact says the same.");
-    expect(box.value).toBe("gift wrapping is free  in DECEMBER.");
+    expect(box.value).toBe("rush work costs  25% MORE.");
     expect(texts(KNOWN)).toHaveLength(5);
   });
 
@@ -226,7 +226,7 @@ describe("It's true", () => {
       memory = { ...memory, facts: [fact("f1", "Waiting words", { source: { kind: "document", name: "your price list", date: NOW } })] };
       return memory.facts[0]!;
     });
-    memoryView(stubApi({ getMemory: async () => memory, confirmFact }), [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }], "t1");
+    memoryView(stubApi({ getMemory: async () => memory, confirmFact }), [{ tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: false }], "t1");
     await screen.findByRole("list", { name: WAITING });
 
     fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "It's true" }));
@@ -241,7 +241,7 @@ describe("It's true", () => {
     const pending = deferred<Fact>();
     const confirmFact = vi.fn(() => pending.promise);
     const memory: Memory = { tenant: "t1", facts: [WAITING_OWN("f1")], forgottenCount: 0 };
-    memoryView(stubApi({ getMemory: async () => memory, confirmFact }), [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }], "t1");
+    memoryView(stubApi({ getMemory: async () => memory, confirmFact }), [{ tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: false }], "t1");
     const button = (await screen.findByRole("button", { name: "It's true" })) as HTMLButtonElement;
     fireEvent.click(button);
     fireEvent.click(button);
@@ -261,16 +261,16 @@ describe("Correct", () => {
     fireEvent.click(within(rowWith(KNOWN, JASMINE_SOURCE)).getByRole("button", { name: "Correct" }));
     const box = within(rowWith(KNOWN, JASMINE_SOURCE)).getByLabelText("Corrected words") as HTMLTextAreaElement;
     expect(box.value).toBe(JASMINE);
-    fireEvent.change(box, { target: { value: " Jasmine is our best selling candle " } });
+    fireEvent.change(box, { target: { value: " Brand identity is our most asked for project " } });
     fireEvent.click(within(rowWith(KNOWN, JASMINE_SOURCE)).getByRole("button", { name: "Save correction" }));
 
     expect((await screen.findByRole("status")).textContent).toBe("Corrected.");
-    expect(correct).toHaveBeenCalledWith({ tenant: "shop_baanmali", id: "f4", text: "Jasmine is our best selling candle" });
-    await waitFor(() => expect(rowWith(KNOWN, "best selling")).toBeTruthy());
-    const row = rowWith(KNOWN, "best selling");
+    expect(correct).toHaveBeenCalledWith({ tenant: "shop_baanmali", id: "f4", text: "Brand identity is our most asked for project" });
+    await waitFor(() => expect(rowWith(KNOWN, "most asked for")).toBeTruthy());
+    const row = rowWith(KNOWN, "most asked for");
     expect(row.textContent).toContain("Corrected");
     expect(row.textContent).toContain(JASMINE_SOURCE);
-    expect(texts(KNOWN).some((text) => text.includes("the best seller"))).toBe(false);
+    expect(texts(KNOWN).some((text) => text.includes("the most asked for project"))).toBe(false);
     expect(within(row).queryByLabelText("Corrected words")).toBeNull();
   });
 
@@ -292,7 +292,7 @@ describe("Correct", () => {
 
   it("gives a waiting fact whose words may be shown It's true and Forget, and no Correct", async () => {
     const memory: Memory = { tenant: "t1", facts: [WAITING_OWN("f1")], forgottenCount: 0 };
-    memoryView(stubApi({ getMemory: async () => memory }), [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }], "t1");
+    memoryView(stubApi({ getMemory: async () => memory }), [{ tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: false }], "t1");
     await screen.findByRole("list", { name: WAITING });
     const row = rowWith(WAITING, "Waiting words");
     expect(within(row).getByRole("button", { name: "It's true" })).toBeTruthy();
@@ -308,10 +308,10 @@ describe("Correct", () => {
     const box = () => within(row()).getByLabelText("Corrected words");
     const save = () => within(row()).getByRole("button", { name: "Save correction" }) as HTMLButtonElement;
 
-    fireEvent.change(box(), { target: { value: "GIFT wrapping is free in december." } });
+    fireEvent.change(box(), { target: { value: "RUSH work costs 25% more." } });
     fireEvent.click(save());
     expect((await within(row()).findByRole("alert")).textContent).toBe("The team already knows this: a fact says the same.");
-    expect((box() as HTMLTextAreaElement).value).toBe("GIFT wrapping is free in december.");
+    expect((box() as HTMLTextAreaElement).value).toBe("RUSH work costs 25% more.");
 
     fireEvent.change(box(), { target: { value: "   " } });
     expect(save().disabled).toBe(true);
@@ -349,7 +349,7 @@ describe("Forget", () => {
       memory = { ...memory, facts: [], forgottenCount: 1 };
       return { id: "f1" };
     });
-    memoryView(stubApi({ getMemory: async () => memory, forgetFact }), [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }], "t1");
+    memoryView(stubApi({ getMemory: async () => memory, forgetFact }), [{ tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: false }], "t1");
     await screen.findByRole("list", { name: WAITING });
     fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Forget" }));
     fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Yes, forget it" }));
@@ -360,7 +360,7 @@ describe("Forget", () => {
 });
 
 describe("what goes wrong", () => {
-  const owner = [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }];
+  const owner = [{ tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: false }];
 
   it("says so, and refreshes, when a fact was already gone", async () => {
     const getMemory = vi.fn(async (): Promise<Memory> => ({ tenant: "t1", facts: [WAITING_OWN("f1")], forgottenCount: 0 }));
@@ -393,7 +393,7 @@ describe("what goes wrong", () => {
     expect(onForget).toHaveBeenCalledTimes(1);
   });
 
-  it("starts again from the newest when refreshed or when another shop is chosen, and says when there are no shops", async () => {
+  it("starts again from the newest when refreshed or when another workspace is chosen, and says when there are no workspaces", async () => {
     const api = memoryView();
     await screen.findByRole("list", { name: KNOWN });
     await api.rememberFact({ tenant: "shop_baanmali", text: "Added somewhere else" });
@@ -401,13 +401,13 @@ describe("what goes wrong", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(texts(KNOWN)).toHaveLength(6));
 
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "shop_sabaitea" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "shop_sabaitea" } });
     expect(await screen.findByText("Nothing yet. Tell Manut something to remember below.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: WAITING })).toBeNull();
   });
 
-  it("says there are no shops when there are none to read", async () => {
+  it("says there are no workspaces when there are none to read", async () => {
     memoryView(stubApi({}), [], null);
-    expect(await screen.findByText("No shops yet.")).toBeTruthy();
+    expect(await screen.findByText("No workspaces yet.")).toBeTruthy();
   });
 });

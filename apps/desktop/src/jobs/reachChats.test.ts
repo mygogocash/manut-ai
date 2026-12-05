@@ -126,7 +126,7 @@ describe("a read (R10)", () => {
     await r.turn(read("1"));
     expect(r.calls.filter((c) => ["held", "read", "lane", "ask"].includes(c))).toEqual([]);
     expect(r.cards()).toEqual([]);
-    expect(r.lines().at(-1)).toContain("which is now a chat of another shop. Manut AI never reaches across shops");
+    expect(r.lines().at(-1)).toContain("which is now a chat of another workspace. Manut AI never reaches across workspaces");
 
     // listed and opened under the same shop, then the shop changes before the press: refused, the card is gone, nothing sent
     r.scopes["fold:buddy:t1"] = { shop: "baanmali" };
@@ -237,7 +237,7 @@ describe("adding to the list", () => {
     const r = rig({ scopes: { "agent:s1": { through: ["baanmali"] }, "fold:buddy:t1": { shop: "khao-man-gai" }, "agent:s3": {} }, titles: { "fold:buddy:t1": "Orders" } });
     r.recs.set("s3", { id: "s3", agent: "codex", cwd: "/w/app", startedAt: 0, status: "running", view: "chat", linkId: "l3" });
     expect(r.reach.add("s1", { kind: "session", id: "s1" })).toBe("That is the chat you are in.");
-    expect(r.reach.add("s1", { kind: "thread", bot: "buddy", thread: "t1" })).toBe("Orders is in another shop, so Kit cannot reach it from here.");
+    expect(r.reach.add("s1", { kind: "thread", bot: "buddy", thread: "t1" })).toBe("Orders is in another workspace, so Kit cannot reach it from here.");
     expect(r.reach.add("s1", { kind: "session", id: "s3" })).toBeNull();
     expect(r.reach.add("s1", { kind: "session", id: "s3" })).toContain("is already on the list");
     expect(r.recs.get("s1")!.reach).toEqual([{ n: 1, ref: { kind: "session", id: "s3" }, link: "l3", title: "agent:s3", scope: {} }]);
@@ -258,8 +258,8 @@ describe("adding to the list", () => {
 
 // ---- the sessions store, against a fake shell -----------------------------------------------------------------------------
 
-const DEV = "/w/baanmali-preorder";
-const laneDir = (branch: string) => `/w/.manut/lanes/baanmali-preorder/${branch.slice(4)}`;
+const DEV = "/w/northlight-portal";
+const laneDir = (branch: string) => `/w/.manut/lanes/northlight-portal/${branch.slice(4)}`;
 
 /** `learn`: the store has the prompt history's tap in its way, as the app's own store has (state/store.ts, item 248). */
 async function setup(over: { echo?: boolean; learn?: boolean } = {}) {
@@ -464,7 +464,7 @@ describe("in the sessions store", () => {
     await tick();
     expect(t.starts.length).toBe(n + 1);
     const started = t.starts.at(-1)!;
-    expect(started).toEqual({ agent: "codex", cwd: expect.stringMatching(/^\/w\/\.manut\/lanes\/baanmali-preorder\//), mode: ASK_MODE.codex });
+    expect(started).toEqual({ agent: "codex", cwd: expect.stringMatching(/^\/w\/\.manut\/lanes\/northlight-portal\//), mode: ASK_MODE.codex });
     const lane = t.cards(a)[1].lane!;
     expect(t.row(lane)).toMatchObject({ agent: "codex", title: "Thai date on the receipt", openedBy: a });
     expect(t.row(lane).lane?.dir).toBe(started.cwd);

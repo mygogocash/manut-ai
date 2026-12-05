@@ -30,7 +30,7 @@ const lane = (agent?: string) =>
     { id: "codex", label: "Codex", mode: "chat", path: "/bin/codex" },
     { id: "opencode", label: "OpenCode", mode: "chat", path: null },
   ]).rows[0];
-const OPEN: ReachAsk = { ...base, kind: "open", lane: lane("codex"), cwd: "/w/baanmali-preorder" };
+const OPEN: ReachAsk = { ...base, kind: "open", lane: lane("codex"), cwd: "/w/northlight-portal" };
 
 describe("the cards", () => {
   it("a read shows the text Kit would get, whole, with No before Let Kit read", () => {
@@ -57,7 +57,7 @@ describe("the cards", () => {
     expect(text(html)).toContain("Codex · its default model");
     expect(text(html)).toContain("Thai date on the receipt");
     expect(text(html)).toContain("Check with pnpm test.");
-    expect(text(html)).toContain("made from baanmali-preorder, in its agent's Ask mode");
+    expect(text(html)).toContain("made from northlight-portal, in its agent's Ask mode");
     expect(html).not.toMatch(/data-testid="reach-yes"[^>]*disabled/);
     const off = draw(createElement(ReachCardView, { ask: { ...OPEN, lane: lane("opencode") } }));
     expect(text(off)).toContain("not installed, will not start");
@@ -79,7 +79,7 @@ describe("the cards", () => {
 
   it("says why a press was not taken, in the person's language", () => {
     expect(reachRefusedWords("notRunning")).toContain("Open it and press Resume");
-    expect(reachRefusedWords("shop")).toBe("That chat is now of another shop, so nothing happened.");
+    expect(reachRefusedWords("shop")).toBe("That chat now belongs to another workspace, so nothing happened.");
     expect(reachRefusedWords("weird")).toBe("Not taken (weird).");
     setLang("ja");
     expect(reachRefusedWords("already_decided")).toBe("これはもう決まっています。");
@@ -96,18 +96,18 @@ describe("the list under the box", () => {
   });
 
   it("shows each chat with its number and a way to take it off, and the line an add left", () => {
-    const html = draw(createElement(MayReachView, { list, line: "Orders is in another shop, so Kit cannot reach it from here." }));
+    const html = draw(createElement(MayReachView, { list, line: "Orders is in another workspace, so Kit cannot reach it from here." }));
     expect(text(html)).toContain("Kit may reach");
     expect((html.match(/data-testid="reach-chip"/g) ?? []).length).toBe(2);
     expect(text(html)).toContain("1Receipt layout");
     expect(text(html)).toContain("2QR builder");
     expect(html).toContain('aria-label="Take Receipt layout off the list"');
-    expect(text(html)).toContain("Orders is in another shop");
+    expect(text(html)).toContain("Orders is in another workspace");
   });
 });
 
 // Item 102l-3: Buddy's cards on the Connected runtime, the same cards in Buddy's words, each saying before the press that it is one
-// message billed to the shop's monthly limit.
+// message billed to the workspace's monthly limit.
 describe("Manut's cards on Connected (item 102l-3)", () => {
   const conv = { n: 1, ref: { kind: "thread" as const, bot: "buddy", thread: "cht-000000001-abc-00000001" }, key: "fold:buddy:cht-000000001-abc-00000001", title: "Price list for March", scope: { shop: "pilot:shop-a" } };
   const buddy = { id: "buddy-reach-1-t1", buddy: true as const, asker: "buddy", shop: "pilot:shop-a", turn: "buddy-t1" };
@@ -120,7 +120,7 @@ describe("Manut's cards on Connected (item 102l-3)", () => {
     expect(text(html)).toContain("Manut asks to read “Price list for March”");
     expect(text(html)).toContain("Last answer: rice is ฿45 a bag");
     expect(text(html)).toContain("This is exactly what Manut gets if you let it");
-    expect(text(html)).toContain("one message, billed to the shop's monthly limit.");
+    expect(text(html)).toContain("one message, billed to your workspace's monthly limit.");
     expect(html.indexOf('data-testid="reach-cost"')).toBeLessThan(html.indexOf('data-testid="reach-yes"'));
     expect(text(html)).toMatch(/No.*Let Manut read/);
   });
@@ -130,7 +130,7 @@ describe("Manut's cards on Connected (item 102l-3)", () => {
     expect(reachTitle(B_SEND)).toBe("Send this to “Price list for March”?");
     expect(text(html)).toContain("Please confirm the March prices.");
     expect(text(html)).toContain("It cannot answer or approve anything that is waiting.");
-    expect(text(html)).toContain("Send there posts it to that conversation: one message, billed to the shop's monthly limit.");
+    expect(text(html)).toContain("Send there posts it to that conversation: one message, billed to your workspace's monthly limit.");
     expect(text(html)).toMatch(/Keep here.*Send there/);
   });
 
@@ -138,7 +138,7 @@ describe("Manut's cards on Connected (item 102l-3)", () => {
     const html = draw(createElement(ReachCardView, { ask: B_OPEN }));
     expect(text(html)).toContain("Manut asks to start a new conversation");
     expect(text(html)).toContain("It will be named “Plan the Songkran sale: which items and what discount.”");
-    expect(text(html)).toContain("Start conversation posts it: one message, billed to the shop's monthly limit.");
+    expect(text(html)).toContain("Start conversation posts it: one message, billed to your workspace's monthly limit.");
     expect(text(html)).toMatch(/Not now.*Start conversation/);
     expect(html).not.toMatch(/disabled=""[^>]*data-testid="reach-yes"/);
   });
@@ -150,8 +150,8 @@ describe("Manut's cards on Connected (item 102l-3)", () => {
     expect(line(B_SEND, "yes")).toContain("Sent to “Price list for March”, marked as from this conversation.");
     expect(line(B_SEND, "no")).toContain("Kept here: nothing was sent.");
     expect(line(B_OPEN, "gone")).toContain("No longer open, so no conversation started.");
-    expect(reachRefusedWords("shop", true)).toBe("This card is of another shop than the one shown now, so nothing was sent.");
-    expect(reachRefusedWords("notOwner", true)).toBe("Only the shop's owner can press this, so nothing was sent.");
+    expect(reachRefusedWords("shop", true)).toBe("This card is from another workspace than the one shown now, so nothing was sent.");
+    expect(reachRefusedWords("notOwner", true)).toBe("Only the workspace's owner can press this, so nothing was sent.");
     expect(reachRefusedWords("gone", true)).toBe("That chat is gone, so nothing happened.");
   });
 

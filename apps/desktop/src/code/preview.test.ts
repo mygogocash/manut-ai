@@ -1,6 +1,6 @@
 // A preview with sample values until the owner adds a real one, read without a DOM: which secrets Kit's changes make the
 // project need (by name, never by value), and the one rule for what a preview runs with. The project is the canvas's
-// baanmali-preorder, whose checkout reads a PromptPay shop ID to draw a QR code.
+// northlight-portal, whose checkout reads a PromptPay shop ID to draw a QR code.
 import { afterEach, describe, expect, it } from "vitest";
 import type { DiffFile } from "../lib/protocol";
 import { DICT, setLang, t } from "../i18n";
@@ -14,7 +14,7 @@ const file = (path: string, lines: string[], kind: DiffFile["kind"] = "update"):
   removed: lines.filter((l) => l.startsWith("-")).length,
 });
 
-const SHOP: Need = { name: "PROMPTPAY_SHOP_ID", kind: "shop_id" };
+const SHOP: Need = { name: "PROMPTPAY_ID", kind: "shop_id" };
 const STRIPE: Need = { name: "STRIPE_SECRET_KEY", kind: "key" };
 
 afterEach(() => {
@@ -24,7 +24,7 @@ afterEach(() => {
 
 describe("which names are a secret the preview needs", () => {
   it("reads a shop ID by what it is called", () => {
-    for (const n of ["PROMPTPAY_SHOP_ID", "SHOP_ID", "VITE_SHOP_ID", "MERCHANT_ID", "PROMPTPAY_ID"]) expect(kindOf(n), n).toBe("shop_id");
+    for (const n of ["PROMPTPAY_ID", "SHOP_ID", "VITE_SHOP_ID", "MERCHANT_ID"]) expect(kindOf(n), n).toBe("shop_id");
   });
 
   it("reads a key, token, secret or password by what it is called", () => {
@@ -41,10 +41,10 @@ describe("what Kit's changes make the project read", () => {
   const names = (...files: DiffFile[]) => needsOf(reads(...files)).map((n) => n.name);
 
   it("is the secret a changed line reads from the environment, in each language's way of saying so", () => {
-    expect(names(file("src/checkout.tsx", ["+  const qr = promptPayQR(process.env.PROMPTPAY_SHOP_ID, total);"]))).toEqual(["PROMPTPAY_SHOP_ID"]);
+    expect(names(file("src/checkout.tsx", ["+  const qr = promptPayQR(process.env.PROMPTPAY_ID, total);"]))).toEqual(["PROMPTPAY_ID"]);
     expect(names(file("src/a.ts", ['+  const k = process.env["STRIPE_SECRET_KEY"];']))).toEqual(["STRIPE_SECRET_KEY"]);
     expect(names(file("src/a.ts", ["+  const k = import.meta.env.VITE_SHOP_ID;"]))).toEqual(["VITE_SHOP_ID"]);
-    expect(names(file("src/worker.ts", ["+  const id = env.PROMPTPAY_SHOP_ID;"]))).toEqual(["PROMPTPAY_SHOP_ID"]);
+    expect(names(file("src/worker.ts", ["+  const id = env.PROMPTPAY_ID;"]))).toEqual(["PROMPTPAY_ID"]);
     expect(names(file("app.py", ['+SECRET = os.environ["SESSION_SECRET"]', '+ID = os.getenv("SHOP_ID")']))).toEqual(["SESSION_SECRET", "SHOP_ID"]);
     expect(names(file("main.go", ['+  key := os.Getenv("API_KEY")']))).toEqual(["API_KEY"]);
     expect(names(file("main.ts", ['+  const t = Deno.env.get("LINE_CHANNEL_TOKEN");']))).toEqual(["LINE_CHANNEL_TOKEN"]);
@@ -79,7 +79,7 @@ describe("what Kit's changes make the project read", () => {
   });
 
   it("lists each secret with what it is, in name order", () => {
-    const f = file("src/a.ts", ["+  a(process.env.STRIPE_SECRET_KEY, process.env.PROMPTPAY_SHOP_ID);"]);
+    const f = file("src/a.ts", ["+  a(process.env.STRIPE_SECRET_KEY, process.env.PROMPTPAY_ID);"]);
     expect(needsOf(reads(f))).toEqual([SHOP, STRIPE]);
   });
 });
@@ -93,25 +93,25 @@ describe("what a preview runs with", () => {
   });
 
   it("is the owner's value for the secret the owner added, and a sample for the rest", () => {
-    const env = previewEnv([SHOP, STRIPE], { PROMPTPAY_SHOP_ID: "0899999999" });
-    expect(env.find((s) => s.name === "PROMPTPAY_SHOP_ID")).toMatchObject({ value: "0899999999", sample: false });
+    const env = previewEnv([SHOP, STRIPE], { PROMPTPAY_ID: "0899999999" });
+    expect(env.find((s) => s.name === "PROMPTPAY_ID")).toMatchObject({ value: "0899999999", sample: false });
     expect(env.find((s) => s.name === "STRIPE_SECRET_KEY")).toMatchObject({ value: SAMPLES.key, sample: true });
   });
 
   it("never takes a real secret from anywhere the owner did not add it: not this computer's environment", () => {
-    const was = process.env.PROMPTPAY_SHOP_ID;
-    process.env.PROMPTPAY_SHOP_ID = "0812345678";
+    const was = process.env.PROMPTPAY_ID;
+    process.env.PROMPTPAY_ID = "0812345678";
     try {
       expect(previewEnv([SHOP])[0]).toMatchObject({ value: SAMPLES.shop_id, sample: true });
     } finally {
-      if (was === undefined) delete process.env.PROMPTPAY_SHOP_ID;
-      else process.env.PROMPTPAY_SHOP_ID = was;
+      if (was === undefined) delete process.env.PROMPTPAY_ID;
+      else process.env.PROMPTPAY_ID = was;
     }
   });
 
   it("does not count an empty value as one the owner added, nor a value for a secret the project does not read", () => {
-    expect(previewEnv([SHOP], { PROMPTPAY_SHOP_ID: "" })[0].sample).toBe(true);
-    expect(previewEnv([SHOP], { PROMPTPAY_SHOP_ID: "   " })[0].sample).toBe(true);
+    expect(previewEnv([SHOP], { PROMPTPAY_ID: "" })[0].sample).toBe(true);
+    expect(previewEnv([SHOP], { PROMPTPAY_ID: "   " })[0].sample).toBe(true);
     expect(previewEnv([SHOP], { OTHER_KEY: "x" })).toHaveLength(1);
   });
 
@@ -122,20 +122,20 @@ describe("what a preview runs with", () => {
 
   it("lists the secrets still on a sample, and none once the owner added each", () => {
     expect(onSample([SHOP, STRIPE], { STRIPE_SECRET_KEY: "k" })).toEqual([SHOP]);
-    expect(onSample([SHOP], { PROMPTPAY_SHOP_ID: "0899999999" })).toEqual([]);
+    expect(onSample([SHOP], { PROMPTPAY_ID: "0899999999" })).toEqual([]);
     expect(onSample([])).toEqual([]);
   });
 });
 
 describe("what each session's changes need", () => {
   it("is kept per session, and counted again with each change", () => {
-    noteReads("agent:s1", [file("src/checkout.tsx", ["+  qr(process.env.PROMPTPAY_SHOP_ID);"])]);
+    noteReads("agent:s1", [file("src/checkout.tsx", ["+  qr(process.env.PROMPTPAY_ID);"])]);
     noteReads("agent:s2", [file("src/a.ts", ["+  k(process.env.STRIPE_SECRET_KEY);"])]);
     expect(sessionsWithNeeds()).toEqual([
       { chat: "agent:s1", needs: [SHOP] },
       { chat: "agent:s2", needs: [STRIPE] },
     ]);
-    noteReads("agent:s1", [file("src/checkout.tsx", ["-  qr(process.env.PROMPTPAY_SHOP_ID);"])]);
+    noteReads("agent:s1", [file("src/checkout.tsx", ["-  qr(process.env.PROMPTPAY_ID);"])]);
     expect(sessionsWithNeeds()).toEqual([{ chat: "agent:s2", needs: [STRIPE] }]);
   });
 
@@ -145,7 +145,7 @@ describe("what each session's changes need", () => {
   });
 
   it("is what one session's changes read, once each in name order, and nothing of another session's", () => {
-    noteReads("agent:s1", [file("src/checkout.tsx", ["+  qr(process.env.PROMPTPAY_SHOP_ID);", "+  s(process.env.STRIPE_SECRET_KEY);"])]);
+    noteReads("agent:s1", [file("src/checkout.tsx", ["+  qr(process.env.PROMPTPAY_ID);", "+  s(process.env.STRIPE_SECRET_KEY);"])]);
     noteReads("agent:s2", [file("src/a.ts", ["+  k(process.env.OTHER_API_KEY);"])]);
     expect(needsOfChat("agent:s1")).toEqual([SHOP, STRIPE]);
     expect(needsOfChat("agent:s2")).toEqual([{ name: "OTHER_API_KEY", kind: "key" }]);
@@ -153,15 +153,15 @@ describe("what each session's changes need", () => {
     expect(needsOfChat("agent:s3")).toEqual([]);
     expect(needsOfChat("")).toEqual([]);
     // it follows the changes, as the list of every session does
-    noteReads("agent:s1", [file("src/checkout.tsx", ["-  qr(process.env.PROMPTPAY_SHOP_ID);"])]);
+    noteReads("agent:s1", [file("src/checkout.tsx", ["-  qr(process.env.PROMPTPAY_ID);"])]);
     expect(needsOfChat("agent:s1")).toEqual([STRIPE]);
   });
 });
 
 describe("what a project's sessions need", () => {
   const list = [
-    { id: "s1", cwd: "/Users/fon/baanmali-preorder" },
-    { id: "s2", cwd: "/Users/fon/baanmali-preorder/" },
+    { id: "s1", cwd: "/Users/fon/northlight-portal" },
+    { id: "s2", cwd: "/Users/fon/northlight-portal/" },
     { id: "s3", cwd: "/Users/fon/storefront" },
   ];
 
@@ -171,13 +171,13 @@ describe("what a project's sessions need", () => {
       { chat: "agent:s1", needs: [SHOP] },
       { chat: "agent:s3", needs: [{ name: "OTHER_TOKEN", kind: "key" as const }] },
     ];
-    expect(needsOfProject("/Users/fon/baanmali-preorder", found, list)).toEqual([SHOP, STRIPE]);
+    expect(needsOfProject("/Users/fon/northlight-portal", found, list)).toEqual([SHOP, STRIPE]);
     expect(needsOfProject("/Users/fon/storefront", found, list)).toEqual([{ name: "OTHER_TOKEN", kind: "key" }]);
   });
 
   it("is nothing for a session that is gone, a chat that is not a session's, or another folder", () => {
     const found = [{ chat: "agent:s9", needs: [SHOP] }, { chat: "kami", needs: [SHOP] }];
-    expect(needsOfProject("/Users/fon/baanmali-preorder", found, list)).toEqual([]);
+    expect(needsOfProject("/Users/fon/northlight-portal", found, list)).toEqual([]);
     expect(needsOfProject("/Users/fon/elsewhere", [{ chat: "agent:s1", needs: [SHOP] }], list)).toEqual([]);
   });
 });
@@ -185,8 +185,8 @@ describe("what a project's sessions need", () => {
 describe("the words, from the canvas", () => {
   it("say what the canvas says, in English", () => {
     expect(t("kit.sample.tag")).toBe("Sample");
-    expect(t("kit.sample.shop_id")).toBe("The preview has no shop ID yet, so the QR code is a sample.");
-    expect(t("kit.sample.add.shop_id")).toBe("Add the shop ID");
+    expect(t("kit.sample.shop_id")).toBe("The preview has no merchant ID yet, so the QR code is a sample.");
+    expect(t("kit.sample.add.shop_id")).toBe("Add the merchant ID");
   });
 
   it("say that the vault comes later, and that a test payment cannot reach the owner's account", () => {

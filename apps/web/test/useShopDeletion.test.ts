@@ -6,7 +6,7 @@ describe("deletions that did not finish", () => {
   const gone = (tenant: string, name: string): Shop =>
     ({ tenant, name, ownerName: "", consent: false, deleting: { shopRecord: false } });
 
-  it("shows the console's own first, then each the list reports for a shop that cannot be opened, once", () => {
+  it("shows the console's own first, then each the list reports for a workspace that cannot be opened, once", () => {
     const own = { tenant: "a", name: "A", partial: true, tries: 2, error: new ApiError(500, "wipe_incomplete") };
     const shops: Shop[] = [
       gone("a", "A"),
@@ -23,7 +23,7 @@ describe("deletions that did not finish", () => {
     expect(unfinishedDeletions({ gone: new Set(), unfinished: [] }, null)).toEqual([]);
   });
 
-  it("reads a shop as deleting by the list's word or by the owner's yes that has not finished", () => {
+  it("reads a workspace as deleting by the list's word or by the owner's yes that has not finished", () => {
     const shop: Shop = { tenant: "c", name: "C", ownerName: "Dao", consent: false };
     expect(isDeleting(shop)).toBe(false);
     expect(isDeleting({ ...shop, deleting: { shopRecord: true } })).toBe(true);
@@ -36,7 +36,7 @@ describe("deletions that did not finish", () => {
 });
 
 describe("what a failed deletion's answer means", () => {
-  it("reads a shop the API has deleted as gone, as the API and the practice fake both say it", () => {
+  it("reads a workspace the API has deleted as gone, as the API and the practice fake both say it", () => {
     expect(classifyDeleteError(new ApiError(404, "tenant_deleted"))).toBe("gone");
     expect(classifyDeleteError(new ApiError(404, "tenant_deleted", undefined,
       { deletedAt: "2026-11-23T03:00:00Z", deletedBy: null }))).toBe("gone");
@@ -67,11 +67,11 @@ describe("what a failed deletion's answer means", () => {
 });
 
 describe("the typed name that confirms a deletion", () => {
-  it("must be the shop's name, with the same capitals and every space", () => {
-    expect(confirmsShopName("Baan Mali", "Baan Mali")).toBe(true);
-    expect(confirmsShopName("ร้านบ้านมะลิ", "ร้านบ้านมะลิ")).toBe(true);
-    for (const nearly of ["Baan Mal", "baan mali", "Baan Mali ", " Baan Mali", "Baan  Mali", ""]) {
-      expect(confirmsShopName(nearly, "Baan Mali"), nearly).toBe(false);
+  it("must be the workspace's name, with the same capitals and every space", () => {
+    expect(confirmsShopName("Northlight Studio", "Northlight Studio")).toBe(true);
+    expect(confirmsShopName("สตูดิโอนอร์ทไลท์", "สตูดิโอนอร์ทไลท์")).toBe(true);
+    for (const nearly of ["Baan Mal", "baan mali", "Northlight Studio ", " Northlight Studio", "Baan  Mali", ""]) {
+      expect(confirmsShopName(nearly, "Northlight Studio"), nearly).toBe(false);
     }
   });
 

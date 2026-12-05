@@ -53,7 +53,7 @@ describe.each(OTHER_LANGUAGES)("a visitor whose browser is set to %s", (locale) 
     speak(locale);
     const s = deleteStrings(locale);
     renderWithApi(<DeletePage token="del_abc" />, stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()) }));
-    const card = await screen.findByRole("article", { name: s.title("Baan Mali") });
+    const card = await screen.findByRole("article", { name: s.title("Northlight Studio") });
     expect(within(card).getByText(s.goesMessages(7))).toBeTruthy();
     expect(screen.getByRole("button", { name: s.deleteAll })).toBeTruthy();
     expect(screen.getByRole("button", { name: s.keep })).toBeTruthy();
@@ -92,7 +92,7 @@ describe.each(OTHER_LANGUAGES)("a visitor whose browser is set to %s", (locale) 
     expect(screen.getByRole("article", { name: s.openingTitle })).toBeTruthy();
     expect(screen.getByRole("link", { name: s.useBrowser }).getAttribute("href")).toBe("/app/");
     expect(document.title).toBe(s.tabOpening(DEMO_CHAT));
-    expect(document.title).toContain("October launch plan");
+    expect(document.title).toContain("December client update");
     expect(document.documentElement.lang).toBe(LINK_LANG_TAG[locale]);
   });
 

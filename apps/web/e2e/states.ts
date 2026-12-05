@@ -56,7 +56,7 @@ async function signIn(page: Page, code = CODE): Promise<void> {
 }
 
 /// Signed in to the owner's app, on one of its tabs.
-async function appTab(page: Page, tab: "Today" | "Needs you" | "Chat" | "Shops"): Promise<void> {
+async function appTab(page: Page, tab: "Today" | "Needs you" | "Chat" | "Workspaces"): Promise<void> {
   await signIn(page);
   await page.getByRole("heading", { name: /^Good (morning|afternoon|evening), Fon$/ }).waitFor();
   if (tab !== "Today") await page.getByRole("link", { name: tab, exact: true }).tap();
@@ -78,7 +78,7 @@ async function goOffline(page: Page): Promise<void> {
 
 /// The shop's name typed in the deletion page's field, which turns Delete forever on.
 async function typeShopName(page: Page, name: string): Promise<void> {
-  await page.getByLabel("Type the shop's name to confirm").fill(name);
+  await page.getByLabel("Type the workspace's name to confirm").fill(name);
 }
 
 /// Your Mac in practice: a pasted link, Pair, and the pretend Mac's four digits.
@@ -105,7 +105,7 @@ async function macPaired(page: Page): Promise<void> {
 /// One chat open, with its approval and its question.
 async function macChat(page: Page): Promise<void> {
   await macPaired(page);
-  await page.getByRole("button", { name: /October launch plan/ }).tap();
+  await page.getByRole("button", { name: /December client update/ }).tap();
   await page.getByRole("button", { name: "Allow once", exact: true }).waitFor();
 }
 
@@ -114,7 +114,7 @@ export const STATES: PageState[] = [
     page: "approval",
     name: "a reply waits for the owner",
     path: "/approve/demo",
-    shows: "Sends a reply to Khun Ploy on LINE.",
+    shows: "Sends a reply to Ploy on LINE.",
     buttons: ["Approve", "No"],
   },
   {
@@ -122,7 +122,7 @@ export const STATES: PageState[] = [
     name: "the one-time permission step",
     path: "/approve/demo",
     reach: (page) => tap(page, "Approve"),
-    shows: "Allow Manut AI to send messages for Baan Mali on LINE",
+    shows: "Allow Manut AI to send messages for Northlight Studio on LINE",
     buttons: ["Allow and send this reply", "Not now"],
   },
   {
@@ -130,7 +130,7 @@ export const STATES: PageState[] = [
     name: "approved, the send is under way",
     path: "/approve/demo",
     reach: approveAndAllow,
-    shows: "Approved. Sending the reply to Khun Ploy.",
+    shows: "Approved. Sending the reply to Ploy.",
     buttons: [],
   },
   // The phone loses its connection while the ask or the permission step is open: both answers wait, with the reason beside
@@ -163,7 +163,7 @@ export const STATES: PageState[] = [
     name: "approved, and the send failed",
     path: "/approve/demo-failed",
     reach: approveAndAllow,
-    shows: "You approved, but LINE did not accept the reply. Nothing was sent to Khun Nok.",
+    shows: "You approved, but LINE did not accept the reply. Nothing was sent to Nok.",
     buttons: [],
     links: ["Open the app"],
   },
@@ -180,7 +180,7 @@ export const STATES: PageState[] = [
     page: "approval",
     name: "already sent",
     path: "/approve/demo-sent",
-    shows: "Approved. Nam sent the reply to Khun Mai.",
+    shows: "Approved. Nam sent the reply to Mai.",
     buttons: [],
     links: ["Open the app"],
   },
@@ -188,7 +188,7 @@ export const STATES: PageState[] = [
     page: "approval",
     name: "already declined",
     path: "/approve/demo-declined",
-    shows: "You said no. Nothing was sent to Khun Fah.",
+    shows: "You said no. Nothing was sent to Fah.",
     buttons: [],
     links: ["Open the app"],
   },
@@ -225,10 +225,10 @@ export const STATES: PageState[] = [
   },
   {
     page: "approval",
-    name: "the permission step, for a shop with a long Thai name",
+    name: "the permission step, for a workspace with a long Thai name",
     path: "/approve/demo-long-thai",
     reach: (page) => tap(page, "Approve"),
-    shows: "Allow Manut AI to send messages for ร้านเทียนหอมและน้ำมันหอมระเหยบ้านสวนมะลิ",
+    shows: "Allow Manut AI to send messages for สตูดิโอออกแบบนอร์ทไลท์และบริการถ่ายภาพแบรนด์ สาขาเชียงใหม่ ถนนนิมมานเหมินท์",
     buttons: ["Allow and send this reply", "Not now"],
   },
   {
@@ -252,7 +252,7 @@ export const STATES: PageState[] = [
     name: "the permission step, with a long link in the reply",
     path: "/approve/demo-long-link",
     reach: (page) => tap(page, "Approve"),
-    shows: "Allow Manut AI to send messages for Baan Suan Mali Natural Candles and Essential Oils, Chiang Mai",
+    shows: "Allow Manut AI to send messages for Northlight Design and Brand Photography Studio, Chiang Mai",
     buttons: ["Allow and send this reply", "Not now"],
   },
   {
@@ -282,17 +282,17 @@ export const STATES: PageState[] = [
   },
   {
     page: "deletion",
-    name: "the shop's data waits for the owner",
+    name: "the workspace's data waits for the owner",
     path: "/delete/demo-delete",
-    shows: "Delete everything Manut AI stores for Khao Soi Nimman?",
+    shows: "Delete everything Manut AI stores for Noi Photography?",
     buttons: ["Delete forever", "Keep it"],
   },
   // The name typed, so Delete forever is on; and the phone offline, so both answers wait.
   {
     page: "deletion",
-    name: "the shop's name is typed and Delete forever is on",
+    name: "the workspace's name is typed and Delete forever is on",
     path: "/delete/demo-delete",
-    reach: (page) => typeShopName(page, "Khao Soi Nimman"),
+    reach: (page) => typeShopName(page, "Noi Photography"),
     shows: "The name matches. Delete forever is on.",
     buttons: ["Delete forever", "Keep it"],
   },
@@ -312,14 +312,14 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "being deleted",
     path: "/delete/demo-delete-deleting",
-    shows: "Deleting Khao Soi Nimman's data…",
+    shows: "Deleting Noi Photography's data…",
     buttons: [],
   },
   {
     page: "deletion",
     name: "already deleted",
     path: "/delete/demo-delete-done",
-    shows: "Done. Khao Soi Nimman's data is deleted.",
+    shows: "Done. Noi Photography's data is deleted.",
     buttons: [],
   },
   {
@@ -353,7 +353,7 @@ export const STATES: PageState[] = [
   // A shop with a long Thai name, whose counts run to the millions.
   {
     page: "deletion",
-    name: "a shop with a long Thai name waits for the owner",
+    name: "a workspace with a long Thai name waits for the owner",
     path: "/delete/demo-delete-long",
     shows: "Delete everything Manut AI stores for ร้านขนมไทยโบราณและเครื่องแกงสดบ้านคุณยายสมศรี",
     buttons: ["Delete forever", "Keep it"],
@@ -375,14 +375,14 @@ export const STATES: PageState[] = [
     buttons: ["Try again"],
   },
   // The page an invite link opens: signing in with a code sent by email, then the invite's answer. Every demo link names
-  // Khao Soi Nimman and answers as its name says whoever signs in; the sign-in-off link stands for every real
+  // Noi Photography and answers as its name says whoever signs in; the sign-in-off link stands for every real
   // environment today.
   {
     page: "join",
     name: "an invite asks the person to sign in",
     path: "/join/demo-join",
     reach: typeAddress,
-    shows: "You've been invited to help with a shop on Manut AI",
+    shows: "You've been invited to help with a workspace on Manut AI",
     buttons: ["Send code"],
   },
   {
@@ -395,10 +395,10 @@ export const STATES: PageState[] = [
   },
   {
     page: "join",
-    name: "joined the shop",
+    name: "joined the workspace",
     path: "/join/demo-join",
     reach: signIn,
-    shows: "You've joined Khao Soi Nimman.",
+    shows: "You've joined Noi Photography.",
     buttons: [],
     links: ["Continue in the browser"],
   },
@@ -407,7 +407,7 @@ export const STATES: PageState[] = [
     name: "the invite is for another email",
     path: "/join/demo-join-wrong",
     reach: signIn,
-    shows: "This invite to Khao Soi Nimman is for another email address",
+    shows: "This invite to Noi Photography is for another email address",
     buttons: ["Switch account"],
   },
   {
@@ -415,7 +415,7 @@ export const STATES: PageState[] = [
     name: "the invite is for a LINE account",
     path: "/join/demo-join-line",
     reach: signIn,
-    shows: "This invite to Khao Soi Nimman is for a LINE account",
+    shows: "This invite to Noi Photography is for a LINE account",
     buttons: ["Switch account"],
   },
   {
@@ -576,7 +576,7 @@ export const STATES: PageState[] = [
     links: ["Go to my chats"],
   },
   // The owner's web app, which a person adds to their home screen: signing in, then Today, Needs you across a shop they
-  // own and one they help at, the answers, Chat and their shops. Practice's person owns Baan Mali and helps at Khao Soi
+  // own and one they help at, the answers, Chat and their shops. Practice's person owns Northlight Studio and helps at Noi Photo
   // Nimman; the sign-in-off link stands for every real environment today.
   {
     page: "app",
@@ -604,10 +604,10 @@ export const STATES: PageState[] = [
   },
   {
     page: "app",
-    name: "needs you, in a shop the person owns and one they help at",
+    name: "needs you, in a workspace the person owns and one they help at",
     path: "/app/",
     reach: (page) => appTab(page, "Needs you"),
-    shows: "Only the owner can approve changes to the shop's own records. It waits for Lek.",
+    shows: "Only the owner can approve changes to the workspace's own records. It waits for Lek.",
     buttons: ["Approve", "Decline"],
   },
   {
@@ -649,9 +649,9 @@ export const STATES: PageState[] = [
   },
   {
     page: "app",
-    name: "the person's shops",
+    name: "the person's workspaces",
     path: "/app/",
-    reach: (page) => appTab(page, "Shops"),
+    reach: (page) => appTab(page, "Workspaces"),
     shows: "You help Lek",
     buttons: ["Sign out"],
   },
@@ -771,7 +771,7 @@ export const STATES: PageState[] = [
     name: "your Mac: a chat with an approval and a question",
     path: "/app/#mac",
     reach: macChat,
-    shows: "Send a LINE broadcast",
+    shows: "Send an email to all clients",
     buttons: ["Allow once", "No", "Send answer", "Stop"],
   },
   {

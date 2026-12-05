@@ -25,17 +25,17 @@ beforeEach(() => {
 });
 
 const SHOPS: Shop[] = [
-  { tenant: "t1", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
-  { tenant: "t2", name: "Sabai Tea", ownerName: "Dao", consent: false },
+  { tenant: "t1", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
+  { tenant: "t2", name: "Willow Tutoring", ownerName: "Dao", consent: false },
 ];
 
-const SIGN_INS = "Baan Mali's site sign-ins";
-const OUTPOSTS = "Baan Mali's outposts";
+const SIGN_INS = "Northlight Studio's site sign-ins";
+const OUTPOSTS = "Northlight Studio's outposts";
 const CREDENTIAL = `mo1_${"Zq9".repeat(14)}Q`;
 
 function signIn(overrides: Partial<SignIn> = {}): SignIn {
   return {
-    id: "si-shopee", site: "Shopee Seller Centre", origins: ["https://seller.shopee.co.th"], username: "baanmali",
+    id: "si-shopee", site: "Project board", origins: ["https://board.example"], username: "northlight",
     members: ["nam", "pim"], state: "working", passwordSet: true, passwordSetAt: "2026-11-22T09:30:00.000Z", brokenAt: null,
     brokenBy: null, lastUsedAt: "2026-11-22T08:42:00.000Z", lastUsedBy: "nam", createdAt: "2026-11-14T03:00:00.000Z", ...overrides,
   };
@@ -43,7 +43,7 @@ function signIn(overrides: Partial<SignIn> = {}): SignIn {
 
 const SHOPEE = signIn();
 const CARRIER = signIn({
-  id: "si-carrier", site: "Carrier portal", origins: ["https://portal.carrier.example"], members: ["nam"], state: "broken",
+  id: "si-carrier", site: "Accounting portal", origins: ["https://books.example"], members: ["nam"], state: "broken",
   passwordSetAt: "2026-11-20T03:00:00.000Z", brokenAt: "2026-11-23T01:00:00.000Z", brokenBy: "nam",
   lastUsedAt: "2026-11-23T00:59:00.000Z",
 });
@@ -101,30 +101,30 @@ function ask(button: string, dialog: string) {
   return screen.getByRole("dialog", { name: dialog });
 }
 
-const REMOVE_SIGN_IN = "Remove the sign-in to Shopee Seller Centre as baanmali?";
+const REMOVE_SIGN_IN = "Remove the sign-in to Project board as northlight?";
 const REMOVE_OUTPOST = "Remove Fon's MacBook?";
 const GIVE_CREDENTIAL = "Give Fon's MacBook a new credential?";
-const WHO = "Who may use Shopee Seller Centre?";
+const WHO = "Who may use Project board?";
 
-describe("the Connections page, reading a shop's vault", () => {
-  it("shows a skeleton for each list while it reads, and then the sign-ins and outposts of the chosen shop", async () => {
+describe("the Connections page, reading a workspace's vault", () => {
+  it("shows a skeleton for each list while it reads, and then the sign-ins and outposts of the chosen workspace", async () => {
     const signIns = deferred<SignIn[]>();
     const outposts = deferred<Outpost[]>();
     const { calls } = renderPage({ listSignIns: () => signIns.promise, listOutposts: () => outposts.promise });
 
     expect(screen.getByRole("heading", { level: 1, name: "Connections" })).toBeTruthy();
-    expect(screen.getByLabelText("Loading the shop's sign-ins")).toBeTruthy();
-    expect(screen.getByLabelText("Loading the shop's outposts")).toBeTruthy();
+    expect(screen.getByLabelText("Loading the workspace's sign-ins")).toBeTruthy();
+    expect(screen.getByLabelText("Loading the workspace's outposts")).toBeTruthy();
     expect(calls.listSignIns).toHaveBeenCalledWith("t1");
     expect(calls.listOutposts).toHaveBeenCalledWith("t1");
 
     // One list can arrive before the other, and neither waits for the other.
     outposts.resolve([MAC]);
     await screen.findByRole("list", { name: OUTPOSTS });
-    expect(screen.getByLabelText("Loading the shop's sign-ins")).toBeTruthy();
+    expect(screen.getByLabelText("Loading the workspace's sign-ins")).toBeTruthy();
     signIns.resolve([SHOPEE]);
     await screen.findByRole("list", { name: SIGN_INS });
-    expect(screen.queryByLabelText(/^Loading the shop's/)).toBeNull();
+    expect(screen.queryByLabelText(/^Loading the workspace's/)).toBeNull();
     expect(calls.listSignIns).toHaveBeenCalledTimes(1);
     expect(calls.listOutposts).toHaveBeenCalledTimes(1);
   });
@@ -133,15 +133,15 @@ describe("the Connections page, reading a shop's vault", () => {
     const { container } = renderPage();
     await screen.findByRole("list", { name: SIGN_INS });
     expect(screen.getByText("To add a sign-in or give one a new password, the owner types it in their own app, under Customize › Connections. This console never takes a password.")).toBeTruthy();
-    expect(screen.getByText("Which sites this shop's team can sign in to, and which machines run its browser. No password is ever shown here: the API never answers one. An outpost's credential is shown once, when you give it a new one.")).toBeTruthy();
+    expect(screen.getByText("Which sites this workspace's team can sign in to, and which machines run its browser. No password is ever shown here: the API never answers one. An outpost's credential is shown once, when you give it a new one.")).toBeTruthy();
     // No field to type one in, and nothing to add a sign-in with: the one control that is not a button is the shop picker.
     expect(container.querySelector("input, textarea")).toBeNull();
     expect(container.querySelectorAll("select")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: /add|password/i })).toBeNull();
     expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual([
       "Refresh",
-      "Change who may use Shopee Seller Centre", "Remove the sign-in to Shopee Seller Centre",
-      "Change who may use Carrier portal", "Remove the sign-in to Carrier portal",
+      "Change who may use Project board", "Remove the sign-in to Project board",
+      "Change who may use Accounting portal", "Remove the sign-in to Accounting portal",
       "New credential for Fon's MacBook", "Remove the outpost Fon's MacBook",
       "New credential for Cloud outpost", "Remove the outpost Cloud outpost",
     ]);
@@ -150,9 +150,9 @@ describe("the Connections page, reading a shop's vault", () => {
   it("lists a sign-in that works: its site, account, addresses, who may use it, when it was last used and its password's age", async () => {
     renderPage();
     await screen.findByRole("list", { name: SIGN_INS });
-    const row = rowWith(SIGN_INS, "Shopee Seller Centre");
-    expect(within(row).getByText("Account baanmali")).toBeTruthy();
-    expect(within(row).getByText("Signs in only at https://seller.shopee.co.th.")).toBeTruthy();
+    const row = rowWith(SIGN_INS, "Project board");
+    expect(within(row).getByText("Account northlight")).toBeTruthy();
+    expect(within(row).getByText("Signs in only at https://board.example.")).toBeTruthy();
     expect(within(row).getByText("May be used by Nam and Pim.")).toBeTruthy();
     expect(within(row).getByText("Working")).toBeTruthy();
     expect(within(row).getByText("Last used by Nam on 22 November at 15:42.")).toBeTruthy();
@@ -163,15 +163,15 @@ describe("the Connections page, reading a shop's vault", () => {
   it("says a sign-in is broken, by whom and when, and that only the owner can mend it with a new password", async () => {
     renderPage();
     await screen.findByRole("list", { name: SIGN_INS });
-    const row = rowWith(SIGN_INS, "Carrier portal");
+    const row = rowWith(SIGN_INS, "Accounting portal");
     expect(within(row).getByText("Broken")).toBeTruthy();
     expect(within(row).getByText("The site refused the saved password at 08:00, as Nam reported. It works again once the owner gives a new password in their own app."))
       .toBeTruthy();
     expect(within(row).getByText("Last used by Nam at 07:59.")).toBeTruthy();
     expect(within(row).getByText("Password set on 20 November at 10:00.")).toBeTruthy();
-    expect(within(section("Site sign-ins for Baan Mali")).getByText("2 sign-ins, 1 broken")).toBeTruthy();
+    expect(within(section("Site sign-ins for Northlight Studio")).getByText("2 sign-ins, 1 broken")).toBeTruthy();
     // The working one says nothing of the kind.
-    expect(within(rowWith(SIGN_INS, "Shopee Seller Centre")).queryByText("Broken")).toBeNull();
+    expect(within(rowWith(SIGN_INS, "Project board")).queryByText("Broken")).toBeNull();
   });
 
   it("says a sign-in that was never used, and one whose break was reported by no member or at no time the API gave", async () => {
@@ -180,7 +180,7 @@ describe("the Connections page, reading a shop's vault", () => {
       signIn({ id: "si-odd", site: "Odd portal", state: "broken", brokenAt: null, brokenBy: null }),
     ] });
     await screen.findByRole("list", { name: SIGN_INS });
-    expect(within(rowWith(SIGN_INS, "Shopee Seller Centre")).getByText("Never used.")).toBeTruthy();
+    expect(within(rowWith(SIGN_INS, "Project board")).getByText("Never used.")).toBeTruthy();
     expect(within(rowWith(SIGN_INS, "Odd portal")).getByText("The site refused the saved password. It works again once the owner gives a new password in their own app."))
       .toBeTruthy();
   });
@@ -201,7 +201,7 @@ describe("the Connections page, reading a shop's vault", () => {
     expect(within(cloud).getByText("It has not sent a heartbeat yet.")).toBeTruthy();
     expect(within(cloud).getByText("Work for it waits until it wakes.")).toBeTruthy();
     expect(within(cloud).getByText("Registered on 14 November at 10:00.")).toBeTruthy();
-    expect(within(section("Outposts for Baan Mali")).getByText("2 outposts, 1 online")).toBeTruthy();
+    expect(within(section("Outposts for Northlight Studio")).getByText("2 outposts, 1 online")).toBeTruthy();
   });
 
   it("says when an outpost last beat before it went to sleep, on the day it did", async () => {
@@ -211,7 +211,7 @@ describe("the Connections page, reading a shop's vault", () => {
     expect(within(row).getByText("Asleep")).toBeTruthy();
     expect(within(row).getByText("Last heartbeat on 22 November at 20:05.")).toBeTruthy();
     expect(within(row).getByText("Work for it waits until it wakes.")).toBeTruthy();
-    expect(within(section("Outposts for Baan Mali")).getByText("1 outpost, 0 online")).toBeTruthy();
+    expect(within(section("Outposts for Northlight Studio")).getByText("1 outpost, 0 online")).toBeTruthy();
   });
 
   it("never shows a password, a seal or a credential, even if an answer carried one", async () => {
@@ -232,7 +232,7 @@ describe("the Connections page, reading a shop's vault", () => {
       listOutposts: async () => [outpost({ kind: "edge" as never, status: "dozing" as never })],
     });
     await screen.findByRole("list", { name: SIGN_INS });
-    const row = rowWith(SIGN_INS, "Shopee Seller Centre");
+    const row = rowWith(SIGN_INS, "Project board");
     expect(within(row).getByText("retired")).toBeTruthy();
     expect(within(row).getByText("May be used by Nam and lin.")).toBeTruthy();
     // Nothing is said of a sign-in being broken that the API did not say.
@@ -243,20 +243,20 @@ describe("the Connections page, reading a shop's vault", () => {
     expect(within(mac).queryByText("Work for it waits until it wakes.")).toBeNull();
   });
 
-  it("says a shop has no sign-ins and no outposts, and where they come from, never an empty box", async () => {
+  it("says a workspace has no sign-ins and no outposts, and where they come from, never an empty box", async () => {
     renderPage({ listSignIns: async () => [], listOutposts: async () => [] });
     expect(await screen.findByText("No site sign-ins yet. The owner adds one in their own app, under Customize › Connections.")).toBeTruthy();
     expect(screen.getByText("No outposts yet. The owner's desktop app registers their Mac as one. A cloud outpost is registered by an operator with POST /v1/admin/outposts."))
       .toBeTruthy();
     expect(screen.queryByRole("list", { name: SIGN_INS })).toBeNull();
     expect(screen.queryByRole("list", { name: OUTPOSTS })).toBeNull();
-    expect(within(section("Site sign-ins for Baan Mali")).getByText("0 sign-ins")).toBeTruthy();
-    expect(within(section("Outposts for Baan Mali")).getByText("0 outposts")).toBeTruthy();
+    expect(within(section("Site sign-ins for Northlight Studio")).getByText("0 sign-ins")).toBeTruthy();
+    expect(within(section("Outposts for Northlight Studio")).getByText("0 outposts")).toBeTruthy();
   });
 
-  it("says there are no shops when there are none, and that it is loading while the shops are", () => {
+  it("says there are no workspaces when there are none, and that it is loading while the workspaces are", () => {
     const first = renderPage({}, { shops: [] });
-    expect(screen.getByText("No shops yet.")).toBeTruthy();
+    expect(screen.getByText("No workspaces yet.")).toBeTruthy();
     expect(first.calls.listSignIns).not.toHaveBeenCalled();
     first.unmount();
     const second = renderPage({}, { shops: null });
@@ -265,33 +265,33 @@ describe("the Connections page, reading a shop's vault", () => {
     expect(second.calls.listOutposts).not.toHaveBeenCalled();
   });
 
-  it("reads the other shop's vault when the shop is changed, and the first shop's lists are never shown under its name", async () => {
+  it("reads the other workspace's vault when the workspace is changed, and the first workspace's lists are never shown under its name", async () => {
     const { calls } = renderPage({
       listSignIns: async (tenant) => (tenant === "t1" ? [SHOPEE] : []),
       listOutposts: async (tenant) => (tenant === "t1" ? [MAC] : []),
     });
     await screen.findByRole("list", { name: SIGN_INS });
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
     expect(await screen.findByText("No site sign-ins yet. The owner adds one in their own app, under Customize › Connections.")).toBeTruthy();
     expect(screen.getByText("No outposts yet. The owner's desktop app registers their Mac as one. A cloud outpost is registered by an operator with POST /v1/admin/outposts."))
       .toBeTruthy();
     expect(calls.listSignIns.mock.calls).toEqual([["t1"], ["t2"]]);
     expect(calls.listOutposts.mock.calls).toEqual([["t1"], ["t2"]]);
-    expect(screen.getByRole("heading", { level: 2, name: "Site sign-ins for Sabai Tea" })).toBeTruthy();
-    expect(screen.queryByText("Shopee Seller Centre")).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Site sign-ins for Willow Tutoring" })).toBeTruthy();
+    expect(screen.queryByText("Project board")).toBeNull();
   });
 
-  it("starts on the shop chosen in the side menu, or the first when none is", async () => {
+  it("starts on the workspace chosen in the side menu, or the first when none is", async () => {
     const first = renderPage({}, { tenant: "t2" });
     await waitFor(() => expect(first.calls.listSignIns).toHaveBeenCalledWith("t2"));
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("t2");
+    expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("t2");
     first.unmount();
     const second = renderPage({}, { tenant: null });
     await waitFor(() => expect(second.calls.listSignIns).toHaveBeenCalledWith("t1"));
   });
 });
 
-describe("what the Connections page says when it cannot read a shop's vault", () => {
+describe("what the Connections page says when it cannot read a workspace's vault", () => {
   it("says which list could not be read, keeps the other, and reads only that one again on Try again", async () => {
     let answer: SignIn[] | ApiError = new ApiError(503, "vault_unavailable");
     const listSignIns = vi.fn(async () => {
@@ -300,12 +300,12 @@ describe("what the Connections page says when it cannot read a shop's vault", ()
     });
     const { calls } = renderPage({ listSignIns });
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("The API could not read this shop's vault, so its sign-ins are not shown. Try again.");
+    expect(alert.textContent).toContain("The API could not read this workspace's vault, so its sign-ins are not shown. Try again.");
     expect(screen.queryByRole("list", { name: SIGN_INS })).toBeNull();
     // The outposts are read, and shown, whatever became of the sign-ins.
     await screen.findByRole("list", { name: OUTPOSTS });
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(within(section("Site sign-ins for Baan Mali")).getByRole("alert")).toBe(alert);
+    expect(within(section("Site sign-ins for Northlight Studio")).getByRole("alert")).toBe(alert);
 
     answer = [SHOPEE];
     fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
@@ -318,9 +318,9 @@ describe("what the Connections page says when it cannot read a shop's vault", ()
   it("says when the outposts could not be read, with the sign-ins still shown", async () => {
     renderPage({ listOutposts: async () => { throw new ApiError(503, "vault_unavailable"); } });
     await screen.findByRole("list", { name: SIGN_INS });
-    const alert = await within(section("Outposts for Baan Mali")).findByRole("alert");
-    expect(alert.textContent).toContain("The API could not read this shop's vault, so its outposts are not shown. Try again.");
-    expect(screen.queryByLabelText("Loading the shop's outposts")).toBeNull();
+    const alert = await within(section("Outposts for Northlight Studio")).findByRole("alert");
+    expect(alert.textContent).toContain("The API could not read this workspace's vault, so its outposts are not shown. Try again.");
+    expect(screen.queryByLabelText("Loading the workspace's outposts")).toBeNull();
   });
 
   it("says when the API cannot be reached, in the console's usual words, in each list", async () => {
@@ -339,7 +339,7 @@ describe("what the Connections page says when it cannot read a shop's vault", ()
     }, { onForget });
     await screen.findByText(/The API refused the operator key/);
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(screen.queryByLabelText(/^Loading the shop's/)).toBeNull();
+    expect(screen.queryByLabelText(/^Loading the workspace's/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Enter another key" }));
     expect(onForget).toHaveBeenCalledTimes(1);
@@ -365,21 +365,21 @@ describe("removing a sign-in", () => {
   it("asks in the sign-in's own row, in words that name what happens, and sends nothing until the operator says yes", async () => {
     const { calls } = renderPage();
     await screen.findByRole("list", { name: SIGN_INS });
-    const dialog = ask("Remove the sign-in to Shopee Seller Centre", REMOVE_SIGN_IN);
-    expect(rowWith(SIGN_INS, "Shopee Seller Centre").contains(dialog)).toBe(true);
-    expect(within(dialog).getByText("The team can no longer sign in to Shopee Seller Centre. Its saved password is deleted from the vault, and a sign-in already asked for and not yet used is refused."))
+    const dialog = ask("Remove the sign-in to Project board", REMOVE_SIGN_IN);
+    expect(rowWith(SIGN_INS, "Project board").contains(dialog)).toBe(true);
+    expect(within(dialog).getByText("The team can no longer sign in to Project board. Its saved password is deleted from the vault, and a sign-in already asked for and not yet used is refused."))
       .toBeTruthy();
     expect(within(dialog).getByText("This cannot be undone. To use it again, the owner adds it again with its password, in their own app."))
       .toBeTruthy();
     expect(calls.removeSignIn).not.toHaveBeenCalled();
     // The other sign-in's row has no question.
-    expect(within(rowWith(SIGN_INS, "Carrier portal")).queryByRole("dialog")).toBeNull();
+    expect(within(rowWith(SIGN_INS, "Accounting portal")).queryByRole("dialog")).toBeNull();
   });
 
   it("sends nothing when the operator keeps it, closes the question, and leaves the list as it was", async () => {
     const { calls } = renderPage();
     await screen.findByRole("list", { name: SIGN_INS });
-    const dialog = ask("Remove the sign-in to Shopee Seller Centre", REMOVE_SIGN_IN);
+    const dialog = ask("Remove the sign-in to Project board", REMOVE_SIGN_IN);
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep it" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(calls.removeSignIn).not.toHaveBeenCalled();
@@ -398,16 +398,16 @@ describe("removing a sign-in", () => {
       },
     });
     await screen.findByRole("list", { name: SIGN_INS });
-    const dialog = ask("Remove the sign-in to Shopee Seller Centre", REMOVE_SIGN_IN);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Shopee Seller Centre" }));
+    const dialog = ask("Remove the sign-in to Project board", REMOVE_SIGN_IN);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Project board" }));
 
-    const said = await within(section("Site sign-ins for Baan Mali")).findByRole("status");
-    expect(said.textContent).toBe("Removed the sign-in to Shopee Seller Centre. The team can no longer sign in there.");
+    const said = await within(section("Site sign-ins for Northlight Studio")).findByRole("status");
+    expect(said.textContent).toBe("Removed the sign-in to Project board. The team can no longer sign in there.");
     expect(calls.removeSignIn).toHaveBeenCalledWith({ tenant: "t1", signInId: "si-shopee" });
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(rowsOf(SIGN_INS)).toHaveLength(1));
-    expect(screen.queryByText("Shopee Seller Centre")).toBeNull();
-    expect(within(section("Site sign-ins for Baan Mali")).getByText("1 sign-in, 1 broken")).toBeTruthy();
+    expect(screen.queryByText("Project board")).toBeNull();
+    expect(within(section("Site sign-ins for Northlight Studio")).getByText("1 sign-in, 1 broken")).toBeTruthy();
     expect(calls.listSignIns).toHaveBeenCalledTimes(2);
     expect(calls.listOutposts).toHaveBeenCalledTimes(1);
   });
@@ -419,8 +419,8 @@ describe("removing a sign-in", () => {
       removeSignIn: async () => { throw new ApiError(404, "sign_in_not_found"); },
     });
     await screen.findByRole("list", { name: SIGN_INS });
-    const dialog = ask("Remove the sign-in to Shopee Seller Centre", REMOVE_SIGN_IN);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Shopee Seller Centre" }));
+    const dialog = ask("Remove the sign-in to Project board", REMOVE_SIGN_IN);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Project board" }));
     await waitFor(() => expect(calls.listSignIns).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(rowsOf(SIGN_INS)).toHaveLength(1));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -435,18 +435,18 @@ describe("removing a sign-in", () => {
     });
     const { calls } = renderPage({ removeSignIn });
     await screen.findByRole("list", { name: SIGN_INS });
-    const dialog = ask("Remove the sign-in to Shopee Seller Centre", REMOVE_SIGN_IN);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Shopee Seller Centre" }));
+    const dialog = ask("Remove the sign-in to Project board", REMOVE_SIGN_IN);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Project board" }));
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("The API could not reach this shop's vault, so nothing may have changed. Press Refresh to check, then try again.");
+      .toBe("The API could not reach this workspace's vault, so nothing may have changed. Press Refresh to check, then try again.");
     // Not read again: the list the page shows is the last it knew, and the operator decides.
     expect(calls.listSignIns).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("dialog", { name: REMOVE_SIGN_IN })).toBeTruthy();
-    expect((within(dialog).getByRole("button", { name: "Remove Shopee Seller Centre" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(dialog).getByRole("button", { name: "Remove Project board" }) as HTMLButtonElement).disabled).toBe(false);
 
     answer = null;
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Shopee Seller Centre" }));
-    expect((await screen.findByRole("status")).textContent).toContain("Removed the sign-in to Shopee Seller Centre.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Project board" }));
+    expect((await screen.findByRole("status")).textContent).toContain("Removed the sign-in to Project board.");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(removeSignIn).toHaveBeenCalledTimes(2);
   });
@@ -461,13 +461,13 @@ describe("changing who may use a sign-in", () => {
   async function open(routes: Routes = {}) {
     const rendered = renderPage(routes);
     await screen.findByRole("list", { name: SIGN_INS });
-    ask("Change who may use Shopee Seller Centre", WHO);
+    ask("Change who may use Project board", WHO);
     return rendered;
   }
 
   it("opens a box for each member the vault may be told, ticked for those who may use it now, and sends nothing", async () => {
     const { calls } = await open();
-    expect(rowWith(SIGN_INS, "Shopee Seller Centre").contains(dialogOf())).toBe(true);
+    expect(rowWith(SIGN_INS, "Project board").contains(dialogOf())).toBe(true);
     expect(within(dialogOf()).getByText("Members who may use it")).toBeTruthy();
     expect(["Nam", "Pim", "Ton", "Kit"].map((name) => box(name).checked)).toEqual([true, true, false, false]);
     expect(within(dialogOf()).getAllByRole("checkbox")).toHaveLength(4);
@@ -481,17 +481,17 @@ describe("changing who may use a sign-in", () => {
   it("says exactly what saving would do as the boxes are ticked, and names the button for it", async () => {
     await open();
     fireEvent.click(box("Ton"));
-    expect(within(dialogOf()).getByText("Ton may use Shopee Seller Centre from now on.")).toBeTruthy();
+    expect(within(dialogOf()).getByText("Ton may use Project board from now on.")).toBeTruthy();
     expect(saveButton().textContent).toBe("Let Nam, Pim and Ton use it");
     expect(saveButton().disabled).toBe(false);
 
     fireEvent.click(box("Pim"));
-    expect(within(dialogOf()).getByText("Ton may use Shopee Seller Centre from now on. Pim can no longer use it, and anything they asked for and have not used yet is refused."))
+    expect(within(dialogOf()).getByText("Ton may use Project board from now on. Pim can no longer use it, and anything they asked for and have not used yet is refused."))
       .toBeTruthy();
     expect(saveButton().textContent).toBe("Let Nam and Ton use it");
 
     fireEvent.click(box("Nam"));
-    expect(within(dialogOf()).getByText("Ton may use Shopee Seller Centre from now on. Nam and Pim can no longer use it, and anything they asked for and have not used yet is refused."))
+    expect(within(dialogOf()).getByText("Ton may use Project board from now on. Nam and Pim can no longer use it, and anything they asked for and have not used yet is refused."))
       .toBeTruthy();
     expect(saveButton().textContent).toBe("Let Ton use it");
 
@@ -520,7 +520,7 @@ describe("changing who may use a sign-in", () => {
     fireEvent.click(within(dialogOf()).getByRole("button", { name: "Keep it as it is" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(calls.setSignInMembers).not.toHaveBeenCalled();
-    ask("Change who may use Shopee Seller Centre", WHO);
+    ask("Change who may use Project board", WHO);
     expect(box("Ton").checked).toBe(false);
     expect(within(dialogOf()).getByText("That is who may use it now.")).toBeTruthy();
   });
@@ -534,8 +534,8 @@ describe("changing who may use a sign-in", () => {
     fireEvent.click(saveButton());
 
     // The notice is what the API said was written, which here is not everything that was ticked.
-    expect((await within(section("Site sign-ins for Baan Mali")).findByRole("status")).textContent)
-      .toBe("Saved. Nam may use Shopee Seller Centre from now on.");
+    expect((await within(section("Site sign-ins for Northlight Studio")).findByRole("status")).textContent)
+      .toBe("Saved. Nam may use Project board from now on.");
     expect(calls.setSignInMembers).toHaveBeenCalledWith({ tenant: "t1", signInId: "si-shopee", members: ["nam", "ton", "kit"] });
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(calls.listSignIns).toHaveBeenCalledTimes(2));
@@ -546,7 +546,7 @@ describe("changing who may use a sign-in", () => {
     const setSignInMembers = vi.fn(async (input: { members: string[] }) => ({ ...SHOPEE, members: input.members }));
     renderPage({ listSignIns: async () => [signIn({ members: ["nam", "lin"] })], setSignInMembers });
     await screen.findByRole("list", { name: SIGN_INS });
-    ask("Change who may use Shopee Seller Centre", WHO);
+    ask("Change who may use Project board", WHO);
     expect(within(dialogOf()).getAllByRole("checkbox").map((one) => (one as HTMLInputElement).labels?.[0]?.textContent)).toEqual([
       "Nam", "Pim", "Ton", "Kit", "lin"]);
     expect(box("lin").checked).toBe(true);
@@ -566,7 +566,7 @@ describe("changing who may use a sign-in", () => {
     await waitFor(() => expect(calls.listSignIns).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    ask("Change who may use Shopee Seller Centre", WHO);
+    ask("Change who may use Project board", WHO);
     fireEvent.click(box("Ton"));
     fireEvent.click(saveButton());
     await waitFor(() => expect(screen.getByRole("alert").textContent)
@@ -582,7 +582,7 @@ describe("removing an outpost", () => {
     await screen.findByRole("list", { name: OUTPOSTS });
     const dialog = ask("Remove the outpost Fon's MacBook", REMOVE_OUTPOST);
     expect(rowWith(OUTPOSTS, "Fon's MacBook").contains(dialog)).toBe(true);
-    expect(within(dialog).getByText("Fon's MacBook stops working for this shop at once: its credential no longer works, and any step waiting for it is refused."))
+    expect(within(dialog).getByText("Fon's MacBook stops working for this workspace at once: its credential no longer works, and any step waiting for it is refused."))
       .toBeTruthy();
     expect(within(dialog).getByText("It must be registered again to work.")).toBeTruthy();
     expect(calls.removeOutpost).not.toHaveBeenCalled();
@@ -605,8 +605,8 @@ describe("removing an outpost", () => {
     const dialog = ask("Remove the outpost Fon's MacBook", REMOVE_OUTPOST);
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove Fon's MacBook" }));
 
-    const said = await within(section("Outposts for Baan Mali")).findByRole("status");
-    expect(said.textContent).toBe("Removed. Fon's MacBook no longer works for Baan Mali. 2 steps waiting for it were refused. 1 sign-in permission it held, not yet used, was cancelled.");
+    const said = await within(section("Outposts for Northlight Studio")).findByRole("status");
+    expect(said.textContent).toBe("Removed. Fon's MacBook no longer works for Northlight Studio. 2 steps waiting for it were refused. 1 sign-in permission it held, not yet used, was cancelled.");
     expect(removeOutpost).toHaveBeenCalledWith({ tenant: "t1", outpostId: "op-mac" });
     await waitFor(() => expect(rowsOf(OUTPOSTS)).toHaveLength(1));
     expect(screen.queryByText("Fon's MacBook")).toBeNull();
@@ -622,10 +622,10 @@ describe("removing an outpost", () => {
     renderPage({ removeOutpost: async () => answers.shift()! });
     await screen.findByRole("list", { name: OUTPOSTS });
     fireEvent.click(within(ask("Remove the outpost Fon's MacBook", REMOVE_OUTPOST)).getByRole("button", { name: "Remove Fon's MacBook" }));
-    expect((await screen.findByRole("status")).textContent).toBe("Removed. Fon's MacBook no longer works for Baan Mali.");
+    expect((await screen.findByRole("status")).textContent).toBe("Removed. Fon's MacBook no longer works for Northlight Studio.");
     fireEvent.click(within(ask("Remove the outpost Cloud outpost", "Remove Cloud outpost?")).getByRole("button", { name: "Remove Cloud outpost" }));
     await waitFor(() => expect(screen.getByRole("status").textContent)
-      .toBe("Removed. Cloud outpost no longer works for Baan Mali. 1 step waiting for it was refused."));
+      .toBe("Removed. Cloud outpost no longer works for Northlight Studio. 1 step waiting for it was refused."));
   });
 
   it("says the outpost is already gone when the API says so, closes the question and reads the list again", async () => {
@@ -711,7 +711,7 @@ describe("giving an outpost a new credential, which is shown once", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
 
     // The list says that a credential was made and that the Mac is asleep, and never says what the credential is.
-    const said = await within(section("Outposts for Baan Mali")).findByRole("status");
+    const said = await within(section("Outposts for Northlight Studio")).findByRole("status");
     expect(said.textContent).toBe("A new credential was made for Fon's MacBook. The old one no longer works.");
     await waitFor(() => expect(within(rowWith(OUTPOSTS, "Fon's MacBook")).getByText("Asleep")).toBeTruthy());
     expect(calls.listOutposts).toHaveBeenCalledTimes(2);
@@ -745,14 +745,14 @@ describe("giving an outpost a new credential, which is shown once", () => {
     expect(screen.getByRole("status").textContent).toBe("A new credential was made for Fon's MacBook. The old one no longer works.");
   });
 
-  it("lets the credential go when the shop is changed, and never shows it under another shop's name", async () => {
+  it("lets the credential go when the workspace is changed, and never shows it under another workspace's name", async () => {
     const { dialog } = await give();
     fireEvent.click(within(dialog).getByRole("button", { name: "Give Fon's MacBook a new credential" }));
     await screen.findByRole("region", { name: CREDENTIAL_BOX });
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
     await waitFor(() => expect(screen.queryByRole("region", { name: CREDENTIAL_BOX })).toBeNull());
     expect(document.body.innerHTML).not.toContain(CREDENTIAL);
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t1" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t1" } });
     await screen.findByRole("list", { name: OUTPOSTS });
     expect(screen.queryByRole("region", { name: CREDENTIAL_BOX })).toBeNull();
     expect(document.body.innerHTML).not.toContain(CREDENTIAL);
@@ -803,7 +803,7 @@ describe("giving an outpost a new credential, which is shown once", () => {
     const { dialog } = await give({ replaceOutpostCredential: async () => { throw new ApiError(503, "vault_unavailable"); } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Give Fon's MacBook a new credential" }));
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("The API could not reach this shop's vault, so nothing may have changed. Press Refresh to check, then try again.");
+      .toBe("The API could not reach this workspace's vault, so nothing may have changed. Press Refresh to check, then try again.");
     expect(screen.queryByRole("region", { name: CREDENTIAL_BOX })).toBeNull();
     expect(screen.getByRole("dialog", { name: GIVE_CREDENTIAL })).toBeTruthy();
   });
@@ -825,8 +825,8 @@ describe("one change at a time", () => {
     const pending = deferred<{ removed: true; signInId: string }>();
     const { calls } = renderPage({ removeSignIn: () => pending.promise });
     await screen.findByRole("list", { name: SIGN_INS });
-    const dialog = ask("Remove the sign-in to Shopee Seller Centre", REMOVE_SIGN_IN);
-    const yes = within(dialog).getByRole("button", { name: "Remove Shopee Seller Centre" }) as HTMLButtonElement;
+    const dialog = ask("Remove the sign-in to Project board", REMOVE_SIGN_IN);
+    const yes = within(dialog).getByRole("button", { name: "Remove Project board" }) as HTMLButtonElement;
     // Two presses in one step, before React has drawn the first one's busy state: the page's own guard has to hold.
     act(() => {
       yes.click();
@@ -863,11 +863,11 @@ describe("one change at a time", () => {
   it("has only one question open at a time: asking another closes the first, and nothing is sent by either", async () => {
     const { calls } = renderPage();
     await screen.findByRole("list", { name: SIGN_INS });
-    ask("Change who may use Shopee Seller Centre", WHO);
+    ask("Change who may use Project board", WHO);
     ask("Remove the outpost Fon's MacBook", REMOVE_OUTPOST);
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.queryByRole("dialog", { name: WHO })).toBeNull();
-    ask("Remove the sign-in to Carrier portal", "Remove the sign-in to Carrier portal as baanmali?");
+    ask("Remove the sign-in to Accounting portal", "Remove the sign-in to Accounting portal as northlight?");
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     for (const call of [calls.setSignInMembers, calls.removeSignIn, calls.removeOutpost, calls.replaceOutpostCredential]) {
       expect(call).not.toHaveBeenCalled();
@@ -885,56 +885,56 @@ describe("the Connections page in the console, over the practice world", () => {
     return api;
   }
 
-  it("opens from the side menu beside Model spend, for the shop chosen there, and going back to a shop leaves it", async () => {
+  it("opens from the side menu beside Model spend, for the workspace chosen there, and going back to a workspace leaves it", async () => {
     practice();
     // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
     const menu = await screen.findByRole("navigation", { name: "Console" });
     const nav = await within(menu).findByRole("button", { name: "Connections" });
     const names = menu.querySelectorAll("button.nav");
     expect([...names].map((button) => button.textContent).slice(0, 8)).toEqual([
-      "Shops", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections"]);
-    await within(menu).findByRole("button", { name: "Baan Mali" });
-    fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
+      "Workspaces", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections"]);
+    await within(menu).findByRole("button", { name: "Northlight Studio" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Willow Tutoring" }));
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { level: 1, name: "Connections" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("shop_sabaitea");
-    // Sabai Tea's vault is empty.
+    expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_sabaitea");
+    // Willow Tutoring's vault is empty.
     expect(await screen.findByText("No site sign-ins yet. The owner adds one in their own app, under Customize › Connections.")).toBeTruthy();
 
-    fireEvent.click(within(menu).getByRole("button", { name: "Baan Mali" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Baan Mali" })).toBeTruthy();
+    fireEvent.click(within(menu).getByRole("button", { name: "Northlight Studio" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Northlight Studio" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
 
-  it("shows Baan Mali's sample vault as the practice world keeps it: a sign-in that works, one that is broken, an outpost online and one asleep", async () => {
+  it("shows Northlight Studio's sample vault as the practice world keeps it: a sign-in that works, one that is broken, an outpost online and one asleep", async () => {
     practice();
     fireEvent.click(await screen.findByRole("button", { name: "Connections" }));
     await screen.findByRole("list", { name: SIGN_INS });
     await screen.findByRole("list", { name: OUTPOSTS });
-    expect(within(rowWith(SIGN_INS, "Shopee Seller Centre")).getByText("Working")).toBeTruthy();
-    const carrier = rowWith(SIGN_INS, "Carrier portal");
+    expect(within(rowWith(SIGN_INS, "Project board")).getByText("Working")).toBeTruthy();
+    const carrier = rowWith(SIGN_INS, "Accounting portal");
     expect(within(carrier).getByText("Broken")).toBeTruthy();
     expect(within(carrier).getByText(/^The site refused the saved password on 21 November at 10:\d\d, as Nam reported\./)).toBeTruthy();
     expect(within(rowWith(OUTPOSTS, "Fon's MacBook")).getByText("Online")).toBeTruthy();
     expect(within(rowWith(OUTPOSTS, "Cloud outpost")).getByText("Asleep")).toBeTruthy();
-    expect(within(section("Site sign-ins for Baan Mali")).getByText("2 sign-ins, 1 broken")).toBeTruthy();
-    expect(within(section("Outposts for Baan Mali")).getByText("2 outposts, 1 online")).toBeTruthy();
+    expect(within(section("Site sign-ins for Northlight Studio")).getByText("2 sign-ins, 1 broken")).toBeTruthy();
+    expect(within(section("Outposts for Northlight Studio")).getByText("2 outposts, 1 online")).toBeTruthy();
   });
 
   it("changes who may use a sign-in in practice, and the list and the audit log say so", async () => {
     const api = practice();
     fireEvent.click(await screen.findByRole("button", { name: "Connections" }));
     await screen.findByRole("list", { name: SIGN_INS });
-    ask("Change who may use Carrier portal", "Who may use Carrier portal?");
-    const dialog = screen.getByRole("dialog", { name: "Who may use Carrier portal?" });
+    ask("Change who may use Accounting portal", "Who may use Accounting portal?");
+    const dialog = screen.getByRole("dialog", { name: "Who may use Accounting portal?" });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Ton" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Let Nam and Ton use it" }));
-    expect((await within(section("Site sign-ins for Baan Mali")).findByRole("status")).textContent)
-      .toBe("Saved. Nam and Ton may use Carrier portal from now on.");
-    await waitFor(() => expect(within(rowWith(SIGN_INS, "Carrier portal")).getByText("May be used by Nam and Ton.")).toBeTruthy());
+    expect((await within(section("Site sign-ins for Northlight Studio")).findByRole("status")).textContent)
+      .toBe("Saved. Nam and Ton may use Accounting portal from now on.");
+    await waitFor(() => expect(within(rowWith(SIGN_INS, "Accounting portal")).getByText("May be used by Nam and Ton.")).toBeTruthy());
     // Still broken: who may use it is all that changed.
-    expect(within(rowWith(SIGN_INS, "Carrier portal")).getByText("Broken")).toBeTruthy();
+    expect(within(rowWith(SIGN_INS, "Accounting portal")).getByText("Broken")).toBeTruthy();
     expect((await api.listAudit("shop_baanmali", { limit: 1 })).entries[0]).toMatchObject({ action: "signin.members_changed",
       actor: { kind: "operator" }, subject: { signInId: "8a1b4c6d-3e52-4f70-b8c9-0d1e2f3a4b5c" } });
   });

@@ -42,7 +42,7 @@ describe("an open request", () => {
 
   it("keeps what the request shows, and only the words this app shows: the operation, where it goes, to whom, and its text", () => {
     const a = decodedOne({ detail: { ...replyDetail(), canary: "CANARY", nested: { token: "CANARY" } } });
-    expect(detailOf(a.record.request)).toEqual({ actionId: "action-1", operationType: "line.message.push", targetResourceId: "bot-user-1", recipient: "U-customer", text: "Your order ships tomorrow morning." });
+    expect(detailOf(a.record.request)).toEqual({ actionId: "action-1", operationType: "line.message.push", targetResourceId: "bot-user-1", recipient: "U-customer", text: "Your files go out tomorrow morning." });
     expect(JSON.stringify(a)).not.toContain("CANARY");
   });
 
@@ -170,7 +170,7 @@ describe("answering", () => {
   });
 });
 
-describe("a shop's listing through the web routes", () => {
+describe("a workspace's listing through the web routes", () => {
   it("reads a list, an ended session, a removal or an unlinking, and anything else as unreadable, never as nothing waiting", () => {
     const listed = readListing({ status: 200, body: { state: "open", approvals: [approvalJson(), "junk"] } });
     expect(listed.ok && listed.approvals.map((a) => a.record.request.id)).toEqual(["action-1"]);

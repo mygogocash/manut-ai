@@ -8,7 +8,7 @@ import { JoinPage } from "../src/join/JoinPage";
 import { deferred, renderWithApi, stubApi } from "./helpers";
 
 const TOKEN = "inv1.cGlsb3Q6YmFhbi1tYWxp.4f2a9c0e";
-const SHOP = { id: "pilot:baan-mali", name: "Baan Mali", ownerName: "Fon" };
+const SHOP = { id: "pilot:baan-mali", name: "Northlight Studio", ownerName: "Fon" };
 const JOINED = {
   answer: "joined" as const,
   shop: SHOP,
@@ -96,8 +96,8 @@ describe("the join page, against the real client", () => {
     const { api, seen } = scripted([{ status: 200, body: JOINED }]);
     openJoin(api);
 
-    expect(screen.getByRole("heading", { name: "You've been invited to help with a shop on Manut AI" })).toBeTruthy();
-    expect(screen.getByText("Sign in with the email address the invite was sent to. Then you'll see whose shop it is."))
+    expect(screen.getByRole("heading", { name: "You've been invited to help with a workspace on Manut AI" })).toBeTruthy();
+    expect(screen.getByText("Sign in with the email address the invite was sent to. Then you'll see whose workspace it is."))
       .toBeTruthy();
     const email = screen.getByLabelText("Email");
     expect([email.getAttribute("type"), email.getAttribute("autocomplete")]).toEqual(["email", "email"]);
@@ -105,21 +105,21 @@ describe("the join page, against the real client", () => {
     expect(send.disabled).toBe(true);
     fireEvent.change(email, { target: { value: "mint@" } });
     expect(send.disabled).toBe(true);
-    fireEvent.change(email, { target: { value: " Mint@BaanMali.example " } });
+    fireEvent.change(email, { target: { value: " Mint@northlight.example " } });
     expect(send.disabled).toBe(false);
     fireEvent.click(send);
 
-    expect(await screen.findByText("We sent a code to m•••@baanmali.example. It works for 10 minutes.")).toBeTruthy();
+    expect(await screen.findByText("We sent a code to m•••@northlight.example. It works for 10 minutes.")).toBeTruthy();
     const box = screen.getByLabelText("6-digit code");
     expect([box.getAttribute("autocomplete"), box.getAttribute("inputmode")]).toEqual(["one-time-code", "numeric"]);
     expect(screen.getByText("You can ask for a new code in 1:00.")).toBeTruthy();
     // A pasted line holds the code; its sixth digit signs in with no extra press.
     fireEvent.change(box, { target: { value: "Your code is 246 810." } });
 
-    expect(await screen.findByRole("heading", { name: "You've joined Baan Mali." })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "You've joined Northlight Studio." })).toBeTruthy();
     expect(screen.getByText("Fon invited you to help. You can approve messages and replies to customers. Money, public posts and everything else still wait for Fon."))
       .toBeTruthy();
-    expect(screen.getByText("Open Manut AI on a Mac and sign in with mint@baanmali.example. Baan Mali is listed there, ready to open."))
+    expect(screen.getByText("Open Manut AI on a Mac and sign in with mint@northlight.example. Northlight Studio is listed there, ready to open."))
       .toBeTruthy();
     expect(screen.getByText("This page has signed you out, so you can close it.")).toBeTruthy();
 
@@ -134,8 +134,8 @@ describe("the join page, against the real client", () => {
     ]);
     expect(seen.map((call) => call.headers.get("authorization"))).toEqual(
       [null, null, "Bearer acc-1", "Bearer acc-1", `Bearer ${JOINED.session.accessToken}`]);
-    expect(JSON.parse(seen[0]!.body!)).toEqual({ email: "mint@baanmali.example" });
-    expect(JSON.parse(seen[1]!.body!)).toMatchObject({ provider: "email", email: "mint@baanmali.example", code: "246810" });
+    expect(JSON.parse(seen[0]!.body!)).toEqual({ email: "mint@northlight.example" });
+    expect(JSON.parse(seen[1]!.body!)).toMatchObject({ provider: "email", email: "mint@northlight.example", code: "246810" });
     expect(JSON.parse(seen[1]!.body!).deviceId).toMatch(/^web-/);
 
     // The token travels in one place: the accept's body, exactly `{ token }`. Every request stays on this origin and
@@ -162,8 +162,8 @@ describe("the join page, against the real client", () => {
   it("asks no other origin for anything: no fonts, no scripts, no images", async () => {
     const { api } = scripted([{ status: 200, body: JOINED }]);
     openJoin(api);
-    await signIn("mint@baanmali.example");
-    await screen.findByRole("heading", { name: "You've joined Baan Mali." });
+    await signIn("mint@northlight.example");
+    await screen.findByRole("heading", { name: "You've joined Northlight Studio." });
     const foreign = [...document.querySelectorAll("link[href], script[src], img[src], iframe[src]")]
       .map((element) => element.getAttribute("href") ?? element.getAttribute("src") ?? "")
       .filter((address) => new URL(address, window.location.href).origin !== window.location.origin);
@@ -173,23 +173,23 @@ describe("the join page, against the real client", () => {
   it("switches account: the first sign-in is ended and forgotten, and the next accept goes with the new one", async () => {
     const { api, seen } = scripted([
       // An invited address in the answer, where the contract has none, must never reach the page.
-      { status: 403, body: { answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "email",
-        invited: "beam@baanmali.example" } },
+      { status: 403, body: { answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" }, invitedOn: "email",
+        invited: "beam@northlight.example" } },
       { status: 200, body: JOINED },
     ]);
     openJoin(api);
     await signIn("beam.k@example.com");
 
-    expect(await screen.findByRole("heading", { name: "This invite to Baan Mali is for another email address" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "This invite to Northlight Studio is for another email address" })).toBeTruthy();
     expect(screen.getByText("Signed in as beam.k@example.com")).toBeTruthy();
     expect(screen.getByText("Sign in with the address Fon sent the invite to, or ask Fon for a new one.")).toBeTruthy();
-    expect(document.body.textContent).not.toContain("beam@baanmali.example");
+    expect(document.body.textContent).not.toContain("beam@northlight.example");
     await waitFor(() => expect(seen.filter((call) => call.method === "DELETE")).toHaveLength(1));
 
     fireEvent.click(screen.getByRole("button", { name: "Switch account" }));
-    expect(screen.getByRole("heading", { name: "You've been invited to help with a shop on Manut AI" })).toBeTruthy();
-    await signIn("beam@baanmali.example");
-    expect(await screen.findByRole("heading", { name: "You've joined Baan Mali." })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "You've been invited to help with a workspace on Manut AI" })).toBeTruthy();
+    await signIn("beam@northlight.example");
+    expect(await screen.findByRole("heading", { name: "You've joined Northlight Studio." })).toBeTruthy();
 
     const accepts = seen.filter((call) => call.url.endsWith("/v1/people/accept"));
     expect(accepts.map((call) => call.headers.get("authorization"))).toEqual(["Bearer acc-1", "Bearer acc-2"]);
@@ -201,23 +201,23 @@ describe("the join page, against the real client", () => {
 
 describe("the join page's answers", () => {
   const notices: [JoinAnswer, string, string][] = [
-    [{ answer: "expired" }, "This invite has expired", "Ask the shop's owner for a new one. Invites work for 7 days."],
-    [{ answer: "revoked" }, "This invite was cancelled", "The shop's owner cancelled it. Ask them for a new one if you still need it."],
+    [{ answer: "expired" }, "This invite has expired", "Ask the workspace's owner for a new one. Invites work for 7 days."],
+    [{ answer: "revoked" }, "This invite was cancelled", "The workspace's owner cancelled it. Ask them for a new one if you still need it."],
     [{ answer: "already_used" }, "This invite has already been used",
-      "Each invite works once. If you joined with it, open Manut AI on a Mac and sign in with that email. If not, ask the shop's owner for a new one."],
-    [{ answer: "unknown" }, "This invite link does not work", "It may be cut short or changed. Ask the shop's owner to send it again."],
-    [{ answer: "helper_limit" }, "This shop already has 3 helpers",
-      "A shop can have up to 3 helpers. Ask the shop's owner to remove one, then open this link again."],
+      "Each invite works once. If you joined with it, open Manut AI on a Mac and sign in with that email. If not, ask the workspace's owner for a new one."],
+    [{ answer: "unknown" }, "This invite link does not work", "It may be cut short or changed. Ask the workspace's owner to send it again."],
+    [{ answer: "helper_limit" }, "This workspace already has 3 helpers",
+      "A workspace can have up to 3 helpers. Ask the workspace's owner to remove one, then open this link again."],
   ];
 
   for (const [answer, title, body] of notices) {
-    it(`says ${answer.answer} in plain words that name no shop, and ends the sign-in`, async () => {
+    it(`says ${answer.answer} in plain words that name no workspace, and ends the sign-in`, async () => {
       const { api, signOut, endShopSession } = signedInApi({ acceptInvite: vi.fn(async () => answer) });
       renderWithApi(<JoinPage token={TOKEN} />, api);
-      await signIn("mint@baanmali.example");
+      await signIn("mint@northlight.example");
       expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
       expect(screen.getByText(body)).toBeTruthy();
-      expect(document.body.textContent).not.toContain("Baan Mali");
+      expect(document.body.textContent).not.toContain("Northlight Studio");
       expect(document.body.textContent).not.toContain("Fon");
       expect(signOut).toHaveBeenCalledWith("acc-1");
       expect(endShopSession).not.toHaveBeenCalled();
@@ -226,12 +226,12 @@ describe("the join page's answers", () => {
 
   it("says an invite for a LINE account cannot be joined with email yet, naming the owner but never the account", async () => {
     const { api } = signedInApi({
-      acceptInvite: vi.fn(async (): Promise<JoinAnswer> => ({ answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" },
+      acceptInvite: vi.fn(async (): Promise<JoinAnswer> => ({ answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" },
         invitedOn: "line" })),
     });
     renderWithApi(<JoinPage token={TOKEN} />, api);
     await signIn("beam.k@example.com");
-    expect(await screen.findByRole("heading", { name: "This invite to Baan Mali is for a LINE account" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "This invite to Northlight Studio is for a LINE account" })).toBeTruthy();
     expect(screen.getByText("Signed in as beam.k@example.com")).toBeTruthy();
     expect(screen.getByText("Manut AI can't sign you in with LINE yet. Ask Fon to invite your email address instead.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Switch account" })).toBeTruthy();
@@ -240,10 +240,10 @@ describe("the join page's answers", () => {
   it("sends the token it was opened with, and the sign-in's token, to the accept", async () => {
     const { api } = signedInApi();
     renderWithApi(<JoinPage token={TOKEN} />, api);
-    await signIn("mint@baanmali.example");
-    await screen.findByRole("heading", { name: "You've joined Baan Mali." });
+    await signIn("mint@northlight.example");
+    await screen.findByRole("heading", { name: "You've joined Northlight Studio." });
     expect(api.acceptInvite).toHaveBeenCalledWith({ accessToken: "acc-1", inviteToken: TOKEN });
-    expect(api.exchangeEmailCode).toHaveBeenCalledWith(expect.objectContaining({ email: "mint@baanmali.example", code: "246810" }));
+    expect(api.exchangeEmailCode).toHaveBeenCalledWith(expect.objectContaining({ email: "mint@northlight.example", code: "246810" }));
   });
 
   it("tries the accept again when it got no answer, with the same sign-in", async () => {
@@ -252,22 +252,22 @@ describe("the join page's answers", () => {
       .mockResolvedValueOnce(JOINED);
     const { api, signOut } = signedInApi({ acceptInvite: accept });
     renderWithApi(<JoinPage token={TOKEN} />, api);
-    await signIn("mint@baanmali.example");
+    await signIn("mint@northlight.example");
     expect(await screen.findByRole("heading", { name: "Couldn't check this link" })).toBeTruthy();
     // The page cannot tell whether the join landed before the answer was lost, so it never says that it did not.
     expect(screen.getByText("We could not confirm whether you joined. Check your connection and try again.")).toBeTruthy();
     expect(screen.queryByText(/have not joined/)).toBeNull();
-    expect(screen.getByText("Signed in as mint@baanmali.example")).toBeTruthy();
+    expect(screen.getByText("Signed in as mint@northlight.example")).toBeTruthy();
     expect(signOut).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("heading", { name: "You've joined Baan Mali." })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "You've joined Northlight Studio." })).toBeTruthy();
     expect(accept.mock.calls.map(([input]) => input.accessToken)).toEqual(["acc-1", "acc-1"]);
   });
 
   it("asks for a new sign-in when the one it held has ended", async () => {
     const { api } = signedInApi({ acceptInvite: vi.fn(async () => Promise.reject(new ApiError(401, "unauthorized"))) });
     renderWithApi(<JoinPage token={TOKEN} />, api);
-    await signIn("mint@baanmali.example");
+    await signIn("mint@northlight.example");
     expect(await screen.findByText("Your sign-in ended before you joined. Sign in again.")).toBeTruthy();
     expect(screen.getByLabelText("Email")).toBeTruthy();
   });
@@ -276,8 +276,8 @@ describe("the join page's answers", () => {
     const pending = deferred<JoinAnswer>();
     const { api, signOut } = signedInApi({ acceptInvite: vi.fn(() => pending.promise) });
     const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
-    await signIn("mint@baanmali.example");
-    await screen.findByText("Signed in as mint@baanmali.example");
+    await signIn("mint@northlight.example");
+    await screen.findByText("Signed in as mint@northlight.example");
     unmount();
     expect(signOut).toHaveBeenCalledWith("acc-1");
   });
@@ -291,7 +291,7 @@ describe("the join page's sign-in", () => {
       .mockResolvedValueOnce({ accessToken: "acc-1", refreshToken: "r", csrf: "c", expiresIn: 3600, tenant: "email:x" });
     const { api } = signedInApi({ exchangeEmailCode: exchange });
     renderWithApi(<JoinPage token={TOKEN} />, api);
-    await signIn("mint@baanmali.example", "111111");
+    await signIn("mint@northlight.example", "111111");
 
     expect(await screen.findByText("That code does not match. 3 tries left. Check the newest email from Manut AI.")).toBeTruthy();
     const box = screen.getByLabelText("6-digit code") as HTMLInputElement;
@@ -303,7 +303,7 @@ describe("the join page's sign-in", () => {
     expect(await screen.findByText("That code does not match. 1 try left. Check the newest email from Manut AI.")).toBeTruthy();
     fireEvent.change(box, { target: { value: "24681" } });
     fireEvent.change(box, { target: { value: "246810" } });
-    expect(await screen.findByRole("heading", { name: "You've joined Baan Mali." })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "You've joined Northlight Studio." })).toBeTruthy();
     expect(exchange.mock.calls.map(([input]) => input.code)).toEqual(["111111", "111112", "246810"]);
   });
 
@@ -314,20 +314,20 @@ describe("the join page's sign-in", () => {
       exchangeEmailCode: vi.fn(async () => Promise.reject(new ApiError(401, "wrong_code", undefined, { triesLeft: 0 }))),
     });
     renderWithApi(<JoinPage token={TOKEN} />, api);
-    await signIn("mint@baanmali.example", "999999");
+    await signIn("mint@northlight.example", "999999");
     expect(await screen.findByText("That code does not match, and it can't be tried again. Send a new code.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Send a new code" }));
     expect(await screen.findByText("We sent a new code. The one before no longer works.")).toBeTruthy();
     expect((screen.getByLabelText("6-digit code") as HTMLInputElement).value).toBe("");
     expect(send).toHaveBeenCalledTimes(2);
-    expect(send).toHaveBeenLastCalledWith("mint@baanmali.example");
+    expect(send).toHaveBeenLastCalledWith("mint@northlight.example");
   });
 
   it("says a code ended in the canvas's terms", async () => {
     const { api } = signedInApi({ exchangeEmailCode: vi.fn(async () => Promise.reject(new ApiError(401, "code_ended"))) });
     renderWithApi(<JoinPage token={TOKEN} />, api);
-    await signIn("mint@baanmali.example");
+    await signIn("mint@northlight.example");
     expect(await screen.findByText("This code no longer works. Codes last 10 minutes, and five wrong tries end one. Send a new code."))
       .toBeTruthy();
     expect(screen.getByRole("button", { name: "Send a new code" })).toBeTruthy();
@@ -345,7 +345,7 @@ describe("the join page's sign-in", () => {
     for (const [refusal, words] of cases) {
       const { api } = signedInApi({ requestEmailCode: vi.fn(async () => Promise.reject(refusal)) });
       const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
-      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@baanmali.example" } });
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@northlight.example" } });
       fireEvent.click(screen.getByRole("button", { name: "Send code" }));
       expect(await screen.findByText(words), refusal.code).toBeTruthy();
       expect(screen.getByLabelText("Email").getAttribute("aria-invalid")).toBe("true");
@@ -362,7 +362,7 @@ describe("the join page's sign-in", () => {
     for (const [refusal, words] of cases) {
       const { api } = signedInApi({ exchangeEmailCode: vi.fn(async () => Promise.reject(refusal)) });
       const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
-      await signIn("mint@baanmali.example");
+      await signIn("mint@northlight.example");
       expect(await screen.findByText(words), refusal.code).toBeTruthy();
       expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
       unmount();
@@ -375,13 +375,13 @@ describe("the join page's sign-in", () => {
       const { api } = signedInApi(where === "code" ? { requestEmailCode: vi.fn(off) } : { exchangeEmailCode: vi.fn(off) });
       const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
       if (where === "code") {
-        fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@baanmali.example" } });
+        fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@northlight.example" } });
         fireEvent.click(screen.getByRole("button", { name: "Send code" }));
       } else {
-        await signIn("mint@baanmali.example");
+        await signIn("mint@northlight.example");
       }
       expect(await screen.findByRole("heading", { name: "Joining by email isn't on yet" }), where).toBeTruthy();
-      expect(screen.getByText("Manut AI can't sign you in with an email code yet, so this invite can't be used today. Ask the shop's owner to try again later."))
+      expect(screen.getByText("Manut AI can't sign you in with an email code yet, so this invite can't be used today. Ask the workspace's owner to try again later."))
         .toBeTruthy();
       expect(screen.queryByLabelText("Email")).toBeNull();
       expect(screen.queryByLabelText("6-digit code")).toBeNull();
@@ -396,7 +396,7 @@ describe("the join page's sign-in", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"], now: new Date("2026-11-27T03:00:00.000Z") });
     const { api } = signedInApi();
     renderWithApi(<JoinPage token={TOKEN} />, api);
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@baanmali.example" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     expect(await screen.findByText("You can ask for a new code in 1:00.")).toBeTruthy();
     // The page starts its interval in an effect, which React may flush a moment after the text shows. Let it run, so
@@ -416,10 +416,10 @@ describe("the join page's sign-in", () => {
   it("goes back to the address with Use another email, keeping what was typed", async () => {
     const { api } = signedInApi();
     renderWithApi(<JoinPage token={TOKEN} />, api);
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@baanmali.example" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     fireEvent.click(await screen.findByRole("button", { name: "Use another email" }));
-    expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("mint@baanmali.example");
+    expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("mint@northlight.example");
   });
 });
 
@@ -441,12 +441,12 @@ describe("the join page as single cards", () => {
     const { api } = signedInApi({ acceptInvite: vi.fn(() => pending.promise) });
     renderWithApi(<JoinPage token={TOKEN} />, api);
 
-    await expectOneCard("You've been invited to help with a shop on Manut AI", "Join a shop");
+    await expectOneCard("You've been invited to help with a workspace on Manut AI", "Join a workspace");
     expect(document.activeElement).toBe(screen.getByLabelText("Email"));
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@baanmali.example" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     await screen.findByLabelText("6-digit code");
-    await expectOneCard("Check your email", "Join a shop");
+    await expectOneCard("Check your email", "Join a workspace");
     expect(document.activeElement).toBe(screen.getByLabelText("6-digit code"));
 
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: "246810" } });
@@ -454,23 +454,23 @@ describe("the join page as single cards", () => {
     await expectOneCard("Checking your link…");
     // Nothing to press while the answer is awaited, and who is signed in is said.
     expect(screen.queryAllByRole("button")).toEqual([]);
-    expect(screen.getByText("Signed in as mint@baanmali.example")).toBeTruthy();
+    expect(screen.getByText("Signed in as mint@northlight.example")).toBeTruthy();
 
     await act(async () => pending.resolve(JOINED));
-    await screen.findByRole("heading", { name: "You've joined Baan Mali." });
-    await expectOneCard("You've joined Baan Mali.");
+    await screen.findByRole("heading", { name: "You've joined Northlight Studio." });
+    await expectOneCard("You've joined Northlight Studio.");
   });
 
   const endings: [JoinAnswer, string][] = [
-    [JOINED, "You've joined Baan Mali."],
-    [{ answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "email" },
-      "This invite to Baan Mali is for another email address"],
-    [{ answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "line" },
-      "This invite to Baan Mali is for a LINE account"],
+    [JOINED, "You've joined Northlight Studio."],
+    [{ answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" }, invitedOn: "email" },
+      "This invite to Northlight Studio is for another email address"],
+    [{ answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" }, invitedOn: "line" },
+      "This invite to Northlight Studio is for a LINE account"],
     [{ answer: "expired" }, "This invite has expired"],
     [{ answer: "revoked" }, "This invite was cancelled"],
     [{ answer: "already_used" }, "This invite has already been used"],
-    [{ answer: "helper_limit" }, "This shop already has 3 helpers"],
+    [{ answer: "helper_limit" }, "This workspace already has 3 helpers"],
     [{ answer: "unknown" }, "This invite link does not work"],
   ];
 
@@ -478,7 +478,7 @@ describe("the join page as single cards", () => {
     it(`gives ${answer.answer} (${heading}) a card and a tab title of its own`, async () => {
       const { api } = signedInApi({ acceptInvite: vi.fn(async () => answer) });
       renderWithApi(<JoinPage token={TOKEN} />, api);
-      await signIn("mint@baanmali.example");
+      await signIn("mint@northlight.example");
       await screen.findByRole("heading", { name: heading });
       await expectOneCard(heading);
     });
@@ -488,16 +488,16 @@ describe("the join page as single cards", () => {
     const focused = async (answer: JoinAnswer | Error, heading: string) => {
       const { api } = signedInApi({ acceptInvite: vi.fn(async () => (answer instanceof Error ? Promise.reject(answer) : answer)) });
       const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
-      await signIn("mint@baanmali.example");
+      await signIn("mint@northlight.example");
       await screen.findByRole("heading", { name: heading });
       const name = document.activeElement?.tagName === "BODY" ? null : (document.activeElement?.textContent ?? null);
       unmount();
       return name;
     };
-    expect(await focused(JOINED, "You've joined Baan Mali.")).toBe("Continue in the browser");
+    expect(await focused(JOINED, "You've joined Northlight Studio.")).toBe("Continue in the browser");
     expect(await focused({ answer: "already_used" }, "This invite has already been used")).toBe("Open Manut AI");
-    expect(await focused({ answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "email" },
-      "This invite to Baan Mali is for another email address")).toBe("Switch account");
+    expect(await focused({ answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" }, invitedOn: "email" },
+      "This invite to Northlight Studio is for another email address")).toBe("Switch account");
     expect(await focused(new ApiError(0, "network"), "Couldn't check this link")).toBe("Try again");
     // An expired invite has nothing to press: the person asks the owner for a new one.
     expect(await focused({ answer: "expired" }, "This invite has expired")).toBeNull();
@@ -505,12 +505,12 @@ describe("the join page as single cards", () => {
 
   it("sends a helper who joined, or who joined before, on to the owner's app, in this tab", async () => {
     for (const [answer, heading, label] of [
-      [JOINED, "You've joined Baan Mali.", "Continue in the browser"],
+      [JOINED, "You've joined Northlight Studio.", "Continue in the browser"],
       [{ answer: "already_used" } as JoinAnswer, "This invite has already been used", "Open Manut AI"],
     ] as const) {
       const { api } = signedInApi({ acceptInvite: vi.fn(async () => answer) });
       const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
-      await signIn("mint@baanmali.example");
+      await signIn("mint@northlight.example");
       await screen.findByRole("heading", { name: heading });
       const link = screen.getByRole("link", { name: label });
       expect(link.getAttribute("href")).toBe("/app/");
@@ -525,7 +525,7 @@ describe("the join page as single cards", () => {
     for (const answer of [{ answer: "expired" }, { answer: "revoked" }, { answer: "unknown" }, { answer: "helper_limit" }] as const) {
       const { api } = signedInApi({ acceptInvite: vi.fn(async () => answer) });
       const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
-      await signIn("mint@baanmali.example");
+      await signIn("mint@northlight.example");
       await screen.findByRole("heading", { level: 1, name: /invite|helpers/ });
       expect(screen.queryAllByRole("link")).toEqual([]);
       expect(screen.queryAllByRole("button")).toEqual([]);
@@ -536,11 +536,11 @@ describe("the join page as single cards", () => {
   it("says one thing for a link that is cut short, changed or never was: the mark, a heading and one sentence", async () => {
     const { api } = signedInApi({ acceptInvite: vi.fn(async () => ({ answer: "unknown" as const })) });
     renderWithApi(<JoinPage token={TOKEN} />, api);
-    await signIn("mint@baanmali.example");
+    await signIn("mint@northlight.example");
     await screen.findByRole("heading", { name: "This invite link does not work" });
     // Nothing says which of those it was, so a guessed link learns nothing about a shop.
     expect(screen.getByRole("article").textContent).toBe(
-      "Manut AIThis invite link does not workIt may be cut short or changed. Ask the shop's owner to send it again.",
+      "Manut AIThis invite link does not workIt may be cut short or changed. Ask the workspace's owner to send it again.",
     );
   });
 
@@ -552,14 +552,14 @@ describe("the join page as single cards", () => {
 });
 
 describe("the join page in practice mode", () => {
-  it("serves the whole flow from the fake, saying its pretend code, and joins the demo shop", async () => {
+  it("serves the whole flow from the fake, saying its pretend code, and joins the demo workspace", async () => {
     openJoin(createFakeApi(), "fake", DEMO_JOIN_TOKENS.joined);
     expect(screen.getByText("Practice mode. This page uses sample data and sends no email.")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "noi@khaosoi.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     expect(await screen.findByText(`Practice mode: no email was sent. Your code is ${PRACTICE_SIGN_IN_CODE}.`)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: PRACTICE_SIGN_IN_CODE } });
-    expect(await screen.findByRole("heading", { name: "You've joined Khao Soi Nimman." })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "You've joined Noi Photography." })).toBeTruthy();
     expect(screen.getByText(/^Lek invited you to help\./)).toBeTruthy();
   });
 

@@ -5,24 +5,24 @@ import { captureDownloads } from "./helpers";
 const AT = "2026-11-23T03:00:00Z";
 
 describe("the export's file name", () => {
-  it("is the shop's name and the export's day on the shop's calendar", () => {
-    expect(exportFileName("Baan Mali", "shop_baanmali", AT)).toBe("baan-mali-export-2026-11-23.json");
+  it("is the workspace's name and the export's day on the workspace's calendar", () => {
+    expect(exportFileName("Northlight Studio", "shop_baanmali", AT)).toBe("northlight-studio-export-2026-11-23.json");
     // 00:30 on 24 November in Bangkok is still 23 November in UTC.
-    expect(exportFileName("Baan Mali", "shop_baanmali", "2026-11-23T17:30:00Z")).toBe(
-      "baan-mali-export-2026-11-24.json",
+    expect(exportFileName("Northlight Studio", "shop_baanmali", "2026-11-23T17:30:00Z")).toBe(
+      "northlight-studio-export-2026-11-24.json",
     );
   });
 
-  it("keeps letters in any script, turns everything else into dashes, and falls back to the shop's id", () => {
-    expect(exportFileName("ร้านบ้านมะลิ", "shop_x", AT)).toBe("ร้านบ้านมะลิ-export-2026-11-23.json");
-    expect(exportFileName("  Sabai Tea & Co. / 2 ", "shop_x", AT)).toBe("sabai-tea-co-2-export-2026-11-23.json");
+  it("keeps letters in any script, turns everything else into dashes, and falls back to the workspace's id", () => {
+    expect(exportFileName("สตูดิโอนอร์ทไลท์", "shop_x", AT)).toBe("สตูดิโอนอร์ทไลท์-export-2026-11-23.json");
+    expect(exportFileName("  Willow Tutoring & Co. / 2 ", "shop_x", AT)).toBe("willow-tutoring-co-2-export-2026-11-23.json");
     expect(exportFileName("!!!", "pilot:6f1c-22aa", AT)).toBe("pilot-6f1c-22aa-export-2026-11-23.json");
     expect(exportFileName("x".repeat(300), "shop_x", AT)).toBe(`${"x".repeat(50)}-export-2026-11-23.json`);
   });
 
   it("uses the day it is now when the export carries no time it can read", () => {
-    expect(exportFileName("Baan Mali", "shop_baanmali", "", Date.parse(AT))).toBe(
-      "baan-mali-export-2026-11-23.json",
+    expect(exportFileName("Northlight Studio", "shop_baanmali", "", Date.parse(AT))).toBe(
+      "northlight-studio-export-2026-11-23.json",
     );
   });
 });
@@ -32,10 +32,10 @@ describe("downloading a file", () => {
     const { blobs, revoked, downloads } = captureDownloads();
     vi.useFakeTimers();
 
-    downloadText("baan-mali-export-2026-11-23.json", '{"tenant":"shop_baanmali"}', "application/json");
+    downloadText("northlight-studio-export-2026-11-23.json", '{"tenant":"shop_baanmali"}', "application/json");
 
     expect(downloads).toEqual([
-      { name: "baan-mali-export-2026-11-23.json", href: "blob:https://web.test/download-1", attached: true },
+      { name: "northlight-studio-export-2026-11-23.json", href: "blob:https://web.test/download-1", attached: true },
     ]);
     expect(document.querySelector("a")).toBeNull();
     expect(revoked).toEqual([]);

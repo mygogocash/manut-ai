@@ -1,0 +1,61 @@
+// Item 300b (the owner, 4 Dec 2026: "never say shop to a person"): the web app is for anyone who works with AI and for
+// businesses of any kind, so no word a person reads here says "shop": not on the owner's pages, the invite and deletion
+// pages, the phone web app or the operator console. The app has one language (English, `locale: "en-GB"`), so one check
+// covers every language it has; when a second table is added, add its words here too. Internal names (`shopId`,
+// `shop_not_found`, `/v1/shops`, a type called `Shop`) stay, so a token with a slash or an underscore is not read, a
+// text with no space in it is not a sentence, and comments are cut out first.
+import { describe, expect, it } from "vitest";
+
+/** "shop", "shops" or "shop's" as a whole word, any case. "Shopee" and "workshop" are other words. */
+const SHOP = /\bshop(?:s|'s|’s)?\b/i;
+
+/** A token with a slash or an underscore is a route, a path or a code, not a word. */
+const INTERNAL = /\S*[/_]\S*/g;
+
+/** Every source file of the web app, as text, but for the samples that are the console's pretend world (below). */
+const SOURCES = import.meta.glob(["../src/**/*.ts", "../src/**/*.tsx"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+/** The sentences in a source file: its string and template literals and its JSX text, with a space in them. */
+function prose(source: string): string[] {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+  const literals = code.match(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g) ?? [];
+  const jsx = [...code.matchAll(/>([^<>{}=;]*[A-Za-z][^<>{}=;]*)</g)].map((m) => m[1] ?? "");
+  // A template's `${...}` holds code, not words, so it is taken out before the words are read.
+  // JSX text sits between a tag's `>` and the next `<`; a stretch of code that happens to sit between them is not words.
+  const words = jsx.filter((text) => !/(\|\||&&|\?\s*\(|\)\s*:|=>)/.test(text));
+  return [...literals.map((l) => l.slice(1, -1).replace(/\$\{[^}]*\}/g, "")), ...words].filter((text) => /\s/.test(text));
+}
+
+const says = (text: string) => SHOP.test(text.replace(INTERNAL, ""));
+
+describe("no word of the web app says shop", () => {
+  it("finds the word where it is, so the checks below mean something", () => {
+    for (const s of ["Your shops", "SHOP", "the shop's name", "the shop’s name"]) expect(says(s), s).toBe(true);
+    for (const s of ["Project board", "a workshop", "shop_not_found and more", "POST /v1/admin/pilot/shops now"]) expect(says(s), s).toBe(false);
+    expect(prose("const c = 'Your shop here';")).toEqual(["Your shop here"]);
+    expect(prose('const a = "Your shop is open"; const b = <p>Join a shop here</p>;').filter(says)).toEqual(["Your shop is open", "Join a shop here"]);
+  });
+
+  it("reads every source file, so a new one is covered too", () => {
+    const paths = Object.keys(SOURCES);
+    expect(paths.length).toBeGreaterThan(60);
+    for (const must of ["/app/strings.ts", "/join/strings.ts", "/approve/strings.ts", "/delete/strings.ts", "/paid/strings.ts", "/ops/words.ts"]) {
+      expect(paths.some((path) => path.endsWith(must)), must).toBe(true);
+    }
+  });
+
+  it("in any sentence of any page, string table or console view", () => {
+    const found = Object.entries(SOURCES).flatMap(([path, source]) =>
+      prose(source).filter(says).map((text) => `${path.replace("../src/", "")}: ${text.slice(0, 120)}`));
+    expect(found).toEqual([]);
+  });
+
+  it("in the page's own title and description, which the browser shows outside the page", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { fileURLToPath } = await import("node:url");
+    const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
+    for (const file of ["../index.html", "../app/index.html", "../public/app/manifest.webmanifest"]) {
+      expect(read(file).replace(/\bshop[-_.]\S*/gi, "")).not.toMatch(SHOP);
+    }
+  });
+});

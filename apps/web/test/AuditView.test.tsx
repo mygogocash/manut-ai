@@ -10,8 +10,8 @@ import { renderWithApi, stubApi } from "./helpers";
 const NOW = Date.parse("2026-11-23T03:00:00Z");
 
 const SHOPS: Shop[] = [
-  { tenant: "t1", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
-  { tenant: "t2", name: "Sabai Tea", ownerName: "Dao", consent: false },
+  { tenant: "t1", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
+  { tenant: "t2", name: "Willow Tutoring", ownerName: "Dao", consent: false },
 ];
 
 /// A shop with no helpers: what the people list answers when the page has no names to read off it.
@@ -48,7 +48,7 @@ async function showEveryEntry() {
 }
 
 describe("the Audit page", () => {
-  it("opens from the side menu and lists the chosen shop's log newest first, in plain words", async () => {
+  it("opens from the side menu and lists the chosen workspace's log newest first, in plain words", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     renderWithApi(<OpsConsole />,
       createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" }));
@@ -56,17 +56,17 @@ describe("the Audit page", () => {
     // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
     const menu = await screen.findByRole("navigation", { name: "Console" });
     const nav = await within(menu).findByRole("button", { name: "Audit" });
-    await within(menu).findByRole("button", { name: "Baan Mali" });
+    await within(menu).findByRole("button", { name: "Northlight Studio" });
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { name: "Audit" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
-    await screen.findByRole("list", { name: "Baan Mali's audit log" });
-    const newest = rows("Baan Mali's audit log");
+    await screen.findByRole("list", { name: "Northlight Studio's audit log" });
+    const newest = rows("Northlight Studio's audit log");
     expect(newest[0]).toContain("An operator (no Access identity) proposed a reply.");
     // The sample log is longer than a page: the page holds the newest 50 and offers the rest.
     expect(newest).toHaveLength(50);
     await showEveryEntry();
-    const read = rows("Baan Mali's audit log");
+    const read = rows("Northlight Studio's audit log");
     // Newest first: Fon approved one reply after declining another.
     expect(read.filter((text) => text.includes("Fon decided a reply."))).toEqual([expect.stringContaining("Approved"),
       expect.stringContaining("Declined")]);
@@ -75,14 +75,14 @@ describe("the Audit page", () => {
     expect(finished.length).toBeGreaterThan(1);
     expect(finished.some((text) => text.includes("Sent"))).toBe(true);
     expect(read.some((text) => text.includes("recorded an order payment of ฿1,290."))).toBe(true);
-    expect(read.at(-1)).toContain("An operator (no Access identity) created the shop.");
+    expect(read.at(-1)).toContain("An operator (no Access identity) created the workspace.");
     // Going back to a shop leaves the Audit page.
-    fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
-    expect(await screen.findByRole("heading", { name: "Sabai Tea" })).toBeTruthy();
+    fireEvent.click(within(menu).getByRole("button", { name: "Willow Tutoring" }));
+    expect(await screen.findByRole("heading", { name: "Willow Tutoring" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
 
-  it("pages back through older entries, and starts from the newest page again after a refresh or another shop", async () => {
+  it("pages back through older entries, and starts from the newest page again after a refresh or another workspace", async () => {
     const listAudit = vi.fn(async (tenant: string, query: AuditQuery = {}): Promise<AuditPage> => {
       if (tenant === "t2") return page("t2", [entry(9, { actor: { kind: "owner" }, action: "consent.given" })]);
       if (!query.before) {
@@ -96,20 +96,20 @@ describe("the Audit page", () => {
 
     await screen.findByText("ops@manut.test recorded an order payment of ฿50.");
     expect(screen.getByText(/task task_1 · action act_1 · message msg_1/)).toBeTruthy();
-    expect(rows("Baan Mali's audit log")).toHaveLength(2);
+    expect(rows("Northlight Studio's audit log")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Show older entries" }));
-    await screen.findByText("ops@manut.test created the shop.");
-    expect(rows("Baan Mali's audit log")).toHaveLength(3);
+    await screen.findByText("ops@manut.test created the workspace.");
+    expect(rows("Northlight Studio's audit log")).toHaveLength(3);
     expect(screen.queryByRole("button", { name: "Show older entries" })).toBeNull();
     expect(listAudit.mock.calls).toEqual([["t1", { limit: 50 }], ["t1", { before: entry(2).id, limit: 50 }]]);
 
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(rows("Baan Mali's audit log")).toHaveLength(2));
+    await waitFor(() => expect(rows("Northlight Studio's audit log")).toHaveLength(2));
     expect(screen.getByRole("button", { name: "Show older entries" })).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
-    await screen.findByRole("list", { name: "Sabai Tea's audit log" });
-    expect(rows("Sabai Tea's audit log")).toEqual([expect.stringContaining("Dao allowed Manut AI to send for the shop.")]);
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
+    await screen.findByRole("list", { name: "Willow Tutoring's audit log" });
+    expect(rows("Willow Tutoring's audit log")).toEqual([expect.stringContaining("Dao allowed Manut AI to send for the workspace.")]);
   });
 
   it("warns that the log is not complete when entries could not be written, and says when there is nothing yet", async () => {
@@ -119,8 +119,8 @@ describe("the Audit page", () => {
     renderWithApi(<AuditView shops={SHOPS} tenant="t1" onForget={() => {}} />, stubApi({ listAudit, getPeople: noPeople }));
     expect((await screen.findByRole("alert")).textContent)
       .toContain("2 entries could not be written, so this log is not complete.");
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
-    expect(await screen.findByText("Nothing recorded for this shop yet.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
+    expect(await screen.findByText("Nothing recorded for this workspace yet.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -137,9 +137,9 @@ describe("the Audit page", () => {
     expect(onForget).toHaveBeenCalledTimes(1);
   });
 
-  it("says there are no shops when there are none to read", async () => {
+  it("says there are no workspaces when there are none to read", async () => {
     renderWithApi(<AuditView shops={[]} tenant={null} onForget={() => {}} />, stubApi({}));
-    expect(await screen.findByText("No shops yet.")).toBeTruthy();
+    expect(await screen.findByText("No workspaces yet.")).toBeTruthy();
   });
 });
 
@@ -147,18 +147,18 @@ describe("the Audit page", () => {
 // People page says so), so the page reads the names off the shop's people list when it shows an entry.
 describe("the Audit page's names for the owner's people", () => {
   const fakeApi = () => createFakeApi({ now: () => NOW, webOrigin: "https://web.test" });
-  const read = () => rows("Baan Mali's audit log");
+  const read = () => rows("Northlight Studio's audit log");
 
-  it("names Mint and Beam as the owner named them, in the sample shop's log, while the ids stay under each entry", async () => {
+  it("names Mint and Beam as the owner named them, in the sample workspace's log, while the ids stay under each entry", async () => {
     renderWithApi(<AuditView shops={[{ ...SHOPS[0]!, tenant: "shop_baanmali" }, SHOPS[1]!]} tenant="shop_baanmali" onForget={() => {}} />,
       fakeApi());
-    await screen.findByRole("list", { name: "Baan Mali's audit log" });
+    await screen.findByRole("list", { name: "Northlight Studio's audit log" });
     await showEveryEntry();
-    await waitFor(() => expect(read().some((text) => text.includes("Mint joined the shop through an invite."))).toBe(true));
+    await waitFor(() => expect(read().some((text) => text.includes("Mint joined the workspace through an invite."))).toBe(true));
     const text = read();
     for (const sentence of [
       "An operator (no Access identity) invited Mint.",
-      "Mint joined the shop through an invite.",
+      "Mint joined the workspace through an invite.",
       "Mint signed in on another device.",
       "An operator (no Access identity) set Mint to cover messages while Fon is away.",
       "Mint passed a request on to Fon.",
@@ -172,7 +172,7 @@ describe("the Audit page's names for the owner's people", () => {
     const api = fakeApi();
     await api.removeHelper({ tenant: "shop_baanmali", helperId: "helper-mint" });
     renderWithApi(<AuditView shops={[{ ...SHOPS[0]!, tenant: "shop_baanmali" }]} tenant="shop_baanmali" onForget={() => {}} />, api);
-    await screen.findByRole("list", { name: "Baan Mali's audit log" });
+    await screen.findByRole("list", { name: "Northlight Studio's audit log" });
     await waitFor(() => expect(read().some((row) => row.includes("An operator (no Access identity) removed Mint."))).toBe(true));
     expect(read().some((row) => row.includes("Mint passed a request on to Fon."))).toBe(true);
     expect(read().some((row) => row.includes("Helper helper-mint"))).toBe(false);
@@ -188,17 +188,17 @@ describe("the Audit page's names for the owner's people", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("never carries one shop's names to another's entries", async () => {
+  it("never carries one workspace's names to another's entries", async () => {
     const asHelper = (n: number) => entry(n, { actor: { kind: "helper", id: "helper-1" }, action: "helper.session_opened",
       subject: { helperId: "helper-1" } });
     const listAudit = vi.fn(async (tenant: string) => page(tenant, [asHelper(1)]));
     const getPeople = vi.fn(async (tenant: string): Promise<People> => tenant === "t1"
-      ? { ...NO_PEOPLE, helpers: [{ id: "helper-1", name: "Mint", identity: { kind: "email", address: "mint@baanmali.example" },
+      ? { ...NO_PEOPLE, helpers: [{ id: "helper-1", name: "Mint", identity: { kind: "email", address: "mint@northlight.example" },
         joinedAt: "2026-11-13T03:05:00.000Z", devices: 1 }] }
       : { ...NO_PEOPLE, tenant });
     renderWithApi(<AuditView shops={SHOPS} tenant="t1" onForget={() => {}} />, stubApi({ listAudit, getPeople }));
     await screen.findByText("Mint signed in on another device.");
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
     await screen.findByText("Helper helper-1 signed in on another device.");
     expect(screen.queryByText("Mint signed in on another device.")).toBeNull();
   });
@@ -215,7 +215,7 @@ describe("the Audit page's names for the owner's people", () => {
     ]));
     renderWithApi(<AuditView shops={SHOPS} tenant="t1" onForget={() => {}} />, stubApi({ listAudit, getPeople: noPeople }));
     await screen.findByText("Outpost b4c8d1e2 asked for a sign-in to type into a site.");
-    const read = rows("Baan Mali's audit log");
+    const read = rows("Northlight Studio's audit log");
     expect(read[1]).toContain("Worker attempt 6f9d1f0e asked to sign in to a site.");
     expect(read[1]).toContain("Refused");
     expect(read[1]).toContain("The outpost was asleep.");
@@ -247,7 +247,7 @@ describe("the Audit page's names for the owner's people", () => {
     ]));
     renderWithApi(<AuditView shops={SHOPS} tenant="t1" onForget={() => {}} />, stubApi({ listAudit, getPeople: noPeople }));
     await screen.findByText("Outpost b4c8d1e2 reported how submitting the form went.");
-    const read = rows("Baan Mali's audit log");
+    const read = rows("Northlight Studio's audit log");
     expect(read[0]).toContain("Manut AI finished sending an approved action.");
     expect(read[0]).toContain("Failed");
     expect(read[1]).toContain("Outpost b4c8d1e2 reported how submitting the form went.");
@@ -277,9 +277,9 @@ describe("the Audit page's names for the owner's people", () => {
         reason: "attempt_ended" }),
     ]));
     renderWithApi(<AuditView shops={SHOPS} tenant="t1" onForget={() => {}} />, stubApi({ listAudit, getPeople: noPeople }));
-    await screen.findByRole("list", { name: "Baan Mali's audit log" });
-    await waitFor(() => expect(rows("Baan Mali's audit log")).toHaveLength(3));
-    const read = rows("Baan Mali's audit log");
+    await screen.findByRole("list", { name: "Northlight Studio's audit log" });
+    await waitFor(() => expect(rows("Northlight Studio's audit log")).toHaveLength(3));
+    const read = rows("Northlight Studio's audit log");
     expect(read[0]).toContain("The step took too long.");
     expect(read[0]).not.toContain("not known");
     expect(read[1]).toContain("The step took too long. It is not known whether the site took the form.");

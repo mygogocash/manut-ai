@@ -11,7 +11,7 @@ import { renderWithApi, stubApi } from "./helpers";
 // console shows, never the bot's id, which the API asks LINE for; the webhook URL back, with what to do with it; and the
 // API's refusals in words, nothing stored for any of them.
 
-const SHOP: Shop = { tenant: "pilot:sabai", name: "Sabai Tea", ownerName: "Dao", consent: false };
+const SHOP: Shop = { tenant: "pilot:sabai", name: "Willow Tutoring", ownerName: "Dao", consent: false };
 const WEBHOOK = "https://dev.manut.test/v1/inbound/line/conn-1";
 
 function fill(channelId: string, secret: string, token: string) {
@@ -20,7 +20,7 @@ function fill(channelId: string, secret: string, token: string) {
   fireEvent.change(screen.getByLabelText("Channel access token (long-lived)"), { target: { value: token } });
 }
 
-describe("connecting a shop's LINE account", () => {
+describe("connecting a workspace's LINE account", () => {
   it("sends the channel's id, secret and token alone, then shows the webhook URL and what to do with it", async () => {
     const sent: NewLineConnection[] = [];
     const createLineConnection = vi.fn(async (input: NewLineConnection) => {
@@ -78,7 +78,7 @@ describe("connecting a shop's LINE account", () => {
     }
   });
 
-  it("offers to connect a connected shop again, saying first that it replaces the connection", async () => {
+  it("offers to connect a connected workspace again, saying first that it replaces the connection", async () => {
     const createLineConnection = vi.fn(async () => ({ connectionId: "conn-2", webhookUrl: WEBHOOK }));
     renderWithApi(
       <LineConnect shop={{ ...SHOP, lineConnectionId: "conn-1" }} onConnected={() => undefined} onForget={() => undefined} />,
@@ -91,14 +91,14 @@ describe("connecting a shop's LINE account", () => {
     expect(createLineConnection).not.toHaveBeenCalled();
   });
 
-  it("connects a practice shop from its LINE account tab, and the shop then says LINE is connected", async () => {
+  it("connects a practice workspace from its LINE account tab, and the workspace then says LINE is connected", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     const api = createFakeApi({ operatorKey: readOperatorKey, now: () => Date.parse("2026-12-01T03:00:00Z"),
       webOrigin: "https://web.test" });
     renderWithApi(<OpsConsole />, api);
     // The console opens on the Shops table, so the shop's own page is opened from the side menu, on its LINE account.
     const menu = await screen.findByRole("navigation", { name: "Console" });
-    fireEvent.click(await within(menu).findByRole("button", { name: "Sabai Tea" }));
+    fireEvent.click(await within(menu).findByRole("button", { name: "Willow Tutoring" }));
     expect(screen.getByRole("tab", { name: "LINE account" }).getAttribute("aria-selected")).toBe("true");
     await screen.findByText("LINE not connected");
     fill("2000000002", "practice-secret", "practice-token");

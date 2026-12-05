@@ -18,13 +18,13 @@ import { deferred, renderWithApi, stubApi } from "./helpers";
 const NOW = Date.parse("2026-11-23T03:00:00Z");
 
 const SHOPS: Shop[] = [
-  { tenant: "shop_baanmali", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_baanmali", consent: false },
-  { tenant: "shop_sabaitea", name: "Sabai Tea", ownerName: "Dao", consent: false },
+  { tenant: "shop_baanmali", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_baanmali", consent: false },
+  { tenant: "shop_sabaitea", name: "Willow Tutoring", ownerName: "Dao", consent: false },
 ];
 
 const BAAN_MALI = "shop_baanmali";
-const PEOPLE = "Baan Mali's people";
-const NOTES = "Notes passed on to Baan Mali's owner";
+const PEOPLE = "Northlight Studio's people";
+const NOTES = "Notes passed on to Northlight Studio's owner";
 
 /// The practice-mode fake as the page uses it: any key is accepted. The console test reads the key it stored instead.
 function fakeApi(operatorKey?: () => string | null) {
@@ -36,7 +36,7 @@ function peopleView(api: PilotApi = fakeApi(), shops: Shop[] = SHOPS, tenant: st
   return api;
 }
 
-const who = (shop = "Baan Mali") => screen.getByRole("region", { name: `Who can use Manut AI for ${shop}` });
+const who = (shop = "Northlight Studio") => screen.getByRole("region", { name: `Who can use Manut AI for ${shop}` });
 const cover = () => screen.getByRole("region", { name: "While you are away" });
 const rowsOf = (name: string) => within(screen.getByRole("list", { name })).getAllByRole("listitem");
 const rowWith = (text: string, list = PEOPLE) => {
@@ -50,12 +50,12 @@ function emptyPeople(overrides: Partial<People> = {}): People {
     ...overrides };
 }
 
-const MINT = { id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@baanmali.example" } as const,
+const MINT = { id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@northlight.example" } as const,
   joinedAt: "2026-11-13T03:05:00.000Z", devices: 2 };
-const T1: Shop[] = [{ tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: false }];
+const T1: Shop[] = [{ tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: false }];
 
 describe("the People page", () => {
-  it("opens from the side menu beside Audit and Memory, and shows the board's four sections for the chosen shop", async () => {
+  it("opens from the side menu beside Audit and Memory, and shows the board's four sections for the chosen workspace", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     renderWithApi(<OpsConsole />, fakeApi(readOperatorKey));
 
@@ -64,13 +64,13 @@ describe("the People page", () => {
     const nav = await within(menu).findByRole("button", { name: "People" });
     expect(within(menu).getByRole("button", { name: "Memory" })).toBeTruthy();
     expect(within(menu).getByRole("button", { name: "Audit" })).toBeTruthy();
-    await within(menu).findByRole("button", { name: "Baan Mali" });
+    await within(menu).findByRole("button", { name: "Northlight Studio" });
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { level: 1, name: "People" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
 
     await screen.findByRole("list", { name: PEOPLE });
-    for (const title of ["Who can use Manut AI for Baan Mali", "What each role can approve", "While you are away",
+    for (const title of ["Who can use Manut AI for Northlight Studio", "What each role can approve", "While you are away",
       "Notes helpers passed on"]) {
       expect(screen.getByRole("heading", { level: 2, name: title })).toBeTruthy();
     }
@@ -81,8 +81,8 @@ describe("the People page", () => {
     expect(screen.queryByText(/cannot change this list/)).toBeNull();
 
     // Going back to a shop leaves the People page.
-    fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Sabai Tea" })).toBeTruthy();
+    fireEvent.click(within(menu).getByRole("button", { name: "Willow Tutoring" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Willow Tutoring" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
 
@@ -100,7 +100,7 @@ describe("the People page", () => {
 
     const mint = rowWith("Mint");
     expect(within(mint).getByText("Helper")).toBeTruthy();
-    expect(within(mint).getByText("mint@baanmali.example")).toBeTruthy();
+    expect(within(mint).getByText("mint@northlight.example")).toBeTruthy();
     expect(within(mint).getByText("Helper since 13 November. Signed in on 2 devices.")).toBeTruthy();
     expect(within(mint).getByText("Approves messages and replies to customers. Money and public posts stay with Fon.")).toBeTruthy();
     expect(within(mint).getByText("Covering")).toBeTruthy();
@@ -109,7 +109,7 @@ describe("the People page", () => {
 
     const beam = rowWith("Beam");
     expect(within(beam).getByText("Invited")).toBeTruthy();
-    expect(within(beam).getByText("LINE ID beam.baanmali")).toBeTruthy();
+    expect(within(beam).getByText("LINE ID beam.northlight")).toBeTruthy();
     expect(within(beam).getByText("Invite made 23 November at 08:00. It works once, until Monday 30 November at 08:00.")).toBeTruthy();
     expect(within(beam).getByRole("button", { name: "Copy link for Beam's invite" })).toBeTruthy();
     expect(within(beam).getByRole("button", { name: "Cancel invite" })).toBeTruthy();
@@ -155,9 +155,9 @@ describe("the People page", () => {
       ],
     });
     peopleView(stubApi({ getPeople: async () => people }), T1, "t1");
-    await screen.findByRole("list", { name: "Notes passed on to Baan Mali's owner" });
+    await screen.findByRole("list", { name: "Notes passed on to Northlight Studio's owner" });
     expect(screen.getByText("Fon still decides")).toBeTruthy();
-    const notes = rowsOf("Notes passed on to Baan Mali's owner");
+    const notes = rowsOf("Notes passed on to Northlight Studio's owner");
     expect(notes.map((note) => within(note).getByText(/^request /).textContent)).toEqual(["request req_new", "request req_refund", "request req_old"]);
 
     const refund = notes[1]!;
@@ -174,15 +174,15 @@ describe("the People page", () => {
     expect(document.querySelector('[lang="th"]')).toBeNull();
   });
 
-  it("has only the owner, no cover and no notes for a shop that has been given no helpers", async () => {
+  it("has only the owner, no cover and no notes for a workspace that has been given no helpers", async () => {
     peopleView(fakeApi(), SHOPS, "shop_sabaitea");
-    await screen.findByRole("list", { name: "Sabai Tea's people" });
-    const rows = rowsOf("Sabai Tea's people");
+    await screen.findByRole("list", { name: "Willow Tutoring's people" });
+    const rows = rowsOf("Willow Tutoring's people");
     expect(rows).toHaveLength(1);
     expect(within(rows[0]!).getByText("Owner")).toBeTruthy();
     expect(within(rows[0]!).getByText("Dao")).toBeTruthy();
     expect(screen.getByText("1 person")).toBeTruthy();
-    expect(screen.getByText("No helpers yet. Dao is the only person who can use Manut AI for Sabai Tea. Invite a helper to let someone approve messages and replies."))
+    expect(screen.getByText("No helpers yet. Dao is the only person who can use Manut AI for Willow Tutoring. Invite a helper to let someone approve messages and replies."))
       .toBeTruthy();
     expect(screen.getByText("Invite a helper first: cover needs someone to approve messages while Dao is away.")).toBeTruthy();
     expect(screen.queryByRole("form", { name: "Set cover" })).toBeNull();
@@ -196,7 +196,7 @@ describe("the People page", () => {
     const people = emptyPeople({
       helpers: [MINT],
       invites: [
-        { id: "inv-old", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, status: "expired",
+        { id: "inv-old", name: "Beam", identity: { kind: "line", id: "beam.northlight" }, status: "expired",
           createdAt: "2026-11-10T01:00:00.000Z", expiresAt: "2026-11-17T01:00:00.000Z" },
         { id: "inv-nolink", name: "Kai", identity: { kind: "email", address: "kai@sabai.example" }, status: "pending",
           createdAt: "2026-11-23T01:00:00.000Z", expiresAt: "2026-11-30T01:00:00.000Z" },
@@ -241,7 +241,7 @@ describe("what the page says when it cannot show the people", () => {
       return answer;
     });
     peopleView(stubApi({ getPeople }), T1, "t1");
-    expect((await screen.findByRole("alert")).textContent).toContain("The API could not read this shop's people. Try again.");
+    expect((await screen.findByRole("alert")).textContent).toContain("The API could not read this workspace's people. Try again.");
     expect(screen.queryByRole("list", { name: PEOPLE })).toBeNull();
     answer = emptyPeople({ helpers: [MINT] });
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -262,19 +262,19 @@ describe("what the page says when it cannot show the people", () => {
     await screen.findByText("Could not reach the API. Check the connection and try again.");
   });
 
-  it("says there are no shops when there are none to read", async () => {
+  it("says there are no workspaces when there are none to read", async () => {
     peopleView(stubApi({}), [], null);
-    expect(await screen.findByText("No shops yet.")).toBeTruthy();
+    expect(await screen.findByText("No workspaces yet.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: PEOPLE })).toBeNull();
   });
 
-  it("reads another shop's people when the shop is changed on the page, and leaves an open form behind", async () => {
+  it("reads another workspace's people when the workspace is changed on the page, and leaves an open form behind", async () => {
     peopleView();
     await screen.findByRole("list", { name: PEOPLE });
     fireEvent.click(screen.getByRole("button", { name: "Invite a helper" }));
     expect(screen.getByRole("form", { name: "Invite a helper" })).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "shop_sabaitea" } });
-    await screen.findByRole("list", { name: "Sabai Tea's people" });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "shop_sabaitea" } });
+    await screen.findByRole("list", { name: "Willow Tutoring's people" });
     expect(screen.queryByRole("form", { name: "Invite a helper" })).toBeNull();
     expect(screen.getByRole("button", { name: "Invite a helper" })).toBeTruthy();
   });
@@ -396,8 +396,8 @@ describe("inviting a helper", () => {
       expect(contact.value).toBe(account);
     };
     // Beam's invite is still waiting, Mint is a helper, and "kai@" is not an address.
-    await refusal("Beam again", "beam.baanmali", "That account already has an invite waiting. Send its link, or cancel it first.");
-    await refusal("Mint again", " MINT@baanmali.example ", "That person is already a helper.");
+    await refusal("Beam again", "beam.northlight", "That account already has an invite waiting. Send its link, or cancel it first.");
+    await refusal("Mint again", " MINT@northlight.example ", "That person is already a helper.");
     await refusal("Kai", "kai@", "Write a LINE ID, or an email address like name@example.com.");
     expect(rowsOf(PEOPLE)).toHaveLength(3);
     // No invite was made: the sample's four are Tum's (cancelled), Ice's and Mint's (used) and Beam's (waiting).
@@ -420,7 +420,7 @@ describe("inviting a helper", () => {
     answer = new ApiError(503, "people_unavailable");
     fireEvent.click(submit);
     await waitFor(() => expect(within(form).getByRole("alert").textContent)
-      .toBe("The API could not read or save this shop's people. Check the list, then try again."));
+      .toBe("The API could not read or save this workspace's people. Check the list, then try again."));
     expect(createInvite).toHaveBeenCalledTimes(2);
   });
 
@@ -500,7 +500,7 @@ describe("removing a helper", () => {
     fireEvent.click(within(rowWith("Mint")).getByRole("button", { name: "Remove" }));
 
     const dialog = screen.getByRole("dialog", { name: "Remove Mint?" });
-    expect(within(dialog).getByText("Mint can no longer sign in to Baan Mali. Requests Mint was looking at go back to you.")).toBeTruthy();
+    expect(within(dialog).getByText("Mint can no longer sign in to Northlight Studio. Requests Mint was looking at go back to you.")).toBeTruthy();
     expect(within(dialog).getByText("What Mint approved stays in the activity log, with Mint's name.")).toBeTruthy();
     expect(remove).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep Mint" }));
@@ -656,16 +656,16 @@ describe("cover while the owner is away", () => {
     answer = new ApiError(503, "people_unavailable");
     fireEvent.click(within(form()).getByRole("button", { name: "Set cover" }));
     await waitFor(() => expect(within(cover()).getByRole("alert").textContent)
-      .toBe("The API could not read or save this shop's people. Check the list, then try again."));
+      .toBe("The API could not read or save this workspace's people. Check the list, then try again."));
   });
 });
 
 // The owner's linked account (docs/several-shops.md, slice 3): the owner's row says whether an account is linked, a box takes the
 // code the owner reads out from their app, and Unlink asks first. Most tests run against the practice-mode fake, which answers
-// both routes as the API does (Baan Mali starts linked, Sabai Tea does not); a stub stands in where a test needs an answer the
+// both routes as the API does (Northlight Studio starts linked, Willow Tutoring does not); a stub stands in where a test needs an answer the
 // fake never gives (a list that moved on, an owner's list that could not be written).
 const SABAI_TEA = "shop_sabaitea";
-const SABAI_PEOPLE = "Sabai Tea's people";
+const SABAI_PEOPLE = "Willow Tutoring's people";
 const ACCOUNT: OwnerAccountView = { id: "owner-1", linkedAt: "2026-11-12T03:00:00.000Z", devices: 2 };
 const LINKED: LinkedOwner = { tenant: "t1", ownerAccount: { id: "owner-9", linkedAt: "2026-11-23T03:00:00.000Z" } };
 const UNLINKED: UnlinkedOwner = { tenant: "t1", unlinked: "owner-1", sessionsEnded: 2 };
@@ -693,7 +693,7 @@ describe("the owner's account on the owner's row", () => {
     expect(within(dao).queryByRole("button", { name: "Unlink" })).toBeNull();
     const form = within(dao).getByRole("form", { name: "Link the owner's account" });
     expect(within(form).getByLabelText("Link code")).toBeTruthy();
-    expect(within(form).getByText("Take the code only from the owner, on a call or in the shop's own chat.")).toBeTruthy();
+    expect(within(form).getByText("Take the code only from the owner, on a call or in the workspace's own chat.")).toBeTruthy();
     expect(within(form).getByText(/8 letters and numbers, as the owner's app shows them/)).toBeTruthy();
     expect((within(form).getByRole("button", { name: "Link" }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -708,14 +708,14 @@ describe("the owner's account on the owner's row", () => {
     }
   });
 
-  it("shows the account of the shop chosen on the page, and leaves a half-typed code behind", async () => {
+  it("shows the account of the workspace chosen on the page, and leaves a half-typed code behind", async () => {
     peopleView(fakeApi(), SHOPS, SABAI_TEA);
     await screen.findByRole("list", { name: SABAI_PEOPLE });
     fireEvent.change(screen.getByLabelText("Link code"), { target: { value: "7K0M" } });
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: BAAN_MALI } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: BAAN_MALI } });
     await screen.findByRole("list", { name: PEOPLE });
     expect(within(rowWith("Fon")).getByText("Linked to the owner's account on 12 November")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: SABAI_TEA } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: SABAI_TEA } });
     await screen.findByRole("list", { name: SABAI_PEOPLE });
     expect((screen.getByLabelText("Link code") as HTMLInputElement).value).toBe("");
   });
@@ -752,13 +752,13 @@ describe("linking the owner's account", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("sends the shop and the code as typed but for its outer spaces, says what it did, and shows the account linked", async () => {
+  it("sends the workspace and the code as typed but for its outer spaces, says what it did, and shows the account linked", async () => {
     const { api, code, link } = await open();
     const send = vi.spyOn(api, "linkOwner");
     type(code, "  7k0m-4x1r ");
     fireEvent.click(link);
 
-    expect((await within(who("Sabai Tea")).findByRole("status")).textContent).toBe("Linked. Sabai Tea now shows in Dao's app.");
+    expect((await within(who("Willow Tutoring")).findByRole("status")).textContent).toBe("Linked. Willow Tutoring now shows in Dao's app.");
     expect(send).toHaveBeenCalledWith({ tenant: SABAI_TEA, code: "7k0m-4x1r" });
     // The list is read again: the row says since when, no device has it yet, and the box has gone for Unlink.
     await waitFor(() => expect(within(rowWith("Dao", SABAI_PEOPLE)).getByText("Linked to the owner's account on 23 November"))
@@ -769,15 +769,15 @@ describe("linking the owner's account", () => {
     expect(screen.queryByRole("form", { name: "Link the owner's account" })).toBeNull();
   });
 
-  it("takes the code with Enter too, and lets Fon's own code answer the link Baan Mali already has", async () => {
+  it("takes the code with Enter too, and lets Fon's own code answer the link Northlight Studio already has", async () => {
     const api = fakeApi();
     const send = vi.spyOn(api, "linkOwner");
     const { code, form } = await open(api);
     type(code, dao);
     fireEvent.submit(form);
-    await within(who("Sabai Tea")).findByRole("status");
+    await within(who("Willow Tutoring")).findByRole("status");
     expect(send).toHaveBeenCalledTimes(1);
-    // Fon's code, tried on Baan Mali through the API, links nothing new: it answers the link it has.
+    // Fon's code, tried on Northlight Studio through the API, links nothing new: it answers the link it has.
     expect(await api.linkOwner({ tenant: BAAN_MALI, code: fon })).toMatchObject({ ownerAccount: { id: "owner-fon" } });
   });
 
@@ -792,7 +792,7 @@ describe("linking the owner's account", () => {
     // A right code then goes through, and the old refusal is gone.
     type(code, dao);
     fireEvent.click(link);
-    await within(who("Sabai Tea")).findByRole("status");
+    await within(who("Willow Tutoring")).findByRole("status");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -808,7 +808,7 @@ describe("linking the owner's account", () => {
       .toBe("That code is not known or has run out. Ask the owner for a new one."));
   });
 
-  it("says the shop is already linked when the list was out of date, reads the list again, and keeps saying so", async () => {
+  it("says the workspace is already linked when the list was out of date, reads the list again, and keeps saying so", async () => {
     const getPeople = vi.fn()
       .mockResolvedValueOnce(withAccount(null))
       .mockResolvedValue(withAccount(ACCOUNT));
@@ -820,7 +820,7 @@ describe("linking the owner's account", () => {
     await waitFor(() => expect(getPeople).toHaveBeenCalledTimes(2));
     // The box is gone with the account now shown, but what the API said stays above the list.
     await waitFor(() => expect(screen.queryByLabelText("Link code")).toBeNull());
-    expect(screen.getByRole("alert").textContent).toBe("This shop is already linked to an account. Unlink it first.");
+    expect(screen.getByRole("alert").textContent).toBe("This workspace is already linked to an account. Unlink it first.");
     expect(within(rowWith("Fon")).getByText("Linked to the owner's account on 12 November")).toBeTruthy();
   });
 
@@ -837,7 +837,7 @@ describe("linking the owner's account", () => {
     await waitFor(() => expect(getPeople).toHaveBeenCalledTimes(2));
     const form = screen.getByRole("form", { name: "Link the owner's account" });
     expect((await within(form).findByRole("alert")).textContent).toBe(
-      "The account is linked, but the owner's app cannot list the shop yet. Ask the owner for a new code and link again to put it there.");
+      "The account is linked, but the owner's app cannot list the workspace yet. Ask the owner for a new code and link again to put it there.");
     expect(within(rowWith("Fon")).getByText("Linked to the owner's account on 12 November")).toBeTruthy();
     expect(code.value).toBe("K7M4-X9RQ");
     // Linking the same account again with a new code puts the shop on the owner's list, and then the box goes.
@@ -902,7 +902,7 @@ describe("unlinking the owner's account", () => {
     fireEvent.click(within(rowWith("Fon")).getByRole("button", { name: "Unlink" }));
 
     const dialog = screen.getByRole("dialog", { name: "Unlink Fon's account?" });
-    expect(within(dialog).getByText("Fon's app will be signed out of this shop on every device.")).toBeTruthy();
+    expect(within(dialog).getByText("Fon's app will be signed out of this workspace on every device.")).toBeTruthy();
     expect(within(dialog).getByText("Fon can link the account again later with a new code.")).toBeTruthy();
     expect(unlink).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep the link" }));
@@ -911,7 +911,7 @@ describe("unlinking the owner's account", () => {
     expect(within(rowWith("Fon")).getByText("Linked to the owner's account on 12 November")).toBeTruthy();
   });
 
-  it("unlinks on yes, says how many sessions ended, and shows the shop with no account and the box for a new code", async () => {
+  it("unlinks on yes, says how many sessions ended, and shows the workspace with no account and the box for a new code", async () => {
     const api = peopleView();
     const unlink = vi.spyOn(api, "unlinkOwner");
     await screen.findByRole("list", { name: PEOPLE });
@@ -953,7 +953,7 @@ describe("unlinking the owner's account", () => {
     fireEvent.click(screen.getByRole("button", { name: "Unlink Fon's account" }));
     await waitFor(() => expect(getPeople).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull());
-    expect(screen.getByRole("alert").textContent).toBe("This shop has no linked account now. The list was refreshed.");
+    expect(screen.getByRole("alert").textContent).toBe("This workspace has no linked account now. The list was refreshed.");
   });
 
   it("says so when the API could not unlink, and keeps the question open to try again", async () => {
@@ -964,7 +964,7 @@ describe("unlinking the owner's account", () => {
     fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
     fireEvent.click(screen.getByRole("button", { name: "Unlink Fon's account" }));
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("The API could not read or save this shop's people. Check the list, then try again.");
+      .toBe("The API could not read or save this workspace's people. Check the list, then try again.");
     expect(screen.getByRole("dialog", { name: "Unlink Fon's account?" })).toBeTruthy();
     answer = new ApiError(403, "forbidden");
     fireEvent.click(screen.getByRole("button", { name: "Unlink Fon's account" }));
@@ -994,7 +994,7 @@ describe("unlinking the owner's account", () => {
 // reads the shop's audit log for those changes and says which the owner made and which an operator did. The People answer itself
 // does not say, and the log does: each entry names its actor (docs/pilot-api.md, "Audit log").
 describe("the People page: who changed the list", () => {
-  const CHANGES = "Changes to Baan Mali's list of people";
+  const CHANGES = "Changes to Northlight Studio's list of people";
   const operator = { kind: "operator" as const, email: "ops@manut.test" };
   const fonsAccount = { kind: "owner" as const, id: "owner-fon" };
   const shopsOwnSession = { kind: "owner" as const, id: "owner-session" };
@@ -1002,7 +1002,7 @@ describe("the People page: who changed the list", () => {
     id: `aud-mi8x2k4c0-${n.toString(36).padStart(3, "0")}-0a1b2c3d`, at: "2026-11-23T02:00:00.000Z", actor: operator,
     action: "invite.created", subject: {}, outcome: "ok", ...overrides });
   const auditPage = (entries: AuditEntry[], next: string | null = null): AuditPage => ({ tenant: "t1", entries, next, missed: null });
-  const BEAM = { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" } as const, status: "pending" as const,
+  const BEAM = { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.northlight" } as const, status: "pending" as const,
     createdAt: "2026-11-23T01:00:00.000Z", expiresAt: "2026-11-30T01:00:00.000Z" };
   const known = () => emptyPeople({ helpers: [MINT], invites: [BEAM], removed: [{ id: "helper-kai", name: "Kai" }] });
   const changeRows = () => rowsOf(CHANGES).map((row) => row.textContent ?? "");
@@ -1018,7 +1018,7 @@ describe("the People page: who changed the list", () => {
   it("says only an operator can change the list while no account is linked", async () => {
     peopleView(stubApi({ getPeople: async () => emptyPeople(), listAudit: async () => auditPage([]) }), T1, "t1");
     await screen.findByRole("list", { name: PEOPLE });
-    expect(screen.getByText("Who can use Manut AI for this shop. Fon has no account linked yet, so only an operator can change this list. Make a change here when Fon asks you to."))
+    expect(screen.getByText("Who can use Manut AI for this workspace. Fon has no account linked yet, so only an operator can change this list. Make a change here when Fon asks you to."))
       .toBeTruthy();
     expect(screen.queryByText(/from their own sign-in too/)).toBeNull();
   });
@@ -1039,7 +1039,7 @@ describe("the People page: who changed the list", () => {
     expect(listAudit).toHaveBeenCalledWith("t1", { limit: 200 });
     const read = changeRows();
     expect(read).toHaveLength(5);
-    expect(read[0]).toContain("Fon (the shop's own session) ended Mint's cover.");
+    expect(read[0]).toContain("Fon (the workspace's own session) ended Mint's cover.");
     expect(read[0]).toContain("By Fon");
     expect(read[1]).toContain("ops@manut.test invited Beam.");
     expect(read[1]).toContain("By an operator");
@@ -1047,7 +1047,7 @@ describe("the People page: who changed the list", () => {
     expect(read[2]).toContain("By Fon");
     expect(read[3]).toContain("Fon (linked account owner-fon) cancelled Beam's invite.");
     expect(read[3]).toContain("By Fon");
-    expect(read[4]).toContain("ops@manut.test linked Fon's account to the shop.");
+    expect(read[4]).toContain("ops@manut.test linked Fon's account to the workspace.");
     expect(read[4]).toContain("By an operator");
     // When each happened, as the Audit page says it (a clock time; the date part depends on the day the test runs).
     for (const text of read) expect(text).toMatch(/\d{2}:\d{2}/);
@@ -1106,15 +1106,15 @@ describe("the People page: who changed the list", () => {
     expect(changeRows()[0]).toContain("By an operator");
   });
 
-  it("shows another shop's changes under that shop, never the last one's", async () => {
+  it("shows another workspace's changes under that workspace, never the last one's", async () => {
     const listAudit = vi.fn(async (tenant: string) => auditPage(tenant === "t1"
       ? [logEntry(2, { actor: fonsAccount, action: "invite.created", subject: { inviteId: "inv-beam" } })]
       : [logEntry(1, { actor: operator, action: "away.cleared", subject: { helperId: "helper-mint" } })]));
-    const shops: Shop[] = [...T1, { tenant: "t2", name: "Sabai Tea", ownerName: "Dao", consent: false }];
+    const shops: Shop[] = [...T1, { tenant: "t2", name: "Willow Tutoring", ownerName: "Dao", consent: false }];
     peopleView(stubApi({ getPeople: async (tenant) => emptyPeople({ tenant, owner: { name: tenant === "t1" ? "Fon" : "Dao", account: null },
       helpers: [MINT], invites: [BEAM] }), listAudit }), shops, "t1");
     await screen.findByText(/Fon \(linked account owner-fon\) invited Beam\./);
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
     await screen.findByText(/ops@manut\.test ended Mint's cover\./);
     expect(screen.queryByText(/Fon \(linked account owner-fon\) invited Beam\./)).toBeNull();
   });

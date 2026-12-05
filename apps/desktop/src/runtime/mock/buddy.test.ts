@@ -60,9 +60,9 @@ describe("Manut, with Claude Code installed and signed in", () => {
     expect(agent.starts[0].agent).toBe("claude");
     const prompt = agent.starts[0].prompt;
     expect(prompt).toContain("You are Manut, the assistant in Manut AI");
-    expect(prompt).toMatch(/This is Practice mode: the sample shop is a sample shop/);
-    expect(prompt).toContain("Nam (sales chat), Pim (content), Ton (books), Kit (engineer)");
-    expect(prompt).toContain("Free shipping on orders over ฿800");
+    expect(prompt).toMatch(/This is Practice mode: the sample workspace is only a sample/);
+    expect(prompt).toContain("Nam (customer messages), Pim (content), Ton (invoices), Kit (engineer)");
+    expect(prompt).toContain("Rush work costs 25% more");
     // a customer's fact the owner has not confirmed is not handed to the agent
     expect(prompt).not.toContain("Closed on Mondays");
     expect(agent.sent()).toEqual(["hi"]);
@@ -224,11 +224,11 @@ describe("Manut, with Claude Code installed and signed in", () => {
     expect(selectAsks(store.getState())).toEqual([]);
   });
 
-  it("keeps the demo's own commands for the sample shop, and sends any other slash command (a skill) to the agent", async () => {
+  it("keeps the demo's own commands for the sample workspace, and sends any other slash command (a skill) to the agent", async () => {
     const { rt, agent, of } = await open();
     await rt.request("chat.send", { bot: "buddy", text: "/approve" });
     await vi.advanceTimersByTimeAsync(400);
-    expect(of("approval.request")[0]).toMatchObject({ command: expect.stringContaining("Khun Mali") });
+    expect(of("approval.request")[0]).toMatchObject({ command: expect.stringContaining("Mali") });
     expect(agent.starts).toEqual([]);
     await rt.request("chat.interrupt", { bot: "buddy" });
     await rt.request("chat.send", { bot: "buddy", text: "/approvals-report" });

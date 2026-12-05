@@ -39,28 +39,28 @@ function expectWebRequest(sent: Sent, method: string, path: string, body?: unkno
 describe("the web app's routes", () => {
   it("signs in with exactly the address and the code, and nothing the caller adds", async () => {
     const { api, sent } = client(() => json({ signedIn: true }));
-    await api.webSignIn({ email: "fon@baanmali.example", code: "123456", deviceId: "mine", role: "owner" } as never);
-    expectWebRequest(sent[0]!, "POST", "/v1/web/sign-in", { email: "fon@baanmali.example", code: "123456" });
+    await api.webSignIn({ email: "fon@northlight.example", code: "123456", deviceId: "mine", role: "owner" } as never);
+    expectWebRequest(sent[0]!, "POST", "/v1/web/sign-in", { email: "fon@northlight.example", code: "123456" });
   });
 
   it("rejects a refused code as the exchange's answer, with the tries left", async () => {
     const { api } = client(() => json({ error: "wrong_code", triesLeft: 3 }, 401));
-    const refused = await api.webSignIn({ email: "fon@baanmali.example", code: "000000" }).catch((err: unknown) => err);
+    const refused = await api.webSignIn({ email: "fon@northlight.example", code: "000000" }).catch((err: unknown) => err);
     expect(refused).toBeInstanceOf(ApiError);
     expect(refused).toMatchObject({ status: 401, code: "wrong_code", triesLeft: 3 });
   });
 
-  it("reads the shops field by field, signed out as a state with whether signing in is on, and anything else as an error", async () => {
+  it("reads the workspaces field by field, signed out as a state with whether signing in is on, and anything else as an error", async () => {
     const shops = [
-      { id: "pilot:a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true, token: "mos1.x.y" },
-      { id: "pilot:b", name: "Khao Soi", ownerName: "Lek", role: "helper", you: null, ready: false },
+      { id: "pilot:a", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-1", ready: true, token: "mos1.x.y" },
+      { id: "pilot:b", name: "Noi Photo", ownerName: "Lek", role: "helper", you: null, ready: false },
       { id: "pilot:c", name: "Odd", ownerName: "Dao", role: "manager", you: "x", ready: true },
       { id: "pilot:a", name: "Twice", ownerName: "Fon", role: "owner", you: "owner-1", ready: true },
     ];
     const listed = client(() => json({ shops }));
     expect(await listed.api.webShops()).toEqual({ signedIn: true, shops: [
-      { id: "pilot:a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true },
-      { id: "pilot:b", name: "Khao Soi", ownerName: "Lek", role: "helper", you: null, ready: false },
+      { id: "pilot:a", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-1", ready: true },
+      { id: "pilot:b", name: "Noi Photo", ownerName: "Lek", role: "helper", you: null, ready: false },
     ] });
     expectWebRequest(listed.sent[0]!, "POST", "/v1/web/shops", {});
     expect(await client(() => json({ error: "signed_out", emailSignIn: false }, 401)).api.webShops())
@@ -71,13 +71,13 @@ describe("the web app's routes", () => {
     await expect(client(() => json({ error: "csrf_required" }, 403)).api.webShops()).rejects.toMatchObject({ status: 403 });
   });
 
-  it("reads a shop's approvals by its name in the query, and passes every answer on as it came", async () => {
+  it("reads a workspace's approvals by its name in the query, and passes every answer on as it came", async () => {
     const { api, sent } = client(() => json({ error: "session_ended", shop: "pilot:a/b" }, 401));
     expect(await api.webApprovals("pilot:a/b", "recent")).toEqual({ status: 401, body: { error: "session_ended", shop: "pilot:a/b" } });
     expectWebRequest(sent[0]!, "GET", "/v1/web/approvals?shop=pilot%3Aa%2Fb&state=recent");
   });
 
-  it("decides with exactly the shop, the option and the revision, the request in its own path segment", async () => {
+  it("decides with exactly the workspace, the option and the revision, the request in its own path segment", async () => {
     const { api, sent } = client(() => json({ error: "already_decided", result: { ok: false }, action: "confirmed" }, 409));
     const answer = await api.webDecide({ shop: "pilot:a", requestId: "req/1?x", optionId: "approve", seenRevision: 2, decidedBy: "owner" } as never);
     expect(answer).toEqual({ status: 409, body: { error: "already_decided", result: { ok: false }, action: "confirmed" } });
@@ -100,7 +100,7 @@ describe("the web app's routes", () => {
 
   it("sends cookies with no other route but the operator's, and never the app's header", async () => {
     const { api, sent } = client(() => json({ sent: true, expiresIn: 600, resendIn: 60 }));
-    await api.requestEmailCode("fon@baanmali.example");
+    await api.requestEmailCode("fon@northlight.example");
     await api.getApproval("token-1").catch(() => undefined);
     for (const one of sent) {
       expect(one.init.credentials).toBe("omit");

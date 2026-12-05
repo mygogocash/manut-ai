@@ -23,9 +23,9 @@ const DEMO_PROVIDER = "demo";
 export const BOT_SEED: readonly BotSeed[] = [
   // Buddy's model is whatever answers it, the person's own coding agent (host.ts reads it from buddy.ts), never a demo one
   { name: "buddy", display_name: "Manut", is_default: true, description: "Your assistant", status: "online", model: "", provider: "", reasoning: "" },
-  { name: "nam", display_name: "Nam", is_default: false, description: "Sales chat", status: "online", model: "demo-standard", provider: DEMO_PROVIDER, reasoning: "low" },
+  { name: "nam", display_name: "Nam", is_default: false, description: "Customer messages", status: "online", model: "demo-standard", provider: DEMO_PROVIDER, reasoning: "low" },
   { name: "pim", display_name: "Pim", is_default: false, description: "Content", status: "online", model: "demo-standard", provider: DEMO_PROVIDER, reasoning: "medium" },
-  { name: "ton", display_name: "Ton", is_default: false, description: "Books", status: "online", model: "demo-careful", provider: DEMO_PROVIDER, reasoning: "high" },
+  { name: "ton", display_name: "Ton", is_default: false, description: "Invoices", status: "online", model: "demo-careful", provider: DEMO_PROVIDER, reasoning: "high" },
   { name: "kit", display_name: "Kit", is_default: false, description: "Engineer", status: "online", model: "demo-careful", provider: DEMO_PROVIDER, reasoning: "high" },
 ];
 
@@ -42,16 +42,16 @@ export const HISTORY_SEED: Readonly<Record<string, readonly HistorySeed[]>> = {
   // through the coding agent on this computer, never with a staged line
   buddy: [],
   nam: [
-    ["user", "Did anyone ask about delivery today?", 2 * 3600],
-    ["assistant", "Three customers did. I drafted a reply for each and I am waiting for you before anything is sent.", 2 * 3600 - 30, { id: "weekend-replies", draft: false }],
+    ["user", "Did any client ask about their project today?", 2 * 3600],
+    ["assistant", "Three clients did. I drafted a reply for each and I am waiting for you before anything is sent.", 2 * 3600 - 30, { id: "weekend-replies", draft: false }],
   ],
   pim: [
-    ["user", "Write a teaser for the 12.12 sale on Instagram.", 18 * 3600 + 60],
-    ["assistant", "I wrote the 12.12 teaser. Nothing is posted until you approve it in Needs you.", 18 * 3600, { id: "teaser-post", draft: true }],
-    ["user", "Draft a post for the weekend sale.", 5 * 3600],
-    ["assistant", "Here is a first draft:\n\n> New arrivals this weekend. Come by on Saturday for the first look.\n\nI will not post it until you say so.", 5 * 3600 - 40],
+    ["user", "Write a teaser for the spring launch on Instagram.", 18 * 3600 + 60],
+    ["assistant", "I wrote the spring launch teaser. Nothing is posted until you approve it in Needs you.", 18 * 3600, { id: "teaser-post", draft: true }],
+    ["user", "Draft a post about our new portfolio.", 5 * 3600],
+    ["assistant", "Here is a first draft:\n\n> Our spring portfolio is live. Take a look at the new work this week.\n\nI will not post it until you say so.", 5 * 3600 - 40],
   ],
-  ton: [["assistant", "Yesterday's books are closed. Nothing needs you.", 20 * 3600]],
+  ton: [["assistant", "Yesterday's invoices are sorted. Nothing needs you.", 20 * 3600]],
   kit: [],
 };
 
@@ -70,13 +70,13 @@ export const COMMAND_SEED: readonly SlashCommand[] = [
   { name: "clarify", description: "The team asks one question", hint: "", kind: "command", prefix: "/" },
   { name: "interview", description: "The team asks several questions at once", hint: "", kind: "command", prefix: "/" },
   { name: "delegate", description: "Two helpers work side by side", hint: "", kind: "command", prefix: "/" },
-  { name: "shops", description: "Requests from both of your shops wait in Needs you", hint: "", kind: "command", prefix: "/" },
+  { name: "shops", description: "Requests from both of your workspaces wait in Needs you", hint: "", kind: "command", prefix: "/" },
 ];
 
 /** What the scripted approval asks for: an outward-facing action, named exactly, as every real one will be. */
 export const APPROVAL_SEED = {
-  title: "Send a reply to a customer",
-  command: 'Reply to Khun Mali on LINE: "Your order ships tomorrow morning."',
+  title: "Send a reply to a client",
+  command: 'Reply to Mali by email: "Your logo files will arrive tomorrow morning."',
   status: "Preparing the reply…",
   done: (choice: string) => `Sent the reply (approved: ${choice}).`,
 } as const;
@@ -88,20 +88,20 @@ export const CLARIFY_SEED = {
 } as const;
 
 export const INTERVIEW_SEED = {
-  status: "Planning the weekend promotion…",
+  status: "Planning the spring promotion…",
   questions: [
-    { qid: "q1", question: "Who is the promotion for?", choices: ["New customers", "Returning customers", "Both"] },
-    { qid: "q2", question: "Where should it run?", choices: ["LINE", "Facebook", "Instagram", "In the shop"], multi_select: true },
+    { qid: "q1", question: "Who is the promotion for?", choices: ["New clients", "Returning clients", "Both"] },
+    { qid: "q2", question: "Where should it run?", choices: ["Email", "Facebook", "Instagram", "In person"], multi_select: true },
     { qid: "q3", question: "Anything to leave out?" },
   ],
 } as const;
 
 export const NORMAL_ANSWER =
-  "Done. Here is what I found:\n\n- Three orders are waiting to ship\n- One customer asked about delivery times\n\nThis is a sample answer from the demo runtime.";
+  "Done. Here is what I found:\n\n- Three invoices are waiting to be sent\n- One client asked about project dates\n\nThis is a sample answer from the demo runtime.";
 
 // ---- Mission Control: jobs, the activity log and the routines Pause everyone would hold --------------------------------
 //
-// Staged like the rest: Baan Mali's week as the design canvas tells it (Job.dc.html, Activity.dc.html, PauseAll.dc.html),
+// Staged like the rest: the studio's week as the design canvas tells it (Job.dc.html, Activity.dc.html, PauseAll.dc.html),
 // with its times counted back from the moment the runtime starts, so "Today" and "Yesterday" are always true of it.
 // Nothing here is a payment: the canvas's refund lines are left out, because payment work waits (docs/decisions.md).
 
@@ -114,7 +114,7 @@ export interface JobSeed {
   id: string;
   title: string;
   goal: string;
-  /** the rule the owner could keep from this job ("parcels are late"), or null */
+  /** the rule the owner could keep from this job ("invoices are overdue"), or null */
   again: string | null;
   bot: string;
   steps: readonly (readonly [JobStage, number])[];
@@ -141,9 +141,9 @@ const step = (tool: string, found: string, ms: number, more: Partial<Omit<TraceS
 export const JOB_SEED: readonly JobSeed[] = [
   {
     id: "late-parcels",
-    title: "Replies about late parcels",
-    goal: "Reply to customers whose parcels are late.",
-    again: "parcels are late",
+    title: "Replies about overdue invoices",
+    goal: "Reply to clients whose invoices are overdue.",
+    again: "invoices are overdue",
     bot: "nam",
     steps: [
       ["proposed", 50 * MIN],
@@ -152,56 +152,56 @@ export const JOB_SEED: readonly JobSeed[] = [
       ["checked", 40 * MIN],
     ],
     summary:
-      "Nam found 3 customers whose parcels were more than 2 days late, wrote each a reply with the new arrival day, and sent them after you approved. All three were delivered and two have been read.",
+      "Nam found 3 clients whose invoices were more than 2 weeks overdue, wrote each a reply with a friendly reminder and the new due day, and sent them after you approved. All three were delivered and two have been read.",
     recipients: [
-      { name: "Khun Ploy", status: "read" },
-      { name: "Khun Mint", status: "read" },
-      { name: "Khun Tee", status: "delivered" },
+      { name: "Ploy", status: "read" },
+      { name: "Mint", status: "read" },
+      { name: "Tee", status: "delivered" },
     ],
     costSatang: 120,
     tookSeconds: 40,
     trace: [
-      step("shopee.list_orders", "late > 2 days, 3 found", 800),
-      step("carrier.track × 3", "new arrival: Tuesday", 1_900),
+      step("invoices.list", "overdue > 14 days, 3 found", 800),
+      step("calendar.check × 3", "new due day: Friday", 1_900),
       step("draft_reply", "demo-standard, 1,412 tokens", 31_200, { costSatang: 98, tokens: 1_412 }),
       step("approval.wait", "allow once, by you", 240_000),
-      step("line.send × 3", "3 accepted", 1_100),
+      step("email.send × 3", "3 accepted", 1_100),
       step("verify.delivery", "3 of 3 delivered", 5_000, { costSatang: 22, tokens: 552, result: "pass" }),
     ],
   },
   {
     id: "weekend-replies",
-    title: "Replies about weekend orders",
-    goal: "Answer the customers who asked about weekend orders.",
-    again: "a customer asks about weekend orders",
+    title: "Replies about project dates",
+    goal: "Answer the clients who asked about project dates.",
+    again: "a client asks about project dates",
     bot: "nam",
     steps: [
       ["proposed", 12 * MIN],
       ["approved", 9 * MIN],
       ["working", 9 * MIN],
     ],
-    summary: "Nam is replying to 3 customers who asked about weekend orders. 1 reply has gone out and 2 are waiting.",
+    summary: "Nam is replying to 3 clients who asked about project dates. 1 reply has gone out and 2 are waiting.",
     recipients: [
-      { name: "Khun Nok", status: "delivered" },
-      { name: "Khun Pan", status: "waiting" },
-      { name: "Khun Rit", status: "waiting" },
+      { name: "Nok", status: "delivered" },
+      { name: "Pan", status: "waiting" },
+      { name: "Rit", status: "waiting" },
     ],
     costSatang: 45,
     tookSeconds: null,
     trace: [
-      step("shopee.list_orders", "3 customers asked about weekend orders", 700),
+      step("inbox.search", "3 clients asked about project dates", 700),
       step("draft_reply", "demo-standard, 903 tokens", 18_400, { costSatang: 45, tokens: 903 }),
-      step("line.send × 3", "1 of 3 accepted", 400, { result: "running" }),
+      step("email.send × 3", "1 of 3 accepted", 400, { result: "running" }),
     ],
   },
   {
     id: "teaser-draft",
-    title: "Captions for the pre-order page",
-    goal: "Write short captions for the pre-order page.",
+    title: "Captions for the portfolio page",
+    goal: "Write short captions for the portfolio page.",
     again: null,
     bot: "pim",
     steps: [["working", 20 * MIN]],
-    summary: "Pim is writing captions for the pre-order page. Nothing goes live until you say so.",
+    summary: "Pim is writing captions for the portfolio page. Nothing goes live until you say so.",
     recipients: [],
     costSatang: 31,
     tookSeconds: null,
@@ -209,8 +209,8 @@ export const JOB_SEED: readonly JobSeed[] = [
   },
   {
     id: "daily-summary",
-    title: "Daily sales summary",
-    goal: "Send me yesterday's sales every morning.",
+    title: "Daily invoice summary",
+    goal: "Send me yesterday's invoices every morning.",
     again: null,
     bot: "ton",
     steps: [
@@ -218,19 +218,19 @@ export const JOB_SEED: readonly JobSeed[] = [
       ["approved", 3 * HOUR + 8 * MIN],
       ["sent", 3 * HOUR + 8 * MIN],
     ],
-    summary: "Ton wrote yesterday's sales summary: 14 orders and ฿8,420. It went only to you.",
+    summary: "Ton wrote yesterday's invoice summary: 6 invoices and ฿84,200. It went only to you.",
     recipients: [],
     costSatang: 14,
     tookSeconds: 9,
     trace: [
-      step("shopee.list_orders", "14 orders yesterday", 2_100),
+      step("invoices.list", "6 invoices yesterday", 2_100),
       step("write_summary", "demo-careful, 311 tokens", 6_900, { costSatang: 14, tokens: 311 }),
     ],
   },
   {
     id: "teaser-post",
-    title: "12.12 teaser post",
-    goal: "Post a teaser for the 12.12 sale on Instagram.",
+    title: "Spring launch teaser post",
+    goal: "Post a teaser for the spring launch on Instagram.",
     again: null,
     bot: "pim",
     steps: [["proposed", 18 * HOUR]],
@@ -239,30 +239,30 @@ export const JOB_SEED: readonly JobSeed[] = [
     costSatang: 28,
     tookSeconds: 11,
     trace: [step("draft_post", "demo-standard, 588 tokens", 11_000, { costSatang: 28, tokens: 588 })],
-    draft: "12.12 is almost here. Our New Year gift sets are back, and you can pre-order from today.",
+    draft: "The spring portfolio is almost here. Join the list to see it first.",
   },
   {
     id: "order-status",
-    title: "Order-status replies to 5 customers",
-    goal: "Answer questions about where an order is.",
-    again: "a customer asks where an order is",
+    title: "Project-status replies to 5 clients",
+    goal: "Answer questions about where a project stands.",
+    again: "a client asks where a project stands",
     bot: "nam",
     steps: [["sent", 20 * HOUR]],
-    summary: "Nam answered 5 customers who asked where their orders were. Order-status questions only: everything else waited for you.",
+    summary: "Nam answered 5 clients who asked where their projects stood. Project-status questions only: everything else waited for you.",
     recipients: [
-      { name: "Khun Ann", status: "read" },
-      { name: "Khun Bee", status: "read" },
-      { name: "Khun Chai", status: "delivered" },
-      { name: "Khun Dao", status: "delivered" },
-      { name: "Khun Em", status: "delivered" },
+      { name: "Ann", status: "read" },
+      { name: "Bee", status: "read" },
+      { name: "Chai", status: "delivered" },
+      { name: "Dao", status: "delivered" },
+      { name: "Em", status: "delivered" },
     ],
     costSatang: 85,
     tookSeconds: 22,
     trace: [
-      step("shopee.list_orders", "5 order questions", 900),
-      step("carrier.track × 5", "5 parcels found", 3_100),
+      step("inbox.search", "5 project questions", 900),
+      step("tracker.status × 5", "5 projects found", 3_100),
       step("draft_reply", "demo-standard, 1,044 tokens", 16_000, { costSatang: 85, tokens: 1_044 }),
-      step("line.send × 5", "5 accepted", 2_000),
+      step("email.send × 5", "5 accepted", 2_000),
     ],
   },
 ];
@@ -276,19 +276,19 @@ export interface ActivitySeed extends Omit<ActivityEvent, "at"> {
 export const ACTIVITY_KEPT_MONTHS = 12;
 
 export const ACTIVITY_SEED: readonly ActivitySeed[] = [
-  { id: "e1", ago: 30 * MIN, who: "kit", kind: "code", title: "Kit pushed 2 changes to the PromptPay branch", item: "kit/promptpay-qr", job: null, approval: "No approval needed", status: "checked", where: "GitHub, project baanmali-preorder", undo: "Yes. The branch keeps every earlier version.", note: "14 tests passed. Customers see nothing until you put the page live.", text: null },
-  { id: "e2", ago: 46 * MIN, who: "nam", kind: "msg", title: "Nam sent 3 LINE replies about late parcels", item: "Replies about late parcels", job: "late-parcels", approval: "You approved it", status: "sent", where: "LINE Official Account", undo: "No. LINE messages can’t be unsent.", note: "To Khun Ploy and 2 others. All three were delivered.", text: { body: "ขออภัยที่พัสดุล่าช้านะคะ ตอนนี้ของออกจากคลังแล้ว คาดว่าจะถึงภายในวันอังคารค่ะ ขอส่งโค้ดส่วนลด 5% สำหรับครั้งหน้าให้นะคะ", private: true } },
-  { id: "e3", ago: 53 * MIN, who: "nam", kind: "signin", title: "Nam used the Carrier portal sign-in", item: "Carrier portal", job: null, approval: "Allowed for Nam in the vault", status: "used", where: "Vault", undo: "Nothing to undo. Nam only read tracking details.", note: "The vault typed the password in. Nam never saw it. Used to track 3 late parcels.", text: null },
-  { id: "e4", ago: 56 * MIN, who: "nam", kind: "signin", title: "Nam used the Shopee Seller Centre sign-in", item: "Shopee Seller Centre", job: null, approval: "Allowed for Nam in the vault", status: "used", where: "Vault", undo: "Nothing to undo. Nam only read orders.", note: "The vault typed the password in. Nam never saw it. Used to find orders more than 2 days late.", text: null },
-  { id: "e5", ago: 3 * HOUR + 8 * MIN, who: "ton", kind: "msg", title: "Ton sent you the daily sales summary", item: "Daily sales summary", job: "daily-summary", approval: "You approved it", status: "sent", where: "This app", undo: "Not needed. It went only to you.", note: "14 orders and ฿8,420 yesterday.", text: null },
-  { id: "e6", ago: 3 * HOUR + 10 * MIN, who: "buddy", kind: "msg", title: "Manut sent you the morning brief", item: "Morning brief", job: null, approval: "A routine, no approval needed", status: "sent", where: "This app", undo: "Not needed. It went only to you.", note: "14 orders and ฿8,420 yesterday. Five chats are waiting, and the jasmine candle is down to 4.", text: null },
-  { id: "e7", ago: 18 * HOUR, who: "pim", kind: "post", title: "Pim asked to post the 12.12 teaser on Instagram", item: "12.12 teaser post", job: "teaser-post", approval: "Waiting for you", status: "needs_you", where: "Instagram", undo: "Nothing is posted until you approve.", note: "", text: { body: "12.12 นี้ เซ็ตของขวัญปีใหม่กลับมาแล้วค่ะ สั่งจองล่วงหน้าได้ตั้งแต่วันนี้", private: false } },
-  { id: "e8", ago: 20 * HOUR, who: "nam", kind: "msg", title: "Nam replied to 5 customers about their orders", item: "Order-status replies", job: "order-status", approval: "Allowed alone under Small things alone", status: "sent", where: "Shopee chat", undo: "No. Sent messages can’t be taken back.", note: "Order-status questions only. Everything else waited for you.", text: { body: "ออเดอร์ของคุณลูกค้าส่งออกแล้วค่ะ ดูเลขพัสดุได้ในแชตนี้เลยนะคะ", private: true } },
+  { id: "e1", ago: 30 * MIN, who: "kit", kind: "code", title: "Kit pushed 2 changes to the client portal branch", item: "kit/client-portal", job: null, approval: "No approval needed", status: "checked", where: "GitHub, project studio-site", undo: "Yes. The branch keeps every earlier version.", note: "14 tests passed. Clients see nothing until you put the page live.", text: null },
+  { id: "e2", ago: 46 * MIN, who: "nam", kind: "msg", title: "Nam sent 3 email replies about overdue invoices", item: "Replies about overdue invoices", job: "late-parcels", approval: "You approved it", status: "sent", where: "Studio email", undo: "No. Sent emails can’t be unsent.", note: "To Ploy and 2 others. All three were delivered.", text: { body: "Hi Ploy, a gentle reminder that invoice 118 is now two weeks overdue. It can be paid until Friday, and I am glad to answer any question.", private: true } },
+  { id: "e3", ago: 53 * MIN, who: "nam", kind: "signin", title: "Nam used the Accounting portal sign-in", item: "Accounting portal", job: null, approval: "Allowed for Nam in the vault", status: "used", where: "Vault", undo: "Nothing to undo. Nam only read invoice details.", note: "The vault typed the password in. Nam never saw it. Used to check 3 overdue invoices.", text: null },
+  { id: "e4", ago: 56 * MIN, who: "nam", kind: "signin", title: "Nam used the Project board sign-in", item: "Project board", job: null, approval: "Allowed for Nam in the vault", status: "used", where: "Vault", undo: "Nothing to undo. Nam only read projects.", note: "The vault typed the password in. Nam never saw it. Used to find invoices more than 2 weeks overdue.", text: null },
+  { id: "e5", ago: 3 * HOUR + 8 * MIN, who: "ton", kind: "msg", title: "Ton sent you the daily invoice summary", item: "Daily invoice summary", job: "daily-summary", approval: "You approved it", status: "sent", where: "This app", undo: "Not needed. It went only to you.", note: "6 invoices and ฿84,200 yesterday.", text: null },
+  { id: "e6", ago: 3 * HOUR + 10 * MIN, who: "buddy", kind: "msg", title: "Manut sent you the morning brief", item: "Morning brief", job: null, approval: "A routine, no approval needed", status: "sent", where: "This app", undo: "Not needed. It went only to you.", note: "6 invoices and ฿84,200 yesterday. Five chats are waiting, and the stock photo licence runs out in 4 days.", text: null },
+  { id: "e7", ago: 18 * HOUR, who: "pim", kind: "post", title: "Pim asked to post the spring launch teaser on Instagram", item: "Spring launch teaser post", job: "teaser-post", approval: "Waiting for you", status: "needs_you", where: "Instagram", undo: "Nothing is posted until you approve.", note: "", text: { body: "The spring portfolio is almost here. Join the list to see it first.", private: false } },
+  { id: "e8", ago: 20 * HOUR, who: "nam", kind: "msg", title: "Nam replied to 5 clients about their projects", item: "Project-status replies", job: "order-status", approval: "Allowed alone under Small things alone", status: "sent", where: "Client portal chat", undo: "No. Sent messages can’t be taken back.", note: "Project-status questions only. Everything else waited for you.", text: { body: "Your project is on track. You can see the latest files in this chat.", private: true } },
   { id: "e9", ago: 21 * HOUR, who: OWNER, kind: "settings", title: "You set Nam to Small things alone", item: "Nam’s settings", job: null, approval: "Your own change", status: "changed", where: "Team, Nam", undo: "Yes. Pick another level on Nam’s page.", note: "Before: Asks every time.", text: null },
-  { id: "e10", ago: 2 * DAY + 3 * HOUR, who: "pim", kind: "post", title: "Pim posted the jasmine candle photo on Facebook", item: "Jasmine candle post", job: null, approval: "You approved it", status: "posted", where: "Facebook", undo: "Yes. You can delete the post.", note: "", text: { body: "เทียนหอมกลิ่นมะลิพร้อมส่งแล้วค่ะ สั่งได้ทาง LINE และ Shopee", private: false } },
-  { id: "e11", ago: 3 * DAY + 4 * HOUR, who: "ton", kind: "money", title: "Ton closed yesterday’s books", item: "Yesterday’s books", job: null, approval: "A routine, no approval needed", status: "checked", where: "Books", undo: "Yes. Reopen the day in Books.", note: "14 orders and ฿8,420. Nothing needs you.", text: null },
-  { id: "e12", ago: 6 * DAY + 5 * HOUR, who: "buddy", kind: "msg", title: "Manut sent you the weekly report", item: "Weekly report", job: null, approval: "A routine, no approval needed", status: "sent", where: "This app and your LINE", undo: "Not needed. It went only to you.", note: "Sales ฿52,860, up 12% on the week before.", text: null },
-  { id: "e13", ago: 11 * DAY + 6 * HOUR, who: OWNER, kind: "signin", title: "You added the Carrier portal sign-in to the vault", item: "Carrier portal", job: null, approval: "Your own change", status: "changed", where: "Vault", undo: "Yes. Remove it in Connections.", note: "Allowed for Nam only.", text: null },
+  { id: "e10", ago: 2 * DAY + 3 * HOUR, who: "pim", kind: "post", title: "Pim posted the new portfolio photo on Facebook", item: "Portfolio photo post", job: null, approval: "You approved it", status: "posted", where: "Facebook", undo: "Yes. You can delete the post.", note: "", text: { body: "Our new portfolio photos are up. See them on our website or send us a message.", private: false } },
+  { id: "e11", ago: 3 * DAY + 4 * HOUR, who: "ton", kind: "money", title: "Ton closed yesterday’s invoices", item: "Yesterday’s invoices", job: null, approval: "A routine, no approval needed", status: "checked", where: "Books", undo: "Yes. Reopen the day in Books.", note: "6 invoices and ฿84,200. Nothing needs you.", text: null },
+  { id: "e12", ago: 6 * DAY + 5 * HOUR, who: "buddy", kind: "msg", title: "Manut sent you the weekly report", item: "Weekly report", job: null, approval: "A routine, no approval needed", status: "sent", where: "This app and your email", undo: "Not needed. It went only to you.", note: "Invoiced ฿528,600, up 12% on the week before.", text: null },
+  { id: "e13", ago: 11 * DAY + 6 * HOUR, who: OWNER, kind: "signin", title: "You added the Accounting portal sign-in to the vault", item: "Accounting portal", job: null, approval: "Your own change", status: "changed", where: "Vault", undo: "Yes. Remove it in Connections.", note: "Allowed for Nam only.", text: null },
   { id: "e14", ago: 19 * DAY + 7 * HOUR, who: OWNER, kind: "settings", title: "You set the AI budget limit to ฿300", item: "Budget and plan", job: null, approval: "Your own change", status: "changed", where: "Customize, budget and plan", undo: "Yes. Change the limit at any time.", note: "Before: ฿250.", text: null },
 ];
 
@@ -299,9 +299,9 @@ export const ACTIVITY_SEED: readonly ActivitySeed[] = [
 export const ROUTINE_SEED: readonly RoutineInput[] = [
   { id: "morning-brief", name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } },
   { id: "weekly-growth-brief", name: "Weekly growth brief", action: "brief", trigger: { kind: "weekly", weekdays: [1], at: "08:00" } },
-  { id: "restock-alert", name: "Tell me and draft a restock order", action: "draft", trigger: { kind: "stockBelow", threshold: 5 } },
+  { id: "restock-alert", name: "Tell me when supplies run low and draft a reorder", action: "draft", trigger: { kind: "stockBelow", threshold: 5 } },
   { id: "monthly-books", name: "Send the books to FlowAccount", action: "send", trigger: { kind: "monthly", day: "last", at: "18:00" } },
-  { id: "night-replies", name: "Answer order-status questions", action: "reply", trigger: { kind: "window", from: "21:00", to: "08:00" } },
+  { id: "night-replies", name: "Answer project-status questions", action: "reply", trigger: { kind: "window", from: "21:00", to: "08:00" } },
 ];
 
 /** A fact as it is staged: `ago` is the seconds before the runtime started. The runtime teaches them to the package one by
@@ -317,9 +317,9 @@ export interface MemorySeed {
  *  customer said and the owner has not confirmed. */
 export const MEMORY_SEED: readonly MemorySeed[] = [
   // Noon UTC, so that the day reads as 3 November in every time zone from -12 to +11.
-  { text: "Free shipping on orders over ฿800", source: { kind: "document", name: "price list", date: Date.UTC(2026, 10, 3, 12) }, ago: 20 * DAY },
+  { text: "Rush work costs 25% more", source: { kind: "document", name: "rate card", date: Date.UTC(2026, 10, 3, 12) }, ago: 20 * DAY },
   { text: "Reply warmly and end with ค่ะ", source: { kind: "edits", count: 12 }, ago: 9 * DAY },
-  { text: "Jasmine is the best seller", source: { kind: "orders", days: 90 }, ago: 3 * DAY },
-  { text: "A jasmine candle costs ฿118 to make", source: { kind: "connection", name: "Google Sheets", detail: "cost sheet" }, ago: 2 * DAY },
+  { text: "Brand identity is the most asked for project", source: { kind: "orders", days: 90 }, ago: 3 * DAY },
+  { text: "A logo project takes about 12 hours", source: { kind: "connection", name: "Google Sheets", detail: "time sheet" }, ago: 2 * DAY },
   { text: "Closed on Mondays", source: { kind: "customer", chat: "line-chat-3" }, ago: 5 * HOUR },
 ];

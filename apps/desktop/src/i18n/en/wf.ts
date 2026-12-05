@@ -71,7 +71,7 @@ export const wf = {
   "wf.file.version": "Its version is not one this app reads.",
   "wf.file.field": "It has a field this app does not know: {detail}.",
   "wf.file.name": "Its name: 1 to 80 characters.",
-  "wf.file.project": "Its project: a full folder path, such as /Users/you/code/shop.",
+  "wf.file.project": "Its project: a full folder path, such as /Users/you/code/my-app.",
   "wf.file.agent": "Its agent: an agent's id, such as claude or codex.",
   "wf.file.steps": "Its steps: a list of 1 to 20 messages.",
   "wf.file.step": "Step {detail} is empty or longer than 4,000 characters.",

@@ -37,15 +37,15 @@ const footButtons = (html: string) =>
 describe("Welcome", () => {
   afterEach(() => setLang("en"));
 
-  it("offers two ways in, Connected and Practice, each named with what it means for the shop, and keeps the canvas's promise", () => {
+  it("offers two ways in, Connected and Practice, each named with what it means for a person, and keeps the canvas's promise", () => {
     const html = draw("welcome");
     const text = words(html);
     expect(html).toContain('data-testid="first-run"');
     expect(html).toMatch(/<h1[^>]*>.*Manut AI<\/h1>/s);
     expect(text).toContain("One app for your work: ask, and your team does it.");
     // item 231: the choice between signing in and Practice, each with its one line, and no more "comes later"
-    expect(html).toMatch(/<section class="way"[^>]*data-testid="frun-way-connected"><h2 id="frun-way-connected">Connected<\/h2><p>Your real shop\. What your team does for it shows here, and nothing is sent, posted or paid until you approve it\.<\/p>/);
-    expect(html).toMatch(/<section class="way"[^>]*data-testid="frun-way-practice"><h2 id="frun-way-practice">Practice<\/h2><p>A sample shop to try the app on this computer\. Nothing in it reaches a real customer\.<\/p>/);
+    expect(html).toMatch(/<section class="way"[^>]*data-testid="frun-way-connected"><h2 id="frun-way-connected">Connected<\/h2><p>Your real account, or your business&#x27;s\. What your team does shows here, and nothing is sent, posted or paid until you approve it\.<\/p>/);
+    expect(html).toMatch(/<section class="way"[^>]*data-testid="frun-way-practice"><h2 id="frun-way-practice">Practice<\/h2><p>A sample workspace to try the app on this computer\. Nothing in it reaches anyone real\.<\/p>/);
     expect(text).not.toContain("Signing in comes later");
     // Practice's button is the one that goes on, inside Practice's own card, with what stays where
     expect(html).toMatch(/data-testid="frun-way-practice">.*<button type="button" class="btn dark big"[^>]*data-testid="frun-continue"[^>]*>Continue on this computer<\/button><p class="fnote">Everything you set up here stays on this computer\.<\/p><\/section>/s);
@@ -72,11 +72,11 @@ describe("Welcome", () => {
   it("leaves Practice out where the app runs a Connected API, and puts the button to go on in the Connected card", () => {
     const html = draw("welcome", { connected: true });
     expect(html).not.toContain('data-testid="frun-way-practice"');
-    expect(words(html)).not.toContain("A sample shop to try the app");
+    expect(words(html)).not.toContain("A sample workspace");
     // the one way in has the one button, inside its card
     expect(html).toMatch(/data-testid="frun-way-connected">.*data-testid="frun-continue".*<\/section>/s);
     expect(count(html, 'data-testid="frun-continue"')).toBe(1);
-    expect(words(html)).toContain("Your real shop.");
+    expect(words(html)).toContain("Your real account");
   });
 
   it("names Practice and Connected in each language the app has, in that language's own dictionary", () => {
@@ -88,8 +88,8 @@ describe("Welcome", () => {
     }
     // not English standing in for a language that has its own words
     const ja = words(draw("welcome", { lang: "ja" }));
-    expect(ja).toContain("あなたの本物のお店です。");
-    expect(ja).not.toContain("Your real shop");
+    expect(ja).toContain("あなた自身、またはあなたのビジネスの本物のアカウントです。");
+    expect(ja).not.toContain("Your real account");
   });
 
   it("offers the app's own languages, each in its own words, with the one in use pressed", () => {

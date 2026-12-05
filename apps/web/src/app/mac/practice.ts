@@ -45,15 +45,15 @@ function sampleChats(now: number): ChatView[] {
   return [
     {
       chat: "launch",
-      title: "October launch plan",
+      title: "December client update",
       state: "needs_you",
       step: "Waiting for your answer",
       messages: [
-        { id: "l1", role: "user", text: "Plan the October sale and tell every customer on LINE.", ts: ago(14) },
+        { id: "l1", role: "user", text: "Draft the December update and tell every client.", ts: ago(14) },
         {
           id: "l2",
           role: "assistant",
-          text: "I drafted the LINE broadcast. It goes to all 412 customers once you allow it. The sale page is at https://baanmali.example/sale.",
+          text: "I drafted the update email. It goes to all 41 clients once you allow it. The preview is at https://studio.example/december.",
           ts: ago(12),
         },
       ],
@@ -64,9 +64,9 @@ function sampleChats(now: number): ChatView[] {
           revision: 1,
           open: true,
           ts: ago(12),
-          title: "Send a LINE broadcast",
-          command: 'line broadcast --to all-customers --text "October sale: 20% off everything, Friday to Sunday. Show this message at the till."',
-          cwd: "/Users/fon/website",
+          title: "Send an email to all clients",
+          command: 'mail send --to all-clients --subject "December update" --body "The studio closes on 22 December and opens again on 5 January."',
+          cwd: "/Users/fon/studio",
           offers: ["once", "deny"],
         },
         {
@@ -75,22 +75,22 @@ function sampleChats(now: number): ChatView[] {
           revision: 1,
           open: true,
           ts: ago(11),
-          question: "Which day should the sale start?",
+          question: "Which day should the update go out?",
           choices: ["Friday", "Saturday"],
         },
       ],
     },
     {
       chat: "prices",
-      title: "Price list for October",
+      title: "Rates for next year",
       state: "working",
-      step: "Comparing the suppliers' prices",
-      messages: [{ id: "p1", role: "user", text: "Update the price list from the new supplier sheets.", ts: ago(40) }],
+      step: "Comparing last year's rates",
+      messages: [{ id: "p1", role: "user", text: "Update our rates sheet from the new project estimates.", ts: ago(40) }],
       asks: [],
     },
     {
       chat: "site",
-      title: "Tidy the website",
+      title: "Tidy the studio's website",
       state: "done",
       step: null,
       messages: [
@@ -201,7 +201,7 @@ class PracticeLink implements MacLink {
     const refuse = (reason: string) => ({ t: "refused", request: message.t, reason });
     switch (message.t) {
       case "status": return { t: "status", status: { name: this.#mac.hostId.startsWith("P") ? "Practice Mac" : "Practice Mac mini", memory: null, atOnce: 2, working: this.#chats.filter((c) => c.state === "working").length, waiting: 0, disk: { level: "ok", free: 100_000_000_000 }, ...PRACTICE_REPORT, asks: this.#chats.reduce((n, c) => n + c.asks.filter((a) => a.open).length, 0), agents: [{ id: "claude", name: "Claude Code", ready: true, installed: true, enabled: true, signedIn: true }] }, grant: this.#grant(), requests: ["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke", "view_open", "view_input", "view_close", "sim_list", "sim_power"], binding: JSON.stringify(["machine-work", JSON.stringify([this.#mac.deviceId, this.#journal])]) };
-      case "projects": return { t: "projects", projects: [{ id: "website", name: "Website", identity: { remote: "github.com/practice/website", first: "first" } }] };
+      case "projects": return { t: "projects", projects: [{ id: "website", name: "Studio website", identity: { remote: "github.com/practice/website", first: "first" } }] };
       case "start":
       case "send":
       case "revoke": {

@@ -30,7 +30,7 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   return [...(typeof el.type === "string" ? [el] : []), ...drawn(el.props.children as ReactNode)];
 }
 
-const DEV = "/w/baanmali-preorder";
+const DEV = "/w/northlight-portal";
 const AGENTS: AgentInfo[] = [
   { id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" },
   { id: "codex", label: "Codex", mode: "chat", path: "/bin/codex" },
@@ -66,7 +66,7 @@ describe("the chips", () => {
   it("show the Code page's project and the branch a lane starts from under the box", () => {
     const html = renderToString(createElement(NextFootView, { c: chips(), recent: [], onFolder: vi.fn(), onChoose: vi.fn() }));
     expect(html).toContain('data-testid="next-folder"');
-    expect(html).toMatch(/data-testid="next-folder"[^>]*>.*baanmali-preorder/);
+    expect(html).toMatch(/data-testid="next-folder"[^>]*>.*northlight-portal/);
     expect(html).toMatch(/data-testid="next-branch" data-branch="main"[^>]*>.*From main/);
     expect(html).toContain(t("nextstep.branchTip", { branch: "main" }));
     // Start from the remote on: the tooltip says it starts from the remote's branch when it can
@@ -142,7 +142,7 @@ describe("the box on the Code page", () => {
 describe("the box in the Simple view (item 328)", () => {
   it("is the flow's empty room while nothing is being built, and the box's own question with an owner's line once something is", () => {
     const empty = renderToString(<NextStepView box={null} empty onFill={vi.fn()} head={simpleHead(true)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />);
-    expect(empty).toMatch(/<h2 id="next-h">Nothing is being built<\/h2><p>Ask Kit for an order form, a shop page or a price list.<\/p>/);
+    expect(empty).toMatch(/<h2 id="next-h">Nothing is being built<\/h2><p>Ask Kit for an order form, a page for what you offer or a price list.<\/p>/);
     const some = renderToString(<NextStepView box={null} empty onFill={vi.fn()} head={simpleHead(false)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />);
     expect(some).toMatch(/<h2 id="next-h">What should Kit build\?<\/h2><p>Say what to make or change. Kit works on it on this Mac, and nothing goes live until you approve.<\/p>/);
     // an owner's line says nothing of branches and folders, which the developer's does
@@ -150,13 +150,13 @@ describe("the box in the Simple view (item 328)", () => {
     expect(t("nextstep.text")).toMatch(/branch/);
   });
 
-  it("offers the three starters a shop asks for first, which fill the box and send nothing", () => {
+  it("offers the three starters a business asks for first, which fill the box and send nothing", () => {
     const onFill = vi.fn();
     const html = renderToString(<NextStepView box={null} empty onFill={onFill} head={simpleHead(true)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />);
     expect(html).toContain('aria-label="Starters" data-testid="next-suggestions"');
     expect([...html.matchAll(/data-testid="next-s-(\w+)"[^>]*>.*?<span>([^<]*)<\/span>/g)].map((m) => [m[1], m[2]])).toEqual([
       ["order", "An order form"],
-      ["shop", "A shop page"],
+      ["shop", "A page for what you offer"],
       ["prices", "A price list"],
     ]);
     // each is the kit's chip, and a chip that only acts says nothing of being on (no aria-pressed), so a screen reader reads a plain button
@@ -182,7 +182,7 @@ describe("the box in the Simple view (item 328)", () => {
 
   it("names the folder by its name alone and draws no branch, so no file path and no branch is ever shown", () => {
     const simple = renderToString(createElement(NextFootView, { c: chips(), recent: [], onFolder: vi.fn(), onChoose: vi.fn(), simple: true }));
-    expect(simple).toMatch(/data-testid="next-folder"[^>]*>.*baanmali-preorder/);
+    expect(simple).toMatch(/data-testid="next-folder"[^>]*>.*northlight-portal/);
     expect(simple).not.toContain(DEV);
     expect(simple).not.toContain("next-branch");
     expect(simple).not.toContain("From main");
@@ -208,10 +208,10 @@ describe("the box in the Simple view (item 328)", () => {
 });
 
 describe("the chips a box starts with (item 328)", () => {
-  const kept: KeptChips = { root: "/home/you/code/baanmali-preorder", folder: "/home/you/code/storefront", agent: "codex" };
+  const kept: KeptChips = { root: "/home/you/code/northlight-portal", folder: "/home/you/code/storefront", agent: "codex" };
 
   it("are the ones kept with unsent words, so the words go where the person chose, after the box is drawn under the other view", () => {
-    expect(chipsAtStart(kept, "/home/you/code/baanmali-preorder", true)).toEqual({ folder: "/home/you/code/storefront", agent: "codex" });
+    expect(chipsAtStart(kept, "/home/you/code/northlight-portal", true)).toEqual({ folder: "/home/you/code/storefront", agent: "codex" });
   });
 
   it("keep the agent but not the folder once the page shows another project, whose own folder the box starts from", () => {
@@ -219,7 +219,7 @@ describe("the chips a box starts with (item 328)", () => {
   });
 
   it("are none for an empty box: the page's project and the preferred agent, as a new box always has", () => {
-    expect(chipsAtStart(kept, "/home/you/code/baanmali-preorder", false)).toEqual({ folder: null, agent: null });
+    expect(chipsAtStart(kept, "/home/you/code/northlight-portal", false)).toEqual({ folder: null, agent: null });
   });
 });
 
@@ -242,7 +242,7 @@ async function sessions() {
     branch: async (cwd: string) => folders[cwd] ?? "",
     laneWorktree: async (cwd: string, names: string[]) => {
       made.push(cwd);
-      const dir = `/w/.manut/lanes/baanmali-preorder/${names[0].slice(4)}`;
+      const dir = `/w/.manut/lanes/northlight-portal/${names[0].slice(4)}`;
       folders[dir] = names[0];
       return { branch: names[0], base: folders[cwd], dir, worktree: dir, left: 0, from: "", local: "", config: 0, stayed: 0 } satisfies LaneMade;
     },
@@ -280,7 +280,7 @@ describe("Send", () => {
     await vi.waitFor(() => expect(x.sent).toEqual(["Fix the totals"]));
     // a lane: its own branch and folder, made from the project the chip named, the agent started there in its Ask mode
     expect(x.made).toEqual([DEV]);
-    expect(x.starts).toEqual([{ agent: "claude", cwd: "/w/.manut/lanes/baanmali-preorder/fix-totals", mode: "default" }]);
+    expect(x.starts).toEqual([{ agent: "claude", cwd: "/w/.manut/lanes/northlight-portal/fix-totals", mode: "default" }]);
     expect(x.ss.getState().list.find((r) => r.id === id)).toMatchObject({ cwd: DEV, mode: "default", lane: { name: "kit/fix-totals", base: "main" } });
   });
 

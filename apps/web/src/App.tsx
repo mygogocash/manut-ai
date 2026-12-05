@@ -59,27 +59,27 @@ const DEMO_LINKS: { href: string; label: string }[] = [
   { href: `/approve/${DEMO_TOKENS.expiredRequest}`, label: "Nobody answered in time" },
   { href: `/approve/${DEMO_TOKENS.expiredLink}`, label: "Link expired" },
   { href: "/approve/not-a-real-link", label: "Link that does not work" },
-  { href: `/approve/${DEMO_TOKENS.longThai}`, label: "A long Thai message and reply, in a shop with a long Thai name" },
+  { href: `/approve/${DEMO_TOKENS.longThai}`, label: "A long Thai message and reply, in a workspace with a long Thai name" },
   { href: `/approve/${DEMO_TOKENS.longLink}`, label: "A long order id and link, which cannot break across lines" },
   { href: `/approve/${DEMO_TOKENS.offline}`, label: "No connection: the request cannot be loaded" },
-  { href: `/delete/${DEMO_DELETION_TOKENS.waiting}`, label: "Delete a shop's data: waiting for you" },
-  { href: `/delete/${DEMO_DELETION_TOKENS.deleting}`, label: "Delete a shop's data: being deleted" },
-  { href: `/delete/${DEMO_DELETION_TOKENS.deleted}`, label: "Delete a shop's data: already deleted" },
-  { href: `/delete/${DEMO_DELETION_TOKENS.kept}`, label: "Delete a shop's data: data kept" },
-  { href: `/delete/${DEMO_DELETION_TOKENS.unanswered}`, label: "Delete a shop's data: nobody answered in time" },
-  { href: `/delete/${DEMO_DELETION_TOKENS.expiredLink}`, label: "Delete a shop's data: link expired" },
-  { href: `/delete/${DEMO_DELETION_TOKENS.longName}`, label: "Delete a shop's data: a long Thai shop name and counts in the millions" },
-  { href: `/delete/${DEMO_DELETION_TOKENS.offline}`, label: "Delete a shop's data: no connection, the request cannot be loaded" },
-  { href: `/join/${DEMO_JOIN_TOKENS.joined}`, label: "Join a shop: the invite works" },
-  { href: `/join/${DEMO_JOIN_TOKENS.wrongEmail}`, label: "Join a shop: the invite is for another email" },
-  { href: `/join/${DEMO_JOIN_TOKENS.wrongLine}`, label: "Join a shop: the invite is for a LINE account" },
-  { href: `/join/${DEMO_JOIN_TOKENS.expired}`, label: "Join a shop: invite expired" },
-  { href: `/join/${DEMO_JOIN_TOKENS.used}`, label: "Join a shop: invite already used" },
-  { href: `/join/${DEMO_JOIN_TOKENS.revoked}`, label: "Join a shop: invite cancelled" },
-  { href: "/join/not-a-real-invite", label: "Join a shop: invite link that does not work" },
-  { href: `/join/${DEMO_JOIN_TOKENS.signInOff}`, label: "Join a shop: signing in by email is off" },
-  { href: `/join/${DEMO_JOIN_TOKENS.checking}`, label: "Join a shop: checking the link, which never answers" },
-  { href: `/join/${DEMO_JOIN_TOKENS.offline}`, label: "Join a shop: no connection, the invite cannot be checked" },
+  { href: `/delete/${DEMO_DELETION_TOKENS.waiting}`, label: "Delete a workspace's data: waiting for you" },
+  { href: `/delete/${DEMO_DELETION_TOKENS.deleting}`, label: "Delete a workspace's data: being deleted" },
+  { href: `/delete/${DEMO_DELETION_TOKENS.deleted}`, label: "Delete a workspace's data: already deleted" },
+  { href: `/delete/${DEMO_DELETION_TOKENS.kept}`, label: "Delete a workspace's data: data kept" },
+  { href: `/delete/${DEMO_DELETION_TOKENS.unanswered}`, label: "Delete a workspace's data: nobody answered in time" },
+  { href: `/delete/${DEMO_DELETION_TOKENS.expiredLink}`, label: "Delete a workspace's data: link expired" },
+  { href: `/delete/${DEMO_DELETION_TOKENS.longName}`, label: "Delete a workspace's data: a long Thai workspace name and counts in the millions" },
+  { href: `/delete/${DEMO_DELETION_TOKENS.offline}`, label: "Delete a workspace's data: no connection, the request cannot be loaded" },
+  { href: `/join/${DEMO_JOIN_TOKENS.joined}`, label: "Join a workspace: the invite works" },
+  { href: `/join/${DEMO_JOIN_TOKENS.wrongEmail}`, label: "Join a workspace: the invite is for another email" },
+  { href: `/join/${DEMO_JOIN_TOKENS.wrongLine}`, label: "Join a workspace: the invite is for a LINE account" },
+  { href: `/join/${DEMO_JOIN_TOKENS.expired}`, label: "Join a workspace: invite expired" },
+  { href: `/join/${DEMO_JOIN_TOKENS.used}`, label: "Join a workspace: invite already used" },
+  { href: `/join/${DEMO_JOIN_TOKENS.revoked}`, label: "Join a workspace: invite cancelled" },
+  { href: "/join/not-a-real-invite", label: "Join a workspace: invite link that does not work" },
+  { href: `/join/${DEMO_JOIN_TOKENS.signInOff}`, label: "Join a workspace: signing in by email is off" },
+  { href: `/join/${DEMO_JOIN_TOKENS.checking}`, label: "Join a workspace: checking the link, which never answers" },
+  { href: `/join/${DEMO_JOIN_TOKENS.offline}`, label: "Join a workspace: no connection, the invite cannot be checked" },
   { href: "/paid", label: "The page Stripe sends an owner to after paying" },
   { href: `/receipt/${DEMO_RECEIPT_TOKENS.paid}`, label: "A payment's receipt: paid" },
   { href: `/receipt/${DEMO_RECEIPT_TOKENS.pending}`, label: "A payment's receipt: still settling, no PDF yet" },
@@ -92,11 +92,11 @@ const DEMO_LINKS: { href: string; label: string }[] = [
   { href: `/open/${DEMO_OPEN_TOKENS.mac}`, label: "A link to a terminal: open on your Mac" },
 ];
 
-/// The codes an owner's app might show, for linking an owner's account on a shop's People page in practice mode: what each one does.
+/// The codes an owner's app might show, for linking an owner's account on a workspace's People page in practice mode: what each one does.
 const DEMO_CODES: { code: string; what: string }[] = [
-  { code: PRACTICE_OWNER_CODES.dao, what: "Dao's account. It links Sabai Tea." },
-  { code: PRACTICE_OWNER_CODES.fon, what: "Fon's account, which Baan Mali already has. Nothing changes." },
-  { code: PRACTICE_OWNER_CODES.guest, what: "another account. It links a shop with no account, and is refused for one that has one." },
+  { code: PRACTICE_OWNER_CODES.dao, what: "Dao's account. It links Willow Tutoring." },
+  { code: PRACTICE_OWNER_CODES.fon, what: "Fon's account, which Northlight Studio already has. Nothing changes." },
+  { code: PRACTICE_OWNER_CODES.guest, what: "another account. It links a workspace with no account, and is refused for one that has one." },
   { code: PRACTICE_OWNER_CODES.ranOut, what: "a code that has run out." },
 ];
 
@@ -146,14 +146,14 @@ function Home({ setup, notFound }: { setup: ApiSetup; notFound: boolean }) {
             </ul>
             <p className="hint" style={{ margin: 0 }}>
               A join page sends no email in practice: it shows the code to type once you ask for one. An invite link from a
-              shop's People page works there too, for the email it names.
+              workspace's People page works there too, for the email it names.
             </p>
             <h3 className="h2">Owner link codes</h3>
             <p className="hint" style={{ margin: 0 }}>
-              On a shop's People page in the console, type one of these to link an owner's account. Each code works once, and is
+              On a workspace's People page in the console, type one of these to link an owner's account. Each code works once, and is
               used up the first time it is tried.
             </p>
-            <ul aria-label="Link codes for a shop's People page"
+            <ul aria-label="Link codes for a workspace's People page"
               style={{ margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 6 }}>
               {DEMO_CODES.map((demo) => (
                 <li key={demo.code}>
