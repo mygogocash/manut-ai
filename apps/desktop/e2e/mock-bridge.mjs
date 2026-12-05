@@ -57,11 +57,20 @@
 // its turns and what waits behind them stop as it goes; a member made from its template for the first time starts on the lead's model as it
 // is now, which chat.set_model moves),
 // mock.hold {on} (a scripted turn's steps wait while it is on, so a spec can act before the turn goes on, whatever the machine's speed: a
-// step of a turn that ended meanwhile never runs; a reset lifts it) and mock.startDelay {ms} (how long a message taken off the queue waits
-// after the turn before it ends, 50 by default, before its own turn starts, and then only if the member's roster record is still the one it
-// was taken under: a member removed and put back by Undo is another record; a reset puts the 50 back),
+// step of a turn that ended meanwhile never runs, and the steps that waited run in the order they fell due when it is lifted; a reset lifts
+// it), mock.startDelay {ms} (how long a message taken off the queue waits after the turn before it ends, 50 by default, before its own turn
+// starts, and then only if the member's roster record is still the one it was taken under: a member removed and put back by Undo is another
+// record; a reset puts the 50 back) and mock.startHold {on} (a gate for that start: while it is on, a message whose delay is over waits for
+// it, so a spec can read or change what it has to between the moment the message is taken off the queue and the moment its turn starts,
+// whatever the machine's speed; it answers `{waiting}`, how many messages wait at the gate now, which is how a spec knows its message is there,
+// and lifting it starts what waited before it answers; a reset lifts it). The lane is a message's from the moment it is taken off the queue
+// until its turn starts, so a message sent meanwhile queues behind it, and it is dropped with whatever else the lane had waiting when the
+// lane's queue is dropped (chat.interrupt, folder.close, thread.remove, a member taken off the team, a reset),
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
-// every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
+// every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset). A plain
+// `GET /mock/unmove?token=T` on the first port, which the app never sends, does what `mock.move {on: false}` does and answers 200, and it
+// does nothing when the bridge was not moved: the way back for a spec that does not know the port the bridge moved to, as a Playwright
+// worker started again after a failure does not, and which needs no WebSocket to the first port, which takes none while the bridge is moved.
 import http from "node:http";
 import crypto from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -631,6 +640,13 @@ let restartNext, restartRefused, pluginLoadNext;
 let team; // My team: null while the team ops are off, else { paused, since, removals: Map, refuse: Map }
 let held = false; // mock.hold: scripted steps wait while it is on (see `schedule`)
 let startDelayMs = 50; // mock.startDelay: how long a message taken off the queue waits before its own turn starts (see `endTurn`)
+let startHeld = false; // mock.startHold: a message whose delay is over waits for the gate while it is on (see `endTurn`)
+// The steps that fell due while `held` was on, waiting for it to end (see `schedule`).
+const parked = [];
+let stepSeq = 0;
+// A lane's key (the bot, or `<bot>\u0000<folder chat or thread>`) -> the message taken off that lane's queue whose turn has not started yet:
+// { timer, due, start }. The lane is that message's from the moment it is taken off, so nothing else starts on it in the meantime (see `endTurn`).
+const starting = new Map();
 const STANDALONE = new Set(["omh-tui"]);
 const gatewayOf = (name) => (STANDALONE.has(name) ? name : "default");
 const gatewayBots = (gw) => Object.values(bots).filter((x) => gatewayOf(x.name) === gw);
@@ -788,6 +804,12 @@ function acctFind(p) {
 function reset() {
   held = false;
   startDelayMs = 50;
+  startHeld = false;
+  // the steps that waited belong to turns that are about to be dropped, so they are forgotten, not run
+  parked.length = 0;
+  // and so are the messages taken off a queue, whose turns would otherwise start on a bridge that has been reset
+  for (const s of starting.values()) clearTimeout(s.timer);
+  starting.clear();
   shops = { shops: [], current: null, left: [] };
   usageFixture = "default";
   skillsLater = { add: [], after: 0 };
@@ -961,10 +983,20 @@ function teamRemove(member, approval) {
   // folder chat or thread. A turn left scripted would call back into a roster the member is no longer in (a recorded answer that makes a
   // thread asks for the bot, which is gone) from a timer, where nothing catches the refusal and the bridge stops for the test worker
   // (CodeRabbit, 5 Dec 2026). Its history and its threads stay, for the Undo that brings it back.
-  for (const key of new Set([...Object.keys(turns), ...Object.keys(queues)])) {
-    if (key !== member && !key.startsWith(`${member}\u0000`)) continue;
+  const mine = (key) => key === member || key.startsWith(`${member}\u0000`);
+  // The asks it was holding are told they are over, before the turns that held them end, as `thread.remove` tells its own: an ask the app
+  // still draws would otherwise wait for an answer nobody can give, and `endTurn` forgets an ask without a word, which is right for a turn
+  // that ends by itself and not for one that is taken away (CodeRabbit, 5 Dec 2026).
+  for (const [id, w] of pending) {
+    if (!mine(w.bot)) continue;
+    pending.delete(id);
+    clearTimeout(w.timer);
+    ev(w.bot, "prompt.expired", { request_id: id, reason: "cancelled" });
+  }
+  for (const key of new Set([...Object.keys(turns), ...Object.keys(queues), ...starting.keys()])) {
+    if (!mine(key)) continue;
     endTurn(key, "interrupted", { drop: true });
-    delete queues[key];
+    dropLane(key);
   }
   team.kept.set(member, { display_name: bots[member].display_name, description: bots[member].description, bot: { ...bots[member] } });
   delete bots[member];
@@ -1082,6 +1114,24 @@ function attach(sock, onText) {
 }
 
 const server = http.createServer((req, res) => {
+  // split by hand: `new URL` throws on a request target it cannot read, and a throw here would stop the bridge for every spec on it
+  const [path, query = ""] = (req.url ?? "/").split("?");
+  // The way back from `mock.move` that needs no WebSocket and no memory of the port the bridge moved to: while it is moved, the first port
+  // destroys every WebSocket upgrade, so a spec that lost track of the new port (a Playwright worker started again after a failure starts
+  // with nothing, but the same stand-in bridge) could never reach `mock.move {on: false}`. A plain GET is not an upgrade, so it is answered
+  // here, and the app, which only ever opens a WebSocket, never sends one. It asks for the bridge's token as the WebSocket does.
+  if (req.method === "GET" && path === "/mock/unmove") {
+    if (!TOKENS.has(new URLSearchParams(query).get("token") ?? "")) {
+      res.writeHead(403, { "content-type": "text/plain" });
+      res.end("manut mock bridge: wrong token\n");
+      return;
+    }
+    // does nothing when the bridge was not moved, so a spec can always ask it
+    unmove();
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end("manut mock bridge: back on its first port\n");
+    return;
+  }
   res.writeHead(426, { "content-type": "text/plain" });
   res.end("manut mock bridge: WebSocket only\n");
 });
@@ -1427,6 +1477,7 @@ const OPS = {
       clearTimeout(w.timer);
       ev(key, "prompt.expired", { request_id: id, reason: "cancelled" });
     }
+    dropLane(key);
     if (turns[key]) endTurn(key, "interrupted", { drop: true });
     f.archived = true;
     f.open = false;
@@ -1439,6 +1490,7 @@ const OPS = {
     if (!f || !f.open) throw new OpError("not_found", "no such folder chat");
     f.open = false;
     const key = folderTurnKey(f.bot, p.session);
+    dropLane(key);
     if (turns[key]) endTurn(key, "interrupted", { drop: true });
     return {};
   },
@@ -1474,13 +1526,14 @@ const OPS = {
           setTimeout(() => broadcast({ event: "session.title", bot: b.name, session: p.session, title: f.title }), 0);
         }
       }
-      // a message the app held (steer queue, `queued`) waits behind a still-running turn, as Hermes' own FIFO does
-      if (turns[key]) (queues[key] ??= []).push(text);
+      // a message the app held (steer queue, `queued`) waits behind a still-running turn, as Hermes' own FIFO does, and behind a message that
+      // was taken off the queue and has not started yet: the lane is that message's, so this one cannot start before it
+      if (laneBusy(key)) (queues[key] ??= []).push(text);
       else startTurn(key, text, f);
       return { input_id };
     }
     history[b.name].push({ id: nextId("u"), role: "user", text, ts: now(), ...(reply_to ? { reply_to } : {}) });
-    if (turns[b.name]) (queues[b.name] ??= []).push(text);
+    if (laneBusy(b.name)) (queues[b.name] ??= []).push(text);
     else startTurn(b.name, text);
     return { input_id };
   },
@@ -1496,12 +1549,15 @@ const OPS = {
   },
   "chat.interrupt": (p) => {
     const b = needBot(p);
+    // Stop drops what waits, and so a message taken off the queue whose turn has not started yet as well as the running turn's queue
     if (p.session !== undefined) {
       needFolder(p, b);
       const key = folderTurnKey(b.name, p.session);
+      dropLane(key);
       if (turns[key]) endTurn(key, "interrupted", { drop: true });
       return {};
     }
+    dropLane(b.name);
     if (turns[b.name]) endTurn(b.name, "interrupted", { drop: true });
     return {};
   },
@@ -2155,12 +2211,20 @@ const OPS = {
   },
   "mock.hold": (p) => {
     held = p.on === true;
+    if (!held) releaseSteps();
     return {};
   },
   "mock.startDelay": (p) => {
     if (!Number.isInteger(p.ms) || p.ms < 0) throw new OpError("bad_request", "ms must be a whole number of milliseconds");
     startDelayMs = p.ms;
     return {};
+  },
+  // The gate for a message taken off the queue: its turn starts when its delay is over and the gate is open. Lifting it starts what waited,
+  // inside this call, so the events of those turns are on the socket before the answer. `waiting` is how many messages wait at the gate now.
+  "mock.startHold": (p) => {
+    startHeld = p.on === true;
+    if (!startHeld) for (const s of [...starting.values()]) if (s.due) s.start();
+    return { waiting: [...starting.values()].filter((s) => s.due).length };
   },
   "mock.move": (p) => {
     unmove();
@@ -2269,7 +2333,7 @@ const OPS = {
     const b = needBot(p);
     const kind = p.kind ?? "approval";
     if (!["approval", "clarify", "interview"].includes(kind)) throw new OpError("bad_request", "kind is approval, clarify or interview");
-    if (turns[b.name]) throw new OpError("bad_request", `${b.name} is busy`);
+    if (laneBusy(b.name)) throw new OpError("bad_request", `${b.name} is busy`);
     turns[b.name] = { timers: [], text: `(${kind})` };
     bots[b.name].running = true;
     ev(b.name, "bot.status", { status: bots[b.name].status, running: true });
@@ -2324,23 +2388,46 @@ const ev = (bot, event, fields = {}) => {
 };
 const hangul = /[\u3131-\u318e\uac00-\ud7a3]/;
 
-// mock.hold {on}: while it is on, a scripted step that falls due waits (it looks again every 20 ms) and does not run, so a spec can do what it
-// has to before the turn goes on, whatever the speed of the machine. A step of a turn that has ended by then never runs. mock.startDelay {ms}
-// is how long a queued message waits after the turn before it ends before its own turn starts (50 ms by default). Both are declared with the
-// other fixture state, above the first `reset()`, which puts them back.
+// mock.hold {on}: while it is on, a scripted step that falls due waits and does not run, so a spec can do what it has to before the turn goes
+// on, whatever the speed of the machine. A step of a turn that has ended by then never runs. The steps that waited run when the hold ends, in
+// the order they fell due: those of one `schedule` by their time, and those of equal time as they were given. Each step used to look again on
+// a timer of its own every 20 ms, and the one that looked first after the hold ended ran first whatever its time, so a later step could run
+// before an earlier one, and a last step that ends the turn could take the ones before it with it (CodeRabbit, 5 Dec 2026).
+// mock.startDelay {ms} is how long a queued message waits after the turn before it ends before its own turn starts (50 ms by default), and
+// mock.startHold {on} holds it there once the delay is over (see `endTurn`). All three are declared with the other fixture state, above the
+// first `reset()`, which puts them back.
 function schedule(bot, steps) {
   const t = turns[bot];
+  const from = Date.now();
   for (const [ms, fn] of steps) {
-    const run = () => {
-      if (turns[bot] !== t) return;
-      if (held) {
-        t.timers.push(setTimeout(run, 20));
-        return;
-      }
-      fn();
-    };
-    t.timers.push(setTimeout(run, ms));
+    const step = { bot, t, fn, due: from + ms, seq: ++stepSeq };
+    t.timers.push(setTimeout(() => runStep(step), ms));
   }
+}
+function runStep(step) {
+  if (turns[step.bot] !== step.t) return;
+  if (held) {
+    parked.push(step);
+    return;
+  }
+  step.fn();
+}
+/** The hold ended: the steps that waited run now, in the order they fell due; one that ends its turn takes the later steps of that turn with it. */
+function releaseSteps() {
+  const waiting = parked.splice(0).sort((a, b) => a.due - b.due || a.seq - b.seq);
+  for (const step of waiting) runStep(step);
+}
+
+/** A lane is busy while a turn runs on it, and from the moment a message is taken off its queue until that message's turn starts. */
+function laneBusy(key) {
+  return Boolean(turns[key]) || starting.has(key);
+}
+/** What a lane has waiting is dropped: the message taken off its queue whose turn has not started, and every message behind it. */
+function dropLane(key) {
+  const s = starting.get(key);
+  if (s) clearTimeout(s.timer);
+  starting.delete(key);
+  delete queues[key];
 }
 
 function endTurn(bot, outcome, { drop = false } = {}) {
@@ -2359,7 +2446,24 @@ function endTurn(bot, outcome, { drop = false } = {}) {
   // not there now: a member taken off the team has left (a turn for a bot that is not there would call into a roster it is not in), and one
   // put back by Undo is another record, which an old message must not start a turn for (CodeRabbit, 5 Dec 2026).
   const record = bots[owner];
-  if (next !== undefined && record) setTimeout(() => bots[owner] === record && startTurn(bot, next, session !== undefined ? folders.get(session) : undefined), startDelayMs);
+  if (next === undefined || !record) return;
+  // The lane is the message's from here until its turn starts, which is `startDelayMs` on, and `startHold`'s gate after that. With the lane
+  // free in between, a message sent in that moment started at once, before the one that was taken off the queue before it, and the start of
+  // that one then came on top of it (CodeRabbit, 5 Dec 2026). So a send meanwhile queues behind it (`laneBusy`), and every path that drops
+  // what a lane has waiting drops this too (`dropLane`); a reset clears it.
+  const reservation = {
+    due: false,
+    timer: null,
+    start: () => {
+      starting.delete(bot);
+      if (bots[owner] === record) startTurn(bot, next, session !== undefined ? folders.get(session) : undefined);
+    },
+  };
+  reservation.timer = setTimeout(() => {
+    if (startHeld) reservation.due = true;
+    else reservation.start();
+  }, startDelayMs);
+  starting.set(bot, reservation);
 }
 
 function say(bot, text) {
