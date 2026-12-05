@@ -43,3 +43,11 @@ it("names no sample chat, folder or project with the word shop", async () => {
   const opened = await link.request({ t: "open", chat: "launch" });
   expect(JSON.stringify(opened)).not.toMatch(/shop/i);
 });
+
+it("counts the open asks from the chats, so the card falls as each is answered", async () => {
+  const { link, info } = await practiceLink();
+  expect(info.status.asks).toBe(2);
+  for (const ask of ["broadcast", "day"]) await link.request({ t: "reply", chat: "launch", ask, answer: "x" });
+  const after = await link.request({ t: "status" });
+  expect(after && readMachine(after)?.status.asks).toBe(0);
+});

@@ -103,7 +103,14 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
   // draws its heading only once it has loaded). The setState is guarded, so it settles after one more pass.
   // oxlint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
-    const has = page.current?.querySelector("h1") != null;
+    const own = page.current?.querySelector<HTMLElement>("h1") ?? null;
+    const has = own != null;
+    // The page's heading can arrive after the view took the focus on the shell's title (a page still loading). Hiding a
+    // focused element drops the focus, so hand it to the heading first, but only if the title still holds it.
+    if (own && !ownHeading && title.current && document.activeElement === title.current) {
+      own.tabIndex = -1;
+      own.focus();
+    }
     if (has !== ownHeading) setOwnHeading(has);
   });
   const host = useMemo(() => webHost(s, mac.backend, mac.practice), [s, mac.backend, mac.practice]);
