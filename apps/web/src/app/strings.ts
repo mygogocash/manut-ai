@@ -235,7 +235,7 @@ export const en: AppStrings = {
     workspaceNotReady: "Manut AI could not open this workspace just now. Its requests show once it can.",
     greetNamed: "{greeting}, {name}",
     homeAsk: "What would you like to work on?",
-    cannotStart: "Start a chat from the Manut tab. Asking from Home comes soon.",
+    cannotStart: "Chatting with Manut is not available yet. It comes once the team's AI model is switched on.",
     deck: "Right now",
     allClear: "Nothing needs you",
     needsYouCount: "Needs you, {count} waiting",

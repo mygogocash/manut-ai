@@ -167,7 +167,7 @@
 }
 .ps-tab-item {
   display: flex;
-  min-width: 0;
+  min-width: 44px;
 }
 /* A tab: 56 by 44 points, a soft pill on the one the person is on, never blue (Gate G1: blue means Working only). */
 .ps-tab {

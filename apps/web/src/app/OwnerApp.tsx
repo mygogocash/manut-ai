@@ -12,7 +12,7 @@ import { answeredWords, askParts, AskCard, outcomeWords, type Tone } from "./Ask
 import { askId, type Outcome } from "./asks";
 import { MacTab } from "./mac/MacTab";
 import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
-import { decideAsk, isOver, readNeeds, type Ask, type NeedsRead } from "./needs";
+import { decideAsk, isOver, readInFull, readNeeds, type Ask, type NeedsRead } from "./needs";
 import type { ShellView } from "./OwnerShell";
 import { MOBILE_SHELL } from "./shellSwitch";
 import { appStrings, type AppStrings } from "./strings";
@@ -358,7 +358,7 @@ export function OwnerApp() {
                     name: phase.shops.find((shop) => shop.role === "owner")?.ownerName ?? null,
                     waiting,
                     oldest: needs?.ok && needs.asks[0] ? askParts(s, needs.asks[0]).consequence : null,
-                    read: needs?.ok === true,
+                    read: readInFull(needs),
                   }
                 : null
             }
