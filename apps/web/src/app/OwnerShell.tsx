@@ -5,6 +5,7 @@ import "@manut/ui-kit/controls.css";
 import type { MacBackend } from "@manut/machine-client";
 import { MobileHostProvider, type MobileHost, type YourMacProps } from "@manut/mobile-ui";
 import {
+  ChatTitle,
   HomeIcon,
   MemberFace,
   MobileShell,
@@ -153,7 +154,11 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         words={w}
         tab={tabOfView(view)}
         onTab={onTab}
-        title={titleOf[view]}
+        // The Chat view is the web's own chat with Manut, the companion (item 338): Manut's face and name float at the top
+        // centre over the one blur, with no bar. What it holds is the app's Chat view as before; the lifelong thread that
+        // fills it is item 342's.
+        title={view === "chat" ? <ChatTitle companion name={w.manut} title={w.manut} /> : titleOf[view]}
+        float={view === "chat"}
         titleRef={title}
         back={parent ? () => go(parent) : null}
         menu={wide ? null : { open: menu, controls: drawerId, onOpen: () => setMenu(true) }}
