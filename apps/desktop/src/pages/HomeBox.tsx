@@ -42,10 +42,6 @@ export interface HomeBoxProps {
   onSent: (sent: Sent, words: string, stay: boolean) => void;
 }
 
-// How many Home boxes are open: a box that was left mid-check hands its failed words to Drafts only when none is, as an open one
-// reads the draft itself.
-let homesOpen = 0;
-
 export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: HomeBoxProps) {
   const s = useStore();
   const member = route ? s.bots.find((b) => b.name === route.bot) : undefined;
@@ -93,19 +89,13 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       afterCheck.current = null;
     };
     window.addEventListener("pagehide", closing);
-    homesOpen += 1;
     return () => {
-      homesOpen -= 1;
       // A person who left Home while a send was still checking its files has kept nothing in Drafts (the send goes on and may go), so
-      // nothing owns those words if the app then closes or the check ends in a failure. This box stays the owner past its unmount: its
-      // close listener stays until the check ends, and the end of a check that failed, with no Home open to take the words back,
-      // puts them in Drafts as a close would have.
+      // nothing owns those words if the app then closes. This box stays their owner past its unmount: its close listener stays until
+      // the check ends. A check that fails puts the words back as Home's draft (Composer `releaseFailed`), as it always did, and a
+      // send that went has emptied it, so the end of the check needs nothing more than to let the listener go.
       if (checking.current) {
-        afterCheck.current = () => {
-          detach();
-          // a send that went has emptied the draft, so only a failed one has words left; another Home open holds them as its own
-          if (homesOpen === 0) keep(false);
-        };
+        afterCheck.current = detach;
       } else {
         detach();
       }
