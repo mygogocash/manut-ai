@@ -553,7 +553,19 @@ describe("Depot runner assignments (ticket 490)", () => {
     // Ignore comments and inspect each job separately so a cache in another job cannot taint a secret-only job.
     const jobs = text.replace(/^\s*#.*$/gm, "").split("\njobs:\n")[1] ?? "";
     return jobs.split(/\n(?= {2}[\w-]+:\n)/).flatMap((block) => {
-      const [header, steps = ""] = block.split(/\n {4}steps:\s*\n/);
+      // `steps:` is a four-space key whose body is every following line indented deeper (or blank). Everything else in
+      // the job's own block is its settings, wherever they sit, so a `runs-on` or `matrix` written after `steps:` still
+      // counts. The split is per job, so it never reads into the next one.
+      const stepLines = [];
+      const settingLines = [];
+      let inSteps = false;
+      for (const line of block.split("\n")) {
+        if (/^ {4}steps:\s*$/.test(line)) inSteps = true;
+        else if (/^ {0,4}\S/.test(line)) inSteps = false;
+        (inSteps ? stepLines : settingLines).push(line);
+      }
+      const header = settingLines.join("\n");
+      const steps = stepLines.join("\n");
       // Secrets in job-level env or other keys carry the same cache risk as secrets in steps.
       const secrets = [...block.matchAll(/\bsecrets\.([\w]+)/gi)].map((match) => match[1].toUpperCase());
       // The header includes matrix labels as well as runs-on, so a matrix cannot hide a Depot runner.
@@ -586,6 +598,17 @@ describe("Depot runner assignments (ticket 490)", () => {
       assert.deepEqual(secretCacheJobsOnDepot(example(depot, `${secret}\n  cached:\n${depot}\n    steps:\n${cache}`)), [], cache);
     }
     assert.deepEqual(secretCacheJobsOnDepot(example("    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [macos-latest, depot-macos-latest]", `      - uses: Swatinem/rust-cache@v2\n${secret}`)), ["guarded"]);
+  });
+
+  it("finds the runner and matrix wherever they sit in the job, without reading into the next job", () => {
+    const steps = "    steps:\n      - uses: actions/cache/restore@v5\n      - run: sign\n        env:\n          KEY: ${{ secrets.SIGNING_KEY }}";
+    const after = (runs) => `\njobs:\n  guarded:\n${steps}\n${runs}\n`;
+    assert.deepEqual(secretCacheJobsOnDepot(after("    runs-on: depot-ubuntu-24.04")), ["guarded"]);
+    assert.deepEqual(secretCacheJobsOnDepot(after("    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [depot-macos-latest]")), ["guarded"]);
+    assert.deepEqual(secretCacheJobsOnDepot(after("    runs-on: ubuntu-latest")), []);
+    // a Depot label in the next job, or only in a step's text, does not taint this one
+    assert.deepEqual(secretCacheJobsOnDepot(`${after("    runs-on: ubuntu-latest")}  other:\n    runs-on: depot-ubuntu-24.04\n    steps:\n      - run: ls\n`), []);
+    assert.deepEqual(secretCacheJobsOnDepot(`\njobs:\n  guarded:\n    runs-on: ubuntu-latest\n${steps}\n      - run: echo depot-ubuntu\n`), []);
   });
 
   it("guards secrets in any job-level key and retains the GITHUB_TOKEN exception", () => {
