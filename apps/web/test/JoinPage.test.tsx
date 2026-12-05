@@ -490,7 +490,11 @@ describe("the join page as single cards", () => {
       const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
       await signIn("mint@baanmali.example");
       await screen.findByRole("heading", { name: heading });
-      const name = document.activeElement?.tagName === "BODY" ? null : (document.activeElement?.textContent ?? null);
+      const activeName = () => (document.activeElement?.tagName === "BODY" ? null : (document.activeElement?.textContent ?? null));
+      // An ending with nothing to press never gets focus, so there is nothing to wait for and none is awaited.
+      const nothingToDo = !(answer instanceof Error) && ["expired", "revoked", "helper_limit", "unknown"].includes(answer.answer);
+      if (!nothingToDo) await waitFor(() => expect(activeName()).not.toBeNull());
+      const name = activeName();
       unmount();
       return name;
     };
