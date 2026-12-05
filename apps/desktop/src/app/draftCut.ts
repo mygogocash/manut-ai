@@ -22,3 +22,12 @@ export function cutDraft(text: string): string {
   const lead = text.length - text.trimStart().length;
   return text.slice(0, Math.min(lead, DRAFT_CAP)) + text.slice(lead, endOfPoints(text, lead, DRAFT_CAP));
 }
+
+/** Words kept only to be put back in front of a draft later (drafts.ts `setUnsentWords`, the restart snapshot): the first DRAFT_CAP code
+ *  points, since no more of them can come back, and one sign past them when words were left out after that point, so `wordsBack` still
+ *  knows some did not fit. The sign is a word character and not the next character itself, which may be a space: a prefix ending in a
+ *  space with the dropped words after it would read as whole. Only spaces left out add nothing, as they are no words lost. */
+export function boundWords(words: string): string {
+  const end = endOfPoints(words, 0, DRAFT_CAP);
+  return words.slice(end).trim() ? `${words.slice(0, end)}.` : words.slice(0, end);
+}

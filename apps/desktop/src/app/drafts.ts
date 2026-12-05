@@ -1,5 +1,5 @@
 import { changes } from "../lib/changes";
-import { cutDraft, DRAFT_CAP, endOfPoints } from "./draftCut";
+import { boundWords, cutDraft, DRAFT_CAP, endOfPoints } from "./draftCut";
 // Unsent composer text per chat (a bot's name, or a SESSIONS chat's key). The composer reads its chat's draft
 // when it mounts and writes every change here; the resume snapshot (resume.ts) saves the map, so a draft
 // survives switching chats, a reload, a quit and an update restart.
@@ -80,13 +80,13 @@ export function allDrafts(): Record<string, string> {
 /** The words of the files made by Attach as file that are in a chat's box unsent (item 324), by chat key, kept beside its draft and not
  *  in it (the box shows its draft, and a file's words in it would be shown twice). The restart snapshot keeps them, and a restart puts
  *  them in front of the draft as leaving the chat does (`loadDrafts`), so a quit or a reload with such a file unsent does not lose them.
- *  Each is kept to one character past what a draft holds: no more of it can come back, and that one says that some was left out. */
+ *  Each is kept to what a draft holds, and a sign past it when words after that were left out (draftCut.ts `boundWords`). */
 const unsent = new Map<string, string>();
 
 /** What chat `key`'s box holds now in files made by Attach as file, unsent, in the order they were made; none when there are none. */
 export function setUnsentWords(key: string, words: readonly string[]): void {
   const joined = words.filter((w) => w.trim()).join("\n\n");
-  const kept = joined.slice(0, endOfPoints(joined, 0, MAX_LEN + 1));
+  const kept = boundWords(joined);
   if ((unsent.get(key) ?? "") === kept) return;
   if (kept) unsent.set(key, kept);
   else unsent.delete(key);

@@ -175,11 +175,11 @@ describe("putWordsBack: the draft and the note that some of its words were left 
 describe("unsent words: a file made by Attach as file, unsent when the app goes (item 324)", () => {
   afterEach(clearDrafts);
 
-  it("are kept beside the draft, not in it, one character past what a draft holds, and go when there are none", () => {
+  it("are kept beside the draft, not in it, to what a draft holds with a sign that more was left out, and go when there are none", () => {
     setDraft("kami", "Summarise it");
     setUnsentWords("kami", ["a".repeat(30_000), "b".repeat(10)]);
     expect(getDraft("kami")).toBe("Summarise it");
-    expect(allUnsentWords()).toEqual({ kami: "a".repeat(MAX_DRAFT + 1) });
+    expect(allUnsentWords()).toEqual({ kami: "a".repeat(MAX_DRAFT) + "." });
     expect(unsentWordsOf("kami")).toHaveLength(MAX_DRAFT + 1);
     setUnsentWords("kami", []);
     expect(allUnsentWords()).toEqual({});
@@ -197,6 +197,23 @@ describe("unsent words: a file made by Attach as file, unsent when the app goes 
     loadDrafts({}, [], { friren: "short words" });
     expect(getDraft("friren")).toBe("short words");
     expect(draftLeftOut("friren")).toBe(false);
+  });
+
+  it("still say some were left out when the kept part ends in a space and the words after it were dropped", () => {
+    setUnsentWords("kami", [`${"a".repeat(MAX_DRAFT - 1)}\n\nb`]);
+    const words = allUnsentWords();
+    clearDrafts();
+    loadDrafts({}, [], words);
+    expect(getDraft("kami")).toBe(`${"a".repeat(MAX_DRAFT - 1)}\n`);
+    expect(draftLeftOut("kami")).toBe(true);
+    // only spaces past the limit: no words were lost, and nothing says so
+    clearDrafts();
+    setUnsentWords("kami", [`${"a".repeat(MAX_DRAFT)}   `]);
+    expect(unsentWordsOf("kami")).toBe("a".repeat(MAX_DRAFT));
+    const spaces = allUnsentWords();
+    clearDrafts();
+    loadDrafts({}, [], spaces);
+    expect(draftLeftOut("kami")).toBe(false);
   });
 
   it("do not touch a draft typed in this page load before the snapshot was read", () => {

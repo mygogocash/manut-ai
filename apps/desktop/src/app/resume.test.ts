@@ -279,12 +279,12 @@ describe("drafts", () => {
     expect(forBots(parseResume(JSON.stringify(snap))!, ["friren"]).leftOut).toBeUndefined();
   });
 
-  it("keeps the words of a file made by Attach as file that was unsent, for known chats, cut one past a draft (item 324)", () => {
+  it("keeps the words of a file made by Attach as file that was unsent, for known chats, bounded as the store bounds them (item 324)", () => {
     const long = "a".repeat(30_000);
     const snap = buildResume(input({ unsent: { kami: long, nobody: "x", friren: "  " } }), T);
     expect(Object.keys(snap.unsent ?? {})).toEqual(["kami"]);
-    expect(snap.unsent?.kami).toBe("a".repeat(20_001));
-    expect(parseResume(JSON.stringify(snap))?.unsent).toEqual({ kami: "a".repeat(20_001) });
+    expect(snap.unsent?.kami).toBe("a".repeat(20_000) + ".");
+    expect(parseResume(JSON.stringify(snap))?.unsent).toEqual({ kami: "a".repeat(20_000) + "." });
     expect(parseResume(JSON.stringify({ ...snap, unsent: { kami: 4 } }))?.unsent).toBeUndefined();
     expect("unsent" in buildResume(input(), T)).toBe(false);
     expect(forBots(parseResume(JSON.stringify(snap))!, ["friren"]).unsent).toBeUndefined();

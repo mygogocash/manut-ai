@@ -9,7 +9,7 @@ import { isLinkId } from "../sessions/termLink";
 import { parseEntries, type ReachEntry } from "../jobs/reachList";
 import { cleanShellId } from "../sessions/term/settings";
 import { isObj } from "../lib/guards";
-import { cutDraft, DRAFT_CAP, endOfPoints } from "./draftCut";
+import { boundWords, cutDraft } from "./draftCut";
 import { parseSavedRounds, type SavedRounds } from "../jobs/helperRestore";
 import { isDaemonId } from "../sessions/term/daemon";
 
@@ -177,12 +177,12 @@ export interface ResumeSnap {
 /** The chats in `v` (a list of keys) that have a draft in `drafts`: the mark that a draft came back short means nothing without it. */
 const shortOf = (v: unknown, drafts: Record<string, string>): string[] =>
   Array.isArray(v) ? [...new Set(v.filter((k): k is string => typeof k === "string" && Object.hasOwn(drafts, k)))] : [];
-/** The unsent words in `v` (chat key to words) of the chats `keep` says are known, each kept to one character past a draft: no more of
+/** The unsent words in `v` (chat key to words) of the chats `keep` says are known, each bounded as the store bounds them (`boundWords`): no more of
  *  it can come back (drafts.ts `setUnsentWords`). */
 const wordsOf = (v: unknown, keep: (k: string) => boolean): Record<string, string> => {
   if (!isObj(v)) return {};
   const out: Record<string, string> = {};
-  for (const [k, w] of Object.entries(v)) if (k && keep(k) && typeof w === "string" && w.trim()) out[k] = w.slice(0, endOfPoints(w, 0, DRAFT_CAP + 1));
+  for (const [k, w] of Object.entries(v)) if (k && keep(k) && typeof w === "string" && w.trim()) out[k] = boundWords(w);
   return out;
 };
 /** `{ unsent }` when there are any, so a snapshot with none is as it was before they were kept. */
