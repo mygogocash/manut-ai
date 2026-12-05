@@ -4,8 +4,9 @@
 // acknowledgements allow (src-tauri/src/sessions.rs FLOW_HIGH / FLOW_LOW).
 import { expect, test, type Page } from "@playwright/test";
 import { openCode, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 /** RESIZE_SETTLE_MS in src/sessions/sessions.ts. */
 const SETTLE = 32;
 /** One frame of a drag at 60 Hz. */

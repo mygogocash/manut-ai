@@ -53,10 +53,23 @@ export function goneOut(running: readonly PausedJob[]): { id: string; title: str
 }
 
 /** The words the page says a pause does, as the runtime's pause holds (`TeamState.holds`). The canvas's, as Practice runs
- *  it: every member stops at the next safe point, and nothing expires while paused. apps/api's (`routines`): the team's
- *  routines skip their runs and nothing else changes, so a job already running finishes and a request keeps its own
- *  expiry; saying the canvas's words there would promise the owner what the API does not do. */
+ *  it: every member stops at the next safe point, and nothing expires while paused. apps/api's before item 239
+ *  (`routines`): the team's routines skip their runs and nothing else changes, so a job already running finishes and a
+ *  request keeps its own expiry; saying the canvas's words there would promise the owner what the API does not do.
+ *  apps/api's since item 239 (`jobs`): the canvas's words on stopping, which are now true, and the API's own on what keeps
+ *  waiting, since a request still keeps its own expiry and a job waiting on one is not stopped. */
 export function pauseWords(state: Pick<TeamState, "holds"> | null) {
+  if (state?.holds === "jobs") {
+    return {
+      stops: (members: number): Key => (members === 1 ? "pause.stops1" : "pause.stops"),
+      stays: "pause.stays" as Key,
+      keeps: "pause.j.keeps" as Key,
+      banner: "pause.j.banner" as Key,
+      was: "pause.was" as Key,
+      still: ["pause.still1", "pause.still2", "pause.r.still3", "pause.r.still4"] as Key[],
+      hint: "pause.hint" as Key,
+    };
+  }
   const api = state?.holds === "routines";
   return {
     stops: (members: number): Key => (api ? (members === 1 ? "pause.r.stops1" : "pause.r.stops") : members === 1 ? "pause.stops1" : "pause.stops"),
@@ -70,9 +83,12 @@ export function pauseWords(state: Pick<TeamState, "holds"> | null) {
 }
 
 /** A stopped job's line in "What was running": what went and what waits, or that its work is kept (a draft sends nothing).
- *  Where the pause holds only routines, a job still running is not stopped, so its line says it is being finished. */
+ *  Where the pause holds only routines, a job still running is not stopped, so its line says it is being finished. Where it
+ *  stops jobs, one still running is on its way to its next safe point, or waits for the owner's answer, which a pause
+ *  never gives or takes away. */
 export function pausedJobLine(j: PausedJob, nameOf: (bot: string) => string, holds?: TeamState["holds"]): string {
   if (holds === "routines") return t("pause.r.finishing", { who: nameOf(j.bot) });
+  if (holds === "jobs") return t(j.waiting ? "pause.j.waits" : "pause.j.stopping", { who: nameOf(j.bot) });
   if (!j.out) return t("pause.kept", { who: nameOf(j.bot) });
   const waiting = j.out.total - j.out.sent;
   const gone = t("pause.sentOf", { sent: j.out.sent, total: j.out.total });

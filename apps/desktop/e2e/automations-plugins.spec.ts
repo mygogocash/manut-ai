@@ -4,8 +4,9 @@
 // its chat; the language picker (ko, ja) with no raw keys on either page.
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, openChat, openCustomize, settingsFromMenu, openMore } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 test.use({ colorScheme: "dark" });
 

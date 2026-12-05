@@ -22,6 +22,7 @@ import { box } from "./zh/box";
 import { brief } from "./zh/brief";
 import { bub } from "./zh/bub";
 import { buddy } from "./zh/buddy";
+import { canvas } from "./zh/canvas";
 import { card } from "./zh/card";
 import { carry } from "./zh/carry";
 import { chat } from "./zh/chat";
@@ -146,6 +147,7 @@ import { several } from "./zh/several";
 import { shops } from "./zh/shops";
 import { side } from "./zh/side";
 import { signin } from "./zh/signin";
+import { signup } from "./zh/signup";
 import { sims } from "./zh/sims";
 import { skills } from "./zh/skills";
 import { skl } from "./zh/skl";
@@ -214,6 +216,7 @@ export const zh: Record<Key, string> = {
   ...brief,
   ...bub,
   ...buddy,
+  ...canvas,
   ...card,
   ...carry,
   ...chat,
@@ -338,6 +341,7 @@ export const zh: Record<Key, string> = {
   ...shops,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,

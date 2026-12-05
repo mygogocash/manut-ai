@@ -4,8 +4,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { feed } from "./term-find-helpers";
 import { openCode, startDone, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 test.use({ colorScheme: "dark" });
 

@@ -355,6 +355,12 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (!made) throw new Error("unread");
     return made;
   }
+  async projectClone(url: string, path: string) {
+    const { invoke } = await this.core();
+    const made = readMadeProject(await invoke<unknown>("project_clone", { url, path }));
+    if (!made) throw new Error("unread");
+    return made;
+  }
   async repoAsk(folder: string, name: string, isPublic: boolean) {
     const { invoke } = await this.core();
     const ask = readRepoAsk(await invoke<unknown>("review_ask_repo", { folder, name, public: isPublic }));
@@ -542,6 +548,12 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const got = await invoke<unknown>("session_files_in_folder", { cwd, paths });
     // one answer for each path asked, a string or null
     return paths.map((_, i) => (Array.isArray(got) && typeof got[i] === "string" ? (got[i] as string) : null));
+  }
+  async saveCsv(name: string, text: string) {
+    const { invoke } = await this.core();
+    // the shell opens the save dialog itself; only a suggested name and the text cross, never a path
+    const got = await invoke<unknown>("save_csv_file", { name, text });
+    return got === "saved" ? "saved" : "cancelled";
   }
   async pastChats(agent: "claude" | "codex", cwds: string[]) {
     const { invoke } = await this.core();

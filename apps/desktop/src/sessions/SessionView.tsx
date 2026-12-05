@@ -1056,7 +1056,7 @@ export function SessionView() {
                 aria-pressed={rec.view === "terminal"}
                 aria-label={rec.view === "terminal" ? tr("ss.backToChat") : tr("ss.openTerminal")}
                 title={rec.view === "terminal" ? tr("ss.backToChat") : tr("ss.openTerminal")}
-                aria-description={rec.view === "terminal" ? undefined : terminalNote(rec.agent)}
+                aria-description={rec.view === "terminal" ? undefined : terminalNote(rec.agent, !!rec.agentSession)}
                 onClick={() => void getSessions().setView(rec.id, rec.view === "terminal" ? "chat" : "terminal")}
                 data-testid="session-terminal-toggle"
               >

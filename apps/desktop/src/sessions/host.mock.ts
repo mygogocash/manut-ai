@@ -44,6 +44,7 @@ export interface MockCall {
     | "chat.input"
     | "chat.close"
     | "file.save"
+    | "saveCsv"
     | "file.remove"
     | "file.prune"
     | "history.save"
@@ -84,6 +85,7 @@ export interface MockCall {
     | "title.cancel"
     | "review.settle"
     | "project.new"
+    | "project.clone"
     | "repo.ask"
     | "repo.settle"
     | "buddy.start"
@@ -369,6 +371,8 @@ export type MockGlobals = MockTurnGlobals & {
   __manutEditors?: { id: string; label: string }[];
   /** e2e: the text the mock shell refuses an Open in editor with */
   __manutEditorFails?: string;
+  /** e2e: what the mock shell's save dialog does (csv_save.rs): "cancelled", or a word to fail the write with (none = saved) */
+  __manutSaveCsv?: string;
   /** e2e: the files, from the folder, that exist in every session's folder (the default is `MOCK_FILES`). */
   __manutFiles?: string[];
   /** e2e: the conversations Claude Code and Codex keep (none = the built-in ones) */
@@ -1419,6 +1423,21 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.log({ op: "project.new", path: p });
     return { folder: p, name: p.slice(p.lastIndexOf("/") + 1), existed: there === "empty" };
   }
+  /** As the shell (repo_clone.rs): the same folder rules as `projectNew`, a GitHub address only, and a repository named in
+   *  `__manutCloneFails` refused with git's words. Logged as `project.clone`. */
+  async projectClone(url: string, path: string): Promise<NewProjectMade> {
+    const m = url.trim().match(/^(?:https:\/\/(?:www\.)?github\.com\/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/);
+    if (!m || m[2] === "." || m[2] === "..") throw new Error("not_github");
+    const made = await this.projectNew(path);
+    const g = this.g as unknown as { __manutCloneFails?: string[]; __manutCloneHold?: Promise<void> };
+    if (g.__manutCloneHold) await g.__manutCloneHold;
+    if (g.__manutCloneFails?.includes(`${m[1]}/${m[2]}`)) {
+      delete this.g.__manutFolders?.[made.folder];
+      throw new Error("clone_failed:fatal: repository not found");
+    }
+    this.log({ op: "project.clone", path: made.folder, name: `${m[1]}/${m[2]}` });
+    return made;
+  }
   /** The new repositories' asks, by id: answered once, as review.rs's are. */
   private repoAsks = new Map<string, { state: "waiting" | "decided" | "withdrawn"; ask: RepoAsk }>();
   /** Holds the shell's answer to the next ask or Yes when the spec asked for it (`__manutRepoAsk.hold`), until it calls `__manutRepoRelease`. */
@@ -1682,6 +1701,15 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // a spec makes the shell refuse, with the shell's own words
     const refuse = this.g.__manutEditorFails;
     if (refuse) throw new Error(refuse);
+  }
+  /** As the shell (csv_save.rs): the save dialog answers `__manutSaveCsv` ("cancelled", or any other word to make the write fail
+   *  with it; none = the person saved). The file's name and text are kept in the call log for a spec to read. */
+  async saveCsv(name: string, text: string) {
+    this.log({ op: "saveCsv", name, data: text });
+    const answer = this.g.__manutSaveCsv;
+    if (answer === "cancelled") return "cancelled" as const;
+    if (answer && answer !== "saved") throw new Error(answer);
+    return "saved" as const;
   }
   /** As the shell (folder_open.rs `files_in_folder`): the paths a spec says are files in the folder (`__manutFiles`, from the
    *  folder, default a few), kept only when they sit inside it once `.` and `..` are read; the others answer null. */

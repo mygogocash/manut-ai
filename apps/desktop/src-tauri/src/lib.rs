@@ -15,12 +15,14 @@ mod buddy_chat;
 mod claude_usage;
 mod terminal_status;
 mod credits;
+mod csv_save;
 mod computer;
 mod custom_agents;
 mod disk;
 mod design_mode;
 mod dsh_chat;
 mod fg;
+mod frame_hook;
 mod folder_open;
 mod gh_me;
 mod git_branch;
@@ -53,6 +55,7 @@ mod past_chats;
 mod zst;
 mod import_past;
 mod new_project;
+mod repo_clone;
 mod project_icon;
 mod project_files;
 mod project_notes;
@@ -1660,6 +1663,15 @@ async fn project_new(path: String) -> Result<new_project::Made, String> {
     tauri::async_runtime::spawn_blocking(move || new_project::make(&home, &path)).await.map_err(|e| e.to_string())?
 }
 
+/// An existing project opened from GitHub (item 258, repo_clone.rs): the repository `url` (a GitHub address or `owner/repo`, read into
+/// an owner and a name, never passed on as typed) cloned into the folder at `path` in the person's home, by the app's own git with a
+/// fixed argument list. Reads the repository and writes only that folder.
+#[tauri::command]
+async fn project_clone(url: String, path: String) -> Result<new_project::Made, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || repo_clone::clone(&home, &url, &path)).await.map_err(|e| e.to_string())?
+}
+
 /// The ask to make the GitHub repository `name` from the new project at `folder`, private unless `public` (review.rs `ask_repo`):
 /// the exact `gh repo create` line, or why it cannot be made. Writes nothing; pushes nothing, ever.
 #[tauri::command]
@@ -2318,6 +2330,21 @@ async fn session_open_terminal(cwd: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || folder_open::open_terminal(&cwd)).await.map_err(|e| e.to_string())?
 }
 
+/// The activity log's "Download CSV" (item 237b): open the system's save dialog with a suggested file name and write `text` only to
+/// the path the person picked there. The page sends no path and holds no save permission; "cancelled" is the person closing
+/// the dialog. The dialog blocks, so it runs off the async runtime's threads.
+#[tauri::command]
+async fn save_csv_file(app: AppHandle, name: String, text: String) -> Result<csv_save::Saved, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        csv_save::save_with(&name, &text, |suggested| {
+            app.dialog().file().set_file_name(suggested).add_filter("CSV", &["csv"]).blocking_save_file().and_then(|p| p.into_path().ok())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The editors found on this computer, as (id, label), so the page offers only those (item 107).
 #[tauri::command]
 async fn editors_installed() -> Result<Vec<(String, String)>, String> {
@@ -2851,10 +2878,37 @@ fn app_invoke<R: tauri::Runtime>(invoke: tauri::ipc::Invoke<R>, commands: impl F
 /// after the page's own (src/code/previewFrame.ts) and beside the CSP's `frame-src`, which WebKit applies first. Both of the
 /// app's own windows, main and the fixed secondary (`windows::is_app_window`, by label and not by the registry, so a revoked
 /// secondary is held to it as well); the outpost's has its own guard (outpost/browser.rs), which is asked before this one.
+///
+/// On macOS each of the two windows also gets the frame hook (item 269, `frame_hook`), in front of wry's hook, as its
+/// webview is made: it knows the window from its frames, so the window loads only the app's own pages and a frame only
+/// loopback pages (preview.rs `app_window_may_load_for`). wry's hook below still asks the one rule for both, so the two
+/// together only ever refuse more than either alone.
 fn app_window_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("app-window")
         .on_navigation(|webview, url| !windows::is_app_window(webview.label()) || preview::app_window_may_load(url.as_str()))
+        .on_webview_ready(|webview| {
+            if windows::is_app_window(webview.label()) {
+                let dev = app_dev_origin(webview.config().build.dev_url.as_ref());
+                frame_hook::install(&webview, app_window_decide(dev));
+            }
+        })
         .build()
+}
+
+/// The dev server's origin, which serves the app's own pages in a debug build only. A release build loads none, so it has
+/// none, whatever the config names.
+fn app_dev_origin(dev_url: Option<&tauri::Url>) -> Option<String> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    dev_url.map(|url| url.origin().ascii_serialization()).filter(|origin| origin != "null")
+}
+
+/// The app window's rule as the frame hook asks it: an address that could not be read is refused.
+fn app_window_decide(dev: Option<String>) -> frame_hook::Decide {
+    std::sync::Arc::new(move |url: Option<&tauri::Url>, navigating| {
+        url.is_some_and(|url| preview::app_window_may_load_for(url.as_str(), navigating, dev.as_deref()))
+    })
 }
 
 /// Item 213: when main's page begins loading another, every chat it started lets go of that page's channel, which nothing would
@@ -3020,6 +3074,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         review_ask_merge_pull,
         review_ask_repo,
         project_new,
+        project_clone,
         review_settle,
         review_withdraw,
         session_main_moved,
@@ -3062,6 +3117,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         editors_installed,
         session_open_in_editor,
         session_files_in_folder,
+        save_csv_file,
         past_chats_list,
         past_chats_recent,
         import_past_scan,
@@ -3528,6 +3584,34 @@ mod tests {
         }
         // the outpost's window shows the shop's sites: its own guard decides, and this one lets it be
         assert!(guard.on_navigation(outpost.as_ref(), &url("https://example.com/")));
+        // Making the windows' webviews puts the frame hook on the app's two only; in the mock runtime there is no WKWebView,
+        // so this shows only that it does not fail for any of the three.
+        for window in [&main, &secondary, &outpost] {
+            guard.webview_created(window.as_ref().clone());
+        }
+    }
+
+    /// The frame hook's decision for the app's windows (item 269): the window held to the app's pages, a frame to loopback
+    /// ones, an address it could not read refused, and the dev server's origin named only in a debug build.
+    #[test]
+    fn the_app_windows_frame_hook_tells_the_window_from_its_frames() {
+        use crate::frame_hook::Navigating::{Frame, Page};
+        let url = |u: &str| tauri::Url::parse(u).unwrap();
+        let dev = super::app_dev_origin(Some(&url("http://localhost:5207")));
+        assert_eq!(dev.as_deref(), if cfg!(debug_assertions) { Some("http://localhost:5207") } else { None });
+        assert_eq!(super::app_dev_origin(None), None);
+        let decide = super::app_window_decide(Some("http://localhost:5207".to_owned()));
+        assert!(decide(Some(&url("tauri://localhost/")), Page));
+        assert!(decide(Some(&url("http://localhost:5207/")), Page));
+        assert!(!decide(Some(&url("http://localhost:5173/")), Page), "a preview's page never takes the window");
+        assert!(decide(Some(&url("http://localhost:5173/")), Frame));
+        assert!(decide(Some(&url("about:srcdoc")), Frame));
+        assert!(!decide(Some(&url("tauri://localhost/")), Frame), "the app's own page never loads in a frame");
+        assert!(!decide(Some(&url("http://localhost:5207/")), Frame), "nor the dev server that serves it");
+        assert!(!decide(Some(&url("https://example.com/")), Frame));
+        assert!(!decide(Some(&url("https://example.com/")), Page));
+        assert!(!decide(None, Page));
+        assert!(!decide(None, Frame));
     }
 
     /// The guard, the window-event hook and the command that makes the secondary only work if `run` installs them; a mock runtime

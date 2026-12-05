@@ -355,6 +355,8 @@ describe("Nightly desktop: when it runs and what it may do", () => {
     assert.match(jobText("feed"), /PUBKEY: \$\{\{ needs\.decide\.outputs\.pubkey \}\}/);
     // item 111f: the build bakes the same checked key in as the Alpha channel's
     assert.match(jobText("build"), /NIGHTLY_UPDATER_PUBKEY: \$\{\{ needs\.decide\.outputs\.pubkey \}\}/);
+    // item 305: a nightly carries its own API address, from a repository variable of its own
+    assert.match(jobText("build"), /MANUT_API_ORIGIN: \$\{\{ vars\.MANUT_NIGHTLY_API_ORIGIN \}\}/);
     assert.match(jobText("feed"), /nightly\.mjs feed "\$work\/latest\.json" "\$work\/nightly\.json" "\$VERSION" "\$PUBKEY"/);
   });
 
