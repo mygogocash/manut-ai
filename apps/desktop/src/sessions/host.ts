@@ -392,6 +392,10 @@ export interface SessionHost extends HistoryHost {
    *  from `cwd` as the shell found it, or null for one that is missing, a folder, outside `cwd` or a link out of it. Absent on
    *  a shell older than the item: a terminal then has no file links. */
   filesInFolder?(cwd: string, paths: string[]): Promise<(string | null)[]>;
+  /** Save `text` as a CSV file (item 237b): the shell opens its save dialog with `name` as the suggestion and writes only to the
+   *  path the person picks there, so the page never names a path. "cancelled" is the person closing the dialog; a refusal or a
+   *  failed write rejects. Absent on a shell older than the item and in a plain browser: the page then says it cannot save. */
+  saveCsv?(name: string, text: string): Promise<"saved" | "cancelled">;
   /** The recent conversations `agent` keeps for `cwds`, newest first (read-only). */
   pastChats(agent: "claude" | "codex", cwds: string[]): Promise<PastChat[]>;
   /** The last messages of `agent`'s conversation `id` in `cwd`. */
