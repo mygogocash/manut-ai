@@ -20,7 +20,7 @@ import { useStore } from "../state/store";
 import { useDialogFocus } from "../ui/ConfirmDialog";
 import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
-import { addsAt, addTeamMember, finalName, focusStart, MAX_MEMBER_NAME, nameProblem, needsSignIn, powerRows, stepsFor, typedName, type AddMemberOffer, type AddRole, type AddStep } from "./addMemberRules";
+import { addFailureText, addsAt, addTeamMember, finalName, focusStart, MAX_MEMBER_NAME, nameProblem, needsSignIn, powerRows, stepsFor, typedName, type AddMemberOffer, type AddRole, type AddStep } from "./addMemberRules";
 export { addMemberOffer, type AddMemberOffer } from "./addMemberRules";
 
 export interface AddMemberProps {
@@ -121,8 +121,9 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
       onAdded(chosen.name, displayName, !connect && needsSignIn(chosen.name));
       if (connect) s.openPage("customize");
     } catch (e) {
-      // Nothing was created, and what the person chose is kept: Try again adds the same member.
-      setFailed({ text: t("addm.failed", { name: shown }), why: reasonOf(e) });
+      // What the person chose is kept: Try again adds the same member. A refusal made nothing, but an add that got no reply may have made
+      // the member, and the team could not be read to say (`AddUnsure`), so the dialog does not claim it did not (CodeRabbit, 5 Dec 2026).
+      setFailed({ text: addFailureText(e, shown), why: reasonOf(e) });
       adding.current = false;
       setBusy(false);
     }

@@ -43,7 +43,7 @@ import { AskLine } from "../sidebar/Needs";
 import { RestartLine } from "../sidebar/RestartLine";
 import { NewThreadIcon } from "../threads/NewThreadIcon";
 import { Avatar } from "../ui";
-import { sayToast } from "../ui/toasts";
+import { sayToast, withdrawToast } from "../ui/toasts";
 import { BUDDY, faceState } from "../ui/face";
 import { LOADING, load, type Load } from "./load";
 import { LookEditor } from "./LookEditor";
@@ -77,7 +77,7 @@ import {
 } from "./teamTiles";
 import { Icon } from "../ui/icons";
 import { AddMember, addMemberOffer, type AddMemberOffer } from "./AddMember";
-import { undoRemoval } from "./addMemberRules";
+import { undoKey, undoRemoval } from "./addMemberRules";
 import { TeamPeople } from "./TeamPeople";
 
 /** How long a member just added reads "Just joined" and its face waves, before the tile is as any other. */
@@ -897,8 +897,9 @@ function ShopTeam({ shop }: { shop: string | null }) {
         if (!ok) return;
         slot.clear();
         setRemoving(null);
-        // The removal deleted nothing, so Undo is the member added again from its own template, for as long as the toast holds it.
-        sayToast(t("team.members.removed", { name: displayName }), () => void undoRemove(name, displayName));
+        // The removal deleted nothing, so Undo is the member added again from its own template, for as long as the toast holds it. It is
+        // the last removal's alone: an older Undo for this member in this shop leaves the shelf as this one comes (CodeRabbit, 5 Dec 2026).
+        sayToast(t("team.members.removed", { name: displayName }), () => void undoRemove(name, displayName), undoKey(shop, name));
       });
     },
     onKeep: () => {
@@ -1033,6 +1034,9 @@ function ShopTeam({ shop }: { shop: string | null }) {
           onAdded={(name, displayName, later) => {
             setAdding(null);
             setJoined(name);
+            // The member is back on this shop's team, so the Undo of its removal has nothing left to offer: pressed, it would add a member
+            // that is there, and the owner would be told it could not be restored (CodeRabbit, 5 Dec 2026).
+            withdrawToast(undoKey(shop, name));
             sayToast(t("team.add.here", { name: displayName }), {
               say: t("team.add.joined", { name: displayName }),
               action: { label: t("team.add.firstJob"), run: () => void s.selectBot(name) },

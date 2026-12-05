@@ -278,6 +278,28 @@ test("a member taken off the team comes back as it left, with its own model; onl
   expect((await botNamed("pim")).model).toBe("Opus 5.5");
 });
 
+test("an add whose reply is lost makes the member and then refuses, once; a second add of the member is refused as it is there (CodeRabbit, 5 Dec 2026)", async () => {
+  await c.ok("mock.team", { on: true });
+  await c.ok("mock.teamRefuse", { which: "team.add", code: "unavailable", message: "No reply from the API.", after: true });
+  const lost = await c.req("team.add", { member: "pim" });
+  expect(lost.ok).toBe(false);
+  expect(lost.error).toMatchObject({ code: "unavailable", message: "No reply from the API." });
+  // the refusal is the reply's: the team has the member, and the team as read again says so
+  expect(await botNamed("pim")).toBeDefined();
+  expect((await c.ok("team.state")).members).toContain("pim");
+  // the refusal was for one call, and the member is there: a second add is refused as the runtime refuses it
+  expect((await c.req("team.add", { member: "pim" })).error.code).toBe("not_found");
+});
+
+test("a reply lost after the change is for the add only: any other op is refused when it is asked for", async () => {
+  await c.ok("mock.team", { on: true });
+  expect((await c.req("mock.teamRefuse", { which: "team.pause", code: "unavailable", after: true })).error.code).toBe("bad_request");
+  // and a refusal that is not marked refuses before anything is done, as it always did
+  await c.ok("mock.teamRefuse", { which: "team.add", code: "internal", message: "no" });
+  expect((await c.req("team.add", { member: "pim" })).error.code).toBe("internal");
+  expect(await botNamed("pim")).toBeUndefined();
+});
+
 test("the team ops act on the shop the runtime shows: each shop has the pause it was given, and a switch shows the other's", async () => {
   const a = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
   const b = { id: "pilot:b", name: "Ran Dok", owner: "Fon", role: "owner" };

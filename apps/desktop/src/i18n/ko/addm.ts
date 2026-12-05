@@ -24,6 +24,7 @@ export const addm: Record<keyof typeof en, string> = {
   "addm.adding": "추가하는 중…",
   "addm.again": "다시 시도",
   "addm.failed": "{name}을(를) 추가하지 못했어요. 아무것도 만들어지지 않았어요.",
+  "addm.unsure": "{name}이(가) 추가되었는지 확인하지 못했어요. 팀을 확인한 뒤 다시 시도해 주세요.",
   "addm.back": "뒤로",
   "addm.close": "취소",
   "addm.connect.title": "{name}에게 필요한 것을 연결해요",

@@ -52,7 +52,8 @@
 // runtime's pause); `shops: {<shop id>: {paused}}` gives each of the person's shops (mock.shops) a pause of its own, as the team ops name
 // no shop and act on the one `shops.current` shows (a shop not named shares `paused`). mock.teamRefuse {which, code, message, times?} makes
 // the next `times` calls (one by default) of the team op `which` refuse with that code (`which`, since the frame's own `op` already says it
-// is mock.teamRefuse). A member taken off keeps its template, its own record, its model and its history, so it can be added again as it was;
+// is mock.teamRefuse); with `after: true` (team.add only) the add is made and then refused, as a reply lost on its way back is. A member
+// taken off keeps its template, its own record, its model and its history, so it can be added again as it was;
 // its turns and what waits behind them stop as it goes),
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
@@ -859,10 +860,15 @@ const teamNames = () => Object.values(bots).filter(isTeamMember).map((b) => b.na
 function needTeam(op) {
   if (!team) throw new OpError("unknown_op", `no such op: ${op}`);
   const refusal = team.refuse.get(op);
-  if (refusal) {
-    if (--refusal.times <= 0) team.refuse.delete(op);
+  if (!refusal) return undefined;
+  if (--refusal.times <= 0) team.refuse.delete(op);
+  const refuse = () => {
     throw new OpError(refusal.code, refusal.message);
-  }
+  };
+  // A refusal marked `after` is a reply lost on its way back: the op does its work and then calls this, so the team has the change and
+  // the app is told it was refused, as the connected runtime's `unavailable` is.
+  if (refusal.after) return refuse;
+  return refuse();
 }
 /** The pause of the shop the runtime shows now. The team ops name no shop, they act on the one shown (`shops.switch`), so a person with two
  *  shops has one pause for each: the one `mock.team {shops}` gave that shop, or the one every other shop shares. */
@@ -901,7 +907,7 @@ function teamPause(on) {
   return teamState();
 }
 function teamAdd(member) {
-  needTeam("team.add");
+  const lose = needTeam("team.add");
   teamTemplate(member, false);
   const t = templateOf(member);
   const lead = bots.default;
@@ -915,6 +921,7 @@ function teamAdd(member) {
   models[member] ??= { model: lead.model, provider: lead.provider, reasoning: "medium" };
   history[member] ??= [];
   broadcast({ event: "bots.update", bot: member });
+  lose?.();
   return teamState();
 }
 function teamRemoval(member) {
@@ -2121,7 +2128,9 @@ const OPS = {
   },
   "mock.teamRefuse": (p) => {
     if (!team) throw new OpError("bad_request", "turn the team on first (mock.team)");
-    team.refuse.set(needStr(p, "which"), { code: needStr(p, "code"), message: typeof p.message === "string" ? p.message : p.code, times: Number.isInteger(p.times) && p.times > 0 ? p.times : 1 });
+    const which = needStr(p, "which");
+    if (p.after === true && which !== "team.add") throw new OpError("bad_request", "after is for team.add only: the reply that is lost is the add's");
+    team.refuse.set(which, { code: needStr(p, "code"), message: typeof p.message === "string" ? p.message : p.code, times: Number.isInteger(p.times) && p.times > 0 ? p.times : 1, after: p.after === true });
     return {};
   },
   "mock.shops": (p) => {

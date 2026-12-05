@@ -5,6 +5,7 @@ import { answerSlot, answerSoFar, activityText, chatRoute, createStore, FACES_KE
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 import type { ResumeSnap } from "../app/resume";
+import { AddUnsure } from "./teamAdd";
 
 // The recorded Hermes turn (real-turn-events.json), already converted to protocol events.
 const T0 = 1_800_000_000_000;
@@ -731,6 +732,58 @@ describe("store", () => {
     await store.actions.teamAdd("kami");
     expect(f.calls.some((c) => c.op === "team.add" && c.params.member === "kami")).toBe(true);
     expect(store.getState().ui.roster).toEqual(["friren", "kami"]);
+  });
+
+  describe("teamAdd when the runtime's reply does not come (CodeRabbit, 5 Dec 2026)", () => {
+    const resume = { v: 1 as const, at: T0, bot: "friren", view: "chat" as const, session: null, panelOpen: false, panelTab: "details" as const, runsFull: false, runId: null, drafts: {}, sessions: [] };
+    const roster = (members: string[]) => ({ paused: false, since: null, members, routines: 0, running: [], holds: "team" as const, templates: [] });
+    /** A store whose `team.add` is refused with `code` and whose `team.state` answers `read` (or is refused as well). */
+    async function refusedAdd(code: string, read: (() => unknown) | "refused") {
+      const f = fakeBridge();
+      const inner = f.bridge.request as unknown as (op: string, params: Record<string, unknown>) => Promise<unknown>;
+      f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+        if (op === "team.add") {
+          f.calls.push({ op, params });
+          throw { code, message: "No reply from the API. Checking whether it changed." };
+        }
+        if (op === "team.state") {
+          f.calls.push({ op, params });
+          if (read === "refused") throw { code: "unavailable", message: "No reply from the API." };
+          return read();
+        }
+        return inner(op, params);
+      }) as unknown as typeof f.bridge.request;
+      const store = createStore(f.bridge, { now: () => T0, resume: () => resume, hiddenBots: () => [] });
+      await store.actions.init();
+      return { f, store };
+    }
+
+    it("takes the member the team lists for one the add made, and lists it at once, as an add that was answered is", async () => {
+      const { f, store } = await refusedAdd("unavailable", () => roster(["kami"]));
+      await expect(store.actions.teamAdd("kami")).resolves.toEqual(roster(["kami"]));
+      expect(f.calls.filter((c) => c.op === "team.add")).toHaveLength(1);
+      expect(f.calls.filter((c) => c.op === "team.state")).toHaveLength(1);
+      expect(store.getState().ui.roster).toEqual(["friren", "kami"]);
+    });
+
+    it("refuses as before when the team does not list the member, and lists nothing", async () => {
+      const { store } = await refusedAdd("unavailable", () => roster([]));
+      await expect(store.actions.teamAdd("kami")).rejects.toMatchObject({ code: "unavailable" });
+      expect(store.getState().ui.roster).toEqual(["friren"]);
+    });
+
+    it("says it is not known when the team cannot be read either, and lists nothing", async () => {
+      const { store } = await refusedAdd("unavailable", "refused");
+      await expect(store.actions.teamAdd("kami")).rejects.toBeInstanceOf(AddUnsure);
+      expect(store.getState().ui.roster).toEqual(["friren"]);
+    });
+
+    it("reads nothing again for a refusal that made nothing", async () => {
+      const { f, store } = await refusedAdd("internal", () => roster(["kami"]));
+      await expect(store.actions.teamAdd("kami")).rejects.toMatchObject({ code: "internal" });
+      expect(f.calls.some((c) => c.op === "team.state")).toBe(false);
+      expect(store.getState().ui.roster).toEqual(["friren"]);
+    });
   });
 
   it("roster: bots hidden before the roster never enter it", async () => {

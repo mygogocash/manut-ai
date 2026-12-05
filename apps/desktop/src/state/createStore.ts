@@ -71,6 +71,7 @@ import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from ".
 import { editBack, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
 import { reduce, type Action } from "./reducer";
+import { settledAdd } from "./teamAdd";
 import { createNavigation } from "./navigation";
 import { askDisplay } from "../windows/askDisplay";
 import { bringChatForward, bringLaneForward, laneAway, returnBeforeScopeChange } from "../windows/holder";
@@ -1300,7 +1301,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     teamPause: () => bridge.request("team.pause", {}),
     teamResume: () => bridge.request("team.resume", {}),
     teamAdd: async (member) => {
-      const team = await bridge.request("team.add", { member });
+      let team: TeamState;
+      try {
+        team = await bridge.request("team.add", { member });
+      } catch (e) {
+        // A reply that did not come is not a member that was not made: the team is read again before the add is called refused, and a
+        // member it lists is one the add made, so the dialog goes on and the roster below lists it (teamAdd.ts) (CodeRabbit, 5 Dec 2026).
+        team = await settledAdd(member, e, () => bridge.request("team.state", {}));
+      }
       // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
       // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026).
       listBot(member, true);

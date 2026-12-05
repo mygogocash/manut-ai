@@ -7,15 +7,21 @@ import { ToastShelf, type ToastNote } from "@manut/ui-kit";
 
 let notes: ToastNote[] = [];
 let next = 1;
+/** The notes that stand for one thing at a time, by what they stand for: the id each is on the shelf under now. */
+const keyed = new Map<string, number>();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
 /** Puts a note on the shelf, in the past tense and in the person's language, and returns its id. A function is Undo; an object
- *  is one next thing to do ("Give a first job") and the words a screen reader hears. */
-export function sayToast(text: string, extra?: (() => void) | Pick<ToastNote, "action" | "say">): number {
+ *  is one next thing to do ("Give a first job") and the words a screen reader hears. A note with a `key` is the one note for it: the
+ *  note that held the key before leaves the shelf as this one comes, so an Undo cannot outlive the removal that newer one follows
+ *  (CodeRabbit, 5 Dec 2026). */
+export function sayToast(text: string, extra?: (() => void) | Pick<ToastNote, "action" | "say">, key?: string): number {
   const id = next++;
   const more: Partial<ToastNote> = typeof extra === "function" ? { undo: extra } : (extra ?? {});
-  notes = [...notes, { id, text, ...more }];
+  const older = key === undefined ? undefined : keyed.get(key);
+  notes = [...notes.filter((n) => n.id !== older), { id, text, ...more }];
+  if (key !== undefined) keyed.set(key, id);
   emit();
   return id;
 }
@@ -23,7 +29,14 @@ export function sayToast(text: string, extra?: (() => void) | Pick<ToastNote, "a
 /** A note has left the shelf (its time ran out, or it was answered). */
 export function toastGone(id: number): void {
   notes = notes.filter((n) => n.id !== id);
+  for (const [key, held] of keyed) if (held === id) keyed.delete(key);
   emit();
+}
+
+/** Takes the note that holds `key` off the shelf, when what it offered is not true any more. Nothing happens when none holds it. */
+export function withdrawToast(key: string): void {
+  const id = keyed.get(key);
+  if (id !== undefined) toastGone(id);
 }
 
 /** The notes on the shelf now. */
@@ -32,6 +45,7 @@ export const toastNotes = (): ToastNote[] => notes;
 /** Empties the shelf: a test starts from nothing. */
 export function clearToasts(): void {
   notes = [];
+  keyed.clear();
   emit();
 }
 

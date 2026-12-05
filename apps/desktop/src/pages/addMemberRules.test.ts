@@ -4,8 +4,9 @@
 import { powersOf } from "@manut/member-grants";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
+import { AddUnsure } from "../state/teamAdd";
 import { MEMBER_TEMPLATES } from "../runtime/mission";
-import { addMemberOffer, addsAt, addTeamMember, finalName, focusStart, MAX_MEMBER_NAME, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName, undoRemoval } from "./addMemberRules";
+import { addFailureText, addMemberOffer, addsAt, addTeamMember, finalName, focusStart, MAX_MEMBER_NAME, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
 
 afterEach(() => setLang("en"));
 
@@ -356,5 +357,45 @@ describe("Undo for a removal (CodeRabbit, 5 Dec 2026)", () => {
       },
     });
     expect(out).toEqual({ kind: "failed" });
+  });
+});
+
+describe("what the dialog says of an add that did not go through (CodeRabbit, 5 Dec 2026)", () => {
+  it("says nothing was created for a refusal, which made nothing", () => {
+    expect(addFailureText(new Error("The team could not take another member."), "Mali")).toBe("Couldn't add Mali. Nothing was created.");
+  });
+
+  it("does not say it when the add got no reply and the team could not be read to say: the member may be on the team", () => {
+    const text = addFailureText(new AddUnsure({ message: "No reply from the API." }), "Mali");
+    expect(text).toBe("Couldn't tell whether Mali was added. Check your team, then try again.");
+    expect(text).not.toContain("Nothing was created");
+  });
+
+  it("says each in the other languages too, with the member's name in it", () => {
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      const refused = addFailureText(new Error("x"), "Mali");
+      const unsure = addFailureText(new AddUnsure(null), "Mali");
+      expect(refused, lang).toContain("Mali");
+      expect(unsure, lang).toContain("Mali");
+      expect(unsure, lang).not.toBe(refused);
+    }
+  });
+});
+
+describe("where a removal's Undo stands on the shelf (CodeRabbit, 5 Dec 2026)", () => {
+  it("is one place for a member of a shop, so the next removal of it and its return find the same one", () => {
+    expect(undoKey("pilot:baan-mali", "pim")).toBe(undoKey("pilot:baan-mali", "pim"));
+  });
+
+  it("is another place for another member, and for the same member in another shop", () => {
+    expect(undoKey("pilot:baan-mali", "pim")).not.toBe(undoKey("pilot:baan-mali", "nam"));
+    expect(undoKey("pilot:baan-mali", "pim")).not.toBe(undoKey("pilot:ran-dok", "pim"));
+    expect(undoKey(null, "pim")).not.toBe(undoKey("pilot:baan-mali", "pim"));
+  });
+
+  it("is told apart by what its parts are, not by how they run together", () => {
+    expect(undoKey("a|b", "c")).not.toBe(undoKey("a", "b|c"));
+    expect(undoKey(null, "pim")).not.toBe(undoKey("", "pim"));
   });
 });

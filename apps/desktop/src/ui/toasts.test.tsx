@@ -3,7 +3,7 @@
 // app adds: one list that outlives the page that wrote to it.
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AppToasts, clearToasts, sayToast, toastGone, toastNotes } from "./toasts";
+import { AppToasts, clearToasts, sayToast, toastGone, toastNotes, withdrawToast } from "./toasts";
 
 afterEach(clearToasts);
 
@@ -44,6 +44,64 @@ describe("the shelf's list", () => {
     sayToast("Saved");
     clearToasts();
     expect(toastNotes()).toEqual([]);
+  });
+});
+
+describe("a note with a key (CodeRabbit, 5 Dec 2026)", () => {
+  it("takes the place of the note that held the key before, so only the newest stands and the order of the rest is kept", () => {
+    const first = sayToast("Ploy was removed from the team.", () => {}, "undo:ploy");
+    const other = sayToast("Saved");
+    const second = sayToast("Ploy was removed from the team.", () => {}, "undo:ploy");
+    expect(second).not.toBe(first);
+    expect(toastNotes().map((n) => n.id)).toEqual([other, second]);
+  });
+
+  it("is drawn with one Undo where two removals of one member were said", () => {
+    sayToast("Ploy was removed from the team.", () => {}, "undo:ploy");
+    sayToast("Ploy was removed from the team.", () => {}, "undo:ploy");
+    expect(renderToString(<AppToasts />).split(">Undo<")).toHaveLength(2);
+  });
+
+  it("leaves the notes of other keys, and notes with no key, where they are", () => {
+    sayToast("Nam was removed from the team.", () => {}, "undo:nam");
+    sayToast("Saved");
+    sayToast("Ploy was removed from the team.", () => {}, "undo:ploy");
+    sayToast("Ploy was removed from the team.", () => {}, "undo:ploy");
+    expect(toastNotes().map((n) => n.text)).toEqual(["Nam was removed from the team.", "Saved", "Ploy was removed from the team."]);
+  });
+
+  it("is taken off the shelf by withdrawToast, and nothing else is", () => {
+    sayToast("Saved");
+    sayToast("Nam was removed from the team.", () => {}, "undo:nam");
+    sayToast("Ploy was removed from the team.", () => {}, "undo:ploy");
+    withdrawToast("undo:ploy");
+    expect(toastNotes().map((n) => n.text)).toEqual(["Saved", "Nam was removed from the team."]);
+  });
+
+  it("is withdrawn once: a key nothing holds, or whose note ran out, changes nothing", () => {
+    const keep = sayToast("Saved");
+    withdrawToast("undo:ploy");
+    const ran = sayToast("Ploy was removed from the team.", () => {}, "undo:ploy");
+    toastGone(ran);
+    withdrawToast("undo:ploy");
+    withdrawToast("undo:ploy");
+    expect(toastNotes().map((n) => n.id)).toEqual([keep]);
+  });
+
+  it("frees the key when its note leaves, so the next note with it is not mistaken for an older one", () => {
+    const ran = sayToast("Ploy was removed from the team.", () => {}, "undo:ploy");
+    toastGone(ran);
+    const other = sayToast("Saved");
+    const next = sayToast("Ploy was removed from the team.", () => {}, "undo:ploy");
+    expect(toastNotes().map((n) => n.id)).toEqual([other, next]);
+  });
+
+  it("is forgotten by clearToasts, so a test starts with no key held", () => {
+    sayToast("Ploy was removed from the team.", () => {}, "undo:ploy");
+    clearToasts();
+    const again = sayToast("Saved");
+    withdrawToast("undo:ploy");
+    expect(toastNotes().map((n) => n.id)).toEqual([again]);
   });
 });
 

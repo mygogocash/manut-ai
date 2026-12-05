@@ -8,6 +8,7 @@
 import { mayChoose, powersOf, standingAnswer, type Capability, type PowerAnswer } from "@manut/member-grants";
 import { t, type Key } from "../i18n";
 import { MEMBER_TEMPLATES, type TeamState } from "../runtime/mission";
+import { AddUnsure } from "../state/teamAdd";
 
 /** The most characters a member's name has ("Names are 1 to 20 characters, Thai or Latin; emoji are dropped"). */
 export const MAX_MEMBER_NAME = 20;
@@ -179,6 +180,17 @@ export async function addTeamMember(i: {
   }
   return { team, displayName: i.member.displayName };
 }
+
+/** What the dialog says of an add that did not go through: that nothing was created, or, when the add got no reply and the team could not
+ *  be read to say either (`AddUnsure`, state/teamAdd.ts), that it is not known, since the member may be on the team. The runtime's own
+ *  words follow either (CodeRabbit, 5 Dec 2026). */
+export const addFailureText = (error: unknown, name: string): string => (error instanceof AddUnsure ? t("addm.unsure", { name }) : t("addm.failed", { name }));
+
+/** Where a removal's Undo stands on the toast shelf: one place for each member of each shop. A removal of the same member in the same shop
+ *  takes the place of the one before, and the member's return, by an add, takes it away, so no Undo is left standing for a removal that is
+ *  not the last word on that member. A press on such a one would add the member again over what the owner did since: a removal that was
+ *  approved after it, which the owner never asked to undo (CodeRabbit, 5 Dec 2026). */
+export const undoKey = (shop: string | null, member: string): string => JSON.stringify(["undo", shop, member]);
 
 /** What Undo for a removal found: the member is back on the team, it was not tried (the shop shown is not the one that removed it), or
  *  the runtime refused. */

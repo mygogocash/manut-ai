@@ -390,6 +390,50 @@ test.describe("Add a member", () => {
     await expect(page.getByTestId("team-nam").locator(".tt-name")).toHaveText("Mali");
   });
 
+  test("an add whose reply is lost is found on the team, so the dialog goes on and the owner is not left to check the roster (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    // the bridge makes the member and then refuses, as the connected runtime's `unavailable` does for a reply that never came back
+    await mock("mock.teamRefuse", { which: "team.add", code: "unavailable", message: "No reply from the API. Checking whether it changed.", after: true });
+    await page.getByTestId("team-add-open").click();
+    await page.getByTestId("addm-role-nam").click();
+    await page.getByTestId("addm-name").fill("Mali");
+    await page.getByTestId("addm-add").click();
+    await page.getByTestId("addm-connect").click();
+    // the team, read again, lists Nam: the add is not called refused ("Nothing was created" would be false), and Connect goes on to Customize
+    await expect(page.getByTestId("page-customize")).toBeVisible();
+    await expect(page.getByTestId("addm-error")).toHaveCount(0);
+    // one add was sent, and it is not sent again: a second would be refused as the member is there
+    expect(await calls("team.add")).toHaveLength(1);
+    await page.getByTestId("menu-team").click();
+    await expect(page.getByTestId("team-row-nam")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("team-nam").locator(".tt-name")).toHaveText("Mali");
+  });
+
+  test("an add that got no reply, with the team not readable to say whether it went through, says it is not known, keeps what was chosen and adds on Try again (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    await page.getByTestId("team-add-open").click();
+    await page.getByTestId("addm-role-nam").click();
+    await page.getByTestId("addm-name").fill("Mali");
+    await page.getByTestId("addm-add").click();
+    // from here the add gets no reply, and the read that follows it is refused too. Nothing else asks for the team in between, so the
+    // refusal of `team.state` is the dialog's own read.
+    await mock("mock.teamRefuse", { which: "team.add", code: "unavailable", message: "No reply from the API. Checking whether it changed." });
+    await mock("mock.teamRefuse", { which: "team.state", code: "unavailable", message: "No reply from the API." });
+    await page.getByTestId("addm-connect").click();
+    const error = page.getByTestId("addm-error");
+    await expect(error).toContainText("Couldn't tell whether Mali was added. Check your team, then try again.");
+    // the dialog may not say what it does not know
+    await expect(error).not.toContainText("Nothing was created");
+    await expect(error).toContainText("No reply from the API. Checking whether it changed.");
+    await expect(page.getByTestId("addm-connect")).toHaveAccessibleName("Try again");
+    await shot(page, "add-unsure");
+    expect(await calls("team.add")).toHaveLength(1);
+    // the refusals were for one call each: Try again adds the same member, which was not made, and Connect goes on to Customize
+    await page.getByTestId("addm-connect").click();
+    await expect(page.getByTestId("page-customize")).toBeVisible();
+    expect(await calls("team.add")).toHaveLength(2);
+  });
+
   test("the focus follows the dialog's steps: to Connect after Next, and to the name again after Back, never to the page behind", async ({ page }) => {
     // The bridge's runtime renames members, so this is the walk with a name field. Where the name is the runtime's (Connected) the two steps
     // would start on one target if the rule were not kept, and a browser here cannot be that runtime: addMemberRules.test.ts `focusStart`
@@ -683,6 +727,36 @@ test.describe("Remove a member", () => {
     expect((await calls("team.add")).map((c) => c.params)).toEqual([{ member: "friren" }]);
     // the member is the one it was: its own model, and not the lead's that a member made from a template starts on (CodeRabbit, 5 Dec 2026)
     expect(await modelOf("friren")).toBe("Sonnet 5.5");
+  });
+
+  test("a removal's Undo leaves the shelf when the member is added again, so no older Undo stands over a later removal (CodeRabbit, 5 Dec 2026)", async ({ page }) => {
+    await openTeam(page);
+    const addNam = async () => {
+      await page.getByTestId("team-add-open").click();
+      await page.getByTestId("addm-role-nam").click();
+      await page.getByTestId("addm-add").click();
+      await page.getByTestId("addm-later").click();
+      await expect(page.getByTestId("addm")).toHaveCount(0);
+      await expect(page.getByTestId("team-row-nam")).toBeVisible();
+    };
+    const removeNam = async () => {
+      await page.getByTestId("team-more-nam").click();
+      await page.getByTestId("team-menu-remove-nam").click();
+      await page.getByTestId("team-remove-confirm").click();
+      await expect(page.getByTestId("team-row-nam")).toHaveCount(0);
+    };
+    const undos = toasts(page).filter({ hasText: "Nam was removed from the team." });
+    await addNam();
+    await removeNam();
+    await expect(undos).toHaveCount(1);
+    // the owner adds Nam again from the dialog, not with Undo: that Undo has nothing left to offer, and is taken off the shelf
+    await addNam();
+    await expect(undos).toHaveCount(0);
+    // and the next removal brings its own Undo, the only one
+    await removeNam();
+    await expect(undos).toHaveCount(1);
+    await expect(undos.getByRole("button", { name: "Undo" })).toHaveCount(1);
+    expect(await calls("team.add")).toHaveLength(2);
   });
 
   test("a standalone profile is on the page but not on the team, so its menu has no Remove…, and a member's has (CodeRabbit, 5 Dec 2026)", async ({ page }) => {

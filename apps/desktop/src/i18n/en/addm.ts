@@ -23,6 +23,7 @@ export const addm = {
   "addm.adding": "Adding…",
   "addm.again": "Try again",
   "addm.failed": "Couldn't add {name}. Nothing was created.",
+  "addm.unsure": "Couldn't tell whether {name} was added. Check your team, then try again.",
   "addm.back": "Back",
   "addm.close": "Cancel",
   "addm.connect.title": "Connect what {name} needs",
