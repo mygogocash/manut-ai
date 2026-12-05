@@ -70,6 +70,7 @@ mod remote_door;
 mod local_door;
 mod local_socket;
 mod remote_keys;
+mod remote_gate;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
@@ -730,6 +731,10 @@ async fn remote_keys_read() -> Result<Option<String>, String> {
 #[tauri::command]
 fn remote_switch(on: bool) {
     remote_keys::gate().set_switch(on);
+    // Work's grace never outlives the switch (item 206, remote_gate.rs): turned on again, every channel asks anew.
+    if !on {
+        remote_gate::reset();
+    }
 }
 
 /// Opens (for at most five minutes, only while the switch is on) or closes the shell's window for adding one phone, while
@@ -2951,6 +2956,12 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         shop_cache_seal_key_clear,
         remote_keys_read,
         remote_switch,
+        remote_gate::remote_gate_admit,
+        remote_gate::remote_gate_grace,
+        remote_gate::remote_gate_renew,
+        remote_gate::remote_gate_epoch,
+        remote_gate::remote_gate_end,
+        remote_gate::remote_gate_reset,
         remote_pairing,
         remote_host_make,
         remote_host_sign,
