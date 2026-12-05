@@ -1,6 +1,6 @@
 // What an answer says in its chat's box reaches the box of that chat and no other, and stops reaching it once it has gone.
 import { describe, expect, it } from "vitest";
-import { listenInBox, sayInBox } from "./boxNotes";
+import { boxIsOpen, listenInBox, sayInBox } from "./boxNotes";
 
 describe("what an answer says in its chat's box", () => {
   it("reaches the box open for that chat, and only that one", () => {
@@ -36,6 +36,18 @@ describe("what an answer says in its chat's box", () => {
     sayInBox("kami", "Copied");
     expect(heard).toEqual([]);
     expect(() => sayInBox("nobody", "Copied")).not.toThrow();
+  });
+
+  it("knows whether a box is open for a chat: from the moment it listens until the last of its boxes has gone", () => {
+    expect(boxIsOpen("kami")).toBe(false);
+    const offA = listenInBox("kami", () => undefined);
+    const offB = listenInBox("kami", () => undefined);
+    expect(boxIsOpen("kami")).toBe(true);
+    expect(boxIsOpen("ton")).toBe(false);
+    offA();
+    expect(boxIsOpen("kami")).toBe(true);
+    offB();
+    expect(boxIsOpen("kami")).toBe(false);
   });
 
   it("stops cleanly when the cleanup runs twice, as a strict-mode effect may", () => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ToastShelf, useToasts } from "@manut/ui-kit";
 import type { Bot, Skill } from "../../lib/protocol";
-import { useStore, type OutFile, type ReplyChip } from "../../state/store";
+import { getStore, useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
 import { AttachButton, Chips, chipsFor, pluginName, useDropZone, type Chip } from "./Attach";
@@ -32,7 +32,7 @@ import { filesOf, stashDraft, takeHanded, takeLoose } from "../../app/stash";
 import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
 import { lengthOf, refusesInsert, wordsAsFile } from "./length";
-import { listenInBox } from "./boxNotes";
+import { boxIsOpen, listenInBox } from "./boxNotes";
 
 const MAX_H = 200;
 
@@ -602,6 +602,9 @@ export function Composer({
     if (!draft || draft.bot !== bot.name || takenDrafts.has(draft)) return;
     takenDrafts.add(draft);
     edit(draft.text);
+    // words put back short of some of their text (`putWordsBack`) are handed to a box that is open as these words, and the line that
+    // says so is for as long as the draft is the one that was put back, which `edit` has just ended for any other text
+    setLeftOut(draftLeftOut(bot.name) && getDraft(bot.name) === draft.text);
     // text the app put here (Edit's old message too) does not open the command menu; typing in it does
     const q = commandQuery(draft.text);
     setCmdDismissed(q ? `${q.prefix}${q.query}` : null);
@@ -802,8 +805,13 @@ export function Composer({
         handedOver.current.delete(c.id);
         if (!mounted.current && c.url) URL.revokeObjectURL(c.url);
       }
+      if (mounted.current || !madeWords.length) return;
       // what the person typed is the draft already (it is written as it changes), and the files' words go in front of it
-      if (!mounted.current && madeWords.length) putWordsBack(bot.name, madeWords, getDraft(bot.name));
+      putWordsBack(bot.name, madeWords, getDraft(bot.name));
+      // A box for this chat that opened again while the send was on its way read its draft before these words were in it, and does not
+      // read it again: its next edit would write what it holds over them. So it is handed them as text put in its box, which is how the
+      // app gives back the words of any send that did not go (`ui.draft`). With no box open, the draft is read when one opens.
+      if (boxIsOpen(bot.name)) getStore().dispatch({ type: "ui.draft", bot: bot.name, text: getDraft(bot.name) });
     };
     try {
       // Each file is asked for one byte first, so one that can no longer be read (taken off the disk since it was chosen) turns its own

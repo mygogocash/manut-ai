@@ -317,6 +317,29 @@ test.describe("Home's box is the chat's own", () => {
     });
   }
 
+  test("a Home box opened again before the send failed is handed the file's words, and its next edit keeps them", async ({ page }) => {
+    await pickMode(page, "make");
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    await hold(page, "newThread", "refuse");
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    // away and back while the send is still on its way: the box that opens reads its draft, which is what was typed
+    await openChat(page, "nam", "Nam");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("Summarise it");
+    await release(page, "newThread");
+    // the send was refused: that box is handed the file's words in front of what it holds, and says the end of them was left out
+    await expect(homeAsk(page)).toHaveValue(/^a{19986}\n\nSummarise it$/);
+    await expect(box(page).getByTestId("composer-left-out")).toHaveText("Your text was too long to keep as a draft, so the end of it was left out.");
+    // the next edit is written to the draft with the words in it, and not over them
+    await homeAsk(page).press("Backspace");
+    await expect(homeAsk(page)).toHaveValue(/^a{19986}\n\nSummarise i$/);
+    await expect.poll(async () => (await homeDraft(page)).length).toBe(19_999);
+    await expect(box(page).getByTestId("composer-left-out")).toHaveCount(0);
+  });
+
   test("a Chat send whose picture cannot be attached opens no chat: Home keeps the words and the picture with the reason, until the same Send goes", async ({ page }) => {
     await addPicture(page);
     await page.evaluate(() => ((window as unknown as { __manutFileSaveError?: string }).__manutFileSaveError = "the disk is full"));
