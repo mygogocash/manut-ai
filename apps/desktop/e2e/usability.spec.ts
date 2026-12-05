@@ -94,12 +94,12 @@ test("Notify me can be turned off in Settings and stays off", async ({ page }) =
   await open(page);
   await settingsFromMenu(page);
   const seg = page.getByTestId("notify-seg");
-  await expect(seg.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
-  await seg.getByRole("radio", { name: "Off" }).click();
+  await expect(seg).toHaveAttribute("aria-checked", "true");
+  await seg.click();
   await page.reload();
   await startDone(page);
   await settingsFromMenu(page);
-  await expect(page.getByTestId("notify-seg").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("notify-seg")).toHaveAttribute("aria-checked", "false");
   await page.getByRole("button", { name: "Close settings" }).click();
 
   await watched(page, false);
@@ -137,7 +137,9 @@ test("shortcuts: Mod+2 opens the second bot, Mod+K opens the palette, Mod+. togg
   // the keys are on Settings' Shortcuts page (item 99), each of New chat's two keys its own
   await shortcutsPage(page);
   await expect(page.getByTestId("shortcuts-page")).toContainText(mac ? "⌘K" : "Ctrl+K");
-  await expect(page.getByTestId("keys-new-session").getByTestId("keys-now")).toHaveText(mac ? ["⌘N", "⌘T"] : ["Ctrl+N"]);
+  // item 301: ⌘N is a new chat with Manut and ⌘⇧N a new session (the Code page's), with no ⌘T
+  await expect(page.getByTestId("keys-new-chat").getByTestId("keys-now")).toHaveText(mac ? ["⌘N", "⇧⌘O"] : ["Ctrl+N", "Ctrl+Shift+O"]);
+  await expect(page.getByTestId("keys-new-session").getByTestId("keys-now")).toHaveText(mac ? ["⇧⌘N"] : ["Ctrl+Shift+N"]);
   // no Ctrl+T new-tab key off macOS (Ctrl+Tab, the pane step, is another key)
   if (!mac) await expect(page.getByTestId("shortcuts-page")).not.toContainText(/Ctrl\+T(?![a-z])/);
   await page.keyboard.press(`${key}+,`);
@@ -214,7 +216,7 @@ test("the activity line and the approval card start at the bot bubbles' text col
   const left = (sel: string) => page.locator(sel).last().evaluate((e) => Math.round(e.getBoundingClientRect().left));
   const text = await left('[data-testid="bubble-bot"] .b');
   const face = await left('[data-testid="bubble-bot"] .ui-av.msg-face');
-  expect(text - face).toBe(38); // face 28px + gap 10px
+  expect(text - face).toBe(42); // face 32px (the kit's md, item 324) + gap 10px
   expect(await left('[data-testid="card-approval"]')).toBe(text);
   expect(await left('[data-testid="activity"]')).toBe(text);
 });

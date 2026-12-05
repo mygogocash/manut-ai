@@ -60,8 +60,10 @@ describe("the key an action is shown with", () => {
     expect(keyShown(defaultKeys(true), "key-sheet", true)?.text).toBe("⌘/");
   });
 
-  it("is the first of an action's keys, its main one: ⌘N of ⌘N and ⌘T", () => {
-    expect(keyShown(defaultKeys(true), "new-session", true)?.text).toBe("⌘N");
+  it("is the first of an action's keys, its main one: ⌘N of ⌘N and ⌘⇧O", () => {
+    expect(keyShown(defaultKeys(true), "new-chat", true)?.text).toBe("⌘N");
+    // a new session is ⌘⇧N: ⌘N is the new chat's (item 301)
+    expect(keyShown(defaultKeys(true), "new-session", true)?.text).toBe("⇧⌘N");
   });
 
   it("is the one the person set, and follows when they change it and when they put it back", () => {

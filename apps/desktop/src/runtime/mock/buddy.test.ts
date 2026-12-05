@@ -467,6 +467,16 @@ describe("Manut's chat box (item 80)", () => {
     expect((await rt.request("commands.list", { bot: "nam" })).commands.map((c) => c.name)).not.toContain("price-check");
   });
 
+  it("shows the demo's commands as plain rows: no \"Demo:\" lead and no [fail] hint (item 306)", async () => {
+    const { rt } = await open();
+    const rows = (await rt.request("commands.list", { bot: "buddy" })).commands;
+    expect(rows.length).toBeGreaterThan(0);
+    for (const c of rows) {
+      expect(c.description).not.toMatch(/^Demo:/);
+      expect(c.hint).not.toContain("[fail]");
+    }
+  });
+
   // Buddy's choices past a restart (item 248). What the box chose for a chat is kept in this page's storage, and a Buddy made
   // over the same storage, as the app is when it starts anew, puts it back. "Buddy's choices" here are the box's model,
   // effort and approval level (row 80), not the cards Buddy shows, which are never kept (so none can be answered twice).

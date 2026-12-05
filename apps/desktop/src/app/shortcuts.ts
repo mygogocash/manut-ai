@@ -13,8 +13,9 @@
 //   ⌘L     show or hide the lane pane; ⌘⌥D/P/T show its Diff, Preview or Tests, outside typing and code panes
 //   ⌘⇧S   show or hide the side menu
 //   ⌘⇧G   maximise the side panel in place, or restore it (Esc restores; a closed panel opens on Plans)
-//   ⌘N ⌘T  the Code page's TERMINALS + menu (a CLI as a chat with Kit, or the Shell or a CLI in a terminal, which has
-//          the focus); the Code page opens first
+//   ⌘N ⌘⇧O a new chat with Manut: Home opens with the cursor in its box (item 301, as in ChatGPT)
+//   ⌘⇧N    the Code page's TERMINALS + menu (a CLI as a chat with Kit, or the Shell or a CLI in a terminal, which has
+//          the focus), on the Code page only; elsewhere the key is left alone
 //   ⌘⇧]    the next terminal session (the Code page's order, wrapping)  ⌘⇧[  the previous one
 //   ⌘⌥↑ ⌘⌥↓ the previous and the next lane in the side menu's order, wrapping (item 167a; Ctrl+Shift+Alt with the arrow off
 //          macOS, as Paradev's previous and next workspace); it only opens the lane, and answers none of its asks
@@ -36,6 +37,7 @@ import { useEffect } from "react";
 import { getStore, selectAsks, selectSidebarBots, type Ask, type FocusAsk } from "../state/store";
 import { getSessions } from "../sessions/sessions";
 import { openNewSessionMenu } from "../sessions/newMenu";
+import { requestNewChat } from "./newChat";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { isTerminalRec } from "../sessions/agents";
 import { composing } from "../lib/ime";
@@ -44,10 +46,11 @@ import { isFirstRunOpen } from "../onboarding/flow";
 import { listenMenuClose } from "./menuClose";
 import { paletteOpen, togglePalette, openQuickOpen } from "../palette/state";
 import { keySheetOpen, toggleKeySheet } from "../keysheet/state";
-import { currentKeys, familyDigit, isBareEsc, keysRecording, matches, type KeyAction, type Keys } from "./keys";
+import { currentKeys, defaultKeys, familyDigit, isBareEsc, KEY_ACTIONS, keysRecording, matches, sameChord, type Chord, type KeyAction, type Keys } from "./keys";
 import { toggleSide } from "../sidebar/sideState";
 import { keepsFind, openChatFind } from "../chat/find/host";
-import { focusSettingsSearch } from "../settings/search/state";
+import { focusSettingsSearch, keepsFindInSettings } from "../settings/search/state";
+import { settleField } from "../settings/window/settle";
 import { openLane } from "../code/Lanes";
 import { menuLaneIds } from "../sidebar/laneGroups";
 import { menuLanesNow } from "../sidebar/MenuLanes";
@@ -66,9 +69,16 @@ export function shortcutFor(
   e: { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean; keyCode?: number },
   mac: boolean,
   keys: Keys = currentKeys(mac),
-): { kind: "bot"; index: number } | { kind: "session" | "lane" | "navigation"; step: 1 | -1 } | { kind: "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "restore" | "next-ask" | "graph" | "new-session" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "lane-switcher" | "open-window" } | null {
+): { kind: "bot"; index: number } | { kind: "session" | "lane" | "navigation"; step: 1 | -1 } | { kind: "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "stop" | "restore" | "next-ask" | "graph" | "new-session" | "new-chat" | "terminal" | "sidebar" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "lane-switcher" | "open-window" } | null {
   if (composing(e)) return null;
   const hit = (a: KeyAction) => keys[a].some((c) => matches(c, e));
+  // Settings never lets two actions share a chord, so a chord two actions hold is a new default (item 301) that landed on a key the
+  // person had already saved for another action. The saved one wins, and the default sits out, so a saved Find on ⌘⇧N or a saved
+  // Stop on ⌘⇧O keeps working; both defaults stay in `currentKeys` so Settings still lists them. A chord is saved, not a default,
+  // for an action that holds it without it being in `defaultKeys`; only a default gives way, so a New session saved on ⌘N keeps it.
+  const defaults = defaultKeys(mac);
+  const isDefault = (a: KeyAction, c: Chord) => defaults[a].some((d) => sameChord(c, d));
+  const hitOwn = (a: KeyAction) => keys[a].some((c) => matches(c, e) && !(isDefault(a, c) && KEY_ACTIONS.some((o) => o !== a && keys[o].some((d) => sameChord(c, d)) && !isDefault(o, c))));
   // the bottom terminal panel first: its key is taken before a terminal sees it (onTerminalKey)
   if (hit("terminal")) return { kind: "terminal" };
   const member = familyDigit("member", keys.member, e);
@@ -83,7 +93,7 @@ export function shortcutFor(
   if (hit("details")) return { kind: "details" };
   if (hit("settings")) return { kind: "settings" };
   if (hit("next-ask")) return { kind: "next-ask" };
-  if (hit("new-session")) return { kind: "new-session" };
+  if (hitOwn("new-session")) return { kind: "new-session" };
   // last of the settable keys: find and the key sheet are newer defaults than any key the person has set, so a ⌘F or ⌘/ they gave
   // another action stays theirs
   if (hit("find")) return { kind: "find" };
@@ -97,6 +107,8 @@ export function shortcutFor(
   if (hit("quick-open")) return { kind: "quick-open" };
   // the newest action, with no key by default (item 163n), so any key the person already gave another action stays theirs
   if (hit("open-window")) return { kind: "open-window" };
+  // New chat (item 301) comes after New session, so a ⌘N the person had already kept for New session stays that action's
+  if (hitOwn("new-chat")) return { kind: "new-chat" };
   // last of all: Esc, and any other key the person gave Stop, never takes a key another action has
   if (hit("stop")) return { kind: "stop" };
   // A bare Esc that Stop no longer has still takes a maximised panel back to its own width (item 99c): Esc is the key a person
@@ -131,6 +143,9 @@ export const keepsPaneKeys = (target: EventTarget | null): boolean => !!(target 
 export function terminalOrder(rows: readonly { id: string; cwd: string }[], order: readonly string[]): string[] {
   return orderFolders(folderGroups(rows), order).flatMap((g) => g.rows.map((r) => r.id));
 }
+
+/** The keys that take the keyboard themselves or change nothing a field of the Settings window holds, so they do not let go of it first. */
+const KEEPS_THE_KEYBOARD: ReadonlySet<string> = new Set(["navigation", "search", "sidebar", "key-sheet"]);
 
 /** Open the previous (-1) or next (1) lane in the side menu's order (item 167a: MenuLanes.tsx, the project the Code page shows
  *  first), wrapping at the ends; with no lane open, the first or the last. It only opens the lane, as its row does: no ask is
@@ -251,18 +266,36 @@ export function onShortcutKey(e: KeyboardEvent): void {
     // ⌘F is first the place that already took it (a terminal's find says so with preventDefault, as does a field with its own),
     // then any place that keeps it (a terminal, its bar, a pane marked data-own-find, an open menu or dialog); the chat's bar
     // opens only where none of them did, and only with a chat on screen. With none, the key is left as it was. While Settings
-    // is the page, no chat is on screen and the key is the search field's, which takes the keyboard (item 167i).
-    if (e.defaultPrevented || keepsFind(e.target)) return;
+    // is open, no chat is on screen and the key is the search field's, which takes the keyboard (item 167i). The window is a
+    // dialog, which the chat's rule keeps ⌘F from, so there only a place nearer than the window keeps it (item 326).
+    if (e.defaultPrevented) return;
     if (getStore().getState().ui.view === "settings") {
+      if (keepsFindInSettings(e.target)) return;
       if (focusSettingsSearch()) e.preventDefault();
       return;
     }
+    if (keepsFind(e.target)) return;
     if (openChatFind(e.target)) e.preventDefault();
     return;
   }
   if (hit.kind === "lane-switcher") {
     const c = currentKeys(isMac())["lane-switcher"].find((c) => matches(c, e) || (!c.shift && matches({ ...c, shift: true }, e)));
     if (c && openLaneSwitcher(c, e.shiftKey && !c.shift)) e.preventDefault();
+    return;
+  }
+  if (hit.kind === "new-chat") {
+    // A new chat starts on Home (item 301): the page opens, and its box takes the cursor, as it does when the page is already open.
+    if (e.defaultPrevented || e.repeat) return;
+    e.preventDefault();
+    if (getStore().getState().ui.view !== "home") getStore().actions.openPage("home");
+    requestNewChat();
+    return;
+  }
+  if (hit.kind === "new-session") {
+    // A new session is the Code page's (item 301): its + menu is on that page, so elsewhere the key is left alone, and ⌘N is the new chat.
+    if (e.defaultPrevented || e.repeat || getStore().getState().ui.view !== "code") return;
+    e.preventDefault();
+    openNewSessionMenu();
     return;
   }
   const store = getStore();
@@ -300,6 +333,15 @@ export function onShortcutKey(e: KeyboardEvent): void {
     return;
   }
   e.preventDefault();
+  // A key that acts while a field of the Settings window holds the keyboard may take the person out of the window (⌘, and Details close it;
+  // a member's chat, a new session, the next lane, session or ask go to another place and close it with the move), and the window takes
+  // the field away with whatever was typed in it and not yet saved: Settings' fields save when they are left, and no blur comes for a field
+  // that is removed (settings/window/settle.ts). So the field is let go of first, as the window's own ways out (its ✕, a press outside it,
+  // Esc) do (CodeRabbit on #478). A key that did not take the person out (a next ask that is not there, a lane with none to step to)
+  // leaves the window open, and the keyboard goes back to the field, so it is not left on nothing, outside the window, where the window's
+  // Tab and Esc are not heard. The keys that stay have no need of it: the palette and the key sheet take the keyboard themselves, and the
+  // side menu's key and the history keys (which a field keeps for itself) change nothing the field holds.
+  const held = KEEPS_THE_KEYBOARD.has(hit.kind) ? null : settleField();
   if (hit.kind === "navigation") {
     a.navigateHistory(hit.step);
   } else if (hit.kind === "graph") {
@@ -312,10 +354,6 @@ export function onShortcutKey(e: KeyboardEvent): void {
   } else if (hit.kind === "bot") {
     const b = selectSidebarBots(s)[hit.index];
     if (b) void a.selectBot(b.name);
-  } else if (hit.kind === "new-session") {
-    // The + menu lives on the Code page. Away from it, the page opens first and its menu opens as it mounts (newMenu.ts).
-    if (s.ui.view !== "code") a.openPage("code");
-    openNewSessionMenu();
   } else if (hit.kind === "session") {
     stepTerminal(hit.step);
   } else if (hit.kind === "lane") {
@@ -338,6 +376,7 @@ export function onShortcutKey(e: KeyboardEvent): void {
     if (s.ui.view === "settings") a.closeSettings();
     else a.openSettings();
   }
+  if (held && getStore().getState().ui.view === "settings") held.focus();
 }
 
 export function useShortcuts(): void {
