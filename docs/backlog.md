@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 10, ready to build 40, waiting on another item 26, waiting on the owner 34, later 18, parked 4.
+In flight 12, ready to build 40, waiting on another item 26, waiting on the owner 34, later 18, parked 4.
 
-## In flight (10)
+## In flight (12)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -20,7 +20,9 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 260b | `feat/agent-signin-rest` | Sign-in marks, meters and versions for every agent, slice 2 (row 260, #362's "Left"): one-press sign-in for Claude Code and Codex when a session needs one (a Rust ... | Opus |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
 | 299b | `chore/ci-spend` | CI that spends minutes only on what merges (the lead's CI review, 4 Dec: 61% of a morning's 6,341 job-minutes went to helpers' push runs later cancelled, 14% to alpha ... | Opus |
+| 299c | `chore/queue-lookahead` | The merge queue runs ahead (CI on Depot since #491, about 7 minutes a run and already paid for, while the queue took one entry at a time: about 45 entries at 20 to 30 ... | Opus |
 | 303 | `feat/text-size-all` | Text size for the whole app, and chat text that meets contrast (the lead's UX cross-check, 4 Dec 2026): Settings > Look > Text size moves every font size from 9px to ... | Sonnet |
+| 307 | `feat/pages-polish` | The pages and Settings tidied (the lead's visual UI review of 4 Dec 2026, Practice, light and dark, 1280 and 900 wide): Artifacts' empty page with its one action and a ... | Sonnet |
 | 335a | `feat/mobile-tokens` | Plan sync, shared mobile design tokens, motion and hover hygiene (mobile redesign Phase 0, Gate G1 approved 5 Dec 2026 in ... | Opus |
 | 335b | `feat/mobile-ui` | Extract `@manut/mobile-ui` and the `MobileHost` adapter (mobile redesign Phase 0, Gate G3): create `packages/mobile-ui` with zero `apps/*` imports and no `fonts.css` ... | Opus |
 | 335d | `feat/shell-css` | Evolve `frameCss.test.ts` into `shellCss.test.ts` (mobile redesign Phase 0): enforce zero hex literals, allowed tokens only, zero custom `@keyframes`, motionless ... | Sonnet |
