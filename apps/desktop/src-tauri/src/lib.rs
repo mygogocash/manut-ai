@@ -27,6 +27,7 @@ mod gh_me;
 mod git_branch;
 mod git_moved;
 mod git_pull;
+mod git_settings;
 mod lane;
 mod lane_clean;
 mod lane_config;
@@ -1292,6 +1293,14 @@ async fn session_branch(cwd: String) -> Result<String, String> {
     Ok(git_branch::branch(std::path::Path::new(&cwd)))
 }
 
+/// What the person's git settings make a git step in `cwd` do, for Kit's dial (item 234b, git_settings.rs): the names of
+/// remotes, branches and formats, and yes or no, never a value that could hold a key; null when git could not list them.
+#[tauri::command]
+async fn session_git(cwd: String) -> Result<Option<git_settings::GitSettings>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || git_settings::read(&home, std::path::Path::new(&cwd))).await.map_err(|e| e.to_string())
+}
+
 /// A lane's own working folder (src/code/laneBranch.ts): a git worktree under `~/.manut/lanes`, on the first of `names` that no
 /// branch has, made from the commit the folder `cwd` is on. The developer's folder is not touched (its branch, index, stash
 /// and HEAD stay as they are), and nothing is pushed or merged. The page sends only names of the form `kit/<words>`; a
@@ -1495,6 +1504,17 @@ async fn workflows_folder() -> Result<String, String> {
 async fn workflows_write(name: String, text: String) -> Result<String, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || workflows::write_new(&home, &name, &text).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Settings › Workflows' form, editing (item 271b): replaces a workflow file with new text, only while the file is still the text
+/// whose SHA-256 is `was` (workflows.rs `replace`), and answers its path, or a short code (`name`, `too_big`, `link`, `missing`,
+/// `changed`, `unwritable`). The new text is not allowed to run: the person allows it again on its card.
+#[tauri::command]
+async fn workflows_replace(name: String, text: String, was: String) -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::replace(&home, &name, &text, &was).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2915,6 +2935,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         term_share_prune,
         term_share_take,
         session_branch,
+        session_git,
         lane_worktree,
         lane_branches,
         lane_helper_worktree,
@@ -2945,6 +2966,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         workflows_read,
         workflows_folder,
         workflows_write,
+        workflows_replace,
         workflows_project,
         workflows_allowed,
         workflows_allow,
@@ -3121,6 +3143,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         threads_mcp::threads_mcp_reply,
         tailscale::tailscale_state,
         simulators::simulators_found,
+        simulators::simulators_versions,
         simulators::simulators_list,
         simulators::simulators_start,
         simulators::simulators_stop,

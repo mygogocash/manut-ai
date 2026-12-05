@@ -31,7 +31,7 @@ Where each input goes:
   then Deploy dev (`gh workflow run deploy-dev.yml --ref pilot/week-1`, or Actions › Deploy dev › Run workflow).
 - **A switch**: the console's Switches page (https://dev.manut.xyz/ops, behind Cloudflare Access, with the operator key).
   It acts at once, with no deploy.
-- **A shop's LINE secret and token**: the console, on the shop's Messages tab. They go straight into the shop's credential
+- **A shop's LINE secret and token**: the console, on the shop's LINE account tab. They go straight into the shop's credential
   vault and are never shown again.
 
 ### Email sign-in (E1), the pilot's sign-in since 1 Dec 2026
@@ -180,13 +180,16 @@ asks LINE for it with the token.
 
 1. Switches: Messages in (`officeInbound`), Cloud work (`officeCloud`) and Writes that leave the app
    (`officeExternalWrites`).
-2. The console › the test shop › Messages › Connect the shop's LINE account: the three. The answer is the webhook URL.
+2. The console › the test shop › LINE account › Connect the shop's LINE account: the three. The answer is the webhook URL.
 3. LINE Developers Console › Messaging API: paste it as the Webhook URL, press Verify (answered only while Messages in is
    on), and turn on Use webhook and Webhook redelivery.
 
-Check: write to the account from a phone. The message shows on the shop's Messages tab (Refresh). Propose a reply there and
-send the owner its approval link: on the link the owner agrees to cloud work once and approves, and the reply arrives in
-LINE. A token LINE refuses is caught at Connect, before anything is stored.
+Check: the shop's LINE account tab says LINE is connected, and Verify in LINE Developers Console is answered. The console shows
+no customer's name or message text (the owner, 5 Dec 2026: it matches the spec, which allows only counts, states and
+reasons), so it no longer has the Messages tab where a message was read, a reply proposed and the owner's approval link
+copied. Until the owner says where an operator proposes a reply, the part of this check that sends one to the owner and
+sees it arrive in LINE cannot be done from the console (`docs/decisions/332-redesign-console.md`). A token LINE refuses is
+caught at Connect, before anything is stored.
 
 Manut AI's own account, for the owner's cards and morning brief, has nothing to connect in `pilot/week-1` yet: draft pull
 request #124 (item 188) ports that code from `backup/feat/owner-line-cards`, off by default, and its own steps come with it.
@@ -323,7 +326,7 @@ waits on the review any more: each waits only for what its row below needs from 
 | Routines running, and the team's cloud work | `PUT /v1/admin/flags` with `officeRoutines` and `officeCloud` (the console's operator key) | The owner's go. Each shop also gives its own consent to cloud work, from the owner's app or link | `docs/handoff.md`; `docs/pilot-api.md` |
 | Any write that leaves the app (a reply sent, a form submitted, a sheet appended) | `PUT /v1/admin/flags` with `officeExternalWrites`, as well as each write's own approval | The owner's go-ahead, and for the first browser write on a real site (a Shopee chat reply, say) a supervised trial | `docs/browser-control.md` |
 | Stripe payment links for the ฿499 subscription: an operator makes a link on the console's Pilot gate page, the owner pays by PromptPay or card on Stripe's page, and Stripe's webhook records the payment for the gate (the owner's decision of 2 Dec 2026) | Stripe payment links on the Switches page (`stripePayments`; var `STRIPE_PAYMENTS` is its default, and no environment sets it); secrets `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`; the webhook, `https://<API host>/v1/inbound/stripe`, made as an event destination in Stripe's dashboard. The webhook's limit (`STRIPE_INBOUND_LIMITER`, 300 a minute per source address, before the switch is read) is bound in every environment already and has nothing to set | A Stripe account for the business in Thailand with PromptPay on; its test-mode key and destination first, then live ones and the owner's go; and answers on Stripe's fee, receipts and tax invoices, and the Thai words for Stripe's page and the thank-you page. Steps for dev: "Stripe payments (test mode first)", above | `docs/pilot-api.md`, "Stripe payment links"; `docs/decisions/2026-12-02-stripe-subscription-payments.md` |
-| LINE messages coming in | `PUT /v1/admin/flags` with `officeInbound` | A LINE Official Account for a test shop, which the owner is making (1 Dec 2026), its channel connected on the console's Messages tab. Steps for dev: "Turning on for Cohort A", above | `docs/connectors.md`, 1 |
+| LINE messages coming in | `PUT /v1/admin/flags` with `officeInbound` | A LINE Official Account for a test shop, which the owner is making (1 Dec 2026), its channel connected on the console's LINE account tab. Steps for dev: "Turning on for Cohort A", above | `docs/connectors.md`, 1 |
 | Owner messages on LINE: a card for each reply waiting for the owner, and a morning brief at 08:00, from Manut AI's own LINE account (item 188, PRD story US3.2) | Owner messages on LINE on the Switches page (`ownerLine`; var `OWNER_LINE` is its default, and no environment sets it); Manut AI's account set with `POST /v1/admin/pilot/owner-line/account`, which seals its channel secret and access token in the vault; its webhook, `https://<API host>/v1/inbound/owner-line`, entered in the LINE Developers console. The brief's cron trigger (one an environment) is deployed either way and sends nothing while the flag is off | The owner's go; a LINE Official Account for Manut AI with a Messaging API channel; and its plan, since every card and brief is a push counted against Manut AI's monthly quota (the free plan stops at 300, `docs/connectors.md`). Answers to link codes are replies, which are free. The Thai words for the card, the brief and the answers to codes, which are in English now | `docs/pilot-api.md`, "Owner messages on LINE" |
 | Reaching your Mac from your phone: the relay, and its push "Your Mac needs you" (items 78 and 78d) | var `RELAY_ENABLED` set to `"1"`; for the push, secrets `WEB_PUSH_PRIVATE_KEY` and `WEB_PUSH_PUBLIC_KEY`, made as `docs/remote-access.md` says (one key pair an environment, never in a file) | On in dev since 27 Nov 2026, the owner's choice. Staging and production: a yes for each, the consent notice's words naming the business that runs the relay, and the relay's cost (inside the Workers Paid plan for ten Macs, about $1 above it for a thousand) | `docs/remote-access.md`, `docs/relay-protocol-v1.md` |
 | Push to the iPhone app: "Your Mac needs you" through Apple's push service, for the store app (items 240 and 241) | var `APNS_ENABLED` set to `"1"`, beside `RELAY_ENABLED`; secrets `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID`; var `APNS_TOPIC`, the app's bundle id (`co.gogocash.gogocode`, in dev's vars already; its Live Activity's pushes add `.push-type.liveactivity`, item 242). The public health answer then says `apns: "on"`, and the app offers its switch | Off everywhere. The owner's one step: an APNs key from the business's Apple Developer account, put in as three secrets ("The APNs key for the iPhone app", below); then a yes for each environment that sends. Real pushes need the deployed Worker (a Worker on this Mac cannot reach Apple) and item 240's app on an iPhone | `docs/remote-access.md`, "What building 241 added"; `docs/decisions/241-iphone-push.md` |

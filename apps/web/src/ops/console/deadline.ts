@@ -5,9 +5,14 @@ import type { ReadOptions } from "../../api";
 /// place of the Shops table, and no Refresh, page or reconnect could read again until the page was loaded afresh; a shop's page would
 /// say "Loading" for ever, and keep Pause off for ever after a pause that failed; and without taking the request back, a hung API
 /// would collect one more request in the browser at every recheck.
+///
+/// The send of the owner's card again (`WaitingReplies`) is given the same time. The API bounds its own push to LINE at 15 s
+/// (`PUSH_TIMEOUT_MS`, apps/api/src/connectors/line.ts) and answers a push that ran out as a card that is `unknown`, so this is twice
+/// that: the API's own answer normally comes first, and the deadline is for a call that gets none at all.
 export const READ_TIMEOUT_MS = 30_000;
 
-/// What a read that ran out of time failed with. It is not an `ApiError`, so it is never taken for the key being refused.
+/// What a read, or the send of the owner's card again, that ran out of time failed with. It is not an `ApiError`, so it is never taken
+/// for the key being refused.
 export class ReadTimedOut extends Error {
   constructor() {
     super("read_timed_out");
