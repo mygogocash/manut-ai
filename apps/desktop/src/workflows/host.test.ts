@@ -111,6 +111,16 @@ describe("writing a new workflow file (item 271)", () => {
     return { h, calls };
   };
 
+  it("answers a reason, never a rejection, when the shell's bridge cannot be loaded", async () => {
+    const h = new (class extends TauriWorkflowsHost {
+      protected override async core(): Promise<never> {
+        throw new Error("import failed");
+      }
+    })();
+    expect(await h.write("a.json", "{}")).toEqual({ ok: false, why: "unwritable" });
+    expect(await h.replace("a.json", "{}", "0")).toEqual({ ok: false, why: "unwritable" });
+  });
+
   it("asks the shell once with the name and the text, and answers its path", async () => {
     const { h, calls } = host();
     expect(await h.write("a.json", "{}")).toEqual({ ok: true, path: "/Users/nam/.manut/workflows/a.json" });
@@ -121,5 +131,28 @@ describe("writing a new workflow file (item 271)", () => {
     for (const why of ["name", "too_big", "link", "exists", "unwritable"]) expect(await host(why).h.write("a.json", "{}")).toEqual({ ok: false, why });
     expect(await host(new Error("exists")).h.write("a.json", "{}")).toEqual({ ok: false, why: "exists" });
     expect(await host("command not found").h.write("a.json", "{}")).toEqual({ ok: false, why: "unwritable" });
+  });
+});
+
+describe("replace, through the shell (item 271b)", () => {
+  it("sends the name, the text and the digest it was read as, and reads the shell's refusal as a code", async () => {
+    const calls: [string, unknown][] = [];
+    class T extends TauriWorkflowsHost {
+      protected override async core() {
+        return {
+          invoke: (async (cmd: string, args: unknown) => {
+            calls.push([cmd, args]);
+            if ((args as { name: string }).name === "gone.json") throw "missing";
+            if ((args as { name: string }).name === "moved.json") throw new Error("changed");
+            return "/w/a.json";
+          }) as never,
+        };
+      }
+    }
+    const h = new T();
+    expect(await h.replace("a.json", "{}", "abc")).toEqual({ ok: true, path: "/w/a.json" });
+    expect(calls[0]).toEqual(["workflows_replace", { name: "a.json", text: "{}", was: "abc" }]);
+    expect(await h.replace("gone.json", "{}", "abc")).toEqual({ ok: false, why: "missing" });
+    expect(await h.replace("moved.json", "{}", "abc")).toEqual({ ok: false, why: "changed" });
   });
 });
