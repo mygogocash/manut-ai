@@ -818,6 +818,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   async home() {
     return "/home/you";
   }
+  async scratchFolder() {
+    return "/home/you/.manut/scratch";
+  }
   async pickFolder(defaultPath: string) {
     const v = this.g.__manutPickFolder;
     return v === undefined ? defaultPath : v;

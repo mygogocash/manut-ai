@@ -180,6 +180,8 @@ export interface SessionHost extends HistoryHost {
   daemonEnabled?(): Promise<boolean>;
   agents(): Promise<AgentInfo[]>;
   home(): Promise<string>;
+  /** The app's scratch folder, made on the first call (null when it cannot be made): where a chat with no recent folder starts (item 298c). */
+  scratchFolder?(): Promise<string | null>;
   /** Native folder picker; null when the person cancels. */
   pickFolder(defaultPath: string): Promise<string | null>;
   /** Start `agent` in `cwd` in a terminal. Only the agent id goes to the shell: never a command line.
