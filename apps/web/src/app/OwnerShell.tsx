@@ -87,16 +87,12 @@ export interface OwnerShellProps {
 
 /// The web's MobileHost: its Your Mac tab, with its own words, backend and Practice mode. No pinned tabs yet (item 335c's
 /// store keeps them) and no starting place (the web's pushes open the app on its address).
-// The browser's speech engine, made when the shell first needs it (item 346b): none where the browser cannot listen, and then
-// no microphone, Voice or Call shows.
-let engines: ReturnType<typeof webSpeechVoice> | undefined;
-const webVoice = () => (engines === undefined ? (engines = webSpeechVoice()) : engines);
-
-function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null): MobileHost {
+function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null, voice: ReturnType<typeof webSpeechVoice>): MobileHost {
   function YourMac({ machines, chats, now }: YourMacProps) {
     return <MacTab s={s} backend={backend} machines={machines} {...(chats === undefined ? {} : { chats })} practice={practice} now={now} />;
   }
-  return { YourMac, voice: webVoice(), voicePlatform: "web" };
+  // The browser's speech (item 346b): none where the browser cannot listen, and then no microphone, Voice or Call shows.
+  return { YourMac, voice, voicePlatform: "web" };
 }
 
 export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, home, mac, thread = null }: OwnerShellProps) {
@@ -106,12 +102,13 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
   const drawerId = useId();
   const [menu, setMenu] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
-  const host = useMemo(() => webHost(s, mac.backend, mac.practice), [s, mac.backend, mac.practice]);
+  const voice = useMemo(() => webSpeechVoice(), []);
+  const host = useMemo(() => webHost(s, mac.backend, mac.practice, voice), [s, mac.backend, mac.practice, voice]);
   const drawerOpen = !wide && menu;
   // Voice (item 346b): Call is voice mode on the Manut view's conversation, and Home's Voice opens that view with it on. Both
   // are shown only where the browser can listen and the person owns a workspace whose conversation they may send to.
   const [calling, setCalling] = useState(false);
-  const mayTalk = webVoice() !== null && signedIn && thread !== null && thread.live && companionShopOf(thread.shops) !== null;
+  const mayTalk = voice !== null && signedIn && thread !== null && thread.live && companionShopOf(thread.shops) !== null;
   useEffect(() => {
     if (view !== "chat") setCalling(false);
   }, [view]);

@@ -1,0 +1,197 @@
+// Voice on `/app/` with the shell on (item 346b): Home's Voice and Call in the shell's top right, the microphone in the Manut
+// view's composer, and the rule that voice never answers an ask, over the practice world and a stand-in for the browser's
+// speech engine (the real one is item 346a's, packages/mobile-ui/test/webSpeech.test.ts).
+import { PAUSE_MS, PREF_KEYS, voiceWords as consentWords } from "@manut/voice";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { standIn } from "../../../packages/mobile-ui/test/voiceStandIn";
+import { PRACTICE_SHOPS, practiceOwner } from "../src/api/practiceOwner";
+import { practiceBackend } from "../src/app/mac/practice";
+import { readNeeds, type NeedsRead } from "../src/app/needs";
+import { OwnerShell, type ShellView } from "../src/app/OwnerShell";
+import { en as s } from "../src/app/strings";
+import { stubApi } from "./helpers";
+
+const held = vi.hoisted(() => ({ engines: null as unknown }));
+vi.mock("@manut/mobile-ui/voice", () => ({ webSpeechVoice: () => held.engines }));
+
+const NOW = Date.parse("2026-12-05T03:00:00Z");
+const flush = async () => {
+  for (let i = 0; i < 12; i++) await act(async () => void (await Promise.resolve()));
+};
+
+/** The practice world with no request waiting, so the conversation can be talked to. */
+const quiet = (w: Awaited<ReturnType<typeof world>>) => ({ ...w, needs: w.needs.ok ? { ...w.needs, asks: [], recent: [] } : w.needs });
+
+async function world() {
+  const practice = await practiceOwner(() => NOW);
+  const send = vi.fn(async (input: { shop: string; text: string }) => practice.companion.send(input.shop, input.text));
+  const decide = vi.fn(async () => ({ status: 500, body: {} }));
+  const api = stubApi({
+    webApprovals: (shop, state) => practice.approvals(shop, state),
+    webDecide: decide,
+    webCompanion: async (shop) => practice.companion.read(shop),
+    webChatThread: async (shop, id, page) => practice.companion.page(shop, id, page),
+    webCompanionSend: send,
+  });
+  const needs = await readNeeds(api, PRACTICE_SHOPS);
+  return { api, needs, send, decide };
+}
+
+function draw(view: ShellView, o: { api: ReturnType<typeof stubApi>; needs: NeedsRead; live?: boolean }, onAnswer = vi.fn()) {
+  const pretend = practiceBackend();
+  return render(
+    <OwnerShell
+      s={s}
+      view={view}
+      signedIn
+      waiting={3}
+      practice={null}
+      body={<p>the view</p>}
+      home={{ name: "Noi", waiting: 0, oldest: null, read: true }}
+      mac={{ backend: pretend, practice: pretend }}
+      thread={{ api: o.api, shops: PRACTICE_SHOPS, needs: o.needs, answered: new Map(), busy: null, live: o.live ?? true, onAnswer, onPassedOn: vi.fn(), now: NOW }}
+    />,
+  );
+}
+
+beforeEach(() => localStorage.setItem(PREF_KEYS.lang, "en-US"));
+afterEach(() => {
+  held.engines = null;
+  vi.restoreAllMocks();
+});
+
+describe("where voice is offered", () => {
+  it("shows no Voice, Call or microphone where the browser cannot listen", async () => {
+    const w = await world();
+    draw("today", w);
+    expect(screen.queryByTestId("home-voice")).toBeNull();
+    draw("chat", w);
+    await flush();
+    expect(screen.queryByTestId("chat-call")).toBeNull();
+    expect(screen.queryByTestId("chat-mic")).toBeNull();
+  });
+
+  it("puts Voice in Home's top right, Call in the Manut view's, and the microphone in its composer", async () => {
+    held.engines = standIn().engines;
+    const w = await world();
+    const home = draw("today", w);
+    expect(screen.getByTestId("home-voice").getAttribute("aria-label")).toBe("Voice");
+    home.unmount();
+    draw("chat", quiet(w));
+    await flush();
+    expect(screen.getByTestId("chat-call").getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByTestId("chat-mic")).not.toBeNull();
+  });
+
+  it("offers neither while offline, when nothing can be sent", async () => {
+    held.engines = standIn().engines;
+    const w = await world();
+    draw("chat", { ...w, live: false });
+    await flush();
+    expect(screen.queryByTestId("chat-call")).toBeNull();
+  });
+});
+
+describe("the Manut view's microphone", () => {
+  it("puts the words in the composer after what was typed and sends nothing until Send", async () => {
+    const engine = standIn();
+    held.engines = engine.engines;
+    const w = await world();
+    draw("chat", quiet(w));
+    await flush();
+    const box = screen.getByLabelText(s.companion.messageLabel) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Remind me" } });
+    fireEvent.click(screen.getByTestId("chat-mic"));
+    await flush();
+    act(() => engine.hear("to call the florist"));
+    expect(box.value).toBe("Remind me to call the florist");
+    expect(w.send).not.toHaveBeenCalled();
+  });
+
+  it("the rule: while a request waits, the microphone is not offered and what is heard settles nothing", async () => {
+    const engine = standIn();
+    held.engines = engine.engines;
+    const w = await world();
+    // the practice world has requests waiting
+    expect(w.needs.ok && w.needs.asks.length).toBeGreaterThan(0);
+    draw("chat", w);
+    await flush();
+    expect(screen.queryByTestId("chat-mic")).toBeNull();
+    for (const word of ["yes", "approve", "อนุมัติ"]) act(() => engine.hear(word, true));
+    expect(w.decide).not.toHaveBeenCalled();
+    expect(w.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("Call", () => {
+  it("runs voice mode on the Manut conversation: what is said is sent through the conversation's own send, and Call shows it is on", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const engine = standIn();
+    held.engines = engine.engines;
+    const w = await world();
+    draw("chat", quiet(w));
+    await flush();
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await flush();
+    expect(screen.getByTestId("chat-call").getAttribute("aria-pressed")).toBe("true");
+    expect(engine.listening()).toBe(true);
+    expect(screen.queryByTestId("chat-mic")).toBeNull();
+    act(() => engine.hear("how is the shop"));
+    act(() => void vi.advanceTimersByTime(PAUSE_MS + 300));
+    act(() => engine.end());
+    await flush();
+    expect(w.send).toHaveBeenCalledExactlyOnceWith({ shop: expect.any(String), text: "how is the shop" });
+    // Stop gives the button back
+    fireEvent.click(screen.getByTestId("voice-stop"));
+    expect(engine.listening()).toBe(false);
+    expect(screen.getByTestId("chat-call").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("the rule: Call is not started while a request waits, and nothing is listened to or sent", async () => {
+    const engine = standIn();
+    held.engines = engine.engines;
+    const w = await world();
+    draw("chat", w);
+    await flush();
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await flush();
+    expect(engine.log.listens).toEqual([]);
+    expect(screen.getByTestId("chat-call").getAttribute("aria-pressed")).toBe("false");
+    expect(w.send).not.toHaveBeenCalled();
+    expect(w.decide).not.toHaveBeenCalled();
+  });
+
+  it("the rule: a request that arrives while Call listens stops it at once and says the one sentence", async () => {
+    const engine = standIn();
+    held.engines = engine.engines;
+    const w = await world();
+    const q = quiet(w);
+    const view = draw("chat", q);
+    await flush();
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await flush();
+    expect(engine.listening()).toBe(true);
+    // a request arrives: the app reads what waits again and draws the same view with it
+    const pretend = practiceBackend();
+    view.rerender(
+      <OwnerShell
+        s={s}
+        view="chat"
+        signedIn
+        waiting={3}
+        practice={null}
+        body={<p>the view</p>}
+        home={null}
+        mac={{ backend: pretend, practice: pretend }}
+        thread={{ api: w.api, shops: PRACTICE_SHOPS, needs: w.needs, answered: new Map(), busy: null, live: true, onAnswer: vi.fn(), onPassedOn: vi.fn(), now: NOW }}
+      />,
+    );
+    await flush();
+    expect(engine.listening()).toBe(false);
+    expect(engine.log.spoken).toEqual([consentWords("en-US").askSpoken]);
+    for (const word of ["yes", "allow", "approve"]) act(() => engine.hear(word, true));
+    expect(w.send).not.toHaveBeenCalled();
+    expect(w.decide).not.toHaveBeenCalled();
+  });
+});
