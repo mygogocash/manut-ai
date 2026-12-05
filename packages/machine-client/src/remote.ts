@@ -281,6 +281,12 @@ export type MacView =
       /// The Mac unpaired this phone.
       readonly forgotten: boolean;
       readonly chats: readonly ChatRow[] | null;
+      /// The Mac has answered `list` on the link that is up, with the app in view (item 330). `chats` is no proof of it: a drop
+      /// keeps the list for the greyed view, and time out of view leaves it unrefreshed, so a list can be on the page that the Mac
+      /// has not confirmed since. False from the moment a link opens or the app leaves view until the next answer, and while no
+      /// link is up; an answer to a request sent before the app left view or came back does not count, and is dropped. A page
+      /// that says nothing needs the person must go by this, not by `chats`.
+      readonly listed: boolean;
       readonly open: OpenChat | null;
       /// The chat on screen is no longer on the machine (`no_chat`): its kept copy was dropped and the person is back at the
       /// list, which says so until the next chat is opened.
@@ -448,6 +454,9 @@ export class MacRemote {
   #saving: { chat: string; path: string; sent: { maybe: boolean } } | null = null;
   #saveTurn = 0;
   #visible = true;
+  /// Counts the app's going out of view and coming back, so a list read that began before either is told from one that began
+  /// after: what it answers is the Mac's word from before the change, and says nothing of now.
+  #views = 0;
   #online = true;
   #disposed = false;
   #generation = 0;
@@ -532,7 +541,7 @@ export class MacRemote {
   }
 
   #fresh(): Paired {
-    return { phase: "paired", link: "connecting", down: null, confirmedAt: null, cleared: false, forgotten: false, chats: null, open: null, chatGone: false, forgetting: false, notify: this.#notify, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } };
+    return { phase: "paired", link: "connecting", down: null, confirmedAt: null, cleared: false, forgotten: false, chats: null, listed: false, open: null, chatGone: false, forgetting: false, notify: this.#notify, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } };
   }
 
   /// How this phone is woken: the iPhone app's APNs where the app gives it (item 241), otherwise the browser's Web Push;
@@ -717,7 +726,8 @@ export class MacRemote {
       this.#link = null;
       this.#down(end.why);
     };
-    this.#paired((v) => ({ ...v, link: "live", down: null, cleared: false, forgotten: false, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } }));
+    // Live, with whatever list the greyed view held until the Mac answers this link's `list`: `listed` says which it is.
+    this.#paired((v) => ({ ...v, link: "live", down: null, cleared: false, forgotten: false, listed: false, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } }));
     this.#confirmed();
     await this.#refresh();
     if (this.#link === link) await this.#syncNotify();
@@ -782,6 +792,7 @@ export class MacRemote {
         link: "down",
         down: why,
         forgotten,
+        listed: false,
         operation: { busy: false, note: null, confirm: null },
         open: open ? { ...open, asks: new Map([...open.asks].map(([id, a]) => [id, { ...a, busy: null, confirm: null }])), stopping: false } : null,
       };
@@ -826,10 +837,12 @@ export class MacRemote {
   setVisible(visible: boolean): void {
     const wasVisible = this.#visible;
     this.#visible = visible;
+    if (visible !== wasVisible) this.#views += 1;
     if (!visible) {
       this.#clearPreviews(true);
       if (this.#listTimer !== null) this.#backend.timers.clear(this.#listTimer);
       this.#listTimer = null;
+      this.#paired((v) => ({ ...v, listed: false }));
       return;
     }
     this.#checkClear();
@@ -874,11 +887,16 @@ export class MacRemote {
       this.#listTimer = null;
     }
     if (machine) await this.#readMachine();
+    const views = this.#views;
     const answer = await this.#ask({ t: "list" });
+    // A read that crossed the app's leaving view or coming back is over: the read the return starts is the one that counts,
+    // and this older answer must neither confirm the list nor land over a newer one (the return re-arms the timer too).
+    if (views !== this.#views) return;
     if (answer?.t === "chats" && Array.isArray(answer.chats)) {
       const chats = answer.chats.map(readRow).filter((r): r is ChatRow => r !== null);
-      // A chat nothing of is held yet is drawn from its row, so it follows the list.
-      this.#paired((v) => { const next = { ...v, chats }; return { ...next, open: this.#frontOf(next) }; });
+      // A chat nothing of is held yet is drawn from its row, so it follows the list. Out of view nothing keeps the list
+      // current, so an answer that comes then is the new list but not yet a confirmed one: the read on coming back is.
+      this.#paired((v) => { const next = { ...v, chats, listed: this.#visible }; return { ...next, open: this.#frontOf(next) }; });
       this.#showActivity(chats);
     }
     if (this.#link && this.#view.phase === "paired" && this.#visible) {
@@ -1259,15 +1277,24 @@ export class MacRemote {
       }
       return true;
     };
+    // What the person's tap started is over when the ask can no longer be answered from here before the prompt opens or while it
+    // is open (the Mac settled it, or the chat left the screen): nothing is sent for it, and nothing may go on saying an answer
+    // is on its way, which would hold the ask's sheet shut. On another link `#down` has cleared it, and that link's state is not
+    // this one's.
+    const letGo = (): void => {
+      if (this.#link === link) this.#setAsk(chat, id, { busy: null, confirm: null });
+    };
     const prompt = (): void => {
-      if (!stillAllowed()) return;
+      // No prompt opens past this guard, so nothing later could clear the busy state it leaves: the ask can have been settled
+      // at the Mac while the challenge was being worked out, or a Confirm can be pressed after it was.
+      if (!stillAllowed()) return letGo();
       // Started inside the person's tap when it comes from Confirm: the prompt opens before anything awaits.
       const asked = this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, purpose: decision.busy === "allow" ? "allow" : "answer" });
       this.#setAsk(chat, id, { busy: decision.busy, confirm: null });
       asked.then(
-        async (passkey) => { if (stillAllowed()) settle(await this.#ask({ ...decision.request, ...decision.second, [decision.proofField]: proofOf(nonce, passkey) })); },
+        async (passkey) => { if (stillAllowed()) settle(await this.#ask({ ...decision.request, ...decision.second, [decision.proofField]: proofOf(nonce, passkey) })); else letGo(); },
         (error: unknown) => {
-          if (!stillAllowed()) return;
+          if (!stillAllowed()) return letGo();
           // A closed prompt, or one the browser would not open without a fresh tap: the challenge still holds, so the
           // person can confirm again while it lasts. The Mac refuses it once it ran out.
           if (error instanceof PasskeyCancelled) this.#setAsk(chat, id, { busy: null, note: "confirm", confirm: prompt });

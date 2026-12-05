@@ -31,7 +31,7 @@ beforeEach(() => {
   setLang("en");
   disk();
   reloadThemes();
-  store.actions.setLook({ palette: "manut", width: "medium" });
+  store.actions.setLook({ palette: "manut", width: "medium", faces: "move" });
   store.actions.setTheme("dark");
 });
 afterEach(() => {
@@ -54,6 +54,36 @@ describe("Settings › General › Appearance", () => {
   it("marks the chat width in force", () => {
     store.actions.setLook({ width: "wide" });
     expect(renderToString(<Appearance />)).toMatch(/data-testid="width-seg"[^]*?aria-checked="true" class="ui-mode"[^>]*>Wide</);
+  });
+
+  describe("Faces move (item 322)", () => {
+    const toggle = (html: string) => /<button type="button" role="switch"[^>]*data-testid="faces-move"[^>]*>/.exec(html)?.[0] ?? "";
+    const hint = (html: string) => words(/data-testid="faces-hint"[^>]*>([^<]*)</.exec(html)?.[1] ?? "");
+
+    it("is on by default, and says what moves", () => {
+      const html = renderToString(<Appearance />);
+      expect(toggle(html)).toMatch(/aria-checked="true" aria-label="Faces move"/);
+      expect(toggle(html)).not.toContain("disabled");
+      expect(hint(html)).toBe("A member's face moves while they work and waves when they join");
+    });
+
+    it("shows the person's choice of still faces", () => {
+      store.actions.setLook({ faces: "still" });
+      expect(toggle(renderToString(<Appearance />))).toMatch(/aria-checked="false"/);
+    });
+
+    it("is off and cannot be turned on while the computer asks for less motion, and says so; the saved choice is kept", () => {
+      const asked: string[] = [];
+      vi.stubGlobal("window", {
+        matchMedia: (q: string) => (asked.push(q), { matches: q === "(prefers-reduced-motion: reduce)", addEventListener() {}, removeEventListener() {} }),
+      });
+      const html = renderToString(<Appearance />);
+      expect(asked).toContain("(prefers-reduced-motion: reduce)");
+      expect(toggle(html)).toMatch(/aria-checked="false"/);
+      expect(toggle(html)).toMatch(/disabled=""/);
+      expect(hint(html)).toBe("Off while your computer is set to reduce motion");
+      expect(store.getSnapshot().ui.look.faces).toBe("move");
+    });
   });
 
   it("with a theme of the person's own picked: its name, its six colours as drawn, Delete, and that it is dark only", () => {
