@@ -18,6 +18,8 @@
       "@manut/faces": ["../../packages/faces/src/index.ts"],
       "@manut/format": ["../../packages/format/src/index.ts"],
       "@manut/machine-client": ["../../packages/machine-client/src/index.ts"],
+      "@manut/mobile-ui": ["../../packages/mobile-ui/src/index.ts"],
+      "@manut/mobile-ui/frame": ["../../packages/mobile-ui/src/frame/index.ts"],
       "@manut/people-rules": ["../../packages/people-rules/src/index.ts"],
       "@manut/promptpay": ["../../packages/promptpay/src/index.ts"],
       "@manut/remote-channel": ["../../packages/remote-channel/src/index.ts"],

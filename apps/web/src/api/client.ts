@@ -565,13 +565,14 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     unlinkOwnerLine: (tenant) =>
       request<{ unlinked: boolean }>({ method: "POST", path: "/v1/admin/pilot/owner-line/unlink", body: { tenant },
         admin: true }),
-    retryOwnerCard: async (tenant, actionId) =>
+    retryOwnerCard: async (tenant, actionId, options) =>
       (
         await request<{ ownerCard: OwnerCard }>({
           method: "POST",
           path: "/v1/admin/pilot/owner-line/cards",
           body: { tenant, actionId },
           admin: true,
+          ...(options?.signal ? { signal: options.signal } : {}),
         })
       ).ownerCard,
     deliverOwnerLineWebhook: (rawBody, signature) =>

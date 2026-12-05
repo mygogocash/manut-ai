@@ -261,6 +261,43 @@ describe("drafts", () => {
     expect(getDraft("agent:s1")).toBe("saved");
     expect(getDraft("nobody")).toBe("");
   });
+
+  it("keeps a draft the box took whole through the snapshot, counted as the box counts it (code points)", () => {
+    const emoji = "\u{1F600}".repeat(12_000);
+    const snap = buildResume(input({ drafts: { kami: emoji } }), T);
+    expect(snap.drafts.kami).toBe(emoji);
+    expect(parseResume(JSON.stringify(snap))?.drafts.kami).toBe(emoji);
+    // one past the box's limit is cut at the limit
+    const over = buildResume(input({ drafts: { kami: "\u{1F600}".repeat(20_001) } }), T);
+    expect(over.drafts.kami).toBe("\u{1F600}".repeat(20_000));
+    // spaces before the words are bounded, and cost the words nothing
+    const spaced = buildResume(input({ drafts: { kami: " ".repeat(20_001) + "a".repeat(20_000) } }), T);
+    expect(spaced.drafts.kami).toBe(" ".repeat(20_000) + "a".repeat(20_000));
+    expect(parseResume(JSON.stringify(spaced))?.drafts.kami).toBe(" ".repeat(20_000) + "a".repeat(20_000));
+  });
+
+  it("keeps the mark on a draft put back short, and only for a chat that still has a draft (item 324)", () => {
+    const snap = buildResume(input({ leftOut: ["kami", "friren", "nobody"] }), T);
+    // friren's draft is empty and nobody is not a chat: neither keeps the mark
+    expect(snap.leftOut).toEqual(["kami"]);
+    expect(parseResume(JSON.stringify(snap))?.leftOut).toEqual(["kami"]);
+    expect(parseResume(JSON.stringify({ ...snap, leftOut: ["kami", 3, "ghost"] }))?.leftOut).toEqual(["kami"]);
+    // none to keep: the snapshot is as it was before the mark was kept
+    expect("leftOut" in buildResume(input(), T)).toBe(false);
+    // a bot that is gone takes its mark with its draft
+    expect(forBots(parseResume(JSON.stringify(snap))!, ["friren"]).leftOut).toBeUndefined();
+  });
+
+  it("keeps the words of a file made by Attach as file that was unsent, for known chats, bounded as the store bounds them (item 324)", () => {
+    const long = "a".repeat(30_000);
+    const snap = buildResume(input({ unsent: { kami: long, nobody: "x", friren: "  " } }), T);
+    expect(Object.keys(snap.unsent ?? {})).toEqual(["kami"]);
+    expect(snap.unsent?.kami).toBe("a".repeat(20_000) + ".");
+    expect(parseResume(JSON.stringify(snap))?.unsent).toEqual({ kami: "a".repeat(20_000) + "." });
+    expect(parseResume(JSON.stringify({ ...snap, unsent: { kami: 4 } }))?.unsent).toBeUndefined();
+    expect("unsent" in buildResume(input(), T)).toBe(false);
+    expect(forBots(parseResume(JSON.stringify(snap))!, ["friren"]).unsent).toBeUndefined();
+  });
 });
 
 // ---- SESSIONS restore against the mock host ---------------------------------------------------
