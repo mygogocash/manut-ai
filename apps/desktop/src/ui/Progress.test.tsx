@@ -40,7 +40,8 @@ describe("Progress", () => {
     expect(d("animation")).toBe("var(--anim-fill)");
     expect(d("transform-origin")).toBe("left center");
     expect(d("animation")).not.toMatch(/infinite/);
-    const motion = read("theme/motion.css");
+    // The rule lives in the shared kit now (item 335a); the desktop's motion.css only imports it.
+    const motion = readFileSync(fileURLToPath(new URL("../../../../packages/ui-kit/motion.css", import.meta.url)), "utf8");
     expect(motion).toMatch(/@media \(prefers-reduced-motion: reduce\)[^]*animation-duration: 0\.01ms !important/);
     expect(motion).toMatch(/transition-duration: 0s !important/);
   });
