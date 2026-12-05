@@ -1,9 +1,10 @@
 import { taskSends, taskLaneTitles } from "./task-lanes";
+import { MOCK_PORT } from "./mockPort";
 // The verifier's Tasks probes on PR #2908 (missing gh, repository attacks, terminal here, a 50 KB body, and a
 // token-like string in an issue: masked in the list, the drawer, the error line and Start in thread's text).
 import {test,expect,type Page} from '@playwright/test';
 import {chatOpen,openCode,openThread} from './start';
-const PORT=Number(process.env.MANUT_MOCK_PORT||5308);
+const PORT=MOCK_PORT;
 const REPO='rlaope/oh-my-hermes', CWD='/home/you/code/oh-my-hermes';
 async function mock(op:string,params:Record<string,unknown>={}) { const ws=new WebSocket(`ws://127.0.0.1:${PORT}/?token=e2e`); await new Promise<void>((r,j)=>{ws.onopen=()=>r();ws.onerror=()=>j(Error('ws'));}); const out=await new Promise<any>(r=>{ws.onmessage=m=>{const x=JSON.parse(String(m.data));if(x.id==='v7')r(x);};ws.send(JSON.stringify({id:'v7',op,...params}));});ws.close();expect(out.ok).toBe(true);return out.result; }
 async function setup(page:Page, opts:{missing?:boolean,body?:string,title?:string,error?:string}={}) {

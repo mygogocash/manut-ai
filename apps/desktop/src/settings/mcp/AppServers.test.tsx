@@ -12,9 +12,10 @@ import { emptyForm, formFrom, withBearer, withKind, type FormState } from "./app
 import type { AppServer, AppServersList } from "./appServersShell";
 import { APP_SERVERS_KEY, forgetAppServersSetting } from "./appServersSwitch";
 import { McpSkillsView } from "./McpSkillsPage";
+import { withoutTags } from "../../withoutTags";
 
 // `&amp;` is read last: the text `&quot;` is drawn as `&amp;quot;`, and read first it would come out as `"` (item 203).
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 // Made-up values in every place a real one could come from, so a leak says where it was.
 const SECRET = "sk-SECRET-never-on-the-page";

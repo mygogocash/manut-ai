@@ -13,12 +13,13 @@ import { EditorSettingView } from "../settings/EditorSetting";
 import { DeveloperView, type DeveloperViewProps } from "../settings/DeveloperPage";
 import { emptyLane } from "./lane";
 import { laneRowOf } from "./Lanes";
+import { withoutTags } from "../withoutTags";
 
 const DEV = "/Users/fon/shop";
 const WT = "/Users/fon/.manut/lanes/shop/fix-totals";
 const VS = { id: "vscode", label: "Visual Studio Code" };
 const CUR = { id: "cursor", label: "Cursor" };
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
 const bridge = (): BridgeLike => ({ connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] });
 

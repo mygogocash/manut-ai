@@ -10,6 +10,7 @@ import { EXPORT_START, NO_FILTERS, type ExportState, type Filters } from "./acti
 import { LOADING, type Load } from "./load";
 import { ActivityView, activityWords, csvName, downloadCsv, type ActivityViewProps } from "./ActivityPage";
 import { saveCsv } from "./saveFile";
+import { withoutTags } from "../withoutTags";
 import { MockHost as SessionMockHost, type MockGlobals } from "../sessions/host";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
@@ -22,8 +23,7 @@ async function demoLog() {
 }
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&gt;/g, ">")

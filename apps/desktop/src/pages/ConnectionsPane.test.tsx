@@ -42,6 +42,7 @@ import { MEMORY_START } from "./memory";
 import { outpostRow } from "./outpost";
 import type { OutpostPaneProps } from "./OutpostPane";
 import { ROUTINES_START } from "./routines";
+import { withoutTags } from "../withoutTags";
 
 /** 24 November 2026, 10:00 on this computer's clock. */
 const NOW = new Date(2026, 10, 24, 10, 0).getTime();
@@ -82,8 +83,7 @@ const props = (over: Partial<ConnectionsProps> = {}): ConnectionsProps => ({
   ...over,
 });
 const words = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
+  withoutTags(html)
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")

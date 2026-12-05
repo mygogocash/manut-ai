@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import { expect, test, webkit } from "@playwright/test";
 import { chatOpen, openNeed } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 test.use({ browserName: "webkit" });
 // Only the macOS window is WebKit (Windows' is WebView2, Chromium). CI's macOS job installs WebKit for this spec;
@@ -12,7 +13,7 @@ test.skip(
   "WebKit is the macOS webview only; install it with `pnpm exec playwright install webkit` to run this locally",
 );
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
