@@ -262,8 +262,12 @@ export type MockGlobals = MockTurnGlobals & {
   /** e2e: folders that are there already ("empty", "full" or "file"), as New project's shell would find them; anything else is
    *  not there yet */
   __manutFolders?: Record<string, "empty" | "full" | "file">;
-  /** e2e: what the new repository's ask refuses with (`not_signed_in`, ...), and what its Yes answers when it fails */
-  __manutRepoAsk?: { refuse?: string; fail?: string };
+  /** e2e: what the new repository's ask refuses with (`not_signed_in`, ...), and what its Yes answers when it fails. `hold`: the shell does
+   *  not answer the next ask (`"ask"`) or the next Yes (`"settle"`) until the spec calls `__manutRepoRelease`, so a spec can look at the
+   *  page while the shell is still working. */
+  __manutRepoAsk?: { refuse?: string; fail?: string; hold?: "ask" | "settle" };
+  /** e2e: lets go of the answer `__manutRepoAsk.hold` is holding; set by the mock when it holds one */
+  __manutRepoRelease?: () => void;
   __manutSessionCalls?: MockCall[];
   /** e2e: every message a mock terminal's program printed and every acknowledgement of one, in the order they happened */
   __manutSessionFlow?: MockFlow[];
@@ -1350,8 +1354,18 @@ export class MockHost implements SessionHost, BuddyHost {
   }
   /** The new repositories' asks, by id: answered once, as review.rs's are. */
   private repoAsks = new Map<string, { state: "waiting" | "decided" | "withdrawn"; ask: RepoAsk }>();
+  /** Holds the shell's answer to the next ask or Yes when the spec asked for it (`__manutRepoAsk.hold`), until it calls `__manutRepoRelease`. */
+  private async held(step: "ask" | "settle"): Promise<void> {
+    const r = this.g.__manutRepoAsk;
+    if (r?.hold !== step) return;
+    delete r.hold;
+    await new Promise<void>((release) => {
+      this.g.__manutRepoRelease = release;
+    });
+  }
   async repoAsk(folder: string, name: string, isPublic: boolean): Promise<RepoAsk> {
     const r = this.g.__manutRepoAsk ?? {};
+    await this.held("ask");
     if (r.refuse) throw new Error(r.refuse);
     if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}(\/[A-Za-z0-9_][A-Za-z0-9._-]{0,99})?$/.test(name.trim())) throw new Error("bad_repo_name");
     const id = Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
@@ -1368,6 +1382,8 @@ export class MockHost implements SessionHost, BuddyHost {
       if (repo.state !== "waiting") throw new Error(repo.state === "decided" ? "already_decided" : "withdrawn");
       repo.state = "decided";
       this.log({ op: "repo.settle", path: repo.ask.folder, yes, ...(yes ? { command: repo.ask.plan } : {}) });
+      // as the shell: the ask is claimed once, then `gh repo create` runs, and the answer comes when it has
+      await this.held("settle");
       if (!yes) return { outcome: "declined", pushed: false, url: "", number: 0, step: "", error: "" };
       const fail = this.g.__manutRepoAsk?.fail;
       if (fail) return { outcome: "failed", pushed: false, url: "", number: 0, step: "create", error: fail };

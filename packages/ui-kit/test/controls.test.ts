@@ -55,9 +55,20 @@ describe("controls.css", () => {
 
   it("draws an unavailable control at 45%, a busy one at its full colour", () => {
     const faded = selectorsSetting("opacity", "0.45").join(",");
-    for (const c of [".k-btn:disabled", '.k-btn[aria-disabled="true"]:not([aria-busy="true"])', ".k-chip:disabled", ".k-switch:disabled", ".k-tab:disabled", '.k-mi[aria-disabled="true"]', ".k-seg .ui-mode:disabled"]) {
+    for (const c of [".k-btn:disabled", '.k-btn[aria-disabled="true"]:not([aria-busy="true"])', ".k-chip:disabled", ".k-switch:disabled", ".k-tab:disabled", '.k-mi[aria-disabled="true"]', ".k-seg .ui-mode:disabled", '.k-seg .ui-mode[aria-disabled="true"]']) {
       expect(faded, c).toContain(c);
     }
+  });
+
+  // A switch held for a reason (the Code room's view switch while New project's GitHub step is under way, item 328) keeps its options
+  // focusable and marks them aria-disabled, as the kit's other controls that say why do. The segmented control must then draw them
+  // held as it draws a disabled one: faded, the arrow cursor, the base rule's darker words under the pointer left out, and none
+  // of the board's hover fill, which would say the option can be pressed.
+  it("draws a segmented option that says why it cannot be chosen as it draws a disabled one", () => {
+    const hover = selectorsSetting("background", "var(--hov)").join(",");
+    expect(hover).toContain('.k-seg .ui-mode:hover:not(:disabled, [aria-disabled="true"],');
+    expect(selectorsSetting("color", "var(--aui-ink)").join(",")).toContain('.ui-mode:hover:not(:disabled, [aria-disabled="true"])');
+    expect(selectorsSetting("cursor", "default").join(",")).toContain('.k-seg .ui-mode[aria-disabled="true"]');
   });
 
   it("darkens the danger fill just enough for white words, at rest and under the pointer, where the board's red falls short", () => {

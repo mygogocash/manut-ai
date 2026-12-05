@@ -124,6 +124,7 @@ import { risk } from "./ko/risk";
 import { rm } from "./ko/rm";
 import { rn } from "./ko/rn";
 import { role } from "./ko/role";
+import { room } from "./ko/room";
 import { routines } from "./ko/routines";
 import { row } from "./ko/row";
 import { rp } from "./ko/rp";
@@ -311,6 +312,7 @@ export const ko: Record<Key, string> = {
   ...rm,
   ...rn,
   ...role,
+  ...room,
   ...routines,
   ...row,
   ...rp,

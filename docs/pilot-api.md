@@ -1554,6 +1554,11 @@ so a sign-in removed or broken since it was queued takes its origins with it, an
 
 With no step waiting the answer is `{ steps: [] }`, and the switches, consent and the audit log are not touched.
 
+Each step handed out shows in its attempt's events at once as a running tool call (`toolStarted`, the same event its
+report lands later), through the task object's control path, so a person reading the task sees what the outpost is
+doing while it does it; a write step's shows only once the begin gate began it. It never extends the attempt's lease. A
+row that could not land holds nothing back: the step is handed out all the same, and its report lands the row whole.
+
 A write step (`submit`) is checked further before it leaves. It needs `officeExternalWrites` too: while that switch is
 off it is refused for good (`feature_disabled`), and the outpost's read steps are still handed out. Its `origins` are
 its page's origin alone, while that is still an origin of the write's sign-in, working and naming the step's member
@@ -1602,7 +1607,11 @@ The outcome lands in the attempt's events as two agent events, a tool call in th
 "Sign in to Shopee Seller Centre") and `{ type: "toolUpdated", id: stepId, update: { status, output } }`, where `status`
 is `completed` or `failed` and `output` is the read's text or the failure's code. They are appended by the control
 plane only while the attempt runs (active, its lease and deadline not passed, its task not settled), and they never
-extend its lease. The worker sees the outcome only once it has landed.
+extend its lease. The worker sees the outcome only once it has landed. The `toolStarted` is the one that landed as the
+step was handed out, sent again: a reader keeps one row per call id, so a second start changes nothing, and one that
+never landed is made whole. A step whose report is taken back, or that is never reported, gets no end in the events
+(nothing may land then: consent was withdrawn, or the attempt ended); the step's own state, which the worker reads,
+says how it ended.
 
 A read whose text holds the password of any of the shop's sign-ins is taken as `failed` with `text_withheld`, and the
 text is kept nowhere: the answer is `{ step: { stepId, state: "failed" } }`.
@@ -2650,6 +2659,33 @@ people record, never in the audit log.
 | 409 | `{ error: "decide_yourself" }` | A message or a reply, which the helper decides |
 | 409 | `{ error: "already_decided", by, at }` | Someone decided it: who and when |
 | 409 | `{ error: "already_passed" }` | A request is passed on once |
+
+## Stopping a job
+
+The owner stops a member's running job (item 238e, 4 Dec 2026; `apps/api/src/jobs-stop.ts`; the design is
+`docs/connected-writes.md`, 4).
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/jobs/stop` | exactly `{ taskId }` | `{ taskId, attemptId, superseded }`: the attempt it ended and how many requests that closed |
+
+The API finds the task's newest attempt itself (the task object's `GET /attempts/current`, which only the control plane
+reaches and which never shows the fence), so a client never names an attempt and cannot stop an old one. It ends it
+through `cancelAttempt` (`job-flow.ts`) with the owner's linked account as actor: the attempt closes `cancelled`, the log
+gets `attempt.ended` by the owner and `approval.superseded` (`attempt_ended`, by the system) for each request it left
+waiting, and the worker's next call to its port answers `stale_attempt` with `ended`, so it stops at its next safe point.
+A model call already on its way finishes and is billed; the draft it would have made is refused. The task, its draft, its
+log and its state stay as they were, so the job can run again.
+
+No approval is asked: it ends work and sends, posts, pays and deletes nothing, and what was approved and sent stays sent.
+It closes requests only by approval-core's own rule for a request whose attempt ended, and decides none. Neither switch
+nor the shop's consent is read, so a stop works while either is off.
+
+Refusals: 400 `invalid_request` for any other body or any query; 401 for no session; 403 `owner_only` for a helper's
+session; 404 `not_found` for a person's own sign-in (no shop), and for no task of this shop, another shop's and the
+operator's own included; 409 `not_running` when the task's newest attempt is not running (done, failed, cancelled,
+swept, past its lease or deadline, or waiting for the owner, whose request stays open for the owner to decide in Needs
+you); 503 `shop_unavailable` or `task_unavailable` when an object cannot be read.
 
 ## Routines
 

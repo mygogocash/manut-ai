@@ -1,8 +1,9 @@
 // The button's six kinds and the two states the kit owns: busy (the verb, the ring, the width kept by holding both
 // faces) and unavailable with a reason (focusable, the reason read beside it, the press refused).
 import { fireEvent, render, screen } from "@testing-library/react";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { Button } from "../src/Button";
+import { Button, type WordButtonProps } from "../src/Button";
 
 const Arrow = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -127,6 +128,18 @@ describe("Button", () => {
     expect(b.hasAttribute("aria-disabled")).toBe(false);
   });
 
+  it("gives the browser the `disabled` it was given, a false one too, and none while it is held by a reason or work", () => {
+    const attr = (over: Partial<WordButtonProps>) => {
+      const drawn = Button({ children: "Go", ...over }) as ReactElement<{ children: ReactNode[] }>;
+      return (drawn.props.children[0] as ReactElement<Record<string, unknown>>).props.disabled;
+    };
+    expect(attr({ disabled: true })).toBe(true);
+    expect(attr({ disabled: false })).toBe(false);
+    expect(attr({})).toBeUndefined();
+    // a busy button is held by the kit and stays in the tab order, so it is never the browser's own disabled
+    expect(attr({ busy: true, busyLabel: "Going…", disabled: true })).toBeUndefined();
+  });
+
   it("keeps the caller's own description beside its reason", () => {
     render(
       <div>
@@ -139,6 +152,76 @@ describe("Button", () => {
     const ids = screen.getByRole("button", { name: "Send" }).getAttribute("aria-describedby")?.split(" ");
     expect(ids?.[0]).toBe("note");
     expect(ids).toHaveLength(2);
+  });
+
+  // The desktop's tests of a view walk the elements it returns and call each component as a plain function (`drawn`), which a hook
+  // outside a render would throw in. `Button` is such a function, with no hook of its own: the one hook a reason needs, `useId`, is in
+  // the component every button is drawn inside, and that component is not a function, so a walker passes over it to the button.
+  it("is a plain function, with no hook, whether or not it gives a reason", () => {
+    const plain = Button({ kind: "primary", testId: "go", children: "Go" }) as ReactElement<{ children: ReactNode[] }>;
+    const host = (plain.props.children[0] as ReactElement<Record<string, unknown>>);
+    expect(host.type).toBe("button");
+    expect(host.props["data-testid"]).toBe("go");
+    expect(host.props.className).toBe("k-btn k-primary");
+    expect(plain.props.children[1]).toBeNull();
+    // the component that holds the hook is not a function, so a walker that calls every function component never calls it outside a render
+    expect(typeof plain.type).toBe("object");
+    // a held button is still a plain function: busy and a plain `disabled` need no id either
+    expect(() => Button({ busy: true, busyLabel: "Going…", children: "Go" })).not.toThrow();
+    expect(() => Button({ kind: "icon", label: "More", disabled: true, children: <Arrow /> })).not.toThrow();
+    // and so is one with a reason, which a render then gives its id
+    expect(() => Button({ why: "Pick one first", children: "Go" })).not.toThrow();
+    render(<Button why="Pick one first">Go</Button>);
+    expect(screen.getByRole("button", { name: "Go" }).getAttribute("aria-describedby")).toBeTruthy();
+  });
+
+  // The desktop's walker (`drawn`, as KeptLanes.test.tsx has it): it calls an element's type when that is a function, keeps the host
+  // elements, and goes on into the children of the rest. A button with a reason used to be a function component calling `useId`, which threw there.
+  it("can be walked by a test that calls each function component as a plain function, with a reason too", () => {
+    const walk = (node: ReactNode): ReactElement<Record<string, unknown>>[] => {
+      if (Array.isArray(node)) return node.flatMap(walk);
+      if (!isValidElement(node)) return [];
+      const el = node as ReactElement<Record<string, unknown>>;
+      if (typeof el.type === "function") return walk((el.type as (props: unknown) => ReactNode)(el.props));
+      return [...(typeof el.type === "string" ? [el] : []), ...walk(el.props.children as ReactNode)];
+    };
+    for (const why of [undefined, "Pick one first"]) {
+      const found = walk(Button({ testId: "go", why, children: "Go" }));
+      expect(found.map((e) => e.type), String(why)).toEqual(["button"]);
+      expect(found[0]?.props["data-testid"]).toBe("go");
+    }
+    const icon = walk(Button({ kind: "icon", label: "More", why: "Pick one first", children: <Arrow /> }));
+    expect(icon.find((e) => e.type === "button")?.props["aria-label"]).toBe("More");
+  });
+
+  // A reason that appears or goes while the button has the focus must not take it away (CodeRabbit on #476). The button was drawn by one
+  // component with a reason and by another without, so React unmounted it when `why` came or went, and the focus fell to the page.
+  it("keeps the one button, and the focus on it, when a reason appears and when it goes", () => {
+    const shapes: [string, (why?: string) => ReactElement][] = [
+      ["a word button", (why) => <Button kind="primary" why={why}>Save</Button>],
+      ["an icon button", (why) => <Button kind="icon" label="More" why={why}><Arrow /></Button>],
+      ["one that keeps both faces", (why) => <Button busyLabel="Saving…" why={why}>Save</Button>],
+    ];
+    for (const [name, draw] of shapes) {
+      const { rerender, unmount } = render(draw());
+      const button = screen.getByRole("button");
+      button.focus();
+      expect(document.activeElement, name).toBe(button);
+      expect(button.hasAttribute("aria-describedby"), name).toBe(false);
+
+      rerender(draw("Type a name first"));
+      expect(screen.getByRole("button"), `${name}, given a reason`).toBe(button);
+      expect(document.activeElement, `${name}, given a reason`).toBe(button);
+      const reason = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+      expect(reason?.textContent, `${name}, given a reason`).toBe("Type a name first");
+
+      rerender(draw());
+      expect(screen.getByRole("button"), `${name}, with the reason gone`).toBe(button);
+      expect(document.activeElement, `${name}, with the reason gone`).toBe(button);
+      expect(button.hasAttribute("aria-describedby"), name).toBe(false);
+      expect(document.getElementById(reason?.id ?? "none"), name).toBeNull();
+      unmount();
+    }
   });
 
   it("draws a busy send as the ring, named by the verb", () => {

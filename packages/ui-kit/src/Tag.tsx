@@ -11,11 +11,16 @@ export interface TagProps {
   /** The state in a word: "Working", "Needs you", "Done". */
   children: ReactNode;
   testId?: string | undefined;
+  /** What the state means, shown on hover (a lane's tag says what its row says under it). */
+  title?: string | undefined;
+  /** The host's own `data-*` marks, such as the state a row is in, which a test or a style of the host reads. `data-tone` is
+   *  the tag's own and cannot be set here. */
+  extra?: { [K in `data-${string}`]?: string | undefined } | undefined;
 }
 
-export function Tag({ tone = "idle", children, testId }: TagProps) {
+export function Tag({ tone = "idle", children, testId, title, extra }: TagProps) {
   return (
-    <span className="k-tag" data-tone={tone} data-testid={testId}>
+    <span className="k-tag" {...extra} data-tone={tone} data-testid={testId} title={title}>
       <i aria-hidden="true" />
       {children}
     </span>
