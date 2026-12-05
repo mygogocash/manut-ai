@@ -245,8 +245,14 @@ export interface Actions {
   setPanelMax(open: boolean, tab?: PanelTabId): void;
   /** Put text in the selected bot's composer and focus it. Never sends. */
   prefill(text: string): void;
-  setTheme(theme: Theme): void;
-  setLook(look: Partial<Look>): void;
+  /** Change the app's theme (System, Light or Dark) and write it to this computer for the next start. The choice is in force for this run
+   *  whether or not the write went through, so this says whether it did (false: no storage, a full one, or one that refuses), for a
+   *  caller that tells the person it was saved (Settings > Appearance: CodeRabbit on #478). A caller that says nothing of the kind may
+   *  ignore it, as every caller did before. */
+  setTheme(theme: Theme): boolean;
+  /** Change part of the look (bubbles, text size, chat width, faces, colours) and write it to this computer; says whether it was written,
+   *  as `setTheme` does. */
+  setLook(look: Partial<Look>): boolean;
   openSettings(page?: string): void;
   closeSettings(): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
@@ -1602,20 +1608,30 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.draft", bot, text });
     },
     setTheme(theme) {
+      let kept = false;
       try {
-        if (typeof localStorage !== "undefined") localStorage.setItem("manut.theme", theme);
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("manut.theme", theme);
+          kept = true;
+        }
       } catch {
-        /* no storage */
+        /* no storage, or full: the choice holds for this run */
       }
       dispatch({ type: "ui.theme", theme });
+      return kept;
     },
     setLook(look) {
       dispatch({ type: "ui.look", look });
+      let kept = false;
       try {
-        if (typeof localStorage !== "undefined") localStorage.setItem("manut.look", savedLook(state.ui.look));
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("manut.look", savedLook(state.ui.look));
+          kept = true;
+        }
       } catch {
-        /* no storage */
+        /* no storage, or full: the choice holds for this run */
       }
+      return kept;
     },
     openSettings: (page) => dispatch({ type: "ui.settings", page }),
     closeSettings: () => dispatch({ type: "ui.closeSettings" }),

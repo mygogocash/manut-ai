@@ -14,15 +14,17 @@ afterEach(() => {
   setLang("en");
 });
 
-const general = () => renderToString(<Settings page="general" onClose={() => {}} />);
+// the channel is Settings › Updates' row since item 326 (it was a row of General › System); a page drawn on the server has no updater to
+// ask, so what these read is the channel row alone
+const updates = () => renderToString(<Settings page="updates" onClose={() => {}} />);
 const radios = (html: string) => html.match(/<button[^>]*role="radio"[^>]*>[^<]*<\/button>/g) ?? [];
 const channelRadios = (html: string) => radios(html).filter((r) => />(Stable|Alpha \(early builds\))<\//.test(r));
 const plain = (html: string) => html.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#x27;/g, "'");
 const keptAlpha = () => vi.stubGlobal("localStorage", { getItem: (key: string) => (key === "manut.update.channel" ? "nightly" : null) });
 
-describe("General's Updates row", () => {
+describe("the Updates page's channel row", () => {
   it("offers only Stable in a build without the alpha key and says where an Alpha build is downloaded", () => {
-    const html = general();
+    const html = updates();
     expect(channelRadios(html)).toEqual([expect.stringMatching(/aria-checked="true"[^>]*>Stable<\/button>/)]);
     expect(plain(html)).toContain(DICT.en["set.updatesStableNote"]);
     expect(html).toContain("github.com/mygogocash/manut-ai/releases");
@@ -30,7 +32,7 @@ describe("General's Updates row", () => {
 
   it("offers Stable and Alpha in a stable build holding the alpha key, Stable chosen and no confirm open", () => {
     vi.stubGlobal("__manutAlphaKey", true);
-    const html = general();
+    const html = updates();
     expect(channelRadios(html)).toEqual([
       expect.stringMatching(/aria-checked="true"[^>]*>Stable<\/button>/),
       expect.stringMatching(/aria-checked="false"[^>]*>Alpha \(early builds\)<\/button>/),
@@ -45,7 +47,7 @@ describe("General's Updates row", () => {
   it("shows a kept Alpha as chosen in a build holding the key", () => {
     vi.stubGlobal("__manutAlphaKey", true);
     keptAlpha();
-    expect(channelRadios(general())).toEqual([
+    expect(channelRadios(updates())).toEqual([
       expect.stringMatching(/aria-checked="false"[^>]*>Stable<\/button>/),
       expect.stringMatching(/aria-checked="true"[^>]*>Alpha \(early builds\)<\/button>/),
     ]);
@@ -53,15 +55,15 @@ describe("General's Updates row", () => {
 
   it("shows Stable for a kept Alpha in a build without the key", () => {
     keptAlpha();
-    expect(radios(general())).toContainEqual(expect.stringMatching(/aria-checked="true"[^>]*>Stable<\/button>/));
+    expect(radios(updates())).toContainEqual(expect.stringMatching(/aria-checked="true"[^>]*>Stable<\/button>/));
   });
 
   it("on an Alpha build with Stable chosen, says the next Stable release newer than this build will install", () => {
     vi.stubGlobal("__manutAlphaKey", true);
     vi.stubGlobal("__manutNightly", true);
-    expect(plain(general())).toContain("You will get the next Stable release that is newer than this one");
+    expect(plain(updates())).toContain("You will get the next Stable release that is newer than this one");
     keptAlpha();
-    expect(plain(general())).not.toContain(DICT.en["set.updatesBackNote"]);
+    expect(plain(updates())).not.toContain(DICT.en["set.updatesBackNote"]);
   });
 
   it("has every Alpha string in all four dictionaries, and translates the download line", () => {
@@ -69,7 +71,7 @@ describe("General's Updates row", () => {
     for (const lang of LANGS) for (const key of keys) expect(DICT[lang][key], `${lang} ${key}`).toBeTruthy();
     for (const lang of LANGS.filter((l) => l !== "en")) {
       setLang(lang);
-      const html = general();
+      const html = updates();
       expect(html).not.toContain("Get an Alpha");
       expect(DICT[lang]["set.updatesStableNote"]).not.toBe(DICT.en["set.updatesStableNote"]);
       expect(plain(html)).toContain(DICT[lang]["set.updatesStableNote"]);
@@ -77,12 +79,13 @@ describe("General's Updates row", () => {
     }
   });
 
-  it("finds Updates by the line that is shown", () => {
+  it("finds Updates by the line that is shown, on the Updates page and not on General", () => {
     forgetIndex();
-    expect(searchSettings("newest nightly").counts.general).toBe(1);
+    expect(searchSettings("newest nightly").counts.updates).toBe(1);
+    expect(searchSettings("newest nightly").counts.general ?? 0).toBe(0);
     vi.stubGlobal("__manutAlphaKey", true);
     forgetIndex();
-    expect(searchSettings("newest nightly").counts.general ?? 0).toBe(0);
-    expect(searchSettings("rough edges").counts.general).toBe(1);
+    expect(searchSettings("newest nightly").counts.updates ?? 0).toBe(0);
+    expect(searchSettings("rough edges").counts.updates).toBe(1);
   });
 });

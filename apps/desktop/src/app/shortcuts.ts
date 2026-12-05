@@ -47,7 +47,8 @@ import { keySheetOpen, toggleKeySheet } from "../keysheet/state";
 import { currentKeys, familyDigit, isBareEsc, keysRecording, matches, type KeyAction, type Keys } from "./keys";
 import { toggleSide } from "../sidebar/sideState";
 import { keepsFind, openChatFind } from "../chat/find/host";
-import { focusSettingsSearch } from "../settings/search/state";
+import { focusSettingsSearch, keepsFindInSettings } from "../settings/search/state";
+import { settleField } from "../settings/window/settle";
 import { openLane } from "../code/Lanes";
 import { menuLaneIds } from "../sidebar/laneGroups";
 import { menuLanesNow } from "../sidebar/MenuLanes";
@@ -131,6 +132,9 @@ export const keepsPaneKeys = (target: EventTarget | null): boolean => !!(target 
 export function terminalOrder(rows: readonly { id: string; cwd: string }[], order: readonly string[]): string[] {
   return orderFolders(folderGroups(rows), order).flatMap((g) => g.rows.map((r) => r.id));
 }
+
+/** The keys that take the keyboard themselves or change nothing a field of the Settings window holds, so they do not let go of it first. */
+const KEEPS_THE_KEYBOARD: ReadonlySet<string> = new Set(["navigation", "search", "sidebar", "key-sheet"]);
 
 /** Open the previous (-1) or next (1) lane in the side menu's order (item 167a: MenuLanes.tsx, the project the Code page shows
  *  first), wrapping at the ends; with no lane open, the first or the last. It only opens the lane, as its row does: no ask is
@@ -251,12 +255,15 @@ export function onShortcutKey(e: KeyboardEvent): void {
     // ⌘F is first the place that already took it (a terminal's find says so with preventDefault, as does a field with its own),
     // then any place that keeps it (a terminal, its bar, a pane marked data-own-find, an open menu or dialog); the chat's bar
     // opens only where none of them did, and only with a chat on screen. With none, the key is left as it was. While Settings
-    // is the page, no chat is on screen and the key is the search field's, which takes the keyboard (item 167i).
-    if (e.defaultPrevented || keepsFind(e.target)) return;
+    // is open, no chat is on screen and the key is the search field's, which takes the keyboard (item 167i). The window is a
+    // dialog, which the chat's rule keeps ⌘F from, so there only a place nearer than the window keeps it (item 326).
+    if (e.defaultPrevented) return;
     if (getStore().getState().ui.view === "settings") {
+      if (keepsFindInSettings(e.target)) return;
       if (focusSettingsSearch()) e.preventDefault();
       return;
     }
+    if (keepsFind(e.target)) return;
     if (openChatFind(e.target)) e.preventDefault();
     return;
   }
@@ -300,6 +307,15 @@ export function onShortcutKey(e: KeyboardEvent): void {
     return;
   }
   e.preventDefault();
+  // A key that acts while a field of the Settings window holds the keyboard may take the person out of the window (⌘, and Details close it;
+  // a member's chat, a new session, the next lane, session or ask go to another place and close it with the move), and the window takes
+  // the field away with whatever was typed in it and not yet saved: Settings' fields save when they are left, and no blur comes for a field
+  // that is removed (settings/window/settle.ts). So the field is let go of first, as the window's own ways out (its ✕, a press outside it,
+  // Esc) do (CodeRabbit on #478). A key that did not take the person out (a next ask that is not there, a lane with none to step to)
+  // leaves the window open, and the keyboard goes back to the field, so it is not left on nothing, outside the window, where the window's
+  // Tab and Esc are not heard. The keys that stay have no need of it: the palette and the key sheet take the keyboard themselves, and the
+  // side menu's key and the history keys (which a field keeps for itself) change nothing the field holds.
+  const held = KEEPS_THE_KEYBOARD.has(hit.kind) ? null : settleField();
   if (hit.kind === "navigation") {
     a.navigateHistory(hit.step);
   } else if (hit.kind === "graph") {
@@ -338,6 +354,7 @@ export function onShortcutKey(e: KeyboardEvent): void {
     if (s.ui.view === "settings") a.closeSettings();
     else a.openSettings();
   }
+  if (held && getStore().getState().ui.view === "settings") held.focus();
 }
 
 export function useShortcuts(): void {
