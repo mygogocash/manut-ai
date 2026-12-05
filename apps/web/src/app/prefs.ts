@@ -7,8 +7,9 @@ import type { ApiMode } from "../api";
 import {
   createMemoryPrefsStore,
   createMobilePrefsStore,
-  parseMobilePrefs,
+  MAX_MOBILE_PREFS_BYTES,
   serializeMobilePrefs,
+  validateMobilePrefsStrict,
   type MobilePrefsBacking,
   type MobilePrefsStore,
   type MobilePrefsStoreOptions,
@@ -29,8 +30,9 @@ function defaultBrowserStorage(): WebPrefsStorage | null {
   }
 }
 
-/** Lazy-write localStorage backing under `WEB_PREFS_STORAGE_KEY`. Reads never write back; writes always re-serialize
- *  canonically through the allowlisted schema so unknown keys or oversized payloads cannot be stored. */
+/** Lazy-write localStorage backing under `WEB_PREFS_STORAGE_KEY`. Reads never write back. A write is rejected, and
+ *  storage is left untouched, when the document is oversized, is not JSON, or fails the strict validator (unknown keys,
+ *  bad values); a valid document is stored in canonical form. */
 export function localStoragePrefsBacking(storage?: WebPrefsStorage | null): MobilePrefsBacking | null {
   const target = storage === undefined ? defaultBrowserStorage() : storage;
   if (!target) return null;
@@ -38,7 +40,18 @@ export function localStoragePrefsBacking(storage?: WebPrefsStorage | null): Mobi
     readSync: () => target.getItem(WEB_PREFS_STORAGE_KEY),
     read: async () => target.getItem(WEB_PREFS_STORAGE_KEY),
     write: async (document: string) => {
-      target.setItem(WEB_PREFS_STORAGE_KEY, serializeMobilePrefs(parseMobilePrefs(document)));
+      if (new TextEncoder().encode(document).length > MAX_MOBILE_PREFS_BYTES) {
+        throw new Error("prefs write rejected: payload too large");
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(document);
+      } catch {
+        throw new Error("prefs write rejected: not JSON");
+      }
+      const result = validateMobilePrefsStrict(parsed);
+      if (!result.ok) throw new Error(`prefs write rejected: ${result.reason}`);
+      target.setItem(WEB_PREFS_STORAGE_KEY, serializeMobilePrefs(result.prefs));
     },
     remove: async () => {
       target.removeItem(WEB_PREFS_STORAGE_KEY);

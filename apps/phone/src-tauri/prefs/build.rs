@@ -4,5 +4,9 @@
 const COMMANDS: &[&str] = &["read", "write", "remove"];
 
 fn main() {
+    // The Swift package in `core` (PrefsCore) is a sibling of `ios`, so neither Tauri's permission watch nor the Swift
+    // linker's watch of `ios` sees an edit to it. An explicit watch turns off Cargo's whole-package scan, so without
+    // this line an incremental build could keep the previous native code.
+    println!("cargo:rerun-if-changed=core");
     tauri_plugin::Builder::new(COMMANDS).ios_path("ios").build();
 }

@@ -336,3 +336,74 @@ describe("web MobilePrefsStore localStorage invariants", () => {
     expect(localStoragePrefsBacking(null)).toBeNull();
   });
 });
+
+describe("review fixes for the web store (item 335c)", () => {
+  function fakeStorage(): WebPrefsStorage & { data: Map<string, string>; sets: number } {
+    const data = new Map<string, string>();
+    const storage = {
+      data,
+      sets: 0,
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storage.sets += 1;
+        data.set(key, value);
+      },
+      removeItem: (key: string) => {
+        data.delete(key);
+      },
+    };
+    return storage;
+  }
+
+  it("rejects an invalid or oversized document in the localStorage backing without touching storage", async () => {
+    const storage = fakeStorage();
+    const backing = localStoragePrefsBacking(storage);
+    await backing!.write(serializeMobilePrefs({ ...DEFAULT_MOBILE_PREFS, theme: "dark" }));
+    const saved = storage.data.get(WEB_PREFS_STORAGE_KEY);
+    for (const bad of [
+      "{broken",
+      JSON.stringify({ theme: "neon" }),
+      JSON.stringify({ theme: "dark", extra: 1 }),
+      JSON.stringify({ pinnedIds: ["a".repeat(MAX_MOBILE_PREFS_BYTES)] }),
+    ]) {
+      await expect(backing!.write(bad)).rejects.toThrow(/rejected/);
+    }
+    expect(storage.sets).toBe(1);
+    expect(storage.data.get(WEB_PREFS_STORAGE_KEY)).toBe(saved);
+  });
+
+  it("replays a call-time copy of a pin array given during a load", async () => {
+    const storage = fakeStorage();
+    const store = createWebPrefsStore({ mode: "live", storage });
+    const tabs: PinnableTab[] = ["needs"];
+    const loading = store.load();
+    const updating = store.update({ pinnedTabs: tabs });
+    tabs.push("code");
+    await Promise.all([loading, updating]);
+    expect(store.get().pinnedTabs).toEqual(["needs"]);
+    expect(parseMobilePrefs(storage.data.get(WEB_PREFS_STORAGE_KEY)).pinnedTabs).toEqual(["needs"]);
+  });
+
+  it("keeps an update that was queued before a load when a newer update follows the load", async () => {
+    const storage = fakeStorage();
+    const store = createWebPrefsStore({ mode: "live", storage });
+    void store.update({ theme: "dark" });
+    const loading = store.load();
+    const last = store.update({ textSize: "large" });
+    await Promise.all([loading, last]);
+    expect(store.get()).toMatchObject({ theme: "dark", textSize: "large" });
+    expect(parseMobilePrefs(storage.data.get(WEB_PREFS_STORAGE_KEY))).toMatchObject({ theme: "dark", textSize: "large" });
+  });
+
+  it("keeps a reset that was queued before a load when a newer update follows the load", async () => {
+    const storage = fakeStorage();
+    storage.data.set(WEB_PREFS_STORAGE_KEY, serializeMobilePrefs({ ...DEFAULT_MOBILE_PREFS, theme: "dark", tabLabels: true }));
+    const store = createWebPrefsStore({ mode: "live", storage });
+    void store.reset();
+    const loading = store.load();
+    const last = store.update({ textSize: "large" });
+    await Promise.all([loading, last]);
+    expect(store.get()).toMatchObject({ theme: "system", tabLabels: DEFAULT_MOBILE_PREFS.tabLabels, textSize: "large" });
+    expect(parseMobilePrefs(storage.data.get(WEB_PREFS_STORAGE_KEY))).toMatchObject({ theme: "system", textSize: "large" });
+  });
+});

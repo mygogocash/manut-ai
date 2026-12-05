@@ -356,6 +356,16 @@ export function memoryPrefsBacking(
   return backing;
 }
 
+/** Copies each supplied field, pin arrays included, so a caller mutating its array later cannot change a replay. */
+function copyPatch(patch: MobilePrefsPatch): MobilePrefsPatch {
+  const copy: Record<string, unknown> = { ...patch };
+  for (const key of ["pinnedTabs", "pinnedIds"] as const) {
+    const value = copy[key];
+    if (Array.isArray(value)) copy[key] = [...value];
+  }
+  return copy as MobilePrefsPatch;
+}
+
 type PendingOp = { readonly kind: "patch"; readonly patch: MobilePrefsPatch } | { readonly kind: "reset" };
 
 /** Creates a fail-closed, race-safe preferences store over an optional persistence backing. Reads never write back to
@@ -388,6 +398,9 @@ export function createMobilePrefsStore(
   let inFlightLoads = 0;
   let pendingDuringLoad: PendingOp[] = [];
   let latestMutationId = 0;
+  // The newest mutation id that was queued before a load. A mutation at or below it must still run: skipping it because a
+  // newer one follows would let that load read storage without it and revert it in memory.
+  let loadBarrierId = 0;
 
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
     const next = ioQueue.then(work);
@@ -405,6 +418,7 @@ export function createMobilePrefsStore(
     },
     load: () => {
       if (!backing) return Promise.resolve(current);
+      loadBarrierId = latestMutationId;
       inFlightLoads += 1;
       return enqueue(async () => {
         try {
@@ -436,7 +450,7 @@ export function createMobilePrefsStore(
         notify();
       }
       if (inFlightLoads > 0) {
-        pendingDuringLoad.push({ kind: "patch", patch });
+        pendingDuringLoad.push({ kind: "patch", patch: copyPatch(patch) });
       } else if (!changed) {
         return Promise.resolve(current);
       }
@@ -444,7 +458,7 @@ export function createMobilePrefsStore(
       const opId = ++latestMutationId;
       return enqueue(async () => {
         // Coalesce rapid updates: a newer mutation or reset queued right behind this one will write the final state.
-        if (opId !== latestMutationId) return current;
+        if (opId !== latestMutationId && opId > loadBarrierId) return current;
         try {
           await backing.write(serializeMobilePrefs(current));
         } catch (error) {
@@ -464,7 +478,7 @@ export function createMobilePrefsStore(
       if (!backing) return Promise.resolve(current);
       const opId = ++latestMutationId;
       return enqueue(async () => {
-        if (opId !== latestMutationId) return current;
+        if (opId !== latestMutationId && opId > loadBarrierId) return current;
         try {
           await backing.remove();
         } catch (error) {
