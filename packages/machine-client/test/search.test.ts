@@ -24,6 +24,16 @@ describe("the rule", () => {
     expect(snippetOf("นำ", foldQuery("นํา"), mask)).not.toBeNull();
   });
 
+  it("keeps a snippet within what a client accepts when a short query folds to a very long match", () => {
+    // 100 characters that each fold to 18, so the plain text that matches is 1,800 characters long.
+    const query = "ﷺ".repeat(100);
+    const plain = foldQuery(query);
+    const snippet = snippetOf(`${"x".repeat(60)} ${plain} ${"y".repeat(60)}`, foldQuery(query), mask);
+    expect(snippet).not.toBeNull();
+    expect(snippet!.length).toBeLessThanOrEqual(SNIPPET_CHARS);
+    expect(readHit({ chat: "c", kind: "title", ref: null, ts: 1, snippet })).not.toBeNull();
+  });
+
   it("cuts 40 characters each side with ellipses, makes white space one space, and masks before matching and after cutting", () => {
     const long = `${"a".repeat(60)}\n\nneedle\t${"b".repeat(60)}`;
     expect(snippetOf(long, "needle", mask)).toBe(`…${"a".repeat(38)} needle ${"b".repeat(39)}…`);

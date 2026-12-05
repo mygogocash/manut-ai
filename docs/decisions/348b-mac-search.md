@@ -1,6 +1,7 @@
 # Item 348b: the Mac's search request (remote channel)
 
 | Date | Decision | Why | By | Undo by |
+| 5 Dec 2026 | A snippet's own text is held to 300 characters (`SNIPPET_CHARS` less 100) before its second masking, with an ellipsis where a long match is cut. | A short query can fold to a long match (one character folds to up to eighteen), and a match was shown whole, so a snippet could pass the 400 a client accepts and the hit was dropped (CodeRabbit, #524). | Claude | `SNIPPET_BUDGET` in `packages/machine-client/src/search.ts` |
 | --- | --- | --- | --- | --- |
 | 5 Dec 2026 | Practice mode's pretend Mac answers `search` by the same `searchChats` with no masker (the identity function). | Practice's chats are pretend and hold no keys, nothing typed in Practice leaves the page, and the web app carries no masker: adding `@manut/mask-secrets` to `/app/` (an alias, a JSON import) for pretend words would only grow the page. The real Mac always masks. | Claude | Alias `@manut/mask-secrets` in `apps/web` and pass `maskSecrets` in `practice.ts` |
 | 5 Dec 2026 | Item 340's Search overlay is not wired to `MacRemote.search` here. | The brief: a later slice joins the Mac's hits with the API's (348a). | Claude | Not needed |

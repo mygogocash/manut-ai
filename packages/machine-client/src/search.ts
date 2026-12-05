@@ -36,6 +36,9 @@ export const SEARCH_MS = 15_000;
 /// masker's mark being longer than what it hid.
 export const SNIPPET_CHARS = 400;
 
+/// The most a snippet's own text may hold before it is masked again: `SNIPPET_CHARS` less 100 for the masker's marks.
+const SNIPPET_BUDGET = SNIPPET_CHARS - 100;
+
 /// How many characters of context a snippet shows on each side of the match.
 const CONTEXT_CHARS = 40;
 const ELLIPSIS = "…";
@@ -98,8 +101,15 @@ function snippetIn(masked: string, needle: string, mask: (text: string) => strin
   if (!found) return null;
   const from = Math.max(0, found.start - CONTEXT_CHARS);
   const to = Math.min(chars.length, found.end + CONTEXT_CHARS);
-  const middle = chars.slice(from, to).join("").replace(/\s+/g, " ").trim();
-  return mask(`${from > 0 ? ELLIPSIS : ""}${middle}${to < chars.length ? ELLIPSIS : ""}`);
+  let middle = chars.slice(from, to).join("").replace(/\s+/g, " ").trim();
+  let cut = to < chars.length;
+  // A short query can fold to a long match (one character may fold to eighteen), and a match is shown whole, so the shown
+  // text is held to `SNIPPET_BUDGET` here, the one size `readHit` accepts less room for the masker's longer marks.
+  if (middle.length > SNIPPET_BUDGET) {
+    middle = [...middle.slice(0, SNIPPET_BUDGET)].join("");
+    cut = true;
+  }
+  return mask(`${from > 0 ? ELLIPSIS : ""}${middle}${cut ? ELLIPSIS : ""}`);
 }
 
 /// Where in a chat a hit is: its title, one of its messages, or one of its asks.
