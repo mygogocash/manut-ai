@@ -2705,6 +2705,33 @@ operator's own included; 409 `not_running` when the task's newest attempt is not
 swept, past its lease or deadline, or waiting for the owner, whose request stays open for the owner to decide in Needs
 you); 503 `shop_unavailable` or `task_unavailable` when an object cannot be read.
 
+## Doing a job again
+
+The owner asks a member to do a job again with a note (item 238g, 4 Dec 2026; `apps/api/src/jobs-redo.ts`; the design is
+`docs/connected-writes.md`, 5).
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/jobs/redo` | exactly `{ taskId, note }` | the run's result, as `POST /v1/admin/workers/run` answers it: `{ taskId, member, outcome: "done", draft }` or `{ ..., outcome: "failed", reason }` |
+
+The API rebuilds the job from its own task (`jobToRedo`, `workers.ts`): the member and kind as the console's job list reads
+them, Pim's topic from the task's objective, Nam's customer message from the message id its drafts kept, and the day of Ton's
+summary from the task's title. It runs the job as `runWorker` runs any, as a new attempt on the same task, with the owner's
+linked account named as starting it, and makes no new task. The note, 1 to 500 characters once trimmed, reaches the model
+only as the owner's words in the member's system prompt (`/agent-prompts`, `ownerNote`), masked by the app's one
+masker and on one line between `<<<owner-note` and `owner-note>>>`, and never in a message, where a customer's words stay
+fenced as a customer's. The note is kept nowhere: not on the task, the draft or the log.
+
+No approval is asked: a run only drafts, and anything that would leave the app still asks through approval-core.
+
+Refusals: 400 `invalid_request` for any other body or any query, 400 `invalid_note` for a note that is blank or longer than
+500 characters; 401 for no session; 403 `owner_only` for a helper's session; 403 `feature_disabled` or `consent_required`
+as any job; 404 `not_found` for a person's own sign-in (no shop), and for no job of this shop (another shop's, and a task the
+runner did not make, included); 409 `running` while its newest attempt runs (stop it first) or waits for the owner (decide the pending request in Needs you); 409
+`not_redoable` for Ton's append, which calls no model, and for a reply whose task kept no draft naming its message; 409
+`team_paused` and `member_off`; 503 `shop_unavailable`, `task_unavailable` or `unavailable` when an object cannot be read.
+Past the cap the attempt ends `budget`, as any job's does.
+
 ## Routines
 
 What Buddy's team does on its own schedule, per shop (`apps/api/src/routines.ts`, `routine-store.ts`,
