@@ -4,6 +4,7 @@
 // may copy turns it off for terminals already open. The bottom panel's terminals do the same.
 import { expect, test, type Page } from "@playwright/test";
 import { clipWrites, feed, mock, newTerminal, openApp, settle, typed } from "./term-find-helpers";
+import { settingsFromMenu } from "./start";
 
 /** The person presses a key in the open terminal (Shift alone: nothing reaches the program). */
 const keyIn = async (page: Page, sel = '[data-testid="terminal"] .xterm-helper-textarea') => {
@@ -96,7 +97,7 @@ test("a program in the bottom panel copies the same way", async ({ page }) => {
 
 test("the Terminal page has Programs may copy under Clipboard, on by default; Off is kept", async ({ page }) => {
   await openApp(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("term-osc52-row")).toContainText("Programs may copy");
   const sw = page.getByTestId("term-osc52");

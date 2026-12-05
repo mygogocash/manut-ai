@@ -33,6 +33,11 @@
 // going is held as live, checked again as a new run would be (Workflows on, the exact text allowed, the project the folder
 // allowed), and waits for its lane, which the sessions' restore continues by itself. Once the lane runs, it goes on from its last
 // finished step (history.ts `resumePlan`): a step that had asked is never sent again, since it may have sent, posted or paid.
+// Item 235: the allowances are the shell's (allow.ts): `begin` asks the shell for them each time, after the run holds its place,
+// and Allow and Stop allowing ask the shell to change them. Those the page kept in its web storage before are dropped unread, and
+// the page says once that the workflows allowed before must be allowed again. A workflow's lane is made only from the folder
+// its run checked: the shell looks again once git has made the lane's folder, and a folder swapped for a link meanwhile makes no
+// lane (`swapped`, kept as skipped with why).
 import { readStorage as read } from "../lib/storage";
 import { useSyncExternalStore } from "react";
 import { chatAgents, offeredAgents, type AgentId } from "../sessions/agents";
@@ -41,10 +46,10 @@ import type { ChatEvent } from "../sessions/host";
 import { getStore, type Store } from "../state/store";
 import { readFolder, type Workflow, type WorkflowFile } from "./file";
 import { clockStep, TICK_MS } from "./schedule";
-import { readAllowances, saveAllowances, standingOf, type Allowances } from "./allow";
+import { allowancesOf, askAgain, clearAskAgain, dropWebAllowances, standingOf, type Allowances } from "./allow";
 import { detailOf, keepRuns, parseRuns, resumable, resumePlan, settleLeftovers, type BlockWhy, type EndWhy, type RunRec, type RunState } from "./history";
 import { setWorkflowSettings, workflowSettings } from "./settings";
-import { getWorkflowsHost, readProjectCheck, type FolderState, type ProjectCheck, type ProjectWhy, type WorkflowsHost } from "./host";
+import { getWorkflowsHost, readProjectCheck, type AllowAnswer, type AllowWhy, type FolderState, type ProjectCheck, type WorkflowsHost } from "./host";
 import {
   bindingOf,
   hookKind,
@@ -94,20 +99,24 @@ export interface WorkflowsState {
   runs: RunRec[];
   /** the run going now, by workflow file */
   live: Record<string, LiveRun>;
-  /** what the person allowed, by workflow file (allow.ts) */
+  /** what the person allowed, by workflow file, as the shell keeps it (allow.ts) */
   allowed: Allowances;
   /** why the last run asked for did not start, by workflow file, whichever way it was asked for; cleared when one starts */
   refused: Record<string, RunRefusal>;
   /** item 109: which webhook address starts which workflow file (hooks.ts) */
   hooks: HookBindings;
+  /** item 235: allowances the page kept in its web storage were dropped, and the person is still to be told why the workflows
+   *  they allowed wait to be allowed again */
+  askAgain: boolean;
 }
 
-/** Why a run did not start. `off`, `running` and `unreadable` are Run now's own; the rest are kept in the history too. */
-export type RunRefusal = "off" | "running" | "unreadable" | BlockWhy;
+/** Why a run did not start. `off`, `running` and `unreadable` are Run now's own, and `unkept` Allow's and Stop allowing's (the
+ *  shell could not change its record); the rest are kept in the history too. */
+export type RunRefusal = "off" | "running" | "unreadable" | "unkept" | BlockWhy;
 
-/** Why Allow did not record an allowance: the file is not the text the page showed, or its project is not one a run may start
- *  in. */
-export type AllowRefusal = "changed" | ProjectWhy;
+/** Why Allow did not record an allowance: the file is not the text the page showed, its project is not one a run may start in,
+ *  or the shell could not keep it. */
+export type AllowRefusal = AllowWhy;
 
 /** Why the card could not make or change a webhook address (item 109): the relay's answer, or the page's own reason. */
 export type HookRefusal = Exclude<HookAnswer, "kept"> | "not_allowed" | "no_webhook" | "exists" | "bad_secret" | "gone" | "binding_save_failed";
@@ -136,11 +145,29 @@ export interface WorkflowDeps {
   store: () => Pick<Store, "getState">;
   host?: WorkflowsHost;
   now?: () => number;
+  /** How long a run waits for the shell's record and its project check, in ms (`SHELL_WAIT_MS`; tests shorten it). */
+  shellWait?: number;
+}
+
+/** Item 235: the longest a run waits for the shell to answer `allowed` or `project`. The shell takes its record's lock for at
+ *  most 5 seconds and its project check runs one short git read, so an answer later than this is a shell that will not answer:
+ *  the run is then refused as if the shell had said no, rather than holding its place, and saying `running`, until the app is
+ *  started again. */
+export const SHELL_WAIT_MS = 15_000;
+
+/** `p`, or a rejection once `ms` have passed without its answer. The timer is cleared either way, so none outlives the wait. */
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("the shell did not answer in time")), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
 export function createWorkflows(deps: WorkflowDeps) {
   const now = deps.now ?? Date.now;
   const host = deps.host ?? getWorkflowsHost();
+  const shellWait = deps.shellWait ?? SHELL_WAIT_MS;
   /** When this run of the app began: a time due before it was missed while the app was not open. */
   const loadedAt = now();
   const listeners = new Set<() => void>();
@@ -160,15 +187,19 @@ export function createWorkflows(deps: WorkflowDeps) {
   const leftRuns = settleLeftovers(parseRuns(read(RUNS_KEY)), loadedAt, !workflowSettings().on, new Set(barredIds()));
   const leftLive: Record<string, LiveRun> = {};
   for (const r of leftRuns) if (r.state === "running" && resumable(r) && !leftLive[r.file]) leftLive[r.file] = { run: r.id, session: r.session!, step: r.reached - 1, steps: [], resuming: "check", ...(r.stop ? { stopAfter: r.stop } : {}) };
+  // what an app from before item 235 kept in web storage allows nothing, and goes before anything is read
+  dropWebAllowances();
   let state: WorkflowsState = {
     folder: { path: "", state: "loading", more: 0 },
     files: [],
     // a second record still going for one workflow cannot be: it ended with the app
     runs: leftRuns.map((r) => (r.state === "running" && leftLive[r.file]?.run !== r.id ? { ...r, state: "stopped", why: "app_closed", ended: loadedAt } : r)),
     live: leftLive,
-    allowed: readAllowances(),
+    // the shell's record is read with the folder (`refresh`); until then nothing is allowed
+    allowed: {},
     refused: {},
     hooks: readHookBindings(),
+    askAgain: askAgain(),
   };
   let seq = 0;
   const set = (patch: Partial<WorkflowsState>) => {
@@ -208,14 +239,27 @@ export function createWorkflows(deps: WorkflowDeps) {
     return next;
   };
 
-  /** Read the folder again. A file that cannot be read is listed with why, and nothing is written there. Says whether the
-   *  folder was read: when it was not, the files listed are the last read's. */
+  /** What the person allowed, as the shell keeps it now (item 235). A record the shell cannot read, or no answer within
+   *  `shellWait`, allows nothing. */
+  const readAllowed = async (): Promise<Allowances> => {
+    try {
+      return allowancesOf(await within(host.allowed(), shellWait));
+    } catch {
+      return {};
+    }
+  };
+
+  /** Read the folder again, and the shell's allowances with it. A file that cannot be read is listed with why, and nothing is
+   *  written there. Says whether the folder was read: when it was not, the files listed are the last read's. */
   const refresh = async (): Promise<boolean> => {
     try {
       const f = await host.read();
       const files = readFolder(f.files);
       noteSeen(files);
-      set({ folder: { path: f.path, state: f.state, more: f.more }, files, allowed: readAllowances(), hooks: readHookBindings() });
+      // an allowance put in the page's web storage since is dropped unread too, and the person told (item 235)
+      dropWebAllowances();
+      const allowed = await readAllowed();
+      set({ folder: { path: f.path, state: f.state, more: f.more }, files, allowed, hooks: readHookBindings(), askAgain: askAgain() });
       return true;
     } catch {
       set({ folder: { ...state.folder, state: "unreadable" } });
@@ -240,10 +284,10 @@ export function createWorkflows(deps: WorkflowDeps) {
     patchRun(runId, { state: end, ...(why ? { why } : {}), ...(detail ? { detail: detailOf(detail) } : {}), ...(end === "skipped" ? { reached: 0 } : {}), ended: now() });
   };
 
-  /** The shell's word on `project` now; no answer, or one this page does not know, allows nothing. */
+  /** The shell's word on `project` now; no answer within `shellWait`, or one this page does not know, allows nothing. */
   const checkProject = async (project: string): Promise<ProjectCheck> => {
     try {
-      return readProjectCheck(await host.project(project));
+      return readProjectCheck(await within(host.project(project), shellWait));
     } catch {
       return { why: "unchecked" };
     }
@@ -279,85 +323,107 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (by !== "person") addRun({ id: newId(), file: wf.file, name: wf.name, by, at: due ?? now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "skipped", why: "busy" });
       return "running";
     }
-    // only the exact text the person allowed: the allowances are read again here, so a record that cannot be read allows nothing
-    const allowances = readAllowances();
-    const standing = standingOf(wf, allowances);
-    if (standing !== "allowed") return skip(wf, by, standing, due, event);
-    const allowedProject = allowances[wf.file].project;
     const id = newId();
-    // the run holds its place before anything is awaited, so a second press or time meanwhile is "running", never a second run
-    setLive(wf.file, { run: id, session: null, step: -1, steps: [...wf.steps], starting: true });
-    // the project as the disk has it now: still a repository's own top folder, and the very folder allowed
-    const project = await checkProject(wf.project);
-    const block: BlockWhy | null = "why" in project ? project.why : project.real !== allowedProject ? "moved" : null;
     const free = () => {
       if (state.live[wf.file]?.run !== id) return;
       const live = { ...state.live };
       delete live[wf.file];
       set({ live });
     };
-    // Workflows turned off while the shell looked: nothing starts
-    if (!workflowSettings().on) {
-      free();
-      return "off";
-    }
-    if (block || !("real" in project) || state.live[wf.file]?.run !== id) {
-      free();
-      return skip(wf, by, block ?? "unchecked", due, event);
-    }
-    if (still && !still()) {
-      free();
-      return skip(wf, by, "withdrawn", due, event);
-    }
-    setRefused(wf.file, null);
-    addRun({ id, file: wf.file, name: wf.name, by, at: now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "running", digest: wf.digest, done: 0 });
-    const ss = deps.sessions();
-    if (ss.getState().agents === null) await ss.loadAgents().catch(() => undefined);
-    // the agent must be one a person could start a lane with now: installed, on in Settings › Providers, and a chat here
-    if (!chatAgents(offeredAgents(ss.getState().agents ?? []), []).some((a) => a.id === wf.agent)) {
-      endRun(id, "failed", "agent");
-      return null;
-    }
-    // the agents may have been read just now: the address may have been stopped meanwhile
-    if (still && !still()) {
-      endRun(id, "skipped", "withdrawn");
-      setRefused(wf.file, "withdrawn");
-      return "withdrawn";
-    }
-    const made = (sid: string) => {
-      const l = state.live[wf.file];
-      if (l?.run !== id) return;
-      setLive(wf.file, { ...l, session: sid, step: 0 });
-      patchRun(id, { session: sid, reached: 1 });
-    };
-    let refusal: RunRefusal | null = null;
+    // Every way out after the hold lets it go (the lead's review of #280): a run still `starting` is one `check` never settles,
+    // so anything that threw before its lane's start was settled would hold the workflow's place, and say `running`, until the
+    // app started again. Before the run is kept it is only let go; once kept, it ends as failed. The error still goes to the
+    // caller, as it did. The hold is inside too: `set` changes the state before it tells the page, so a listener that throws
+    // there has already left the place held.
+    let kept = false;
     try {
-      // in the folder the shell just checked, by its real path. Only a person's press is someone there (item 114): any other
-      // way a run starts (the clock, and whatever starts one later) makes its lane as the app's own doing, so the shell reads
-      // the repository's own config first and makes nothing while it names a program or another address
-      const unattended = by !== "person";
-      // a webhook's run (item 109) is asked again inside the lane's own start, after its branch is read and before its agent
-      const started = await ss.startWorkflowLane({ agent: wf.agent as AgentId, cwd: project.real, workflow: wf.name, first: wf.steps[0], unattended, made, ...(still ? { still } : {}) });
-      if (started === "withdrawn") {
+      // the run holds its place before anything is awaited, so a second press or time meanwhile is "running", never a second run
+      setLive(wf.file, { run: id, session: null, step: -1, steps: [...wf.steps], starting: true });
+      // only the exact text the person allowed, as the shell keeps it now (item 235): never what the page's web storage holds, and
+      // a record the shell cannot read allows nothing
+      const allowances = await readAllowed();
+      const standing = standingOf(wf, allowances);
+      if (standing !== "allowed") {
+        free();
+        return skip(wf, by, standing, due, event);
+      }
+      const allowedProject = allowances[wf.file].project;
+      // the project as the disk has it now: still a repository's own top folder, and the very folder allowed
+      const project = await checkProject(wf.project);
+      const block: BlockWhy | null = "why" in project ? project.why : project.real !== allowedProject ? "moved" : null;
+      // Workflows turned off while the shell looked: nothing starts
+      if (!workflowSettings().on) {
+        free();
+        return "off";
+      }
+      if (block || !("real" in project) || state.live[wf.file]?.run !== id) {
+        free();
+        return skip(wf, by, block ?? "unchecked", due, event);
+      }
+      if (still && !still()) {
+        free();
+        return skip(wf, by, "withdrawn", due, event);
+      }
+      setRefused(wf.file, null);
+      // marked first: `endRun` lets the place go whether or not the record below was kept before a throw
+      kept = true;
+      addRun({ id, file: wf.file, name: wf.name, by, at: now(), ...(due !== undefined ? { due } : {}), ...tag, steps: wf.steps.length, reached: 0, state: "running", digest: wf.digest, done: 0 });
+      const ss = deps.sessions();
+      if (ss.getState().agents === null) await ss.loadAgents().catch(() => undefined);
+      // the agent must be one a person could start a lane with now: installed, on in Settings › Providers, and a chat here
+      if (!chatAgents(offeredAgents(ss.getState().agents ?? []), []).some((a) => a.id === wf.agent)) {
+        endRun(id, "failed", "agent");
+        return null;
+      }
+      // the agents may have been read just now: the address may have been stopped meanwhile
+      if (still && !still()) {
         endRun(id, "skipped", "withdrawn");
         setRefused(wf.file, "withdrawn");
-        refusal = "withdrawn";
-      } else if (started === "no_lane") {
-        endRun(id, "skipped", "no_lane");
-        setRefused(wf.file, "no_lane");
-        refusal = "no_lane";
-      } else if (typeof started === "object") {
-        endRun(id, "skipped", "config", started.setting);
-        setRefused(wf.file, "config");
-        refusal = "config";
-      } else if (started !== "started") endRun(id, "failed", "start");
+        return "withdrawn";
+      }
+      const made = (sid: string) => {
+        const l = state.live[wf.file];
+        if (l?.run !== id) return;
+        setLive(wf.file, { ...l, session: sid, step: 0 });
+        patchRun(id, { session: sid, reached: 1 });
+      };
+      let refusal: RunRefusal | null = null;
+      try {
+        // in the folder the shell just checked, by its real path. Only a person's press is someone there (item 114): any other
+        // way a run starts (the clock, and whatever starts one later) makes its lane as the app's own doing, so the shell reads
+        // the repository's own config first and makes nothing while it names a program or another address
+        const unattended = by !== "person";
+        // a webhook's run (item 109) is asked again inside the lane's own start, after its branch is read and before its agent
+        const started = await ss.startWorkflowLane({ agent: wf.agent as AgentId, cwd: project.real, workflow: wf.name, first: wf.steps[0], unattended, made, ...(still ? { still } : {}) });
+        if (started === "withdrawn") {
+          endRun(id, "skipped", "withdrawn");
+          setRefused(wf.file, "withdrawn");
+          refusal = "withdrawn";
+        } else if (started === "no_lane" || started === "swapped") {
+          // `swapped` (item 235): the project's folder was not, once git had made the lane's folder, the one this run checked
+          endRun(id, "skipped", started);
+          setRefused(wf.file, started);
+          refusal = started;
+        } else if (typeof started === "object") {
+          endRun(id, "skipped", "config", started.setting);
+          setRefused(wf.file, "config");
+          refusal = "config";
+        } else if (started !== "started") endRun(id, "failed", "start");
+      } catch (e) {
+        endRun(id, "failed", "start", errText(e));
+      }
+      const l = state.live[wf.file];
+      if (l?.run === id && l.starting) setLive(wf.file, { ...l, starting: false });
+      check();
+      return refusal;
     } catch (e) {
-      endRun(id, "failed", "start", errText(e));
+      const l = state.live[wf.file];
+      if (l?.run === id && l.starting) {
+        if (kept) endRun(id, "failed", "start", errText(e));
+        else free();
+      }
+      throw e;
     }
-    const l = state.live[wf.file];
-    if (l?.run === id && l.starting) setLive(wf.file, { ...l, starting: false });
-    check();
-    return refusal;
   };
 
   /** A turn of a run's lane ended, or its agent did. */
@@ -434,7 +500,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (l.resuming !== "check") continue;
       const r = state.runs.find((x) => x.id === l.run);
       const wf = workflowOf(file);
-      const allowances = readAllowances();
+      const allowances = await readAllowed();
       const standing = wf ? standingOf(wf, allowances) : null;
       let why: EndWhy | BlockWhy | null = !workflowSettings().on ? "app_closed" : !wf || !r ? "unreadable" : wf.digest !== r.digest ? "changed" : standing !== "allowed" ? (standing ?? "unreadable") : null;
       if (!why && wf) {
@@ -622,30 +688,47 @@ export function createWorkflows(deps: WorkflowDeps) {
       return why;
     },
     /** "Allow this workflow to run", pressed on the card that shows every step of the text whose digest is `digest`. What is
-     *  allowed is that text: when the folder now holds anything else for `file` (read since the page drew it), nothing is
-     *  recorded and the page shows the file as it is now. */
+     *  allowed is that text: when the folder now holds anything else for `file`, nothing is recorded and the page shows the file
+     *  as it is now. The shell keeps it (item 235), and only as it checks it itself: it reads the file again and hashes it, and
+     *  checks the project and keeps its real path, so a page can ask for an allowance but cannot write one of its own making. */
     async allow(file: string, digest: string): Promise<AllowRefusal | null> {
       const wf = workflowOf(file);
       if (!wf || wf.digest !== digest) return "changed";
-      const project = await checkProject(wf.project);
-      // the folder may have been read again while the shell looked: still the text the page showed
-      if (workflowOf(file)?.digest !== digest) return "changed";
-      if ("why" in project) {
-        setRefused(file, project.why);
-        return project.why;
+      let answer: AllowAnswer;
+      try {
+        answer = await host.allow(file, digest, wf.project);
+      } catch {
+        answer = { ok: false, why: "unkept" };
       }
-      saveAllowances({ ...readAllowances(), [file]: { digest, project: project.real, at: now() } });
-      // read back, so the page never shows an allowance the storage did not keep
-      set({ allowed: readAllowances() });
-      if (standingOf(wf, state.allowed) === "allowed") setRefused(file, null);
+      // read back, so the page never shows an allowance the shell did not keep
+      set({ allowed: await readAllowed() });
+      if (!answer.ok) {
+        // the folder holds something else for it now: the card shows the file as it is, and its standing says the rest
+        if (answer.why === "changed") await refresh();
+        else setRefused(file, answer.why);
+        return answer.why;
+      }
+      if (standingOf(workflowOf(file) ?? wf, state.allowed) === "allowed") setRefused(file, null);
       return null;
     },
-    /** "Stop allowing": the file is not allowed again until the person allows it again. A run going finishes as it would. */
-    disallow(file: string) {
-      const next = { ...readAllowances() };
-      delete next[file];
-      saveAllowances(next);
-      set({ allowed: readAllowances() });
+    /** "Stop allowing": the file is not allowed again until the person allows it again. A run going finishes as it would. When
+     *  the shell could not change its record the card says so, since the allowance may still be kept there. */
+    async disallow(file: string): Promise<boolean> {
+      let ok = true;
+      try {
+        await host.disallow(file);
+      } catch {
+        ok = false;
+      }
+      set({ allowed: await readAllowed() });
+      if (!ok) setRefused(file, "unkept");
+      else if (state.refused[file] === "unkept") setRefused(file, null);
+      return ok;
+    },
+    /** The person read why the workflows they allowed before item 235 wait to be allowed again: it is not said again. */
+    askedAgain() {
+      clearAskAgain();
+      set({ askAgain: false });
     },
     /** The run sends no further step: it stops when the step it is on ends. */
     stopAfterStep(file: string) {
@@ -675,7 +758,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       await refresh();
       const wf = workflowOf(file);
       if (!wf?.webhook) return { ok: false, why: "no_webhook" };
-      if (standingOf(wf, readAllowances()) !== "allowed") return { ok: false, why: "not_allowed" };
+      if (standingOf(wf, await readAllowed()) !== "allowed") return { ok: false, why: "not_allowed" };
       const bindings = readHookBindings();
       if (bindingOf(bindings, file)) return { ok: false, why: "exists" };
       if (Object.keys(bindings).length >= HOOKS_MAX) return { ok: false, why: "hook_limit" };

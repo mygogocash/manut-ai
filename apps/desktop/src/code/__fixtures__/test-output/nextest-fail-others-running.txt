@@ -1,0 +1,33 @@
+   Compiling shop v0.1.0 (/work/shop/shop)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+────────────
+ Nextest run ID d0d92192-2a9d-4df8-951d-bf9a8cc5402b with nextest profile: default
+    Starting 3 tests across 1 binary
+        FAIL [   0.009s] (1/3) shop::slow fails_at_once
+  stdout ───
+
+    running 1 test
+    test fails_at_once ... FAILED
+
+    failures:
+
+    failures:
+        fails_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'fails_at_once' (152864030) panicked at tests/slow.rs:15:5:
+    assertion `left == right` failed
+      left: "59.00"
+     right: "590.00"
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 2 tests still running
+        PASS [   5.011s] (2/3) shop::slow slow_two
+        PASS [   5.011s] (3/3) shop::slow slow_one
+────────────
+     Summary [   5.012s] 3 tests run: 2 passed, 1 failed, 0 skipped
+        FAIL [   0.009s] (1/3) shop::slow fails_at_once
+error: test run failed

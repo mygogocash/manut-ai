@@ -1,13 +1,13 @@
-// The app's one screen (src/PhoneApp.tsx): the web app's Your Mac pages, the pairing screen with "Try without a Mac" when
-// no Mac is paired, Practice mode and back, a build with no API that is practice only, Face ID closed and asked again,
-// and the iPad's one column.
+// The app's one screen (src/PhoneApp.tsx): the chat-first frame (src/frame/PhoneFrame.tsx) over the web app's Your Mac
+// pages, the pairing screen with "Try without a Mac" when no Mac is paired, Practice mode and back, a build with no API that
+// is practice only, Face ID closed and asked again, and the iPad's one column in the More page.
 import type { PhoneSocket } from "@manut/machine-client";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import machinesCss from "../../web/src/app/mac/machines.css?raw";
 import { PRACTICE_DIGITS } from "../../web/src/app/mac/practice";
 import { memoryKeychain, type KeptDocument } from "../src/keychain";
-import phoneCss from "../src/phone.css?raw";
+import frameCss from "../src/frame/frame.css?raw";
 import { PhoneApp } from "../src/PhoneApp";
 import { phoneSetup, VaultWatch } from "../src/setup";
 import { phoneStrings, phoneWords as w } from "../src/strings";
@@ -71,7 +71,11 @@ describe("the app's screen", () => {
     expect(await screen.findByText(m.noScanner)).toBeTruthy();
     const offer = await screen.findByTestId("phone-try");
     expect(within(offer).getByRole("heading", { name: w.tryWithoutMac })).toBeTruthy();
-    expect(view.container.querySelector("main.col.phone")).toBeTruthy();
+    // before a Mac is paired there is no chat to open: the bare frame holds the pairing screen, with no drawer to open
+    expect(view.container.querySelector("main.pf.pf-bare")).toBeTruthy();
+    expect(view.container.querySelector(".pf-title")?.textContent).toBe("Manut AI");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(m.title);
+    expect(screen.queryByTestId("phone-menu")).toBeNull();
     expect(view.container.querySelector(".r[data-t]")).toBeTruthy();
     expect(dialled).toEqual([]);
   });
@@ -86,9 +90,17 @@ describe("the app's screen", () => {
     expect(await screen.findByRole("img", { name: m.digitsSpoken(PRACTICE_DIGITS) })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: m.practiceTypeDigits }));
     fireEvent.click(await screen.findByRole("button", { name: m.makePasskey }));
-    expect(await screen.findByRole("heading", { name: m.states.needs_you }, { timeout: 5_000 })).toBeTruthy();
+    // The pretend Mac has a chat that needs the person: the app opens on it, with its approval as a sheet.
+    const sheet = await screen.findByTestId("phone-sheet", {}, { timeout: 5_000 });
+    expect(screen.getByTestId("phone-title").textContent).toBe("Shop launch plan");
+    // Practice says so for as long as it lasts, at the top of every page, with the way out of it.
+    expect(screen.getByTestId("phone-practice-note").textContent).toContain(w.frame["phone.practiceNote"]);
     // Answer is all the app does, so Practice shows no Work control either.
     expect(screen.queryByRole("button", { name: m.newThread })).toBeNull();
+    expect(screen.queryByTestId("phone-new")).toBeNull();
+    // The sheet holds the page still until it is closed, which answers nothing.
+    fireEvent.click(within(sheet).getByTestId("phone-sheet-later"));
+    await vi.waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
     fireEvent.click(screen.getByTestId("phone-leave-practice"));
     expect(await screen.findByTestId("phone-try")).toBeTruthy();
     expect(screen.queryByText(m.practice)).toBeNull();
@@ -147,7 +159,7 @@ describe("the iPad", () => {
   it("keeps the phone's one column where the web app puts the Macs beside a Mac's page", () => {
     // The web app's two columns, from 800 pixels up, which an iPad is.
     expect(machinesCss).toMatch(/@media\(min-width:800px\)\{\.machines-layout\{display:grid/);
-    expect(phoneCss).toContain(".phone .machines-layout{display:flex;flex-direction:column");
-    expect(phoneCss).toContain(".phone .machines-list{position:static");
+    expect(frameCss).toMatch(/\.pf \.machines-layout \{\s*display: flex;\s*flex-direction: column;/);
+    expect(frameCss).toMatch(/\.pf \.machines-list \{\s*position: static;/);
   });
 });

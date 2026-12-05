@@ -1,0 +1,147 @@
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=Source+Serif+4:wght@400;600&display=swap");
+/* Manut AI components. Every value comes from tokens.css (the ui-kit names: --main, --side, --aui-*), so a theme
+   switch changes nothing here. Class names are m-*, so they never clash with ui-kit's app.css while both exist. */
+body{margin:0;background:var(--main);color:var(--aui-ink);font:14px/1.5 var(--font-sans);-webkit-font-smoothing:antialiased}
+.m-stage{padding:16px;display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
+.m-col{display:flex;flex-direction:column;gap:8px}
+.m-cap{font-size:12px;color:var(--aui-muted)}
+.m-ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+
+/* Button: one primary per view; the label says the action itself. */
+.m-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 12px;border-radius:var(--rad);border:1px solid var(--aui-border);background:var(--aui-surface);color:var(--aui-ink);font:500 13px/1 var(--font-sans);white-space:nowrap;cursor:pointer;transition:background .15s}
+.m-btn:hover{background:var(--hov)}
+.m-btn:active{transform:scale(.97)}
+.m-btn:focus-visible{outline:2px solid var(--aui-focus);outline-offset:2px}
+.m-btn.pri{background:var(--aui-primary);border-color:var(--aui-primary);color:var(--aui-on-primary)}
+.m-btn.ghost{background:transparent;border-color:transparent;color:var(--aui-muted)}
+.m-btn.danger{background:var(--aui-red);border-color:var(--aui-red);color:#fff}
+.m-btn[disabled]{opacity:.45;cursor:not-allowed}
+.m-btn.busy::before{content:"";width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:m-spin .8s linear infinite}
+.m-btn.round{width:34px;padding:0;border-radius:var(--rad-pill)}
+
+/* Field */
+.m-field{display:flex;flex-direction:column;gap:6px;min-width:240px}
+.m-field label{font-size:13px;font-weight:500}
+.m-in{min-height:40px;padding:0 12px;border-radius:var(--rad);border:1px solid var(--aui-border-strong);background:var(--aui-surface);color:var(--aui-ink);font:14px var(--font-sans)}
+.m-in::placeholder{color:var(--aui-placeholder)}
+.m-in:focus{outline:2px solid var(--aui-focus);outline-offset:2px}
+.m-field.err .m-in{border-color:var(--aui-danger)}
+.m-help{font-size:12.5px;color:var(--aui-muted)}.m-field.err .m-help{color:var(--aui-danger)}
+
+/* Switch */
+.m-sw{width:44px;height:28px;border-radius:var(--rad-pill);background:var(--aui-border-strong);position:relative;flex:none;border:0;cursor:pointer;transition:background .2s}
+.m-sw::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .25s var(--aui-ease)}
+.m-sw[aria-checked=true]{background:var(--aui-primary)}.m-sw[aria-checked=true]::after{transform:translateX(16px);background:var(--aui-on-primary)}
+
+/* Tag: what state something is in. Colour is never the only signal: the word says it. */
+.m-tag{display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:0 9px;border-radius:var(--rad-pill);font-size:12px;font-weight:500;background:var(--aui-subtle);color:var(--aui-ink)}
+.m-tag i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.m-tag.work{background:var(--bluebg);color:var(--aui-info)}.m-tag.work i{background:var(--aui-blue);animation:m-pulse 1.6s ease-in-out infinite}
+.m-tag.ok{background:var(--okbg);color:var(--aui-success)}
+.m-tag.wait{background:var(--warnbg);color:var(--aui-warning)}
+.m-tag.bad{background:var(--errbg);color:var(--aui-danger)}
+
+/* Sidebar */
+.m-side{width:220px;background:var(--side);border-right:1px solid var(--aui-border);padding:10px 8px;display:flex;flex-direction:column;gap:2px}
+.m-row{position:relative;display:flex;align-items:center;gap:10px;min-height:34px;padding:0 10px;border-radius:var(--rad);color:var(--aui-ink);font-size:13.5px;white-space:nowrap;overflow:hidden}
+.m-row:hover,.m-row[aria-current]{background:var(--hov)}.m-row[aria-current]{font-weight:500}
+.m-row .cnt{margin-left:auto;min-width:20px;padding:0 6px;border-radius:var(--rad-pill);background:var(--warnbg);color:var(--aui-ink);font-size:12px;font-weight:500;line-height:20px;text-align:center}
+.m-row .live{margin-left:auto;width:7px;height:7px;border-radius:50%;background:var(--aui-blue)}
+.m-row .more{margin-left:auto;opacity:0;color:var(--aui-muted)}.m-row:hover .more{opacity:1}
+.m-row .t{overflow:hidden;text-overflow:ellipsis}
+.m-grp{font-size:12px;color:var(--aui-muted);padding:12px 10px 4px}
+
+/* Faces: the Manut family. Drawn by ManutUI.fam(); sized by the wrapper. */
+.m-face{display:inline-block;flex:none;position:relative}.m-face svg{width:100%;height:auto;display:block}
+.tn .fb,.tn .hl,.tn .hr{transform-box:view-box}
+.tn .fb{transform-origin:256px 512px}
+.tn .hl{transform-origin:70px 560px;transform:translateY(240px)}.tn .hr{transform-origin:462px 560px;transform:translateY(240px)}
+.tn .e-focus,.tn .e-open,.tn .e-happy,.tn .br,.tn .sm,.tn .lt{display:none}
+.tn[data-s=work] .e-tick{display:none}.tn[data-s=work] .e-focus,.tn[data-s=work] .lt{display:inline}.tn[data-s=work] .fb{animation:m-type 1s ease-in-out infinite}
+.tn[data-s=ask] .e-tick{display:none}.tn[data-s=ask] .e-open,.tn[data-s=ask] .br{display:inline}.tn[data-s=ask] .hr{transform:translateY(0) rotate(-4deg)}
+.tn[data-s=done] .e-tick{display:none}.tn[data-s=done] .e-happy,.tn[data-s=done] .sm{display:inline}
+.tn[data-s=done] .hl{animation:m-upL .9s cubic-bezier(.34,1.56,.64,1) 1}.tn[data-s=done] .hr{animation:m-upR .9s cubic-bezier(.34,1.56,.64,1) 1}
+.tn[data-s=join] .sm{display:inline}.tn[data-s=join] .hr{animation:m-wave .9s ease-in-out 1}
+.tn[data-s=paused]{filter:grayscale(.85) opacity(.7)}
+.m-face.dot::after{content:"";position:absolute;right:-2px;top:-2px;width:30%;height:30%;min-width:7px;min-height:7px;max-width:14px;max-height:14px;border-radius:50%;border:2px solid var(--main)}
+.m-face.dot[data-s=ask]::after{background:var(--aui-amber)}.m-face.dot[data-s=done]::after{background:var(--aui-green)}.m-face.dot[data-s=work]::after{background:var(--aui-blue)}
+.m-still .tn *,.tn.m-still *{animation:none!important}
+
+/* Messages */
+.m-thread{max-width:736px;display:flex;flex-direction:column;gap:14px}
+.m-you{align-self:flex-end;max-width:80%;background:var(--soft);border-radius:var(--rad-xl);padding:10px 14px;font-size:15px}
+.m-ans{display:flex;gap:10px;align-items:flex-start}.m-ans .body{display:flex;flex-direction:column;gap:6px;font-size:15px;line-height:1.6}
+.m-who{font-size:13px;font-weight:600}
+.m-acts{display:flex;gap:2px;color:var(--aui-muted);font-size:12px;align-items:center}
+.m-acts .m-btn{min-height:28px;padding:0 8px;font-size:12px}
+.m-working{font-size:13px;background:linear-gradient(90deg,var(--aui-muted) 30%,var(--aui-ink) 50%,var(--aui-muted) 70%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:m-shim 2.4s linear infinite}
+.m-err{display:flex;gap:8px;align-items:center;padding:8px 12px;border-radius:var(--rad-lg);background:var(--errbg);color:var(--aui-danger);font-size:13px}
+
+/* Composer: the one box, the same on Home and in every chat. */
+.m-box{width:100%;max-width:696px;border:1px solid var(--aui-border);background:var(--aui-surface);border-radius:var(--rad-xl);box-shadow:var(--aui-shadow-card);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.m-box .q{font-size:15px;min-height:24px}.m-box .q.ph{color:var(--aui-placeholder)}
+.m-box .bar{display:flex;gap:6px;align-items:center}
+.m-box .bar .r{margin-left:auto;display:flex;gap:6px;align-items:center}
+.m-chip{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 10px;border-radius:var(--rad-pill);border:1px solid var(--aui-border);background:var(--aui-surface);font-size:12.5px;color:var(--aui-ink);white-space:nowrap}
+.m-chip.ask{background:var(--warnbg);border-color:transparent}
+.m-file{display:inline-flex;gap:8px;align-items:center;padding:6px 10px;border-radius:var(--rad-lg);background:var(--soft);font-size:12.5px}
+.m-send{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--aui-primary);color:var(--aui-on-primary);border:0}
+.m-send[disabled]{opacity:.35}
+
+/* Cards and approvals */
+.m-card{background:var(--aui-surface);border:1px solid var(--aui-border);border-radius:var(--rad-lg);padding:12px 14px;display:flex;flex-direction:column;gap:8px;max-width:520px}
+.m-card .lab{font-size:12px;font-weight:600;color:var(--aui-warning)}
+.m-card .what{font-size:17px;font-weight:500;line-height:1.4;letter-spacing:-.01em}
+.m-card .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.m-card .row .to{margin-left:auto;font-size:12.5px;color:var(--aui-muted)}
+.m-card.ask{border-color:var(--aui-amber)}
+.m-card.done{background:var(--main)}.m-card.done .what{color:var(--aui-muted)}
+.m-money{font-variant-numeric:tabular-nums;font-weight:600}
+
+/* Canvas: a draft or a job opens beside the chat it came from. */
+.m-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,1.1fr);border:1px solid var(--aui-border);border-radius:var(--rad-lg);overflow:hidden;height:320px}
+.m-split>div{padding:14px;min-width:0}
+.m-canvas{background:var(--aui-surface);border-left:1px solid var(--aui-border);display:flex;flex-direction:column;gap:10px}
+.m-canvas .hd{display:flex;gap:8px;align-items:center;font-weight:600}.m-canvas .hd .sp{margin-left:auto;display:flex;gap:6px}
+.m-doc{font-family:var(--font-read);font-size:16px;line-height:1.65}
+
+/* Overlays */
+.m-scrim{position:relative;background:rgba(17,17,16,.32);padding:24px;display:grid;place-items:center;border-radius:var(--rad-lg)}
+.m-win{width:min(640px,100%);height:360px;background:var(--aui-overlay);border-radius:var(--rad-xl);box-shadow:var(--aui-shadow-card);display:grid;grid-template-columns:170px minmax(0,1fr);overflow:hidden}
+.m-win nav{background:var(--side);padding:10px 8px;display:flex;flex-direction:column;gap:2px}
+.m-win .body{padding:16px 20px;overflow:auto}
+.m-set{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;border-bottom:1px solid var(--aui-border)}
+.m-set .v{color:var(--aui-muted)}
+.m-menu{background:var(--aui-overlay);border:1px solid var(--aui-border);border-radius:var(--rad-lg);box-shadow:var(--aui-shadow-card);padding:4px;min-width:200px;display:flex;flex-direction:column}
+.m-menu .it{display:flex;gap:10px;align-items:center;min-height:34px;padding:0 10px;border-radius:var(--rad);font-size:13.5px}
+.m-menu .it:hover,.m-menu .it.h{background:var(--hov)}
+.m-menu .it kbd{margin-left:auto;font:12px var(--font-mono);color:var(--aui-muted)}
+.m-menu .it.del{color:var(--aui-danger)}
+.m-menu hr{border:0;border-top:1px solid var(--aui-border);margin:4px 0}
+.m-k{width:min(560px,100%);background:var(--aui-overlay);border:1px solid var(--aui-border);border-radius:var(--rad-xl);box-shadow:var(--aui-shadow-card);overflow:hidden}
+.m-k .q{padding:14px 16px;border-bottom:1px solid var(--aui-border);font-size:15px}
+.m-k .g{font-size:12px;color:var(--aui-muted);padding:10px 16px 4px}
+.m-k .it{display:flex;gap:10px;align-items:center;min-height:40px;padding:0 16px}.m-k .it.h{background:var(--hov)}
+.m-k .it small{margin-left:auto;color:var(--aui-muted);font-size:12px}
+.m-k mark{background:var(--warnbg);color:inherit;border-radius:3px}
+.m-phone{width:300px;height:420px;border-radius:30px;border:1px solid var(--aui-border);background:var(--main);position:relative;overflow:hidden}
+.m-sheet{position:absolute;left:0;right:0;bottom:0;background:var(--aui-overlay);border-radius:20px 20px 0 0;box-shadow:0 -12px 30px -18px rgba(0,0,0,.4);padding:8px 18px 22px;display:flex;flex-direction:column;gap:10px}
+.m-grab{width:36px;height:4px;border-radius:9px;background:var(--aui-border-strong);margin:0 auto 4px}
+.m-toast{display:inline-flex;gap:10px;align-items:center;min-height:44px;padding:0 8px 0 14px;border-radius:var(--rad-lg);background:var(--aui-primary);color:var(--aui-on-primary);box-shadow:var(--aui-shadow-card);font-size:13.5px}
+.m-toast .m-btn{background:transparent;border-color:transparent;color:inherit;text-decoration:underline}
+.m-banner{display:flex;gap:10px;align-items:center;padding:10px 14px;border-radius:var(--rad-lg);font-size:13.5px;background:var(--warnbg);color:var(--aui-ink);max-width:640px}
+.m-banner.bad{background:var(--errbg)}.m-banner.info{background:var(--bluebg)}
+.m-banner .m-btn{margin-left:auto}
+.m-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;max-width:340px;padding:28px 16px}
+.m-empty h3{margin:0;font-size:17px;font-weight:600}.m-empty p{margin:0;color:var(--aui-muted);font-size:13.5px}
+.m-skel{border-radius:var(--rad);background:linear-gradient(90deg,var(--aui-subtle) 25%,var(--hov) 50%,var(--aui-subtle) 75%);background-size:200% 100%;animation:m-load 1.6s linear infinite}
+
+@keyframes m-spin{to{transform:rotate(360deg)}}
+@keyframes m-pulse{0%,100%{opacity:1}50%{opacity:.35}}
+@keyframes m-shim{0%{background-position:100% 0}100%{background-position:-100% 0}}
+@keyframes m-load{0%{background-position:100% 0}100%{background-position:-100% 0}}
+@keyframes m-type{0%,100%{transform:translateY(0)}50%{transform:translateY(4px)}}
+@keyframes m-upL{0%,100%{transform:translateY(240px)}35%,70%{transform:translateY(0) rotate(8deg)}}
+@keyframes m-upR{0%,100%{transform:translateY(240px)}35%,70%{transform:translateY(0) rotate(-8deg)}}
+@keyframes m-wave{0%,100%{transform:translateY(240px)}20%{transform:translateY(0) rotate(-6deg)}40%{transform:translateY(0) rotate(8deg)}60%{transform:translateY(0) rotate(-8deg)}80%{transform:translateY(0) rotate(4deg)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.m-working{color:var(--aui-muted);background:none}}

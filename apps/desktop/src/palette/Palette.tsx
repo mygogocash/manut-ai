@@ -14,8 +14,8 @@ import { getStore, selectSidebarBots, useStore } from "../state/store";
 import { homeBot } from "../sidebar/menu";
 import { peopleOffered } from "../pages/PeoplePane";
 import { consentOffered } from "../pages/ConsentPane";
-import { historyDays } from "../pages/HistoryPage";
 import { useJobList } from "../pages/RecentWork";
+import { useRowMarks } from "../sidebar/rows";
 import { openNewSessionMenu } from "../sessions/newMenu";
 import { closePalette, usePaletteOpen, usePaletteMode } from "./state";
 import { useLeaving } from "../ui/leave";
@@ -24,10 +24,14 @@ import { standingOf } from "../workflows/allow";
 import { useWorkflowSettings } from "../workflows/settings";
 import { usePlaces } from "./places";
 import { useEditorChoice } from "../code/editor";
+import { markWords } from "../code/laneMark";
 import { getHost } from "../sessions/host";
 import { keyResult } from "./filter";
-import { buildGroups, flat, type Group } from "./groups";
-import type { PaletteCtx, Row } from "./registry";
+import { chatRows } from "./chats";
+import { buildGroups, flat, noneWords, resultCount, type Group } from "./groups";
+import { HOME_BOX } from "../pages/home";
+import { moreRoutes, type PaletteCtx, type Row } from "./registry";
+import { helpedShop } from "../lib/shops";
 import { Icon } from "../ui/icons";
 import { AgentIcon } from "../ui/AgentIcon";
 import { LaneDot } from "../code/LaneDot";
@@ -37,6 +41,7 @@ import { isMacHere } from "../app/keys";
 import { toggleSide } from "../sidebar/sideState";
 import { openKeySheet } from "../keysheet/state";
 import { laneRowsFrom, openLane, openLaneView, paneInMain, useLaneStores } from "../code/Lanes";
+import { useCodeView } from "../code/codeView";
 import { openLaneSwitcher } from "../code/switcherState";
 import { currentRow } from "../sidebar/menu";
 import { returnLaneToMain } from "../windows/display";
@@ -78,6 +83,7 @@ export function PaletteView(p: PaletteViewProps) {
   const mac = isMacHere();
   const searchKey = keyShown(keys, p.mode === "files" ? "quick-open" : "search", mac);
   const total = flat(p.groups).length;
+  const results = resultCount(p.groups);
   // where the pointer was at its last move over the list (none yet: the first move only notes it)
   const pointer = useRef<{ x: number; y: number } | null>(null);
   return (
@@ -111,6 +117,11 @@ export function PaletteView(p: PaletteViewProps) {
           Esc
         </span>
         </div>
+        {/* How many results there are, said to a screen reader as the list changes under what is typed (chat.md: “12 results”);
+            when there are none, the status line under the field says so instead. */}
+        <span className="vh" role="status" aria-live="polite" data-testid="palette-count">
+          {p.query.trim() && results > 0 ? t(results === 1 ? "pal.count1" : "pal.count", { n: results }) : ""}
+        </span>
         {p.status && <p className="pal-none" role="status" data-testid="palette-status">{p.status}</p>}
         <ul className="pal-list" id={LIST_ID} role="listbox" aria-label={t(p.mode === "files" ? "files.quickOpen" : "pal.title")} data-testid="palette-list">
           {p.groups.map((g) => (
@@ -142,7 +153,7 @@ export function PaletteView(p: PaletteViewProps) {
                     >
                       {r.lane ? <LaneDot mark={r.lane} testId="palette-lane-mark" /> : r.mark ? <AgentIcon id={r.mark.id} title={r.mark.title} size={16} /> : <Icon name={r.icon ?? g.icon} />}
                       <span className="pal-n">{r.label}</span>
-                      {r.lane && <span className="vh">{`, ${t(r.lane.words)}`}</span>}
+                      {r.lane && <span className="vh">{`, ${markWords(r.lane)}`}</span>}
                       {r.hint && <span className="pal-sub">{r.hint}</span>}
                       {shown && <KeyCaps shown={shown} />}
                     </li>
@@ -187,9 +198,12 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   const display = useDisplayState();
   const away = display.away;
   const windowOn = useSecondWindowOn();
+  const codeView = useCodeView();
   const files = useFiles(places.laneFiles?.dir ?? null, "", mode === "files");
-  const editor = useEditorChoice(getHost());
+  const editor = useEditorChoice(getHost(), places.editorSession?.folder ?? places.editorProject?.folder);
   const { jobs } = useJobList();
+  // what the person put away (item 76): an archived chat is left out of Recent and of what is found (chats.ts)
+  const marks = useRowMarks();
   const wf = useWorkflows();
   const wfOn = useWorkflowSettings().on;
   const [query, setQuery] = useState("");
@@ -198,11 +212,11 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   useEffect(() => input.current?.focus(), []);
 
   const scripts = useScripts();
-  const groups = useMemo(() => {
+  const { groups, searched } = useMemo((): { groups: Group[]; searched: number } => {
     if (mode === "files") {
       const place = places.laneFiles;
       const paths = rankFiles(files.files?.paths ?? [], query, files.recent).slice(0, 100);
-      return [{ key: "files" as const, heading: "lane.pane.files" as const, icon: "code" as const, rows: paths.map((path) => ({ id: `file:${path}`, label: path, run: () => place?.open(path) })) }];
+      return { groups: [{ key: "files" as const, heading: "lane.pane.files" as const, icon: "code" as const, rows: paths.map((path) => ({ id: `file:${path}`, label: path, run: () => place?.open(path) })) }], searched: 0 };
     }
     const listed = selectSidebarBots(s);
     const lead = homeBot(s.bots, listed.map((b) => b.name));
@@ -221,7 +235,8 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       editor,
       lanes: { codeMode: currentRow(s.ui, s.selectedBot) === "code", current: inView, rows: laneRows, open: openLane },
       // the lane in view, its pane on Diff, Preview or Tests: the chip's press, while the pane is beside its chat in this window (item 249)
-      lanePane: inView && laneRows.some((r) => r.id === inView) && paneInMain(laneStores.ss.list.find((r) => r.id === inView), away && display.laneId === inView) ? { show: (view) => openLaneView(inView, view) } : null,
+      // and the view is the developer's, since the owner's view draws no pane (item 251b)
+      lanePane: inView && laneRows.some((r) => r.id === inView) && paneInMain(laneStores.ss.list.find((r) => r.id === inView), away && display.laneId === inView, codeView) ? { show: (view) => openLaneView(inView, view) } : null,
       // the lane that is open in its own window, while there is one: the same Return as its More menu's (item 163g)
       laneAway: away ? { back: () => void returnLaneToMain() } : null,
       // the lane in view, opened in its own window, only while the switch is on and no lane is away (item 163n)
@@ -248,14 +263,24 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
         s.openSettings("workflows");
         void getWorkflows().runNow(file);
       },
+      // a member found by name opens their main chat, as My team's list does (item 323)
+      openMember: (bot) => void s.selectBot(bot),
+      // More's Activity and Automations, as its menu opens them and to the same people: none to a helper
+      ...moreRoutes(!!helpedShop(s.shops), { activity: () => s.openActivity(), automations: () => s.openAutomations() }),
+      // nothing matched: Home's box takes the words, unsent, as a chip of Home's puts its words there. The person sends them from the
+      // box, and where they go is the box's mode's (home.ts `askRoute`): Home opens on Chat, which asks the lead in its main chat, the
+      // sidebar's Manut, and Make would start a thread with Kit. Only while the lead can take a new chat, as New chat with them is offered.
+      askManut: leadBot && leadBot.status !== "offline" && !leadBot.host ? (words) => {
+        s.openPage("home");
+        getStore().dispatch({ type: "ui.draft", bot: HOME_BOX, text: words });
+      } : undefined,
     };
-    // Read History's candidates, including previews, before the shared scorer matches and limits them.
-    const chats: Row[] = query.trim()
-      ? historyDays(s, "", Date.now(), jobs).flatMap((d) => d.rows).map((r) => ({ id: `chat:${r.key}`, label: r.title, hint: r.who, keywords: [r.who, r.preview ?? ""], run: r.open }))
-      : [];
-    return buildGroups(ctx, query, chats);
+    // History's candidates, newest first, including previews and without the archived chats (chats.ts): before anything is typed
+    // the newest are Recent, and typed, the shared scorer matches and limits them.
+    const chats = chatRows(s, jobs, marks, Date.now());
+    return { groups: buildGroups(ctx, query, chats), searched: chats.length };
     // the store's state is the whole of what these rows read
-  }, [s, places, editor, jobs, query, wf, wfOn, laneStores, mode, files, scripts, away, display.laneId, windowOn]);
+  }, [s, places, editor, jobs, marks, query, wf, wfOn, laneStores, mode, files, scripts, away, display.laneId, windowOn, codeView]);
   const rows = flat(groups);
   const at = Math.min(cursor, Math.max(0, rows.length - 1));
 
@@ -273,7 +298,12 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   return (
     <PaletteView
       mode={mode}
-      status={mode === "files" ? !places.laneFiles ? t("files.noLane") : files.failed ? t("files.unavailable") : files.reading ? t("files.loading") : files.files?.cut ? t("files.listCut") : undefined : undefined}
+      status={
+        mode === "files"
+          ? !places.laneFiles ? t("files.noLane") : files.failed ? t("files.unavailable") : files.reading ? t("files.loading") : files.files?.cut ? t("files.listCut") : undefined
+          : // one sentence with what was searched, over the way forward (chat.md "Search everything": "Nothing found")
+            query.trim() && resultCount(groups) === 0 ? noneWords(query.trim(), searched) : undefined
+      }
       query={query}
       onQuery={(q) => {
         setQuery(q);

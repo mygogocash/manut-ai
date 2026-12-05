@@ -1,0 +1,61 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.9.6, pytest-8.4.2, pluggy-1.6.0
+rootdir: /work/shop
+plugins: anyio-4.12.1
+collected 5 items
+
+test_a.py FF.F                                                           [ 80%]
+test_b.py F                                                              [100%]
+
+=================================== FAILURES ===================================
+___________________________ TestPromptPay.test_locks ___________________________
+
+self = <test_a.TestPromptPay object at 0x10a4d80d0>
+
+    def test_locks(self):
+>       assert "59.00" == "590.00"
+E       AssertionError: assert '59.00' == '590.00'
+E         
+E         - 590.00
+E         ?   -
+E         + 59.00
+
+test_a.py:3: AssertionError
+___________________________ TestCheckout.test_locks ____________________________
+
+self = <test_a.TestCheckout object at 0x10a4d83d0>
+
+    def test_locks(self):
+>       assert [1, 2] == [1, 3]
+E       assert [1, 2] == [1, 3]
+E         
+E         At index 1 diff: 2 != 3
+E         Use -v to get more diff
+
+test_a.py:8: AssertionError
+__________________________________ test_same ___________________________________
+
+    def test_same():
+>       assert "a" == "b"
+E       AssertionError: assert 'a' == 'b'
+E         
+E         - b
+E         + a
+
+test_a.py:15: AssertionError
+__________________________________ test_same ___________________________________
+
+    def test_same():
+>       assert "c" == "d"
+E       AssertionError: assert 'c' == 'd'
+E         
+E         - d
+E         + c
+
+test_b.py:2: AssertionError
+=========================== short test summary info ============================
+FAILED test_a.py::TestPromptPay::test_locks - AssertionError: assert '59.00' ...
+FAILED test_a.py::TestCheckout::test_locks - assert [1, 2] == [1, 3]
+FAILED test_a.py::test_same - AssertionError: assert 'a' == 'b'
+FAILED test_b.py::test_same - AssertionError: assert 'c' == 'd'
+========================= 4 failed, 1 passed in 0.02s ==========================

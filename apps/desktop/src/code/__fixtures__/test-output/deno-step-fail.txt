@@ -1,0 +1,37 @@
+Check stepfail_test.ts
+running 1 test from ./stepfail_test.ts
+promptpay > steps that fail ...
+  builds the payload ... ok (0ms)
+  locks the amount into the QR ... FAILED (9ms)
+promptpay > steps that fail ... FAILED (due to 1 failed step) (9ms)
+
+ ERRORS 
+
+promptpay > steps that fail ... locks the amount into the QR => ./stepfail_test.ts:5:11
+error: AssertionError: Values are not equal.
+
+
+    [Diff] Actual / Expected
+
+
+-   59.00
++   590.00
+
+
+  throw new AssertionError(message);
+        ^
+    at assertEquals (https://jsr.io/@std/assert/1.0.19/equals.ts:67:9)
+    at file:///work/shop/stepfail_test.ts:6:5
+    at innerWrapped (ext:cli/40_test.js:300:11)
+    at exitSanitizer (ext:cli/40_test.js:201:33)
+    at Object.outerWrapped [as fn] (ext:cli/40_test.js:239:28)
+    at TestContext.step (ext:cli/40_test.js:855:37)
+    at file:///work/shop/stepfail_test.ts:5:11
+
+ FAILURES 
+
+promptpay > steps that fail ... locks the amount into the QR => ./stepfail_test.ts:5:11
+
+FAILED | 0 passed (1 step) | 1 failed (1 step) (10ms)
+
+error: Test failed

@@ -20,7 +20,7 @@ import { Fragment } from "react";
 import { dragRef } from "../chat/box/threadContext";
 import { getCodeProject, useCodeProject } from "../code/codeProject";
 import { LaneDot } from "../code/LaneDot";
-import { finishedWords, laneMarkOf } from "../code/laneMark";
+import { finishedWords, laneMarkOf, markWords } from "../code/laneMark";
 import { laneKey, LaneMore, laneStoresNow, useLaneStores } from "../code/Lanes";
 import { t } from "../i18n";
 import { Icon } from "../ui/icons";
@@ -48,8 +48,8 @@ export interface MenuLanesProps {
 function LaneMenuRow({ lane, open, onOpen, marks, now }: { lane: LaneGroup["lanes"][number] } & Pick<MenuLanesProps, "onOpen" | "marks"> & { open: boolean; now: number }) {
   const { row, place, helper } = lane;
   const mark = marks[laneKey(row)];
-  const lm = laneMarkOf(row.status, row.notLooked);
-  const words = t(lm.words);
+  const lm = laneMarkOf(row.status, row.notLooked, null, row.passed);
+  const words = markWords(lm);
   const why = place === "settled" ? settledWhy(mark) : null;
   const finished = finishedWords(lm.notLooked, row.finishedAt, now);
   return (

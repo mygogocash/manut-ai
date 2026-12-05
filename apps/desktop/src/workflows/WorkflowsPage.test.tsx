@@ -6,7 +6,7 @@ import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { readFolder } from "./file";
 import { WORKFLOW_DEFAULTS } from "./settings";
-import { askNewSecret, HandedSecrets, keptOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
+import { askNewSecret, HandedSecrets, HooksOnlySheet, keptOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
 import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
 import type { HookRoad } from "./hooks";
@@ -38,6 +38,8 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       waiting={[]}
       refused={{}}
       allowed={{}}
+      askAgain={false}
+      onAskedAgain={noop}
       agents={[{ id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" } as never]}
       now={NOW}
       onOn={noop}
@@ -62,6 +64,10 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       onHookNoteDone={noop}
       onCopy={noop}
       onOpenSharing={noop}
+      hooksOnly={false}
+      phonesOn={false}
+      onHooksOnly={noop}
+      onHooksOnlyOff={noop}
       {...over}
     />,
   );
@@ -213,6 +219,46 @@ describe("Settings › Workflows", () => {
     });
   });
 
+  // Item 235: the shell keeps the allowances now, and what the page kept in its web storage is dropped unread. The person is told
+  // once, above the list, why the workflows they allowed are not allowed yet, until they press OK.
+  describe("allowances kept by the shell (item 235)", () => {
+    const on = { ...WORKFLOW_DEFAULTS, on: true };
+    const card = (html: string) => html.slice(html.indexOf('data-file="nightly.json"'));
+
+    it("says once, above the list and naming no workflow, why the workflows allowed before wait to be allowed again", () => {
+      const html = draw({ settings: on, askAgain: true });
+      const notice = html.slice(html.indexOf('class="wf-again"'), html.indexOf('data-testid="workflow"'));
+      expect(words(notice)).toContain(
+        "Manut AI now keeps what you allow where only the app itself can write it. The workflows you allowed before are not allowed yet: read each one's steps under Steps and project, then allow it again.",
+      );
+      expect(notice).toContain('data-testid="workflows-ask-again-ok"');
+      expect(notice).toMatch(/role="status"/);
+      expect(words(notice)).not.toContain("Nightly tests");
+      // above every card, and gone once the person pressed OK
+      expect(html.indexOf('data-testid="workflows-ask-again"')).toBeLessThan(html.indexOf('data-testid="workflow"'));
+      expect(draw({ settings: on })).not.toContain("workflows-ask-again");
+      // each card says it is not allowed yet, as for a workflow never allowed
+      expect(words(card(html))).toContain("Not allowed to run yet. Read its steps under Steps and project, then allow it.");
+    });
+
+    it("says when the app could not save Allow or Stop allowing, and when a run's project folder was swapped for a link", () => {
+      expect(words(card(draw({ settings: on, refused: { "nightly.json": "unkept" } })))).toContain("The app could not save that. Try again.");
+      expect(words(card(draw({ settings: on, allowed, refused: { "nightly.json": "swapped" } })))).toContain(
+        "Its project folder was replaced by a link while its lane was being made, so nothing ran. Check that the folder is the one you allowed.",
+      );
+      expect(runLine(run({ state: "skipped", why: "swapped", reached: 0 }))).toContain("Skipped · Its project folder was replaced by a link while its lane was being made");
+    });
+
+    it("has its words in every language", () => {
+      for (const l of LANGS) {
+        setLang(l);
+        const text = words(draw({ settings: on, askAgain: true, refused: { "nightly.json": "unkept" } }));
+        for (const k of ["wf.again", "wf.again.ok", "wf.refused.unkept"] as const) expect(text, `${l} ${k}`).toContain(words(t(k)));
+        expect(words(draw({ settings: on, allowed, refused: { "nightly.json": "swapped" } })), l).toContain(words(t("wf.why.swapped")));
+      }
+    });
+  });
+
   it("takes 0 to 500 skipped runs", () => {
     expect(keptOf("0")).toBe(0);
     expect(keptOf(" 500 ")).toBe(500);
@@ -260,9 +306,49 @@ describe("Settings › Workflows", () => {
       expect(card(html, "nightly.json")).not.toContain("workflow-hook");
     });
 
+    it("offers the link for webhooks only while it is down, under a sheet of its own, and says when it is on (item 274)", () => {
+      const pr = (over: Partial<WorkflowsViewProps>) => card(draw({ files: hookFiles, allowed: allowedHooks, ...over }), "pr.json");
+      // down with neither switch on: both ways are offered, and nothing is turned on by the card's drawing
+      const down = pr({});
+      expect(down).toContain('data-testid="workflow-hook-only"');
+      expect(down).toContain('data-testid="workflow-hook-sharing"');
+      expect(down).not.toContain('data-testid="workflow-hook-only-sheet"');
+      expect(down).not.toContain('data-testid="workflow-hook-only-on"');
+      // on for webhooks only and up: no offer, the line says phones stay out, and it can be turned off from here
+      const on = pr({ hooksOnly: true, relayHooks: [] });
+      expect(on).not.toContain('data-testid="workflow-hook-only"');
+      expect(on).not.toContain('data-testid="workflow-hook-sharing"');
+      expect(words(on)).toContain("on for webhooks only. No phone can reach this Mac over it.");
+      expect(on).toContain('data-testid="workflow-hook-only-off"');
+      expect(on).not.toMatch(/disabled=""[^>]*data-testid="workflow-hook-make"/);
+      // on for webhooks only while the link is down: it says it tries again, and offers neither switch again
+      const waiting = pr({ hooksOnly: true });
+      expect(words(waiting)).toContain("The link for webhooks is not up just now.");
+      expect(waiting).not.toContain('data-testid="workflow-hook-only"');
+      expect(waiting).not.toContain('data-testid="workflow-hook-sharing"');
+    });
+
+    it("does not offer webhooks only while phone sharing is on, since accepting would change nothing (item 274b)", () => {
+      const html = card(draw({ files: hookFiles, allowed: allowedHooks, phonesOn: true }), "pr.json");
+      expect(html).not.toContain('data-testid="workflow-hook-only"');
+      expect(html).toContain('data-testid="workflow-hook-sharing"');
+    });
+
+    it("words the webhook-only sheet so it says no phone gets in, and turns on only at its own press (item 274)", () => {
+      const sheet = renderToString(<HooksOnlySheet onAccept={noop} onCancel={noop} />);
+      expect(words(sheet)).toContain("No phone can reach this Mac over it: none is let in, paired or told anything.");
+      expect(sheet).toContain('data-testid="workflow-hook-only-accept"');
+      expect(sheet).toContain('data-testid="workflow-hook-only-cancel"');
+      for (const l of LANGS) {
+        setLang(l);
+        expect(words(renderToString(<HooksOnlySheet onAccept={noop} onCancel={noop} />)), l).toContain(t("wf.hook.only.accept"));
+      }
+      setLang("en");
+    });
+
     it("can be given an address only once it is allowed, while the relay link is up and the server takes addresses", () => {
       const pr = (over: Partial<WorkflowsViewProps>) => card(draw({ files: hookFiles, ...over }), "pr.json");
-      expect(words(pr({ allowed: allowedHooks }))).toContain("turn on Reach this Mac from your phone in Sharing and access first");
+      expect(words(pr({ allowed: allowedHooks }))).toContain("Turn that link on for webhooks only, or turn on Reach this Mac from your phone in Sharing and access.");
       expect(pr({ allowed: allowedHooks })).toContain('data-testid="workflow-hook-sharing"');
       expect(pr({ allowed: allowedHooks })).toMatch(/disabled=""[^>]*data-testid="workflow-hook-make"/);
       expect(words(pr({ allowed: allowedHooks, relayHooks: null }))).toContain("This app's server does not take webhooks yet.");
