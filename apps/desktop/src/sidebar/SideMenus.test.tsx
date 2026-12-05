@@ -11,9 +11,10 @@ import { MORE_ICON, MoreMenu } from "./MoreMenu";
 import { PAGES } from "../settings/pages";
 import { startAt } from "./SidePop";
 import { WorkspaceMenu, workspaceInitial } from "./WorkspaceMenu";
+import { withoutTags } from "../withoutTags";
 
 const noop = () => {};
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/\s+/g, " ").trim();
 /** The test ids of a menu's items, in order. */
 const items = (html: string) => [...html.matchAll(/role="menuitem(?:radio)?"[^>]*data-testid="([^"]+)"/g)].map((m) => m[1]);
 

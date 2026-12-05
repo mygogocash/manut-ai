@@ -11,13 +11,14 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatOpen, openChat } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 /** Why the tests of a bot's row (its thread tree, its + and its row menu) are skipped: those left with the sidebar.
  *  BotRow.tsx and ThreadTree.tsx are no longer rendered. Threads are opened from the composer, listed on History and in
  *  the side menu's Recent list. */
 const NO_BOT_ROW = "a bot's row in the sidebar, with its thread tree, its + and its row menu, left with the sidebar (BotRow.tsx and ThreadTree.tsx are no longer rendered)";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
