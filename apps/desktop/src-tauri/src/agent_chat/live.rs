@@ -55,6 +55,20 @@ pub struct ChatSessions {
     /// The record of each chat a page that loads may take up again, and the page that listens to it (item 213, `adopt.rs`). Only
     /// a chat in `live` whose adapter says which asks it holds is here.
     pages: Mutex<HashMap<u32, super::adopt::Page>>,
+    /// The app's journal (item 217, `session_core/journal.rs`): every event of each chat the page started for a SESSIONS row,
+    /// and what the person sent it. None for Buddy's chats and in tests that do not ask for one.
+    journal: Mutex<Option<Arc<crate::session_core::journal::Journal>>>,
+    /// The SESSIONS id of each journalled chat, by chat id, so the person's own messages join its journal ([`ChatSessions::input`]).
+    journaled: Mutex<HashMap<u32, (String, super::adopt::Page)>>,
+    /// How many times main's page has begun loading another ([`ChatSessions::detach_pages`]). A chat that was starting when it
+    /// changed is attached to a channel of the page that went, and is detached as it is kept ([`ChatSessions::keep_page`]).
+    page_gen: AtomicU64,
+    /// tests: runs once between a chat's start and its record being kept, as a page that begins loading there would
+    #[cfg(test)]
+    pub(crate) in_start: Mutex<Option<Box<dyn Fn(&ChatSessions) + Send>>>,
+    /// tests: runs after an input was sent and before what the person sent is journalled, as a slow thread would pause there
+    #[cfg(test)]
+    pub(crate) after_input: Mutex<Option<Box<dyn Fn(&ChatSessions) + Send>>>,
     /// Every ask of a chat this process runs, an approval-core record decided once before its answer is delivered (item 216,
     /// `session_core/agent_asks.rs`). A chat's events reach it before any page hears them ([`ChatSessions::spawn`]).
     pub(super) asks: Arc<crate::session_core::agent_asks::AgentAsks>,
@@ -328,23 +342,29 @@ impl ChatSessions {
     #[allow(clippy::too_many_arguments)]
     pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
-        let page = super::adopt::Page::new(agent_id, session);
+        let gen = self.page_gen.load(Ordering::SeqCst);
+        let page = super::adopt::Page::new(agent_id, session).with_journal(self.journal());
         let started = self.start_lane_in(agent_id, cwd, resume, account_env, files, suggest, mode, fork, session, adopt_only, kept, page.recorder(sink));
-        self.keep_page(started, page)
+        self.keep_page(started, page, gen)
     }
 
     /// [`ChatSessions::start_lane_with`] for a test: a chat of `agent_id` with Settings › Providers' `mine`, recorded as the page's are.
     #[cfg(test)]
     pub(crate) fn start_recorded_mine<F>(&self, agent_id: &str, cwd: &Path, session: &str, mine: &crate::providers::Stored, bound: usize, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
-        let page = super::adopt::Page::bounded(agent_id, Some(session), bound);
+        let gen = self.page_gen.load(Ordering::SeqCst);
+        let page = super::adopt::Page::bounded(agent_id, Some(session), bound).with_journal(self.journal());
         let started = self.start_agent_fork_mine_in(agent_id, cwd, None, &[], None, false, None, false, mine, page.recorder(sink));
-        self.keep_page(started, page)
+        self.keep_page(started, page, gen)
     }
 
     /// Keep chat `started`'s record when a page may take it up again: it runs in this process (not in the terminal helper, which
     /// keeps its own) and its adapter says which asks it holds. Any other chat keeps nothing, and its events pass straight through.
-    fn keep_page(&self, started: Result<u32, String>, page: super::adopt::Page) -> Result<u32, String> {
+    fn keep_page(&self, started: Result<u32, String>, page: super::adopt::Page, gen: u64) -> Result<u32, String> {
+        #[cfg(test)]
+        if let Some(f) = self.in_start.lock().unwrap().take() {
+            f(self);
+        }
         let id = match started {
             Ok(id) => id,
             Err(e) => {
@@ -352,19 +372,70 @@ impl ChatSessions {
                 return Err(e);
             }
         };
+        if let (Some(_), Some(session)) = (self.journal(), page.session()) {
+            self.journaled.lock().unwrap().insert(id, (session, page.clone()));
+            // A reset or close that ran between the chat's spawn and this insert found no route to stop, and takes the chat out of
+            // `live` only after it stopped routes. Looked at after the insert, a chat that is no longer live is one nobody will
+            // close again, so its route closes here; one still live is closed by whichever close removes it ([`ChatSessions::close`]
+            // forgets the route again after it removed the chat).
+            // A chat lives in `live`, in `dsh` (DeepSeek Harness) or, on macOS, in `remote` (attached to the terminal helper);
+            // `close` removes it from whichever holds it, so all three count here (CodeRabbit on #419).
+            if !self.is_open(id) {
+                self.forget_journal(id);
+            }
+        }
         let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone());
         match adapter {
             Some(a) if a.lock().unwrap().adoptable() && page.session().is_some() => {
-                self.pages.lock().unwrap().insert(id, page);
+                // the insert and the generation check are one step under the `pages` lock. A page that began loading after this start
+                // began is one `detach_pages` may have missed: its channel is the outgoing page's, and the record must not keep it.
+                // Checked outside the lock, a reload could finish and another page adopt the chat in between, and detaching then
+                // would cut the adopter's channel (both records share one `Held`).
+                let mut pages = self.pages.lock().unwrap();
+                pages.insert(id, page.clone());
+                if self.page_gen.load(Ordering::SeqCst) != gen {
+                    page.detach();
+                }
             }
-            _ => page.pass_through(),
+            _ => {
+                page.pass_through();
+                if self.page_gen.load(Ordering::SeqCst) != gen {
+                    page.detach();
+                }
+            }
         }
         Ok(id)
+    }
+
+    /// Whether chat `id` is held by any store [`ChatSessions::close`] removes chats from.
+    fn is_open(&self, id: u32) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.remote.lock().unwrap().contains_key(&id) {
+            return true;
+        }
+        self.live.lock().unwrap().contains_key(&id) || self.dsh.lock().unwrap().contains_key(&id)
+    }
+
+    /// Chat `id` is closed: nothing more of it is journalled, an exit that arrives late included.
+    fn forget_journal(&self, id: u32) {
+        if let Some((_, page)) = self.journaled.lock().unwrap().remove(&id) {
+            page.stop_journal();
+        }
+    }
+
+    /// Keep every chat the page starts from now on in `journal` too (item 217). Set once, by the app's setup.
+    pub fn set_journal(&self, journal: Arc<crate::session_core::journal::Journal>) {
+        *self.journal.lock().unwrap() = Some(journal);
+    }
+
+    fn journal(&self) -> Option<Arc<crate::session_core::journal::Journal>> {
+        self.journal.lock().unwrap().clone()
     }
 
     /// Main's page began loading another (`PageLoadEvent::Started`): no chat sends to its channel any more, since a send to a page
     /// that is gone is lost and still answers `Ok`. Each chat goes on, and what it sends is recorded for the page that adopts it.
     pub fn detach_pages(&self) {
+        self.page_gen.fetch_add(1, Ordering::SeqCst);
         for page in self.pages.lock().unwrap().values() {
             page.detach();
         }
@@ -374,6 +445,18 @@ impl ChatSessions {
     #[cfg(test)]
     pub(crate) fn unacked_ends(&self, id: u32) -> usize {
         self.pages.lock().unwrap().get(&id).map(|p| p.unacked_ends()).unwrap_or(0)
+    }
+
+    /// How many chats have an open journal route (a test's look).
+    #[cfg(test)]
+    pub(crate) fn journal_routes(&self) -> usize {
+        self.journaled.lock().unwrap().len()
+    }
+
+    /// Whether chat `id`'s record has let some event go past its bound (a test's wait).
+    #[cfg(test)]
+    pub(crate) fn history_dropped(&self, id: u32) -> bool {
+        self.pages.lock().unwrap().get(&id).is_some_and(|p| p.dropped())
     }
 
     /// The chats a page that loads may take up again, with the SESSIONS id each was started for.
@@ -432,6 +515,7 @@ impl ChatSessions {
         let dsh: Vec<u32> = self.dsh.lock().unwrap().keys().copied().collect();
         let handles: Vec<_> = others.into_iter().chain(dsh).map(|id| {
             self.pages.lock().unwrap().remove(&id);
+            self.forget_journal(id);
             let live = self.live.lock().unwrap().remove(&id);
             let chat = self.dsh.lock().unwrap().remove(&id);
             thread::spawn(move || {
@@ -1106,6 +1190,33 @@ impl ChatSessions {
     /// ([`ChatSessions::answer`]) as one from this Mac's owner, so there is no way to an agent's ask but the one that settles
     /// once; the page sends its answers there itself (`core_answer`), with who decided and a command id of its own.
     pub fn input(&self, id: u32, input: Input) -> Result<(), String> {
+        // what the person sent joins the chat's journal (item 217) once the chat has taken it, since an agent's events never
+        // repeat the person's message and a journal without them could not draw the chat again
+        let sent = match &input {
+            // a steer is the person's message too: Claude takes it as a user message and Codex as `turn/steer`. One the chat refused
+            // never reaches the journal, since `taken` is checked below.
+            Input::Send { text, id: local, .. } | Input::Steer { text, id: local } => self.journaled.lock().unwrap().get(&id).map(|(_, page)| (page.journal_gate(), json!({"event": "user.message", "id": local, "text": text}))),
+            _ => None,
+        };
+        // The chat's journal gate is held from before the send until the message is journalled: what the agent says meanwhile is
+        // held back behind it (an answer to it can never come first), and a close meanwhile stops the append (a pruned row's
+        // file is never made again). The gate's lock is not held during the send itself, so the chat's sink cannot deadlock on it.
+        let (holding, message) = match sent {
+            Some((gate, message)) => (Some(gate.hold()), Some(message)),
+            None => (None, None),
+        };
+        let taken = self.input_now(id, input);
+        #[cfg(test)]
+        if let Some(f) = self.after_input.lock().unwrap().as_ref() {
+            f(self);
+        }
+        if let (Ok(()), Some(holding), Some(message)) = (&taken, holding, message) {
+            holding.taken(message);
+        }
+        taken
+    }
+
+    fn input_now(&self, id: u32, input: Input) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         if let Some(result) = self.remote_input(id, input.clone()) { return result; }
         let dsh = self.dsh.lock().unwrap().get(&id).cloned();
@@ -1162,20 +1273,38 @@ impl ChatSessions {
             let s = g.get(&id).ok_or("no such session")?;
             (s.adapter.clone(), s.stdin.clone(), s.sink.clone())
         };
-        let answer = matches!(input, Input::Approve { .. } | Input::Clarify { .. });
+        // A normal message settles a Codex question asked in an agent message (the adapter drops it), so a send is reconciled
+        // too: otherwise that question's card would stay in the record for good.
+        let answer = matches!(input, Input::Approve { .. } | Input::Clarify { .. } | Input::Send { .. });
         let page = if answer { self.pages.lock().unwrap().get(&id).cloned() } else { None };
+        let is_send = matches!(input, Input::Send { .. });
         let step = {
             let mut a = adapter.lock().unwrap();
             let step = a.on_input(input)?;
             // An answered ask is no longer one a page that loads must be put (item 213): the record lets its event go. The
             // record is pruned under the adapter's lock, the order an adoption takes them in, so an ask the agent emits
             // meanwhile is either in this snapshot or recorded after it, and never pruned unseen.
-            if let Some(p) = page {
+            if let Some(p) = &page {
                 p.keep_asks(&a.pending_requests());
             }
             step
         };
-        write_lines(&stdin, &step.write)?;
+        if let Err(e) = write_lines(&stdin, &step.write) {
+            // The agent never got a send that answered a question: the question is open again, on the page and in the record,
+            // since no reply will come to settle or reopen it.
+            if is_send {
+                let reopened = {
+                    let mut a = adapter.lock().unwrap();
+                    let reopened = a.input_unsent();
+                    if let Some(p) = &page {
+                        p.keep_asks(&a.pending_requests());
+                    }
+                    reopened
+                };
+                deliver(&sink, reopened.events);
+            }
+            return Err(e);
+        }
         deliver(&sink, step.events);
         Ok(())
     }
@@ -1183,12 +1312,17 @@ impl ChatSessions {
     /// Stop the program (stdin closed, then hang-up, then a hard kill after a grace period) and forget it.
     pub fn close_checked(&self, id: u32) -> Result<(), String> {
         #[cfg(target_os = "macos")]
-        if let Some(result) = self.checked_remote_close(id) { return result; }
+        if let Some(result) = self.checked_remote_close(id) {
+            // a closed chat journals nothing more, a late exit included; a refused close keeps recording
+            if result.is_ok() { self.forget_journal(id); }
+            return result;
+        }
         self.close(id);
         Ok(())
     }
 
     pub fn close(&self, id: u32) {
+        self.forget_journal(id);
         #[cfg(target_os = "macos")]
         if self.close_remote(id) { return; }
         if let Some(chat) = self.dsh.lock().unwrap().remove(&id) {
@@ -1196,6 +1330,9 @@ impl ChatSessions {
         }
         self.pages.lock().unwrap().remove(&id);
         let live = self.live.lock().unwrap().remove(&id);
+        // again, now the chat is out of `live`: a route registered since the first call is seen by [`ChatSessions::keep_page`]'s
+        // own check or by this one, never by neither
+        self.forget_journal(id);
         if let Some(s) = live {
             thread::spawn(move || stop(s, Duration::from_millis(1500)));
         }
@@ -1205,6 +1342,9 @@ impl ChatSessions {
         #[cfg(target_os = "macos")]
         self.close_remotes(false);
         self.pages.lock().unwrap().clear();
+        for (_, (_, page)) in self.journaled.lock().unwrap().drain() {
+            page.stop_journal();
+        }
         let all: Vec<ChatLive> = self.live.lock().unwrap().drain().map(|(_, s)| s).collect();
         let dsh: Vec<DshChat> = self.dsh.lock().unwrap().drain().map(|(_, c)| c).collect();
         let mut handles: Vec<_> = all.into_iter().map(|s| thread::spawn(move || stop(s, Duration::from_millis(400)))).collect();
