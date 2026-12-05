@@ -45,11 +45,38 @@ final class ApiRulesTests: XCTestCase {
     for path in [
       "/v1/web/../auth/session", "/v1/web/%2e%2e/admin", "/v1/web/%2E%2E/admin", "/v1/web//shops", "/v1/web/a%2fb",
       "/v1/web/shops#x", "/v1/web/sh ops", "/v1/web/shöps", "/v1/web/shops\n", "/v1/web/a\\b", "/v1/web/a@b",
+      // Every encoded dot, slash and backslash, in either case, and each % that is not a clean escape or is any escape.
+      "/v1/web/a%2Fb", "/v1/web/a%5cb", "/v1/web/a%5Cb", "/v1/web/%2e/shops", "/v1/web/a%2Eb", "/v1/web/a%252fb",
+      "/v1/web/a%255cb", "/v1/web/a%", "/v1/web/a%5", "/v1/web/a%zz", "/v1/web/a%5g", "/v1/web/a%20b", "/v1/web/100%",
+      "/v1/web/..%5cauth", "/v1/web/%5c%5cshops",
     ] {
       XCTAssertNil(ApiRules.check(method: "GET", path: path, body: nil), path)
+      XCTAssertNil(ApiRules.check(method: "POST", path: path, body: "{}"), path)
     }
+    // A query keeps its own rule: it may carry an escape, since it is not a path step.
+    XCTAssertNotNil(ApiRules.check(method: "GET", path: "/v1/web/approvals?shop=t_1&state=a%20b", body: nil))
     XCTAssertNotNil(ApiRules.check(method: "POST", path: "/v1/web/approvals/apv_01-x.y~z/decision", body: "{}"))
     XCTAssertNil(ApiRules.check(method: "GET", path: "/v1/web/" + String(repeating: "a", count: 2048), body: nil))
+  }
+
+  /// Every path the `/v1/web/*` tables of docs/pilot-api.md name (an id in a step is written as the plain id the API
+  /// mints), so the stricter path rule cannot refuse a route the web app uses.
+  func testEveryWebRouteTheDocsNameStillPasses() {
+    let id = "apv_01-x.y~z"
+    for path in [
+      "account/deletion", "approvals", "approvals/\(id)/decision", "approvals/\(id)/pass-on", "budget", "chat/messages",
+      "chat/threads", "chat/threads/removal", "chat/threads/removal/decision", "chat/threads/remove", "chat/threads/\(id)",
+      "consent/cloud", "google", "google/books", "google/connect", "google/disconnect", "memory", "memory/confirm",
+      "memory/correct", "memory/forget", "memory/remember", "memory/removal", "memory/removal/decision", "questions/answer",
+      "routines", "routines/allowance", "routines/allowance/revoke", "routines/pause", "routines/remove", "routines/resume",
+      "schedules", "shops", "shops/new", "shops/owner-code", "sign-in", "sign-out", "team/add", "team/pause", "team/removal",
+      "team/removal/decision", "team/remove", "team/resume", "tenant/export", "vault/outposts", "vault/outposts/remove",
+      "vault/outposts/rename", "vault/sign-ins", "vault/sign-ins/change", "vault/sign-ins/members",
+      "vault/sign-ins/password", "vault/sign-ins/remove", "vault/sign-ins/rename",
+    ] {
+      XCTAssertTrue(ApiRules.routeIsPlain("/v1/web/" + path), path)
+      XCTAssertNotNil(ApiRules.check(method: "POST", path: "/v1/web/" + path, body: "{}"), path)
+    }
   }
 
   func testAQueryOnlyOnAWebRead() {

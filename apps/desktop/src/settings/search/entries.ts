@@ -125,6 +125,13 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
     words: ["key.ownHint"],
     rows: () => shortcutRows(),
   },
+  // where Buddy's answers come from, and the person's own AI keys (item 304): the key rows are named by each provider, so only
+  // the page's own rows and words are searched
+  "ai": {
+    label: "bai.page",
+    words: ["bai.intro", "bai.keys", "bai.own", "bai.ownHint"],
+    rows: () => [{ title: "bai.road" }, { title: "bai.hosted", hint: "bai.hostedHint" }, { title: "bai.provider" }],
+  },
   voice: {
     label: "set.voice",
     words: ["voice.set.asks", "voice.set.read"],

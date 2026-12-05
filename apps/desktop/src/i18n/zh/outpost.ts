@@ -33,4 +33,5 @@ export const outpost: Record<keyof typeof en, string> = {
   "outpost.err.failed": "没有成功。请重试。",
   "outpost.err.left": "你已无法再进入这家店，所以没有添加这台 Mac。",
   "outpost.err.noShop": "你的账户还没有关联任何店铺，所以这台 Mac 没有可以工作的店铺。",
+  "outpost.err.tooManyOwn": "你已有 20 个前哨。请先删除一个不再使用的，再添加这台 Mac。",
 };

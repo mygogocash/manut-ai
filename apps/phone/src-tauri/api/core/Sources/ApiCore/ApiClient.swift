@@ -70,9 +70,8 @@ public final class ApiClient: NSObject, URLSessionDataDelegate, @unchecked Senda
   /// The page's `request`: an answer for any status, or why there is none.
   public func send(method: String, path: String, body: String?) async -> Result<ApiAnswer, ApiRefusal> {
     guard let origin, let checked = ApiRules.check(method: method, path: path, body: body) else { return .failure(.failed) }
-    let cookie = checked.web ? await jar.header() : nil
-    // Read with the cookies: a clear after this point makes the answer's cookies stale (see `CookieJar.generation`).
-    let generation = await jar.generation()
+    // Read together: a clear after this point makes the answer's cookies stale (see `CookieJar.generation`).
+    let (cookie, generation) = await jar.snapshot(web: checked.web)
     guard let request = ApiRules.urlRequest(checked, origin: origin, cookie: cookie) else { return .failure(.failed) }
     let (outcome, setCookie) = await withCheckedContinuation { continuation in
       start(request) { continuation.resume(returning: ($0, $1)) }

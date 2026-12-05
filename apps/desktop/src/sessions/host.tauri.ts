@@ -19,11 +19,13 @@ import { readInstallAsk, readInstallDone, readLinkRead, readSkillReads } from ".
 import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk, readTools, type MergeMark, type MergeMethod } from "../code/source";
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
+import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
+import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, JournalRead, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
 
 // ---- Tauri ----------------------------------------------------------------------------------
 
-export class TauriHost implements SessionHost, BuddyHost {
+export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   readonly kind = "tauri" as const;
   readonly turnFiles: TurnFilesHost = tauriTurnFiles(async () => (await this.core()).invoke);
   /** The shell's command bridge (a test stands in for it by overriding this). */
@@ -139,6 +141,33 @@ export class TauriHost implements SessionHost, BuddyHost {
     const { invoke } = await this.core();
     // as a session's file: the bytes raw, the name in a header
     return invoke<string>("buddy_file_save", data, { headers: { "x-name": encodeURIComponent(name) } });
+  }
+  // ---- Buddy through the person's own key (own_key.rs): the key goes to the shell once, and never comes back ------
+  async ownKeyStatus() {
+    const { invoke } = await this.core();
+    return invoke<Record<Provider, boolean>>("own_key_status");
+  }
+  async ownKeySave(provider: Provider, key: string) {
+    const { invoke } = await this.core();
+    await invoke("own_key_save", { provider, key });
+  }
+  async ownKeyClear(provider: Provider) {
+    const { invoke } = await this.core();
+    await invoke("own_key_clear", { provider });
+  }
+  async ownKeyTest(provider: Provider) {
+    const { invoke } = await this.core();
+    return invoke<KeyTest>("own_key_test", { provider });
+  }
+  async ownKeyChat(provider: Provider, system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void) {
+    const { invoke, Channel } = await this.core();
+    const ch = new Channel<KeyEvent>();
+    ch.onmessage = (ev) => onEvent(ev);
+    return invoke<number>("own_key_chat", { provider, system, lines, onEvent: ch });
+  }
+  async ownKeyStop(id: number) {
+    const { invoke } = await this.core();
+    await invoke("own_key_stop", { id });
   }
   async saveFile(session: string, name: string, data: Uint8Array) {
     const { invoke } = await this.core();
@@ -327,6 +356,12 @@ export class TauriHost implements SessionHost, BuddyHost {
   async projectNew(path: string) {
     const { invoke } = await this.core();
     const made = readMadeProject(await invoke<unknown>("project_new", { path }));
+    if (!made) throw new Error("unread");
+    return made;
+  }
+  async projectClone(url: string, path: string) {
+    const { invoke } = await this.core();
+    const made = readMadeProject(await invoke<unknown>("project_clone", { url, path }));
     if (!made) throw new Error("unread");
     return made;
   }
