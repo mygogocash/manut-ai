@@ -1,0 +1,317 @@
+import { runInDurableObject } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { maxDailySatang, SUMMARY_MAX_INPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, summaryRequest, type SummaryOutcome }
+  from "../src/daily-summary";
+import { bangkokMonth, estimateInputTokens } from "../src/model-price";
+import { ProviderError, type ChatRequest, type ModelProvider } from "../src/model-provider";
+import { nextFire, summaryDay, type ScheduleObject } from "../src/schedule-object";
+import { scheduleStub, tenantCall } from "../src/tenant-data";
+import { MAX_SUMMARY_CHARS, UPDATE_KINDS, type UpdatePost } from "../src/update-store";
+import { tenantSession } from "./authenticated-fixtures";
+import { admin, asSession, bindings, joinHelper, setFlags, setupShop, stubLine, type Shop } from "./people-fixtures";
+
+// Item 333b, in real workerd: Manut's daily summary. Off by default, and nothing runs or is spent while it is; on, the shop's
+// schedule object runs it at most once a day at the owner's hour, through the model gateway chat uses, from the day's feed
+// posts as counts; a budget at its limit, consent or Manut's AI switch off, a refused or failed call, or a day with no posts
+// writes nothing and spends nothing more; the text is masked and capped; only the owner reads or sets the switch; and the
+// export and every wipe cover its record.
+
+const enc = encodeURIComponent;
+const ZONE = "Asia/Bangkok";
+const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
+const DAY_MS = 24 * 3600 * 1000;
+/// A GitHub token of the shape the app's one masker always hides.
+const KEY = `ghp_${"A1b2C3d4E5".repeat(3)}abcdef`;
+
+beforeEach(async () => {
+  expect((await setFlags({ buddyChat: true, officeInbound: true, officeCloud: true, officeExternalWrites: true })).status)
+    .toBe(200);
+  stubLine((impl) => vi.spyOn(globalThis, "fetch").mockImplementation(impl));
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+type View = { on: boolean; hour: number; minute: number; timeZone: string; language: string; updatedAt: string | null;
+  maxDailySatang: number | null };
+
+/// A provider that keeps every request and answers `answer`, or fails as the provider can.
+function provider(answer: string | "fail" = "A calm day: the team finished two jobs."): { requests: ChatRequest[]; provider: ModelProvider } {
+  const requests: ChatRequest[] = [];
+  return { requests, provider: { id: "summary-test", missing: null, async complete(request) {
+    requests.push(structuredClone(request));
+    if (answer === "fail") throw new ProviderError({ status: 503, retryable: true, upstreamStatus: 529 });
+    return { text: answer, stopReason: "end_turn", usage: { inputTokens: 300, outputTokens: 40 } };
+  } } };
+}
+
+async function ownedShop(): Promise<{ shop: Shop; owner: { authorization: string } }> {
+  const shop = await setupShop(`Summary shop ${crypto.randomUUID().slice(0, 8)}`);
+  return { shop, owner: await tenantSession(shop.tenant) };
+}
+
+const read = (headers: { authorization?: string }) => asSession<View>(headers, "GET", "/v1/feed/summary");
+const set = (headers: { authorization?: string }, body: unknown) => asSession<View>(headers, "POST", "/v1/feed/summary", body);
+
+/// A job's end, posted to the feed at `at` as the job's run posts it.
+async function jobDone(tenant: string, at: number): Promise<void> {
+  const taskId = `worker-task-${crypto.randomUUID()}`;
+  const response = await tenantCall(bindings, tenant, "/updates/post", { method: "POST",
+    headers: { "content-type": "application/json", "x-updates": "1" },
+    body: JSON.stringify({ tenant, kind: "job.done", member: "ton", at, opens: { task: taskId }, params: { taskId } }) });
+  expect(await response.json()).toEqual({ posted: true });
+}
+
+/// Every post the shop keeps, newest first.
+async function posts(tenant: string): Promise<UpdatePost[]> {
+  const response = await tenantCall(bindings, tenant, `/updates/export?tenant=${enc(tenant)}`);
+  return ((await response.json()) as { posts: UpdatePost[] }).posts;
+}
+
+/// The schedule object's sweep of the summary at `nowMs`, as its alarm runs it at the current time.
+async function sweep(tenant: string, nowMs: number, model?: ModelProvider): Promise<SummaryOutcome | "missed" | null> {
+  return runInDurableObject(scheduleStub(bindings, tenant), (instance: ScheduleObject) =>
+    instance.summarySweep(nowMs, model ? { provider: model } : {}));
+}
+
+/// The summary's clock as the schedule object keeps it, or undefined.
+async function clockOf(tenant: string): Promise<{ hour: number; minute: number; createdAt: string } | undefined> {
+  return runInDurableObject(scheduleStub(bindings, tenant), async (_instance, state) => state.storage.get("sumclock"));
+}
+
+/// Moves the clock's making back ten days, so a test can run days before today as the clock would have.
+async function clockMadeEarlier(tenant: string): Promise<void> {
+  await runInDurableObject(scheduleStub(bindings, tenant), async (_instance, state) => {
+    const clock = await state.storage.get<Record<string, unknown>>("sumclock");
+    await state.storage.put("sumclock", { ...clock, createdAt: new Date(Date.now() - 10 * DAY_MS).toISOString() });
+  });
+}
+
+/// The latest 08:00 in Bangkok at or before now: a moment the clock is due.
+function lastEight(): number {
+  return nextFire(8, 0, EVERY_DAY, ZONE, Date.now() - DAY_MS)!;
+}
+
+/// The owner turns the summary on, and the day before `instant` has a job's end in it.
+async function summaryOn(instant = lastEight()): Promise<{ shop: Shop; owner: { authorization: string }; instant: number }> {
+  const { shop, owner } = await ownedShop();
+  expect((await set(owner, { on: true })).status).toBe(200);
+  await clockMadeEarlier(shop.tenant);
+  await jobDone(shop.tenant, summaryDay(ZONE, instant).fromMs + 3 * 3600 * 1000);
+  return { shop, owner, instant };
+}
+
+describe("the switch", () => {
+  it("is off by default, at 08:00 in the shop's zone, and says the most a day can cost", async () => {
+    const { shop, owner } = await ownedShop();
+    const view = await read(owner);
+    expect(view).toEqual({ status: 200, body: { on: false, hour: 8, minute: 0, timeZone: ZONE, language: "en", updatedAt: null,
+      maxDailySatang: maxDailySatang(bindings) } });
+    expect(view.body.maxDailySatang).toBeGreaterThan(0);
+    expect(await clockOf(shop.tenant)).toBeUndefined();
+  });
+
+  it("keeps the owner's hour and language, and a clock at that hour while it is on", async () => {
+    const { shop, owner } = await ownedShop();
+    const on = await set(owner, { on: true, hour: 19, minute: 30, language: "ja" });
+    expect(on.status).toBe(200);
+    expect(on.body).toMatchObject({ on: true, hour: 19, minute: 30, language: "ja", timeZone: ZONE });
+    expect((await read(owner)).body).toMatchObject({ on: true, hour: 19, minute: 30 });
+    expect(await clockOf(shop.tenant)).toMatchObject({ hour: 19, minute: 30 });
+    const off = await set(owner, { on: false });
+    expect(off.body).toMatchObject({ on: false, hour: 19, minute: 30 });
+    expect(await clockOf(shop.tenant)).toBeUndefined();
+  });
+
+  it("refuses a body that is not the switch's, before anything is written", async () => {
+    const { owner } = await ownedShop();
+    for (const body of [{}, { on: "yes" }, { on: true, hour: 24 }, { on: true, minute: 10 }, { on: true, language: "fr" },
+      { on: true, timeZone: "Mars/Olympus" }, { on: true, tenant: "other" }, [true]]) {
+      expect(await set(owner, body)).toEqual({ status: 400, body: { error: "invalid_request" } });
+    }
+    expect((await read(owner)).body.on).toBe(false);
+  });
+
+  it("is the owner's alone: a helper can neither read nor set it, nor see a summary in the feed", async () => {
+    const { shop, owner, instant } = await summaryOn();
+    const helper = await joinHelper(shop);
+    expect(await read(helper.headers)).toEqual({ status: 403, body: { error: "owner_only" } });
+    expect(await set(helper.headers, { on: false })).toEqual({ status: 403, body: { error: "owner_only" } });
+    expect((await read(owner)).body.on).toBe(true);
+    expect(await sweep(shop.tenant, instant + 60_000, provider().provider)).toBe("posted");
+    const helperFeed = await asSession<{ posts: UpdatePost[] }>(helper.headers, "GET", "/v1/feed");
+    expect(helperFeed.body.posts.filter((post) => post.kind === "summary")).toEqual([]);
+    const ownerFeed = await asSession<{ posts: UpdatePost[] }>(owner, "GET", "/v1/feed");
+    expect(ownerFeed.body.posts.filter((post) => post.kind === "summary")).toHaveLength(1);
+  });
+
+  it("goes out with the shop's export, and is gone after its wipe, the clock with it", async () => {
+    const { shop, owner } = await ownedShop();
+    await set(owner, { on: true, hour: 7, minute: 45 });
+    const whole = await admin<{ dailySummary: View }>("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`);
+    expect(whole.status).toBe(200);
+    expect(whole.body.dailySummary).toMatchObject({ on: true, hour: 7, minute: 45 });
+    const wiped = await tenantCall(bindings, shop.tenant, "/tenant-wipe", { method: "POST",
+      headers: { "content-type": "application/json", "x-wipe": "1" }, body: JSON.stringify({ tenant: shop.tenant }) });
+    expect(wiped.status).toBe(200);
+    const after = await tenantCall(bindings, shop.tenant, `/summary?tenant=${enc(shop.tenant)}`);
+    expect(await after.json()).toMatchObject({ on: false, updatedAt: null });
+    const clockWipe = await scheduleStub(bindings, shop.tenant).fetch(new Request("https://schedules/tenant-wipe", {
+      method: "POST", headers: { "content-type": "application/json", "x-wipe": "1" }, body: JSON.stringify({ tenant: shop.tenant }) }));
+    expect(clockWipe.status).toBe(200);
+    expect(await clockOf(shop.tenant)).toBeUndefined();
+  });
+
+  it("is reached only through the Worker: the stores refuse a write without its header", async () => {
+    const { shop } = await ownedShop();
+    const tenantWrite = await tenantCall(bindings, shop.tenant, "/summary", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenant: shop.tenant, on: true, hour: 8, minute: 0, timeZone: ZONE, language: "en" }) });
+    expect(tenantWrite.status).toBe(403);
+    const clockWrite = await scheduleStub(bindings, shop.tenant).fetch(new Request("https://schedules/summary-clock", {
+      method: "POST", headers: { "content-type": "application/json", "x-tenant": shop.tenant },
+      body: JSON.stringify({ hour: 8, minute: 0, timeZone: ZONE }) }));
+    expect(clockWrite.status).toBe(403);
+  });
+});
+
+describe("the daily run", () => {
+  it("runs nothing and spends nothing while the switch is off", async () => {
+    const { shop } = await ownedShop();
+    await jobDone(shop.tenant, Date.now() - DAY_MS);
+    const model = provider();
+    expect(await sweep(shop.tenant, lastEight() + 60_000, model.provider)).toBeNull();
+    expect(model.requests).toEqual([]);
+    expect((await posts(shop.tenant)).map((post) => post.kind)).toEqual(["job.done"]);
+  });
+
+  it("makes exactly one call a day at the hour, from counts only, and posts one summary", async () => {
+    const { shop, instant } = await summaryOn();
+    const model = provider();
+    expect(await sweep(shop.tenant, instant - 60_000, model.provider)).not.toBe("posted");
+    const before = model.requests.length;
+    expect(await sweep(shop.tenant, instant + 60_000, model.provider)).toBe("posted");
+    expect(await sweep(shop.tenant, instant + 60_000, model.provider)).toBeNull();
+    expect(await sweep(shop.tenant, instant + 10 * 60_000, model.provider)).toBeNull();
+    expect(model.requests.length - before).toBe(1);
+    const sent = model.requests.at(-1)!;
+    expect(sent.maxOutputTokens).toBe(SUMMARY_MAX_OUTPUT_TOKENS);
+    // The job's own id is in its post, and never in what the model is sent: only the count.
+    const words = JSON.stringify(sent);
+    expect(words).toContain("jobs the team finished: 1");
+    expect(words).not.toContain("worker-task-");
+    const day = summaryDay(ZONE, instant).day;
+    const summaries = (await posts(shop.tenant)).filter((post) => post.kind === "summary");
+    expect(summaries).toEqual([expect.objectContaining({ kind: "summary", member: "manut", params: { day },
+      text: "A calm day: the team finished two jobs.", opens: { page: "team" } })]);
+    const usage = await admin<{ counts: { ok: number } }>("GET", `/v1/admin/model/usage?tenant=${enc(shop.tenant)}`);
+    expect(usage.body.counts.ok).toBe(1);
+  });
+
+  it("writes nothing and calls nothing for a day with no posts", async () => {
+    const { shop, owner } = await ownedShop();
+    await set(owner, { on: true });
+    await clockMadeEarlier(shop.tenant);
+    const model = provider();
+    expect(await sweep(shop.tenant, lastEight() + 60_000, model.provider)).toBe("no_posts");
+    expect(model.requests).toEqual([]);
+    expect(await posts(shop.tenant)).toEqual([]);
+  });
+
+  it("calls nothing with the budget at its limit, and says so once a month", async () => {
+    // Two days of the same Bangkok month, both before today's run.
+    const eight = lastEight();
+    const k = [1, 2, 3].find((n) => bangkokMonth(eight - n * DAY_MS) === bangkokMonth(eight - (n + 1) * DAY_MS))!;
+    const first = eight - (k + 1) * DAY_MS;
+    const second = eight - k * DAY_MS;
+    const { shop } = await summaryOn(first);
+    await jobDone(shop.tenant, summaryDay(ZONE, second).fromMs + 3600 * 1000);
+    expect((await admin("PUT", "/v1/admin/model/cap", { tenant: shop.tenant, capSatang: 0 })).status).toBe(200);
+    const model = provider();
+    expect(await sweep(shop.tenant, first + 60_000, model.provider)).toBe("budget");
+    expect(await sweep(shop.tenant, second + 60_000, model.provider)).toBe("budget");
+    expect(model.requests).toEqual([]);
+    const skipped = (await posts(shop.tenant)).filter((post) => post.kind.startsWith("summary"));
+    expect(skipped).toEqual([expect.objectContaining({ kind: "summary.skipped", params: { reason: "budget_used",
+      month: expect.stringMatching(/^\d{4}-\d{2}$/) }, opens: { page: "budget" } })]);
+    expect(skipped[0]).not.toHaveProperty("text");
+    const usage = await admin<{ counts: Record<string, number> }>("GET", `/v1/admin/model/usage?tenant=${enc(shop.tenant)}`);
+    expect(usage.body.counts).toEqual({ ok: 0, failed: 0, unreadable: 0, abandoned: 0, refused: 0 });
+  });
+
+  it("calls nothing without the shop's consent", async () => {
+    const { shop, instant } = await summaryOn();
+    expect((await tenantCall(bindings, shop.tenant, "/consent", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenant: shop.tenant, cloudWork: false }) })).status).toBe(200);
+    const model = provider();
+    expect(await sweep(shop.tenant, instant + 60_000, model.provider)).toBe("no_consent");
+    expect(model.requests).toEqual([]);
+  });
+
+  it("calls nothing with Manut's AI switch off", async () => {
+    const { shop, instant } = await summaryOn();
+    expect((await setFlags({ buddyChat: false })).status).toBe(200);
+    const model = provider();
+    expect(await sweep(shop.tenant, instant + 60_000, model.provider)).toBe("ai_off");
+    expect(model.requests).toEqual([]);
+  });
+
+  it("posts nothing when the call fails, and does not try the day again", async () => {
+    const { shop, instant } = await summaryOn();
+    const failing = provider("fail");
+    expect(await sweep(shop.tenant, instant + 60_000, failing.provider)).toBe("failed");
+    expect(failing.requests).toHaveLength(1);
+    const working = provider();
+    expect(await sweep(shop.tenant, instant + 2 * 60_000, working.provider)).toBeNull();
+    expect(working.requests).toEqual([]);
+    expect((await posts(shop.tenant)).filter((post) => post.kind.startsWith("summary"))).toEqual([]);
+  });
+
+  it("masks the summary's words and caps their length", async () => {
+    const { shop, instant } = await summaryOn();
+    const model = provider(`Your key ${KEY} came up. ${"All good. ".repeat(200)}`);
+    expect(await sweep(shop.tenant, instant + 60_000, model.provider)).toBe("posted");
+    const [summary] = (await posts(shop.tenant)).filter((post) => post.kind === "summary");
+    expect(summary!.text).not.toContain(KEY);
+    expect(summary!.text).toContain("Your key");
+    expect([...summary!.text!].length).toBeLessThanOrEqual(MAX_SUMMARY_CHARS);
+  });
+
+  it("stops at the next run once turned off, even when the clock was not told", async () => {
+    const { shop, owner, instant } = await summaryOn();
+    // The switch is written off as the route writes it, and the clock is left behind.
+    const off = await tenantCall(bindings, shop.tenant, "/summary", { method: "POST",
+      headers: { "content-type": "application/json", "x-summary": "1" },
+      body: JSON.stringify({ tenant: shop.tenant, on: false, hour: 8, minute: 0, timeZone: ZONE, language: "en" }) });
+    expect(off.status).toBe(200);
+    expect(await clockOf(shop.tenant)).toBeDefined();
+    const model = provider();
+    expect(await sweep(shop.tenant, instant + 60_000, model.provider)).toBe("off");
+    expect(model.requests).toEqual([]);
+    expect(await clockOf(shop.tenant)).toBeUndefined();
+    expect((await read(owner)).body.on).toBe(false);
+  });
+
+  it("records a day it woke too late for as missed, and calls nothing", async () => {
+    const { shop, instant } = await summaryOn();
+    const model = provider();
+    expect(await sweep(shop.tenant, instant + 20 * 60_000, model.provider)).toBe("missed");
+    expect(model.requests).toEqual([]);
+  });
+});
+
+describe("the call's size", () => {
+  it("never sends more than the input the daily cost is worked out from", () => {
+    const counts = Object.fromEntries(UPDATE_KINDS.filter((kind) => !kind.startsWith("summary")).map((kind) => [kind, 999_999_999]));
+    for (const language of ["en", "ja", "ko", "zh", "th"] as const) {
+      expect(estimateInputTokens(summaryRequest(counts, "2026-12-04", language))).toBeLessThanOrEqual(SUMMARY_MAX_INPUT_TOKENS);
+    }
+  });
+
+  it("tells a day in the shop's zone, from its midnight to the next", () => {
+    const instant = Date.UTC(2026, 11, 5, 1, 0, 0); // 08:00 on 5 December in Bangkok
+    expect(summaryDay(ZONE, instant)).toEqual({ fromMs: Date.UTC(2026, 11, 3, 17, 0, 0), toMs: Date.UTC(2026, 11, 4, 17, 0, 0),
+      day: "2026-12-04" });
+  });
+});

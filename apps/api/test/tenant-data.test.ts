@@ -40,6 +40,8 @@ function defaults(): Record<string, () => Response> {
       from: "owner", text: "How did sales go?" }] }] }),
     "TENANT GET /updates/export": () => Response.json({ posts: [{ id: "upd-1", kind: "job.done", member: "ton",
       at: "2026-12-05T03:00:00.000Z", opens: { task: "task-a" }, params: { taskId: "task-a" } }] }),
+    "TENANT GET /summary": () => Response.json({ on: true, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en",
+      updatedAt: "2026-12-05T01:00:00.000Z" }),
     "TENANT POST /pilot/prune": () => Response.json({ messagesPruned: 0 }),
     "TENANT POST /tenant-wipe": () => Response.json({ deletedAt: "2026-09-24T00:00:00.000Z", tasksWiped: 2 }),
     "TASK GET /export": () => Response.json({ task: { id: "unnamed" }, events: [], actions: [], attempts: [] }),
@@ -222,6 +224,7 @@ describe("tenant export fan-out", () => {
       artifacts?: unknown[];
       chat?: unknown;
       updates?: unknown[];
+      dailySummary?: unknown;
     };
     expect(body.tenant).toBe(TENANT);
     expect((body.tasks ?? []).map((entry) => entry.task?.id)).toEqual(TASK_IDS);
@@ -253,6 +256,9 @@ describe("tenant export fan-out", () => {
     // Manut's update feed: every post kept, by ids and counts only.
     expect(body.updates).toEqual([{ id: "upd-1", kind: "job.done", member: "ton", at: "2026-12-05T03:00:00.000Z",
       opens: { task: "task-a" }, params: { taskId: "task-a" } }]);
+    // The daily summary's switch: on or off, its hour, zone and language.
+    expect(body.dailySummary).toEqual({ on: true, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en",
+      updatedAt: "2026-12-05T01:00:00.000Z" });
   });
 
   for (const [route, part] of [
@@ -272,6 +278,7 @@ describe("tenant export fan-out", () => {
     ["TENANT GET /artifacts/export", "artifacts"],
     ["TENANT GET /chat/export", "chat"],
     ["TENANT GET /updates/export", "updates"],
+    ["TENANT GET /summary", "dailySummary"],
     ["TENANT GET /index", "index"],
   ] as const) {
     it(`answers export_incomplete when the ${part} read fails`, async () => {
