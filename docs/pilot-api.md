@@ -3490,12 +3490,14 @@ on 26 Nov 2026). The app's page is Settings › General › Delete account (`doc
 ## The web app's session
 
 The owner's web app (`/app/`, `docs/web-app.md`) signs a person in with a code sent by email and keeps the sign-in after
-the app is closed, in cookies this API sets and the page's script cannot read (`apps/api/src/web-session.ts`). These five
-routes are the only ones in the API that read a cookie. Each hands its request on, with the right bearer from the
-cookies, to the route that does the work: the lifted auth to sign in, refresh and sign out, the person's own routes for
-their shops ("Several shops"), and the shop's approvals with that shop's own session ("Approvals for a session",
-"Deciding from a session"). Every other route keeps taking a bearer and nothing else. Signing in by email is off
-(`email_not_configured`) until the owner turns it on, so the app can sign no one in today.
+the app is closed, in cookies this API sets and the page's script cannot read (`apps/api/src/web-session.ts`). The
+`/v1/web/*` routes are the only ones in the API that read a cookie. Each hands its request on, with the right bearer from
+the cookies, to the route that does the work: the lifted auth to sign in, refresh and sign out; the person's own routes
+for their shops, self-serve shop creation, owner link codes and account deletion ("Several shops", "Making a shop of your
+own", "Deleting your own account"); and the shop's own session for approvals, chat, routines, schedules, team controls,
+first-week questions, memory, budget, vault sign-ins and outposts, Google Sheets, cloud consent and tenant export. Every
+other route keeps taking a bearer and nothing else. Signing in by email is off (`email_not_configured`) until the owner
+turns it on, so the app can sign no one in today.
 
 **The cookies.** Each is `__Host-` (this exact host, every path), `Secure`, `HttpOnly` and `SameSite=Strict`:
 
@@ -3507,43 +3509,110 @@ their shops ("Several shops"), and the shop's approvals with that shop's own ses
 
 **Who may call.** Every route answers 403 `csrf_required` without the header `x-manut-web: 1`, which a page on another
 origin can send only after a CORS preflight the API never answers, and 403 `origin_forbidden` for an `Origin` that is
-not this origin, a `Sec-Fetch-Site` other than `same-origin`, or a `POST` with no `Origin`. These come before the
-method (405 `method_not_allowed`) and the cookies. No answer carries a token, and every answer is
-`cache-control: no-store`. A `/v1/web/` path that is none of the five answers 404 `not_found`.
+not this origin, a `Sec-Fetch-Site` other than `same-origin`, or a `POST` or `PUT` with no `Origin`. These come before
+the method (405 `method_not_allowed`) and the cookies. No answer carries a token, and every answer (including 415 and 429
+from the front-door gates) carries `cache-control: no-store` and no CORS headers. Any unknown `/v1/web/` path answers 404
+`not_found`.
+
+### Signed-in person routes
 
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
 | `POST /v1/web/sign-in` | exactly `{ email, code }` | `{ signedIn: true }` and the sign-in's two cookies. The sessions the browser held before are ended and their cookies cleared first. Refusals as the exchange's: 401 `wrong_code` with `triesLeft`, 401 `code_ended`, 400 `invalid_request` (another field, a `deviceId` above all, or a code that is not six digits), 400 `email_not_configured` |
 | `POST /v1/web/shops` | `{}` or none | `{ shops: WebShop[] }`: the person's shops (`GET /v1/shops`), each with a session ready, one kept from its cookie or opened (`POST /v1/shops/session`) and set. A cookie for a shop no longer listed is cleared. Refreshes the sign-in when the access cookie has gone, or the token is refused. 401 `signed_out` with `emailSignIn` (whether signing in by email is on, so the app can say on opening that it is not) when there is no sign-in or the lifted auth ended it, with every shop cookie and the access cookie cleared (the sign-in cookie is not: another tab's refresh may have set the one that works); 503 `shops_unavailable` |
-| `GET /v1/web/approvals` | `?shop=&state=open\|recent[&limit=]`, nothing else | `GET /v1/approvals`'s answer to that shop's session, as it is, once the sign-in still holds (below) |
-| `POST /v1/web/approvals/{requestId}/decision` | exactly `{ shop, optionId, seenRevision }` | `POST /v1/approvals/{requestId}/decision`'s answer to that shop's session with `{ optionId, seenRevision }`, as it is, once the sign-in still holds (below) |
+| `POST /v1/web/shops/new` | exactly `{ name, ownerName, template }` | Proxies `POST /v1/shops/new` with the person's sign-in (refreshed once on 401). Answers 403 `sign_ups_closed` before waking auth while `SELF_SERVE_SHOPS` is not `"on"`. On 201, stores the newly minted owner session in `__Host-manut-shop-<16 hex>` and strips `session` from the JSON response: `{ shop, role: "owner", account: { id }, you, ready: true, teamWaits? }` |
+| `POST /v1/web/shops/owner-code` | `{}` or none | Proxies `POST /v1/shops/owner-code` with the person's sign-in (refreshed once on 401): `{ code, expiresAt }` |
 | `POST /v1/web/sign-out` | `{}` or none | `{ signedOut: true, shopsEnded }`: every shop session ended (`POST /v1/shops/session/end`) and the sign-in (`DELETE /v1/auth/session`, refreshed first when the access cookie has gone), best effort; every cookie cleared whatever happened |
+| `POST /v1/web/account/deletion` | exactly `{ owned: [{ shop, name }] }` | Proxies `POST /v1/account/deletion` with the person's sign-in (refreshed once on 401). On 200, clears every web cookie (`__Host-manut-sign-in`, `__Host-manut-access` and every `__Host-manut-shop-*` cookie) without emitting any refreshed token cookie. On a refusal or incomplete wipe, keeps the cookies so the person can correct a name or retry. If a retry after `deletion_incomplete` answers 401 `signed_out` (AUTH ended the sign-in late in the wipe), sign in again and resubmit the original `owned` confirmation unchanged: do not rebuild it from the current shop list, since the pending record may still name shops already deleted |
+
+### Shop-scoped proxy routes
+
+Every `GET` route below takes `?shop=<tenant>` (plus only the optional query parameters named for that route, with no
+repeated keys). Every `POST` or `PUT` route below takes no query string and a JSON body containing `shop` plus only the
+inner route's allowed fields, strips `shop`, and forwards the rest with that shop's own session cookie (`mos1.` or
+`mhs1.`). Role checks (`owner_only`, `not_a_helper`, helper `sales` grant on budget) and `packages/approval-core`
+settle-once rules run identically to the desktop.
+
+| Method and path | Body or query | Inner route |
+| --- | --- | --- |
+| `GET /v1/web/approvals` | `?shop=&state=open\|recent[&limit=]` | `GET /v1/approvals` |
+| `POST /v1/web/approvals/{requestId}/decision` | `{ shop, optionId, seenRevision }` | `POST /v1/approvals/{requestId}/decision` |
+| `POST /v1/web/approvals/{requestId}/pass-on` | `{ shop, note }` | `POST /v1/approvals/{requestId}/pass-on` (helper only) |
+| `GET /v1/web/chat/threads` | `?shop=` | `GET /v1/chat/threads` (owner only) |
+| `GET /v1/web/chat/threads/{id}` | `?shop=[&before=&limit=]` | `GET /v1/chat/threads/{id}` (owner only) |
+| `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 192 KB + shop field; preserves `retry-after`) |
+| `POST /v1/web/chat/threads/removal` | `{ shop, id, title }` | `POST /v1/chat/threads/removal` (owner only; approval-core step 1) |
+| `POST /v1/web/chat/threads/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/chat/threads/removal/decision` (owner only; approval-core step 2) |
+| `POST /v1/web/chat/threads/remove` | `{ shop, id, approval }` | `POST /v1/chat/threads/remove` (owner only; approval-core step 3) |
+| `GET /v1/web/routines` | `?shop=` | `GET /v1/routines` (owner only) |
+| `POST /v1/web/routines` | `{ shop, name, action, trigger, timeZone?, asksFirst?, member? }` | `POST /v1/routines` (owner only) |
+| `GET /v1/web/schedules` | `?shop=` | `GET /v1/schedules` (owner only) |
+| `POST /v1/web/routines/pause` | `{ shop, routineId }` | `POST /v1/routines/pause` (owner only) |
+| `POST /v1/web/routines/resume` | `{ shop, routineId }` | `POST /v1/routines/resume` (owner only) |
+| `POST /v1/web/routines/remove` | `{ shop, routineId }` | `POST /v1/routines/remove` (owner only) |
+| `POST /v1/web/routines/allowance` | `{ shop, routineId, scope }` | `POST /v1/routines/allowance` (owner only; approval-core allowance) |
+| `POST /v1/web/routines/allowance/revoke` | `{ shop, routineId }` | `POST /v1/routines/allowance/revoke` (owner only; approval-core revoke) |
+| `POST /v1/web/team/pause` | `{ shop }` | `POST /v1/team/pause` (owner only) |
+| `POST /v1/web/team/resume` | `{ shop }` | `POST /v1/team/resume` (owner only) |
+| `POST /v1/web/team/add` | `{ shop, member }` | `POST /v1/team/add` (owner only) |
+| `POST /v1/web/team/removal` | `{ shop, member }` | `POST /v1/team/removal` (owner only; approval-core step 1) |
+| `POST /v1/web/team/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/team/removal/decision` (owner only; approval-core step 2) |
+| `POST /v1/web/team/remove` | `{ shop, member, approval }` | `POST /v1/team/remove` (owner only; approval-core step 3) |
+| `POST /v1/web/questions/answer` | `{ shop, questionId, text }` | `POST /v1/questions/answer` (owner only) |
+| `GET /v1/web/memory` | `?shop=` | `GET /v1/memory` (owner only) |
+| `POST /v1/web/memory/remember` | `{ shop, text }` | `POST /v1/memory/remember` (owner only) |
+| `POST /v1/web/memory/confirm` | `{ shop, id }` | `POST /v1/memory/confirm` (owner only) |
+| `POST /v1/web/memory/correct` | `{ shop, id, text }` | `POST /v1/memory/correct` (owner only) |
+| `POST /v1/web/memory/removal` | `{ shop, id, text }` | `POST /v1/memory/removal` (owner only; approval-core step 1) |
+| `POST /v1/web/memory/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/memory/removal/decision` (owner only; approval-core step 2) |
+| `POST /v1/web/memory/forget` | `{ shop, id, approval }` | `POST /v1/memory/forget` (owner only; approval-core step 3) |
+| `GET /v1/web/budget` | `?shop=` | `GET /v1/budget` (owner, or helper with `sales` grant; integer satang) |
+| `GET /v1/web/vault/sign-ins` | `?shop=` | `GET /v1/vault/sign-ins` (owner only) |
+| `POST /v1/web/vault/sign-ins` | `{ shop, site, origins, username, password, members }` | `POST /v1/vault/sign-ins` (owner only) |
+| `POST /v1/web/vault/sign-ins/password` | `{ shop, signInId, password }` | `POST /v1/vault/sign-ins/password` (owner only) |
+| `POST /v1/web/vault/sign-ins/members` | `{ shop, signInId, members }` | `POST /v1/vault/sign-ins/members` (owner only) |
+| `POST /v1/web/vault/sign-ins/rename` | `{ shop, signInId, site }` | `POST /v1/vault/sign-ins/rename` (owner only) |
+| `POST /v1/web/vault/sign-ins/change` | `{ shop, signInId, origins, username, password }` | `POST /v1/vault/sign-ins/change` (owner only) |
+| `POST /v1/web/vault/sign-ins/remove` | `{ shop, signInId }` | `POST /v1/vault/sign-ins/remove` (owner only) |
+| `GET /v1/web/vault/outposts` | `?shop=` | `GET /v1/vault/outposts` (owner only; `POST` returns 405) |
+| `POST /v1/web/vault/outposts/rename` | `{ shop, outpostId, name }` | `POST /v1/vault/outposts/rename` (owner only) |
+| `POST /v1/web/vault/outposts/remove` | `{ shop, outpostId }` | `POST /v1/vault/outposts/remove` (owner only) |
+| `GET /v1/web/google` | `?shop=` | `GET /v1/google` (owner only) |
+| `POST /v1/web/google/connect` | `{ shop }` | `POST /v1/google/connect` (owner only) |
+| `POST /v1/web/google/disconnect` | `{ shop }` | `POST /v1/google/disconnect` (owner only) |
+| `POST /v1/web/google/books` | `{ shop, month }` | `POST /v1/google/books` (owner only) |
+| `GET /v1/web/consent/cloud` | `?shop=` | `GET /v1/consent/cloud` (owner only) |
+| `PUT /v1/web/consent/cloud` | `{ shop, enabled }` | `PUT /v1/consent/cloud` (owner only) |
+| `GET /v1/web/tenant/export` | `?shop=` | `GET /v1/tenant/export` (owner only) |
 
 **A shop cookie needs the sign-in.** A shop session's cookie lasts its 30 days, which can outlive the sign-in it was opened
-under: past the lifted auth's 90 days, or once the person's data is wiped. So `GET /v1/web/approvals` and
-`POST /v1/web/approvals/{requestId}/decision` check the sign-in first, as the lifted auth checks every session, refreshing
-it with the sign-in cookie when the access cookie has gone or its token is refused (the refresh's cookies ride on the
-answer). Once it is over they read and decide nothing: 401 `signed_out` with `emailSignIn`, and every shop cookie the
-browser sent is cleared with the access cookie, as `POST /v1/web/shops` answers then. The sign-in cookie is left, since
-another tab's refresh may have set the one that works. A check the API cannot make answers 503 `web_unavailable` and clears
-nothing.
+under: past the lifted auth's 90 days, or once the person's data is wiped. So every shop-scoped route above checks the
+sign-in first, as the lifted auth checks every session, refreshing it with the sign-in cookie when the access cookie has
+gone or its token is refused (the refresh's cookies ride on the answer). Once it is over they read and act on nothing:
+401 `signed_out` with `emailSignIn`, and every shop cookie the browser sent is cleared with the access cookie, as
+`POST /v1/web/shops` answers then. The sign-in cookie is left, since another tab's refresh may have set the one that
+works. A check the API cannot make answers 503 `web_unavailable` and clears nothing.
 
 ```ts
 type WebShop = {
   id: string; name: string; ownerName: string;
   role: "owner" | "helper";
-  you: string | null;   // the id this person's decisions name there: the linked account's (owner-…) or the helper's
+  you: string | null;   // the id this person's decisions name there: the linked account's (owner-...) or the helper's
   ready: boolean;       // false when its session could not be opened now
+  teamWaits?: string;   // set on a self-serve shop while its team waits for an operator to count it in
 };
 ```
 
-- **The two shop routes** answer 401 `session_ended` with `shop` when the browser holds no session for the shop, or the
+- **Shop-scoped routes** answer 401 `session_ended` with `shop` when the browser holds no session for the shop, or the
   shop no longer holds the one it sent, and clear that cookie: reading the person's shops again opens a new one. A
   session removal or unlinking ended keeps its own answer (`removed` with `removedAt`, `unlinked` with `unlinkedAt`), with
-  `shop`, and its cookie is cleared too. A query naming anything but `shop`, `state` and `limit`, or a body naming a
-  `role`, is 400 `invalid_request`, as on the shop routes.
-- **Limits.** `POST /v1/web/sign-in` counts in the exchange's bucket (`AUTH_EXCHANGE_LIMITER`), and `POST /v1/web/shops`
-  and `POST /v1/web/sign-out` in the refresh's (`AUTH_SESSION_LIMITER`), per source address, before anything is read.
+  `shop`, and its cookie is cleared too. Any unexpected query parameter or body field (a `role` or `tenant` above all) is
+  400 `invalid_request`, as on the shop routes.
+- **Limits.** `POST /v1/web/sign-in` counts in the exchange's bucket (`AUTH_EXCHANGE_LIMITER`), `POST /v1/web/shops`,
+  `POST /v1/web/shops/owner-code` and `POST /v1/web/sign-out` in the refresh's (`AUTH_SESSION_LIMITER`), any method on
+  `/v1/web/chat` and `/v1/web/chat/*` in `CHAT_LIMITER`, any method on `/v1/web/account/deletion` in
+  `TENANT_DELETE_LIMITER`, and any method on `/v1/web/shops/new` while sign-ups are open in `SELF_SERVE_SHOP_LIMITER`,
+  per source address, before anything is read.
 - **What the shops see.** Opening a shop session here is opening one anywhere: an owner's writes `owner.session_opened`,
   a helper's is a new device the owner hears of. The app keeps each for its 30 days, so a phone counts as one device.
 
