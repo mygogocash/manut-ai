@@ -4,7 +4,7 @@
 // differently) go through the package, bundled by Vite, and through mask.rs, by its ignored test
 // `differential_with_the_package`; every answer is compared: maskSecrets, and showCommand's text and two notes. It prints
 // counts, and each difference with key-shaped runs collapsed to their length, so no generated key is shown. Exits 1 on any
-// difference. Run it after changing a pattern that the table may not cover, above all one with a count (mask.rs `units`).
+// difference. Run it after changing a pattern that the table may not cover, above all one that can match a character outside the BMP (mask.rs `Pattern::wide`).
 //   CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target-<item>" node apps/desktop/scripts/check-mask-differential.mjs [count] [seed]
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
