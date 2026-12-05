@@ -260,6 +260,68 @@ describe("phone MobilePrefsStore over Tauri manut-prefs plugin", () => {
   });
 });
 
+describe("MobilePrefsStore review fixes (async backing)", () => {
+  function asyncBacking(initial: string | null) {
+    const state = { text: initial, writes: 0, removes: 0, reads: 0 };
+    const backing: MobilePrefsBacking = {
+      read: async () => {
+        state.reads += 1;
+        return state.text;
+      },
+      write: async (doc) => {
+        state.writes += 1;
+        state.text = doc;
+      },
+      remove: async () => {
+        state.removes += 1;
+        state.text = null;
+      },
+    };
+    return { state, backing };
+  }
+
+  it("keeps a subscriber's update made during reset so storage matches memory", async () => {
+    const { state, backing } = asyncBacking(JSON.stringify({ theme: "dark" }));
+    const store = createPhonePrefsStore({ backing });
+    await store.load();
+    let once = true;
+    store.subscribe(() => {
+      if (once) {
+        once = false;
+        void store.update({ textSize: "large" });
+      }
+    });
+    await store.reset();
+    await store.update({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.get().textSize).toBe("large");
+    const fresh = createPhonePrefsStore({ backing });
+    await fresh.load();
+    expect(fresh.get().textSize).toBe("large");
+    // The newer write supersedes the removal, so storage holds the final state rather than being cleared.
+    expect(state.text).not.toBeNull();
+  });
+
+  it("does not create storage when an empty or invalid patch overlaps a load", async () => {
+    const { state, backing } = asyncBacking(null);
+    const store = createPhonePrefsStore({ backing });
+    const loading = store.load();
+    const a = store.update({});
+    const b = store.update({ theme: "neon" } as never);
+    await Promise.all([loading, a, b]);
+    expect(state.writes).toBe(0);
+    expect(state.text).toBeNull();
+  });
+
+  it("reads stored prefs before the first write so an early update cannot overwrite them", async () => {
+    const { state, backing } = asyncBacking(JSON.stringify({ theme: "dark", tabLabels: true }));
+    const store = createPhonePrefsStore({ backing });
+    await store.update({ textSize: "large" });
+    expect(JSON.parse(state.text!)).toMatchObject({ theme: "dark", tabLabels: true, textSize: "large" });
+    expect(store.get()).toMatchObject({ theme: "dark", tabLabels: true, textSize: "large" });
+  });
+});
+
 describe("cross-language schema parity with Swift PrefsCore and Tauri capability", () => {
   it("matches Swift PrefsCore allowlist, bounds, and default capability", () => {
     const swiftSchema = readFileSync(

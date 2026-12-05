@@ -366,6 +366,19 @@ function copyPatch(patch: MobilePrefsPatch): MobilePrefsPatch {
   return copy as MobilePrefsPatch;
 }
 
+/** True when the patch carries at least one field a store would accept, so it could change some stored state. */
+function hasEffectivePatch(patch: MobilePrefsPatch): boolean {
+  if (!isPlainRecord(patch)) return false;
+  return (
+    (Object.hasOwn(patch, "theme") && isMobileTheme(patch["theme"])) ||
+    (Object.hasOwn(patch, "oledDark") && typeof patch["oledDark"] === "boolean") ||
+    (Object.hasOwn(patch, "textSize") && isMobileTextSize(patch["textSize"])) ||
+    (Object.hasOwn(patch, "pinnedTabs") && Array.isArray(patch["pinnedTabs"])) ||
+    (Object.hasOwn(patch, "pinnedIds") && Array.isArray(patch["pinnedIds"])) ||
+    (Object.hasOwn(patch, "tabLabels") && typeof patch["tabLabels"] === "boolean")
+  );
+}
+
 type PendingOp = { readonly kind: "patch"; readonly patch: MobilePrefsPatch } | { readonly kind: "reset" };
 
 /** Creates a fail-closed, race-safe preferences store over an optional persistence backing. Reads never write back to
@@ -401,11 +414,41 @@ export function createMobilePrefsStore(
   // The newest mutation id that was queued before a load. A mutation at or below it must still run: skipping it because a
   // newer one follows would let that load read storage without it and revert it in memory.
   let loadBarrierId = 0;
+  // True once a read was made or is under way; a readSync backing counts as read at construction.
+  let hydrationStarted = Boolean(backing?.readSync);
 
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
     const next = ioQueue.then(work);
     ioQueue = next.catch(() => undefined);
     return next;
+  };
+
+  const load = (): Promise<MobilePrefs> => {
+    if (!backing) return Promise.resolve(current);
+    hydrationStarted = true;
+    loadBarrierId = latestMutationId;
+    inFlightLoads += 1;
+    return enqueue(async () => {
+      try {
+        const raw = await backing.read();
+        let hydrated = parseMobilePrefs(raw);
+        // Replay any explicit user mutations made while the async read was in flight so neither persisted prefs nor
+        // the person's tap are lost.
+        for (const op of pendingDuringLoad) {
+          hydrated = op.kind === "reset" ? DEFAULT_MOBILE_PREFS : applyMobilePrefsPatch(hydrated, op.patch);
+        }
+        if (!mobilePrefsEqual(current, hydrated)) {
+          current = hydrated;
+          notify();
+        }
+      } catch (error) {
+        report(error);
+      } finally {
+        inFlightLoads -= 1;
+        if (inFlightLoads === 0) pendingDuringLoad = [];
+      }
+      return current;
+    });
   };
 
   return {
@@ -416,33 +459,11 @@ export function createMobilePrefsStore(
         listeners.delete(listener);
       };
     },
-    load: () => {
-      if (!backing) return Promise.resolve(current);
-      loadBarrierId = latestMutationId;
-      inFlightLoads += 1;
-      return enqueue(async () => {
-        try {
-          const raw = await backing.read();
-          let hydrated = parseMobilePrefs(raw);
-          // Replay any explicit user mutations made while the async read was in flight so neither persisted prefs nor
-          // the person's tap are lost.
-          for (const op of pendingDuringLoad) {
-            hydrated = op.kind === "reset" ? DEFAULT_MOBILE_PREFS : applyMobilePrefsPatch(hydrated, op.patch);
-          }
-          if (!mobilePrefsEqual(current, hydrated)) {
-            current = hydrated;
-            notify();
-          }
-        } catch (error) {
-          report(error);
-        } finally {
-          inFlightLoads -= 1;
-          if (inFlightLoads === 0) pendingDuringLoad = [];
-        }
-        return current;
-      });
-    },
+    load,
     update: (patch) => {
+      // An async-only backing has not been read yet, so a write now would replace stored prefs with defaults plus this
+      // patch. Start the hydration first: the patch is replayed on what it reads and the write queues behind it.
+      if (backing && !hydrationStarted && hasEffectivePatch(patch)) void load();
       const next = applyMobilePrefsPatch(current, patch);
       const changed = !mobilePrefsEqual(current, next);
       if (changed) {
@@ -450,6 +471,8 @@ export function createMobilePrefsStore(
         notify();
       }
       if (inFlightLoads > 0) {
+        // A patch with no valid field changes no hydrated state either, so it must not create storage.
+        if (!hasEffectivePatch(patch)) return Promise.resolve(current);
         pendingDuringLoad.push({ kind: "patch", patch: copyPatch(patch) });
       } else if (!changed) {
         return Promise.resolve(current);
@@ -468,16 +491,19 @@ export function createMobilePrefsStore(
       });
     },
     reset: () => {
-      if (!mobilePrefsEqual(current, DEFAULT_MOBILE_PREFS)) {
-        current = DEFAULT_MOBILE_PREFS;
-        notify();
-      }
+      const changed = !mobilePrefsEqual(current, DEFAULT_MOBILE_PREFS);
+      if (changed) current = DEFAULT_MOBILE_PREFS;
       if (inFlightLoads > 0) {
         pendingDuringLoad.push({ kind: "reset" });
       }
-      if (!backing) return Promise.resolve(current);
+      if (!backing) {
+        if (changed) notify();
+        return Promise.resolve(current);
+      }
       const opId = ++latestMutationId;
-      return enqueue(async () => {
+      // The removal is queued before listeners run, so a subscriber that updates during notify queues its write after it
+      // and is not coalesced away by it.
+      const removed = enqueue(async () => {
         if (opId !== latestMutationId && opId > loadBarrierId) return current;
         try {
           await backing.remove();
@@ -486,10 +512,11 @@ export function createMobilePrefsStore(
         }
         return current;
       });
+      if (changed) notify();
+      return removed;
     },
   };
 }
-
 /** Pure in-memory store that never touches localStorage, sessionStorage, or native plugins (for Practice mode and tests). */
 export function createMemoryPrefsStore(initial?: MobilePrefsPatch): MobilePrefsStore {
   const store = createMobilePrefsStore(null);
