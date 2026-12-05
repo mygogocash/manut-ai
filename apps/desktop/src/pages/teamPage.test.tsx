@@ -208,8 +208,9 @@ describe("the grid", () => {
     const rows = Array.from({ length: MANY_MEMBERS }, (_, i) => member({ name: `m${i}`, displayName: `M${i}`, status: i === 7 ? "needs" : "idle" }));
     const html = draw(<TeamView members={rows} pause={ready({ members: rows.map((r) => r.name) })} />);
     expect(html).not.toContain("data-many");
-    const at = rows.map((r) => html.indexOf(`data-testid="team-row-${r.name}"`));
-    expect(at).toEqual([...at].sort((a, b) => a - b));
+    // the ids as drawn, so a tile left out fails too: positions sorted would pass with a missing one's -1 first (CodeRabbit, 5 Dec 2026)
+    const order = [...html.matchAll(/data-testid="team-row-([a-z0-9]+)"/g)].map((m) => m[1]);
+    expect(order).toEqual(rows.map((r) => r.name));
   });
 
   it("over eight puts the lead first, then who waits on the person, then who works, and marks the grid as a scrolling one", () => {
@@ -231,6 +232,17 @@ describe("the grid", () => {
     expect(after(html, 'data-testid="team-b"')).toContain("Nok · Books");
     expect(tag(html, "team-a")).toContain('aria-label="Nok · Sales chat, Free"');
     expect(tag(html, "team-c")).toContain('aria-label="Pim, Posts, Free"');
+  });
+
+  it("names whose More button, menu and Remove… each is by the tile's own name, so two members called Nok are told apart (CodeRabbit, 5 Dec 2026)", () => {
+    setLang("en");
+    const menu = memberMenu({ own: [{ action: "new", run: noop }], look: noop, pause: true, remove: noop, offline: false });
+    const members = [member({ name: "a", displayName: "Nok", description: "Sales chat", menu }), member({ name: "b", displayName: "Nok", description: "Books", menu })];
+    const html = draw(<TeamView members={members} menu="b" onMenu={noop} pause={ready({ members: ["a", "b"] })} />);
+    expect(tag(html, "team-more-a")).toContain('aria-label="More for Nok · Sales chat"');
+    expect(tag(html, "team-more-b")).toContain('aria-label="More for Nok · Books"');
+    expect(tag(html, "team-menu-b")).toContain('aria-label="Nok · Books actions"');
+    expect(tag(html, "team-menu-remove-b")).toContain('aria-label="Remove Nok · Books, opens a confirmation"');
   });
 
   it("says nothing about the name's twin for a member whose name is its own", () => {

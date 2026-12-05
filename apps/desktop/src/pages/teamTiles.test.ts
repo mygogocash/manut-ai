@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { MemberMenuItem, MemberStatus } from "./team";
 import type { TeamLine } from "./teamLine";
-import { MANY_MEMBERS, TILE_TONE, columnsOf, keepTileCount, lastTileCount, memberMenu, mendsByRetry, nextTile, offlineLine, orderTiles, removable, sameNames, saidChanges, teamLoad, tileDetail, tileName, tileSentence, tileWord } from "./teamTiles";
+import { MANY_MEMBERS, TILE_TONE, columnsOf, keepTileCount, lastTileCount, memberMenu, mendsByRetry, nameKey, nextTile, offlineLine, orderTiles, removable, sameNames, saidChanges, teamLoad, tileDetail, tileName, tileSentence, tileWord } from "./teamTiles";
 
 const NOW = new Date(2026, 11, 5, 12, 0, 0).getTime();
 const at = (h: number, m: number, day = 5) => new Date(2026, 11, day, h, m).getTime() / 1000;
@@ -317,6 +317,34 @@ describe("a tile's name", () => {
     const twice = sameNames(rows);
     expect(tileName(rows[0], twice)).toBe("Kit");
     expect(tileName(rows[1], twice)).toBe("Kit · Builds things");
+  });
+
+  it("finds two members sharing a name by the key Add's name check uses too: one normal form, and a case lower-casing alone keeps apart (CodeRabbit, 5 Dec 2026)", () => {
+    setLang("en");
+    // a combining acute and the one character are one name; "ΟΣ" lower-cased alone ends in the final sigma, where "οσ" does not
+    const rows = [
+      { displayName: "Café", description: "Orders" },
+      { displayName: "CAFÉ", description: "Posts" },
+      { displayName: "ΟΣ", description: "Books" },
+      { displayName: "οσ", description: "Replies" },
+    ];
+    const twice = sameNames(rows);
+    expect(twice.size).toBe(2);
+    expect(rows.map((r) => tileName(r, twice))).toEqual(["Café · Orders", "CAFÉ · Posts", "ΟΣ · Books", "οσ · Replies"]);
+  });
+});
+
+describe("the key two names are compared by (CodeRabbit, 5 Dec 2026)", () => {
+  it("drops the spaces around a name and its case, and takes one normal form", () => {
+    expect(nameKey("  Mali ")).toBe("mali");
+    expect(nameKey("Café")).toBe(nameKey("café"));
+    expect(nameKey("ΟΣ")).toBe(nameKey("οσ"));
+    expect(nameKey("ฝ้าย")).toBe("ฝ้าย");
+  });
+
+  it("keeps names that only look near apart", () => {
+    expect(nameKey("Cafe")).not.toBe(nameKey("Café"));
+    expect(nameKey("Nok")).not.toBe(nameKey("Noke"));
   });
 });
 

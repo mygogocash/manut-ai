@@ -69,6 +69,10 @@ export const team: Record<keyof typeof en, string> = {
   "team.undoElsewhere": "{name}은(는) 다른 가게에서 뺐어요. {name}을(를) 되돌리려면 그 가게로 바꿔 주세요.",
   "team.add.firstJobElsewhere": "{name}은(는) 다른 가게의 팀에 합류했어요. {name}에게 첫 일을 맡기려면 그 가게로 바꿔 주세요.",
   "team.shopSwitching": "가게를 바꾸는 중이에요. 잠시 후 다시 시도해 주세요.",
+  // 가게가 바뀐 뒤에 답이 온 팀 변경, 확인할 수 없는 되돌리기, 가게를 바꾸는 중의 되돌리기 (item 327)
+  "team.shopMoved": "답이 오기 전에 가게가 바뀌었어요. 끝났는지는 그 가게의 내 팀에서 확인해 주세요.",
+  "team.undoUnsure": "{name}이(가) 돌아왔는지 알 수 없어요. 다시 시도하기 전에 팀을 확인해 주세요.",
+  "team.undoSwitching": "가게를 바꾸는 동안에는 {name}을(를) 되돌릴 수 없어요. 잠시 후 되돌리기를 다시 눌러 주세요.",
   // 타일 아래 '사람' 섹션("도와줄 사람 초대"와 "도우미의 권한과 시간")
   "team.people": "사람",
   "team.people.saved": "저장됨",

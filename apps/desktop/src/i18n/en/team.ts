@@ -69,6 +69,11 @@ export const team = {
   "team.undoElsewhere": "{name} was removed from another shop. Switch back to that shop to bring {name} back.",
   "team.add.firstJobElsewhere": "{name} joined your team in another shop. Switch back to that shop to give {name} a first job.",
   "team.shopSwitching": "Switching shops. Try again in a moment.",
+  // A team change answered after the shop moved: it was made in the shop that was left, which the runtime no longer shows (item 327)
+  "team.shopMoved": "The shop changed before the answer came. Check My team in that shop to see whether it was done.",
+  // Undo for a removal whose add got no reply it could check, and one pressed while shops are switching (item 327)
+  "team.undoUnsure": "Couldn't tell whether {name} is back. Check your team before you try again.",
+  "team.undoSwitching": "Couldn't bring {name} back while shops are switching. Press Undo again in a moment.",
   // the People section under the tiles (the redesign's "Invite a person to help" and "A helper's powers and hours")
   "team.people": "People",
   "team.people.saved": "Saved",

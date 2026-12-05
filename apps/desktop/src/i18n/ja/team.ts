@@ -69,6 +69,10 @@ export const team: Record<keyof typeof en, string> = {
   "team.undoElsewhere": "{name}は別のお店から外しました。{name}を戻すには、そのお店に切り替えてください。",
   "team.add.firstJobElsewhere": "{name}は別のお店のチームに加わりました。{name}に最初の仕事を頼むには、そのお店に切り替えてください。",
   "team.shopSwitching": "お店を切り替えています。少し待ってから、もう一度お試しください。",
+  // お店が切り替わった後に返事が来たチームの変更、確かめられない「元に戻す」、切り替え中の「元に戻す」（item 327）
+  "team.shopMoved": "返事が届く前にお店が切り替わりました。済んだかどうかは、そのお店のマイチームで確かめてください。",
+  "team.undoUnsure": "{name}が戻ったかどうか分かりませんでした。もう一度試す前に、チームを確かめてください。",
+  "team.undoSwitching": "お店を切り替えている間は{name}を戻せません。少し待ってから、もう一度「元に戻す」を押してください。",
   // タイルの下の「メンバー」セクション（「手伝う人を招待」と「ヘルパーの権限と時間」）
   "team.people": "メンバー",
   "team.people.saved": "保存しました",

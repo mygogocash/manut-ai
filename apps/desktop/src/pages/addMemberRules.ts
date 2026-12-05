@@ -9,6 +9,7 @@ import { mayChoose, powersOf, standingAnswer, type Capability, type PowerAnswer 
 import { t, type Key } from "../i18n";
 import { MEMBER_TEMPLATES, type TeamState } from "../runtime/mission";
 import { AddUnsure } from "../state/teamAdd";
+import { nameKey } from "./teamTiles";
 
 /** The most characters a member's name has ("Names are 1 to 20 characters, Thai or Latin; emoji are dropped"). */
 export const MAX_MEMBER_NAME = 20;
@@ -19,11 +20,15 @@ const NAME_CHARS = /[\p{L}\p{M}\p{N} '.-]/u;
 /** The marks that make a symbol an emoji (variation selectors, the keycap and the other combining marks for symbols): they are
  *  `\p{M}`, so they would stay behind as a stray mark when the emoji itself is dropped. */
 const SYMBOL_MARKS = /[︀-️⃐-⃿]/u;
+/** A keycap emoji whole: a digit, # or * with the keycap mark after it (and a variation selector between, as it is usually sent). The digit
+ *  alone is a name's character, so the sequence goes as one, before the characters are looked at one by one: dropping only its marks left
+ *  the digit behind, so "1️⃣" became "1" (CodeRabbit, 5 Dec 2026). */
+const KEYCAP = /[0-9#*]\u{FE0F}?\u{20E3}/gu;
 
 /** A name as it is typed: what cannot be in a name is dropped as it is typed, and runs of spaces are squeezed, but a space at the
  *  end stays, since the next letter is on its way. It is never cut: a name that is too long is said to be (`nameProblem`). */
 export function typedName(raw: string): string {
-  const kept = Array.from(raw.normalize("NFC"))
+  const kept = Array.from(raw.normalize("NFC").replace(KEYCAP, ""))
     .filter((ch) => NAME_CHARS.test(ch) && !SYMBOL_MARKS.test(ch))
     .join("");
   return kept.replace(/ {2,}/g, " ").replace(/^ /, "");
@@ -35,16 +40,15 @@ export const finalName = (raw: string): string => typedName(raw).trim();
 /** The characters of a name as a person counts them: a Thai letter with its tone mark is two, an emoji (dropped before this) none. */
 export const nameLength = (name: string): number => Array.from(name).length;
 
-/** What is wrong with a name, if anything: nothing typed, more than 20 characters, or the name of a member the team already has
- *  (compared without regard to case, since "mali" and "Mali" are one person to the owner, and in the one normal form: a typed name is
- *  made NFC as it is typed, so a member the runtime lists as "Cafe" and a combining acute is the same name as the typed "Café",
- *  CodeRabbit, 5 Dec 2026). */
+/** What is wrong with a name, if anything: nothing typed, more than 20 characters, or the name of a member the team already has, compared
+ *  by the one key the tiles use (teamTiles.ts `nameKey`: no case, one normal form), so "mali" is "Mali", a member the runtime lists as
+ *  "Cafe" with a combining acute is the typed "Café", and "οσ" is "ΟΣ" (CodeRabbit, 5 Dec 2026). */
 export function nameProblem(name: string, onTeam: readonly string[]): "empty" | "long" | "taken" | null {
   const clean = finalName(name);
   if (!clean) return "empty";
   if (nameLength(clean) > MAX_MEMBER_NAME) return "long";
-  const key = clean.toLowerCase();
-  return onTeam.some((n) => n.normalize("NFC").trim().toLowerCase() === key) ? "taken" : null;
+  const key = nameKey(clean);
+  return onTeam.some((n) => nameKey(n) === key) ? "taken" : null;
 }
 
 /** One power as the dialog's second step shows it: what it is in words, what the member does with it today (`standing`), and
@@ -183,6 +187,23 @@ export async function addTeamMember(i: {
   return { team, displayName: i.member.displayName };
 }
 
+/** What the dialog does once the member is on the team: open Customize for its sign-in (the person pressed Connect), or leave the sign-in for
+ *  later with the words that say so. Customize is the shop's that is shown, so it is opened only while that is still the shop the member was
+ *  added in, with no switch on its way: after a press of the switcher it would open the other shop's sign-ins, so the sign-in is left for
+ *  later instead (CodeRabbit, 5 Dec 2026). */
+export function afterAdd(i: {
+  connect: boolean;
+  /** the role works through a sign-in (`needsSignIn`) */
+  signIn: boolean;
+  /** the shop shown when the add was pressed */
+  addedIn: string | null;
+  /** the shops as they are once the add has answered */
+  shops: { current: string | null; switching: string | null };
+}): { customize: boolean; later: boolean } {
+  const customize = i.connect && i.shops.current === i.addedIn && i.shops.switching === null;
+  return { customize, later: i.signIn && !customize };
+}
+
 /** What the dialog says of an add that did not go through: that nothing was created, or, when the add got no reply and the team could not
  *  be read to say either (`AddUnsure`, state/teamAdd.ts), that it is not known, since the member may be on the team. The runtime's own
  *  words follow either (CodeRabbit, 5 Dec 2026). */
@@ -194,9 +215,11 @@ export const addFailureText = (error: unknown, name: string): string => (error i
  *  approved after it, which the owner never asked to undo (CodeRabbit, 5 Dec 2026). */
 export const undoKey = (shop: string | null, member: string): string => JSON.stringify(["undo", shop, member]);
 
-/** What Undo for a removal found: the member is back on the team, it was not tried (the shop shown is not the one that removed it), or
- *  the runtime refused. */
-export type UndoResult = { kind: "restored"; team: TeamState } | { kind: "elsewhere" } | { kind: "failed" };
+/** What Undo for a removal found: the member is back on the team; it was not tried, as the shop shown is not the one that removed it
+ *  (`elsewhere`) or a switch of shops is on its way (`switching`, refused before anything went out, so the same Undo can be pressed again in a
+ *  moment); it is not known whether the member is back (`unsure`: the add's reply was lost and the team could not be read to say); or the
+ *  runtime refused. */
+export type UndoResult = { kind: "restored"; team: TeamState } | { kind: "elsewhere" } | { kind: "switching" } | { kind: "unsure" } | { kind: "failed" };
 
 /** Undo for a removal: the member added again from its own template, and only in the shop that removed it. The removal's toast
  *  outlives the page and the switcher, and the runtime's `team.add` names no shop (it adds to the one it shows), so pressed after a
@@ -213,7 +236,13 @@ export async function undoRemoval(i: {
   if (i.viewing() !== i.shop) return { kind: "elsewhere" };
   try {
     return { kind: "restored", team: await i.add(i.member) };
-  } catch {
+  } catch (e) {
+    // Refused before it went out, while a switch of shops was on its way: nothing was asked of the runtime, and the press can be made again,
+    // which looks at the shop shown again first (CodeRabbit, 5 Dec 2026).
+    if ((e as { code?: unknown } | null)?.code === "shop_switching") return { kind: "switching" };
+    // An add whose reply was lost, with the team unread, may have brought the member back: it is not called a failure, which would tell the
+    // owner to add a member that may be there (CodeRabbit, 5 Dec 2026).
+    if (e instanceof AddUnsure) return { kind: "unsure" };
     return { kind: "failed" };
   }
 }

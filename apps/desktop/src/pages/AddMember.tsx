@@ -16,11 +16,11 @@ import { Button, Field } from "@manut/ui-kit";
 import { t } from "../i18n";
 import { composing } from "../lib/ime";
 import type { TeamState } from "../runtime/mission";
-import { useStore } from "../state/store";
+import { getStore, useStore } from "../state/store";
 import { useDialogFocus } from "../ui/ConfirmDialog";
 import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
-import { addFailureText, addsAt, addTeamMember, finalName, focusStart, MAX_MEMBER_NAME, nameProblem, needsSignIn, powerRows, stepsFor, typedName, type AddMemberOffer, type AddRole, type AddStep } from "./addMemberRules";
+import { addFailureText, addsAt, addTeamMember, afterAdd, finalName, focusStart, MAX_MEMBER_NAME, nameProblem, needsSignIn, powerRows, stepsFor, typedName, type AddMemberOffer, type AddRole, type AddStep } from "./addMemberRules";
 export { addMemberOffer, type AddMemberOffer } from "./addMemberRules";
 
 export interface AddMemberProps {
@@ -116,10 +116,14 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
     adding.current = true;
     setBusy(true);
     setFailed(null);
+    const addedIn = s.shops.current;
     try {
-      const { displayName } = await addTeamMember({ member: chosen, typed: name, renames: offer.renames, add: s.teamAdd, rename: s.renameBot, ...(onTeam ? { onTeam } : {}) });
-      onAdded(chosen.name, displayName, !connect && needsSignIn(chosen.name));
-      if (connect) s.openPage("customize");
+      // The rename is the store's held one, as the add is: `bots.rename` names no shop, so a custom name must not go out once the switcher has
+      // been pressed, or it would land on the member of the same id in the other shop (CodeRabbit, 5 Dec 2026).
+      const { displayName } = await addTeamMember({ member: chosen, typed: name, renames: offer.renames, add: s.teamAdd, rename: s.teamRename, ...(onTeam ? { onTeam } : {}) });
+      const next = afterAdd({ connect, signIn: needsSignIn(chosen.name), addedIn, shops: getStore().getState().shops });
+      onAdded(chosen.name, displayName, next.later);
+      if (next.customize) s.openPage("customize");
     } catch (e) {
       // What the person chose is kept: Try again adds the same member. A refusal made nothing, but an add that got no reply may have made
       // the member, and the team could not be read to say (`AddUnsure`), so the dialog does not claim it did not (CodeRabbit, 5 Dec 2026).

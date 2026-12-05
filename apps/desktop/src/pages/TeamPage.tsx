@@ -32,7 +32,7 @@ import { t } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
 import type { TeamState } from "../runtime/mission";
-import { RemovalIntent, RemovalSlot } from "../runtime/removalIntent";
+import { leftOpen, RemovalIntent, RemovalSlot } from "../runtime/removalIntent";
 import { useNow } from "../elsewhere/useNow";
 import { can } from "../runtime";
 import type { JobRow } from "../runtime/mission";
@@ -61,6 +61,7 @@ import {
   MANY_MEMBERS,
   memberMenu,
   mendsByRetry,
+  nameKey,
   nextTile,
   offlineLine,
   orderTiles,
@@ -514,7 +515,7 @@ export function TeamView({
     const restarts = !!m.menu?.some((a) => a.action === "restart" || a.action === "start");
     const detail = tileDetail(m.line, now);
     const named = tileName(m, twice);
-    const shared = twice.has(m.displayName.trim().toLowerCase());
+    const shared = twice.has(nameKey(m.displayName));
     // a member whose name is shared already carries its role after the name, which the sentence then does not say twice
     // a member just added has nothing else to show yet: its face waves, and its status line says it joined
     const fresh = joined === m.name && m.status === "idle";
@@ -548,7 +549,9 @@ export function TeamView({
           <button
             type="button"
             className="ib more tt-more"
-            aria-label={t("row.more", { name: m.displayName })}
+            // The name the tile itself uses: two members called Nok each have a More button, and a screen reader must hear whose it is
+            // (CodeRabbit, 5 Dec 2026). The same for the menu and its Remove… below.
+            aria-label={t("row.more", { name: named })}
             aria-haspopup="menu"
             aria-expanded={open}
             onClick={() => onMenu?.(open ? null : m.name)}
@@ -561,7 +564,7 @@ export function TeamView({
           <div
             className="tmenu"
             role="menu"
-            aria-label={t("row.actions", { name: m.displayName })}
+            aria-label={t("row.actions", { name: named })}
             data-testid={`team-menu-${m.name}`}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
@@ -584,7 +587,7 @@ export function TeamView({
                   className={`tmenu-i${item.action === "remove" ? " danger" : ""}`}
                   aria-disabled={item.why ? true : undefined}
                   aria-haspopup={item.action === "remove" ? "dialog" : undefined}
-                  aria-label={item.action === "remove" ? t("team.menu.removeAria", { name: m.displayName }) : undefined}
+                  aria-label={item.action === "remove" ? t("team.menu.removeAria", { name: named }) : undefined}
                   title={item.why}
                   onClick={() => {
                     // an entry that cannot be chosen now says why and does nothing: the menu stays open, so the reason is read
@@ -899,6 +902,13 @@ function ShopTeam({ shop }: { shop: string | null }) {
       // The toast that was pressed is gone, and the words promise the way back: they carry an Undo of their own, for the same removal and
       // under the same key, so it works once the person has switched back to the shop that made it (CodeRabbit, 5 Dec 2026).
       sayToast(t("team.undoElsewhere", { name: displayName }), () => void undoRemove(name, displayName), undoKey(shop, name));
+    } else if (done.kind === "switching") {
+      // Refused before it went out, while a switch of shops was on its way: the same Undo again, under the same key, for a moment later; it
+      // looks at the shop shown again before it asks anything (CodeRabbit, 5 Dec 2026).
+      sayToast(t("team.undoSwitching", { name: displayName }), () => void undoRemove(name, displayName), undoKey(shop, name));
+    } else if (done.kind === "unsure") {
+      // The member may be back: the toast says to look, not to add the member again (CodeRabbit, 5 Dec 2026).
+      sayToast(t("team.undoUnsure", { name: displayName }));
     } else sayToast(t("team.undoFailed", { name: displayName }));
   };
   const roster: TeamRosterProps | undefined = templates && {
@@ -918,8 +928,10 @@ function ShopTeam({ shop }: { shop: string | null }) {
         return after;
       }).then((ok) => {
         if (!ok) return;
-        slot.clear();
-        setRemoving(null);
+        // Only what is still this removal's: while it was carried out the owner may have opened the question for another member, whose
+        // approval the slot holds now and whose dialog is the open one, and those stay (CodeRabbit, 5 Dec 2026).
+        slot.clear(intent);
+        setRemoving((open) => leftOpen(open, intent));
         // The removal deleted nothing, so Undo is the member added again from its own template, for as long as the toast holds it. It is
         // the last removal's alone: an older Undo for this member in this shop leaves the shelf as this one comes (CodeRabbit, 5 Dec 2026).
         sayToast(t("team.members.removed", { name: displayName }), () => void undoRemove(name, displayName), undoKey(shop, name));
@@ -940,25 +952,30 @@ function ShopTeam({ shop }: { shop: string | null }) {
   // The connection too, so the team is read when it opens and not while it is down: a read that failed for want of the connection is made
   // again when it returns, and a read that was on its way when it dropped is let go, so neither replaces a team that is ready with "could
   // not read" (CodeRabbit, 5 Dec 2026). A read that failed with the connection open is the page's Try again, not a loop.
+  // And a switch of shops whose end the app has not seen: the runtime may show the other shop meanwhile, so the team is read once the shop is
+  // known again, and a read on its way as the switcher was pressed is let go (state/createStore.ts `whileShown`, CodeRabbit, 5 Dec 2026).
+  const unsure = s.shops.switching !== null;
   useEffect(() => {
-    if (helped || !online) return;
+    if (helped || !online || unsure) return;
     let live = true;
     const at = sharedPause.mark(shop);
     void load(() => getStore().actions.teamState()).then((r) => {
       if (!live) return;
-      if (sharedPause.since(at)) setState(r);
-      else {
-        // An operation answered while this read was on its way: its answer is the team, and the page takes it from the shared place.
-        const newer = sharedPause.get(shop);
-        if (newer) setState({ kind: "ready", value: newer });
-      }
+      const fresh = sharedPause.since(at);
+      if (fresh && r.kind === "ready") return setState(r);
+      // An operation answered while this read was on its way, whose answer is the team; or this read failed while another place (the banner)
+      // has the same shop's team: the page takes the shared one rather than an older team, or a "could not read" over a team that was read
+      // (CodeRabbit, 5 Dec 2026).
+      const newer = sharedPause.get(shop);
+      if (newer) setState({ kind: "ready", value: newer });
+      else if (fresh) setState(r);
     });
     return () => {
       live = false;
     };
     // `helped` is read by its id: a new object for the same shop reads nothing again. `reads` is Try again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [held, memberKey, helped?.id, reads, online]);
+  }, [held, memberKey, helped?.id, reads, online, unsure]);
   // Whatever the page learns of the team, the banner over every page learns with it.
   useEffect(() => {
     if (state.kind === "ready") sharedPause.set(state.value, shop);
@@ -971,8 +988,10 @@ function ShopTeam({ shop }: { shop: string | null }) {
     // The shared place as it is now, not as this render saw it: when the page's own team has changed too, the effect above has just put it
     // there, and the older team this render saw would be handed back to the page, for that effect to put there again, for ever. Practice's
     // Pause everyone did exactly that, until the page said it did not load.
+    // A read of the page's own that failed is replaced as well: the banner's read of the same shop, or an operation's answer, is the team
+    // (CodeRabbit, 5 Dec 2026). A page still loading waits for its own read, which follows at once.
     const latest = sharedPause.get(shop);
-    if (latest && state.kind === "ready" && latest !== state.value) setState({ kind: "ready", value: latest });
+    if (latest && state.kind !== "loading" && latest !== (state.kind === "ready" ? state.value : null)) setState({ kind: "ready", value: latest });
     // only when the shared team changes: the page's own state is copied out above, and taking it back on every change of that would loop
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shared]);

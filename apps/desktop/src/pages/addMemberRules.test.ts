@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { AddUnsure } from "../state/teamAdd";
 import { MEMBER_TEMPLATES } from "../runtime/mission";
-import { addFailureText, addMemberOffer, addsAt, addTeamMember, finalName, focusStart, MAX_MEMBER_NAME, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
+import { addFailureText, addMemberOffer, addsAt, addTeamMember, afterAdd, finalName, focusStart, MAX_MEMBER_NAME, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
 
 afterEach(() => setLang("en"));
 
@@ -14,9 +14,18 @@ describe("a member's name", () => {
   it("drops what cannot be in a name as it is typed: emoji, symbols and the marks that make a symbol", () => {
     expect(typedName("Nok 🌸")).toBe("Nok ");
     expect(typedName("Nok ❤️")).toBe("Nok ");
-    expect(typedName("1️⃣ Nok")).toBe("1 Nok");
     expect(typedName("Mali#1 <b>")).toBe("Mali1 b");
     expect(finalName("  Nok 🌸  ")).toBe("Nok");
+  });
+
+  it("drops a keycap emoji whole, the digit, # or * in it too, and keeps a digit typed as a digit (CodeRabbit, 5 Dec 2026)", () => {
+    expect(typedName("1\u{FE0F}\u{20E3} Nok")).toBe("Nok");
+    expect(typedName("Nok 2\u{FE0F}\u{20E3}")).toBe("Nok ");
+    // sent without the variation selector, and as # and *
+    expect(typedName("Nok3\u{20E3}")).toBe("Nok");
+    expect(typedName("#\u{FE0F}\u{20E3}Nok*\u{FE0F}\u{20E3}")).toBe("Nok");
+    expect(typedName("Nok 12")).toBe("Nok 12");
+    expect(nameProblem("1\u{FE0F}\u{20E3}", [])).toBe("empty");
   });
 
   it("keeps Thai letters with their vowel and tone marks, digits, and an apostrophe, a full stop and a hyphen", () => {
@@ -61,6 +70,13 @@ describe("a member's name", () => {
     expect(nameProblem(combining, [composed])).toBe("taken");
     // a name that only looks near is another name
     expect(nameProblem("Cafe", [combining])).toBeNull();
+  });
+
+  it("compares names by the key the tiles use, which folds a case lower-casing alone keeps apart: οσ is ΟΣ (CodeRabbit, 5 Dec 2026)", () => {
+    // lower-cased alone, "ΟΣ" ends in the final sigma and "οσ" does not
+    expect("ΟΣ".toLowerCase()).not.toBe("οσ".toLowerCase());
+    expect(nameProblem("οσ", ["ΟΣ"])).toBe("taken");
+    expect(nameProblem("ΟΣ", ["οσ"])).toBe("taken");
   });
 
   it("counts Thai at the limit by the characters a person sees typed: twenty, then twenty-one", () => {
@@ -370,6 +386,36 @@ describe("Undo for a removal (CodeRabbit, 5 Dec 2026)", () => {
       },
     });
     expect(out).toEqual({ kind: "failed" });
+  });
+
+  it("says switching, not failed, when the store refused it before it went out because a switch of shops is on its way (CodeRabbit, 5 Dec 2026)", async () => {
+    const refused = Object.assign(new Error("Shops are switching."), { code: "shop_switching" });
+    const out = await undoRemoval({ member: "pim", shop: "pilot:baan-mali", viewing: () => "pilot:baan-mali", add: () => Promise.reject(refused) });
+    expect(out).toEqual({ kind: "switching" });
+  });
+
+  it("says unsure, not failed, when the add's reply was lost and the team could not be read: the member may be back (CodeRabbit, 5 Dec 2026)", async () => {
+    const out = await undoRemoval({ member: "pim", shop: null, viewing: () => null, add: () => Promise.reject(new AddUnsure({ message: "No reply from the API." })) });
+    expect(out).toEqual({ kind: "unsure" });
+  });
+});
+
+describe("what the dialog does once the member is on the team (CodeRabbit, 5 Dec 2026)", () => {
+  const still = { current: "pilot:baan-mali", switching: null };
+
+  it("opens Customize for the sign-in after Connect while the shop the member was added in is still the one shown", () => {
+    expect(afterAdd({ connect: true, signIn: true, addedIn: "pilot:baan-mali", shops: still })).toEqual({ customize: true, later: false });
+    expect(afterAdd({ connect: true, signIn: true, addedIn: null, shops: { current: null, switching: null } })).toEqual({ customize: true, later: false });
+  });
+
+  it("leaves the sign-in for later instead once another shop is shown, or while a switch is on its way: Customize would be that shop's", () => {
+    expect(afterAdd({ connect: true, signIn: true, addedIn: "pilot:baan-mali", shops: { current: "pilot:ran-dok", switching: null } })).toEqual({ customize: false, later: true });
+    expect(afterAdd({ connect: true, signIn: true, addedIn: "pilot:baan-mali", shops: { current: "pilot:baan-mali", switching: "pilot:ran-dok" } })).toEqual({ customize: false, later: true });
+  });
+
+  it("says the sign-in is for later when the person chose later, and says nothing of a sign-in for a role that has none", () => {
+    expect(afterAdd({ connect: false, signIn: true, addedIn: "pilot:baan-mali", shops: still })).toEqual({ customize: false, later: true });
+    expect(afterAdd({ connect: false, signIn: false, addedIn: "pilot:baan-mali", shops: still })).toEqual({ customize: false, later: false });
   });
 });
 

@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { teamKey } from "../runtime";
 import { MADE_SHOP } from "../runtime/mock/shops";
-import { answerSlot, answerSoFar, activityText, chatRoute, createStore, FACES_KEY, folderKey, parseFaces, setChatRoute, initialState, MENU_PAGES, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
+import { answerSlot, answerSoFar, activityText, chatRoute, createStore, FACES_KEY, folderKey, parseFaces, setChatRoute, initialState, MENU_PAGES, reduce, replyChipFor, selectTimeline, type Action, type Actions, type AppState, type BridgeLike, type MessageItem } from "./store";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 import type { ResumeSnap } from "../app/resume";
 import { AddUnsure } from "./teamAdd";
+import { TEAM_WRITE_WAIT_MS } from "./createStore";
 
 // The recorded Hermes turn (real-turn-events.json), already converted to protocol events.
 const T0 = 1_800_000_000_000;
@@ -785,16 +786,18 @@ describe("store", () => {
       expect(store.getState().ui.roster).toEqual(["friren"]);
     });
 
-    // The runtime's team ops name no shop: they act on the one it shows, so after a switch a team it reads, or an add it answers, is
-    // another shop's than the one the add was made in (CodeRabbit, 5 Dec 2026).
-    describe("when the shop in view moves meanwhile", () => {
+    // The runtime's team ops name no shop: they act on the one it shows, so after a switch a team it reads, or an add it answers, is another
+    // shop's than the one the add was made in. A switch pressed while the add is out waits for it, the read after a lost reply included, and
+    // only one that gave up waiting (`TEAM_WRITE_WAIT_MS`) moves the shop under it (CodeRabbit, 5 Dec 2026).
+    describe("when the switcher is pressed meanwhile", () => {
       const tick = () => new Promise((r) => setTimeout(r, 0));
       const held = () => {
         let open!: () => void;
         const wait = new Promise<void>((r) => (open = r));
         return { wait, open };
       };
-      /** Two shops with `a` in view; `team.add` and `team.state` each wait for a gate the test opens, so a switch can be made at either point. */
+      const switched = (f: { calls: { op: string }[] }) => f.calls.some((c) => c.op === "shops.switch");
+      /** Two shops with `a` in view; `team.add` and `team.state` each wait for a gate the test opens, so a switch can be pressed at either point. */
       async function twoShops(add: "answers" | "refused") {
         const f = fakeBridge();
         const inner = f.bridge.request as unknown as (op: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -814,6 +817,7 @@ describe("store", () => {
           }
           if (op === "shops.list") return { shops: [{ id: "a", name: "A", owner: "Fon", role: "owner" }, { id: "b", name: "B", owner: "Fon", role: "owner" }], current: shop, left: [] };
           if (op === "shops.switch") {
+            f.calls.push({ op, params });
             shop = String(params.shop);
             return {};
           }
@@ -824,53 +828,98 @@ describe("store", () => {
         expect(store.getState().shops.current).toBe("a");
         return { f, store, gates };
       }
+      /** Runs `body` on fake timers, so a switch's wait can run out without the test waiting for it. */
+      async function onFakeTimers(body: () => Promise<void>) {
+        vi.useFakeTimers();
+        try {
+          await body();
+        } finally {
+          vi.useRealTimers();
+        }
+      }
 
-      it("does not take the team read after a switch for the add's own: the other shop's member says nothing of this one", async () => {
+      it("waits for an add on its way: it answers for the shop it was made in and lists its member there, and the switch goes on after", async () => {
+        const { f, store, gates } = await twoShops("answers");
+        const adding = store.actions.teamAdd("kami");
+        await tick();
+        const switching = store.actions.switchShop("b");
+        await tick();
+        expect(switched(f)).toBe(false);
+        expect(store.getState().shops.switching).toBe("b");
+        gates.add.open();
+        await expect(adding).resolves.toEqual(roster(["kami"]));
+        expect(store.getState().ui.roster).toContain("kami");
+        await switching;
+        expect(switched(f)).toBe(true);
+        expect(store.getState().shops).toMatchObject({ current: "b", switching: null });
+      });
+
+      it("waits for the read after a lost reply as well, so a member the read lists is the add's shop's", async () => {
         const { f, store, gates } = await twoShops("refused");
         const adding = store.actions.teamAdd("kami");
         gates.add.open();
         await tick(); // the reply was lost and the team is being read
         expect(f.calls.filter((c) => c.op === "team.state")).toHaveLength(1);
-        await store.actions.switchShop("b");
-        expect(store.getState().shops.current).toBe("b");
+        const switching = store.actions.switchShop("b");
+        await tick();
+        expect(switched(f)).toBe(false);
         gates.read.open();
-        await expect(adding).rejects.toBeInstanceOf(AddUnsure);
-        expect(store.getState().ui.roster).not.toContain("kami");
-      });
-
-      it("reads nothing when the switch was made before the lost reply came, and says it is not known", async () => {
-        const { f, store, gates } = await twoShops("refused");
-        const adding = store.actions.teamAdd("kami");
-        await tick();
-        await store.actions.switchShop("b");
-        gates.add.open();
-        await expect(adding).rejects.toBeInstanceOf(AddUnsure);
-        expect(f.calls.some((c) => c.op === "team.state")).toBe(false);
-      });
-
-      it("counts a switch to another shop and back while the read was out as a move: the shop may have shown the other one's team", async () => {
-        const { store, gates } = await twoShops("refused");
-        const adding = store.actions.teamAdd("kami");
-        gates.add.open();
-        await tick();
-        await store.actions.switchShop("b");
-        await store.actions.switchShop("a");
-        expect(store.getState().shops.current).toBe("a");
-        gates.read.open();
-        await expect(adding).rejects.toBeInstanceOf(AddUnsure);
-      });
-
-      it("does not list an answered add's member in the roster of the shop in view now, and still hands the team to the caller", async () => {
-        const { store, gates } = await twoShops("answers");
-        const adding = store.actions.teamAdd("kami");
-        await tick();
-        await store.actions.switchShop("b");
-        gates.add.open();
         await expect(adding).resolves.toEqual(roster(["kami"]));
-        expect(store.getState().ui.roster).not.toContain("kami");
+        await switching;
+        expect(store.getState().shops.current).toBe("b");
       });
 
-      it("lists the member as before when the shop did not move", async () => {
+      it("goes on after TEAM_WRITE_WAIT_MS with an add that does not answer, and the add then answered is not known for any shop, as the shop moved under it, away and back", async () => {
+        const { f, store, gates } = await twoShops("answers");
+        await onFakeTimers(async () => {
+          const outcome = store.actions.teamAdd("kami").then(() => "taken", (e: unknown) => e);
+          const away = store.actions.switchShop("b");
+          await vi.advanceTimersByTimeAsync(TEAM_WRITE_WAIT_MS - 1);
+          expect(switched(f)).toBe(false);
+          await vi.advanceTimersByTimeAsync(1);
+          await away;
+          expect(store.getState().shops.current).toBe("b");
+          // a count of moves and not a comparison of shops: back in the shop the add was made in, the runtime may have answered for the other
+          const back = store.actions.switchShop("a");
+          await vi.advanceTimersByTimeAsync(TEAM_WRITE_WAIT_MS);
+          await back;
+          expect(store.getState().shops.current).toBe("a");
+          gates.add.open();
+          expect(await outcome).toBeInstanceOf(AddUnsure);
+          expect(store.getState().ui.roster).not.toContain("kami");
+        });
+      });
+
+      it("reads nothing when the lost reply comes after a switch that gave up waiting, and says it is not known", async () => {
+        const { f, store, gates } = await twoShops("refused");
+        await onFakeTimers(async () => {
+          const outcome = store.actions.teamAdd("kami").then(() => "taken", (e: unknown) => e);
+          const switching = store.actions.switchShop("b");
+          await vi.advanceTimersByTimeAsync(TEAM_WRITE_WAIT_MS);
+          await switching;
+          gates.add.open();
+          expect(await outcome).toBeInstanceOf(AddUnsure);
+          expect(f.calls.some((c) => c.op === "team.state")).toBe(false);
+        });
+      });
+
+      it("does not take a read that answers after a switch that gave up waiting for the add's own: the other shop's member says nothing of this one", async () => {
+        const { f, store, gates } = await twoShops("refused");
+        await onFakeTimers(async () => {
+          const outcome = store.actions.teamAdd("kami").then(() => "taken", (e: unknown) => e);
+          gates.add.open();
+          await vi.advanceTimersByTimeAsync(0); // the reply was lost and the team is being read
+          expect(f.calls.filter((c) => c.op === "team.state")).toHaveLength(1);
+          const switching = store.actions.switchShop("b");
+          await vi.advanceTimersByTimeAsync(TEAM_WRITE_WAIT_MS);
+          await switching;
+          gates.read.open();
+          expect(await outcome).toBeInstanceOf(AddUnsure);
+          expect(store.getState().ui.roster).not.toContain("kami");
+        });
+      });
+
+      it("lists the member as before when nobody pressed the switcher", async () => {
         const { store, gates } = await twoShops("answers");
         const adding = store.actions.teamAdd("kami");
         gates.add.open();
@@ -882,26 +931,51 @@ describe("store", () => {
 
   // The runtime shows the new shop as soon as it takes `shops.switch`, and the app shows it only once `shops.list` has said so; the team ops
   // name no shop, so a write pressed in the shop still on the screen would act on the other one (CodeRabbit, 5 Dec 2026).
-  describe("team writes while a shop switch is on its way (CodeRabbit, 5 Dec 2026)", () => {
+  describe("the team while a shop switch is on its way (CodeRabbit, 5 Dec 2026)", () => {
     const resume = { v: 1 as const, at: T0, bot: "friren", view: "chat" as const, session: null, panelOpen: false, panelTab: "details" as const, runsFull: false, runId: null, drafts: {}, sessions: [] };
-    const roster = { paused: false, since: null, members: ["kami"], routines: 0, running: [], holds: "team" as const, templates: [] };
+    /** The team as the runtime shows it for `shop`: its one member names the shop, so an answer says which shop it was read in. */
+    const teamOf = (shop: string) => ({ paused: false, since: null, members: [`of-${shop}`], routines: 0, running: [], holds: "team" as const, templates: [] });
+    const approval = { id: "ap1", revision: 1 };
     const tick = () => new Promise((r) => setTimeout(r, 0));
-    /** Two shops with `a` in view; `shops.switch` waits for `release`, or is refused when `refuse` is set. */
-    async function twoShops(refuse = false) {
+    const gate = () => {
+      let open!: () => void;
+      const wait = new Promise<void>((r) => (open = r));
+      return { wait, open };
+    };
+    const SHOPS = ["a", "b", "c"].map((id) => ({ id, name: id.toUpperCase(), owner: "Fon", role: "owner" }));
+    /** Three shops with `a` in view, each team op answering as the contract has it: the team for the writes and the read, the approval for
+     *  `team.removal`, nothing for its decision, the name for a rename. Each `shops.switch` waits for a gate of its own when `holdSwitches` is
+     *  set (`switches`, in the order they were sent); one for a shop in `io.refuse` is refused, and `shops.list` fails while `io.listFails` is
+     *  set. The ops named in `slow` wait for `slowGate`. */
+    async function shops(o: { holdSwitches?: boolean; slow?: string[] } = {}) {
       const f = fakeBridge();
       const inner = f.bridge.request as unknown as (op: string, params: Record<string, unknown>) => Promise<unknown>;
-      let release!: () => void;
-      const held = new Promise<void>((r) => (release = r));
+      const io = { listFails: false, refuse: new Set<string>() };
+      const switches: ReturnType<typeof gate>[] = [];
+      const slowGate = gate();
       let shop = "a";
       f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
-        if (op.startsWith("team.")) {
+        if (op.startsWith("team.") || op === "bots.rename") {
           f.calls.push({ op, params });
-          return roster;
+          if (o.slow?.includes(op)) await slowGate.wait;
+          if (op === "team.removal") return approval;
+          if (op === "team.removalDecision") return {};
+          if (op === "bots.rename") return { display_name: String(params.name) };
+          return teamOf(shop);
         }
-        if (op === "shops.list") return { shops: [{ id: "a", name: "A", owner: "Fon", role: "owner" }, { id: "b", name: "B", owner: "Fon", role: "owner" }], current: shop, left: [] };
+        if (op === "shops.list") {
+          f.calls.push({ op, params });
+          if (io.listFails) throw { code: "unavailable", message: "No reply from the API." };
+          return { shops: SHOPS, current: shop, left: [] };
+        }
         if (op === "shops.switch") {
-          await held;
-          if (refuse) throw { code: "internal", message: "Could not switch" };
+          f.calls.push({ op, params });
+          if (o.holdSwitches) {
+            const g = gate();
+            switches.push(g);
+            await g.wait;
+          }
+          if (io.refuse.has(String(params.shop))) throw { code: "not_found", message: "Could not switch" };
           shop = String(params.shop);
           return {};
         }
@@ -909,42 +983,165 @@ describe("store", () => {
       }) as unknown as typeof f.bridge.request;
       const store = createStore(f.bridge, { now: () => T0, resume: () => resume, hiddenBots: () => [] });
       await store.actions.init();
-      const writes = (a = store.actions) => [() => a.teamPause(), () => a.teamResume(), () => a.teamAdd("kami"), () => a.teamRemoval("kami"), () => a.teamRemovalDecision({ id: "ap1", revision: 1 }, true), () => a.teamRemove("kami", "ap1")];
-      return { f, store, release, writes };
+      expect(store.getState().shops).toMatchObject({ current: "a", switching: null });
+      return { f, store, io, switches, slowGate };
     }
-    const teamCalls = (f: { calls: { op: string }[] }) => f.calls.filter((c) => c.op.startsWith("team."));
+    /** Every team op, with the request it sends: the six writes, the rename of a member just added, and the read. */
+    const ops = (a: Actions) =>
+      [
+        ["team.pause", () => a.teamPause(), {}],
+        ["team.resume", () => a.teamResume(), {}],
+        ["team.add", () => a.teamAdd("kami"), { member: "kami" }],
+        ["team.removal", () => a.teamRemoval("kami"), { member: "kami" }],
+        ["team.removalDecision", () => a.teamRemovalDecision(approval, true), { approval, approve: true }],
+        ["team.remove", () => a.teamRemove("kami", "ap1"), { member: "kami", approval: "ap1" }],
+        ["bots.rename", () => a.teamRename("kami", "Nok"), { bot: "kami", name: "Nok" }],
+        ["team.state", () => a.teamState(), {}],
+      ] as const;
+    const teamCalls = (f: { calls: { op: string; params: Record<string, unknown> }[] }) => f.calls.filter((c) => c.op.startsWith("team.") || c.op === "bots.rename");
+    const allRefused = async (a: Actions) => {
+      for (const [, run] of ops(a)) await expect(run()).rejects.toMatchObject({ code: "shop_switching", message: "Switching shops. Try again in a moment." });
+    };
 
-    it("refuses every team write, in words and without asking the runtime, until the switch is answered and the shop shown", async () => {
-      const { f, store, release, writes } = await twoShops();
+    it("refuses every team op, the read too, in words and without asking the runtime, until the switch is answered and the shop shown; then each goes out as asked and answers as the contract says", async () => {
+      const { f, store, switches } = await shops({ holdSwitches: true });
       const switching = store.actions.switchShop("b");
       await tick();
-      for (const write of writes()) await expect(write()).rejects.toMatchObject({ code: "shop_switching" });
-      expect(teamCalls(f)).toHaveLength(0);
-      release();
+      expect(store.getState().shops.switching).toBe("b");
+      await allRefused(store.actions);
+      expect(teamCalls(f)).toEqual([]);
+      switches[0]!.open();
       await switching;
-      expect(store.getState().shops.current).toBe("b");
-      for (const write of writes()) await expect(write()).resolves.toEqual(roster);
-      expect(teamCalls(f)).toHaveLength(6);
+      expect(store.getState().shops).toMatchObject({ current: "b", switching: null });
+      const answers: unknown[] = [];
+      for (const [, run] of ops(store.actions)) answers.push(await run());
+      expect(answers).toEqual([teamOf("b"), teamOf("b"), teamOf("b"), approval, {}, teamOf("b"), undefined, teamOf("b")]);
+      expect(teamCalls(f)).toEqual(ops(store.actions).map(([op, , params]) => ({ op, params })));
     });
 
-    it("does not hold a read of the team, which writes nothing", async () => {
-      const { store, release } = await twoShops();
-      const switching = store.actions.switchShop("b");
+    it("keeps every team op held when the list fails after the switch: the shop on the screen may be one the runtime has left", async () => {
+      const { f, store, io } = await shops();
+      io.listFails = true;
+      await store.actions.switchShop("b");
+      expect(store.getState().shops).toMatchObject({ current: "a", switching: "b" });
+      await allRefused(store.actions);
+      expect(teamCalls(f)).toEqual([]);
+    });
+
+    it("asks for the list again when a press is refused for it, and once it says where the runtime is, shows that shop and lets the team ops go", async () => {
+      const { f, store, io } = await shops();
+      io.listFails = true;
+      await store.actions.switchShop("b");
+      io.listFails = false;
+      const lists = () => f.calls.filter((c) => c.op === "shops.list").length;
+      const before = lists();
+      await expect(store.actions.teamPause()).rejects.toMatchObject({ code: "shop_switching" });
       await tick();
-      await expect(store.actions.teamState()).resolves.toEqual(roster);
-      release();
-      await switching;
+      await tick();
+      expect(lists()).toBe(before + 1);
+      expect(store.getState().shops).toMatchObject({ current: "b", switching: null });
+      await expect(store.actions.teamPause()).resolves.toEqual(teamOf("b"));
     });
 
-    it("lifts the hold when the runtime refuses the switch: the shop in view is the one it was", async () => {
-      const { store, release, writes } = await twoShops(true);
+    it("lets the shop on the screen be pressed again while a switch's end is unseen, which puts the runtime there and ends the hold", async () => {
+      const { f, store, io } = await shops();
+      io.listFails = true;
+      await store.actions.switchShop("b");
+      expect(store.getState().shops).toMatchObject({ current: "a", switching: "b" });
+      io.listFails = false;
+      await store.actions.switchShop("a");
+      expect(f.calls.filter((c) => c.op === "shops.switch").map((c) => c.params)).toEqual([{ shop: "b" }, { shop: "a" }]);
+      expect(store.getState().shops).toMatchObject({ current: "a", switching: null });
+      await expect(store.actions.teamPause()).resolves.toEqual(teamOf("a"));
+    });
+
+    it("ends the hold when the runtime refuses the switch and the list says it kept the shop on the screen", async () => {
+      const { store, io, switches } = await shops({ holdSwitches: true });
+      io.refuse.add("b");
       const switching = store.actions.switchShop("b");
       await tick();
       await expect(store.actions.teamPause()).rejects.toMatchObject({ code: "shop_switching" });
-      release();
+      switches[0]!.open();
       await switching;
-      expect(store.getState().shops.current).toBe("a");
-      for (const write of writes()) await expect(write()).resolves.toEqual(roster);
+      expect(store.getState().shops).toMatchObject({ current: "a", switching: null });
+      await expect(store.actions.teamPause()).resolves.toEqual(teamOf("a"));
+    });
+
+    it("keeps the hold after a refused switch whose list failed: a switch whose reply was lost may have moved the runtime all the same", async () => {
+      const { store, io } = await shops();
+      io.refuse.add("b");
+      io.listFails = true;
+      await store.actions.switchShop("b");
+      expect(store.getState().shops).toMatchObject({ current: "a", switching: "b" });
+      await expect(store.actions.teamPause()).rejects.toMatchObject({ code: "shop_switching" });
+    });
+
+    it("does not let an older switch that ends lift the hold of a newer one", async () => {
+      const { store, io, switches } = await shops({ holdSwitches: true });
+      const first = store.actions.switchShop("b");
+      await tick();
+      const second = store.actions.switchShop("c");
+      await tick();
+      expect(store.getState().shops.switching).toBe("c");
+      io.refuse.add("b");
+      switches[0]!.open();
+      await first;
+      // the older switch was refused and its list read, and the newer one is still on its way
+      expect(store.getState().shops).toMatchObject({ current: "a", switching: "c" });
+      await expect(store.actions.teamPause()).rejects.toMatchObject({ code: "shop_switching" });
+      switches[1]!.open();
+      await second;
+      expect(store.getState().shops).toMatchObject({ current: "c", switching: null });
+    });
+
+    it("waits for a Resume on its way before it switches, so the Resume answers for the shop it was pressed in", async () => {
+      const { f, store, slowGate } = await shops({ slow: ["team.resume"] });
+      const resuming = store.actions.teamResume();
+      await tick();
+      const switching = store.actions.switchShop("b");
+      await tick();
+      expect(f.calls.some((c) => c.op === "shops.switch")).toBe(false);
+      // a write pressed meanwhile is refused: the switch has begun
+      await expect(store.actions.teamPause()).rejects.toMatchObject({ code: "shop_switching" });
+      slowGate.open();
+      await expect(resuming).resolves.toEqual(teamOf("a"));
+      await switching;
+      expect(store.getState().shops.current).toBe("b");
+      const order = f.calls.map((c) => c.op);
+      expect(order.indexOf("team.resume")).toBeLessThan(order.indexOf("shops.switch"));
+    });
+
+    it("goes on after TEAM_WRITE_WAIT_MS with a Resume that does not answer, and refuses the Resume's late answer instead of handing over the other shop's team", async () => {
+      const { f, store, slowGate } = await shops({ slow: ["team.resume"] });
+      vi.useFakeTimers();
+      try {
+        const outcome = store.actions.teamResume().then((team) => team, (e: unknown) => e);
+        const switching = store.actions.switchShop("b");
+        await vi.advanceTimersByTimeAsync(TEAM_WRITE_WAIT_MS - 1);
+        expect(f.calls.some((c) => c.op === "shops.switch")).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await switching;
+        expect(store.getState().shops.current).toBe("b");
+        slowGate.open();
+        expect(await outcome).toMatchObject({ code: "shop_moved", message: "The shop changed before the answer came. Check My team in that shop to see whether it was done." });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("waits for a rename on its way, which names a member of the shop it was made in", async () => {
+      const { f, store, slowGate } = await shops({ slow: ["bots.rename"] });
+      const renaming = store.actions.teamRename("kami", "Nok");
+      await tick();
+      const switching = store.actions.switchShop("b");
+      await tick();
+      expect(f.calls.some((c) => c.op === "shops.switch")).toBe(false);
+      slowGate.open();
+      await renaming;
+      expect(store.getState().bots.find((b) => b.name === "kami")?.display_name).toBe("Nok");
+      await switching;
+      const order = f.calls.map((c) => c.op);
+      expect(order.indexOf("bots.rename")).toBeLessThan(order.indexOf("shops.switch"));
     });
   });
 

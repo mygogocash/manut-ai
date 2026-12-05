@@ -74,12 +74,15 @@ function ShopPauseBanner({ shop }: { shop: string | null }) {
   // member's own flag changed (CodeRabbit, 5 Dec 2026). A read that failed with the connection open is not tried again, as a runtime
   // with no team would then be asked for ever.
   const online = s.conn === "open";
+  // And a switch of shops whose end the app has not seen: the runtime may show the other shop meanwhile, so the team is read once the shop is
+  // known again (state/createStore.ts `whileShown`, CodeRabbit, 5 Dec 2026).
+  const unsure = s.shops.switching !== null;
   useEffect(() => {
     if (helped) {
       sharedPause.set(null, shop);
       return;
     }
-    if (!online) return;
+    if (!online || unsure) return;
     let live = true;
     const at = sharedPause.mark(shop);
     void load(() => getStore().actions.teamState()).then((r) => {
@@ -93,12 +96,14 @@ function ShopPauseBanner({ shop }: { shop: string | null }) {
     };
     // `helped` is read by its id: a new object for the same shop reads nothing again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [held, helped?.id, online, shop]);
+  }, [held, helped?.id, online, shop, unsure]);
   const resume = async () => {
     setBusy(true);
     setError(null);
     const step = await pauseStep(() => s.teamResume(), true);
-    // kept for the shop the button was pressed in, which is the one drawn, whichever shop is shown by the time the runtime answers
+    // Kept for the shop the button was pressed in, which is the one drawn. A switch pressed while the Resume was out waits for it, so the
+    // runtime answered for this shop; and an answer that came after the shop moved all the same (the switch gave up waiting) is refused by the
+    // store, so no other shop's team is kept under this one (state/createStore.ts `whileShown`, CodeRabbit, 5 Dec 2026).
     if (step.state) sharedPause.settle(step.state, shop);
     if (step.action.type === "failed") setError(step.action.message);
     // The banner goes as the team resumes, so something has to say why: a toast, which stays when the page is another one's.

@@ -208,12 +208,18 @@ export function memberMenu(i: {
   ];
 }
 
-/** The names two or more members go by, lower-cased, so a tile can say which is which. */
+/** A member's name as two names are compared: the spaces around it trimmed, without regard to case, and in one normal form (NFC). Case goes
+ *  by upper-casing and then lower-casing, which comes closer to Unicode's case folding than lower-casing alone: "ΟΣ" lower-cased is "ος", with
+ *  the final sigma, where "οσ" stays as it is, and both are "ος" this way. The form is made last, since a case mapping can leave a letter and
+ *  its accent apart. Only comparisons use it: a name is drawn as the runtime has it (CodeRabbit, 5 Dec 2026). */
+export const nameKey = (name: string): string => name.trim().toUpperCase().toLowerCase().normalize("NFC");
+
+/** The names two or more members go by, as `nameKey` has them, so a tile can say which is which. */
 export function sameNames(rows: readonly { displayName: string }[]): Set<string> {
   const seen = new Set<string>();
   const twice = new Set<string>();
   for (const r of rows) {
-    const key = r.displayName.trim().toLowerCase();
+    const key = nameKey(r.displayName);
     (seen.has(key) ? twice : seen).add(key);
   }
   return twice;
@@ -229,6 +235,6 @@ export function saidChanges(changed: readonly { displayName: string; description
 /** What a tile calls a member: the name, and after it the role when another member has the same name (the flow's edge case:
  *  "Two members with the same name get their role after the name everywhere"). A member without a role is the name alone. */
 export function tileName(row: { displayName: string; description: string }, twice: ReadonlySet<string>): string {
-  const same = twice.has(row.displayName.trim().toLowerCase()) && row.description;
+  const same = twice.has(nameKey(row.displayName)) && row.description;
   return same ? t("team.same", { name: row.displayName, role: row.description }) : row.displayName;
 }

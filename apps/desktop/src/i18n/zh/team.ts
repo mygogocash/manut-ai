@@ -69,6 +69,10 @@ export const team: Record<keyof typeof en, string> = {
   "team.undoElsewhere": "{name} 是从另一家店铺移除的。请切换回那家店铺，再让 {name} 回来。",
   "team.add.firstJobElsewhere": "{name} 加入了另一家店铺的团队。请切换回那家店铺，再给 {name} 安排第一项工作。",
   "team.shopSwitching": "正在切换店铺。请稍后再试。",
+  // 店铺切换后才收到回复的团队变更、无法确认的撤销、切换店铺期间的撤销（item 327）
+  "team.shopMoved": "收到回复之前店铺已经切换。请到那家店铺的我的团队里查看是否已完成。",
+  "team.undoUnsure": "无法确定 {name} 是否已回来。请先查看团队，再重试。",
+  "team.undoSwitching": "切换店铺期间无法让 {name} 回来。请稍后再按一次撤销。",
   // 卡片下面的“人员”部分（“邀请别人来帮忙”和“帮手的权限和时间”）
   "team.people": "人员",
   "team.people.saved": "已保存",
