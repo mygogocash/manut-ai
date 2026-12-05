@@ -18,6 +18,7 @@ import {
   type TabId,
 } from "@manut/mobile-ui/shell";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { ManutThread, type ManutThreadProps } from "./ManutThread";
 import { MacTab } from "./mac/MacTab";
 import type { PracticeBackend } from "./mac/practice";
 import type { AppStrings } from "./strings";
@@ -59,6 +60,9 @@ export interface OwnerShellProps {
   /// The view's own content, as the app draws it without the shell. More is the shell's own.
   body: ReactNode;
   mac: { backend: MacBackend; practice: PracticeBackend | null };
+  /// The Manut tab's conversation and the requests in it (item 342), for a signed-in person; null otherwise, when the
+  /// Chat view shows the app's Chat view as before.
+  thread?: Omit<ManutThreadProps, "s"> | null;
 }
 
 /// The web's MobileHost: its Your Mac tab, with its own words, backend and Practice mode. No pinned tabs yet (item 335c's
@@ -70,7 +74,7 @@ function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend |
   return { YourMac };
 }
 
-export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, mac }: OwnerShellProps) {
+export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, mac, thread = null }: OwnerShellProps) {
   const w = s.shell;
   const wide = useWide();
   const keyboard = useKeyboardInset();
@@ -155,8 +159,8 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         tab={tabOfView(view)}
         onTab={onTab}
         // The Chat view is the web's own chat with Manut, the companion (item 338): Manut's face and name float at the top
-        // centre over the one blur, with no bar. What it holds is the app's Chat view as before; the lifelong thread that
-        // fills it is item 342's.
+        // centre over the one blur, with no bar. For a signed-in person it holds the lifelong conversation with the requests
+        // inline (item 342, ManutThread.tsx); before signing in, the app's Chat view as before.
         title={view === "chat" ? <ChatTitle companion name={w.manut} title={w.manut} /> : titleOf[view]}
         float={view === "chat"}
         titleRef={title}
@@ -171,12 +175,17 @@ export function OwnerShell({ s, view, signedIn, waiting, practice, notes, body, 
         sidebar={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal={false} open close={() => setMenu(false)} id={drawerId} />}
         drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={() => setMenu(false)} id={drawerId} />}
       >
-        <div className="pf-scroll">
-          {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
-          <div className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
-            {content}
+        {view === "chat" && thread ? (
+          // The conversation scrolls in its own scroller, read upwards a page at a time, with the composer at its foot.
+          <ManutThread s={s} {...thread} />
+        ) : (
+          <div className="pf-scroll">
+            {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
+            <div className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
+              {content}
+            </div>
           </div>
-        </div>
+        )}
       </MobileShell>
     </MobileHostProvider>
   );

@@ -353,6 +353,18 @@ export function OwnerApp() {
             notes={offlineNote ? <div className="pf-notes">{offlineNote}</div> : null}
             body={phase.name === "starting" ? <Loading label={s.opening} /> : shellBody}
             mac={mac}
+            // The Manut tab's conversation, and in it the requests Needs you reads, answered through the same `answer`
+            // (item 342): one road for every answer on this page.
+            thread={phase.name === "in" ? {
+              api,
+              shops: phase.shops,
+              needs,
+              answered,
+              busy,
+              live: online && !offline,
+              onAnswer: (ask, effect) => void answer(ask, effect),
+              onPassedOn: () => void read(),
+            } : null}
           />
         </Suspense>
       </div>
