@@ -31,8 +31,8 @@ answers it through `src/runtime`:
 | `src/runtime/adapter.ts` | `RuntimeAdapter`: `connect`, `close`, `request(op, params)`, `on`, `onAny`, `onStatus`, plus `kind` and `capabilities` |
 | `src/runtime/index.ts` | `createRuntime()` picks the adapter from the choice this page started with; `can(feature)` asks what the runtime has |
 | `src/runtime/setting.ts` | Settings › Developer's choice, kept in `manut.runtime`: Practice or Connected with an API origin |
-| `src/runtime/mock/` | The in-process runtime: Buddy and a small team, scripted turns, approvals that settle once. The default, called Practice |
-| `src/runtime/http/` | Connected: a runtime over `apps/api` at one origin, signed in through the backend's own sign-in (an emailed code), with the session in the macOS keychain and requests through the shell's `api_request` command (`src-tauri/src/api_link.rs`). It reads the shop and makes the owner's everyday writes through the API's own routes, each settled once there: answering an approval, Buddy's chat, pausing a routine or the whole team, what the team remembers and its routines, shops, Connections and People (rows 20 and 46). A change the API has no route for (a member's name, plugins, accounts, a coding agent's folder) answers "Not yet". See `docs/runtime-adapter.md` |
+| `src/runtime/mock/` | The in-process runtime: Manut and a small team, scripted turns, approvals that settle once. The default, called Practice |
+| `src/runtime/http/` | Connected: a runtime over `apps/api` at one origin, signed in through the backend's own sign-in (an emailed code), with the session in the macOS keychain and requests through the shell's `api_request` command (`src-tauri/src/api_link.rs`). It reads the shop and makes the owner's everyday writes through the API's own routes, each settled once there: answering an approval, Manut's chat, pausing a routine or the whole team, what the team remembers and its routines, shops, Connections and People (rows 20 and 46). A change the API has no route for (a member's name, plugins, accounts, a coding agent's folder) answers "Not yet". See `docs/runtime-adapter.md` |
 | `src/lib/bridge.ts` | The WebSocket adapter (omher's original transport). Used only when `VITE_MANUT_BRIDGE` or the page's `__MANUT_BRIDGE_URL__` names a URL, which is how the Playwright suite reaches `e2e/mock-bridge.mjs`. A page that sets `__MANUT_IN_PROCESS__` to `true` before it loads gets the in-process runtime whatever is configured, so a spec can walk Practice (`e2e/people.spec.ts`) |
 
 In the demo runtime, type anything for a sample answer, or `/approve`, `/clarify`, `/interview`, `/delegate`.
@@ -125,6 +125,25 @@ the names omher's screens use, each pointed at a design token. `src/theme/tokens
 layer drifts from `tokens.json`. Geist, Geist Mono and IBM Plex Sans Thai are bundled (`src/theme/fonts.css`,
 `src/assets/fonts/`), because the app allows no remote font.
 
+The approved controls (item 321) are the kit's: `@manut/ui-kit` and its `controls.css`, which `src/ui/index.ts` loads
+just before `ui.css`. They draw only with these tokens, motion.css's moves and the type scale
+(`packages/ui-kit/README.md`), and `e2e/kit.html` shows each one in every state. `src/ui/Popover.tsx`, `Spinner.tsx`,
+`IconButton.tsx`, `Modes.tsx` and `leave.ts` pass the kit's on, so the app's imports did not change.
+
+The app has one shelf of toasts, `AppToasts` in `src/ui/toasts.tsx`, drawn at the root, so a page says what it did with
+`sayToast` and the note outlives the page: Undo is still there after My team is left. While everyone is paused,
+`PauseBanner` (`src/app/PauseBanner.tsx`) is the first thing in the main column on every page, with Resume the first stop
+for the keyboard (a pause that arrives over a maximised panel gives the chat column back, so it is never left inert); it and
+My team read the team's state into one place (`src/pages/pauseShared.ts`), so the banner follows a pause made on the page.
+The team ops name no shop and act on the one the runtime shows, so that place keeps one team for each shop, and the banner and
+the page are drawn with the shop as their key: a switch shows the other shop's, never the last one's. Both read it when the
+connection opens and not while it is down, and an operation's answer outranks a read that began before it (`settle`, `mark`
+and `since` there). My team (`src/pages/TeamPage.tsx`) is the members' tiles, with People under them (`TeamPeople.tsx`) and
+the Add a member dialog (`AddMember.tsx`); the rules for a name and for what a role may do are in `addMemberRules.ts` and
+`@manut/member-grants`. The mock bridge answers the team's ops after `mock.team` (`e2e/mock-bridge.mjs`; it keeps a pause for
+each shop, a removed member whole for Undo, and its own tests are in `e2e/mock.spec.ts`), which `e2e/team-page.spec.ts` uses;
+People is Practice's (`e2e/team-people.spec.ts`).
+
 ## Settings
 
 Settings (`src/settings`) is drawn as the canvas's Settings board: a quiet list of its pages beside one reading
@@ -135,7 +154,8 @@ Computer, Worktrees, Source control, Artifacts, MCP and Skills, Workflows, Devel
 under one entry, "Under the hood", which is closed until someone opens it and is remembered open on this computer
 (`manut.settings.hood`). A link to one of its pages (the palette, a page's own button) opens it by itself, so a name
 like "Settings › Terminal" still lands where it says. Under a 756px main column the list stacks above the page as rows
-that wrap. Its segmented switches are Home's 28px pill, one part for both (`src/ui/Modes.tsx`, `.ui-modes`).
+that wrap. Its segmented switches are Home's 28px pill, one part for both (`Modes` and `.ui-modes` in
+`packages/ui-kit`, which `src/ui/Modes.tsx` passes on).
 
 Adding a page is one entry in `PAGES` (`src/settings/pages.ts`): its id, the name and icon it shows, where it sits
 (`everyday` or `hood`) and the component that draws it, imported there. Settings' list, its body (`Settings.slot.tsx`)
@@ -146,7 +166,7 @@ and the palette all read that list, so a new page adds no line to either (item 1
 Command-K (Ctrl+K off macOS) and the side menu's Search open one box over whatever is showing (`src/palette`): a
 text field over a list in three groups, filtered as you type by plain, case-insensitive matching on the words the rows
 show, in the app's language. **Go to** is every page of the side menu and every Settings page. **Do** is what the app
-already offers somewhere else: a new thread with Buddy, New session, New lane, the microphone and voice mode, Pause
+already offers somewhere else: a new thread with Manut, New session, New lane, the microphone and voice mode, Pause
 everyone (which only opens the Team page's own question), the language, and Practice or Connected. **Chats** is what
 History's search finds for the same words, and the last row, "Search History for ...", opens History with them in its
 box. Up and Down move, Enter picks, Esc closes and gives the focus back to where it was; Command-K again closes it too.
@@ -183,7 +203,7 @@ queued messages. No ask, message or approval is sent or settled.
 
 ## Find in a chat
 
-Command-F (Ctrl+F off macOS) in a chat's view (Buddy's, a member's, a coding chat, a lane's, and a job's lanes side by side)
+Command-F (Ctrl+F off macOS) in a chat's view (Manut's, a member's, a coding chat, a lane's, and a job's lanes side by side)
 opens a bar at the top right of the chat's column (`src/chat/find`), the terminal's own find bar in the chat's column: a field,
 "3 of 12", Match case (Aa, Alt+C), Previous and Next (Enter and Shift+Enter work from the field) and Close. Esc closes it and the
 chat box has the keyboard. It finds across the messages and the steps, case-insensitively unless Match case is on, Thai text

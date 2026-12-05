@@ -5,6 +5,7 @@ import { createSessions } from "./sessions";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
 import { KeptHistory } from "./KeptHistory";
 import { MockHost, type ChatEvent } from "./host";
+import type { AgentId } from "./agents";
 import { buildResume, parseResume, type SavedMsg, type SavedSession } from "../app/resume";
 import { setLang } from "../i18n";
 
@@ -22,9 +23,9 @@ beforeEach(() => {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 });
 
-async function rig(options: { missing?: boolean; idle?: boolean; enabled?: boolean; noKept?: boolean; manual?: boolean; events?: ChatEvent[]; messages?: SavedMsg[]; exit?: number } = {}) {
+async function rig(options: { agent?: AgentId; missing?: boolean; idle?: boolean; enabled?: boolean; noKept?: boolean; manual?: boolean; events?: ChatEvent[]; messages?: SavedMsg[]; exit?: number } = {}) {
   const g: ConstructorParameters<typeof MockHost>[0] = {
-    __manutMockAgents: ["claude", "codex"], __manutMockDaemonOn: options.enabled !== false,
+    __manutMockAgents: ["claude", "codex", ...(options.agent ? [options.agent] : [])], __manutMockDaemonOn: options.enabled !== false,
     __manutMockKeptChats: options.noKept ? {} : { s1: { history_missing: options.missing, idle: options.idle, exit: options.exit, events: options.missing ? [] : options.events ?? [...lines, ...lines] } },
   };
   const host = new MockHost(g);
@@ -34,7 +35,7 @@ async function rig(options: { missing?: boolean; idle?: boolean; enabled?: boole
   const watch = vi.fn();
   sessions.setNotify(notify);
   sessions.onChatEvent(watch);
-  sessions.restore([{ ...saved, ...(options.messages ? { messages: options.messages } : {}) }], options.manual);
+  sessions.restore([{ ...saved, ...(options.agent ? { agent: options.agent } : {}), ...(options.messages ? { messages: options.messages } : {}) }], options.manual);
   if (options.enabled !== false && !options.manual) await vi.waitFor(() => expect(g.__manutSessionCalls?.filter((c) => c.op === "chat.start").length).toBe(options.idle ? 2 : 1));
   await new Promise<void>((done) => setTimeout(done, 0));
   const calls = () => g.__manutSessionCalls ?? [];
@@ -54,6 +55,19 @@ test("S3: replay twice rebuilds one exact agent request, writes nothing, and set
   expect(results.filter((result) => result.ok)).toHaveLength(1);
   expect(t.inputs()).toHaveLength(1);
   expect(t.inputs()[0]!.input).toEqual({ kind: "approve", request_id: "agent-request-17", choice: "once" });
+});
+
+// Item 268: oh-my-pi, an ACP agent (OpenCode) and a custom agent are kept in the helper as Claude Code and Codex are. The page's side
+// is the same for each: the lane is handed back, its one open card is rebuilt, and one press reaches the agent once.
+test.each<AgentId>(["omp", "opencode", "my-agent"])("item 268: a kept %s lane is handed back with its one open card, answered once", async (agent) => {
+  const t = await rig({ agent });
+  expect(t.calls().filter((c) => c.op === "chat.start").map((c) => c.agent)).toEqual([agent]);
+  const items = t.store.getState().chats["agent:s1"]!.items.filter((item) => item.kind === "approval");
+  expect(items).toHaveLength(1);
+  expect(t.inputs()).toEqual([]);
+  const results = await Promise.all([t.store.actions.respondApproval("agent-request-17", "once", "agent:s1"), t.store.actions.respondApproval("agent-request-17", "once", "agent:s1")]);
+  expect(results.filter((result) => result.ok)).toHaveLength(1);
+  expect(t.inputs()).toHaveLength(1);
 });
 
 test("replaying a decided request into another adapter never reopens or resends it", async () => {

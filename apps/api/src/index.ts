@@ -38,6 +38,7 @@ import { ownerCardOnProposal, ownerLineRoute, OWNER_LINE_WEBHOOK, pruneOwnerLine
 import { pilotRoute } from "./pilot";
 import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
+import { jobsStopRoute } from "./jobs-stop";
 import { relayEnabled, relayPath, relayRoute, relaySourceGroup } from "./relay";
 import { webPushKey } from "./web-push";
 import { apnsConfig } from "./apns";
@@ -1019,6 +1020,10 @@ export default {
     // runs nothing; each run reads the switches and the owner's consent again.
     const routines = await routinesRoute(request, url, env, ctx);
     if (routines) return routines;
+    // The owner stopping a member's running job (jobs-stop.ts): the task's newest attempt ended by the owner, with no
+    // approval, since it ends work and sends nothing. Its requests close only by approval-core's own rule.
+    const stopped = await jobsStopRoute(request, url, env);
+    if (stopped) return stopped;
 
     // Capability flags and kill switches. Operator only: sessions never
     // reach this, so a compromised device cannot re-enable cloud work.

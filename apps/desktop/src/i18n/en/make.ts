@@ -9,7 +9,7 @@ export const make = {
   "make.owner": "Your name",
   "make.ownerHint": "The name your shop knows you by.",
   "make.kind": "Kind of shop",
-  "make.kindHint": "Buddy sets your team up for it: who's on, routines that wait for you to switch them on, and a few questions for your first week.",
+  "make.kindHint": "Manut sets your team up for it: who's on, routines that wait for you to switch them on, and a few questions for your first week.",
   "make.kind.handmade": "Handmade and gifts",
   "make.kind.fashion": "Clothes and accessories",
   "make.kind.food": "Packaged food and drinks",

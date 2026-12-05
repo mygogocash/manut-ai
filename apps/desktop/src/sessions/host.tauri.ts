@@ -18,7 +18,7 @@ import { readInstallAsk, readInstallDone, readLinkRead, readSkillReads } from ".
 import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk, readTools, type MergeMark, type MergeMethod } from "../code/source";
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
-import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
+import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, JournalRead, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
 
 // ---- Tauri ----------------------------------------------------------------------------------
 
@@ -52,6 +52,14 @@ export class TauriHost implements SessionHost, BuddyHost {
   async chatAck(id: number, seq: number) {
     const { invoke } = await this.core();
     await invoke("chat_ack", { id, seq });
+  }
+  async journalRead(session: string, before?: number) {
+    const { invoke } = await this.core();
+    return invoke<JournalRead>("journal_read", { session, ...(before !== undefined ? { before } : {}) });
+  }
+  async journalPrune(keep: string[]) {
+    const { invoke } = await this.core();
+    await invoke("journal_prune", { keep });
   }
   async chatNotice(id: number, seq: number) {
     const { invoke } = await this.core();
@@ -395,6 +403,12 @@ export class TauriHost implements SessionHost, BuddyHost {
     const { invoke } = await this.core();
     return readKept(await invoke<unknown>("lane_list", { cwd }));
   }
+  async laneStatus(worktree: string) {
+    const { invoke } = await this.core();
+    const got = readKept([await invoke<unknown>("lane_status", { worktree })])[0];
+    if (!got) throw new Error("unread");
+    return got;
+  }
   async laneProjects() {
     const { invoke } = await this.core();
     const got = await invoke<unknown>("lane_projects");
@@ -462,9 +476,9 @@ export class TauriHost implements SessionHost, BuddyHost {
     // with the commits a push would send (item 120)
     return savedKeys(await invoke<unknown>("lane_diff", { worktree, history: true }));
   }
-  async mainMoved(cwd: string, o: { base?: string | null; show?: string[] } = {}) {
+  async mainMoved(cwd: string, o: { base?: string | null; branch?: string | null; show?: string[] } = {}) {
     const { invoke } = await this.core();
-    return readView(await invoke<unknown>("session_main_moved", { cwd, base: o.base ?? null, show: o.show ?? [] }));
+    return readView(await invoke<unknown>("session_main_moved", { cwd, base: o.base ?? null, branch: o.branch ?? null, show: o.show ?? [] }));
   }
   async projectIcon(cwd: string) {
     const { invoke } = await this.core();
@@ -548,6 +562,10 @@ export class TauriHost implements SessionHost, BuddyHost {
   async providerSignin(id: string) {
     const { invoke } = await this.core();
     return invoke<SignIn | null>("provider_signin", { id });
+  }
+  async agentSignIn(agent: string, account?: string) {
+    const { invoke } = await this.core();
+    return invoke<boolean>("agent_signin_start", { agent, account: account ?? null });
   }
   async customList() {
     const { invoke } = await this.core();

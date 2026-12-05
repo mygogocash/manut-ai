@@ -381,7 +381,7 @@ describe("the memory page's words", () => {
     expect(memoryWords.waitingLabel).toBe("Waiting for your OK: not used until you confirm");
     expect([memoryWords.confirm, memoryWords.correct, memoryWords.forget, memoryWords.remember, memoryWords.notConfirmed])
       .toEqual(["It's true", "Correct", "Forget", "Remember", "Not confirmed"]);
-    expect(memoryWords.tellTitle).toBe("Tell Buddy something to remember");
+    expect(memoryWords.tellTitle).toBe("Tell Manut something to remember");
     expect(memoryWords.tellHelp(0)).toBe("0 of 280 characters. The team uses it as soon as you save it.");
     expect(memoryWords.forgottenNote(1)).toBe(
       "1 text was forgotten. Only a fingerprint of it is kept, so the team does not learn it again.");
@@ -1445,6 +1445,8 @@ describe("the audit log's words for the owner's Connections", () => {
     expect(said({ actor: shopSession, action: "signin.members_changed", subject: { signInId: "s1" } }))
       .toBe("Fon (the shop's own session) changed who may use a site sign-in.");
     expect(said({ actor: owner, action: "signin.members_changed" })).not.toContain("signin.members_changed");
+    expect(said({ actor: owner, action: "signin.renamed", subject: { signInId: "s1" } }))
+      .toBe("Fon (linked account owner-1) renamed a site sign-in.");
   });
 });
 
