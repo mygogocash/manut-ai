@@ -127,7 +127,8 @@ hands this socket every delivery; no server answers a phone, no pairing door is 
 local road opens, and a stream the relay opens anyway is closed at once. The choice is kept apart from the phone
 switch's (`manut.remote.hooksOnly`, with the version of the sheet accepted, `remote/mode.ts`): the phone switch wins
 while it is on, since its link carries webhooks too, and turning it off goes back to the webhook-only link for a person
-who turned that on. The card then says so, with Turn off. Nothing changed at the server: an address, its checks and its
+who turned that on. The card then says so, with Turn off, and so does Settings, Sharing and access (item 274b), whose
+Turn off is the same `turnHooksOnlyOff`. Nothing changed at the server: an address, its checks and its
 deliveries are the same whichever mode the link is in.
 
 **Late redelivery (item 274).** A delivery waits at the relay for a day. One the Mac never took in that time (held past
@@ -712,6 +713,15 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
 - **Each phone's level** (item 108b): Settings, Sharing and access sets each paired phone to Watch (it sees the chats, says
   No and stops a turn), Answer (also Allow once and answers, each with Face ID) or Work (item 108c: also starts lanes and messages coding chats). The Mac reads it from the phone's own
   record for every request, never from what the phone sends, and it applies to the phone's next request.
+- **The gate in the core** (item 206, first slice): the desktop's Rust shell decides each request beside the page
+  (`src-tauri/src/remote_gate.rs`, asked through `src/remote/coreGate.ts`). It holds the request table compiled in
+  (`remote_gate_table.json`, which `gateTable.test.ts` keeps equal to `levels.ts`), learns each phone's level from the
+  keychain record each time the shell reads or writes it, and keeps Work's 15 minutes for each channel on its own clock,
+  renewed when an act is done, ended with the channel, forgotten when the switch turns off or the page starts its server
+  again. A request goes on only when the page and the shell both say yes, and the stricter passkey of the two is asked;
+  a shell that cannot answer refuses. What it does not yet stop is a script in the page that never asks it: the
+  channel's keys and every act are still in the page, and moving them into the shell is the rest of item 206, after
+  which a paired phone's session also survives the page reloading.
 - **A lost or stolen phone** can read the chats, say No and Stop. It cannot Allow, or answer an agent's question,
   without Face ID or the passcode.
   Unpair on the Mac sends `revoke`: the relay closes that phone's door and the Mac deletes its K. A copied token opens
@@ -914,7 +924,7 @@ address takes at most 100
 deliveries in a clock hour and remembers at most 10,000 ids: a burst is refused for the rest of its hour, and Stripe's
 own retries bring it in over the next hours, while GitHub's deliveries past 100 in an hour wait for Redeliver. A
 refused delivery is taken only if its sender tries again while it is still fresh (Stripe's own retries, for three
-days; GitHub's Redeliver, within a day), so one refused longer than that is lost. One host id, which needs no account,
+days; GitHub's Redeliver, within three days and an hour), so one refused longer than that is lost. One host id, which needs no account,
 holds at most 20 addresses and makes at most 30 a clock hour (its `hook` allowance), so what one can leave behind is
 bounded: 200,000 ids at most, each address gone within a day of its relay no longer keeping it while that relay
 answers its daily check, and a day later for each check it does not. What many host ids can
@@ -926,7 +936,7 @@ is started at most once per delivery, never twice: a delivery the Mac noted and
 then could not start (the app closed in that moment) is not made up later, and a copy that arrived while the first was
 still being passed to the relay was answered 200, so a sender that does not retry by itself (GitHub) does not send it
 again; GitHub's own log shows the first one's failure, and Redeliver sends it again. A redelivery more than
-24 hours after a pull request opened is refused. GitHub and Stripe send from addresses all their customers share, so the
+three days and an hour after a pull request opened is refused. GitHub and Stripe send from addresses all their customers share, so the
 per-source limit counts every address's deliveries from one of them together. One payment service, chosen for its
 documented signing, until the owner names the one the shops use.
 
