@@ -187,6 +187,31 @@ describe("the cloud account card", () => {
     expect(c.jar.cleared).toBe(0);
   });
 
+  it("moves on to the workspaces when a dropped sign-in had already saved the session", async () => {
+    const c = cloud({
+      "/v1/auth/email/code": sendCodeOk,
+      "/v1/web/sign-in": () => {
+        // The plugin saved the cookies, then the connection dropped before the answer.
+        c.jar.signedIn = true;
+        return { error: "offline" };
+      },
+      "/v1/web/shops": () => ({ status: 200, body: WORKSPACES }),
+    });
+    show(c.transport);
+    await toCode();
+    fireEvent.change(screen.getByLabelText(w.codeLabel), { target: { value: "123456" } });
+    expect(await screen.findByTestId("cloud-workspaces")).toBeTruthy();
+  });
+
+  it("keeps the code form and says so when a dropped sign-in saved nothing", async () => {
+    const c = cloud({ "/v1/auth/email/code": sendCodeOk, "/v1/web/sign-in": () => ({ error: "offline" }) });
+    show(c.transport);
+    await toCode();
+    fireEvent.change(screen.getByLabelText(w.codeLabel), { target: { value: "123456" } });
+    await waitFor(() => expect(screen.getByLabelText(w.codeLabel)).toBeTruthy());
+    expect(screen.queryByTestId("cloud-workspaces")).toBeNull();
+  });
+
   it("shows signed out when a dropped sign-out already emptied the jar", async () => {
     const c = cloud({ "/v1/web/shops": () => ({ status: 200, body: WORKSPACES }), "/v1/web/sign-out": () => ({ error: "offline" }) }, true);
     const send = c.transport.send;

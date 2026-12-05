@@ -207,8 +207,24 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
       const result = await client.signIn(address, typed);
       if (!live.current) return;
       if (!result.ok) {
-        if (isOff(result.refusal)) setPhase({ name: "off" });
-        else setCodeError(codeWords(w, result.refusal));
+        if (isOff(result.refusal)) {
+          setPhase({ name: "off" });
+          return;
+        }
+        // A dropped connection after the sign-in's headers arrived can still have saved the session while the code is
+        // used up, so retrying would only say the code ended. Where the session is there, the card moves on as after a
+        // sign-in that answered; where it is not, the failure is said as before.
+        if (result.refusal.kind === "offline" || result.refusal.kind === "failed") {
+          const saved = await client.workspaces();
+          if (!live.current) return;
+          if (saved.ok && saved.value.signedIn) {
+            setCode("");
+            setResendAt(null);
+            signedIn = true;
+            return;
+          }
+        }
+        setCodeError(codeWords(w, result.refusal));
         return;
       }
       // The code is used up: it is never kept once it has signed someone in.

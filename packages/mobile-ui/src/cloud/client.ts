@@ -3,7 +3,9 @@
 // The web's transport is the browser's own fetch, on the API's origin, with its cookies and the app's header; the phone's
 // is the `manut-api` plugin (apps/phone/src/api.ts), which keeps the cookies in the Keychain. Neither hands the page a
 // token or a cookie, and this client never asks for one: it reads a status and a JSON body, and reads that body field by
-// field, so nothing an answer carries beyond the contract (a token above all) reaches a caller.
+// field, so nothing an answer carries beyond the contract (a token above all) reaches a caller. The one exception is the approvals' two calls (`approvals`, `decide`): their answers
+// are passed on whole, as `CloudAnswer`, because every answer to them is one to show; a caller reads what it needs from
+// that body and never renders it unread.
 //
 // Answers and refusals are typed the same on both platforms. Item 341c moved `/app/`'s sign-in, sign-out and list of
 // workspaces onto it; later items move the rest of `/app/`'s calls, and add the other `/v1/web/*` routes as they need them.
@@ -78,7 +80,9 @@ export type CloudSession =
   | { readonly signedIn: true; readonly workspaces: readonly CloudWorkspace[] }
   | { readonly signedIn: false; readonly emailSignIn: boolean };
 
-/** A web route's answer passed on as it came, for the routes whose every answer is one to show (the approvals). */
+/** A web route's answer passed on as it came, for the routes whose every answer is one to show (the approvals). This is
+ *  the one place the client does not read field by field: `body` keeps any extra property the API sent, so a caller reads
+ *  only the fields it names. */
 export interface CloudAnswer {
   readonly status: number;
   readonly body: unknown;
