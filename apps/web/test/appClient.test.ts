@@ -84,6 +84,39 @@ describe("the web app's routes", () => {
     expectWebRequest(sent[0]!, "POST", "/v1/web/approvals/req%2F1%3Fx/decision", { shop: "pilot:a", optionId: "approve", seenRevision: 2 });
   });
 
+  it("passes a request on with exactly the shop and the note, deciding nothing (item 342)", async () => {
+    const { api, sent } = client(() => json({ error: "decide_yourself" }, 409));
+    const answer = await api.webPassOn({ shop: "pilot:b", requestId: "req/2", note: "Please look", optionId: "approve" } as never);
+    expect(answer).toEqual({ status: 409, body: { error: "decide_yourself" } });
+    expectWebRequest(sent[0]!, "POST", "/v1/web/approvals/req%2F2/pass-on", { shop: "pilot:b", note: "Please look" });
+  });
+
+  it("reads the companion and a page of a segment with only the keys the routes allow (item 342)", async () => {
+    const { api, sent } = client(() => json({ current: null, earlier: [] }));
+    await api.webCompanion("pilot:a");
+    expectWebRequest(sent[0]!, "GET", "/v1/web/chat/companion?shop=pilot%3Aa");
+    await api.webChatThread("pilot:a", "cht-1/x");
+    expectWebRequest(sent[1]!, "GET", "/v1/web/chat/threads/cht-1%2Fx?shop=pilot%3Aa");
+    await api.webChatThread("pilot:a", "cht-1", { before: "m31", limit: 30 });
+    expectWebRequest(sent[2]!, "GET", "/v1/web/chat/threads/cht-1?shop=pilot%3Aa&before=m31&limit=30");
+  });
+
+  it("sends to the companion with exactly the shop, the words and thread companion, and passes a refusal on (item 342)", async () => {
+    const { api, sent } = client(() => json({ error: "feature_disabled", feature: "buddyChat" }, 403));
+    const answer = await api.webCompanionSend({ shop: "pilot:a", text: "สวัสดี", thread: "cht-other", note: "x" } as never);
+    expect(answer).toEqual({ status: 403, body: { error: "feature_disabled", feature: "buddyChat" } });
+    expectWebRequest(sent[0]!, "POST", "/v1/web/chat/messages", { shop: "pilot:a", text: "สวัสดี", thread: "companion" });
+  });
+
+  it("sends an attached file as exactly its name and words, and pins with exactly the shop, the id and the pin (item 343)", async () => {
+    const { api, sent } = client(() => json({}));
+    await api.webCompanionSend({ shop: "pilot:a", text: "What changed?", file: { name: "prices.csv", text: "rice,48", size: 7 } as never });
+    expectWebRequest(sent[0]!, "POST", "/v1/web/chat/messages",
+      { shop: "pilot:a", text: "What changed?", thread: "companion", file: { name: "prices.csv", text: "rice,48" } });
+    await api.webChatPin({ shop: "pilot:a", id: "cht-1", pinned: true, title: "x" } as never);
+    expectWebRequest(sent[1]!, "POST", "/v1/web/chat/threads/pin", { shop: "pilot:a", id: "cht-1", pinned: true });
+  });
+
   it("rejects only no answer, or an answer that is not JSON", async () => {
     const offline = createHttpApi({ origin: ORIGIN, operatorKey: () => null, fetch: async () => Promise.reject(new TypeError("offline")) });
     await expect(offline.webDecide({ shop: "pilot:a", requestId: "r", optionId: "approve", seenRevision: 1 }))
