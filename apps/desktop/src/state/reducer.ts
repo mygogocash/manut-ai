@@ -3,7 +3,7 @@
 import type { BridgeStatus } from "../lib/bridge";
 import type { Place } from "./navigation";
 import { t as tr, type Lang } from "../i18n";
-import type { FlowState } from "../onboarding/flow";
+import type { FirstHello, FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
 import type { FacePick } from "@manut/faces";
 import type {
@@ -168,6 +168,7 @@ export type Action =
   | { type: "ui.shop"; shop: ShopProfile }
   /** The first-run setup moved, opened again from Settings, or ended (null). */
   | { type: "ui.firstRun"; flow: FlowState | null }
+  | { type: "ui.hello"; hello: FirstHello | null }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "agentBox"; key: string; box: AgentBox | null }
   | { type: "model.set"; bot: string; current: ModelCurrent }
@@ -899,6 +900,8 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, shop: a.shop } };
     case "ui.firstRun":
       return { ...state, ui: { ...state.ui, firstRun: a.flow } };
+    case "ui.hello":
+      return { ...state, ui: { ...state.ui, hello: a.hello } };
     case "models":
       return { ...state, models: { ...state.models, [a.bot]: a.options } };
     case "agentBox":

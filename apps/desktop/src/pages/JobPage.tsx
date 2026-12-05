@@ -20,6 +20,8 @@ import { runtimeKind } from "../runtime";
 import { getStore, useStore } from "../state/store";
 import { ArrowLeft, IconButton } from "../ui";
 import { Composer } from "../chat/parts/Composer";
+import { chatScope } from "../chat/box/scope";
+import type { Scope } from "../chat/box/carry";
 import type { Bot } from "../lib/protocol";
 import { MenuPageFrame } from "./MenuPage";
 import { sendAsk } from "./home";
@@ -65,6 +67,8 @@ export interface JobViewProps {
    *  box keeps its words), and why the last one did not go */
   onAsk: (text: string) => Promise<boolean>;
   askError?: string | null;
+  /** The shop the job belongs to (chat/box/scope.ts): the box refuses context carried from another shop, as every chat's box does. */
+  scope?: Scope;
   onCopy: () => void;
   /** how the last Copy trace went */
   copy: "idle" | "done" | "failed";
@@ -395,6 +399,7 @@ export function JobView(p: JobViewProps) {
             placeholder={t("job.ask")}
             label={t("job.ask")}
             onSend={(text) => p.onAsk(text)}
+            scope={p.scope}
             onSendFiles={undefined}
             onStop={() => undefined}
           />
@@ -679,6 +684,7 @@ export function JobPage() {
       onOpenReplay={(to) => s.openJob(to)}
       onAsk={submit}
       askError={askError}
+      scope={chatScope(`job:${id}`, s.shops.current, null, null)}
       onCopy={() => void copyTrace()}
       copy={copy}
       stop={!mayStop ? undefined : { onStop: () => void stopJob(), stopping, note: stopNote, error: stopError }}
