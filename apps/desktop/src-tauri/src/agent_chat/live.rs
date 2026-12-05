@@ -453,15 +453,26 @@ impl ChatSessions {
         // an adoption-only start (the page coming back) may attach one that ended, to show how it ended. The same
         // refusals as a new start come first, so an adoption never bypasses a provider switch or an ask rule.
         #[cfg(target_os = "macos")]
-        if let Some(key) = session.filter(|s| matches!(agent_id, "claude" | "codex") && super::daemon::valid_lane_key(s)) {
+        if let Some((key, kind)) = session.filter(|s| super::daemon::valid_lane_key(s)).and_then(|s| Some((s, super::daemon::keepable(agent_id)?))) {
+            use super::daemon::Kind;
             start_mode(agent_id, if fork { None } else { mode })?;
             if let Some(a) = agent(agent_id) {
                 crate::providers::may_start(a.label, &mine)?;
                 if crate::sessions::NO_ASKS.contains(&a.id) { return Err(crate::sessions::no_ask_path(a.label)); }
+            } else {
+                // a custom agent (item 268) is refused as its new start refuses it: gone from Settings › Agents, or turned off
+                let c = crate::custom_agents::lookup(agent_id).ok_or_else(|| format!("unknown agent \"{agent_id}\""))?;
+                crate::providers::may_start(&c.label, &mine)?;
             }
             if !cwd.is_absolute() || !cwd.is_dir() { return Err(format!("not a folder: {}", cwd.display())); }
-            if resume.is_some_and(|r| !is_uuid(r)) { return Err("not a conversation id".into()); }
-            if fork && !resume.is_some_and(is_uuid) { return Err("not a forkable conversation".into()); }
+            // the conversation id of the form each agent reports, as its new start checks it
+            let resume_ok = |r: &str| match kind {
+                Kind::Claude | Kind::Codex => is_uuid(r),
+                Kind::Acp | Kind::Custom => is_acp_session_id(r),
+                Kind::Omp => false,
+            };
+            if resume.is_some_and(|r| !resume_ok(r)) { return Err("not a conversation id".into()); }
+            if fork && !(matches!(kind, Kind::Claude | Kind::Codex) && resume.is_some_and(is_uuid)) { return Err("not a forkable conversation".into()); }
             let identity_env = crate::providers::session_env(agent_id, &mine, account_env, true);
             // A session the page saved as kept in the helper (`kept`), or one it comes back to (`adopt_only`), may have its agent
             // running there: when the helper cannot be asked it is refused, and nothing starts beside it (153h review, blocker).
@@ -567,7 +578,7 @@ impl ChatSessions {
         if agent(agent_id).is_none() {
             if let Some(c) = crate::custom_agents::lookup(agent_id) {
                 crate::providers::may_start(&c.label, mine)?;
-                return self.start_custom(&c, &crate::sessions::host_dirs(), cwd, resume, account_env, sink);
+                return self.start_custom_in(&c, &crate::sessions::host_dirs(), cwd, resume, account_env, lane, sink);
             }
         }
         let a = agent(agent_id).ok_or_else(|| format!("unknown agent \"{agent_id}\""))?;
@@ -600,9 +611,11 @@ impl ChatSessions {
             (_, Some(_)) if acp.is_some() => return Err("not a conversation id".into()),
             _ => None,
         };
-        // an ACP agent is handed the project's MCP servers the person approved (acp_mcp.rs); its own it reads itself
+        // an ACP agent is handed the project's MCP servers the person approved (acp_mcp.rs); its own it reads itself. Read once:
+        // a kept lane's seed records what its start said of them (item 268)
+        let mcp = acp.map(|_| crate::acp_mcp::for_session(cwd)).unwrap_or_default();
         let mut adapter = match (acp, mode) {
-            (Some(row), _) => Box::new(Acp::new(row, &cwd.to_string_lossy(), thread).with_mcp(crate::acp_mcp::for_session(cwd))) as Box<dyn Adapter>,
+            (Some(row), _) => Box::new(Acp::new(row, &cwd.to_string_lossy(), thread).with_mcp(mcp.clone())) as Box<dyn Adapter>,
             // Codex's thread starts in the chat's mode, and every turn carries it
             (None, Some(m)) if agent_id == "codex" => Box::new(Codex::new(&cwd.to_string_lossy(), thread).forking(fork).starting_in(m)) as Box<dyn Adapter>,
             _ => adapter_for(agent_id, &cwd.to_string_lossy(), thread).ok_or("no chat adapter")?,
@@ -722,7 +735,12 @@ impl ChatSessions {
         argv.extend(extra);
         #[cfg(target_os = "macos")]
         if computer.is_none() && unrecognized_program(agent_id).is_none() {
-            if let Some(seed) = lane.filter(|s| super::daemon::valid_lane_key(s)).and_then(|key| super::daemon::Seed::new(agent_id, cwd, resume, mode, fork, key)).map(|seed| seed.with_account(&env)) {
+            if let Some(seed) = lane
+                .filter(|s| super::daemon::valid_lane_key(s))
+                .and_then(|key| super::daemon::Seed::new(agent_id, cwd, resume, mode, fork, key))
+                .map(|seed| seed.with_account(&env))
+                .map(|seed| if acp.is_some() { seed.with_mcp(&mcp) } else { seed })
+            {
                 let client = self.daemon.lock().unwrap().as_mut().and_then(|backend| backend.get());
                 if let Some(client) = client {
                     self.free_lane_key(&client, lane.unwrap())?;
@@ -816,7 +834,18 @@ impl ChatSessions {
     /// through no shell, with the environment a generic ACP agent gets (`account_env`, which is empty for any agent
     /// but Claude Code, Codex and Grok) and nothing more: no rule variable, no rule check. A conversation continues
     /// only inside the protocol (`session/resume`, else `session/load`), never by an argument.
+    #[cfg(test)]
     fn start_custom<F>(&self, c: &crate::custom_agents::CustomAgent, dirs: &[PathBuf], cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], sink: F) -> Result<u32, String>
+    where
+        F: FnMut(ChatOut) + Send + 'static,
+    {
+        self.start_custom_in(c, dirs, cwd, resume, account_env, None, sink)
+    }
+
+    /// A custom agent's chat. `lane`: the page session it belongs to, whose agent the terminal helper keeps when its switch is
+    /// on (item 268), as a built-in ACP agent's is.
+    #[allow(clippy::too_many_arguments)]
+    fn start_custom_in<F>(&self, c: &crate::custom_agents::CustomAgent, dirs: &[PathBuf], cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], lane: Option<&str>, sink: F) -> Result<u32, String>
     where
         F: FnMut(ChatOut) + Send + 'static,
     {
@@ -825,8 +854,23 @@ impl ChatSessions {
             Some(_) => return Err("not a conversation id".into()),
             None => None,
         };
-        let adapter: Box<dyn Adapter> = Box::new(Acp::new(crate::custom_agents::adapter_row(c), &cwd.to_string_lossy(), thread).with_mcp(crate::acp_mcp::for_session(cwd)));
+        let mcp = crate::acp_mcp::for_session(cwd);
+        let adapter: Box<dyn Adapter> = Box::new(Acp::new(crate::custom_agents::adapter_row(c), &cwd.to_string_lossy(), thread).with_mcp(mcp.clone()));
         let (argv, path_env) = crate::custom_agents::launch_here(c, dirs)?;
+        #[cfg(target_os = "macos")]
+        if let Some(seed) = lane
+            .filter(|s| super::daemon::valid_lane_key(s))
+            .and_then(|key| super::daemon::Seed::new(&c.id, cwd, thread, None, false, key))
+            .map(|seed| seed.with_account(account_env).with_custom(c).with_mcp(&mcp))
+        {
+            let client = self.daemon.lock().unwrap().as_mut().and_then(|backend| backend.get());
+            if let Some(client) = client {
+                self.free_lane_key(&client, lane.unwrap())?;
+                return self.spawn_lane(seed, argv, cwd, Some(path_env), account_env, client, sink);
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = lane;
         self.spawn(argv, cwd, Some(path_env), account_env, adapter, sink)
     }
 
@@ -2605,6 +2649,12 @@ mod tests {
         c.close(id);
         for (agent, resume) in [("claude", None), ("codex", Some("bad")), ("omp", Some(conversation))] {
             assert_eq!(c.start_agent_fork_mine_in(agent, &dir, resume, &[], None, false, None, true, &mine, |_| {}).unwrap_err(), "not a forkable conversation");
+        }
+        // A kept lane's start is refused the same way before it can attach a running ACP or custom lane, even when the
+        // conversation id happens to be shaped like a UUID (review of #389).
+        #[cfg(target_os = "macos")]
+        for agent in ["opencode"] {
+            assert_eq!(c.start_lane_with(agent, &dir, Some(conversation), &[], None, false, None, true, Some("s1"), false, true, |_| {}).unwrap_err(), "not a forkable conversation", "{agent}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }
