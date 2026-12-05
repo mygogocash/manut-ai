@@ -326,6 +326,12 @@ export class TauriHost implements SessionHost, BuddyHost {
     if (!made) throw new Error("unread");
     return made;
   }
+  async projectClone(url: string, path: string) {
+    const { invoke } = await this.core();
+    const made = readMadeProject(await invoke<unknown>("project_clone", { url, path }));
+    if (!made) throw new Error("unread");
+    return made;
+  }
   async repoAsk(folder: string, name: string, isPublic: boolean) {
     const { invoke } = await this.core();
     const ask = readRepoAsk(await invoke<unknown>("review_ask_repo", { folder, name, public: isPublic }));

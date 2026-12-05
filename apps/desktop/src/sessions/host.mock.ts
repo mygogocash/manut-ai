@@ -82,6 +82,7 @@ export interface MockCall {
     | "title.cancel"
     | "review.settle"
     | "project.new"
+    | "project.clone"
     | "repo.ask"
     | "repo.settle"
     | "buddy.start"
@@ -1370,6 +1371,21 @@ export class MockHost implements SessionHost, BuddyHost {
     (this.g.__manutFolders ??= {})[p] = "full";
     this.log({ op: "project.new", path: p });
     return { folder: p, name: p.slice(p.lastIndexOf("/") + 1), existed: there === "empty" };
+  }
+  /** As the shell (repo_clone.rs): the same folder rules as `projectNew`, a GitHub address only, and a repository named in
+   *  `__manutCloneFails` refused with git's words. Logged as `project.clone`. */
+  async projectClone(url: string, path: string): Promise<NewProjectMade> {
+    const m = url.trim().match(/^(?:https:\/\/(?:www\.)?github\.com\/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/);
+    if (!m || m[2] === "." || m[2] === "..") throw new Error("not_github");
+    const made = await this.projectNew(path);
+    const g = this.g as unknown as { __manutCloneFails?: string[]; __manutCloneHold?: Promise<void> };
+    if (g.__manutCloneHold) await g.__manutCloneHold;
+    if (g.__manutCloneFails?.includes(`${m[1]}/${m[2]}`)) {
+      delete this.g.__manutFolders?.[made.folder];
+      throw new Error("clone_failed:fatal: repository not found");
+    }
+    this.log({ op: "project.clone", path: made.folder, name: `${m[1]}/${m[2]}` });
+    return made;
   }
   /** The new repositories' asks, by id: answered once, as review.rs's are. */
   private repoAsks = new Map<string, { state: "waiting" | "decided" | "withdrawn"; ask: RepoAsk }>();

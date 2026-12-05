@@ -97,7 +97,7 @@ import { folderGroups, getFolderPrefs, orderFolders, pathKey } from "./folders";
 import { broughtBackNote, REWINDS, rewoundNote, TurnBook, turnTitle } from "./rewind";
 import { NO_RULES, signedOutSaid, errText } from "./sessionErrors";
 import { reportSignin, reportTurnSignin } from "./providerSignins";
-import { accountFor, TERM_REOPENS, termComesBack } from "./sessionPure";
+import { accountFor, SWITCH_KEEPS, TERM_REOPENS, termComesBack } from "./sessionPure";
 export { ACCOUNT_CLI, accountFor } from "./sessionPure";
 import { readRecent, readTitles, titleKey, TITLED, readOpens } from "./sessionBooks";
 import "./sessionErrors";
@@ -2500,9 +2500,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   /**
-   * Switch a chat session between its chat and its agent's terminal. Claude Code's terminal continues the
-   * same conversation (`--resume`), and coming back continues it in the chat; every other agent's terminal
-   * starts its TUI fresh while its chat stays as it was.
+   * Switch a chat session between its chat and its agent's terminal. Claude Code's and Codex's terminal continue the
+   * same conversation (`--resume`, `codex resume`), and coming back continues it in the chat; every other agent's terminal
+   * starts its TUI fresh while its chat stays as it was (item 258).
    */
   const setView = async (id: string, view: "chat" | "terminal") => {
     if (rec(id)?.forkFrom) return;
@@ -2510,7 +2510,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!r || r.view === view || sessionMode(state.agents, r) === "terminal") return;
     // a Hermes chat without oh-my-hermes has no terminal view: that view would start `omh`
     if (view === "terminal" && r.agent === "omh" && hermesOnly(state.agents)) return;
-    if (r.agent === "claude" && r.agentSession) {
+    if (SWITCH_KEEPS.includes(r.agent) && r.agentSession) {
       if (view === "terminal") {
         await stopChat(id);
         disposeTerm(id); // a fresh terminal each time, resuming the conversation as it is now
@@ -2520,7 +2520,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         patchRec(id, { view, status: "starting" });
         await startAgentChat(id, r.agentSession);
         // Claude Code's own terminal titles the conversation; the chat continues it under that title
-        void readAgentTitle(id);
+        if (r.agent === "claude") void readAgentTitle(id);
       }
       return;
     }
