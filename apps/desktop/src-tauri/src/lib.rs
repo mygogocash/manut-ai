@@ -143,6 +143,9 @@ struct Shell {
     journal: Arc<session_core::journal::Journal>,
     /// The SESSIONS list, held and saved by the core and read from its file at start (item 218, `session_core/table.rs`).
     table: Arc<session_core::table::Table>,
+    /// The page's work at each turn's end, raised by the core and taken by one page, each once (item 219,
+    /// `session_core/outbox.rs`).
+    outbox: Arc<session_core::outbox::Outbox>,
 }
 
 /// Open a link the person clicked: a thread in its own app (Slack / Discord / Telegram), a plan node's GitHub
@@ -2262,12 +2265,38 @@ async fn chat_adopt(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, s
     .map_err(|e| e.to_string())?
 }
 
-/// The page handled chat `id`'s turn ends up to the one numbered `seq` (its `chat_seq`), so a page that loads later does not take
-/// them for turn ends no page handled (item 213).
+/// Main's page takes SESSIONS row `session`'s turn-end work from the outbox (item 219, `session_core/outbox.rs`): each effect that
+/// waits, marked taken by this page before it is handed over, each uncertain one to offer, and each card the person has not
+/// settled to show. It replaces row 213's `chat_ack`.
 #[tauri::command]
-fn chat_ack(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, seq: u64) -> Result<(), String> {
+fn core_outbox_take(webview: tauri::Webview, shell: State<'_, Shell>, session: String) -> Result<Vec<session_core::outbox::Effect>, String> {
     main_only(&webview)?;
-    shell.chats.ack(id, seq)
+    Ok(shell.outbox.take(webview.label(), &session))
+}
+
+/// Main's page ran (or the person dismissed) the effects `ids`; the outbox forgets them. Returns how many went.
+#[tauri::command]
+fn core_outbox_done(webview: tauri::Webview, shell: State<'_, Shell>, ids: Vec<String>) -> Result<usize, String> {
+    main_only(&webview)?;
+    Ok(shell.outbox.done(webview.label(), &ids))
+}
+
+/// Main's page puts what only it can work out of a turn into the outbox (a card, or a step that acts), held to the same rules as
+/// the core's own effects.
+#[tauri::command]
+fn core_outbox_post(webview: tauri::Webview, shell: State<'_, Shell>, session: String, turn: u64, kind: session_core::outbox::Kind, outcome: String, payload: Option<serde_json::Value>) -> Result<String, String> {
+    main_only(&webview)?;
+    if !session_core::journal::valid_session(&session) {
+        return Err("no such session".into());
+    }
+    Ok(shell.outbox.post(&session, turn, kind, &outcome, payload))
+}
+
+/// The person answered card `id`: decided in the core once, by press `command_id`, and only then carried out by this page.
+#[tauri::command]
+fn core_outbox_settle(webview: tauri::Webview, shell: State<'_, Shell>, id: String, command_id: String, answer: String) -> Result<session_core::outbox::Receipt, String> {
+    main_only(&webview)?;
+    Ok(shell.outbox.settle(webview.label(), &id, &command_id, &answer))
 }
 
 /// The journal's greeting (item 217): its protocol version, which run of the app this is, the newest cursor, and the page's token
@@ -2309,6 +2338,8 @@ async fn journal_read(webview: tauri::Webview, shell: State<'_, Shell>, session:
 #[tauri::command]
 async fn journal_prune(webview: tauri::Webview, shell: State<'_, Shell>, keep: Vec<String>) -> Result<(), String> {
     main_only(&webview)?;
+    // a closed row's turn-end work goes with its journal (item 219)
+    shell.outbox.prune(&keep);
     let journal = shell.journal.clone();
     tauri::async_runtime::spawn_blocking(move || journal.prune(&keep)).await.map_err(|e| e.to_string())?
 }
@@ -2829,6 +2860,10 @@ pub fn run() {
             });
             let chats = ChatSessions::for_app(user_home().unwrap_or_default());
             chats.set_journal(journal.clone());
+            // each turn's end is worked in the core (item 219): its Rewind point kept as `turn_files_end` kept it for the page, and
+            // the page's work raised in the outbox
+            let outbox = Arc::new(session_core::outbox::Outbox::default());
+            chats.set_turn_end(Arc::new(session_core::turn_end::TurnEnd::new(outbox.clone(), Some(Box::new(turn_files::end_now)))));
             app.manage(Shell {
                 logins: accounts::Logins::new(),
                 sessions: Sessions::for_app(user_home().unwrap_or_default()),
@@ -2838,6 +2873,7 @@ pub fn run() {
                 previews: preview::Previews::new(),
                 journal,
                 table,
+                outbox,
             });
             // the chats' turns keep the Mac awake from the core, whether or not a page is open (item 216b, session_core/turns.rs)
             app.state::<Shell>().chats.on_busy(app.state::<power::Power>().chats_edge());
@@ -2963,6 +2999,8 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             if webview.label() == MAIN && payload.event() == tauri::webview::PageLoadEvent::Started {
                 if let Some(shell) = webview.try_state::<Shell>() {
                     shell.chats.detach_pages();
+                    // what the page took from the outbox and had not finished is now uncertain (item 219)
+                    shell.outbox.page_gone(webview.label());
                 }
             }
             // item 217: a window's journal subscriptions go with the page that made them, whichever window it is
@@ -3002,6 +3040,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         windows::windows_open_secondary,
         windows::windows_close_secondary,
         windows::windows_display,
+        windows::windows_take_carried,
         windows::focus::windows_menu_take,
         windows::focus::windows_focus_target,
         windows::focus::windows_focus_main,
@@ -3140,7 +3179,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         chat_close_all,
         chat_list,
         chat_adopt,
-        chat_ack,
+        core_outbox_take,
+        core_outbox_done,
+        core_outbox_post,
+        core_outbox_settle,
         core_hello,
         core_subscribe,
         journal_read,
@@ -3670,7 +3712,7 @@ mod tests {
         // two that give the display back and read it, and item 163l the two that bring a window forward)
         // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made, and since the lead's
         // review of 163n the one that hands it dictation's words on one
-        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_take_carried", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
             assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
             assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
         }

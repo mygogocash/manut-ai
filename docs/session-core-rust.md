@@ -477,6 +477,40 @@ by itself. One that acts
 (a workflow's next step, or anything that sends, starts or changes something) never runs again by itself: the turn says
 the step may not have run and offers it to the person, the rule `DaemonLaneAsks` keeps for an uncertain delivery.
 
+**What row 219 built (4 Dec 2026), a first slice.** The outbox is `src-tauri/src/session_core/outbox.rs`, with every rule
+above under test, and `session_core/turn_end.rs` is what the core does as a turn ends: it keeps the turn's Rewind point
+(`turn_files::end_now`, the same `Book::end` the page asked for through `turn_files_end`) and raises the finished mark, the
+agent's title, the branch and, for an answer that finished, a title run. Both run on the chat's reader, in row 213's recorder
+(`agent_chat/adopt.rs`), before the end reaches a page, for every chat a page may take up; the end then carries the ids it
+raised (`outbox`). The page (`workOutbox` in `sessions/sessions.ts`) takes a chat's work as it hears an end live, and once a
+taken-up chat's replay is drawn; a turn whose work it takes then says in one line that its other follow-ups may not have run,
+and notifies. The outbox replaces row 213's `chat_ack` and the `unhandled` mark: a replay is state only.
+
+| In Rust (`Outbox`) | Command | What it does |
+| --- | --- | --- |
+| `raise(session, turn, outcome, kinds)` | (none: `TurnEnd::ended`) | Raise an end's effects, once each, named `<session>:<turn>:<kind>` |
+| `take(page, session)` | `core_outbox_take({ session })` | Hand over what waits (marked taken first), what is uncertain, and each unsettled card once to a page |
+| `done(page, ids)` | `core_outbox_done({ ids })` | Forget what the page ran, dismissed or carried out; never a card the person has not settled |
+| `page_gone(page)` | (page load, `chat_pages`) | Taken and not done: reads wait again, acts become uncertain, cards wait to be shown again |
+| `post(session, turn, kind, outcome, payload)` | `core_outbox_post(...)` | A page's own card or step, under the same rules (the next slice uses it) |
+| `settle(page, id, command_id, answer)` | `core_outbox_settle(...)` | A card decided once, a receipt per command id, then carried out by the page that settled it |
+
+The types are generated into `src/sessions/outbox.gen.ts` by `the_page_types_are_current` (`UPDATE_JOURNAL_TYPES=1`). Left for
+the next slices: the steer queue in the core (a held message going at a turn's end with no page), and the page posting Start
+helpers, a reach, a workflow's next step, a lane's test lines and a pull request's link, after which the line about other
+follow-ups goes. The decisions are in `docs/decisions/219-core-turn-end.md`.
+
+**What row 221 built (4 Dec 2026), a first slice: a main reload no longer closes a lane's window.** The shell keeps the second window for
+the next page of main when it shows a lane that came up (`Registry::carry_secondary`, `OwnerStart::Carried` in `windows.rs`): the old page's
+mailbox is settled as 163m settles it, what it published is dropped, and the registration stays ready under the new owner epoch. The
+window's view client reads its registration again when it is refused as the old owner's (`rebase` in `windows/viewClient.ts`), and the new
+page takes the window up once its session list is back (`windows_take_carried`, main's alone and once; `adopt` in `windows/display.ts`).
+Main's drain and publish still carry the lane's view and its commands; terminal windows are still closed by a reload. Left for the next
+slices: the window subscribing to the core for its lane (`core_subscribe` filtered by the webview's registration to the one session it
+shows, the window folding the journal with its own copy of the view's reducer, which 163's import rule for a secondary's page has to allow)
+and sending that session's commands to the core itself, and the browser specs of the reload. The decisions are in
+`docs/decisions/221-window-core.md`.
+
 What row 212 measures, on a built app, with the same steps before and after each move:
 
 - **A reload mid-turn.** Start a Claude Code chat on a stand-in task that waits on an ask, reload the page (Settings'

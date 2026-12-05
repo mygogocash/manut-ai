@@ -70,6 +70,20 @@ test.each<AgentId>(["omp", "opencode", "my-agent"])("item 268: a kept %s lane is
   expect(t.inputs()).toHaveLength(1);
 });
 
+test("a kept lead lane's replay keeps the restored helper-round card the reset would have taken", async () => {
+  const lane = { name: "kit/a", base: "main", dir: "/w/l/a", worktree: "/w/l/a" };
+  const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"], __manutMockDaemonOn: true, __manutMockKeptChats: { s1: { events: lines.map((e, i) => ({ ...e, daemon_event: `lane-s1-fixture:${i + 1}`, replay: true })) } } };
+  const store = createStore(bridge);
+  const sessions = createSessions(new MockHost(g), () => store);
+  const rounds = { roundsThisMessage: 1, rounds: [{ id: "r1", dropped: { breaker: 0, person: 0 }, helpers: [{ index: 0, title: "Tests", ended: "done" as const, words: "Added the tests." }] }] };
+  sessions.restore([{ ...saved, lane, helperRounds: rounds, messages: [{ id: "a1", role: "assistant", text: "Earlier", ts: 1 }] }]);
+  await vi.waitFor(() => expect(g.__manutSessionCalls?.filter((c) => c.op === "chat.start").length).toBe(1));
+  await new Promise<void>((done) => setTimeout(done, 0));
+  const items = store.getState().chats["agent:s1"]!.items;
+  expect(items.filter((i) => i.kind === "helpersRestart")).toHaveLength(1);
+  expect(items.some((i) => i.kind === "assistant" && i.text === "Earlier")).toBe(true);
+});
+
 test("replaying a decided request into another adapter never reopens or resends it", async () => {
   const asks = new DaemonLaneAsks();
   const deliver = vi.fn(async () => {});

@@ -59,10 +59,45 @@ interface DisplayDeps {
   bind(made: Registration, hooks: { requestReturn(): void }): Promise<DisplayBinding>;
   /** Hears the shell's hints that the windows changed. Returns how to stop. */
   listen(wake: () => void): Promise<() => void>;
+  /** Where the scope a lane was moved under is kept across a load of main's page (item 221), so the page after it takes a kept window up
+   *  only under the same runtime and shop. Session storage by default, which a reload keeps and a new launch does not. */
+  memo?: ScopeMemo;
   /** A clock in milliseconds that never goes back (`performance.now` by default): the waits here are timed on it, so the system clock
    *  set back or forward (a time zone, a network time correction) neither lengthens nor shortens them (the lead's review of 163n). */
   now?(): number;
 }
+
+/** The scope (runtime and shop, `LaneAccess.scope`) the lane in the window was moved under, kept for the next page of main. */
+export interface ScopeMemo {
+  get(): string | null;
+  set(scope: string | null): void;
+}
+
+const MEMO_KEY = "manut.window.scope";
+/** Session storage, which a reload of main's page keeps. Storage that cannot be read or written is no memo, so no kept window is taken
+ *  up, which is the window closing as it did before item 221. */
+export const sessionMemo: ScopeMemo = {
+  get() {
+    try {
+      return sessionStorage.getItem(MEMO_KEY);
+    } catch {
+      return null;
+    }
+  },
+  set(scope) {
+    try {
+      if (scope === null) sessionStorage.removeItem(MEMO_KEY);
+      else sessionStorage.setItem(MEMO_KEY, scope);
+    } catch {
+      /* no memo: the next page gives a kept window back */
+    }
+  },
+};
+
+/** How a kept window was dealt with by the page after the one that moved its lane (item 221). `none`: no window was kept for this page.
+ *  `taken`: the lane is shown in it again, from this page. `given_back`: it was closed, the lane being gone, under another scope, or not
+ *  bound in time, and the lane is main's. */
+export type AdoptResult = "none" | "taken" | "given_back";
 
 /** What a return does besides moving the lane. `focusMain` is for a return the person asked for (the button, the menu, the palette, the
  *  window's own Return or ⌘W): main comes forward when the lane is back, so the person is where it is. A return nobody asked for (the
@@ -88,6 +123,11 @@ export interface Display {
   beforeScopeChange(): Promise<boolean>;
   /** Stops saying why the lane came back. */
   dismissNote(): void;
+  /** Takes up the lane window the page of main before this one kept when this page loaded (item 221): the lane is shown in it again from
+   *  this page, as an open would show it, once the lane is back in this page's sessions. A lane that does not come back within
+   *  `READY_MS`, a window kept under another runtime or shop, and a binding that fails give the window back (it closes). Asked once, after
+   *  the session list is back (main.tsx); nothing at all when no window was kept. */
+  adopt(): Promise<AdoptResult>;
 }
 
 /** Whether `work` ended within `ms`. Either way it is not cancelled. */
@@ -104,6 +144,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export function createDisplay(deps: DisplayDeps, store: DisplayStore = displayState): Display {
   // monotonic: `Date.now` set back an hour would hold a switch of shop for an hour, and set forward would end the hold at once
   const now = deps.now ?? (() => performance.now());
+  const memo = deps.memo ?? sessionMemo;
   let binding: DisplayBinding | null = null;
   let opening: Promise<OpenResult> | null = null;
   // a return under way, and whether what main ran for the window ended within the wait (item 163m)
@@ -120,6 +161,8 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
   /** The lane is main's, and `why` is what the person is told when they did not ask for it. */
   function settle(why: Note | null, laneId: string | null) {
     clearNote();
+    // the lane is main's, so no page after this one has a window to take up for it (item 221)
+    memo.set(null);
     store.set({ phase: "main", away: false, laneId: why ? laneId : null, note: why, focused: false });
     if (!why) return;
     noteTimer = setTimeout(() => {
@@ -205,6 +248,8 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
       settle("open_failed", laneId);
       return { ok: false, reason: "not_available" };
     }
+    // the scope it was moved under, for a page of main that loads again while the lane is in the window (item 221, `adopt`)
+    memo.set(scope);
     // main's pane gives way now: a window that never comes up is taken back by `watch`, which restores it
     store.set({ away: true });
     watch(made, target, scope);
@@ -232,6 +277,73 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     });
     opening = run;
     return run;
+  }
+
+  /** The kept window's lane, taken up by this page (item 221): `begin` without making a window, since the shell kept the one the person
+   *  was working in. The lane comes back with this page's session list, so it is waited for, at most `READY_MS`. */
+  async function takeUp(made: Registration, target: LaneTarget): Promise<OpenResult> {
+    const laneId = target.laneId;
+    clearNote();
+    store.set({ phase: "opening", laneId, away: false, note: null });
+    let scope = "";
+    for (const since = now(); ; await pause(FAST_MS)) {
+      let back = false;
+      try {
+        scope = deps.access.scope();
+        back = !!deps.access.read(target);
+      } catch {
+        /* not back yet */
+      }
+      if (back) break;
+      if (now() - since >= READY_MS) {
+        // the lane did not come back to this page (it ended with the page before, or its record is gone): nothing is left to show
+        await close();
+        settle(null, laneId);
+        return { ok: false, reason: "not_a_lane" };
+      }
+    }
+    // Moved under another runtime or shop than this page's (a change of runtime loads the page again): the lane is not carried across,
+    // as a switch gives it back (`beforeScopeChange`). A page that has no memo of the scope cannot tell, so it gives the window back too.
+    const kept = memo.get();
+    if (kept !== scope) {
+      await close();
+      settle(kept === null ? null : "scope", laneId);
+      return { ok: false, reason: "not_available" };
+    }
+    try {
+      binding = await deps.bind(made, { requestReturn: () => void giveBack(null, { focusMain: true }) });
+    } catch {
+      binding = null;
+      await close();
+      settle("open_failed", laneId);
+      return { ok: false, reason: "not_available" };
+    }
+    // As after an open: main's pane gives way, and the watch takes the lane back when the window's page is not given its view in time.
+    store.set({ away: true });
+    watch(made, target, scope);
+    return { ok: true };
+  }
+
+  async function adopt(): Promise<AdoptResult> {
+    if (store.get().phase !== "main" || opening || returning) return "none";
+    let made: Registration | null = null;
+    try {
+      made = (await deps.shell.takeCarried?.()) ?? null;
+    } catch {
+      made = null;
+    }
+    if (!made) return "none";
+    const target = made.target;
+    if (made.role !== "secondary" || target?.kind !== "lane" || store.get().phase !== "main" || opening) {
+      // not a lane's window, which the shell never keeps, or the person opened another lane meanwhile: it is given back
+      await close();
+      return "given_back";
+    }
+    const run: Promise<OpenResult> = takeUp(made, target).finally(() => {
+      if (opening === run) opening = null;
+    });
+    opening = run;
+    return (await run).ok ? "taken" : "given_back";
   }
 
   async function close() {
@@ -317,6 +429,7 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
       clearNote();
       if (store.get().phase === "main") store.set({ laneId: null, note: null });
     },
+    adopt,
   };
 }
 
@@ -349,6 +462,9 @@ export function getDisplay(): Display {
 export const openLaneInWindow = (laneId: string): Promise<OpenResult> => getDisplay().open(laneId);
 /** The More menu's, the palette's and the placeholder's Return: the lane is main's again, and main comes forward. */
 export const returnLaneToMain = (): Promise<void> => getDisplay().giveBack(null, { focusMain: true });
+/** Main's start-up, once the session list is back (main.tsx): the lane window the page before this one kept is shown from this page again
+ *  (item 221). Nothing when no window was kept, which is every start but a load of main's page while a lane was in the window. */
+export const adoptCarriedWindow = (): Promise<AdoptResult> => getDisplay().adopt();
 
 // What the places that take the person to a lane or a terminal use to bring the right window forward (holder.ts): the shell's own two
 // focus commands, through the stand-in a browser spec put in the page when there is one, and a page with no shell brings nothing.

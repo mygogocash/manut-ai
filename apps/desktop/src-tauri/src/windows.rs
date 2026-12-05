@@ -631,7 +631,7 @@ pub enum Lifecycle {
     Ready,
     Revoked,
 }
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Registration {
     label: &'static str,
@@ -680,6 +680,20 @@ struct Slot {
     queued_bytes: usize,
     /// The window's own page was given a snapshot: the readiness main waits for before the window holds the lane.
     viewed: bool,
+    /// A page of main that started again kept this window for the page after it, which has not taken it up yet (item 221,
+    /// `Registry::carry_secondary`). Taken once, by `take_carried`.
+    carried: bool,
+}
+
+/// What a page of main's start did to the window the page before it made (items 163m and 221).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerStart {
+    /// The app's first page of main: there was no page before it.
+    First,
+    /// A page of main after another, which ended the window that page made (or found none): the caller closes it.
+    Ended,
+    /// A page of main after another, which kept the lane window that page made for this one to take up (`take_carried`).
+    Carried,
 }
 pub struct Registry {
     main: Registration,
@@ -742,18 +756,79 @@ impl Registry {
     /// the app claims the epoch the registry began with. A page of main that starts after another (a reload, a crashed view WebKit loaded
     /// again, a change of runtime, which reloads the page) is a new owner: everything the page before it held in memory went with it,
     /// the display that moved a lane or a terminal and the operation it was running included. So the owner epoch moves on, which every
-    /// old identity is refused by (`stale_owner`), and the second window that page made is ended (`end_secondary`). True when there was
-    /// an earlier page, so the caller closes the window it may have left. Main's own call alone: a secondary's page that loads again
-    /// finds its registration as it was (items 163g and 163j), and never moves the epoch.
-    fn owner_start(&mut self, caller: &str) -> Result<(Registration, bool)> {
+    /// old identity is refused by (`stale_owner`). The second window that page made is kept for the new page when it shows a lane whose
+    /// page was given its view, or that a page before kept and nobody has taken up since (item 221, `carry_secondary`): the lane's chat
+    /// lives in the app's process since rows 213 and 218, so the new page can show it there again, and a reload no longer closes the
+    /// window the person was working in. Any other window (a
+    /// terminal, whose screen main's page carried, or a lane window that had not come up) is ended (`end_secondary`) and the caller
+    /// closes it. Main's own call alone: a secondary's page that loads again finds its registration as it was (items 163g and 163j), and
+    /// never moves the epoch.
+    fn owner_start(&mut self, caller: &str) -> Result<(Registration, OwnerStart)> {
         self.owner(caller)?;
-        let restarted = std::mem::replace(&mut self.started, true);
-        if restarted {
-            // never reached in practice (one more than a safe integer of reloads); a capped epoch still ends the old window below
-            self.main.owner_epoch = self.main.owner_epoch.saturating_add(1).min(SAFE_INTEGER);
-            self.end_secondary(Refusal::StaleOwner);
+        if !std::mem::replace(&mut self.started, true) {
+            return Ok((self.main.clone(), OwnerStart::First));
         }
-        Ok((self.main.clone(), restarted))
+        // never reached in practice (one more than a safe integer of reloads); a capped epoch still ends or carries the old window below
+        self.main.owner_epoch = self.main.owner_epoch.saturating_add(1).min(SAFE_INTEGER);
+        let keep = self.secondary.as_ref().is_some_and(|s| {
+            s.registration.lifecycle == Lifecycle::Ready
+                && (s.viewed || s.carried)
+                && s.registration.target.as_ref().is_some_and(Target::is_lane)
+        });
+        if keep {
+            self.carry_secondary();
+            Ok((self.main.clone(), OwnerStart::Carried))
+        } else {
+            self.end_secondary(Refusal::StaleOwner);
+            Ok((self.main.clone(), OwnerStart::Ended))
+        }
+    }
+    /// Keeps the lane window of an owner whose page started again for the new owner (item 221). Everything the old page held for it is
+    /// settled as `end_secondary` settles it: what waited is refused as the old owner's (`stale_owner`) and never runs, and the operation
+    /// the old page had started is unknown (`owner_timeout`), never accepted or refused, and its id is never run again (the high-water
+    /// mark stays). What the old page published is dropped, so the window shows nothing of an owner that is gone as current and the new
+    /// owner's first snapshot starts its sequences again. The registration stays ready, with its display generation, under the new epoch:
+    /// the window's page reads its registration again when it is refused as the old owner's, and the new page takes the window up
+    /// (`take_carried`) or gives it back (`close_secondary`).
+    fn carry_secondary(&mut self) {
+        let epoch = self.main.owner_epoch;
+        let Some(s) = &mut self.secondary else {
+            return;
+        };
+        for id in s.queue.drain(..) {
+            let e = s.entries.get_mut(&id).expect("queued entry");
+            e.delivery.receipt = Receipt::new(
+                &e.delivery.intent,
+                &e.delivery.intent.seen,
+                "refused",
+                Refusal::StaleOwner.name(),
+            );
+            e.finished = true;
+        }
+        s.queued_bytes = 0;
+        if let Some(id) = s.active.take() {
+            if let Some(e) = s.entries.get_mut(&id) {
+                if e.delivery.receipt.state == "pending" {
+                    let seen = e.delivery.receipt.identity.clone();
+                    e.delivery.receipt =
+                        Receipt::new(&e.delivery.intent, &seen, "unknown", "owner_timeout");
+                }
+                e.finished = true;
+            }
+        }
+        s.snapshot = None;
+        s.viewed = false;
+        s.carried = true;
+        s.registration.owner_epoch = epoch;
+    }
+    /// The lane window the page before this one kept for it (item 221), once: the registration the new page binds to, or nothing when
+    /// no window was kept, or it was already taken, given back or gone. Main's own call alone.
+    fn take_carried(&mut self, caller: &str) -> Result<Option<Registration>> {
+        self.owner(caller)?;
+        Ok(self.secondary.as_mut().and_then(|s| {
+            let ready = s.registration.lifecycle == Lifecycle::Ready;
+            (std::mem::replace(&mut s.carried, false) && ready).then(|| s.registration.clone())
+        }))
     }
     /// Main's window is gone for good (item 163m): its close set to quit, or a system with no tray to hide it in. Nothing may act as the
     /// owner from here, and the second window it made has no one to give anything back to, so it is ended as for an owner whose page
@@ -835,6 +910,7 @@ impl Registry {
             retained_bytes: 0,
             queued_bytes: 0,
             viewed: false,
+            carried: false,
         });
         // a new window has neither the keyboard nor a request or a title of its predecessor's
         self.focus.forget_secondary();
@@ -1178,9 +1254,12 @@ pub async fn windows_bootstrap<R: Runtime>(
     if webview.label() != crate::MAIN {
         return state.lock()?.bootstrap(webview.label());
     }
-    let (registration, restarted) = state.lock()?.owner_start(webview.label())?;
-    if restarted {
-        close_window(&app);
+    let (registration, start) = state.lock()?.owner_start(webview.label())?;
+    if start != OwnerStart::First {
+        // a lane window kept for this page (item 221) stays open: the page takes it up with `windows_take_carried`
+        if start == OwnerStart::Ended {
+            close_window(&app);
+        }
         // Item 163n: the channels the page before it gave are gone with it, though the webview still holds a page, and a message sent
         // on one now would go into the new page, which never made it. A program's call handed over on one is answered as not shown
         // at once (not after the program's ten minutes), and a snapshot pressed before the new page listens is kept for it.
@@ -1375,6 +1454,16 @@ pub fn windows_display<R: Runtime>(
     state: State<'_, Windows>,
 ) -> Result<Option<Display>> {
     state.lock()?.display(webview.label())
+}
+
+/// The lane window a page of main before this one kept for it (item 221), once, for main alone: `app_invoke` refuses every other label,
+/// and the registry checks the owner again. Nothing when no window was kept for this page.
+#[tauri::command]
+pub fn windows_take_carried<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Windows>,
+) -> Result<Option<Registration>> {
+    state.lock()?.take_carried(webview.label())
 }
 
 /// Gives the secondary's display back to main (item 163g), for main alone: the registration is revoked first, so the window can ask
@@ -2394,6 +2483,7 @@ mod tests {
                         windows_open_secondary,
                         windows_close_secondary,
                         windows_display,
+                        windows_take_carried,
                         windows_hint
                     ],
                 )
@@ -2900,7 +2990,7 @@ mod tests {
         let mut r = Registry::default();
         // the app's first page claims the epoch the registry began with, and ends nothing
         let (first, restarted) = r.owner_start(crate::MAIN).unwrap();
-        assert_eq!((first.owner_epoch, restarted), (1, false));
+        assert_eq!((first.owner_epoch, restarted), (1, OwnerStart::First));
         // that page moved a lane to the window, which asked for three things: main started the first, and two wait
         r.register_secondary(target()).unwrap();
         let old = r.secondary.as_ref().unwrap().assigned();
@@ -2920,7 +3010,7 @@ mod tests {
         assert!(r.is_secondary(SECONDARY));
         // main's page loads again (a reload, a crashed view loaded again, a change of runtime): a new owner
         let (next, restarted) = r.owner_start(crate::MAIN).unwrap();
-        assert_eq!((next.owner_epoch, restarted), (2, true));
+        assert_eq!((next.owner_epoch, restarted), (2, OwnerStart::Ended));
         // the window the page before it made is over: it reads, asks and is told nothing
         assert!(!r.is_secondary(SECONDARY));
         assert_eq!(
@@ -2980,10 +3070,182 @@ mod tests {
         unknown["reason"] = json!("outcome_unknown");
         r.complete(crate::MAIN, unknown).unwrap();
         let (third, restarted) = r.owner_start(crate::MAIN).unwrap();
-        assert_eq!((third.owner_epoch, restarted), (3, true));
+        assert_eq!((third.owner_epoch, restarted), (3, OwnerStart::Ended));
         assert_eq!(receipt_of(&r, 11), pair("unknown", "outcome_unknown"));
         assert!(r.secondary.as_ref().unwrap().active.is_none());
         assert!(r.register_secondary(target()).is_ok());
+    }
+
+    /// Item 221: a lane window whose page was given its view outlives a page of main that starts again. What the old page held for it
+    /// is settled as for an ended window, the window's old identity is refused as the old owner's, and the window is ready under the
+    /// new epoch, with its display generation, for the new page to take up once.
+    #[test]
+    fn a_lane_window_that_came_up_is_kept_for_the_next_page_of_main_and_taken_up_once() {
+        let mut r = Registry::default();
+        r.owner_start(crate::MAIN).unwrap();
+        r.register_secondary(target()).unwrap();
+        let old = r.secondary.as_ref().unwrap().assigned();
+        r.publish(crate::MAIN, snapshot(&old)).unwrap();
+        // the window's page was given its view, so it shows the lane
+        r.snapshot(SECONDARY, &old).unwrap();
+        for id in [1, 2, 3] {
+            r.enqueue(SECONDARY, intent(&old, id), 1000).unwrap();
+        }
+        assert!(r.drain(crate::MAIN, 1000).unwrap().is_some());
+        // nothing was kept for the first page, and the secondary takes nothing up
+        assert_eq!(r.take_carried(crate::MAIN), Ok(None));
+
+        let (next, start) = r.owner_start(crate::MAIN).unwrap();
+        assert_eq!((next.owner_epoch, start), (2, OwnerStart::Carried));
+        // the window is still the shell's ready secondary, under the new epoch, with its display generation and target
+        assert!(r.is_secondary(SECONDARY));
+        let role = r.bootstrap(SECONDARY).unwrap();
+        assert_eq!(role.owner_epoch, 2);
+        assert_eq!(role.display_generation, old.display_generation);
+        // what the old page held for it is settled once, as for an ended window, and the slot is free
+        assert_eq!(receipt_of(&r, 2), pair("refused", "stale_owner"));
+        assert_eq!(receipt_of(&r, 3), pair("refused", "stale_owner"));
+        assert_eq!(receipt_of(&r, 1), pair("unknown", "owner_timeout"));
+        let s = r.secondary.as_ref().unwrap();
+        assert!(s.active.is_none() && s.queue.is_empty() && s.queued_bytes == 0);
+        // the window's old identity is the old owner's: it reads, asks and is told nothing under it
+        assert_eq!(r.snapshot(SECONDARY, &old).unwrap_err(), Refusal::StaleOwner);
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&old, 4), 1000).unwrap_err(),
+            Refusal::StaleOwner
+        );
+        assert_eq!(r.receipt(SECONDARY, &old, 1).unwrap_err(), Refusal::StaleOwner);
+        // the old page's last calls change nothing
+        assert_eq!(
+            r.complete(crate::MAIN, completed(&old, 1)).unwrap_err(),
+            Refusal::StaleOwner
+        );
+        assert_eq!(r.publish(crate::MAIN, snapshot(&old)), Err(Refusal::StaleOwner));
+        // what the old page published is gone: under the new identity the window waits for the new owner's first snapshot, and main
+        // reads that the window has not been given one yet
+        let new = r.secondary.as_ref().unwrap().assigned();
+        assert_eq!(new.owner_epoch, 2);
+        assert_eq!(
+            r.snapshot(SECONDARY, &new).unwrap_err(),
+            Refusal::SnapshotRequired
+        );
+        let shown = r.display(crate::MAIN).unwrap().unwrap();
+        assert_eq!((shown.lifecycle, shown.viewed), (Lifecycle::Ready, false));
+        // only main takes it up, once, and a second ask finds nothing
+        assert_eq!(r.take_carried(SECONDARY).unwrap_err(), Refusal::NotAvailable);
+        let taken = r.take_carried(crate::MAIN).unwrap().unwrap();
+        assert_eq!(
+            (taken.owner_epoch, taken.display_generation, taken.target.clone()),
+            (2, old.display_generation, Some(target()))
+        );
+        assert_eq!(r.take_carried(crate::MAIN), Ok(None));
+        // the new owner's sequences start again, and the window's page reads the new view
+        r.publish(crate::MAIN, snapshot(&new)).unwrap();
+        r.snapshot(SECONDARY, &new).unwrap();
+        // an id the old page passed is never run again, even under the new owner
+        assert_eq!(
+            r.enqueue(SECONDARY, intent(&new, 3), 1000).unwrap_err(),
+            Refusal::OperationConflict
+        );
+        r.enqueue(SECONDARY, intent(&new, 5), 1000).unwrap();
+        assert!(r.drain(crate::MAIN, 1000).unwrap().is_some());
+
+        // a page of main that starts again before it took the window up keeps it once more, under the next epoch
+        let mut r2 = Registry::default();
+        r2.owner_start(crate::MAIN).unwrap();
+        r2.register_secondary(target()).unwrap();
+        let i = r2.secondary.as_ref().unwrap().assigned();
+        r2.publish(crate::MAIN, snapshot(&i)).unwrap();
+        r2.snapshot(SECONDARY, &i).unwrap();
+        assert_eq!(r2.owner_start(crate::MAIN).unwrap().1, OwnerStart::Carried);
+        // the page that started in between never took it up, so it is still the one the person sees, and is kept again
+        let (third, start) = r2.owner_start(crate::MAIN).unwrap();
+        assert_eq!((third.owner_epoch, start), (3, OwnerStart::Carried));
+        assert_eq!(r2.take_carried(crate::MAIN).unwrap().unwrap().owner_epoch, 3);
+
+        // a kept window the new page gives back is not taken up after
+        let mut r3 = Registry::default();
+        r3.owner_start(crate::MAIN).unwrap();
+        r3.register_secondary(target()).unwrap();
+        let i = r3.secondary.as_ref().unwrap().assigned();
+        r3.publish(crate::MAIN, snapshot(&i)).unwrap();
+        r3.snapshot(SECONDARY, &i).unwrap();
+        r3.owner_start(crate::MAIN).unwrap();
+        r3.close_secondary(crate::MAIN).unwrap();
+        assert_eq!(r3.take_carried(crate::MAIN), Ok(None));
+        assert!(r3.register_secondary(target()).is_ok());
+    }
+
+    /// Item 221 keeps lane windows only: a terminal's screen was carried by main's page, so its window is ended as before (row 214
+    /// keeps terminals through a reload), and so is a lane window whose page had not been given its view.
+    #[test]
+    fn a_terminal_window_or_a_lane_window_that_had_not_come_up_is_ended_by_the_next_page_of_main() {
+        let (mut r, i) = terminal_registry();
+        r.started = true;
+        r.snapshot(SECONDARY, &i).unwrap();
+        assert_eq!(r.owner_start(crate::MAIN).unwrap().1, OwnerStart::Ended);
+        assert!(!r.is_secondary(SECONDARY));
+        assert_eq!(r.take_carried(crate::MAIN), Ok(None));
+
+        let (mut r, _) = registry();
+        r.started = true;
+        assert_eq!(r.owner_start(crate::MAIN).unwrap().1, OwnerStart::Ended);
+        assert!(!r.is_secondary(SECONDARY));
+        assert_eq!(r.take_carried(crate::MAIN), Ok(None));
+    }
+
+    /// Item 221 through the commands: main's page loads again with a lane window that came up, the window stays (its page reads its
+    /// registration under the new epoch), and only main's page takes it up.
+    #[test]
+    fn mains_bootstrap_keeps_a_lane_window_that_came_up_and_main_alone_takes_it_up() {
+        let (app, _) = app_with_the_command();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        call(&main, "windows_bootstrap", json!({})).unwrap();
+        call(
+            &main,
+            "windows_open_secondary",
+            json!({"target": {"kind": "lane", "laneId": "lane-a"}}),
+        )
+        .unwrap();
+        let secondary = app.get_webview_window(SECONDARY).unwrap();
+        let role = call(&secondary, "windows_bootstrap", json!({})).unwrap();
+        let seen = json!({"version": 1, "ownerEpoch": 1, "scopeGeneration": role["scopeGeneration"], "displayGeneration": role["displayGeneration"], "target": {"kind": "lane", "laneId": "lane-a"}, "sequence": 1});
+        call(
+            &main,
+            "windows_publish",
+            json!({"input": {"kind":"snapshot", "identity": seen, "view":{"kind":"lane", "title":"Lane", "draft":"", "offset":0, "hasMore":false, "items":[]}}}),
+        )
+        .unwrap();
+        call(&secondary, "windows_snapshot", json!({"seen": seen})).unwrap();
+        // the secondary cannot take anything up
+        assert_eq!(
+            call(&secondary, "windows_take_carried", json!({})),
+            Err(json!("not allowed"))
+        );
+        // main's page loads again: the window stays the secondary, under the new epoch
+        assert_eq!(call(&main, "windows_bootstrap", json!({})).unwrap()["ownerEpoch"], 2);
+        let again = call(&secondary, "windows_bootstrap", json!({})).unwrap();
+        assert_eq!(
+            (again["ownerEpoch"].clone(), again["displayGeneration"].clone()),
+            (json!(2), role["displayGeneration"].clone())
+        );
+        assert_eq!(
+            call(&main, "windows_display", json!({})).unwrap()["lifecycle"],
+            "ready"
+        );
+        let taken = call(&main, "windows_take_carried", json!({})).unwrap();
+        assert_eq!(
+            (taken["ownerEpoch"].clone(), taken["target"]["laneId"].clone()),
+            (json!(2), json!("lane-a"))
+        );
+        assert_eq!(call(&main, "windows_take_carried", json!({})).unwrap(), Value::Null);
+        // The close is skipped only for a kept window: read from the source, since a mock runtime carries out no close.
+        let source = include_str!("windows.rs");
+        let body = &source[source.find("pub async fn windows_bootstrap").unwrap()
+            ..source.find("fn close_window").unwrap()];
+        assert!(body.contains("if start == OwnerStart::Ended {\n            close_window(&app);"));
     }
 
     #[test]
@@ -3169,7 +3431,7 @@ mod tests {
         windows.lock().unwrap().owner_start(crate::MAIN).unwrap();
         let overtaken = open_secondary_with(handle, &windows, crate::MAIN, target(), || {
             let (_, restarted) = windows.lock().unwrap().owner_start(crate::MAIN).unwrap();
-            assert!(restarted);
+            assert_eq!(restarted, OwnerStart::Ended);
             assert!(handle.get_webview_window(SECONDARY).is_none());
             crate::design_mode::secondary_window(handle, true).map(drop)
         });
@@ -3263,7 +3525,7 @@ mod tests {
         let source = include_str!("windows.rs");
         let body = &source[source.find("pub async fn windows_bootstrap").unwrap()
             ..source.find("fn close_window").unwrap()];
-        let restarted = body.find("if restarted {").unwrap();
+        let restarted = body.find("if start != OwnerStart::First {").unwrap();
         let closed = body.find("close_window(&app);").unwrap();
         let door = body.find("crate::threads_mcp::page_restarted();").unwrap();
         let snap = body.find("snap.page_gone();").unwrap();

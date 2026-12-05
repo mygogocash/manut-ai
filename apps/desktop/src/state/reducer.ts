@@ -199,6 +199,8 @@ export type Action =
   /** A page of older messages read for a conversation (Show older, item 102l-6): its rows go above everything the chat holds, the
    *  ones it already holds skipped, and `older` is the cursor of the page before them (null: these reach the first message). */
   | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[]; older: string | null }
+  /** Messages the journal kept after the last one a chat shows, put at its end (only where the chat could not be taken up live). */
+  | { type: "chat.newer"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[] }
   /** A bot's threads as `thread.list` read them (rows the app already holds keep their live title and time). */
   | { type: "threads"; bot: string; threads: ThreadRow[] }
   /** The start or a switch of shop begins (`on`) or has ended reading the members' lists (`State.threadsLoading`). */
@@ -431,6 +433,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
             ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
             ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
             ...(ev.outdated ? { outdated: true } : {}),
+            ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
           },
           ev,
         );
@@ -461,6 +464,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           question: ev.question || qs[0]?.question || "",
           choices: ev.choices,
           ...(ev.multi_select ? { multi: true } : {}),
+          ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
           ...(qs.length > 1 ? { questions: qs } : {}),
           ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
           ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
@@ -730,6 +734,14 @@ export function reduce(state: AppState, a: Action): AppState {
         const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text }));
         const { older: _older, ...rest } = withItems(c, [...rows, ...c.items]);
         return a.older === null ? rest : { ...rest, older: a.older };
+      });
+    case "chat.newer":
+      // the same rules as `chat.older`, at the other end: messages the journal kept after the snapshot was saved
+      if (!state.chats[a.bot]) return state;
+      return touchChat(state, a.bot, (c) => {
+        const have = new Set(c.items.map((i) => i.id));
+        const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text }));
+        return withItems(c, [...c.items, ...rows]);
       });
     case "thread.gone": {
       const list = state.threads[a.bot];
