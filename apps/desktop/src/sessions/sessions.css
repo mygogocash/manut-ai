@@ -1268,7 +1268,8 @@ body.split-dragging .xterm {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
+  /* 24px, the desktop's smallest target (QA round 2); it was 22px */
+  height: 24px;
   max-width: 320px;
   padding: 0 6px;
   border-radius: var(--r-sm);
