@@ -365,6 +365,41 @@ describe("Settings › Updates", () => {
       expect(mark().textContent).toBe("Saved");
     });
 
+    // The channel is a feed of its own: a check that found nothing was about the one that was followed (CodeRabbit on #478), so the page does
+    // not go on saying "You're up to date" for the new one while its first check is still on its way. The side menu said nothing of the kind.
+    it("says it is checking, and not that it is up to date, once the channel is changed, until the new channel's check has come back", async () => {
+      localStorage.setItem(KEY, "nightly");
+      let answer!: (u: PendingUpdate | null) => void;
+      let asked = 0;
+      withHost({ check: () => (asked++ === 0 ? Promise.resolve(null) : new Promise<PendingUpdate | null>((r) => (answer = r))) });
+      await open();
+      expect(q("update-status", host)?.dataset.state).toBe("current");
+      expect(text()).toContain("You’re up to date.");
+      await click(radio("Stable"));
+      expect(asked).toBe(2);
+      expect(q("update-status", host)?.dataset.state).toBe("checking");
+      expect(text()).not.toContain("You’re up to date.");
+      expect(mark().textContent).toBe("Saved");
+      await act(async () => answer(null));
+      expect(q("update-status", host)?.dataset.state).toBe("current");
+      expect(text()).toContain("You’re up to date.");
+    });
+
+    it("does not go on saying that it could not check for a channel that has not been asked, and says it for the new one's own failure", async () => {
+      localStorage.setItem(KEY, "nightly");
+      let answer!: { ok: (u: PendingUpdate | null) => void; no: (e: Error) => void };
+      let asked = 0;
+      withHost({
+        check: () => (asked++ === 0 ? Promise.reject(new Error("offline")) : new Promise<PendingUpdate | null>((ok, no) => (answer = { ok, no }))),
+      });
+      await open();
+      expect(q("update-status", host)?.dataset.state).toBe("check-failed");
+      await click(radio("Stable"));
+      expect(q("update-status", host)?.dataset.state).toBe("checking");
+      await act(async () => answer.no(new Error("offline")));
+      expect(q("update-status", host)?.dataset.state).toBe("check-failed");
+    });
+
     it("says nothing, and asks nothing, when the channel already chosen is chosen again", async () => {
       await open();
       await click(radio("Stable"));

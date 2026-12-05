@@ -20,9 +20,10 @@ export interface UpdateView {
   state: UpdateState;
   /** this build looks for updates at all: not the App Store edition (the store updates it), not a browser */
   watching: boolean;
-  /** a check has come back since the app opened */
+  /** a check has come back since the app opened and since the channel was last changed: what a check found is about the feed it asked, so
+   *  a new channel is not checked until its own check has come back (a page that says "up to date" before that says it of the old feed) */
   checked: boolean;
-  /** the last check could not be made (no connection, or the feed is down) and none has come back since */
+  /** the last check could not be made (no connection, or the feed is down) and none has come back since; a channel that changes forgets it */
   checkFailed: boolean;
   /** the version running now, when the shell says */
   version: string | null;
@@ -98,6 +99,9 @@ function start() {
     (u) => set({ state: u ? { kind: "ready", update: u } : { kind: "none" }, checked: true, checkFailed: false }),
     () => busy,
     () => set({ checkFailed: true }),
+    // a new channel is a new feed: "up to date" and "could not check" were about the old one, so the page is checking again until the new
+    // feed has answered. An offer that was found stays as it was: it is a release the person may take, and the answer replaces it.
+    () => set({ checked: false, checkFailed: false }),
   );
 }
 

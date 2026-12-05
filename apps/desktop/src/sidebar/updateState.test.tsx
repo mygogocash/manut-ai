@@ -4,6 +4,7 @@
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CHANNEL_EVENT } from "./updateChannel";
 import { installUpdate, noteVersion, resetUpdates, UPDATED_FOR_MS, useUpdates, type UpdateView } from "./updateState";
 import type { PendingUpdate, UpdateHost } from "./updater";
 
@@ -128,6 +129,71 @@ describe("the shared state", () => {
     });
     await mount();
     expect(view).toMatchObject({ watching: true, checked: false, checkFailed: true, state: { kind: "none" } });
+  });
+
+  // A channel is a feed of its own, so "up to date" and "could not check" were said of the old one (CodeRabbit on #478): from the change until
+  // the new feed has answered, the view is as it was before any check, and an offer that was found is still the person's to take.
+  describe("when the channel changes", () => {
+    const change = () => act(async () => void window.dispatchEvent(new Event(CHANNEL_EVENT)));
+    /** A host whose checks answer when told to, in the order they were asked. */
+    const held = () => {
+      const answers: { ok: (u: PendingUpdate | null) => void; no: (e: Error) => void }[] = [];
+      withHost({ check: () => new Promise((ok, no) => answers.push({ ok, no })) });
+      return answers;
+    };
+
+    it("is not checked again until the new channel's check has come back, and is checked when it has", async () => {
+      const answers = held();
+      await mount();
+      await act(async () => answers[0]!.ok(null));
+      expect(view).toMatchObject({ checked: true, checkFailed: false, state: { kind: "none" } });
+      await change();
+      expect(view).toMatchObject({ checked: false, checkFailed: false, state: { kind: "none" } });
+      expect(answers).toHaveLength(2);
+      await act(async () => answers[1]!.ok(null));
+      expect(view).toMatchObject({ checked: true, checkFailed: false, state: { kind: "none" } });
+    });
+
+    it("forgets that the last check could not be made, which was said of the old channel", async () => {
+      const answers = held();
+      await mount();
+      await act(async () => answers[0]!.no(new Error("offline")));
+      expect(view).toMatchObject({ checked: false, checkFailed: true });
+      await change();
+      expect(view).toMatchObject({ checked: false, checkFailed: false });
+      // and says it for the new channel's own failure
+      await act(async () => answers[1]!.no(new Error("offline")));
+      expect(view).toMatchObject({ checked: false, checkFailed: true });
+    });
+
+    it("says nothing of a check that was on its way for the old channel: its answer, found or failed, is not the new channel's", async () => {
+      const answers = held();
+      await mount();
+      await change();
+      // the old channel's check lands after the change
+      await act(async () => answers[0]!.ok(null));
+      expect(view).toMatchObject({ checked: false, checkFailed: false });
+      expect(answers).toHaveLength(2);
+      await act(async () => answers[1]!.ok(null));
+      expect(view).toMatchObject({ checked: true });
+      // and a check that fails after a further change says nothing either: the first change asks the feed at once, the second finds it in flight
+      await change();
+      await change();
+      await act(async () => answers[2]!.no(new Error("offline")));
+      expect(view).toMatchObject({ checked: false, checkFailed: false });
+      expect(answers).toHaveLength(4);
+    });
+
+    it("leaves an offer that was found as it was until the new channel's answer replaces it", async () => {
+      const answers = held();
+      await mount();
+      await act(async () => answers[0]!.ok(pending("1.8.0")));
+      expect(view.state).toMatchObject({ kind: "ready", update: { version: "1.8.0" } });
+      await change();
+      expect(view).toMatchObject({ checked: false, state: { kind: "ready", update: { version: "1.8.0" } } });
+      await act(async () => answers[1]!.ok(null));
+      expect(view).toMatchObject({ checked: true, state: { kind: "none" } });
+    });
   });
 
   it("reads the version running and whether it is new: a version that differs from the one seen last is an update", async () => {

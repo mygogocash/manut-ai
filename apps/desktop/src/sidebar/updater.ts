@@ -108,13 +108,16 @@ export function retryDelay(failures: number): number {
  * old or more. That last one does not depend on a timer, so it also covers a Mac that slept and a window that was
  * hidden. One request at a time; `paused` (an install is running) skips a check. Returns the stop function.
  * A check that fails stays quiet to the person but tells `failed`, so Settings › Updates can say it could not check (item 326)
- * instead of saying "up to date" about a check that never came back.
+ * instead of saying "up to date" about a check that never came back. A channel that changes tells `changed` before it asks the new
+ * feed, so what was found or failed for the old one is not taken for the new one's answer: the page says it is checking until the new
+ * feed has answered (CodeRabbit on #478). The answer of a check that was in flight meanwhile is for the old channel, and says nothing.
  */
 export function watchForUpdates(
   host: UpdateHost,
   found: (u: PendingUpdate | null) => void,
   paused: () => boolean = () => false,
   failed: () => void = () => {},
+  changed: () => void = () => {},
 ): () => void {
   let live = true;
   let flying = false;
@@ -143,7 +146,7 @@ export function watchForUpdates(
     } catch {
       // offline or the endpoint is down: stay quiet and try again soon
       failures += 1;
-      if (live) failed();
+      if (live && !askAgain) failed();
       plan(retryDelay(failures));
     } finally {
       flying = false;
@@ -155,6 +158,7 @@ export function watchForUpdates(
   };
   // a new channel means a new feed: forget how recent the last check was and ask it now
   const switched = () => {
+    changed();
     if (flying) askAgain = true;
     else void run();
   };
