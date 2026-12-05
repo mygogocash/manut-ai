@@ -64,6 +64,7 @@ export const prov: Record<keyof typeof en, string> = {
   "prov.why.argMany": "추가 인수는 {n}개까지예요.",
   "prov.why.argUnchecked": "{agent}에는 아직 추가 인수를 줄 수 없어요. 옵션을 확인하지 않았기 때문이에요.",
   "prov.why.argCmd": "인수에 Windows가 명령으로 읽는 문자가 있어요.",
+  "prov.why.argScreen": "{what}은(는) {agent} 채팅이 받지 않는 옵션이에요. 채팅은 값을 붙인 --model=, -m=, --reasoning-effort=와 --debug만 받아요. {agent}을(를) 채팅으로 열려면 {what}을(를) 빼 주세요.",
   "prov.why.varName": "변수 이름은 글자, 숫자, _로, 숫자로 시작하지 않고 같은 이름은 한 번만 써요. {what}",
   "prov.why.varOwn": "{what}은(는) Manut AI가 직접 정하거나, {agent}의 샌드박스나 확인을 바꿔요.",
   "prov.why.varHome": "{what}은(는) 홈 폴더예요. 위의 홈 폴더에서 정해 주세요.",

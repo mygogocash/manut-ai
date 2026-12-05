@@ -148,12 +148,16 @@ export interface Actions {
    *  (the signed-in tenant's) and "only the owner" for a shop the person helps at. */
   missionJobs(): Promise<{ jobs: JobRow[]; older?: OlderState }>;
   missionJob(job: string): Promise<Job>;
+  /** Stops one running job at its next safe point (`jobs.stop`). Rejects with the runtime's own error (`owner_only`, `offline`, `not_yet`). */
+  missionStop(job: string): Promise<{ job: string; already: boolean }>;
   /** Replay as a test (`jobs.replay`): the job done again as a new one that drafts and sends nothing, which it answers. */
   missionReplay(job: string): Promise<Job>;
   missionActivity(): Promise<{ events: ActivityEvent[]; keptMonths: number | null; older?: OlderState }>;
   /** Show older: the runtime reads the next page of the shop's older work, and the lists above, read again, hold it. Rejects with
    *  the runtime's own error: `offline` while it cannot be reached, `unavailable` for a page it could not read. */
   missionOlder(): Promise<{ older: OlderState }>;
+  /** Do it again with a note (`jobs.redo`): answers once the run ended. Rejects with the runtime's own error, in words. */
+  missionRedo(job: string, note: string): Promise<{ outcome: "drafted" } | { outcome: "failed"; reason: string }>;
   teamState(): Promise<TeamState>;
   /** Stops every member but the lead at the next safe point; unsends nothing. The members' rows learn of it through
    *  `bots.update`. */
@@ -245,8 +249,14 @@ export interface Actions {
   setPanelMax(open: boolean, tab?: PanelTabId): void;
   /** Put text in the selected bot's composer and focus it. Never sends. */
   prefill(text: string): void;
-  setTheme(theme: Theme): void;
-  setLook(look: Partial<Look>): void;
+  /** Change the app's theme (System, Light or Dark) and write it to this computer for the next start. The choice is in force for this run
+   *  whether or not the write went through, so this says whether it did (false: no storage, a full one, or one that refuses), for a
+   *  caller that tells the person it was saved (Settings > Appearance: CodeRabbit on #478). A caller that says nothing of the kind may
+   *  ignore it, as every caller did before. */
+  setTheme(theme: Theme): boolean;
+  /** Change part of the look (bubbles, text size, chat width, faces, colours) and write it to this computer; says whether it was written,
+   *  as `setTheme` does. */
+  setLook(look: Partial<Look>): boolean;
   openSettings(page?: string): void;
   closeSettings(): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
@@ -343,7 +353,7 @@ export interface Actions {
   openThread(bot: string, thread: string | null): Promise<void>;
   /** A thread's messages as the runtime keeps them, read and nothing more: no chat opens, nothing in the store changes (item 97,
    *  another chat's context brought into a box). */
-  readThread(bot: string, thread: string): Promise<{ role: "user" | "assistant"; text: string }[]>;
+  readThread(bot: string, thread: string): Promise<{ id?: string; role: "user" | "assistant"; text: string }[]>;
   /** Send in a thread; the first message names it. `how` as `send`'s. */
   threadSend(bot: string, thread: string, text: string, how?: FollowUp): Promise<void>;
   /** What one of Buddy's reach cards posts once the person pressed it (item 102l-3, src/jobs/buddyReach.ts): `wire` sent once to chat
@@ -1401,9 +1411,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     openActivity: () => dispatch({ type: "ui.activity" }),
     missionJobs: () => bridge.request("jobs.list", {}),
     missionJob: (job) => bridge.request("jobs.get", { job }),
+    missionStop: (job) => bridge.request("jobs.stop", { job }),
     missionReplay: (job) => bridge.request("jobs.replay", { job }),
     missionActivity: () => bridge.request("activity.list", {}),
     missionOlder: () => bridge.request("jobs.older", {}),
+    missionRedo: (job, note) => bridge.request("jobs.redo", { job, note }),
     // A read too is the shop's the runtime shows: in the gap of a switch it would be the other shop's team, kept under this one's name.
     teamState: () => whileShown(() => bridge.request("team.state", {}), false),
     teamPause: () => whileShown(() => bridge.request("team.pause", {})),
@@ -1628,20 +1640,30 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.draft", bot, text });
     },
     setTheme(theme) {
+      let kept = false;
       try {
-        if (typeof localStorage !== "undefined") localStorage.setItem("manut.theme", theme);
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("manut.theme", theme);
+          kept = true;
+        }
       } catch {
-        /* no storage */
+        /* no storage, or full: the choice holds for this run */
       }
       dispatch({ type: "ui.theme", theme });
+      return kept;
     },
     setLook(look) {
       dispatch({ type: "ui.look", look });
+      let kept = false;
       try {
-        if (typeof localStorage !== "undefined") localStorage.setItem("manut.look", savedLook(state.ui.look));
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("manut.look", savedLook(state.ui.look));
+          kept = true;
+        }
       } catch {
-        /* no storage */
+        /* no storage, or full: the choice holds for this run */
       }
+      return kept;
     },
     openSettings: (page) => dispatch({ type: "ui.settings", page }),
     closeSettings: () => dispatch({ type: "ui.closeSettings" }),
@@ -1830,7 +1852,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async readThread(bot, thread) {
       const res = await threadReq("thread.open", { bot, thread });
-      return (res.messages ?? []).flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ role: m.role, text: m.text }] : []));
+      // thread.open gives only the newest page of a long thread: the older pages are read too, so a caller (History's search) never
+      // takes the newest fifty for the whole conversation. A cursor that repeats ends the walk, so a faulty runtime cannot loop it.
+      const pages = [res.messages ?? []];
+      let before = res.older;
+      const seen = new Set<string>();
+      while (before && !seen.has(before)) {
+        seen.add(before);
+        const page = await threadReq("thread.older", { bot, thread, before });
+        pages.push(page.messages ?? []);
+        before = page.older ?? undefined;
+      }
+      // each page read is older than the last, so the oldest goes first
+      return pages.reverse().flat().flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ id: m.id, role: m.role, text: m.text }] : []));
     },
     async openThread(bot, thread) {
       if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);

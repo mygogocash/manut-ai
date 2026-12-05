@@ -249,9 +249,10 @@ describe("the Code page with no project yet (item 85i)", () => {
         <NextStepView box={<textarea data-testid="composer" />} empty onFill={() => {}} />
       </LanesEmpty>,
     );
-    // the + menu's key stands beside the link that opens the same menu (item 167d), the person's own, here the default
-    expect(html).toMatch(/<div class="band" data-testid="lanes-band"><span id="lanes-empty-h">Lanes<\/span><span class="lk-w"><span class="kcaps"[^>]*><kbd class="kcap">⌘<\/kbd><kbd class="kcap">N<\/kbd><\/span><button[^>]*data-testid="lane-new"[^>]*>New lane<\/button><\/span><\/div>/);
-    expect(html).toContain("It starts with your first message. (⌘N)");
+    // the + menu's key stands beside the link that opens the same menu (item 167d), the person's own, here the default: ⇧⌘N,
+    // since ⌘N is New chat everywhere (item 301)
+    expect(html).toMatch(/<div class="band" data-testid="lanes-band"><span id="lanes-empty-h">Lanes<\/span><span class="lk-w"><span class="kcaps"[^>]*><kbd class="kcap">⇧<\/kbd><kbd class="kcap">⌘<\/kbd><kbd class="kcap">N<\/kbd><\/span><button[^>]*data-testid="lane-new"[^>]*>New lane<\/button><\/span><\/div>/);
+    expect(html).toContain("It starts with your first message. (⇧⌘N)");
     expect(html).toContain('data-testid="remote-machines"');
     vi.unstubAllGlobals();
     // under the band, the box that starts a lane: what Kit should build, what a lane is, the box and its suggestions
