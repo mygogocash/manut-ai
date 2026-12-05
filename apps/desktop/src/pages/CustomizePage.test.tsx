@@ -989,10 +989,13 @@ describe("the page names the shop its lists were read for", () => {
     const { actions } = store;
     const listed = await actions.routineList();
     const calls = routineCallsFor(actions, listed.shop);
-    const step = await routineDo(calls, listed.routines, { what: "remove", row: listed.routines[0] });
+    const first = listed.routines[0]!;
+    const ask = await actions.routineRemoval(listed.shop, first.id, first.name);
+    await actions.routineRemovalDecision(listed.shop, ask, true);
+    const step = await routineDo(calls, listed.routines, { what: "remove", row: first, approval: ask.id });
     expect(step.rows.map((r) => r.id)).toEqual(listed.routines.slice(1).map((r) => r.id));
     // the same calls for a shop that is not the person's change nothing there, and the page says it in the runtime's words
-    const elsewhere = await routineDo(routineCallsFor(actions, "practice:someone-elses"), step.rows, { what: "remove", row: step.rows[0] });
+    const elsewhere = await routineDo(routineCallsFor(actions, "practice:someone-elses"), step.rows, { what: "remove", row: step.rows[0]!, approval: ask.id });
     expect(elsewhere.action).toEqual({ type: "failed", message: t("rt.notFound") });
     // a shop the person only helps at is its owner's: the page shows the runtime's words in place of the list
     await actions.switchShop(HELPED_SHOP);
