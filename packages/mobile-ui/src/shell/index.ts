@@ -1,0 +1,17 @@
+// The mobile shell (item 336): the floating chrome, the three tabs and the pinned ones, the drawer of plain rows and the
+// tablet's sidebar, for the iPhone app's frame and the web's `/app/` behind its switch. Its own entry, as the frame is, so a
+// host that draws neither takes none of its stylesheets or faces. It brings the frame's stylesheet too, whose drawer and page
+// classes it draws with.
+import "../frame/frame.css";
+export { MobileShell, PracticePill, type MobileShellProps, type PracticeNote, type ShellWords } from "./MobileShell";
+export { ShellDrawer, type DrawerRow } from "./ShellDrawer";
+export { MAX_PINNED, ROOT_TABS, canGoBack, pinTab, pinnedOf, popOff, pushOnto, rootOf, topOf, tucked, type PinnedTab, type RootTab, type Stack, type TabId } from "./model";
+export { useKeyboardInset, useWide } from "../frame/hooks";
+export { HomeIcon, MoreIcon, NeedsIcon } from "../frame/icons";
+export { MemberFace } from "../frame/Face";
+// Settings and Search (item 340), the sheet and the overlay the shell's hosts open.
+export * from "../settings";
+export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
+export { moreWordsOf, type MoreWords } from "../strings/frame";
+export { CustomizeIcon, LockIcon, MacIcon, ScheduledIcon, WorkspaceIcon } from "../frame/icons";
+export * from "../controls";
