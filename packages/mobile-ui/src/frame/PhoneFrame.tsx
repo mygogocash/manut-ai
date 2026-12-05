@@ -12,6 +12,7 @@
 import type { MacBackend } from "@manut/machine-client";
 import { BrandMark, Button, Skeleton, Tag, ToastShelf, useToasts } from "@manut/ui-kit";
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { CloudAccount } from "../cloud/CloudAccount";
 import { useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
 import type { MobileStrings, MobileWords } from "../strings/frame";
@@ -201,6 +202,7 @@ export function PhoneFrame({ s, words, backend, practice, clock = Date.now, bar,
     return (
       <BareFrame {...(bar ? { bar } : {})}>
         <YourMac machines={machines} now={clock} />
+        <CloudAccount />
         {unpaired}
       </BareFrame>
     );
