@@ -4,7 +4,7 @@
 import { expect, it, vi } from "vitest";
 import { DEFAULT_MAX_MESSAGE_BYTES, DecisionChallenges, decisionChallenge, fromBase64Url, toBase64Url, verifyPasskeyRegistration, type Grant } from "@manut/remote-channel";
 import { MASK } from "@manut/mask-secrets";
-import type { FileView, LaneFiles } from "../code/fileRead";
+import type { FileSaved, FileView, LaneFiles } from "../code/fileRead";
 import type { SessionRec } from "../sessions/agents";
 import { FILES_LIST_BYTES, boundedList } from "./files";
 import { machineFiles, wireFile, type FilesDeps } from "./filesHost";
@@ -18,7 +18,7 @@ import { TestAuthenticator } from "./testkit/phone";
 const A = "0B5C2D11-7E4A-4F0B-9C3D-2A1B3C4D5E6F";
 const LANE = "s-lane", TERM = "s-term", BARE = "s-bare", KIT = "kit";
 const DIR = "/lanes/fix-cart";
-const HASH = "a".repeat(64);
+const HASH = "a".repeat(64), NEW_HASH = "b".repeat(64);
 const SOURCE = "export const total = 0;\n";
 /** Made up at run time, so no key-shaped string sits in the source: a name the masker changes. */
 const KEYED = `notes/ghp_${"a1B2".repeat(9)}.txt`;
@@ -51,6 +51,7 @@ async function setup(offer: { files?: boolean; host?: FilesDeps["host"] } = {}) 
   const host = {
     laneFiles: vi.fn(async (_dir: string): Promise<LaneFiles | null> => ({ paths: ["README.md", "src/cart.ts"], cut: false })),
     laneFile: vi.fn(async (_dir: string, path: string): Promise<FileView> => ({ path, kind: "text", content: SOURCE, cut: false, hash: HASH, tracked: true })),
+    laneFileSave: vi.fn(async (_dir: string, _path: string, _content: string, _hash: string): Promise<FileSaved> => ({ status: "saved", hash: NEW_HASH })),
   };
   const store = sessions();
   const grants = new Map<string, Grant>([[A, { level: "work", terminal: false, manage: false }]]);
@@ -71,7 +72,13 @@ async function setup(offer: { files?: boolean; host?: FilesDeps["host"] } = {}) 
     expect(c).toMatchObject({ t: "challenge" });
     return send({ t: "file_read", chat: LANE, path, passkey: await sign(c) });
   };
-  return { clock, host, store, grants, server, send, sign, proveRead };
+  /** Saves `content` over `path` with the passkey, as a device with Terminal; Work's fifteen minutes begin if it is proved. */
+  const proveSave = async (path: string, content: string, hash = HASH) => {
+    const c = await send({ t: "file_save", chat: LANE, path, content, hash });
+    expect(c).toMatchObject({ t: "challenge" });
+    return send({ t: "file_save", chat: LANE, path, content, hash, passkey: await sign(c) });
+  };
+  return { clock, host, store, grants, server, send, sign, proveRead, proveSave };
 }
 
 it("lists a lane's files to Work with no passkey, and to nothing below it", async () => {
@@ -260,4 +267,129 @@ it("keeps a list to its bytes and says it was cut, and keeps the largest answers
   const big = await s.send({ t: "file_read", chat: LANE, path: "big.png" });
   expect(big).toMatchObject({ t: "done", file: { kind: "image" } });
   expect(size(big)).toBeLessThan(DEFAULT_MAX_MESSAGE_BYTES);
+});
+
+// Item 278i: saving from afar (part 15). Work and Terminal, the session's passkey bound to the exact text and hash, and the
+// shell's own save with every check it has.
+const TERMINAL: Grant = { level: "work", terminal: true, manage: false };
+
+it("refuses a save without Terminal before any sheet, at every level, and never calls the shell", async () => {
+  const s = await setup();
+  expect(s.server.requests).toContain("file_save");
+  for (const grant of [{ level: "work", terminal: false, manage: false }, { level: "work", terminal: false, manage: true }, { level: "answer", terminal: true, manage: false }, { level: "watch", terminal: false, manage: false }] as Grant[]) {
+    s.grants.set(A, grant);
+    expect(await s.send({ t: "file_save", chat: LANE, path: "src/cart.ts", content: "x", hash: HASH }), JSON.stringify(grant)).toMatchObject({ t: "refused", reason: "level" });
+  }
+  expect(s.host.laneFileSave).not.toHaveBeenCalled();
+});
+
+it("saves only after the session's passkey, bound to the chat, the path, the text and the hash it names", async () => {
+  const s = await setup();
+  s.grants.set(A, TERMINAL);
+  const c = await s.send({ t: "file_save", chat: LANE, path: "src/cart.ts", content: "new", hash: HASH });
+  expect(c).toMatchObject({ t: "challenge" });
+  const signed = await s.sign(c);
+  // the answer to one save's challenge saves no other text, hash or path
+  for (const other of [{ content: "other" }, { hash: NEW_HASH }, { path: "README.md" }]) {
+    expect(await s.send({ t: "file_save", chat: LANE, path: "src/cart.ts", content: "new", hash: HASH, ...other, passkey: signed })).toMatchObject({ t: "refused" });
+  }
+  expect(s.host.laneFileSave).not.toHaveBeenCalled();
+  expect(await s.proveSave("src/cart.ts", "new")).toEqual({ t: "done", id: expect.any(Number), saved: { status: "saved", hash: NEW_HASH } });
+  expect(s.host.laneFileSave).toHaveBeenCalledExactlyOnceWith(DIR, "src/cart.ts", "new", HASH);
+});
+
+it("a written save keeps Work's fifteen minutes going, and a conflict that was not proved does not", async () => {
+  const s = await setup();
+  s.grants.set(A, TERMINAL);
+  await s.proveSave("src/cart.ts", "one");
+  s.clock.advance(WORK_IDLE_MS - 60_000);
+  expect(await s.send({ t: "file_save", chat: LANE, path: "src/cart.ts", content: "two", hash: NEW_HASH })).toMatchObject({ t: "done", saved: { status: "saved" } });
+  // fourteen minutes after the written save at fourteen: still inside its fifteen
+  s.clock.advance(WORK_IDLE_MS - 60_000);
+  s.host.laneFileSave.mockResolvedValueOnce({ status: "conflict", hash: "c".repeat(64) });
+  expect(await s.send({ t: "file_save", chat: LANE, path: "src/cart.ts", content: "three", hash: NEW_HASH })).toMatchObject({ t: "done", saved: { status: "conflict" } });
+  s.clock.advance(120_000);
+  expect(await s.send({ t: "file_save", chat: LANE, path: "src/cart.ts", content: "four", hash: NEW_HASH })).toMatchObject({ t: "challenge" });
+});
+
+it("refuses a changed file with the hash its bytes have now, having written nothing", async () => {
+  const s = await setup();
+  s.grants.set(A, TERMINAL);
+  const now = "c".repeat(64);
+  s.host.laneFileSave.mockResolvedValueOnce({ status: "conflict", hash: now });
+  expect(await s.proveSave("src/cart.ts", "mine")).toMatchObject({ t: "done", saved: { status: "conflict", hash: now } });
+  // the person's own press saves against the new hash
+  expect(await s.send({ t: "file_save", chat: LANE, path: "src/cart.ts", content: "mine", hash: now })).toMatchObject({ t: "done", saved: { status: "saved" } });
+  expect(s.host.laneFileSave).toHaveBeenLastCalledWith(DIR, "src/cart.ts", "mine", now);
+});
+
+it("passes the shell's refusal of a save on only as a fixed word: a masked or cut file, text too large, a path not listed", async () => {
+  const s = await setup();
+  s.grants.set(A, TERMINAL);
+  await s.proveSave("README.md", "x");
+  const cases: [unknown, string][] = [["not_editable", "not_editable"], ["too_large", "too_large"], ["path_refused", "path_refused"], ["not_a_lane", "no_lane"],
+    ["displaced_kept", "displaced_kept"], ["write_failed", "unwritten"], [new Error("/Users/someone/private/path"), "unwritten"], [{ code: 1 }, "unwritten"]];
+  for (const [thrown, word] of cases) {
+    s.host.laneFileSave.mockRejectedValueOnce(thrown);
+    const answer = await s.send({ t: "file_save", chat: LANE, path: ".env.example", content: "x", hash: HASH });
+    expect(answer, String(thrown)).toMatchObject({ t: "refused", reason: word });
+    expect(JSON.stringify(answer)).not.toMatch(/Users/);
+  }
+  // an answer the page cannot read is not known to be anything, and is refused as unwritten rather than shown as saved
+  s.host.laneFileSave.mockResolvedValueOnce({ status: "saved", hash: "short" } as FileSaved);
+  expect(await s.send({ t: "file_save", chat: LANE, path: "README.md", content: "x", hash: HASH })).toMatchObject({ t: "refused", reason: "unwritten" });
+});
+
+it("refuses a save's chat, path and text before any sheet: no lane, a refused path, text over 256 KiB or not UTF-8", async () => {
+  const s = await setup();
+  s.grants.set(A, TERMINAL);
+  for (const chat of [KIT, TERM, BARE]) expect(await s.send({ t: "file_save", chat, path: "README.md", content: "x", hash: HASH })).toMatchObject({ t: "refused", reason: "no_lane" });
+  for (const path of [".git/config", "../x", "/etc/hosts", KEYED]) expect(await s.send({ t: "file_save", chat: LANE, path, content: "x", hash: HASH })).toMatchObject({ t: "refused", reason: "path_refused" });
+  // 256 KiB of three-byte characters is over the bound in bytes, though not in characters
+  expect(await s.send({ t: "file_save", chat: LANE, path: "README.md", content: "ก".repeat(90_000), hash: HASH })).toMatchObject({ t: "refused", reason: "too_large" });
+  expect(await s.send({ t: "file_save", chat: LANE, path: "README.md", content: "a".repeat(256 * 1024 + 1), hash: HASH })).toMatchObject({ t: "refused", reason: "too_large" });
+  expect(await s.send({ t: "file_save", chat: LANE, path: "README.md", content: "half \ud800 a pair", hash: HASH })).toMatchObject({ t: "refused", reason: "malformed" });
+  // the bound itself, and a byte order mark, are text a save carries
+  expect(await s.send({ t: "file_save", chat: LANE, path: "README.md", content: "a".repeat(256 * 1024), hash: HASH })).toMatchObject({ t: "challenge" });
+  expect(await s.send({ t: "file_save", chat: LANE, path: "README.md", content: "﻿hello", hash: HASH })).toMatchObject({ t: "challenge" });
+  expect(s.host.laneFileSave).not.toHaveBeenCalled();
+});
+
+it("refuses a malformed save whole, and has no request that creates, renames, moves or deletes", async () => {
+  const s = await setup();
+  s.grants.set(A, TERMINAL);
+  for (const bad of [
+    { t: "file_save", chat: LANE, path: "README.md", content: "x" },
+    { t: "file_save", chat: LANE, path: "README.md", hash: HASH },
+    { t: "file_save", chat: LANE, path: "README.md", content: 7, hash: HASH },
+    { t: "file_save", chat: LANE, path: "README.md", content: "x", hash: "A".repeat(64) },
+    { t: "file_save", chat: LANE, path: "README.md", content: "x", hash: "a".repeat(63) },
+    { t: "file_save", chat: LANE, content: "x", hash: HASH },
+    { t: "file_save", chat: LANE, path: "README.md", content: "x", hash: HASH, create: true },
+    { t: "file_save", chat: LANE, path: "README.md", content: "x", hash: HASH, dir: "/" },
+  ]) expect(await s.send(bad), JSON.stringify(bad)).toMatchObject({ t: "refused", reason: "malformed" });
+  for (const name of ["file_new", "file_create", "file_rename", "file_move", "file_delete", "file_remove"]) {
+    expect(s.server.requests).not.toContain(name);
+    expect(await s.send({ t: name, chat: LANE, path: "README.md" })).toMatchObject({ t: "refused", reason: "unknown_request" });
+  }
+  expect(s.host.laneFileSave).not.toHaveBeenCalled();
+});
+
+it("checks the lane and the level again after the sheet, and says not_offered for a shell that cannot save", async () => {
+  const s = await setup();
+  s.grants.set(A, TERMINAL);
+  const c = await s.send({ t: "file_save", chat: LANE, path: "README.md", content: "x", hash: HASH });
+  s.store.endAfterLookup = LANE;
+  expect(await s.send({ t: "file_save", chat: LANE, path: "README.md", content: "x", hash: HASH, passkey: await s.sign(c) })).toMatchObject({ t: "refused", reason: "no_lane" });
+  s.store.records.set(LANE, { id: "1", view: "chat", lane: { name: "kit/fix-cart", base: "main", dir: DIR, worktree: DIR } });
+  // Terminal taken away while the passkey was used: refused, nothing written
+  const again = await s.send({ t: "file_save", chat: LANE, path: "README.md", content: "x", hash: HASH });
+  const signed = await s.sign(again);
+  s.grants.set(A, { level: "work", terminal: false, manage: false });
+  expect(await s.send({ t: "file_save", chat: LANE, path: "README.md", content: "x", hash: HASH, passkey: signed })).toMatchObject({ t: "refused", reason: "level" });
+  expect(s.host.laneFileSave).not.toHaveBeenCalled();
+  const readOnly = await setup({ host: { laneFiles: s.host.laneFiles, laneFile: s.host.laneFile } });
+  readOnly.grants.set(A, TERMINAL);
+  expect(await readOnly.send({ t: "file_save", chat: LANE, path: "README.md", content: "x", hash: HASH })).toMatchObject({ t: "refused", reason: "not_offered" });
+  expect(laneOf({ t: "file_save", id: 1, chat: LANE, path: "README.md", content: "x", hash: HASH })).toBe("tools");
 });

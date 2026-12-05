@@ -221,8 +221,9 @@ impl Drop for TempFile {
     }
 }
 
-/// Writes `bytes` to `path`, readable by this account only: beside it first, then moved over it.
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// Writes `bytes` to `path`, readable by this account only: beside it first, then moved over it. Workflows' allowances are kept
+/// the same way (item 235, workflows.rs `save`).
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("no folder")?;
     let tmp = dir.join(format!(".{}.tmp", lane_helper::fresh_name()));
     let mut o = fs::OpenOptions::new();

@@ -258,6 +258,12 @@ export function PaneView({ pane, scope, onNote }: { pane: PaneActions; scope: st
           </button>
         ))}
       </div>
+      {/* the board's last line, as the main window's pane draws it under its chips (item 251b). The pane is drawn only in the developer's view,
+          so the line is only ever the developer's. It has no link here: this window holds no store and cannot open Settings, and the person
+          has the main window, where the setting is, beside it. */}
+      <p className="second-pane-hint" data-testid="second-pane-hint">
+        {t("lane.pane.viewHint")}
+      </p>
       <div className="second-pane-body" data-testid={`second-view-${chip}`}>
         {state.asking && (
           <p className="second-pane-note" role="status" data-testid="second-pane-asking">

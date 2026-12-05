@@ -26,6 +26,8 @@ test.use({
         localStorage: [
           { name: "manut.onboarded", value: "1" },
           { name: "manut.lang", value: "en" },
+          // the helper's card is drawn in the developer's view only (item 251e), and this spec's Code page is that one
+          { name: "manut.code.view", value: "developer" },
         ],
       },
     ],

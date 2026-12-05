@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, openCode, openSettings } from "./start";
+import { chatOpen, openCode, openSettings, settingsFromMenu } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS_DIR || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
@@ -104,7 +104,7 @@ test("the switch in Settings turns the lines on and off, and a close cancels wha
   await expect(page.getByTestId("outside-claude")).toBeVisible();
   // leaving the page (the lines unmount) cancels any read still running; here the reads are done, so only the page's own
   // switch off stops new ones
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-providers").click();
   await page.getByTestId("outside-switch").click();
   await openCode(page);
