@@ -9,8 +9,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expectMaxed, isMaxed, openPanel } from "./panel-max";
 import { chatOpen, homeOpen, openHistory, settingsFromMenu, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mockAt(port: number, op: string, params: Record<string, unknown> = {}): Promise<any> {

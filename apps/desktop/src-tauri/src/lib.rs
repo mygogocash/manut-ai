@@ -50,10 +50,12 @@ mod mcp_servers;
 mod move_project;
 mod omp_asks;
 mod outside_use;
+mod own_key;
 mod past_chats;
 mod zst;
 mod import_past;
 mod new_project;
+mod repo_clone;
 mod project_icon;
 mod project_files;
 mod project_notes;
@@ -132,6 +134,8 @@ struct Shell {
     /// Buddy's chats through the person's own coding agent (buddy_chat.rs), kept apart from the coding sessions' so a
     /// coding session's reset never stops one and the page can send them only what a conversation needs.
     buddy: Arc<ChatSessions>,
+    /// Buddy's answers through the person's own AI key (own_key.rs), so Stop can end one.
+    own_key: Arc<own_key::Chats>,
     /// The lanes' previews (preview.rs): each a project's dev server, started by the page in a lane's own folder.
     previews: Arc<preview::Previews>,
     /// Every event of each SESSIONS chat, kept with its place and a cursor, in memory and on disk (item 217,
@@ -1452,7 +1456,8 @@ async fn skill_install_withdraw(installs: State<'_, Arc<skill_links::Installs>>,
 
 /// Settings › MCP and Skills, "Manut AI's servers" (mcp_servers.rs, slice a of docs/mcp-servers.md): the app's own list of MCP
 /// servers, each secret by name and by whether the keychain holds a value, never the value. Reads `~/.manut/mcp/servers.json` and
-/// asks the keychain whether an item is there; it runs no program and hands the list to no agent yet.
+/// asks the keychain whether an item is there; it runs no program. Each session reads the list again as it starts
+/// (`mcp_servers::hand_over`, slice b).
 #[tauri::command]
 async fn mcp_servers_list() -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
@@ -1462,12 +1467,14 @@ async fn mcp_servers_list() -> Result<mcp_servers::Listing, mcp_servers::Refusal
 /// Adds a server to the list or changes one (`adding` says which) after the shell's own checks. A refusal names the part of the
 /// form and a code, never a word of what was typed. Secret values go straight to the keychain and are written to no file, log or
 /// answer. The draft arrives as bare JSON so that one that does not read is refused by `read_draft` with no echo: serde's own error
-/// names the value that did not fit, and a key can be typed into the wrong box.
+/// names the value that did not fit, and a key can be typed into the wrong box. `cwd` is the project folder the page has chosen,
+/// whose own servers a new name must be new to as well.
 #[tauri::command]
-async fn mcp_servers_save(draft: serde_json::Value) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+async fn mcp_servers_save(draft: serde_json::Value, cwd: Option<String>) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
     let draft = mcp_servers::read_draft(draft)?;
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
-    tauri::async_runtime::spawn_blocking(move || mcp_servers::save(&mcp_servers::Context::system(home), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
+    let cx = move || mcp_servers::Context::system(home).in_project(cwd.map(PathBuf::from));
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::save(&cx(), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
 }
 
 /// Switches server `name` of the app's own list on or off for every agent. The keychain is not asked.
@@ -1482,6 +1489,22 @@ async fn mcp_servers_switch(name: String, on: bool) -> Result<mcp_servers::Listi
 async fn mcp_servers_remove(name: String) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
     tauri::async_runtime::spawn_blocking(move || mcp_servers::remove(&mcp_servers::Context::system(home), &name)).await.map_err(|_| mcp_servers::Refusal::failed())?
+}
+
+/// Settings › MCP and Skills: the person trusts folder `folder` again (item 298c), one of the folders the list's own file notes
+/// (`Shown::held_in` names it). A server held back only by it is handed again until a session starts there again.
+#[tauri::command]
+async fn mcp_servers_forget_folder(folder: String) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+    let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::forget_folder(&mcp_servers::Context::system(home), &folder)).await.map_err(|_| mcp_servers::Refusal::failed())?
+}
+
+/// The folder a chat with no recent folder starts in (item 298c): `~/.manut/scratch`, made for this account alone. None when it
+/// cannot be made, and then the page starts nothing in the home folder instead.
+#[tauri::command]
+async fn sessions_scratch_folder() -> Option<String> {
+    let home = user_home().ok()?;
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::scratch_folder(&mcp_servers::Context::system(home))).await.ok().flatten()
 }
 
 /// Settings › Workflows (item 77b): the workflow files in `~/.manut/workflows/`, read now (workflows.rs). Only reads: a file
@@ -1657,6 +1680,15 @@ async fn review_ask_merge_pull(asks: State<'_, Arc<review::Ledger>>, folder: Str
 async fn project_new(path: String) -> Result<new_project::Made, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || new_project::make(&home, &path)).await.map_err(|e| e.to_string())?
+}
+
+/// An existing project opened from GitHub (item 258, repo_clone.rs): the repository `url` (a GitHub address or `owner/repo`, read into
+/// an owner and a name, never passed on as typed) cloned into the folder at `path` in the person's home, by the app's own git with a
+/// fixed argument list. Reads the repository and writes only that folder.
+#[tauri::command]
+async fn project_clone(url: String, path: String) -> Result<new_project::Made, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || repo_clone::clone(&home, &url, &path)).await.map_err(|e| e.to_string())?
 }
 
 /// The ask to make the GitHub repository `name` from the new project at `folder`, private unless `public` (review.rs `ask_repo`):
@@ -2135,11 +2167,61 @@ async fn buddy_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether a key is kept for each provider Buddy can answer through (own_key.rs): `{openai, anthropic}` as booleans.
+/// The keys never come back to the page.
+#[tauri::command]
+async fn own_key_status() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(own_key::status).await.map_err(|e| e.to_string())?
+}
+
+/// Keep the key the person pasted for `provider` in the keychain, replacing one kept before. Not a key of that
+/// provider's shape: `refused`.
+#[tauri::command]
+async fn own_key_save(provider: String, key: String) -> Result<(), String> {
+    // wiped when this command is done with it
+    let key = Zeroizing::new(key);
+    tauri::async_runtime::spawn_blocking(move || own_key::save(&provider, &key)).await.map_err(|e| e.to_string())?
+}
+
+/// Remove the key kept for `provider`.
+#[tauri::command]
+async fn own_key_clear(provider: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || own_key::clear(&provider)).await.map_err(|e| e.to_string())?
+}
+
+/// Ask `provider` whether the key kept for it is good, with a request that costs nothing: `ok`, `none` or a reason
+/// (`bad_key`, `no_credit`, `busy`, `model`, `offline`, `failed`).
+#[tauri::command]
+async fn own_key_test(provider: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || own_key::test(&provider).map(String::from)).await.map_err(|e| e.to_string())?
+}
+
+/// Stream Buddy's answer to `lines` through the key kept for `provider`, with Buddy's instructions `system`. Events come
+/// on `on_event`: `{event:"delta", text}` and then one `{event:"done"}` or `{event:"error", kind}`.
+#[tauri::command]
+async fn own_key_chat(shell: State<'_, Shell>, provider: String, system: String, lines: Vec<own_key::Line>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    let chats = shell.own_key.clone();
+    tauri::async_runtime::spawn_blocking(move || own_key::chat(&chats, &provider, &system, &lines, move |out| {
+        let _ = on_event.send(out.wire());
+    }))
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Stop the answer `id` streaming through a key.
+#[tauri::command]
+async fn own_key_stop(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
+    shell.own_key.stop(id);
+    Ok(())
+}
+
 /// Stop every one of Buddy's chats: the page calls it before its first, since a reload keeps the shell and any chat
 /// the page before it started.
 #[tauri::command]
 async fn buddy_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let buddy = shell.buddy.clone();
+    // a reload leaves a reply that used the person's own key running, and no page would receive it
+    shell.own_key.stop_all();
     tauri::async_runtime::spawn_blocking(move || buddy.close_all()).await.map_err(|e| e.to_string())
 }
 
@@ -2728,6 +2810,7 @@ pub fn run() {
                 sessions: Sessions::for_app(user_home().unwrap_or_default()),
                 chats,
                 buddy: ChatSessions::new(),
+                own_key: own_key::Chats::new(),
                 previews: preview::Previews::new(),
                 journal,
             });
@@ -2774,6 +2857,8 @@ pub fn run() {
                     shell.chats.close_all();
                 }
                 shell.buddy.close_all();
+                // a provider request outlives its page unless it is killed, and it spends the person's own key
+                shell.own_key.stop_all();
                 shell.previews.close_all();
                 shell.logins.cancel_all();
             }
@@ -2997,6 +3082,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         mcp_servers_save,
         mcp_servers_switch,
         mcp_servers_remove,
+        mcp_servers_forget_folder,
+        sessions_scratch_folder,
         lane_release,
         lane_clean_merged,
         source_pull,
@@ -3008,6 +3095,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         review_ask_merge_pull,
         review_ask_repo,
         project_new,
+        project_clone,
         review_settle,
         review_withdraw,
         session_main_moved,
@@ -3039,6 +3127,12 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         buddy_file_save,
         buddy_close,
         buddy_close_all,
+        own_key_status,
+        own_key_save,
+        own_key_clear,
+        own_key_test,
+        own_key_chat,
+        own_key_stop,
         session_reveal,
         session_open_terminal,
         editors_installed,

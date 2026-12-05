@@ -17,6 +17,7 @@ import { fakeApi, iso, memoryCacheStore, memoryVault, ORIGIN, serveShops, SHOP_A
 import { CONSENT_START, ConsentOrder, consentReduce, consentSet, REPLY_WRITER, refusalText, settled, stateLine, switched, type ConsentAction, type ConsentCalls, type ConsentUi } from "./consent";
 import { ConsentView, consentOffered, type ConsentProps } from "./ConsentPane";
 import { LOADING } from "./load";
+import { withoutTags } from "../withoutTags";
 
 /** Thursday 3 December 2026, 10:00 on this computer's clock. */
 const NOW = new Date(2026, 11, 3, 10, 0).getTime();
@@ -38,8 +39,7 @@ const props = (over: Partial<ConsentProps> = {}): ConsentProps => ({
   ...over,
 });
 const words = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
+  withoutTags(html)
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")

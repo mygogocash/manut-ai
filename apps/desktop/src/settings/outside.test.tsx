@@ -6,8 +6,9 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICT, LANGS, setLang } from "../i18n";
 import { HideDetailsToggle, HideDetailsView, OutsideNotes, OutsideRows, QuietHoursInputs, QuietHoursView } from "./Settings.slot";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/\s+/g, " ").trim();
 const fake = (seed: Record<string, string> = {}) => {
   const data = { ...seed };
   return { data, getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => void (data[k] = v) };

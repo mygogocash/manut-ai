@@ -23,8 +23,9 @@
 ///   the row and finishes that shop, never a second one, and the write that lists the shop takes its row off. Making a
 ///   shop is the mirror of deleting one (tenant-data.ts): a deletion keeps the shop on the list until it is finished, and
 ///   a make keeps it off the list until it is finished, and the same request finishes either.
-/// - `self-serve-makes-today`: `{ day, count }`, how many shops people began to make themselves on that Bangkok day, all
-///   accounts together, which `SELF_SERVE_MAKES_PER_DAY` caps.
+/// - `self-serve-makes-today`: `{ day, count, from }`, how many shops people began to make themselves on that Bangkok day,
+///   all accounts together, which `SELF_SERVE_MAKES_PER_DAY` caps, and how many from each source, by its tag, which
+///   `SELF_SERVE_MAKES_PER_SOURCE_DAY` caps.
 ///
 /// Every change runs inside `transactionSync` with the synchronous KV API, as people-store.ts's do, so two changes to
 /// one person's rows or to one code are decided one after the other. Writes need the Worker's `x-admin` header, like
@@ -64,8 +65,18 @@ export const SHOPS_MADE_LIMIT = 3;
 /// was counted when it began, and an operator's make never counts.
 export const SELF_SERVE_MAKES_PER_DAY = 20;
 
-/// The day's count of self-serve makes: one key, which the first make of a new Bangkok day starts again from zero.
-type MakesToday = { day: number; count: number };
+/// How many workspaces of their own people may begin to make from one source group (an IPv4 address or an IPv6 /64,
+/// relay.ts) in one Bangkok day (docs/decisions/305-self-serve-signup.md). Signing in makes one for a person who has none
+/// (`first`), and one mailbox can have as many accounts as it likes, so without this one network could take the whole
+/// day's `SELF_SERVE_MAKES_PER_DAY` for everyone. Three covers a household or a small office signing up together, and the
+/// ingress limiter still counts every try a minute.
+export const SELF_SERVE_MAKES_PER_SOURCE_DAY = 3;
+
+/// The day's count of self-serve makes: one key, which the first make of a new Bangkok day starts again from zero. `from`
+/// counts them by the source's tag (approval-link.ts, `macMakeSource`), never by its address.
+type MakesToday = { day: number; count: number; from?: Record<string, number> };
+/// A source's tag: an HMAC-SHA256 in base64url.
+const SOURCE_TAG = /^[A-Za-z0-9_-]{43}$/;
 export const MAKES_TODAY_KEY = "self-serve-makes-today";
 const DAY_MS = 24 * 3600 * 1000;
 const BANGKOK_OFFSET_MS = 7 * 3600 * 1000;
@@ -141,13 +152,26 @@ function rowOf(body: Record<string, unknown>): { subject: string; shop: string; 
 /// The shop a make asks for, or null when it is not one: the tenant the Worker would give it, the names and the template
 /// as they were asked for, and, for a person making their own shop, who they are.
 function makeOf(body: Record<string, unknown>):
-  { tenant: string; name: string; ownerName: string; template: string | null; subject: string | null } | null {
-  const { tenant, name, ownerName, template, subject } = body;
+  { tenant: string; name: string; ownerName: string; template: string | null; subject: string | null; source: string | null;
+    first: boolean } | null {
+  const { tenant, name, ownerName, template, subject, source, first } = body;
   const named = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= MAX_NAME;
   if (!isValidTenant(tenant) || !named(name) || !named(ownerName)) return null;
   if (template !== null && !(typeof template === "string" && TEMPLATE_ID.test(template))) return null;
   if (subject !== undefined && subject !== null && !isValidTenant(subject)) return null;
-  return { tenant, name, ownerName, template, subject: subject ?? null };
+  if (source !== undefined && !(typeof source === "string" && SOURCE_TAG.test(source))) return null;
+  if (first !== undefined && first !== true) return null;
+  // A first workspace is only ever a person's own: an operator's make has nobody to ask about.
+  if (first === true && (subject === undefined || subject === null)) return null;
+  return { tenant, name, ownerName, template, subject: subject ?? null, source: source ?? null, first: first === true };
+}
+
+/// Whether `subject` is in any workspace still on the console's list, as owner or helper, by their index. The index is
+/// not the authority on who may act (shops.ts reads the shop's own record for that), but it is enough to say whether a
+/// person already has somewhere to land: a row whose shop was deleted no longer counts.
+function inAnyListedShop(kv: SyncKvStorage, subject: string): boolean {
+  const rows = kv.get<IdentityShopRow[]>(keys.rows(subject)) ?? [];
+  return rows.some((row) => kv.get(pilotRegistryKey(row.shop)) !== undefined);
 }
 
 /// Hands `visit` the rows under `prefix`, `SCAN_PAGE` at a time in key order. A page is read whole before `visit` sees it,
@@ -195,6 +219,13 @@ const WRITES: Readonly<Record<string, Write>> = {
   /// already on its way counts as itself, so finishing it never asks for a second slot. Rows that no longer count are dropped.
   /// A new one also counts against the day's sign-ups, all accounts together: past `SELF_SERVE_MAKES_PER_DAY` it is
   /// refused with 429 `sign_ups_full` and `retryAfter`, the whole seconds until the next Bangkok day, and writes nothing.
+  /// With the source's tag (`source`), past `SELF_SERVE_MAKES_PER_SOURCE_DAY` from that source it is refused the same way
+  /// with 429 `too_many_from_here`.
+  ///
+  /// A person's first workspace (`first`, the one signing in makes) is made only while they have none: in any listed shop,
+  /// or with a make of their own that still counts (other than this very one, which an earlier try began), it is refused
+  /// with 409 `has_workspace` and writes nothing. Deciding it here, in the same transaction as the slot, means two devices
+  /// signing in at once make one workspace between them.
   "POST /pilot-making/begin": (kv, body, nowMs) => {
     const make = makeOf(body);
     if (!make) return refused(400, "invalid_request");
@@ -203,16 +234,21 @@ const WRITES: Readonly<Record<string, Write>> = {
     if (make.subject !== null) {
       const others = countingMade(kv, kv.get<MadeShopRow[]>(keys.made(make.subject)) ?? [], nowMs)
         .filter((row) => row.shop !== tenant);
+      if (make.first && (others.length > 0 || inAnyListedShop(kv, make.subject))) return refused(409, "has_workspace");
       if (others.length >= SHOPS_MADE_LIMIT) return refused(409, "too_many_shops");
       if (!held) {
         const day = Math.floor((nowMs + BANGKOK_OFFSET_MS) / DAY_MS);
         const today = kv.get<MakesToday>(MAKES_TODAY_KEY);
         const count = today?.day === day ? today.count : 0;
-        if (count >= SELF_SERVE_MAKES_PER_DAY) {
-          const retryAfter = Math.ceil(((day + 1) * DAY_MS - BANGKOK_OFFSET_MS - nowMs) / 1000);
-          return { status: 429, body: { error: "sign_ups_full", retryAfter } };
+        const from = today?.day === day ? { ...today.from } : {};
+        const retryAfter = Math.ceil(((day + 1) * DAY_MS - BANGKOK_OFFSET_MS - nowMs) / 1000);
+        if (count >= SELF_SERVE_MAKES_PER_DAY) return { status: 429, body: { error: "sign_ups_full", retryAfter } };
+        const fromHere = make.source !== null && Object.hasOwn(from, make.source) ? from[make.source] ?? 0 : 0;
+        if (make.source !== null && fromHere >= SELF_SERVE_MAKES_PER_SOURCE_DAY) {
+          return { status: 429, body: { error: "too_many_from_here", retryAfter } };
         }
-        kv.put(MAKES_TODAY_KEY, { day, count: count + 1 } satisfies MakesToday);
+        if (make.source !== null) from[make.source] = fromHere + 1;
+        kv.put(MAKES_TODAY_KEY, { day, count: count + 1, from } satisfies MakesToday);
       }
       kv.put(keys.made(make.subject), [...others, { shop: tenant, at: nowMs, done: false }]);
     }
@@ -461,16 +497,18 @@ export async function keepOwnerCode(env: Pick<TenantDataEnv, "AUTH">, subject: s
 /// when the day's sign-ups are full, or null when AuthObject cannot be reached, in which case nothing is known to have
 /// begun: if only the answer was lost, the make is on the journal and asking again finds it.
 export async function beginMake(env: Pick<TenantDataEnv, "AUTH">, make: { tenant: string; name: string; ownerName: string;
-  template: string | null; subject?: string }): Promise<{ tenant: string } | "too_many" | { full: number } | null> {
+  template: string | null; subject?: string; source?: string; first?: true }):
+  Promise<{ tenant: string } | "too_many" | "has_workspace" | { full: number; fromHere?: true } | null> {
   try {
     const response = await authWrite(env, "/pilot-making/begin", make);
     if (response.status === 409) {
-      await response.body?.cancel();
-      return "too_many";
+      const { error } = (await response.json().catch(() => ({}))) as { error?: unknown };
+      return error === "has_workspace" ? "has_workspace" : "too_many";
     }
     if (response.status === 429) {
-      const { retryAfter } = (await response.json()) as { retryAfter?: unknown };
-      return { full: typeof retryAfter === "number" && Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : 1 };
+      const { retryAfter, error } = (await response.json()) as { retryAfter?: unknown; error?: unknown };
+      const full = typeof retryAfter === "number" && Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : 1;
+      return error === "too_many_from_here" ? { full, fromHere: true } : { full };
     }
     if (!response.ok) {
       await response.body?.cancel();
