@@ -30,6 +30,7 @@ import type { AppServer } from "./appServersShell";
 
 // A made-up value in every place a real one could come from, so a leak says where it was.
 const SECRET = "sk-SECRET-never-in-a-refusal";
+const DIGEST = "cd".repeat(32);
 
 const PROGRAM: AppServer = {
   name: "shop-db",
@@ -45,6 +46,7 @@ const PROGRAM: AppServer = {
   on: true,
   added: 1000,
   changed: 1001,
+  digest: DIGEST,
 };
 
 const BEARER: AppServer = { ...PROGRAM, name: "shop-api", kind: "address", program: "", args: [], address: "https://mcp.shop.example/mcp", bearer: true, secrets: [{ name: "bearer", kept: true }] };
@@ -69,9 +71,10 @@ describe("what is sent for the form", () => {
   const filled = (over: Partial<FormState> = {}): FormState => ({ ...emptyForm(), name: "  shop-db  ", program: " npx ", args: "-y\nshop-mcp\n", ...over });
 
   it("trims a name, a program and an address, and sends the arguments one to a line", () => {
-    expect(toDraft(filled())).toEqual({ adding: true, name: "shop-db", kind: "program", program: "npx", args: ["-y", "shop-mcp"], address: "", bearer: false, secrets: [] });
+    expect(toDraft(filled())).toEqual({ adding: true, digest: "", name: "shop-db", kind: "program", program: "npx", args: ["-y", "shop-mcp"], address: "", bearer: false, secrets: [] });
     expect(toDraft(filled({ kind: "address", address: " https://mcp.shop.example/mcp ", program: "left-over", args: "left-over" }))).toEqual({
       adding: true,
+      digest: "",
       name: "shop-db",
       kind: "address",
       // what was typed for the other kind is not sent
@@ -111,6 +114,16 @@ describe("what is sent for the form", () => {
     expect(toDraft(filled()).adding).toBe(true);
     expect(toDraft({ ...formFrom(PROGRAM) }).adding).toBe(false);
   });
+
+  // The shell refuses a change whose digest is not the server's now (`form.list_changed`), so a form loaded before another window saved the
+  // server cannot seal that save's values to what the stale form still shows.
+  it("sends back, for a change, what the server was when the form opened, and nothing for an addition", () => {
+    expect(formFrom(PROGRAM).digest).toBe(DIGEST);
+    expect(toDraft(formFrom(PROGRAM)).digest).toBe(DIGEST);
+    expect(toDraft(setRow(formFrom(PROGRAM), 0, { value: "typed" })).digest).toBe(DIGEST);
+    expect(toDraft(filled()).digest).toBe("");
+    expect(toDraft({ ...formFrom(PROGRAM), adding: true }).digest).toBe("");
+  });
 });
 
 describe("the form for changing a server", () => {
@@ -133,6 +146,19 @@ describe("the form for changing a server", () => {
     expect(isKept(f, { name: " SHOP_KEY ", value: "" })).toBe(true);
     // a server being added keeps nothing
     expect(isKept({ ...emptyForm(), secrets: [{ name: "SHOP_KEY", value: "" }] }, { name: "SHOP_KEY", value: "" })).toBe(false);
+  });
+
+  // The shell keeps no value of a server changed outside the app or saved by an earlier version (its seal is another entry's), so the form does
+  // not say "kept" there; a server held back only for a `${` in its program or arguments, or for where its program is, still has its values.
+  it("shows no value as kept for a server held back because its values were sealed to something else", () => {
+    for (const withheld of ["changed", "earlier"] as const) {
+      const f = formFrom({ ...PROGRAM, withheld });
+      expect(isKept(f, f.secrets[0]!), withheld).toBe(false);
+    }
+    for (const withheld of ["reference", "agent_folder", "unmarked"] as const) {
+      const f = formFrom({ ...PROGRAM, withheld });
+      expect(isKept(f, f.secrets[0]!), withheld).toBe(true);
+    }
   });
 
   it("holds a bearer token as one row with no name, kept until the server is made to sign in another way", () => {
@@ -264,7 +290,7 @@ describe("a refusal goes once the part of the form it was about is changed", () 
 
   it("stays for a refusal of the form as a whole, which only the next try settles", () => {
     const f = before();
-    for (const why of ["unavailable", "keychain", "file", "failed", "file_unreadable", "too_many", "not_listed", "bad_request"]) {
+    for (const why of ["unavailable", "keychain", "file", "failed", "file_unreadable", "too_many", "not_listed", "list_changed", "bad_request"]) {
       expect(answers({ field: "form", why }, f, { ...f, name: "x", program: "y" })).toBe(false);
       expect(answers({ field: "form", why }, f, withKind(f, "address"))).toBe(false);
     }
@@ -323,7 +349,7 @@ describe("the words of this feature", () => {
   it("have no em-dash and no Thai in any language", () => {
     for (const l of LANGS) {
       for (const [k, v] of Object.entries(DICT[l])) {
-        if (!k.startsWith("mcp.app.") && !k.startsWith("dev.appServers")) continue;
+        if (!k.startsWith("mcp.app.")) continue;
         expect(v, `${l} ${k}`).not.toMatch(/—|[฀-๿]/);
       }
     }

@@ -123,10 +123,19 @@ const realClock: SessionClock = {
   },
 };
 
+/** The chat's line for each note the shell sends that names MCP servers a chat did not start or was not handed. A `Map`, so a
+ *  kind that is a name every object has (`constructor`) finds nothing. */
+const SERVERS_NOTES = new Map<string, Key>([
+  ["mcp_differs", "ss.mcpDiffers"],
+  ["mcp_lane_files", "ss.mcpLaneFiles"],
+  ["mcp_app_left", "ss.mcpAppLeft"],
+  ["mcp_app_unwritten", "ss.mcpAppUnwritten"],
+]);
+
 /** `pulls`: the Tasks host a chat's own pull request is read through (item 100, code/chatPull.ts); none reads nothing. `clock`: the
  *  time helper lanes' budgets count by (item 102h). */
 export function createSessions(host: SessionHost, store: () => Store = getStore, accounts: () => AccountGroup[] | null = () => null, pulls: () => Pick<TaskHost, "remote" | "view"> | null = () => null, clock: SessionClock = realClock) {
-  let state: SessionsState = { agents: null, home: null, list: [], recent: readRecent(), opens: readOpens(), models: {}, notes: {}, live: {}, unseen: {} };
+  let state: SessionsState = { agents: null, home: null, scratch: null, list: [], recent: readRecent(), opens: readOpens(), models: {}, notes: {}, live: {}, unseen: {} };
   const listeners = new Set<() => void>();
   const terms = new Map<string, Term>();
   const procs = new Map<string, ChatProc>();
@@ -556,10 +565,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   const loadAgents = async () => {
     try {
-      const [agents, home] = await Promise.all([host.agents(), state.home ? Promise.resolve(state.home) : host.home()]);
+      const [agents, home, scratch] = await Promise.all([host.agents(), state.home ? Promise.resolve(state.home) : host.home(), state.scratch ? Promise.resolve(state.scratch) : (host.scratchFolder?.() ?? Promise.resolve(null)).catch(() => null)]);
       // the generic ACP agents are rows the shell sends with the look-up: learn them before anything names one
       registerAcp(agents);
-      set({ agents, home });
+      set({ agents, home, scratch });
       refreshDrafts();
     } catch {
       set({ agents: state.agents ?? [] });
@@ -578,7 +587,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (agent !== r.agent) patch.agent = agent;
       }
       if (!p.cwd && !r.cwd) {
-        const cwd = draftFolder(state.recent, state.home);
+        const cwd = draftFolder(state.recent, state.scratch);
         if (cwd) patch.cwd = cwd;
       }
       if (Object.keys(patch).length) patchRec(r.id, patch);
@@ -932,12 +941,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           if (key) store().dispatch({ type: "system.note", bot: key, text: tr("ss.newConversation"), now: Date.now() });
         }
         // a lane's MCP server whose entry is not the one the person approved was not started (acp_mcp.rs, item 89): its names
-        // and one that would run the lane's own files, which the lane's agent can change (acp_mcp.rs, item 114)
-        if ((ev.kind === "mcp_differs" || ev.kind === "mcp_lane_files") && Array.isArray(ev.names)) {
+        // and one that would run the lane's own files, which the lane's agent can change (acp_mcp.rs, item 114); and Manut AI's
+        // own servers the chat had no room for (`left_note` in agent_chat/live.rs), or whose file could not be written (`unwritten_note`)
+        const serversWord = typeof ev.kind === "string" ? SERVERS_NOTES.get(ev.kind) : undefined;
+        if (serversWord && Array.isArray(ev.names)) {
           const key = keys.get(id);
           const names = ev.names.filter((n): n is string => typeof n === "string").join(", ");
-          const said = ev.kind === "mcp_differs" ? tr("ss.mcpDiffers", { names }) : tr("ss.mcpLaneFiles", { names });
-          if (key && names) store().dispatch({ type: "system.note", bot: key, text: said, now: Date.now() });
+          if (key && names) store().dispatch({ type: "system.note", bot: key, text: tr(serversWord, { names }), now: Date.now() });
         }
         // the project's own instructions the shell read and handed to the agent as text (item 93, projectNotes.ts): said
         // once in the chat, so a restart that hands over the same files adds nothing
@@ -1674,14 +1684,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       id,
       linkId: freshLinkId(),
       agent: agent ?? draftAgent(state.recent, state.agents),
-      cwd: draftFolder(state.recent, state.home),
+      cwd: draftFolder(state.recent, state.scratch),
       startedAt: Date.now(),
       status: "draft",
       view: "chat",
     };
     set({ list: [r, ...state.list] });
     store().actions.openSession(id);
-    if (state.agents === null || state.home === null) void loadAgents();
+    if (state.agents === null || state.home === null || state.scratch === null) void loadAgents();
     return id;
   };
 
@@ -2089,7 +2099,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (machineUpdateHeld()) return null;
     // pi and OmO cannot ask before a tool runs, so no terminal of theirs is made or started, whoever asked (item 170)
     if (!asksFirst(agent)) return null;
-    const at = cwd || draftFolder(state.recent, state.home);
+    const at = cwd || draftFolder(state.recent, state.scratch);
     if (!at) return null;
     const id = `s${++seq}`;
     const startedAt = Date.now();

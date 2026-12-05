@@ -835,9 +835,11 @@ export function draftAgent(list: Recent[], all: AgentInfo[] | null): AgentId {
   return first ? first.id : (last ?? AGENTS[0].id);
 }
 
-/** The folder a New session chat starts in: the last folder used, else the home folder ("" until it is known). */
-export function draftFolder(list: Recent[], home: string | null): string {
-  return recentFolders(list)[0] ?? home ?? "";
+/** The folder a New session chat starts in: the last folder used, else the app's scratch folder ("" until it is known). Never the home
+ *  folder: a session there is noted as a folder an agent works in, which holds back every program of Manut AI's MCP servers (item 298c),
+ *  so the home folder is used only when a person picks it from the chip. */
+export function draftFolder(list: Recent[], scratch: string | null): string {
+  return recentFolders(list)[0] ?? scratch ?? "";
 }
 
 /** The folder chip's menu: the recent folders (newest first), then the home folder unless it is one of them. */

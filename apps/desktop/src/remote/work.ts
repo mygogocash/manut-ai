@@ -24,6 +24,9 @@ export interface MachineStatus {
   /** What this machine is kept for (part 14, item 278e). The project ids of "These projects only" are for a connection that may read
    *  `projects` alone (serve.ts `#statusFor`). A machine that sends no role is read as Anything, as one built before roles is. */
   role?: RoleStatus;
+  /** The ids of item 107's editors installed on this machine (item 278k, part 15), told only to a connection that may open one
+   *  (serve.ts `#statusFor`). */
+  editors?: string[];
 }
 export interface ProjectIdentity { remote: string; first: string }
 export interface MachineProject { id: string; name: string; identity: ProjectIdentity | null }

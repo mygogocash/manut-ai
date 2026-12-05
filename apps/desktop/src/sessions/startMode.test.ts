@@ -98,6 +98,42 @@ test("a lane's MCP server the shell did not start because its entry differs is n
   ]);
 });
 
+test("Manut AI's own servers a chat had no room for are named in it, and a kind it does not know says nothing", async () => {
+  const t = setup("claude");
+  await t.ss.loadAgents();
+  const id = t.ss.draft("claude");
+  t.ss.setDraft(id, { cwd: "/w/proj" });
+  await t.ss.start(id, "hi");
+  const key = t.ss.chatKey(id)!;
+  const notes = () => (t.store.getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "system" ? [i.text] : []));
+  const before = notes().length;
+  // as agent_chat/live.rs sends it (`left_note`)
+  t.sinks.get(1)!({ event: "session.note", kind: "mcp_app_left", names: ["full-b", "full-c"] });
+  expect(notes().slice(before)).toEqual(["Not handed to this chat: full-b, full-c. Its agent had no room left for them when it started. Turn off servers you do not need in Settings › MCP and Skills."]);
+  // nothing to name, or a kind no line is kept for (one every object has among them), says nothing
+  t.sinks.get(1)!({ event: "session.note", kind: "mcp_app_left", names: [] });
+  t.sinks.get(1)!({ event: "session.note", kind: "constructor", names: ["x"] });
+  t.sinks.get(1)!({ event: "session.note", kind: "mcp_other", names: ["x"] });
+  expect(notes().length).toBe(before + 1);
+});
+
+// CodeRabbit's second review of #321 (thread 481): a session whose servers file could not be written starts without the app's servers, and
+// the chat says which, as agent_chat/live.rs sends it (`unwritten_note`).
+test("Manut AI's own servers a chat's file could not hand it are named in it", async () => {
+  const t = setup("claude");
+  await t.ss.loadAgents();
+  const id = t.ss.draft("claude");
+  t.ss.setDraft(id, { cwd: "/w/proj" });
+  await t.ss.start(id, "hi");
+  const key = t.ss.chatKey(id)!;
+  const notes = () => (t.store.getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "system" ? [i.text] : []));
+  const before = notes().length;
+  t.sinks.get(1)!({ event: "session.note", kind: "mcp_app_unwritten", names: ["shop-db", "shop-api"] });
+  expect(notes().slice(before)).toEqual([
+    "Not handed to this chat: shop-db, shop-api. The app could not get them ready for it, which it never does for a chat in your home folder. Open the chat in a project folder to use them.",
+  ]);
+});
+
 test("an agent set back to the mode in which it asks says so once in the chat, and so does one that would not go back (item 101a)", async () => {
   const t = setup("claude");
   await t.ss.loadAgents();
