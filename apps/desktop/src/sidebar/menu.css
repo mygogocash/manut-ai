@@ -413,6 +413,15 @@
   font-size: var(--fs-11);
   font-weight: 400;
 }
+/* The quiet dot for an update that is ready (UpdateDot.tsx), after the person's name: the accent, small, still. It never moves or
+   blinks, so it holds for a person who asked for less motion, and it is not the only sign: the button's name says "update ready". */
+.sb .acct-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--rad-pill);
+  background: var(--accent);
+}
 /* That the person's place in a shop ended (docs/several-shops.md), above the foot's rows until dismissed. */
 .sb .sb-shop-note {
   display: flex;
