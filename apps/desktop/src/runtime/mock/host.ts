@@ -1532,6 +1532,32 @@ export class MockHost {
       }),
     "routine.pause": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, false) })),
     "routine.resume": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, true) })),
+    // Removing a routine takes the same exact ask as the connected runtime's (item 238b): opened by Customize's Remove question,
+    // settled once by its press, and consumed by the removal, with approval-core's own transitions over the demo.
+    "routine.removal": (p) =>
+      this.atTeam(p.shop, ROUTINES_WORDS, () => {
+        const stored = this.routines.find((r) => r.routine.id === p.routine);
+        if (!stored) throw new OpError("not_found", "No such routine.");
+        if (stored.routine.name !== p.name) throw new OpError("routine_changed", t("rt.change.refused"));
+        const id = this.nextId("routine-removal");
+        const { result, next } = openTransition(undefined, { id, kind: "command", expiresAt: this.nowMs() + 600_000,
+          detail: { action: "routine.remove", tenant: p.shop, routineId: stored.routine.id, name: stored.routine.name },
+          options: [{ id: "remove", label: "Remove routine", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }],
+        }, this.nowMs());
+        if (!result.ok || !next) throw new OpError("approval_required", t("rt.change.refused"));
+        this.removalAsks.set(id, next);
+        return { id, revision: result.request.revision };
+      }),
+    "routine.removalDecision": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => {
+      const record = this.removalAsks.get(p.approval.id);
+      const detail = record?.request.detail as { action?: string; tenant?: string } | undefined;
+      if (detail?.action !== "routine.remove" || detail.tenant !== p.shop) throw new OpError("approval_mismatch", t("rt.change.refused"));
+      const { result, next } = decideTransition(record, { requestId: p.approval.id, seenRevision: p.approval.revision,
+        optionId: p.approve ? "remove" : "keep", role: "owner", decidedBy: "practice-owner" }, { running: {}, now: this.nowMs() });
+      if (!result.ok) throw new OpError(result.refused === "expired" ? "approval_expired" : result.refused, t("rt.change.refused"));
+      if (next) this.removalAsks.set(p.approval.id, next);
+      return {};
+    }),
     "routine.allowNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, true) })),
     "routine.stopNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, false) })),
     "routine.remove": (p) =>
@@ -1539,6 +1565,15 @@ export class MockHost {
         const key = this.needText(p.routine, "routine");
         const at = this.routines.findIndex((r) => r.routine.id === key);
         if (at < 0) throw new OpError("not_found", "No such routine.");
+        const approval = typeof p.approval === "string" ? this.removalAsks.get(p.approval) : undefined;
+        const detail = approval?.request.detail as { action?: string; tenant?: string; routineId?: string; name?: string } | undefined;
+        if (!approval || approval.status !== "decided" || approval.decision.optionId !== "remove" ||
+            detail?.action !== "routine.remove" || detail.tenant !== p.shop || detail.routineId !== key ||
+            detail.name !== this.routines[at]!.routine.name || !approval.request.expiresAt ||
+            approval.request.expiresAt <= this.nowMs() || this.consumedRemovals.has(p.approval!)) {
+          throw new OpError("approval_required", t("rt.change.refused"));
+        }
+        this.consumedRemovals.add(p.approval!);
         this.routines.splice(at, 1);
         return { routine: key };
       }),

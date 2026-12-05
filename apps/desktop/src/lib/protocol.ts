@@ -473,7 +473,9 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
   };
   "automations.pause": { params: { bot: string; job: string }; result: { job: string } };
   "automations.resume": { params: { bot: string; job: string }; result: { job: string } };
-  "automations.remove": { params: { bot: string; job: string }; result: { job: string } };
+  /** On Connected the row is one of the team's routines and `approval` is the settled yes its Delete question holds (item 238c);
+   *  without it nothing is removed. Hermes' bots ignore it. */
+  "automations.remove": { params: { bot: string; job: string; approval?: string }; result: { job: string } };
   /** The bot's installed plugins, through its own `plugins.manage list`. */
   "plugins.list": { params: { bot: string }; result: { plugins: PluginRow[] } };
   /** The curated catalog from the profile's cache file (read-only), official tier first. */
