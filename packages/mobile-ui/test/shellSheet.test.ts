@@ -59,7 +59,9 @@ describe("the shell's stylesheet", () => {
 
   it("keeps the tab row inside the bar: it may shrink, its labels give way, and each tab stays a 44-point target", () => {
     expect(rule(".ps-tab-list")).toMatchObject({ "min-width": "0", "max-width": "100%" });
-    expect(rule(".ps-tab-item")["min-width"]).toBe("0");
+    // The item keeps the 44-point floor itself (CodeRabbit round 2), so a long label gives way inside it and never squeezes
+    // the tab under a finger's width; the label's own min-width of 0 is what lets it shrink.
+    expect(rule(".ps-tab-item")["min-width"]).toBe("44px");
     expect(rule(".ps-tab-word")["min-width"]).toBe("0");
     expect(rule(".ps-tab")).toMatchObject({ "min-width": "44px", "min-height": "44px" });
   });
