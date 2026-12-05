@@ -1507,6 +1507,17 @@ async fn workflows_write(name: String, text: String) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// Settings › Workflows' form, editing (item 271b): replaces a workflow file with new text, only while the file is still the text
+/// whose SHA-256 is `was` (workflows.rs `replace`), and answers its path, or a short code (`name`, `too_big`, `link`, `missing`,
+/// `changed`, `unwritable`). The new text is not allowed to run: the person allows it again on its card.
+#[tauri::command]
+async fn workflows_replace(name: String, text: String, was: String) -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::replace(&home, &name, &text, &was).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Settings › Workflows (item 91): whether a workflow's project is a folder a run may start in (workflows.rs `project`): its real
 /// path, or a short code (`missing`, `link`, `too_broad`, `app_folder`, `not_repo`, `no_git`). Asked when the person allows a
 /// workflow and again before every run. Only reads, and asks git nothing but where its top folder is.
@@ -2927,6 +2938,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         workflows_read,
         workflows_folder,
         workflows_write,
+        workflows_replace,
         workflows_project,
         workflows_allowed,
         workflows_allow,
