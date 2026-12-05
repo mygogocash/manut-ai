@@ -330,6 +330,7 @@ test("chat: a typing bubble (the status capsule) with the ringed face waits for 
   await expect(tl.getByTestId("typing")).toHaveCount(0);
 
   await emit(ev("kami", "message", { id: "k-a1", text: "Found it: the retry cap." }), ev("kami", "turn.end", { outcome: "done" }));
+  // the answer's own words: its row (Copy, Regenerate, the cost) sits under them (item 324)
   await expect(tl.getByTestId("bubble-bot").last().locator(".b")).toHaveText("Found it: the retry cap.");
   await expect(tl.getByTestId("typing")).toHaveCount(0);
 });

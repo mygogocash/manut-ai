@@ -37,13 +37,27 @@ describe("regenerateTarget", () => {
 });
 
 describe("the one way round approvals (item 302)", () => {
-  it("is sent by the same function that sends a typed message, in the main chat and in a thread, and by nothing of its own", async () => {
+  it("is sent by `sendAway` in the main chat, which is the typed message's `sendIn` with the Reply there chip off, by `threadSend` in a thread, and by nothing of its own", async () => {
     const { readFileSync } = await import("node:fs");
     const main = readFileSync(new URL("../Chat.tsx", import.meta.url), "utf8");
     const thread = readFileSync(new URL("../../threads/ThreadChat.tsx", import.meta.url), "utf8");
-    // the Composer's send and Regenerate's are the same call, so a turn's cards (approval, question) are asked as ever
+    const timeline = readFileSync(new URL("./Timeline.tsx", import.meta.url), "utf8");
+    // the Composer's send and Regenerate's reach the one `sendIn`, so a turn's cards (approval, question) are asked as ever. Regenerate
+    // goes by `sendAway`, which is that `sendIn` without the chat box's "Reply there" chip: a replay of words already in the chat is not
+    // the next message the chip was set for (item 324). The chip-off behaviour itself is pinned where the store is tested (store.test.ts
+    // and steerQueue.test.ts, a replay with a chip set)
     expect(main).toContain("onSend={(text, how) => void s.send(text, how)}");
-    expect(main).toContain("onRegenerate={(text) => void s.send(text)}");
+    expect(main).toContain("onRegenerate={(text) => void s.sendAway(bot.name, text)}");
+    // the answer row's Regenerate and a failed turn's Try again are one handler, so neither can take the chip alone
+    expect(timeline).toContain("onRegenerate={regen?.answer === it.id ? () => onRegenerate?.(regen.text) : undefined}");
+    expect(timeline).toContain("onRetry={end.retry !== undefined && onRegenerate ? () => onRegenerate(end.retry as string) : undefined}");
+    const store = readFileSync(new URL("../../state/createStore.ts", import.meta.url), "utf8");
+    expect(store).toContain("send: (text, how) => sendIn(state.selectedBot, text, how),");
+    const away = store.slice(store.indexOf("async sendAway("), store.indexOf("setReplyTo(chip, bot) {"));
+    expect(away).toContain("sendIn(bot, text, undefined, false)");
+    expect(away).not.toMatch(/guardedSend|bridge|approv\w*\(/);
+    // a thread's box has no Reply there chip, so its replay has nothing to leave alone and goes by the thread's own send
+    expect(thread).not.toMatch(/reply=|onClearReply|replyTo/);
     expect(thread).toContain("onSend={(text, how) => void s.threadSend(bot.name, thread, text, how)}");
     expect(thread).toContain("onRegenerate={(text) => void s.threadSend(bot.name, thread, text)}");
     const mine = readFileSync(new URL("./regenerate.ts", import.meta.url), "utf8");

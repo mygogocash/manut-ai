@@ -588,6 +588,18 @@ describe("a shop the person owns", () => {
     expect(s.routines?.map((r) => r.id)).toEqual(["rt-1"]);
   });
 
+  it("keeps that the API's pause stops jobs (item 239), and reads a team kept without it as one that holds routines only", () => {
+    const stops = owned();
+    stops.shops![0].work!.team = { ...work().team, stopsJobs: true };
+    const read = decodeCached(encodeSnapshot(stops), NOW);
+    expect(read.kind === "usable" && read.snapshot.team).toEqual({ paused: true, since: NOW - 120_000, members: ["pim", "ton"], stopsJobs: true });
+    const plain = decodeCached(encodeSnapshot(owned()), NOW);
+    expect(plain.kind === "usable" && plain.snapshot.team && "stopsJobs" in plain.snapshot.team).toBe(false);
+    const file = JSON.parse(encodeSnapshot(owned()));
+    file.snapshot.shops[0].work.team.stopsJobs = "yes";
+    expect(decodeCached(JSON.stringify(file), NOW).kind).toBe("none");
+  });
+
   it("keeps a routine's night-replies allowance and whether it may have one, and reads a file from before them as off", () => {
     const on = owned();
     const kept = on.shops![0].work!.routines[0];

@@ -182,8 +182,15 @@ export function historyDays(
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
+  // A job's thread has the job's id (`threadsNotJobs` keeps the one row), so a message found in that thread finds the job. The thread
+  // is listed under Buddy while the job's own bot is the member that ran it, so the hit is looked up by the bot that lists the thread.
+  const jobHits = new Map<string, MessageHit>();
+  for (const e of historyEntries(s.threads, members)) {
+    const hit = hits.get(indexKey(e.bot, e.row.thread));
+    if (hit && !jobHits.has(e.row.thread)) jobHits.set(e.row.thread, hit);
+  }
   const work = jobs
-    .filter((j) => matchWords({ title: j.title, who: nameOf(j.bot) }, query, untitled))
+    .filter((j) => jobHits.has(j.id) || matchWords({ title: j.title, who: nameOf(j.bot) }, query, untitled))
     .map((j) => ({
       ts: j.at,
       row: {
@@ -197,6 +204,7 @@ export function historyDays(
         lane: jobLane(j.bot, who),
         kind: "job" as const,
         tag: stageTag(j.stage),
+        ...(jobHits.has(j.id) ? { line: jobHits.get(j.id)?.line } : {}),
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
@@ -408,6 +416,10 @@ export function HistoryView({
       {find}
     </>
   );
+  // A chip that is the same on every row says nothing (item 307): the kind shows only where the listed rows differ in it, so a
+  // History of nothing but jobs, or of one lane, carries no "Job" or "Team" on each line.
+  const laneVaries = new Set(days.flatMap((d) => d.rows.map((r) => r.lane ?? ""))).size > 1;
+  const jobVaries = new Set(days.flatMap((d) => d.rows.map((r) => r.kind ?? ""))).size > 1;
   // The canvas's chips: All and each kind there are entries of. One kind has nothing to filter.
   const chips =
     lanes && lanes.length > 1 && onLane ? (
@@ -444,7 +456,7 @@ export function HistoryView({
                         data-testid="history-row"
                         data-kind={r.kind}
                       >
-                        {r.lane && (
+                        {r.lane && laneVaries && (
                           <span className="tag kind" data-testid="history-kind">
                             {t(LANE_WORD[r.lane])}
                           </span>
@@ -464,7 +476,7 @@ export function HistoryView({
                             </span>
                           )}
                         </span>
-                        {r.kind === "job" && <span className="tag">{t("history.kind.job")}</span>}
+                        {r.kind === "job" && jobVaries && <span className="tag">{t("history.kind.job")}</span>}
                         {r.kind === "past" && r.folder && (
                           <span className="tag" data-testid="history-folder">
                             {r.folder}
