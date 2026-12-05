@@ -121,7 +121,7 @@ function foldedText(text: string): string {
 }
 
 /// The rows whose shop name holds what was typed. Nothing typed, or only spaces, keeps every row. Only the shop's name is
-/// searched: an owner's name or a message is not on the page to search.
+/// searched: an owner's name is not on the page to search, and no customer's name or message is on it at all.
 export function filterRows(rows: readonly Row[], query: string): Row[] {
   const wanted = foldedText(query.trim());
   return wanted === "" ? [...rows] : rows.filter((row) => foldedText(row.name).includes(wanted));
