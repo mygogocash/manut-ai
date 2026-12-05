@@ -1027,6 +1027,12 @@ test.describe("two shops of one owner", () => {
     await expect(page.getByTestId("pause-open")).toBeEnabled();
     // and not a read that failed, which leaves Pause everyone enabled too: that draws its error in the same render as the button, and there is none
     await expect(page.getByTestId("team-load-error")).toHaveCount(0);
+    // A refusal no retry mends (`unknown_op`) draws no error either, so the read is proven by what only a read that worked gives: Remove in
+    // Friren's menu, which needs the members the team's state lists and its templates. This is My team's own read, so unlike the banner
+    // specs it is the right sign here (CodeRabbit, 5 Dec 2026).
+    await page.getByTestId("team-more-friren").click();
+    await expect(page.getByTestId("team-menu-remove-friren")).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(page.getByTestId("pause-side")).toHaveCount(0);
   });
 
