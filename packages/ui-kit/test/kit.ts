@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const KIT_DIR = join(import.meta.dirname, "..");
-const ROOT = join(KIT_DIR, "..", "..");
+export const ROOT = join(KIT_DIR, "..", "..");
 
 export const read = (path: string): string => readFileSync(join(KIT_DIR, path), "utf8");
 

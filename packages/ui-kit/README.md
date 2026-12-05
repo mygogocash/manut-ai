@@ -13,8 +13,10 @@ spec and the app's code disagree on behaviour, the code wins. Each such call is 
 
 | Export | What it is |
 | --- | --- |
-| `tokens.json`, `app.css` | The 51 colours in light and dark (text at 4.5 to 1 or more), the kit's names (`--aui-*`, `--hov`, `--soft`, `--rad*`) and the brand mark's colours |
-| `controls.css` | Every control's look in every state: hover, focus (a 2px ring for the keyboard only), pressed, disabled (45%) and busy |
+| `tokens.json`, `app.css` | The design colours in light and dark (text at 4.5 to 1 or more), mobile glass and OLED surface tokens, the kit's names (`--aui-*`, `--hov`, `--soft`, `--rad*`), and the brand mark and face colours (reconciled with `@manut/faces`) |
+| `type-scale.css` | The shared `--ui-scale` and `--fs-11` through `--fs-17` typography scale (`small`, `medium`, `large`), imported automatically by `app.css` and desktop `tokens.css` |
+| `motion.css` | The Motion board's curves (`--aui-ease`, `--ease-plain`), timings, keyframes, `.mo-*` classes (`.mo-fade`, `--rise-by`), shared kit button Press rules, hidden-window pause and `prefers-reduced-motion` |
+| `controls.css` | Every control's look in every state: pointer-only hover (`@media (hover: hover)`), focus (a 2px ring for the keyboard only), pressed, disabled (45%) and busy |
 | `Button` | `primary`, `secondary`, `quiet`, `danger`, `icon` and `send`; `busy` keeps its width, and `why` says why it can't be pressed (the button stays one element as the reason comes and goes, so a focused one keeps its focus) |
 | `Field` | A label above, the box, and one line under it for help or the error (shown once the field is left); counts near a `limit` |
 | `Switch`, `Checkbox` | The 44 by 28 on and off switch, and the 18px checkbox |
@@ -35,12 +37,8 @@ primitives keep their `ui-` names (`.ui-pop`, `.ui-spin`, `.ui-ib`, `.ui-modes` 
 
 `controls.css` draws only with variables, so a host loads, before it:
 
-- the tokens: `app.css` here, or a sheet that defines the same names (the desktop's `src/theme/tokens.css`);
-- the moves of `docs/motion.md` (the desktop's `src/theme/motion.css`): `--anim-rise`, `--anim-arrive`, `--anim-leave`,
-  `--anim-loading`, `--anim-pulse`, `--anim-spin`, `--tr-switch-track`, `--tr-switch-thumb` and `--arrive-by`, and
-  the Press rule for `.k-btn` and `.k-send`. Reduced motion is that sheet's too: it ends every move at once;
-- the type scale `--fs-12` to `--fs-17`, each `calc(Npx * var(--ui-scale))`, so the reader's text size reaches every
-  control;
+- the tokens: `app.css` here (which imports `type-scale.css`), or a sheet that defines the same names (the desktop's `src/theme/tokens.css`, which imports `@manut/ui-kit/type-scale.css`);
+- the moves of `docs/motion.md`: `@manut/ui-kit/motion.css` directly (or the desktop's `src/theme/motion.css`, which imports it and appends desktop-only Press selectors);
 - optionally `--spin`, the busy spinner's colour, which falls back to the info blue.
 
 The desktop imports `@manut/ui-kit/controls.css` in `src/ui/index.ts`, just before its own `ui.css`.

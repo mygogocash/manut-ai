@@ -2,8 +2,8 @@
 // same place (`SettingsSidebar.tsx`: a field at the top of its list, with a clear button once something is typed). The person's key
 // for find (⌘F) goes to it while Settings is open (`app/shortcuts.ts`) and the field names it in its tooltip and
 // `aria-keyshortcuts`, as every button that has a key does (item 167d); no caps sit in it, since the list is 196px wide and two caps
-// would cut the placeholder. Esc clears what is typed and, when nothing is, gives the keyboard back. What is typed is forgotten when
-// Settings is left.
+// would cut the placeholder. Esc clears what is typed and, when nothing is, gives the keyboard back to the window (not to the page's body,
+// where the window would not hear its own Esc and Tab). What is typed is forgotten when Settings is left.
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { keyedProps, useKeyShown } from "../../app/keyHints";
 import { composing } from "../../lib/ime";
@@ -29,7 +29,14 @@ export function SearchField() {
     // an input method's own Esc (it closes its candidate list) is not ours
     if (e.key !== "Escape" || composing(e)) return;
     if (query) clearSettingsQuery();
-    else input.current?.blur();
+    else {
+      // The keyboard goes to the window, and not to the page's body: the window hears Tab and Esc only for a key that comes from inside it,
+      // so after a blur the next Esc would close nothing and Tab would walk off to the app behind the dim (CodeRabbit on #478). With no
+      // window around the field there is nowhere else to give it, and the field lets it go.
+      const win = input.current?.closest<HTMLElement>('[role="dialog"]');
+      if (win) win.focus();
+      else input.current?.blur();
+    }
     e.stopPropagation();
   };
   return (

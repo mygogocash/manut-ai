@@ -30,7 +30,6 @@ export const home = {
   "home.seeTeam": "See the team",
   "home.idle": "Nothing is running right now.",
   // the shop the first-run setup took, on Home under the brand
-  "home.forShop": "For {shop}",
   "home.forHelped": "Helping {owner} at {shop}",
   "home.recent": "Recent work",
   "home.seeHistory": "See history",

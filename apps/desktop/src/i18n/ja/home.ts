@@ -28,7 +28,6 @@ export const home: Record<keyof typeof en, string> = {
   "home.working": "いま作業中",
   "home.seeTeam": "チームを見る",
   "home.idle": "いま進行中の作業はありません。",
-  "home.forShop": "{shop} のために",
   "home.forHelped": "{shop}で{owner}さんを手伝っています",
   "home.recent": "最近の仕事",
   "home.seeHistory": "履歴を見る",
