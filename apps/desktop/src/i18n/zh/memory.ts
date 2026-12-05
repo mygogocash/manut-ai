@@ -33,8 +33,8 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.forgetYes": "忘掉它",
   "memory.keep": "保留",
   "memory.loading": "正在加载团队知道的事…",
-  "memory.err.ownerOnly": "只有店主才能查看和更改团队知道的事。",
-  "memory.err.noShop": "你的账户还没有关联任何店铺，所以这里没有团队知道的事可以显示。",
+  "memory.err.ownerOnly": "只有工作区的所有者才能查看和更改团队知道的事。",
+  "memory.err.noShop": "你的账户还没有关联任何工作区，所以这里没有团队知道的事可以显示。",
   "memory.err.unavailable": "没能加载团队知道的事。请再试一次。",
   "memory.err.unreadable": "收到的回应这个版本的应用读不懂，所以什么都不显示。",
 };

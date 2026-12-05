@@ -52,9 +52,9 @@ export const onb = {
   "onb.starter.content": "Give me three post ideas for this week",
   "onb.starter.other": "Help me plan my week",
   // What each member of the practice team drafts (runtime/mission.ts)
-  "onb.team.sales": "Drafts replies to customers",
-  "onb.team.content": "Drafts posts and captions for your shop",
-  "onb.team.books": "Drafts the daily sales summary and flags refunds",
+  "onb.team.sales": "Drafts replies to customers' messages",
+  "onb.team.content": "Drafts posts and captions",
+  "onb.team.books": "Drafts a daily summary of your numbers and flags what needs a look",
   // Settings › General: the setup again
   "onb.set.title": "Your workspace",
   "onb.set.none": "Not set up yet",

@@ -10,7 +10,7 @@ export const rm: Record<keyof typeof en, string> = {
   "rm.state.ready": "オン。ペアリングしたスマートフォンからこの Mac に接続できます。",
   "rm.state.waiting": "オン。いまはリレーに接続できません。もう一度試しています。",
   "rm.state.unavailable": "オン。まだ使えません: リレーがオンになっていません。",
-  "rm.state.noOrigin": "先に、設定の開発者でこのアプリをお店に接続してください。",
+  "rm.state.noOrigin": "先に、設定の開発者でこのアプリをワークスペースに接続してください。",
   "rm.state.noKeychain": "この Mac のキーチェーンに鍵を保管できないため、何もオンにしていません。",
   // item 274b: the webhook-only link, shown here so it can be turned off from Sharing and access too
   "rm.hooks.on": "This Mac's link to the server is on for webhooks only. No phone can reach this Mac over it.",

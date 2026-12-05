@@ -7,7 +7,7 @@ export const wfform: Record<keyof typeof en, string> = {
   "wfform.hint": "这会在工作流文件夹中写入一个 JSON 文件，和你手写的文件一样。它会保存为新文件，不会替换已有文件。在你阅读其步骤并允许之前，它不会运行。",
   "wfform.name": "名称",
   "wfform.project": "项目文件夹",
-  "wfform.project.ph": "/Users/you/code/shop",
+  "wfform.project.ph": "/Users/you/code/site",
   "wfform.agent": "代理",
   "wfform.agent.pick": "选择代理",
   "wfform.agent.gone": "{id}（不可用）",

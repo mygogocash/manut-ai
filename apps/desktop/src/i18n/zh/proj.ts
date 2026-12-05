@@ -27,7 +27,7 @@ export const proj: Record<keyof typeof en, string> = {
   "proj.created": "已在 GitHub 上创建 {repo}。未推送任何内容。",
   "proj.failed": "GitHub 未能创建：{error}",
   "proj.check": "询问之后文件夹已变化（现在有 origin，或已不存在），因此没有创建任何内容。",
-  "proj.why.bad_path": "请写出完整的文件夹路径，例如 ~/code/shop-site。",
+  "proj.why.bad_path": "请写出完整的文件夹路径，例如 ~/code/my-site。",
   "proj.why.outside_home": "新项目要放在主文件夹内的新文件夹中。",
   "proj.why.not_empty": "该文件夹中已有文件。请选择新文件夹或空文件夹。",
   "proj.why.not_a_folder": "那是一个文件，不是文件夹。",

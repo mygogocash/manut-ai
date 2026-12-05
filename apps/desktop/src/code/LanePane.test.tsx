@@ -535,8 +535,8 @@ describe("Preview", () => {
   it("shows a Sample row for each secret Kit's changed code reads, as the Code page does", () => {
     const out = words(preview({ needs: [SHOP, STRIPE] }));
     expect(out).toContain("Sample");
-    expect(out).toContain("The preview has no shop ID yet, so the QR code is a sample.");
-    expect(out).toContain("Add the shop ID");
+    expect(out).toContain("The preview has no merchant ID yet, so the QR code is a sample.");
+    expect(out).toContain("Add the merchant ID");
     expect(out).toContain("The preview has no value for STRIPE_SECRET_KEY yet, so what needs it is a sample.");
     expect(byId(preview({ needs: [SHOP, STRIPE] }), "kit-sample")).toHaveLength(2);
   });
@@ -546,7 +546,7 @@ describe("Preview", () => {
     expect(html(preview({ needs: [SHOP] }))).not.toContain('class="band"');
   });
 
-  it("answers Add the shop ID with the vault's note under that secret only, and nothing is added", () => {
+  it("answers Add the merchant ID with the vault's note under that secret only, and nothing is added", () => {
     const p = preview({ needs: [SHOP, STRIPE] });
     (byId(p, "kit-sample-add")[0].props.onClick as () => void)();
     expect(p.onAdd).toHaveBeenCalledWith("PROMPTPAY_SHOP_ID");

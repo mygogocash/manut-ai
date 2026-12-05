@@ -63,7 +63,7 @@ export const job = {
   "job.redo.memberOff": "This member is not on your team now.",
   "job.redo.blank": "Write what should be different.",
   "job.redo.long": "The note is too long: at most {max} characters.",
-  "job.redo.consent": "Your shop has not agreed to cloud work yet.",
+  "job.redo.consent": "Your workspace has not agreed to cloud work yet.",
   "job.redo.switchedOff": "Cloud work is switched off for now.",
   "job.redo.noReply": "No reply from the API. Checking whether it started.",
   // the three ways to answer "not yet" (src/pages/jobActions.ts)

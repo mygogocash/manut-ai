@@ -32,9 +32,9 @@ export const kit = {
   // owner has, and the preview runs on a sample until the owner adds one
   "kit.sample.title": "Preview",
   "kit.sample.tag": "Sample",
-  "kit.sample.shop_id": "The preview has no shop ID yet, so the QR code is a sample.",
+  "kit.sample.shop_id": "The preview has no merchant ID yet, so the QR code is a sample.",
   "kit.sample.key": "The preview has no value for {name} yet, so what needs it is a sample.",
-  "kit.sample.add.shop_id": "Add the shop ID",
+  "kit.sample.add.shop_id": "Add the merchant ID",
   "kit.sample.add.key": "Add the value",
   "kit.sample.vault": "The vault for a project's secrets comes later. Until then the preview keeps its sample, so a test payment can't reach your account.",
   // StatesCodeDev's "The main branch moved" (src/code/moved.ts, MainMoved.tsx), and the ask Let Kit merge sends Kit

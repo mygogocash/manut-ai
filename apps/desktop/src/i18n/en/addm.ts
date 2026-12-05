@@ -28,7 +28,7 @@ export const addm = {
   "addm.back": "Back",
   "addm.close": "Cancel",
   "addm.connect.title": "Connect what {name} needs",
-  "addm.connect.line": "{name} works through a sign-in, like your shop's site or LINE. Connect it now, or add {name} and do it later. Until then {name} can't do that part of the work.",
+  "addm.connect.line": "{name} works through a sign-in, like your website or LINE. Connect it now, or add {name} and do it later. Until then {name} can't do that part of the work.",
   "addm.connect.yes": "Connect a sign-in",
   "addm.connect.later": "Later",
   // what each power is, as "what the member may do"

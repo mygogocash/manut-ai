@@ -73,7 +73,7 @@ export const skl: Record<keyof typeof en, string> = {
   "skl.in.exists": "{agent} 已有名为“{name}”的技能。没有安装任何东西：请先重命名或删除你的技能。",
   "skl.in.linkRoot": "{agent} 的技能文件夹是一个链接，不会通过链接写入任何东西。",
   "skl.in.askGone": "该询问已失效。请重新读取链接。",
-  "skl.in.noOrigin": "暂时无法读取技能链接：Manut AI 需要以店主身份连接到你的店铺，并且链接需要有自己的网址。",
+  "skl.in.noOrigin": "暂时无法读取技能链接：Manut AI 需要以所有者身份连接到你的工作区，并且链接需要有自己的网址。",
   "skl.in.otherHost": "这不是 Manut AI 技能链接，因此没有获取任何内容。",
   "skl.in.notFound": "此链接打不开任何内容：它已被删除，或技能分享已关闭。",
   "skl.in.rateLimited": "刚才尝试次数过多。请一分钟后再试。",

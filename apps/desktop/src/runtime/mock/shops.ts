@@ -36,13 +36,13 @@ export const PRACTICE_OWNER_CODE = "PRAC-71CE";
 
 /** What Buddy says when the person views Ran Pa Noi, in place of the demo team's chat. */
 export const HELPED_INTRO =
-  "This is Ran Pa Noi, a sample shop you help at in Practice. Noi owns it. You can approve its messages and replies; money waits for Noi, and you can pass it on with a note. Nothing here is real, and its team is not here.";
+  "This is Ran Pa Noi, a sample workspace you help at in Practice. Noi owns it. You can approve its messages and replies; money waits for Noi, and you can pass it on with a note. Nothing here is real, and its team is not here.";
 
 /** What a write says while the person views Ran Pa Noi. */
-export const HELPED_REFUSAL = "Ran Pa Noi is a sample shop in Practice, and its team is not here. Switch back to your own shop to try the team.";
+export const HELPED_REFUSAL = "Ran Pa Noi is a sample workspace in Practice, and its team is not here. Switch back to your own workspace to try the team.";
 
 /** What Buddy says after /shops. */
-export const SHOPS_SAID = "Requests from both of your shops are waiting in Needs you. Each one says which shop it is for.";
+export const SHOPS_SAID = "Requests from both of your workspaces are waiting in Needs you. Each one says which workspace it is for.";
 
 interface SampleAsk {
   id: string;

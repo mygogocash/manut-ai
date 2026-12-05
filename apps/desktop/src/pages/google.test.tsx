@@ -253,7 +253,7 @@ describe("how a change reaches the runtime", () => {
   it("says why when it could not connect, in the owner's words, whatever words the runtime used, and when the browser would not open", async () => {
     const refused = await googleConnect(calls({ connect: () => refuse("google_not_configured") }).fake, NONE);
     expect(refused.action).toEqual({ type: "failed", message: "Google Sheets isn't set up for Manut AI yet." });
-    expect((await googleConnect(calls({ connect: () => refuse("owner_only") }).fake, NONE)).action).toEqual({ type: "failed", message: "Only the shop's owner sees and changes Google Sheets." });
+    expect((await googleConnect(calls({ connect: () => refuse("owner_only") }).fake, NONE)).action).toEqual({ type: "failed", message: "Only the workspace's owner sees and changes Google Sheets." });
     expect((await googleConnect(calls({ connect: () => refuse("something_new", "Words of the runtime.") }).fake, NONE)).action).toEqual({ type: "failed", message: "Words of the runtime." });
     // Any other failure says what it said, as the vault's row does.
     expect((await googleConnect(calls({ connect: () => Promise.reject(new Error("boom")) }).fake, NONE)).action).toEqual({ type: "failed", message: "boom" });
@@ -301,7 +301,7 @@ describe("how a change reaches the runtime", () => {
       ["sheet_in_progress", "Ton is still making the sheet. Try again in a moment."],
       ["sheet_not_made", "Google did not make the sheet. Nothing was sent. Try again in a moment."],
       ["sheet_tab_missing", "Your sheet no longer has its Books tab, so Ton cannot add to it. Nothing was sent."],
-      ["budget", "This shop's AI budget is used up for now. Nothing was sent."],
+      ["budget", "This workspace's AI budget is used up for now. Nothing was sent."],
       ["vault_unavailable", "Ton could not ask for that month just now. Nothing was sent. Try again in a moment."],
       ["unknown", "Ton could not ask for that month just now. Nothing was sent. Try again in a moment."],
     ];
@@ -318,13 +318,13 @@ describe("how a change reaches the runtime", () => {
   it("says a refusal of the route in the owner's words, and one it does not know in the runtime's own", async () => {
     const cases: [string, string][] = [
       ["team_paused", "Your team is paused, so Ton starts nothing new. Resume your team, then ask again."],
-      ["member_off", "Ton is turned off for this shop."],
-      ["consent_required", "Ton can't do cloud work for this shop until its owner gives permission."],
+      ["member_off", "Ton is turned off for this workspace."],
+      ["consent_required", "Ton can't do cloud work for this workspace until its owner gives permission."],
       ["feature_disabled", "Cloud work is switched off for now."],
       ["invalid_month", "Pick a month that has ended."],
-      ["no_shop", "No shop is linked to your account yet, so there is no Google Sheets to set up here."],
+      ["no_shop", "No workspace is linked to your account yet, so there is no Google Sheets to set up here."],
       ["unavailable", "Google Sheets did not answer. Try again in a moment."],
-      ["not_yet", "A shop you made in Practice has no sample Google Sheet. Switch back to your own shop to try it."],
+      ["not_yet", "A workspace you made in Practice has no sample Google Sheet. Switch back to your own workspace to try it."],
     ];
     for (const [code, message] of cases) {
       expect((await googleBooks(calls({ books: () => refuse(code) }).fake, WORKING, "2026-10")).action, code).toEqual({ type: "failed", message });
@@ -390,7 +390,7 @@ describe("the row", () => {
   it("says it is reading, or why it could not, and stays out of a shop the person only helps at", () => {
     expect(words(pane(props({ state: LOADING })))).toContain("Reading Google Sheets…");
     expect(words(pane(props({ state: { kind: "unavailable", code: "offline", message: "Offline: the Manut AI API cannot be reached." } })))).toContain("Offline: the Manut AI API cannot be reached.");
-    expect(words(pane(props({ state: { kind: "unavailable", code: "no_shop", message: "x" } })))).toContain("No shop is linked to your account yet");
+    expect(words(pane(props({ state: { kind: "unavailable", code: "no_shop", message: "x" } })))).toContain("No workspace is linked to your account yet");
     // The Vault box says it is the owner's; this one says nothing.
     expect(pane(props({ state: { kind: "unavailable", code: "owner_only", message: "Only Noi sees it." } }))).toBe("");
   });

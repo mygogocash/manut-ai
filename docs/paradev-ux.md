@@ -333,7 +333,8 @@ the banner goes up with the page and does not stick; and ⌘F is the field's onl
 each), a first project (a folder, or what other tools had), GitHub; "You can change this later in Settings."
 (`R/routes/_authenticated/onboarding/`).
 
-**Manut AI today.** The first run is the shop owner's: Welcome, Your shop, One channel, Your team (`src/onboarding/flow.ts`).
+**Manut AI today.** The first run is for anyone who works with AI (items 300 and 329): Welcome, one name question, two optional chip rows,
+then Manut's hello (`src/onboarding/flow.ts`).
 A developer meets the Code page's empty state (picture 1).
 
 **Verdict: adapt.** A developer's first visit to the Code page asks three things in place, each skippable and each in

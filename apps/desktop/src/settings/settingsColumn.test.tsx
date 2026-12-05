@@ -52,7 +52,7 @@ describe("Settings' list", () => {
   const nav = (html: string) => html.slice(html.indexOf("<nav"), html.indexOf("</nav>"));
   const at = (html: string, testId: string) => html.indexOf(`data-testid="${testId}"`);
 
-  it("starts with the hood closed: the groups You, Shop and App first, each with its pages, then one entry for the developer pages (item 326)", () => {
+  it("starts with the hood closed: the groups You, Workspace and App first, each with its pages, then one entry for the developer pages (item 326)", () => {
     vi.stubGlobal("localStorage", fakeStorage());
     const list = nav(renderToString(<Settings page="general" onClose={noop} />));
     expect(list).toMatch(/aria-expanded="false"[^>]*data-testid="settings-hood"[^>]*><span class="st-nav-i" aria-hidden="true"><svg[^]*?<\/svg><\/span><span class="st-nav-n">Under the hood</);
@@ -69,7 +69,7 @@ describe("Settings' list", () => {
     expect(list).toMatch(/data-testid="settings-nav-general"[^>]*>.*?<span class="st-nav-n">General</);
     // the group names are words in sentence case, small and quiet over their pages; the stylesheet never draws them as capitals
     expect(list).toContain('<div class="st-gl" id="st-g-you">You</div>');
-    expect(list).toContain('<div class="st-gl" id="st-g-shop">Shop</div>');
+    expect(list).toContain('<div class="st-gl" id="st-g-shop">Workspace</div>');
     expect(list).toContain('<div class="st-gl" id="st-g-app">App</div>');
   });
 

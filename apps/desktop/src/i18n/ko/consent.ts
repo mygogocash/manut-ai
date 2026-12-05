@@ -1,7 +1,7 @@
 import type { consent as en } from "../en/consent";
 
 export const consent: Record<keyof typeof en, string> = {
-  // Settings › Shop › Permission, the shop's consent to cloud work, for the shop's owner (src/pages/ConsentPane.tsx,
+  // Settings › Permission, the workspace's consent to cloud work, for the workspace's owner (src/pages/ConsentPane.tsx,
   // src/pages/consent.ts, src/runtime/http/consent.ts, src/runtime/mock/consent.ts)
   "consent.nav": "권한",
   "consent.loading": "권한을 확인하는 중…",
@@ -9,8 +9,8 @@ export const consent: Record<keyof typeof en, string> = {
   "consent.on": "{day}에 허용했습니다.",
   "consent.off": "{day}에 철회했습니다.",
   "consent.never": "아직 허용하지 않았습니다.",
-  "consent.err.ownerOnly": "이 권한은 가게 주인만 보고 바꿀 수 있습니다.",
-  "consent.err.noShop": "아직 속한 가게가 없어서 줄 권한이 없습니다.",
+  "consent.err.ownerOnly": "이 권한은 워크스페이스 주인만 보고 바꿀 수 있습니다.",
+  "consent.err.noShop": "아직 속한 워크스페이스가 없어서 줄 권한이 없습니다.",
   "consent.err.unavailable": "권한을 읽지 못했습니다. 잠시 후 다시 시도하세요.",
   "consent.err.unknown": "API에서 답이 없고 권한을 다시 읽지도 못해서 바뀌었을 수 있습니다. 잠시 후 다시 시도하세요.",
   "consent.err.unreadable": "이 버전의 앱이 읽을 수 없는 응답이라 권한을 표시하지 않습니다.",
@@ -23,8 +23,8 @@ export const consent: Record<keyof typeof en, string> = {
   "consent.allowing": "Allowing",
   "consent.notNow": "Not now",
   "consent.takeBack": "Take it back",
-  // a shop the runtime lists with no name (Practice's own, before the first-run setup names it), inside the words above
-  "consent.yourShop": "your shop",
+  // a workspace the runtime lists with no name (Practice's own, before the first-run setup names it), inside the words above
+  "consent.yourShop": "내 워크스페이스",
   // The one sentence the link does not have: what taking the permission back does, as the API does it (item 232, for the owner)
   "consent.takeBackEffect": "If you take it back, Manut AI stops working for {shop} in the cloud: nothing new starts, work already under way stops at its next step, replies waiting for you cannot be sent until you allow it again, and a reply already being sent still arrives.",
 };

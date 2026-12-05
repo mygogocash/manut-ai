@@ -181,12 +181,12 @@ describe("bringing it into a box", () => {
     expect((b.list[0] as { text: string }).text).toContain("Last answer: Both done.");
   });
 
-  it("refuses a chat of another shop with a plain line, before reading anything of it", async () => {
+  it("refuses a chat of another workspace with a plain line, before reading anything of it", async () => {
     let held = 0;
     const r = reader({ held: () => (held++, null) });
     const b = box();
     const line = await bringContext({ kind: "thread", bot: "buddy", thread: "t1" }, { key: "buddy", scope: { shop: "other-shop" } }, r, b.put);
-    expect(line).toBe("Thread t1 is in another shop, so its context cannot come into this chat.");
+    expect(line).toBe("Thread t1 is in another workspace, so its context cannot come into this chat.");
     expect(b.list).toEqual([]);
     expect(held).toBe(0);
     expect(r.reads).toEqual([]);

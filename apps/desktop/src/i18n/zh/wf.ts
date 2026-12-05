@@ -73,7 +73,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.file.version": "它的版本不是本应用能读取的。",
   "wf.file.field": "它有本应用不认识的字段：{detail}。",
   "wf.file.name": "名称：1 到 80 个字符。",
-  "wf.file.project": "项目：完整的文件夹路径，例如 /Users/you/code/shop。",
+  "wf.file.project": "项目：完整的文件夹路径，例如 /Users/you/code/my-app。",
   "wf.file.agent": "代理：代理的 ID，例如 claude 或 codex。",
   "wf.file.steps": "步骤：1 到 20 条消息组成的列表。",
   "wf.file.step": "第 {detail} 步为空，或超过 4,000 个字符。",

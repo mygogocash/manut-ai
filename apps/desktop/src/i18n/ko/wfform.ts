@@ -7,7 +7,7 @@ export const wfform: Record<keyof typeof en, string> = {
   "wfform.hint": "워크플로 폴더에 JSON 파일 하나를 씁니다. 직접 쓸 수 있는 것과 같은 파일입니다. 새 파일로 저장되며 기존 파일을 덮어쓰지 않습니다. 단계를 읽고 허용하기 전에는 실행되지 않습니다.",
   "wfform.name": "이름",
   "wfform.project": "프로젝트 폴더",
-  "wfform.project.ph": "/Users/you/code/shop",
+  "wfform.project.ph": "/Users/you/code/site",
   "wfform.agent": "에이전트",
   "wfform.agent.pick": "에이전트 선택",
   "wfform.agent.gone": "{id} (사용할 수 없음)",

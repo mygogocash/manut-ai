@@ -1,5 +1,5 @@
 export const acct = {
-  // the account row at the bottom of the menu: the person and the shop, as the canvas writes them ("Fon, Baan Mali")
+  // the account row at the bottom of the menu: the person and the workspace, as the canvas writes them ("Fon, Baan Mali")
   "acct.personShop": "{person}, {shop}",
   // Delete account (item 124; settings/DeleteAccount.tsx)
   "acct.group": "Account",
@@ -10,8 +10,8 @@ export const acct = {
   "acct.title": "Delete your account",
   "acct.goes": "What goes",
   "acct.goesAccount": "Your Manut AI account, and your sign-in on every device.",
-  "acct.goesShop": "{shop}, the shop you own: its customers' messages, the replies, the payments, the LINE connection, the team and what it remembers, and your helpers' access.",
-  "acct.goesHelper": "Your access to {shop} as a helper. The shop and everything in it stay with its owner.",
+  "acct.goesShop": "{shop}, the workspace you own: its customers' messages, the replies, the payments, the LINE connection, the team and what it remembers, and your helpers' access.",
+  "acct.goesHelper": "Your access to {shop} as a helper. The workspace and everything in it stay with its owner.",
   "acct.stays": "What stays",
   "acct.staysMac": "Nothing on this Mac is touched: your coding agents, your files and git stay as they are.",
   "acct.staysPractice": "Practice mode is unaffected.",
@@ -22,15 +22,15 @@ export const acct = {
   "acct.continue": "Continue",
   "acct.keep": "Keep my account",
   "acct.confirmOwner": "Delete {shop} and your account for good?",
-  "acct.confirmOwnerMany": "Delete your shops and your account for good?",
+  "acct.confirmOwnerMany": "Delete your workspaces and your account for good?",
   "acct.confirmHelper": "Delete your account for good?",
   "acct.lastStep": "This is the last step. You will be signed out, and nothing can be brought back.",
-  "acct.typeHint": "To confirm, type the shop's name exactly as it is shown.",
+  "acct.typeHint": "To confirm, type the workspace's name exactly as it is shown.",
   "acct.typeLabel": "Type {shop}",
   "acct.confirm": "Delete account",
   "acct.deleting": "Deleting…",
-  "acct.err.changed": "Your shops changed since this page opened. Read the list again, then continue.",
-  "acct.err.name": "That is not the shop's name. Type it exactly as it is shown above. Nothing was deleted.",
+  "acct.err.changed": "Your workspaces changed since this page opened. Read the list again, then continue.",
+  "acct.err.name": "That is not the workspace's name. Type it exactly as it is shown above. Nothing was deleted.",
   "acct.err.running": "A deletion is already running. Wait a minute, then try again.",
   "acct.err.incomplete": "Deleting did not finish. Press Delete account again to finish it.",
   "acct.err.offline": "No answer came back. If deleting started, pressing again finishes it.",

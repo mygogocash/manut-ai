@@ -70,7 +70,7 @@ describe("Settings › Sharing and access", () => {
     const relayOff = view({ on: true, link: "unavailable" });
     expect(words(relayOff)).toContain("Not available yet: the relay isn't switched on.");
     expect(relayOff).toMatch(/data-testid="remote-pair"[^>]*disabled|disabled=""[^>]*data-testid="remote-pair"/);
-    expect(words(view({ on: true, link: "no_origin" }))).toContain("Connect this app to your shop first");
+    expect(words(view({ on: true, link: "no_origin" }))).toContain("Connect this app to your workspace first");
   });
 
   it("asks first with a consent sheet that names no business, its operator sentence left for the owner", () => {

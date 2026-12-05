@@ -26,7 +26,7 @@ export const proj = {
   "proj.created": "Made {repo} on GitHub. Nothing was pushed.",
   "proj.failed": "GitHub did not make it: {error}",
   "proj.check": "The folder changed since the ask (it has an origin now, or is gone), so nothing was made.",
-  "proj.why.bad_path": "Name a whole folder path, like ~/code/shop-site.",
+  "proj.why.bad_path": "Name a whole folder path, like ~/code/my-site.",
   "proj.why.outside_home": "A new project goes in a new folder inside your home folder.",
   "proj.why.not_empty": "That folder has files in it already. Choose a new folder or an empty one.",
   "proj.why.not_a_folder": "That is a file, not a folder.",

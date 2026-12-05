@@ -54,7 +54,7 @@ test("publishing links is off until turned on in Settings, and Practice says why
   // back on the page, Practice has no links: Share stays off and says why
   await page.getByTestId("art-set-open").click();
   await expect(page.getByTestId("art-why")).toHaveAttribute("data-state", "practice");
-  await expect(page.getByTestId("art-why")).toContainText("Public links can be made once Manut AI is connected to your shop.");
+  await expect(page.getByTestId("art-why")).toContainText("Public links can be made once Manut AI is connected to your workspace.");
   await expect(page.getByTestId("art-share")).toBeDisabled();
   await expect(page.getByTestId("art-share-skills")).toBeDisabled();
   await expect(page.getByTestId("art-ask")).toHaveCount(0);

@@ -47,7 +47,7 @@ describe("the shop switcher", () => {
       { id: A.id, name: "Baan Mali", role: "Owner", current: false },
       { id: B.id, name: "Ran Pa Noi", role: "Helper", current: true },
     ]);
-    expect(shopLabel({ name: "" })).toBe("Your shop");
+    expect(shopLabel({ name: "" })).toBe("Your workspace");
     setLang("ja");
     expect(shopItems([A, B], A.id).map((i) => i.role)).toEqual(["オーナー", "ヘルパー"]);
     setLang("en");
@@ -76,7 +76,7 @@ describe("the notice that a shop's place ended", () => {
     expect(notice?.text).toBe("You no longer have access to Ran Pa Noi. Noi removed you on Sunday, November 22. Ask Noi if this is a mistake");
     notice?.dismiss();
     expect(dismissed).toEqual([B.id]);
-    expect(shopNotice({ left, dismissed: [B.id] }, noop)?.text).toBe("Baan Mali is no longer one of your shops");
+    expect(shopNotice({ left, dismissed: [B.id] }, noop)?.text).toBe("Baan Mali is no longer one of your workspaces");
     expect(shopNotice({ left, dismissed: [A.id, B.id] }, noop)).toBeNull();
     const html = menu([A], notice);
     expect(html).toMatch(/role="status"[^>]*data-testid="shop-notice"/);

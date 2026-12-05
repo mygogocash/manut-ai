@@ -33,8 +33,8 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.forgetYes": "忘れさせる",
   "memory.keep": "残す",
   "memory.loading": "チームが知っていることを読み込んでいます…",
-  "memory.err.ownerOnly": "チームが知っていることを見たり変えたりできるのは、お店のオーナーだけです。",
-  "memory.err.noShop": "あなたのアカウントにはまだお店が結び付いていないため、ここに表示するチームが知っていることはありません。",
+  "memory.err.ownerOnly": "チームが知っていることを見たり変えたりできるのは、ワークスペースのオーナーだけです。",
+  "memory.err.noShop": "あなたのアカウントにはまだワークスペースが結び付いていないため、ここに表示するチームが知っていることはありません。",
   "memory.err.unavailable": "チームが知っていることを読み込めませんでした。もう一度試してください。",
   "memory.err.unreadable": "このバージョンのアプリでは読めない応答だったため、何も表示できません。",
 };

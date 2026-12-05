@@ -10,7 +10,7 @@ export const rm: Record<keyof typeof en, string> = {
   "rm.state.ready": "已开启。已配对的手机可以访问这台 Mac。",
   "rm.state.waiting": "已开启。暂时无法连接中继，正在重试。",
   "rm.state.unavailable": "已开启。暂不可用：中继尚未开启。",
-  "rm.state.noOrigin": "请先在设置的开发者中把这个应用连接到你的店铺。",
+  "rm.state.noOrigin": "请先在设置的开发者中把这个应用连接到你的工作区。",
   "rm.state.noKeychain": "这台 Mac 的钥匙串无法保存密钥，因此没有开启任何功能。",
   // item 274b: the webhook-only link, shown here so it can be turned off from Sharing and access too
   "rm.hooks.on": "This Mac's link to the server is on for webhooks only. No phone can reach this Mac over it.",

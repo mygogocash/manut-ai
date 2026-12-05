@@ -1,5 +1,5 @@
 export const dev = {
-  // What Practice and Connected mean for the shop is said once, in signin.practice and signin.connected (item 231), under this
+  // What Practice and Connected mean for the workspace is said once, in signin.practice and signin.connected (item 231), under this
   // row and in every other place the person chooses.
   "dev.runtime": "Runtime",
   "dev.practice": "Practice",

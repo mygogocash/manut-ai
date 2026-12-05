@@ -248,7 +248,7 @@ describe("Approve on a notification", () => {
     await press("approve", lastId());
     const { askNoteOf } = await import("../chat/cards/askNote");
     expect(api.to("POST", "/v1/approvals/req-reply/decision")).toHaveLength(1);
-    expect(askNoteOf("req-reply@1")).toBe("The shop has not agreed yet to let Manut AI send for it");
+    expect(askNoteOf("req-reply@1")).toBe("The workspace has not agreed yet to let Manut AI send for it");
     expect(h.front).toEqual(["unminimize", "show", "focus"]);
     expect(store.getState().ui.focusAsk).toMatchObject({ bot: "buddy", id: "approval-req-reply@1" });
     // the card is still waiting for the owner, and says why under its buttons

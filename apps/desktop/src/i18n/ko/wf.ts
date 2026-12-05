@@ -73,7 +73,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.file.version": "이 앱이 읽는 버전이 아닙니다.",
   "wf.file.field": "이 앱이 모르는 필드가 있습니다: {detail}.",
   "wf.file.name": "이름: 1~80자.",
-  "wf.file.project": "프로젝트: /Users/you/code/shop 같은 전체 폴더 경로.",
+  "wf.file.project": "프로젝트: /Users/you/code/my-app같은 전체 폴더 경로.",
   "wf.file.agent": "에이전트: claude나 codex 같은 에이전트 ID.",
   "wf.file.steps": "단계: 메시지 1~20개의 목록.",
   "wf.file.step": "{detail}단계가 비어 있거나 4,000자를 넘습니다.",

@@ -286,7 +286,7 @@ describe("the places", () => {
     const full = props({ state: { kind: "ready", value: people({ helpers: [mint], invites: [beam, tum] }) } });
     const html = draw(full);
     expect(tag(html, "team-people-invite-open")).toMatch(/aria-disabled="true"/);
-    expect(html).toContain("This shop has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
+    expect(html).toContain("This workspace has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
   });
 
   it("does not count an invite that ran out", () => {

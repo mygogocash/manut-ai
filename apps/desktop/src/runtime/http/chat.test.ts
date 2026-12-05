@@ -292,7 +292,7 @@ describe("a refused message", () => {
   });
 
   it("says the words the brief names, in English", () => {
-    expect(t("rt.chat.disabled")).toBe("Manut's chat is not on for this shop yet.");
+    expect(t("rt.chat.disabled")).toBe("Manut's chat is not on for this workspace yet.");
     expect(t("rt.chat.notConfigured")).toBe("Manut cannot answer yet: the team's model is not set up.");
     expect(t("rt.chat.rateLimited", { perHour: 60, time: "14:25" })).toBe("Manut takes at most 60 messages an hour. Try again at 14:25.");
   });
