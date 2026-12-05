@@ -18,6 +18,7 @@
 // Put up for review and Merge are not here since item 167e: the lane's top bar holds its one button (LaneStep.tsx), as the canvas's Code
 // board draws it, and the pane starts with its chips, as the board's does.
 // `LanePaneView` takes everything it shows as props and uses no hooks, so a test can draw it; `LanePane` reads the stores.
+import { Chip } from "@manut/ui-kit";
 import { useLanePorts } from "../running/ports";
 import "./lanepane.css";
 import { LaneFiles } from "./LaneFiles";
@@ -195,9 +196,10 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
     <aside className="lpane" data-testid="lane-pane" data-view={view} data-note-source data-own-find data-sized={width !== null ? "" : undefined} style={width === null ? undefined : { "--lane-pane-w": `${width}px` } as CSSProperties} {...(view === "diff" && prefs.layout === "split" ? { "data-wide": "" } : {})}>
       <div className="fgroup" role="group" aria-label={t("lane.pane.title")}>
         {VIEWS.map((v) => (
-          <button key={v} type="button" className="fchip" aria-pressed={view === v} {...keyedProps(t(`lane.pane.${v}`), v === "files" ? null : keyShown(keys, `pane-${v}`, isMacHere()))} onClick={() => onView(v)} data-testid={`lane-chip-${v}`}>
+          // the kit's chip (item 328: the Developer view is drawn by the approved controls); each carries the key that does the same
+          <Chip key={v} on={view === v} {...keyedProps(t(`lane.pane.${v}`), v === "files" ? null : keyShown(keys, `pane-${v}`, isMacHere()))} onClick={() => onView(v)} testId={`lane-chip-${v}`}>
             {t(`lane.pane.${v}` satisfies Key)}
-          </button>
+          </Chip>
         ))}
       </div>
       {/* The canvas's Code board ends on this line (docs/decisions/archive.md:541, left out until there was an owner's view). The pane is
@@ -284,8 +286,8 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   // A line of the Diff opens its file only where git read it, whose paths are relative to one folder: the repository's top for the
   // developer's own folder (the shell says which), the lane's worktree for a lane. The chat's events name no such folder.
   const editorHost = getHost();
-  const editorChoice = useEditorChoice(editorHost);
   const editorFolder = folder ? (folder.root ?? (laneDir ? (worktree ?? laneDir) : null)) : null;
+  const editorChoice = useEditorChoice(editorHost, editorFolder);
   const openLine = useOpenLine(editorChoice && editorFolder ? { host: editorHost, folder: editorFolder, name: editorChoice.label } : undefined);
   const scopes: PaneScopes | null = folder
     ? {

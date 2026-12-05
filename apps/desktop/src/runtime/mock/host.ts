@@ -57,7 +57,7 @@ import {
   SKILL_SEED,
   type BotSeed,
 } from "./seed";
-import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
+import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
 import { PracticePeople, type PeopleResult } from "./people";
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
 import { PracticeConsent } from "./consent";
@@ -1211,7 +1211,7 @@ export class MockHost {
       const cur = this.models[b.name];
       if (b.name === "buddy") {
         const same = (p.model === undefined || p.model === cur.model) && (p.provider === undefined || p.provider === cur.provider || (!cur.provider && p.provider === "none")) && (p.reasoning === undefined || p.reasoning === cur.reasoning);
-        if (!same) throw new OpError("bad_request", "Buddy answers through your coding agent; its model is chosen in that agent.");
+        if (!same) throw new OpError("bad_request", "Manut answers through your coding agent; its model is chosen in that agent.");
         return { ...cur };
       }
       if (p.provider !== undefined && !PROVIDERS.some((x) => x.slug === p.provider)) throw new OpError("bad_request", `unknown provider ${p.provider}`);
@@ -1233,7 +1233,7 @@ export class MockHost {
     },
     "agent.set": (p) => {
       const key = this.target(p);
-      if (this.needBot(p).name !== "buddy") throw new OpError("bad_request", "only Buddy's chat answers through your coding agent");
+      if (this.needBot(p).name !== "buddy") throw new OpError("bad_request", "only Manut's chat answers through your coding agent");
       const choice = { ...(typeof p.model === "string" ? { model: p.model } : {}), ...(typeof p.effort === "string" ? { effort: p.effort } : {}), ...(typeof p.approval === "string" ? { approval: p.approval } : {}) };
       try {
         return { box: this.mind.set(key, choice) };
@@ -1477,6 +1477,10 @@ export class MockHost {
       const changed = this.vault.members(p.signIn, p.members);
       return changed.ok ? { ok: true, value: { signIn: changed.value } } : changed;
     }),
+    "connections.renameSignIn": (p) => this.atVault(p.shop, () => {
+      const renamed = this.vault.renameSignIn(p.signIn, p.site);
+      return renamed.ok ? { ok: true, value: { signIn: renamed.value } } : renamed;
+    }),
     "connections.change": (p) => this.atVault(p.shop, () => {
       const { shop: _shop, signIn, ...fields } = p;
       const changed = this.vault.change(signIn, fields, this.now());
@@ -1562,7 +1566,7 @@ export class MockHost {
     if (this.made.length >= MADE_SHOPS_LIMIT) {
       throw new OpError("too_many_shops", `One account can make ${MADE_SHOPS_LIMIT} shops, and this one has.`);
     }
-    const shop: ShopRow = { id: `practice:made-${this.made.length + 1}`, name, owner: ownerName, role: "owner" };
+    const shop: ShopRow = { id: `${MADE_SHOP}${this.made.length + 1}`, name, owner: ownerName, role: "owner" };
     this.made.push(shop);
     this.shop = shop.id;
     this.soon(() => this.broadcast({ event: "shops.update", bot: "buddy" }));

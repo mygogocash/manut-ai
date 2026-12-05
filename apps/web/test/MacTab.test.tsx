@@ -2,6 +2,7 @@
 // code form with and without a camera reader, a link opened outside the installed app, the digits, the passkey step,
 // the paired list, a chat with its asks shown whole, the four answers and nothing else, the greyed view, and Forget.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Machines } from "@manut/machine-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { answerOf, MacTab } from "../src/app/mac/MacTab";
 import { PRACTICE_DIGITS, practiceBackend } from "../src/app/mac/practice";
@@ -106,6 +107,41 @@ describe("the Your Mac tab", () => {
     for (const state of groups) expect(screen.getByRole("heading", { name: m.states[state] })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Shop launch plan/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: m.forget })).toBeTruthy();
+  });
+
+  it("leaves a paired Mac's chats out where its page keeps them elsewhere, and still says how the Mac is and keeps its controls (item 330)", async () => {
+    // The iPhone app's More page: the app's drawer lists the chats, so this page does not list them a second time.
+    const practice = practiceBackend({ paired: true, timers: quick });
+    render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} chats={false} />);
+    expect(await screen.findByText(m.live)).toBeTruthy();
+    expect(screen.getByRole("button", { name: m.forget })).toBeTruthy();
+    expect(screen.getByRole("button", { name: m.pairMachine })).toBeTruthy();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(screen.queryByRole("button", { name: /Shop launch plan/ })).toBeNull();
+    for (const state of ["needs_you", "working", "done"] as const) expect(screen.queryByRole("heading", { name: m.states[state] })).toBeNull();
+  });
+
+  it("draws a list someone else made and leaves its life to them: no session of its own opens, and leaving the tab does not close theirs (item 330)", async () => {
+    // The iPhone app's frame makes one list of Macs and hands it to each page it draws, so every Mac has one session.
+    const practice = practiceBackend({ paired: true, timers: quick });
+    const connect = vi.spyOn(practice, "connect");
+    const made = new Machines(practice);
+    await made.start();
+    const { unmount } = render(<MacTab s={s} backend={practice} machines={made} practice={practice} scanner={noCamera} chats={false} />);
+    expect(await screen.findByText(m.live)).toBeTruthy();
+    expect(connect).toHaveBeenCalledTimes(1);
+    unmount();
+    // `dispose` empties a list and the tab never calls it on one it was given, so its maker's list still holds the Mac.
+    expect(made.entries).toHaveLength(1);
+    made.dispose();
+  });
+
+  it("lists a paired Mac's chats by default, which the web app and the desktop's pages rely on", async () => {
+    const practice = practiceBackend({ paired: true, timers: quick });
+    render(<MacTab s={s} backend={practice} practice={practice} scanner={noCamera} />);
+    expect(await screen.findByRole("button", { name: /Shop launch plan/ })).toBeTruthy();
   });
 
   it("shows a chat's asks whole and offers Allow once, No, an answer and Stop, and nothing else", async () => {

@@ -5,9 +5,9 @@ export const island = {
   // words (apps/api/src/apns.ts, LIVE_ALERT_KEYS).
   "island.needsYou": "Needs you",
   "island.workingShort": "Working",
-  "island.working": "Buddy working",
+  "island.working": "Manut working",
   "island.done": "Done",
   "island.stale": "Not up to date",
-  "island.alertNeedsYou": "Buddy needs you",
-  "island.alertWorking": "Buddy is working",
+  "island.alertNeedsYou": "Manut needs you",
+  "island.alertWorking": "Manut is working",
 };

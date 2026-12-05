@@ -728,7 +728,7 @@ pub fn command_for(home: &Path, cli: &str, id: &str, step: Step) -> Result<Prepa
     Ok((program, args, env))
 }
 
-fn command(program: &Path, args: &[&str], env: &[(String, OsString)]) -> Command {
+pub(crate) fn command(program: &Path, args: &[&str], env: &[(String, OsString)]) -> Command {
     let shim = Os::current() == Os::Windows && program.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
     let mut cmd = if shim {
         // CreateProcess does not start a batch shim on its own. The path comes from the install folders above
@@ -846,8 +846,8 @@ pub fn status(home: &Path, cli: &str, id: &str) -> Result<Option<LoginStatus>, S
 // `remove`, `label`, `discard`), which Practice and Connected do not have, so the page hid itself there. All the bridge did
 // was read and write folders and two small files under `~/.manut/accounts`, which the shell can do in every mode; the
 // sign-in and the status were already the shell's. These are those six, for the two CLIs whose sign-in the app runs and
-// reads (Claude Code and Codex). The bridge's usage records and its CLIProxyAPI rows are not read here: a row's usage is
-// `null` from the shell.
+// reads (Claude Code and Codex). The bridge's CLIProxyAPI rows are not read here. Since item 260b a Claude Code row's usage
+// is manut's own record of that account (`claude_usage::meter`), read here as the sidebar's is; any other row's is `null`.
 
 /// The CLIs the shell lists accounts for: the ones whose own sign-in it runs ([`fixed_args`] `Login`) and whose status it
 /// reads. pi was listed from item 101d until item 170: its accounts said which home a pi session the app started ran in,
@@ -864,7 +864,9 @@ pub struct Row {
     /// `ready` (a sign-in is there) or `login` (none yet). The page's status read wins over it.
     pub state: &'static str,
     pub dir: Option<String>,
-    pub usage: Option<()>,
+    /// Claude Code rows: manut's own record of what Claude Code reported for this account (`claude_usage::meter`, item
+    /// 260b). Codex and Grok rows have none: their limits are not read here (`docs/decisions/260b-agent-signin-rest.md`).
+    pub usage: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -985,6 +987,7 @@ fn added_ids(home: &Path, cli: &str) -> Vec<String> {
 /// `installed` says whether each CLI's program is there.
 pub fn list(home: &Path, installed: &dyn Fn(&str) -> bool, env: &dyn Fn(&str) -> Option<String>) -> Vec<Group> {
     let labels = read_json(&accounts_root(home).join("labels.json"));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
     LISTED_CLIS
         .iter()
         .filter_map(|&cli| {
@@ -1008,17 +1011,24 @@ pub fn list(home: &Path, installed: &dyn Fn(&str) -> bool, env: &dyn Fn(&str) ->
                 email,
                 state: if signed { "ready" } else { "login" },
                 dir: None,
-                usage: None,
+                usage: meter_of(home, cli, "default", now),
             }];
             for id in ids {
                 let dir = accounts_root(home).join(cli).join(&id);
                 let (signed, email) = signed_in_here(cli, &dir, &dir.join(".claude.json"));
                 let label = read_json(&dir.join("account.json")).get("label").and_then(|v| v.as_str()).map(clean_label).unwrap_or_default();
-                rows.push(Row { id, label, email, state: if signed { "ready" } else { "login" }, dir: Some(dir.to_string_lossy().into_owned()), usage: None });
+                let usage = meter_of(home, cli, &id, now);
+                rows.push(Row { id, label, email, state: if signed { "ready" } else { "login" }, dir: Some(dir.to_string_lossy().into_owned()), usage });
             }
             Some(Group { cli, installed: here, active: active_account(home, cli), accounts: rows })
         })
         .collect()
+}
+
+/// A row's usage meter: Claude Code's from manut's own record of that account. Codex keeps its limits in its own session
+/// files in a shape this Mac had no example of, so its rows show none rather than a guess (item 260b).
+fn meter_of(home: &Path, cli: &str, id: &str, now: f64) -> Option<serde_json::Value> {
+    (cli == "claude").then(|| crate::claude_usage::meter(home, id, now)).flatten()
 }
 
 fn listed(cli: &str) -> Result<(), String> {
@@ -1088,6 +1098,12 @@ pub fn remove(home: &Path, cli: &str, id: &str) -> Result<(), String> {
         return Err("no such account".into());
     }
     std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    // `add` reuses a removed id, so the old account's meter record must not outlive it and show on the next one
+    if cli == "claude" {
+        if let Some(record) = crate::claude_usage::record_path(home, id) {
+            let _ = std::fs::remove_file(record);
+        }
+    }
     if active_account(home, cli) == "default" {
         let path = accounts_root(home).join("active.json");
         let mut all = read_json(&path);
@@ -1869,10 +1885,38 @@ trust_level = "trusted"
         std::fs::write(home.join(".manut/accounts/claude/account-2/.claude.json"), r#"{"oauthAccount":{"emailAddress":"b@example.com"}}"#).unwrap();
         assert!(discard(&home, "claude", "account-2").unwrap_err().contains("signed in"));
         discard(&home, "claude", "account-3").unwrap();
+        // a removed account's meter record goes with it (a new account may take its id); another account's stays
+        let usage = home.join(".manut/usage/claude");
+        std::fs::create_dir_all(&usage).unwrap();
+        std::fs::write(usage.join("work.json"), "{}").unwrap();
+        std::fs::write(usage.join("other.json"), "{}").unwrap();
         remove(&home, "claude", "work").unwrap();
         assert!(!dir.exists());
+        assert!(!usage.join("work.json").exists() && usage.join("other.json").exists());
         assert_eq!(active_account(&home, "claude"), "default");
         assert!(remove(&home, "claude", "default").is_err());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// Item 260b: each Claude Code row carries its own account's meter, from manut's record of that account only; a
+    /// Codex row has none, even with a record of the same name beside it.
+    #[test]
+    fn each_claude_row_carries_its_own_account_s_meter() {
+        let home = list_home("meters");
+        let none = |_: &str| None;
+        add(&home, "claude", "Work").unwrap();
+        add(&home, "codex", "Work").unwrap();
+        let far = 4_102_444_800.0; // 2100: a reset still ahead whenever the test runs
+        let record = serde_json::json!({"at": 1.0, "windows": {"five_hour": {"used_percent": 42.0, "resets_at": far}}});
+        let usage = home.join(".manut").join("usage").join("claude");
+        std::fs::create_dir_all(&usage).unwrap();
+        std::fs::write(usage.join("work.json"), record.to_string()).unwrap();
+        let g = list(&home, &|_| true, &none);
+        let claude = &g[0].accounts;
+        assert_eq!(claude[0].usage, None, "This computer has no record of its own");
+        let work = claude.iter().find(|r| r.id == "work").unwrap();
+        assert_eq!(work.usage.as_ref().unwrap()["windows"][0], serde_json::json!({"label": "5 hours", "used_percent": 42.0, "resets_at": far}));
+        assert!(g[1].accounts.iter().all(|r| r.usage.is_none()), "Codex rows show no meter");
         std::fs::remove_dir_all(&home).unwrap();
     }
 

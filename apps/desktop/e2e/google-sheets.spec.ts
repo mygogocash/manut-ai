@@ -9,6 +9,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { openMore } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS;
@@ -65,7 +66,7 @@ function requests(page: Page) {
 /** Customize › Connections, as a person gets there: the side menu, then the tab. */
 async function openConnections(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   await page.getByTestId("customize-tab-connections").click();
   await expect(page.getByTestId("google")).toBeVisible();
 }
@@ -259,7 +260,7 @@ test.describe("in Practice", () => {
       // what went wrong is not in the quiet colour of the lines beside it, and the tag of a broken one is the warning's
       await page.addInitScript(() => localStorage.setItem("manut.practice.google", "broken"));
       await page.reload();
-      await page.getByTestId("menu-customize").click();
+      await openMore(page, "customize");
       await page.getByTestId("customize-tab-connections").click();
       await expect(page.getByTestId("google-tag")).toHaveText("Needs connecting again");
       const [tagColour, lineColour] = await Promise.all([
@@ -523,7 +524,7 @@ test.describe("connected to an API", () => {
   test("Home offers Approve beside the whole text, and a notification-sized summary is no part of it", async ({ page }) => {
     await stubShell(page, "open", true);
     await page.goto("/");
-    await page.getByTestId("menu-home").click();
+    await page.getByTestId("menu-new").click();
     const need = page.getByTestId("home-need");
     await expect(need).toHaveCount(1);
     await expect(need.locator("code.act.whole")).toHaveText(WHOLE, { useInnerText: true });

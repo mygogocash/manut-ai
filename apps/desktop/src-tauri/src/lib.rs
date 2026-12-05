@@ -5,6 +5,7 @@ mod acp_chat;
 mod acp_mcp;
 mod acp_registry;
 mod agent_chat;
+mod agent_signin;
 mod agent_config;
 mod app_menu;
 mod app_store;
@@ -51,6 +52,7 @@ mod zst;
 mod import_past;
 mod new_project;
 mod project_icon;
+mod project_files;
 mod project_notes;
 mod platform;
 mod outpost;
@@ -69,6 +71,7 @@ mod remote_door;
 mod local_door;
 mod local_socket;
 mod remote_keys;
+mod remote_gate;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
@@ -128,6 +131,9 @@ struct Shell {
     buddy: Arc<ChatSessions>,
     /// The lanes' previews (preview.rs): each a project's dev server, started by the page in a lane's own folder.
     previews: Arc<preview::Previews>,
+    /// Every event of each SESSIONS chat, kept with its place and a cursor, in memory and on disk (item 217,
+    /// `session_core/journal.rs`).
+    journal: Arc<session_core::journal::Journal>,
 }
 
 /// Open a link the person clicked: a thread in its own app (Slack / Discord / Telegram), a plan node's GitHub
@@ -283,7 +289,18 @@ async fn account_login_start(
     })
 }
 
-/// Cancel a sign-in started above. Its exit still arrives on its channel.
+/// A session's one-press sign-in (item 260b): Claude Code's or Codex's own login for the account the session ran as,
+/// with fixed arguments and every stream closed, then its status. Only whether it is now signed in comes back
+/// (`agent_signin.rs` says why that is all).
+#[tauri::command]
+async fn agent_signin_start(agent: String, account: Option<String>) -> Result<bool, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || agent_signin::sign_in(&home, &agent, account.as_deref(), agent_signin::SIGNIN_LIMIT))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Cancel a sign-in started by `account_login_start`. Its exit still arrives on its channel.
 #[tauri::command]
 async fn account_login_cancel(shell: State<'_, Shell>, login: u32) -> Result<(), String> {
     shell.logins.cancel(login);
@@ -729,6 +746,10 @@ async fn remote_keys_read() -> Result<Option<String>, String> {
 #[tauri::command]
 fn remote_switch(on: bool) {
     remote_keys::gate().set_switch(on);
+    // Work's grace never outlives the switch (item 206, remote_gate.rs): turned on again, every channel asks anew.
+    if !on {
+        remote_gate::reset();
+    }
 }
 
 /// Opens (for at most five minutes, only while the switch is on) or closes the shell's window for adding one phone, while
@@ -1467,6 +1488,16 @@ async fn workflows_folder() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || workflows::make(&home).map(|p| p.to_string_lossy().into_owned())).await.map_err(|e| e.to_string())?
 }
 
+/// Settings › Workflows' form (item 271): writes a NEW workflow file in the folder (workflows.rs `write_new`) and answers its path,
+/// or a short code (`name`, `too_big`, `link`, `exists`, `unwritable`). Never replaces a file.
+#[tauri::command]
+async fn workflows_write(name: String, text: String) -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::write_new(&home, &name, &text).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Settings › Workflows (item 91): whether a workflow's project is a folder a run may start in (workflows.rs `project`): its real
 /// path, or a short code (`missing`, `link`, `too_broad`, `app_folder`, `not_repo`, `no_git`). Asked when the person allows a
 /// workflow and again before every run. Only reads, and asks git nothing but where its top folder is.
@@ -1474,6 +1505,31 @@ async fn workflows_folder() -> Result<String, String> {
 async fn workflows_project(project: String) -> Result<String, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || workflows::project(&home, &project).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
+/// Settings › Workflows (item 235): what the person allowed, as the shell keeps it in its own file (workflows.rs `allowances`),
+/// by file name. Refuses `allow_store` when the record cannot be read, which allows nothing.
+#[tauri::command]
+async fn workflows_allowed() -> Result<std::collections::BTreeMap<String, workflows::Allowance>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::allowances(&home).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
+/// "Allow this workflow to run" (item 235): the shell reads `file` again and keeps its allowance only while its exact text has the
+/// digest `digest` the card drew, and only for the real path of `project` that its own check finds (workflows.rs `allow`).
+/// Refuses `changed`, a project's own code, or `allow_store`. The page never writes an allowance itself.
+#[tauri::command]
+async fn workflows_allow(file: String, digest: String, project: String) -> Result<workflows::Allowance, String> {
+    let home = user_home()?;
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    tauri::async_runtime::spawn_blocking(move || workflows::allow(&home, &file, &digest, &project, at).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
+/// "Stop allowing" (item 235): `file`'s allowance goes from the shell's record (workflows.rs `disallow`).
+#[tauri::command]
+async fn workflows_disallow(file: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::disallow(&home, &file).map_err(str::to_string)).await.map_err(|e| e.to_string())?
 }
 
 /// Settings › Worktrees: the folder the person chose for lanes' folders, checked and made (lane.rs `check_lanes_root`): its real
@@ -1749,8 +1805,8 @@ async fn lane_scripts_preview_start(shell: State<'_, Shell>, cwd: String, hash: 
 /// started from, and the files each side changed since. Runs the person's own `git`, read-only (git_moved.rs); null when
 /// there is nothing to say. `show` are the paths whose two diffs are wanted.
 #[tauri::command]
-async fn session_main_moved(cwd: String, base: Option<String>, show: Option<Vec<String>>) -> Result<Option<git_moved::MainMoved>, String> {
-    tauri::async_runtime::spawn_blocking(move || git_moved::main_moved(std::path::Path::new(&cwd), base.as_deref(), &show.unwrap_or_default()))
+async fn session_main_moved(cwd: String, base: Option<String>, branch: Option<String>, show: Option<Vec<String>>) -> Result<Option<git_moved::MainMoved>, String> {
+    tauri::async_runtime::spawn_blocking(move || git_moved::main_moved_for(std::path::Path::new(&cwd), base.as_deref(), branch.as_deref(), &show.unwrap_or_default()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2077,14 +2133,16 @@ async fn chat_close_all(shell: State<'_, Shell>, keep: Option<Vec<String>>) -> R
 /// The chats a page that loads may take up again (item 213): each one's id, the SESSIONS id it was started for, its agent and
 /// whether it has ended. Nothing the chats said crosses here.
 #[tauri::command]
-fn chat_list(shell: State<'_, Shell>) -> Vec<agent_chat::Listed> {
-    shell.chats.list()
+fn chat_list(webview: tauri::Webview, shell: State<'_, Shell>) -> Result<Vec<agent_chat::Listed>, String> {
+    main_only(&webview)?;
+    Ok(shell.chats.list())
 }
 
 /// Take up chat `id`, started for SESSIONS id `session`, in this page: what it sent comes first on `on_event` as a replay, each ask
 /// its agent still waits on among it, then the chat goes on live there (`agent_chat/adopt.rs`). Nothing is written to the agent.
 #[tauri::command]
-async fn chat_adopt(shell: State<'_, Shell>, id: u32, session: String, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn chat_adopt(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, session: String, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    main_only(&webview)?;
     let chats = shell.chats.clone();
     tauri::async_runtime::spawn_blocking(move || {
         chats.adopt(id, &session, move |out| {
@@ -2101,8 +2159,58 @@ async fn chat_adopt(shell: State<'_, Shell>, id: u32, session: String, on_event:
 /// The page handled chat `id`'s turn ends up to the one numbered `seq` (its `chat_seq`), so a page that loads later does not take
 /// them for turn ends no page handled (item 213).
 #[tauri::command]
-fn chat_ack(shell: State<'_, Shell>, id: u32, seq: u64) -> Result<(), String> {
+fn chat_ack(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, seq: u64) -> Result<(), String> {
+    main_only(&webview)?;
     shell.chats.ack(id, seq)
+}
+
+/// The journal's greeting (item 217): its protocol version, which run of the app this is, the newest cursor, and the page's token
+/// for `core_subscribe`. A page that remembers another run's `started` reads its sessions with `journal_read` rather than
+/// subscribing after an old cursor.
+#[tauri::command]
+fn core_hello(webview: tauri::Webview, shell: State<'_, Shell>) -> Result<session_core::journal::Hello, String> {
+    main_only(&webview)?;
+    Ok(shell.journal.hello(webview.label()))
+}
+
+/// Window main subscribes to the journal after cursor `after` of run `started`: what this run kept after it comes first on
+/// `on_event`, marked `replay`, then every entry as it is kept, until the page starts loading another (`chat_pages`). `page` is
+/// the token from `core_hello`: a request of a page the window has left is refused, however long it waited to run.
+#[tauri::command]
+async fn core_subscribe(webview: tauri::Webview, shell: State<'_, Shell>, page: u64, after: u64, started: Option<String>, on_event: Channel<session_core::journal::Delivered>) -> Result<session_core::journal::Subscribed, String> {
+    main_only(&webview)?;
+    let journal = shell.journal.clone();
+    let label = webview.label().to_string();
+    tauri::async_runtime::spawn_blocking(move || journal.subscribe(&label, page, after, started.as_deref(), move |d| {
+        let _ = on_event.send(d.clone());
+    }))
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// One page of SESSIONS row `session`'s journal, oldest first: the newest entries before seq `before` (all, when none), up to
+/// `max` bytes (at most `journal::READ_MAX`). What a page folds into the chat after the app starts again (item 217).
+#[tauri::command]
+async fn journal_read(webview: tauri::Webview, shell: State<'_, Shell>, session: String, before: Option<u64>, max: Option<usize>) -> Result<session_core::journal::Read, String> {
+    main_only(&webview)?;
+    let journal = shell.journal.clone();
+    let max = max.unwrap_or(session_core::journal::READ_MAX).min(session_core::journal::READ_MAX);
+    tauri::async_runtime::spawn_blocking(move || journal.read(&session, before, max)).await.map_err(|e| e.to_string())?
+}
+
+/// Forget the journal of every SESSIONS row the page no longer lists (`keep`, by id), as `session_files_prune` does for a row's
+/// files: a closed row's chat is not kept on disk after it.
+#[tauri::command]
+async fn journal_prune(webview: tauri::Webview, shell: State<'_, Shell>, keep: Vec<String>) -> Result<(), String> {
+    main_only(&webview)?;
+    let journal = shell.journal.clone();
+    tauri::async_runtime::spawn_blocking(move || journal.prune(&keep)).await.map_err(|e| e.to_string())?
+}
+
+/// The journal's commands answer main's page only: the second window shows sessions main owns, and reads them through main
+/// until row 221 lets it read the core for the sessions it shows.
+fn main_only(webview: &tauri::Webview) -> Result<(), String> {
+    if webview.label() == MAIN { Ok(()) } else { Err("only the main window reads the journal or takes up a chat".into()) }
 }
 
 /// The notice of chat `id`'s turn end numbered `seq` (item 216b): how it ended and the last thing the agent said, given to the
@@ -2571,12 +2679,20 @@ pub fn run() {
             app.manage(computer::snap::Snap::start(user_home().ok(), keys, cfg!(target_os = "macos") && !app_store::APP_STORE));
             app.manage(Arc::new(std::sync::Mutex::new(running::ResourceMeter::default())));
             app.manage(term_daemon::page::QuitState::default());
+            // the journal lives beside the session files, in the person's own `~/.manut` (item 217); with no home it keeps memory only
+            let journal = Arc::new(match user_home() {
+                Ok(home) => session_core::journal::Journal::open(home.join(".manut").join("journal")),
+                Err(_) => session_core::journal::Journal::with_bounds(None, session_core::journal::SESSION_MEMORY, session_core::journal::TOTAL_MEMORY, session_core::journal::SESSION_FILE),
+            });
+            let chats = ChatSessions::for_app(user_home().unwrap_or_default());
+            chats.set_journal(journal.clone());
             app.manage(Shell {
                 logins: accounts::Logins::new(),
                 sessions: Sessions::for_app(user_home().unwrap_or_default()),
-                chats: ChatSessions::for_app(user_home().unwrap_or_default()),
+                chats,
                 buddy: ChatSessions::new(),
                 previews: preview::Previews::new(),
+                journal,
             });
             // the chats' turns keep the Mac awake from the core, whether or not a page is open (item 216b, session_core/turns.rs)
             app.state::<Shell>().chats.on_busy(app.state::<power::Power>().chats_edge());
@@ -2675,6 +2791,12 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     shell.chats.detach_pages();
                 }
             }
+            // item 217: a window's journal subscriptions go with the page that made them, whichever window it is
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                if let Some(shell) = webview.try_state::<Shell>() {
+                    shell.journal.drop_webview(webview.label());
+                }
+            }
         })
         .build()
 }
@@ -2717,6 +2839,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         account_version,
         account_login_start,
         account_login_cancel,
+        agent_signin_start,
         accounts_list,
         accounts_add,
         accounts_set_active,
@@ -2793,7 +2916,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         lane_root_check,
         workflows_read,
         workflows_folder,
+        workflows_write,
         workflows_project,
+        workflows_allowed,
+        workflows_allow,
+        workflows_disallow,
         agent_config_list,
         skill_bundle_read,
         skill_link_read,
@@ -2835,6 +2962,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         chat_list,
         chat_adopt,
         chat_ack,
+        core_hello,
+        core_subscribe,
+        journal_read,
+        journal_prune,
         chat_notice,
         core_answer,
         buddy_start,
@@ -2911,6 +3042,12 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         shop_cache_seal_key_clear,
         remote_keys_read,
         remote_switch,
+        remote_gate::remote_gate_admit,
+        remote_gate::remote_gate_grace,
+        remote_gate::remote_gate_renew,
+        remote_gate::remote_gate_epoch,
+        remote_gate::remote_gate_end,
+        remote_gate::remote_gate_reset,
         remote_pairing,
         remote_host_make,
         remote_host_sign,
