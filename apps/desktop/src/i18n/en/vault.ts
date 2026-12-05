@@ -51,4 +51,5 @@ export const vault = {
   "vault.narrowSaved": "Saved. The vault no longer types the password for {site} at the addresses you took away.",
   "vault.removeAsk": "Remove the sign-in to {site} as {account}? Your team can no longer sign in there. This cannot be undone: to use it again, add it again with its password.",
   "vault.removedNotice": "Removed {site}. Your team can no longer sign in there.",
+  "vault.renamed": "Renamed to {site}.",
 };

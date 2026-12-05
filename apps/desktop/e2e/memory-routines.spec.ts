@@ -9,6 +9,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { openMore } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS;
@@ -49,7 +50,7 @@ test.beforeEach(async ({ page }) => {
 /** Customize › Memory and routines, as a person gets there: the side menu. */
 async function openCustomize(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   await expect(page.getByTestId("memory-pane")).toBeVisible();
   await expect(page.getByTestId("routines")).toBeVisible();
 }
@@ -164,7 +165,7 @@ test.describe("in Practice", () => {
     // Choosing a shop shows it on every page, which leaves Customize for the chat; Customize is opened again.
     await page.getByTestId("shop-switch").click();
     await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
-    await page.getByTestId("menu-customize").click();
+    await openMore(page, "customize");
     await expect(page.getByTestId("memory-unavailable")).toContainText("Only Noi, the workspace's owner, sees or changes what the team knows at Ran Pa Noi.");
     await expect(page.getByTestId("routines-unavailable")).toContainText("Only Noi, the workspace's owner, sees or changes the team's routines at Ran Pa Noi.");
     for (const id of ["remember-form", "routine-new", "fact-forget", "fact-correct", "routine-remove", "routine-switch"]) await expect(page.getByTestId(id), id).toHaveCount(0);
@@ -553,7 +554,7 @@ test.describe("connected to an API", () => {
     await openCustomize(page);
     await page.getByTestId("shop-switch").click();
     await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: "Ran Pa Noi" }).click();
-    await page.getByTestId("menu-customize").click();
+    await openMore(page, "customize");
     await expect(page.getByTestId("memory-unavailable")).toHaveText("Only the workspace's owner sees and changes what the team knows.");
     await expect(page.getByTestId("routines-unavailable")).toContainText("Only Noi can see and change the team at Ran Pa Noi.");
     for (const id of ["remember-form", "routine-new", "fact-forget", "routine-remove"]) await expect(page.getByTestId(id), id).toHaveCount(0);
@@ -568,7 +569,7 @@ test.describe("connected to an API", () => {
     await expect(fact(page, "Free shipping")).toHaveCount(1);
     await page.getByTestId("shop-switch").click();
     await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: "Baan Suk" }).click();
-    await page.getByTestId("menu-customize").click();
+    await openMore(page, "customize");
     await expect(fact(page, "Baan Suk opens at ten")).toHaveCount(1);
     await expect(fact(page, "Free shipping")).toHaveCount(0);
     await page.getByTestId("remember-input").fill("Baan Suk ships on Fridays");

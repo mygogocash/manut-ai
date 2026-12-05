@@ -1,0 +1,53 @@
+export const room = {
+  // The Code room's switch between its two views, at the top of the page (item 328; docs/design/redesign/flows/code.md, "Choose your view")
+  "room.view": "View",
+  "room.view.simple": "Simple",
+  "room.view.developer": "Developer",
+  "room.view.simpleTip": "Kit's work in plain words, with one button for each thing being made.",
+  "room.view.developerTip": "The lanes with their branches and checks, the Diff, the terminals and the preview.",
+  // Why the switch waits: New project is in the middle of its GitHub step, which the Simple view does not draw, so a change now would lose it
+  "room.view.hold": "New project is still working with GitHub. You can change the view when it is done.",
+  // A card of Kit's work in the Simple view: the lane's one mark in an owner's words, one sentence and one button ("The owner's lane: one button")
+  "room.state.building": "Building",
+  "room.state.needs": "Needs you",
+  "room.state.ready": "Ready for you",
+  "room.state.check": "A check failed",
+  "room.state.stopped": "Kit stopped",
+  "room.state.back": "Taken back",
+  "room.state.done": "Done",
+  "room.progress": "{done} of {total}",
+  "room.progressLabel": "{done} of {total} steps done",
+  "room.line.building": "Kit is working on it. You can leave this page; it carries on.",
+  "room.line.needs": "Kit is asking you something before it goes on.",
+  "room.line.ready": "Kit finished. Have a look.",
+  "room.line.check": "A check on Kit's work did not pass. Look at it to ask Kit to fix it.",
+  "room.line.stopped": "Kit stopped before it finished. Look at it to see why.",
+  "room.line.back": "The last change was taken back.",
+  "room.line.done": "Its change joined the main version.",
+  "room.look": "Look at it",
+  "room.label": "{title}, {state}",
+  "room.labelProgress": "{title}, {state}, {progress}",
+  // what a screen reader is told when a card changes, as the flow's "Order form is ready for you"
+  "room.news.ready": "{title} is ready for you",
+  "room.news.needs": "{title} needs you",
+  "room.news.check": "A check failed in {title}",
+  "room.news.stopped": "Kit stopped working on {title}",
+  // the room with nothing in it yet, and its three starters, which fill the box and send nothing
+  "room.empty.title": "Nothing is being built",
+  "room.empty.text": "Ask Kit for an order form, a page for what you offer or a price list.",
+  "room.next.text": "Say what to make or change. Kit works on it on this Mac, and nothing goes live until you approve.",
+  "room.starters": "Starters",
+  "room.s.order": "An order form",
+  "room.s.orderAsk": "Make an order form for my business: customers leave their name, phone number, what they want and when they need it. Keep it simple and easy to use on a phone.",
+  "room.s.shop": "A page for what you offer",
+  "room.s.shopAsk": "Make a simple page for my business that shows what I sell, the prices and how to reach me. Keep it easy to read on a phone.",
+  "room.s.prices": "A price list",
+  "room.s.pricesAsk": "Make a price list for my business that I can keep up to date myself.",
+  // the room's other states
+  "room.loading": "Loading the Code room",
+  "room.error": "Couldn't load the Code room. Kit keeps working.",
+  "room.retry": "Try again",
+  "room.offline": "You are offline. Kit needs a connection to keep building.",
+  // two folders of one name, told apart in the Simple view by the folder each is in: a name, never a path
+  "room.folderIn": "{name} (in {parent})",
+};

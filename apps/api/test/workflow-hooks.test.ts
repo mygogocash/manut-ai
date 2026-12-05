@@ -408,7 +408,7 @@ describe("a delivery is taken once", () => {
     expect(((await mac.next()) as Message).id).toBe(await idOf(after));
   });
 
-  it("refuses a pull request opened more than a day ago, or ahead of the clock, like a forged one, signed or not", async () => {
+  it("refuses a pull request opened more than three days and an hour ago, or ahead of the clock, like a forged one, signed or not", async () => {
     const { mac, id } = await macWithHook();
     await bare(await deliverGitHub(id, pullRequest(new Date(Date.now() - GITHUB_FRESH_MS - 60_000))), 401);
     await bare(await deliverGitHub(id, pullRequest(new Date(Date.now() + AHEAD_MS + 60_000))), 401);
@@ -592,6 +592,75 @@ describe("a delivery waits for the Mac for up to a day", () => {
     }
     const held = Object.keys(await storedIn(relayStub(host.hostID))).filter((key) => key.startsWith("held:")).sort();
     expect(held).toEqual(sent.slice(2).map((delivery) => `held:${id}:${delivery}`).sort());
+  });
+
+  it("is let go at its address too when dropped untaken, so GitHub's Redeliver after the Mac was away is taken once (item 274)", async () => {
+    // a pull request that opened two days ago: past item 109's one day, inside the window of GitHub's Redeliver
+    expect(GITHUB_FRESH_MS).toBeGreaterThanOrEqual(3 * 86_400_000);
+    const { host, mac, id } = await macWithHook();
+    await away(host, mac);
+    const body = pullRequest(new Date(Date.now() - 2 * 86_400_000));
+    const delivery = await idOf(body);
+    await bare(await deliverGitHub(id, body), 200);
+    expect((await storedIn(hookStub(id)))[`seen:${delivery}`]).toBeDefined();
+    const hold = RelayObject.holdMs;
+    RelayObject.holdMs = 0;
+    let back: Awaited<ReturnType<typeof connectMac>>;
+    try {
+      // the Mac comes back after the hold: the delivery is dropped untaken, and its address forgets the id it wrote
+      back = await connectMac(host);
+    } finally {
+      RelayObject.holdMs = hold;
+    }
+    expect((await storedIn(relayStub(host.hostID)))[`held:${id}:${delivery}`]).toBeUndefined();
+    await vi.waitFor(async () => expect((await storedIn(hookStub(id)))[`seen:${delivery}`]).toBeUndefined());
+    // the person presses Redeliver: the same body, taken and handed to the Mac
+    await bare(await deliverGitHub(id, body), 200);
+    expect(((await back.mac.next()) as Message).id).toBe(delivery);
+    // and a copy after that meets the record again, so it starts nothing a second time
+    await bare(await deliverGitHub(id, body), 200);
+    const after = pullRequest();
+    await bare(await deliverGitHub(id, after), 200);
+    expect(((await back.mac.next()) as Message).id).toBe(await idOf(after));
+  });
+
+  it("forgets nothing at a Stripe address when its delivery is let go, so a resent payment event runs nothing again (item 274)", async () => {
+    const { host, id } = await macWithHook("stripe");
+    const { body, event } = payment();
+    await bare(await deliverStripe(id, body), 200);
+    const stored = await storedIn(hookStub(id));
+    const at = Math.floor(((stored[`seen:${event}`] as number) - SEEN_MS) / 1000);
+    const answer = await hookStub(id).fetch(new Request("https://hook/unseen", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host: host.hostID, id: event, at }),
+    }));
+    expect(answer.status).toBe(200);
+    expect((await storedIn(hookStub(id)))[`seen:${event}`]).toBe(stored[`seen:${event}`]);
+  });
+
+  it("forgets at its address only the record that hand-over wrote, and only when its own Mac's relay asks (item 274)", async () => {
+    const { host, id } = await macWithHook();
+    const body = pullRequest();
+    const delivery = await idOf(body);
+    await bare(await deliverGitHub(id, body), 200);
+    const stored = await storedIn(hookStub(id));
+    const at = Math.floor(((stored[`seen:${delivery}`] as number) - SEEN_MS) / 1000);
+    const count = stored.seenCount as number;
+    const ask = (over: Record<string, unknown>) => hookStub(id).fetch(new Request("https://hook/unseen", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ host: host.hostID, id: delivery, at, ...over }),
+    }));
+    // another Mac's relay object is refused, and a malformed ask is 400
+    expect((await ask({ host: "A".repeat(43) })).status).toBe(409);
+    expect((await ask({ id: "not an id!" })).status).toBe(400);
+    // a hand-over in another second wrote another record (a later copy's), which stays
+    expect((await ask({ at: at + 5 })).status).toBe(200);
+    expect((await storedIn(hookStub(id)))[`seen:${delivery}`]).toBeDefined();
+    expect((await ask({})).status).toBe(200);
+    const after = await storedIn(hookStub(id));
+    expect(after[`seen:${delivery}`]).toBeUndefined();
+    expect(after.seenCount).toBe(count - 1);
+    // asked again, nothing more goes
+    expect((await ask({})).status).toBe(200);
+    expect((await storedIn(hookStub(id))).seenCount).toBe(count - 1);
   });
 
   it("is dropped with its address when the Mac stops it, and the address's object forgets the Mac and the secret", async () => {

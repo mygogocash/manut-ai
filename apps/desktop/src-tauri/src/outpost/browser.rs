@@ -9,6 +9,12 @@
 //!   script in the page's main frame, in a JavaScript world of the outpost's own, and hands back its result. Nothing is
 //!   opened from the page to the app. The arguments travel as values, never written into a script's text, so a password
 //!   is never part of any script WebKit keeps.
+//! - **A sign-in inside a frame.** The hook below keeps WebKit's frame info for each frame the guard let load, and a
+//!   script can be run in one of them the same way, in the same world, so `location` in it is the frame's own and the
+//!   sign-in's scripts check the frame's origin, never the page's, before they type. A frame that went answers
+//!   `page_unavailable`. Checked once in a real WKWebView with a throwaway program (4 Dec 2026): a frame info kept from
+//!   the navigation delegate ran a script in its cross-origin frame, answering the frame's own origin, and again after
+//!   the frame navigated; a removed frame answered WebKit's invalid-frame error; an inline frame read origin `null`.
 //! - **Staying on the step's origins.** The guard (origin.rs) is the window's navigation hook. Pop-ups are refused,
 //!   nothing is downloaded (with no download handler wry cancels every download), and the web inspector is off.
 //! - **The page told from its frames.** wry's hook is told only a navigation's address. On macOS a hook of the outpost's
@@ -174,9 +180,33 @@ impl Browser for WebviewBrowser {
     }
 
     fn call(&self, body: &'static str, args: Vec<(&'static str, Zeroizing<String>)>, until: &Until) -> Result<String, Failure> {
+        self.run(None, body, args, until)
+    }
+
+    fn frames(&self) -> Vec<u64> {
+        let Some(window) = self.window() else {
+            return Vec::new();
+        };
+        frame_ids(&window)
+    }
+
+    fn call_in(&self, frame: u64, body: &'static str, args: Vec<(&'static str, Zeroizing<String>)>, until: &Until)
+        -> Result<String, Failure> {
+        self.run(Some(frame), body, args, until)
+    }
+
+    fn take_blocked(&self) -> Blocked {
+        self.guard.take_blocked()
+    }
+}
+
+impl WebviewBrowser {
+    /// Runs `body` in the page's main frame, or in the frame `frame` names, and waits for its answer.
+    fn run(&self, frame: Option<u64>, body: &'static str, args: Vec<(&'static str, Zeroizing<String>)>, until: &Until)
+        -> Result<String, Failure> {
         let window = self.window().ok_or(Failure::PageUnavailable)?;
         let (tx, rx) = mpsc::channel();
-        evaluate(&window, step::script(body), args, tx)?;
+        evaluate(&window, step::script(body), frame, args, tx)?;
         loop {
             match rx.recv_timeout(POLL) {
                 Ok(answer) => return answer,
@@ -187,9 +217,27 @@ impl Browser for WebviewBrowser {
             }
         }
     }
+}
 
-    fn take_blocked(&self) -> Blocked {
-        self.guard.take_blocked()
+/// The ids of the frames the hook kept, asked on the main thread. None kept when it could not be asked.
+fn frame_ids(window: &WebviewWindow) -> Vec<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = mpsc::channel();
+        let asked = window
+            // SAFETY: Tauri runs the closure on the main thread, with the window's WKWebView alive for the call.
+            .with_webview(move |webview| {
+                let _ = tx.send(unsafe { hook::frame_ids(webview.inner()) });
+            });
+        if asked.is_err() {
+            return Vec::new();
+        }
+        rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Vec::new()
     }
 }
 
@@ -232,17 +280,71 @@ fn stop_loading(window: &WebviewWindow) {
     }
 }
 
-/// Runs `source` in the window's page through WKWebView, sending its answer to `tx`.
-fn evaluate(window: &WebviewWindow, source: String, args: Vec<(&'static str, Zeroizing<String>)>, tx: Sender<Answer>) -> Result<(), Failure> {
+/// Runs `source` in the window's page through WKWebView, in its main frame or in the kept frame `frame` names, sending
+/// its answer to `tx`.
+fn evaluate(window: &WebviewWindow, source: String, frame: Option<u64>, args: Vec<(&'static str, Zeroizing<String>)>,
+    tx: Sender<Answer>) -> Result<(), Failure> {
     #[cfg(target_os = "macos")]
     return window
         // SAFETY: Tauri runs the closure on the main thread, with the window's WKWebView alive for the call.
-        .with_webview(move |webview| unsafe { mac::call_async(webview.inner(), &source, args, tx) })
+        .with_webview(move |webview| unsafe { mac::call_async(webview.inner(), &source, frame, args, tx) })
         .map_err(|_| Failure::BrowserError);
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (window, source, args, tx);
+        let _ = (window, source, frame, args, tx);
         Err(Failure::BrowserError)
+    }
+}
+
+/// The frames the hook keeps, newest last, each under an id of the registry's own. Past `MAX_FRAMES` the oldest is let
+/// go of, and the registry then says "evicted" for its id and not "unknown": a frame let go of for room is still in
+/// the page, so a sign-in step must not read it as a frame that went (and fall back to the surrounding page, which has
+/// no account fields and would pass for done).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct FrameRegistry<T> {
+    kept: Vec<(u64, T)>,
+    next: u64,
+}
+
+/// What the registry knows of an id.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, PartialEq)]
+enum Lookup<T> {
+    Found(T),
+    /// Kept once and let go of for room; the frame itself may still be in the page.
+    Evicted,
+    /// Never kept.
+    Unknown,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl<T: Clone> FrameRegistry<T> {
+    /// How many frames are kept, the newest: a sign-in page holds a few.
+    const MAX_FRAMES: usize = 32;
+
+    fn new() -> Self {
+        Self { kept: Vec::new(), next: 1 }
+    }
+
+    fn keep(&mut self, frame: T) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        self.kept.push((id, frame));
+        let over = self.kept.len().saturating_sub(Self::MAX_FRAMES);
+        self.kept.drain(..over);
+        id
+    }
+
+    fn ids(&self) -> Vec<u64> {
+        self.kept.iter().map(|(id, _)| *id).collect()
+    }
+
+    fn lookup(&self, id: u64) -> Lookup<T> {
+        match self.kept.iter().find(|(kept, _)| *kept == id) {
+            Some((_, frame)) => Lookup::Found(frame.clone()),
+            None if id >= 1 && id < self.next => Lookup::Evicted,
+            None => Lookup::Unknown,
+        }
     }
 }
 
@@ -259,15 +361,37 @@ mod mac {
     use std::sync::mpsc::Sender;
     use zeroize::Zeroizing;
 
-    /// Runs `source` as an async function in the page's main frame, in WebKit's default client world (a JavaScript
-    /// world apart from the page's own), with `args` as its string arguments, and sends what it returns, which must be
-    /// a string, to `tx`.
+    /// WebKit's code for a script sent to a frame that is no longer in the page (`WKErrorJavaScriptInvalidFrameTarget`).
+    const FRAME_GONE: isize = 12;
+
+    /// Runs `source` as an async function in the page's main frame, or in the frame the hook kept as `frame`, in
+    /// WebKit's default client world (a JavaScript world apart from the page's own), with `args` as its string
+    /// arguments, and sends what it returns, which must be a string, to `tx`. A frame the hook does not hold, or that
+    /// WebKit says is no longer in the page, answers `PageUnavailable`, and its arguments go nowhere.
     ///
     /// SAFETY: on the main thread, with `webview` a live WKWebView (Tauri's `PlatformWebview::inner`).
-    pub unsafe fn call_async(webview: *mut c_void, source: &str, args: Vec<(&'static str, Zeroizing<String>)>, tx: Sender<Answer>) {
+    pub unsafe fn call_async(webview: *mut c_void, source: &str, frame: Option<u64>, args: Vec<(&'static str, Zeroizing<String>)>,
+        tx: Sender<Answer>) {
         let (Some(mtm), false) = (MainThreadMarker::new(), webview.is_null()) else {
             let _ = tx.send(Err(Failure::BrowserError));
             return;
+        };
+        let target = match frame {
+            None => None,
+            // SAFETY: the caller's promise.
+            Some(id) => match unsafe { super::hook::frame(webview, id) } {
+                super::Lookup::Found(info) => Some(info),
+                // A frame let go of for room is not a frame that went: a browser error keeps the step from reading the
+                // surrounding page as the sign-in's answer.
+                super::Lookup::Evicted => {
+                    let _ = tx.send(Err(Failure::BrowserError));
+                    return;
+                }
+                super::Lookup::Unknown => {
+                    let _ = tx.send(Err(Failure::PageUnavailable));
+                    return;
+                }
+            },
         };
         // SAFETY: the caller's promise.
         let webview: &WKWebView = unsafe { &*(webview as *const WKWebView) };
@@ -279,8 +403,13 @@ mod mac {
         let value_refs: Vec<&AnyObject> = values.iter().map(|value| -> &AnyObject { value }).collect();
         let arguments = NSDictionary::<NSString, AnyObject>::from_slices(&key_refs, &value_refs);
         let done: RcBlock<dyn Fn(*mut AnyObject, *mut NSError)> = RcBlock::new(move |result: *mut AnyObject, error: *mut NSError| {
-            // WebKit's error can carry what the page threw; it is neither read nor kept.
-            let answer = if error.is_null() { string_of(result).ok_or(Failure::BrowserError) } else { Err(Failure::BrowserError) };
+            // WebKit's error can carry what the page threw; only its code is read, and nothing of it is kept.
+            // SAFETY: WebKit hands the completion handler a valid error or null.
+            let answer = match unsafe { error.as_ref() } {
+                None => string_of(result).ok_or(Failure::BrowserError),
+                Some(error) if error.code() == FRAME_GONE => Err(Failure::PageUnavailable),
+                Some(_) => Err(Failure::BrowserError),
+            };
             let _ = tx.send(answer);
         });
         // SAFETY: on the main thread, with live objects; the arguments are all NSStrings, as the method expects of a
@@ -290,7 +419,7 @@ mod mac {
             webview.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
                 &NSString::from_str(source),
                 Some(&arguments),
-                None,
+                target.as_deref(),
                 &world,
                 Some(&*done),
             );
@@ -333,9 +462,10 @@ mod hook {
     use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
     use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
     use objc2_web_kit::{
-        WKDownload, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-        WKNavigationResponsePolicy, WKWebView,
+        WKDownload, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
+        WKNavigationResponse, WKNavigationResponsePolicy, WKWebView,
     };
+    use std::cell::RefCell;
     use std::ffi::c_void;
     use std::sync::Arc;
     use tauri::Url;
@@ -343,6 +473,10 @@ mod hook {
     pub struct Ivars {
         guard: Arc<Guard>,
         wry: Weak<ProtocolObject<dyn WKNavigationDelegate>>,
+        /// The frames the guard let load, newest last, each with an id of the hook's own, so a script can later be run
+        /// in one of them (a sign-in form inside a frame). WebKit's frame info names its frame for as long as the frame
+        /// is in the page, through its own navigations too; a frame navigating again is kept again, under a new id.
+        frames: RefCell<super::FrameRegistry<Retained<WKFrameInfo>>>,
     }
 
     define_class!(
@@ -361,7 +495,7 @@ mod hook {
             #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
             fn decide(&self, webview: &WKWebView, action: &WKNavigationAction, handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
                 // SAFETY: WebKit hands the method a live navigation action.
-                let (address, navigating) = unsafe { what(action) };
+                let (address, navigating, frame) = unsafe { what(action) };
                 let guard = &self.ivars().guard;
                 let allowed = match address.as_deref().map(Url::parse) {
                     Some(Ok(url)) => guard.decide_for(&url, navigating),
@@ -370,6 +504,10 @@ mod hook {
                         false
                     }
                 };
+                // Only a frame the guard let load is kept: a refused one stays empty, and nothing is ever run in it.
+                if let (true, Some(frame)) = (allowed, frame) {
+                    self.keep(frame);
+                }
                 match self.wry(sel!(webView:decidePolicyForNavigationAction:decisionHandler:)) {
                     // SAFETY: wry's delegate takes this message (just asked), with what WebKit handed the hook.
                     Some(wry) if allowed => unsafe { wry.webView_decidePolicyForNavigationAction_decisionHandler(webview, action, handler) },
@@ -430,7 +568,7 @@ mod hook {
 
     impl Hook {
         fn new(mtm: MainThreadMarker, guard: Arc<Guard>, wry: &ProtocolObject<dyn WKNavigationDelegate>) -> Retained<Self> {
-            let this = mtm.alloc::<Hook>().set_ivars(Ivars { guard, wry: Weak::new(wry) });
+            let this = mtm.alloc::<Hook>().set_ivars(Ivars { guard, wry: Weak::new(wry), frames: RefCell::new(super::FrameRegistry::new()) });
             // SAFETY: NSObject's init, on a hook whose ivars are set.
             unsafe { msg_send![super(this), init] }
         }
@@ -439,22 +577,56 @@ mod hook {
         fn wry(&self, selector: Sel) -> Option<Retained<ProtocolObject<dyn WKNavigationDelegate>>> {
             self.ivars().wry.load().filter(|wry| wry.respondsToSelector(selector))
         }
+
+        fn keep(&self, frame: Retained<WKFrameInfo>) {
+            self.ivars().frames.borrow_mut().keep(frame);
+        }
     }
 
-    /// The address a navigation is for, and whether it is for the page or one of its frames. A navigation with no
-    /// target frame would open a new window, which counts as the page.
+    /// The address a navigation is for, whether it is for the page or one of its frames, and the frame when it is one
+    /// of its frames. A navigation with no target frame would open a new window, which counts as the page.
     ///
     /// SAFETY: `action` is a live navigation action, as WebKit hands one to the delegate.
-    unsafe fn what(action: &WKNavigationAction) -> (Option<String>, Navigating) {
+    unsafe fn what(action: &WKNavigationAction) -> (Option<String>, Navigating, Option<Retained<WKFrameInfo>>) {
         // SAFETY: the caller's promise.
-        let navigating = match unsafe { action.targetFrame() } {
+        let (navigating, frame) = match unsafe { action.targetFrame() } {
             // SAFETY: a frame info WebKit answered.
-            Some(frame) if !unsafe { frame.isMainFrame() } => Navigating::Frame,
-            _ => Navigating::Page,
+            Some(frame) if !unsafe { frame.isMainFrame() } => (Navigating::Frame, Some(frame)),
+            _ => (Navigating::Page, None),
         };
         // SAFETY: the caller's promise.
         let request = unsafe { action.request() };
-        (request.URL().and_then(|url| url.absoluteString()).map(|address| address.to_string()), navigating)
+        (request.URL().and_then(|url| url.absoluteString()).map(|address| address.to_string()), navigating, frame)
+    }
+
+    /// The hook on `webview`, if one was put there.
+    ///
+    /// SAFETY: on the main thread, with `webview` a live WKWebView.
+    unsafe fn hook_of<'a>(webview: *mut c_void) -> Option<&'a Hook> {
+        if webview.is_null() {
+            return None;
+        }
+        let key = &KEY as *const u8 as *const c_void;
+        // SAFETY: a live object, and a key only this module uses, under which only a Hook is ever kept; the webview keeps
+        // it alive for as long as the webview lives.
+        unsafe { (objc2::ffi::objc_getAssociatedObject(webview as *mut AnyObject, key) as *const Hook).as_ref() }
+    }
+
+    /// The ids of the frames the hook keeps, oldest first; none when there is no hook (it could not be put in place).
+    ///
+    /// SAFETY: on the main thread, with `webview` a live WKWebView (Tauri's `PlatformWebview::inner`).
+    pub unsafe fn frame_ids(webview: *mut c_void) -> Vec<u64> {
+        // SAFETY: the caller's promise.
+        unsafe { hook_of(webview) }.map(|hook| hook.ivars().frames.borrow().ids()).unwrap_or_default()
+    }
+
+    /// The frame the hook keeps as `id`, or why it does not.
+    ///
+    /// SAFETY: as for `frame_ids`.
+    pub unsafe fn frame(webview: *mut c_void, id: u64) -> super::Lookup<Retained<WKFrameInfo>> {
+        // SAFETY: the caller's promise.
+        let Some(hook) = (unsafe { hook_of(webview) }) else { return super::Lookup::Unknown };
+        hook.ivars().frames.borrow().lookup(id)
     }
 
     /// Where the hook is kept on its webview: the address of this byte, which nothing else uses.
@@ -486,5 +658,30 @@ mod hook {
                 objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*hook)));
         }
+    }
+}
+
+#[cfg(test)]
+mod frame_registry_tests {
+    use super::{FrameRegistry, Lookup};
+
+    #[test]
+    fn a_frame_let_go_of_for_room_is_evicted_not_unknown() {
+        let mut registry = FrameRegistry::new();
+        let first = registry.keep("sign-in");
+        for _ in 0..FrameRegistry::<&str>::MAX_FRAMES {
+            registry.keep("other");
+        }
+        assert_eq!(registry.lookup(first), Lookup::Evicted);
+        assert_eq!(registry.lookup(first + 1000), Lookup::Unknown);
+        assert_eq!(registry.lookup(0), Lookup::Unknown);
+        assert_eq!(registry.ids().len(), FrameRegistry::<&str>::MAX_FRAMES);
+    }
+
+    #[test]
+    fn a_kept_frame_is_found() {
+        let mut registry = FrameRegistry::new();
+        let id = registry.keep("sign-in");
+        assert_eq!(registry.lookup(id), Lookup::Found("sign-in"));
     }
 }

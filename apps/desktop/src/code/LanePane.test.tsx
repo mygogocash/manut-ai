@@ -105,7 +105,12 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(drawn);
   if (!isValidElement(node)) return [];
   const el = node as ReactElement<Record<string, unknown>>;
-  if (typeof el.type === "object" && "type" in el.type) return drawn((el.type as { type: (props: unknown) => ReactNode }).type(el.props));
+  if (typeof el.type === "object" && "type" in el.type) {
+    const inner = (el.type as { type: (props: unknown) => ReactNode }).type;
+    // Every kit button is drawn inside one memo component that holds the `useId` of its reason (packages/ui-kit, `Reasoned`). It is
+    // passed over to the button in its children, as a Fragment is, since a hook cannot be called outside a render.
+    return drawn(inner.name === "Reasoned" ? (el.props.children as ReactNode) : inner(el.props));
+  }
   if (typeof el.type === "function") return drawn((el.type as (props: unknown) => ReactNode)(el.props));
   return [...(typeof el.type === "string" ? [el] : []), ...drawn(el.props.children as ReactNode)];
 }
@@ -299,7 +304,9 @@ describe("Diff", () => {
 describe("Preview", () => {
   const preview = (over: Partial<LanePaneProps> = {}) => props({ view: "preview", ...over });
   const withRun = (r: Partial<PreviewRun>, over: Partial<PreviewRecord> = {}) => preview({ preview: previewOf({ record: record({ run: run(r), ...over }) }) });
-  const press = (p: LanePaneProps, id: string) => (byId(p, id)[0].props.onClick as () => void)();
+  // a press is handed the click as React hands it: the kit's button, held while it works, turns that click away with it
+  const click = { preventDefault: () => undefined };
+  const press = (p: LanePaneProps, id: string) => (byId(p, id)[0].props.onClick as (e: typeof click) => void)(click);
   const ids = (p: LanePaneProps) => drawn(LanePaneView(p)).map((e) => e.props["data-testid"]).filter(Boolean);
 
   it("names the exact command before anything runs, with Start, which is what starts it", () => {
@@ -450,7 +457,12 @@ describe("Preview", () => {
     const p = withRun({ phase: "stopping", id: 3 });
     const stop = byId(p, "lane-preview-stop")[0];
     expect(stop.props["aria-busy"]).toBe(true);
-    expect(stop.props.children).toBe("Stopping");
+    // still focusable, so the keyboard is not thrown out of the place it was in, and unavailable to assistive technology
+    expect(stop.props["aria-disabled"]).toBe(true);
+    expect(stop.props.disabled).toBeUndefined();
+    // the kit's button holds both of its faces and shows the one that is not hidden: the verb, as the hand-built one said it
+    const shown = drawn(stop.props.children as ReactNode).filter((e) => e.props.className === "k-face" && e.props["aria-hidden"] === undefined);
+    expect(shown.map((f) => renderToString(f).replace(/<[^>]*>/g, ""))).toEqual(["Stopping"]);
     press(p, "lane-preview-stop");
     expect(p.preview.onStop).not.toHaveBeenCalled();
     expect(byId(p, "lane-preview-start")).toHaveLength(0);

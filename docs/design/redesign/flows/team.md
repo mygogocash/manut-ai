@@ -248,7 +248,7 @@ Pull requests that built today's version: #398 #426. Drawn on: P8, C14.
 - A paused team for over 24h reminds you once, quietly, on the Manut page.
 - Coding sessions on a machine pause at their next question.
 
-**Keyboard and screen reader:** The banner is a status region; “Everyone is paused” is announced once. Resume is the first focusable thing on every page while paused.
+**Keyboard and screen reader:** The banner is a status region; “Everyone is paused” is announced once. Resume is the first focusable thing on every page while paused: first in the page itself, after the side menu, which is the same on every page and comes before any page in the keyboard's order (item 327, 5 Dec 2026).
 
 **Desktop and phone:** Same on the phone; the banner can't be dismissed.
 

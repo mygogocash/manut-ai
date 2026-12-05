@@ -7,7 +7,18 @@ import { describe, expect, it } from "vitest";
 import { parseCss } from "./cssRules";
 
 const SRC = join(__dirname, "..");
-const files = (readdirSync(SRC, { recursive: true }) as string[]).filter((f) => f.endsWith(".css")).map((f) => f.split("\\").join("/")).sort();
+/** The kit's controls (packages/ui-kit/controls.css, item 321) are drawn in the desktop at its text size, so they keep
+ *  the rule as one of its own stylesheets do, read under this name. */
+const KIT_CONTROLS = "@manut/ui-kit/controls.css";
+const PATHS = new Map<string, string>([
+  ...(readdirSync(SRC, { recursive: true }) as string[])
+    .filter((f) => f.endsWith(".css"))
+    .map((f) => f.split("\\").join("/"))
+    .map((f): [string, string] => [f, join(SRC, f)]),
+  [KIT_CONTROLS, join(SRC, "..", "..", "..", "packages", "ui-kit", "controls.css")],
+]);
+const files = [...PATHS.keys()].sort();
+const sheet = (f: string) => readFileSync(PATHS.get(f)!, "utf8");
 const TOKENS = readFileSync(join(SRC, "theme/tokens.css"), "utf8");
 
 /** Stylesheets whose text is not read at the person's text size, and why. */
@@ -22,7 +33,7 @@ function literals(): string[] {
   const out: string[] = [];
   for (const f of files) {
     if (f === "theme/tokens.css" || FIXED[f]) continue;
-    for (const r of parseCss(readFileSync(join(SRC, f), "utf8")).rules) {
+    for (const r of parseCss(sheet(f)).rules) {
       for (const d of r.decls) {
         const m = d.prop === "font-size" ? /^([\d.]+)px$/.exec(d.value.trim()) : d.prop === "font" ? /(?:^|\s)([\d.]+)px(?:\/|\s|$)/.exec(d.value) : null;
         if (m && IN_SCALE(Number(m[1]))) out.push(`${f}: ${r.selector} { ${d.prop}: ${d.value} }`);
@@ -36,6 +47,7 @@ describe("the type scale", () => {
   it("reads the stylesheets it holds to the rule", () => {
     expect(files.length).toBeGreaterThan(40);
     expect(files).toContain("chat/chat.css");
+    expect(files).toContain(KIT_CONTROLS);
   });
 
   it("is used by every stylesheet: no literal size between 9px and 17px", () => {
@@ -44,7 +56,7 @@ describe("the type scale", () => {
 
   it("defines every step the stylesheets use, at its medium size times --ui-scale", () => {
     const used = new Set<string>();
-    for (const f of files) for (const m of readFileSync(join(SRC, f), "utf8").matchAll(/var\((--fs-\d+(?:-\d)?)\)/g)) used.add(m[1]!);
+    for (const f of files) for (const m of sheet(f).matchAll(/var\((--fs-\d+(?:-\d)?)\)/g)) used.add(m[1]!);
     expect(used.size).toBeGreaterThan(10);
     for (const name of used) {
       const px = name.slice(5).replace("-", ".");
