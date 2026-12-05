@@ -112,7 +112,7 @@ export function ReportView(p: ReportViewProps) {
   const none = p.agents.length === 0;
   return (
     <div className="st-page rp" data-testid="report-page">
-      <div className="st-gh st-gh0">{t("set.report")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.report")}</div>
       <p className="rp-lead">{t("rp.lead")}</p>
       <div className="st-gh">
         <span>{t("rp.what")}</span>

@@ -15,7 +15,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen, settingsFromMenu } from "./start";
+import { chatOpen, leaveSettings, settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
@@ -364,22 +364,26 @@ test.describe("on the mock bridge, with Kami at work", () => {
     // the one face move on the page is the work bob, looping while the work lasts; the faces at rest stand still
     await expect.poll(() => moves(page)).toEqual([{ name: "mf-type", iterations: Infinity, ms: 1000 }]);
 
-    // Faces move off (Settings › General › Appearance): the face stands on its still drawing, the laptop still there
+    // Faces move off (Settings › Appearance): the face stands on its still drawing, the laptop still there. Settings is one window over
+    // the app (item 326), so the menu is reached again by closing it, as a person does, and the switch says Saved by its own row.
     await settingsFromMenu(page);
-    await page.getByTestId("settings-nav-general").click();
+    await page.getByTestId("settings-nav-appearance").click();
     const sw = page.getByTestId("faces-move");
     await expect(sw).toHaveAttribute("aria-checked", "true");
     await sw.click();
     await expect(sw).toHaveAttribute("aria-checked", "false");
+    await expect(sw.locator("xpath=ancestor::div[contains(@class,'st-row')][1]").getByTestId("row-save")).toHaveText("Saved");
     await expect(page.locator("html")).toHaveAttribute("data-faces", "still");
+    await leaveSettings(page);
     await page.getByTestId("menu-team").click();
     await expect(kami.locator("svg.mf")).toHaveAttribute("data-s", "work");
     await expect.poll(() => moves(page)).toEqual([]);
 
     // back on, it moves again
     await settingsFromMenu(page);
-    await page.getByTestId("settings-nav-general").click();
+    await page.getByTestId("settings-nav-appearance").click();
     await page.getByTestId("faces-move").click();
+    await leaveSettings(page);
     await page.getByTestId("menu-team").click();
     await expect.poll(() => moves(page)).toEqual([{ name: "mf-type", iterations: Infinity, ms: 1000 }]);
 
@@ -387,7 +391,7 @@ test.describe("on the mock bridge, with Kami at work", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect.poll(() => moves(page)).toEqual([]);
     await settingsFromMenu(page);
-    await page.getByTestId("settings-nav-general").click();
+    await page.getByTestId("settings-nav-appearance").click();
     await expect(page.getByTestId("faces-move")).toHaveAttribute("aria-checked", "false");
     await expect(page.getByTestId("faces-move")).toBeDisabled();
     await expect(page.getByTestId("faces-hint")).toHaveText("Off while your computer is set to reduce motion");
@@ -399,7 +403,7 @@ test.describe("on the mock bridge, with Kami at work", () => {
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-faces", "still");
     await settingsFromMenu(page);
-    await page.getByTestId("settings-nav-general").click();
+    await page.getByTestId("settings-nav-appearance").click();
     await expect(page.getByTestId("faces-move")).toHaveAttribute("aria-checked", "false");
   });
 });
