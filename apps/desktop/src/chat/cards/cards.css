@@ -55,6 +55,14 @@
 /* The exact action, in the kit's quiet panel (.codeb), wrapped and never cut sideways. A long one scrolls inside it; its
    height leaves the same 148px of text in view as the card's 160px box did before the kit's padding (decisions,
    24 Nov 2026: every other request keeps its words and its scroll box). */
+/* A browser write's sentence is the person's own words, not a command (item 306): the reading face at 15px on the same ground,
+   with a rule at its left, as a quote. A real command, with no `.whole`, stays mono above. */
+.card-cmd.whole {
+  font-family: var(--font-read);
+  font-size: var(--fs-15);
+  line-height: 1.55;
+  border-left: 3px solid var(--line-strong);
+}
 .card-cmd {
   margin: 0;
   padding: 12px 14px;
@@ -325,16 +333,17 @@
 }
 .iv-chip {
   position: relative;
-  min-height: 34px;
-  padding: 6px 12px;
+  /* Item 306: a borderless 40px row that fills on hover, as ChatGPT's and Claude's choice lists do; the card's own ground shows
+     through, and the picked row keeps the fill. */
+  min-height: 40px;
+  padding: 9px 12px;
   border-radius: var(--rad);
   font-size: var(--fs-14);
   font-weight: 400;
   line-height: 1.45;
   text-align: left;
   color: var(--ink);
-  background: var(--aui-surface);
-  box-shadow: inset 0 0 0 1px var(--line);
+  background: transparent;
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -349,6 +358,14 @@
   line-height: 20px;
   font-variant-numeric: tabular-nums;
   text-align: center;
+  /* the key is a shortcut, not a label: shown when the row is pointed at, focused or picked, its room always kept so
+     nothing moves (item 306) */
+  opacity: 0;
+}
+.iv-chip:hover .iv-num,
+.iv-chip:focus-visible .iv-num,
+.iv-chip.on .iv-num {
+  opacity: 1;
 }
 .iv-body {
   display: flex;
@@ -358,7 +375,7 @@
   overflow-wrap: anywhere;
 }
 .iv-title {
-  font-weight: 500;
+  font-weight: 400;
 }
 .iv-desc {
   color: var(--aui-muted);
@@ -384,7 +401,6 @@
 }
 .iv-chip.on {
   background: var(--hov);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
   color: var(--ink);
 }
 .iv-chip:disabled {
