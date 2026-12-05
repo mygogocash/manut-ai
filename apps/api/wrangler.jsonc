@@ -107,6 +107,12 @@
   // not_configured. Its limiter, CHAT_LIMITER, is bound everywhere and counts
   // every call under /v1/chat/ per source address before the owner's session is
   // read, even while the switch is off, since the reads stay open.
+  // Buddy's hosted free allowance (docs/pilot-api.md, "Buddy's hosted allowance
+  // (item 304)") is built and off: GET /v1/buddy/hosted answers on:false and
+  // POST /v1/buddy/hosted/chat answers 404 not_enabled, touching nothing, until
+  // the var BUDDY_HOSTED is "on" and ANTHROPIC_API_KEY is set. No environment
+  // sets it: the allowance's size and the prices are the owner's call, and
+  // BUDDY_FREE_ALLOWANCE_SATANG (digits, satang a shop a month) is 0 until set.
   // Stripe payment links for the ฿499 subscription (docs/pilot-api.md,
   // "Stripe payment links") are built and off: the operator's
   // subscription-checkouts route answers feature_disabled, and Stripe's webhook
