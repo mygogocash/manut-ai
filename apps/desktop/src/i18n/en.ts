@@ -190,6 +190,7 @@ import { voice } from "./en/voice";
 import { watch } from "./en/watch";
 import { wf } from "./en/wf";
 import { wfform } from "./en/wfform";
+import { wfstep } from "./en/wfstep";
 import { win } from "./en/win";
 import { worktrees } from "./en/worktrees";
 import { zone } from "./en/zone";
@@ -384,6 +385,7 @@ export const en = {
   ...watch,
   ...wf,
   ...wfform,
+  ...wfstep,
   ...win,
   ...worktrees,
   ...zone,
