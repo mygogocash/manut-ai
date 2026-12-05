@@ -1056,7 +1056,7 @@ describe("a run that survives a restart (item 272)", () => {
     t.wf.setOn(false);
     t.wf.setOn(true);
     expect(JSON.parse(t.storage.get("manut.workflows.runs")!)[0]).toMatchObject({ stop: "off" });
-    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
     await t2.settle();
     expect(t2.sent).toEqual([]);
     expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "off", reached: 2, done: 1 });
@@ -1071,7 +1071,7 @@ describe("a run that survives a restart (item 272)", () => {
       keep(k, v);
     };
     t.wf.stopAfterStep("nightly.json");
-    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
     await t2.settle();
     expect(t2.sent).toEqual([]);
     expect(t2.runs()[0]).toMatchObject({ state: "stopped" });
@@ -1084,7 +1084,7 @@ describe("a run that survives a restart (item 272)", () => {
       throw new Error("quota");
     };
     t.wf.stopAfterStep("nightly.json");
-    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
     await t2.settle();
     expect(t2.sent).toEqual([]);
     expect(t2.runs().filter((r) => r.state === "running")).toEqual([]);
@@ -1107,7 +1107,7 @@ describe("a run that survives a restart (item 272)", () => {
   it("does not send a step of a file that changed while the project was checked, as Go on presses it", async () => {
     let during = () => {};
     const { t, sid } = await closedInStep2(true);
-    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)], onProject: () => during() });
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)], onProject: () => during() });
     await t2.settle();
     expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
     const id = t2.runs()[0].id;
@@ -1162,7 +1162,7 @@ describe("a run that survives a restart (item 272)", () => {
 
   it("never sends again a step in flight in a lane the terminal helper kept, whose turn is not running now (item 272b)", async () => {
     const { t, sid } = await closedInStep2();
-    const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid, { daemonKept: true })] });
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid, { daemonKept: true })] });
     await t2.settle();
     // the helper may have let the step finish, or ask, while the app was closed, and the run did not hear it
     expect(t2.sent).toEqual([]);
@@ -1173,7 +1173,7 @@ describe("a run that survives a restart (item 272)", () => {
   describe("Go on from the next step (item 272b)", () => {
     it("goes on from the step after the one that asked, which is never sent again", async () => {
       const { t, sid } = await closedInStep2(true);
-      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
       await t2.settle();
       expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
       const id = t2.runs()[0].id;
@@ -1191,7 +1191,7 @@ describe("a run that survives a restart (item 272)", () => {
 
     it("goes on after a run whose step was not known to have ended in a kept lane", async () => {
       const { t, sid } = await closedInStep2();
-      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid, { daemonKept: true })] });
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid, { daemonKept: true })] });
       await t2.settle();
       expect(t2.runs()[0]).toMatchObject({ why: "resume_unsure" });
       expect(await t2.wf.goOnFrom("nightly.json", t2.runs()[0].id)).toBe(true);
@@ -1202,7 +1202,7 @@ describe("a run that survives a restart (item 272)", () => {
 
     it("is checked again like a run: a file changed meanwhile ends it, sending nothing", async () => {
       const { t, sid } = await closedInStep2(true);
-      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
       await t2.settle();
       t2.files[0] = { name: "nightly.json", text: text({ steps: ["Run the tests.", "Push to main.", "x"] }) };
       expect(await t2.wf.goOnFrom("nightly.json", t2.runs()[0].id)).toBe(true);
@@ -1213,7 +1213,7 @@ describe("a run that survives a restart (item 272)", () => {
 
     it("is refused for a run that did not stop for this, while Workflows is off, or for a run not the page's", async () => {
       const { t, sid } = await closedInStep2(true);
-      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
       await t2.settle();
       const id = t2.runs()[0].id;
       expect(await t2.wf.goOnFrom("nightly.json", "nope")).toBe(false);
@@ -1223,14 +1223,14 @@ describe("a run that survives a restart (item 272)", () => {
       t2.wf.setOn(true);
       // a run the person stopped is theirs: nothing goes on from it
       t2.storage.set("manut.workflows.runs", JSON.stringify(t2.runs().map((r) => ({ ...r, why: "person" }))));
-      const t3 = await setup({ storage: t2.storage, restore: [laneSaved(t, sid)] });
+      const t3 = await setup({ storage: t2.storage, shellAllowed: t2.shell.allowed, restore: [laneSaved(t, sid)] });
       expect(await t3.wf.goOnFrom("nightly.json", id)).toBe(false);
       expect(t3.sent).toEqual([]);
     });
 
     it("sends nothing and leaves the stopped record when the continuation could not be saved", async () => {
       const { t, sid } = await closedInStep2(true);
-      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
       await t2.settle();
       const id = t2.runs()[0].id;
       const ls = (globalThis as unknown as { localStorage: { setItem: () => void } }).localStorage;
@@ -1245,7 +1245,7 @@ describe("a run that survives a restart (item 272)", () => {
 
     it("is refused while the folder cannot be read, and the record stays for another try", async () => {
       const { t, sid } = await closedInStep2(true);
-      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
       await t2.settle();
       const id = t2.runs()[0].id;
       t2.failRead(true);
@@ -1258,7 +1258,7 @@ describe("a run that survives a restart (item 272)", () => {
 
     it("is refused for a workflow whose text is no longer the run's, leaving the record as it was", async () => {
       const { t, sid } = await closedInStep2(true);
-      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)] });
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
       await t2.settle();
       const id = t2.runs()[0].id;
       t2.files[0] = { name: "nightly.json", text: text({ steps: ["Run the tests.", "Fix what fails.", "Run them again.", "x"] }) };
@@ -1271,7 +1271,7 @@ describe("a run that survives a restart (item 272)", () => {
     it("does not send a step when the person withdrew the allowance while the project was checked", async () => {
       let during = () => {};
       const { t, sid } = await closedInStep2(true);
-      const t2 = await setup({ storage: t.storage, restore: [laneSaved(t, sid)], onProject: () => during() });
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)], onProject: () => during() });
       await t2.settle();
       during = () => t2.wf.disallow("nightly.json");
       expect(await t2.wf.goOnFrom("nightly.json", t2.runs()[0].id)).toBe(true);
