@@ -678,13 +678,32 @@ pub fn codex_has_login(help: &str) -> bool {
 // Finding the CLIs (a Dock-started app has PATH=/usr/bin:/bin)
 // ---------------------------------------------------------------------------------------------
 
+/// Whether a `PATH` entry names a folder outright: a leading `/` on Unix; on Windows a drive letter and a separator, or a
+/// leading `\` (a UNC share or a rooted path).
+fn entry_is_absolute(entry: &str, os: Os) -> bool {
+    match os {
+        Os::Unix => entry.starts_with('/'),
+        Os::Windows => {
+            let b = entry.as_bytes();
+            entry.starts_with('\\') || (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
+        }
+    }
+}
+
 /// PATH first, then the folders CLI installers use: `~/.local/bin` (Claude Code), Homebrew, npm/pnpm/bun/
 /// cargo/volta globals, then on macOS the CLI folders inside app bundles (the ChatGPT app's Codex); on Windows
 /// the npm and WinGet folders.
 pub fn search_dirs<E: Fn(&str) -> Option<String>>(env: &E, os: Os) -> Vec<PathBuf> {
     let sep = if os == Os::Windows { ';' } else { ':' };
-    let mut dirs: Vec<PathBuf> =
-        env("PATH").unwrap_or_default().split(sep).filter(|s| !s.is_empty()).map(PathBuf::from).collect();
+    // A relative entry (`.`, `bin`) is read against whichever folder the app was started in, so a program found through it
+    // would be a file of that folder: it is dropped here, for every caller, and never searched. The test is by `os` and not
+    // `Path::is_absolute`, which reads a Windows path on a Unix host as relative.
+    let mut dirs: Vec<PathBuf> = env("PATH")
+        .unwrap_or_default()
+        .split(sep)
+        .filter(|s| !s.is_empty() && entry_is_absolute(s, os))
+        .map(PathBuf::from)
+        .collect();
     match os {
         Os::Unix => {
             if let Some(home) = env("HOME").filter(|h| !h.is_empty()) {
@@ -1570,6 +1589,27 @@ mod tests {
         let wdirs = search_dirs(&wenv, Os::Windows);
         let shim = Path::new(r"C:\Users\k\AppData\Roaming").join("npm").join("codex.cmd");
         assert_eq!(resolve("codex", &wdirs, |p| p == shim, Os::Windows), Some(shim.clone()));
+    }
+
+    #[test]
+    fn a_relative_path_entry_never_picks_a_program_from_the_current_folder() {
+        let env = |k: &str| match k {
+            "PATH" => Some(".:bin:../up:/usr/bin".to_string()),
+            _ => None,
+        };
+        let dirs = search_dirs(&env, Os::Unix);
+        assert_eq!(dirs[0], PathBuf::from("/usr/bin"));
+        assert!(dirs.iter().all(|d| d.starts_with("/")));
+        let planted = PathBuf::from("bin/code");
+        assert_eq!(resolve("code", &dirs, |p| p == planted, Os::Unix), None);
+        let wenv = |k: &str| match k {
+            "PATH" => Some(r".;tools;C:\Windows;\\share\bin".to_string()),
+            _ => None,
+        };
+        let wdirs = search_dirs(&wenv, Os::Windows);
+        assert_eq!(wdirs[0], PathBuf::from(r"C:\Windows"));
+        assert_eq!(wdirs[1], PathBuf::from(r"\\share\bin"));
+        assert!(!wdirs.contains(&PathBuf::from(".")) && !wdirs.contains(&PathBuf::from("tools")));
     }
 
     #[test]
