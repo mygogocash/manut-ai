@@ -200,7 +200,7 @@ export function McpSkillsView(p: McpSkillsViewProps) {
   const { list } = p;
   return (
     <div className="st-page" data-testid="mcp-page">
-      <div className="st-gh st-gh0">{t("set.mcp")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.mcp")}</div>
       <div className="st-note">{t("mcp.intro")}</div>
       {p.appServers}
       {list === null ? (
