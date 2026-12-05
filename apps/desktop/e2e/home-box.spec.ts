@@ -336,10 +336,20 @@ test.describe("Home's box is the chat's own", () => {
     await expect(box(page).getByTestId("composer-too-long")).toBeVisible();
     await expect(box(page).getByTestId("composer-as-file")).toBeVisible();
     await expect(box(page).getByTestId("composer-left-out")).toHaveCount(0);
+    // its draft holds 20,000 characters, and what was typed has its room first: the words give way, not the person's
+    await expect.poll(() => homeDraft(page)).toMatch(/^a{19986}\n\nSummarise it$/);
     // the next edit keeps them: the box writes what it holds as its draft, and does not write what it read when it opened over them
     await homeAsk(page).press("Backspace");
     await expect(homeAsk(page)).toHaveValue(/^a{20001}\n\nSummarise i$/);
-    await expect.poll(async () => (await homeDraft(page)).length).toBe(20_000);
+    await expect.poll(() => homeDraft(page)).toMatch(/^a{19987}\n\nSummarise i$/);
+    // left: Home keeps what its box held in Drafts, and what it keeps is that draft, what was typed first and the words that fit
+    await openChat(page, "nam", "Nam");
+    await expect(box(page)).toHaveCount(0);
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue(/^a{19987}\n\nSummarise i$/);
   });
 
   test("a paste past the limit that a Home box opened again took while the send was on its way is kept whole when the file's words come to it", async ({ page }) => {
@@ -358,7 +368,36 @@ test.describe("Home's box is the chat's own", () => {
     await release(page, "newThread");
     // the words are put in front of it, and none of its 30,000 is cut to a draft's size
     await expect(homeAsk(page)).toHaveValue(/^a{20001}\n\nb{30000}$/);
-    await expect.poll(async () => (await homeDraft(page)).length).toBe(20_000);
+    // the draft is a box's first 20,000 characters of what was typed, which the 30,000 fill alone: the words give way to all of them
+    await expect.poll(() => homeDraft(page)).toBe("b".repeat(20_000));
+  });
+
+  test("a box handed the file's words that holds a file of its own as well keeps what was typed first when it is left", async ({ page }) => {
+    await pickMode(page, "make");
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    await hold(page, "newThread", "refuse");
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    await openChat(page, "nam", "Nam");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    // a file of its own, made of words past the limit, and a few words typed after it
+    await homeAsk(page).fill("b".repeat(20_001));
+    await box(page).getByTestId("composer-as-file").click();
+    await expect(homeAsk(page)).toHaveValue("");
+    await homeAsk(page).fill("Hi");
+    await release(page, "newThread");
+    await expect(homeAsk(page)).toHaveValue(/^a{20001}\n\nHi$/);
+    // left with that file in it: the words that came back, then the file's, give way together to what was typed, and Home keeps the
+    // draft that makes in Drafts
+    await openChat(page, "nam", "Nam");
+    await expect(box(page)).toHaveCount(0);
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue(/^a{19996}\n\nHi$/);
   });
 
   test("a Chat send whose picture cannot be attached opens no chat: Home keeps the words and the picture with the reason, until the same Send goes", async ({ page }) => {

@@ -33,7 +33,7 @@ import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
 import { lengthOf, refusesInsert, wordsAsFile } from "./length";
 import { listenInBox } from "./boxNotes";
-import { handWords, listenForWords } from "./boxWords";
+import { frontAfter, handWords, leaveWords, listenForWords, typedAfter } from "./boxWords";
 
 const MAX_H = 200;
 
@@ -210,7 +210,15 @@ export function Composer({
 }) {
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
-  useEffect(() => setDraft(bot.name, text), [bot.name, text]);
+  /** The words a failed send handed this box (`takeWords`), while they are still in front of its text. The box shows them and what was
+   *  typed whole, but the draft holds 20,000 characters, and what the person typed has its room first there (`putWordsBack`): the words
+   *  give way, as they do when a box is left with the file unsent. A box that was never handed words writes its text as it is. */
+  const front = useRef("");
+  useEffect(() => {
+    const typed = typedAfter(front.current, text);
+    if (typed === null) setDraft(bot.name, text);
+    else putWordsBack(bot.name, [front.current], typed);
+  }, [bot.name, text]);
   const [chips, setChips] = useState<Chip[]>([]);
   /** The toasts this box says (the design system's Toast: 4 seconds, held while the pointer or the focus is on one): "Already attached",
    *  and what the chat's answers say here, which is "Copied" (boxNotes.ts). */
@@ -631,11 +639,15 @@ export function Composer({
   // file. This box read its draft before they were in it and does not read it again, and what it holds may be longer than a draft is (a
   // paste past the limit is kept whole here), so they are not written under it as the draft. They go in front of what it holds, whole,
   // as a paste past the limit does, and the counter and the offer of a file say what is left to do. What it holds is what the person
-  // typed: mid-walk through earlier prompts that is the text typed before the walk, as leaving the chat keeps it.
+  // typed: mid-walk through earlier prompts that is the text typed before the walk, as leaving the chat keeps it. The box remembers
+  // them (`front`), so that the draft it writes keeps what was typed first and whole while the box shows everything.
   const takeWords = useRef<(words: readonly string[]) => void>(() => undefined);
   takeWords.current = (words) => {
+    const put = words.join("\n\n");
+    if (!put.trim()) return;
     const held = recall.current ? recall.current.draft : nowText.current;
-    edit([words.join("\n\n"), held].filter((w) => w.trim()).join("\n\n"));
+    front.current = frontAfter(front.current, held, put);
+    edit([put, held].filter((w) => w.trim()).join("\n\n"));
   };
   useEffect(() => listenForWords(bot.name, (words) => takeWords.current(words)), [bot.name]);
   const add = useCallback(
@@ -740,9 +752,10 @@ export function Composer({
         .map(([, words]) => words);
       asWords.current.clear();
       // leaving mid-walk through earlier prompts (promptHistory.ts) keeps the text typed before the walk as the draft, not the prompt on
-      // show; the same one write puts the files' words in front of it, so neither source is written over by the other
-      const typed = recall.current ? recall.current.draft : textNow.current;
-      if (kept.length) putWordsBack(bot.name, kept, typed);
+      // show; the same one write puts the files' words in front of it, so neither source is written over by the other. Words a failed
+      // send handed this box (`front`) are words too: they go before the files' and give way, as those do, to what was typed
+      const { words, typed } = leaveWords(front.current, recall.current ? recall.current.draft : textNow.current, kept);
+      if (words.length) putWordsBack(bot.name, words, typed);
       else if (recall.current) setDraft(bot.name, typed);
     },
     [bot.name],

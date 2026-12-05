@@ -1,6 +1,7 @@
-// Words handed to a chat's open box reach that box and no other, and nothing is taken when none is open.
+// Words handed to a chat's open box reach that box and no other, nothing is taken when none is open, and a box that holds them in front
+// of its text writes its draft from the two apart, so what the person typed keeps its room first.
 import { describe, expect, it } from "vitest";
-import { handWords, listenForWords } from "./boxWords";
+import { frontAfter, handWords, leaveWords, listenForWords, typedAfter } from "./boxWords";
 
 describe("words handed to a chat's open box", () => {
   it("reach the box open for that chat, and only that one", () => {
@@ -44,5 +45,63 @@ describe("words handed to a chat's open box", () => {
     expect(handWords("kami", ["words"])).toBe(true);
     expect(heard).toEqual([["words"]]);
     again();
+  });
+});
+
+describe("what was typed after the words in front of a box's text", () => {
+  it("is the rest of the text without the blank line the box put between them", () => {
+    expect(typedAfter("the words", "the words\n\nSummarise it")).toBe("Summarise it");
+    expect(typedAfter("the words", "the words  \n\n  Summarise it")).toBe("Summarise it");
+  });
+
+  it("is empty, not absent, when nothing was typed after them", () => {
+    expect(typedAfter("the words", "the words")).toBe("");
+  });
+
+  it("is absent when no words are in front, or the text no longer begins with them", () => {
+    expect(typedAfter("", "Summarise it")).toBeNull();
+    expect(typedAfter("the words", "Summarise it")).toBeNull();
+    // edited at the front, so they are the person's own now
+    expect(typedAfter("the words", "The words\n\nSummarise it")).toBeNull();
+    expect(typedAfter("the words", "")).toBeNull();
+  });
+});
+
+describe("the words in front of a box's text when more are put in front", () => {
+  it("are just those when none were in front before", () => {
+    expect(frontAfter("", "typed", "put")).toBe("put");
+  });
+
+  it("have the earlier ones behind them while the text still begins with those", () => {
+    expect(frontAfter("earlier", "earlier\n\ntyped", "put")).toBe("put\n\nearlier");
+    // and so the text they are in front of, `put` + blank line + held, begins with them
+    expect(`put\n\nearlier\n\ntyped`.startsWith(frontAfter("earlier", "earlier\n\ntyped", "put"))).toBe(true);
+  });
+
+  it("forget the earlier ones once the text has stopped beginning with them", () => {
+    expect(frontAfter("earlier", "Earlier\n\ntyped", "put")).toBe("put");
+    expect(frontAfter("earlier", "", "put")).toBe("put");
+  });
+});
+
+describe("what a box that is left puts back as its draft", () => {
+  it("is the words in front, then the files' words, with what was typed apart from both", () => {
+    expect(leaveWords("front", "front\n\nSummarise it", ["file one", "file two"])).toEqual({
+      words: ["front", "file one", "file two"],
+      typed: "Summarise it",
+    });
+  });
+
+  it("is the files' words alone, and the text whole, when no words are in front", () => {
+    expect(leaveWords("", "Summarise it", ["file one"])).toEqual({ words: ["file one"], typed: "Summarise it" });
+    expect(leaveWords("", "Summarise it", [])).toEqual({ words: [], typed: "Summarise it" });
+  });
+
+  it("takes the text as typed when the words in front were edited, so none of it is held back as words", () => {
+    expect(leaveWords("front", "Front\n\nSummarise it", ["file one"])).toEqual({ words: ["file one"], typed: "Front\n\nSummarise it" });
+  });
+
+  it("is the words in front alone when there are no files and nothing was typed", () => {
+    expect(leaveWords("front", "front", [])).toEqual({ words: ["front"], typed: "" });
   });
 });

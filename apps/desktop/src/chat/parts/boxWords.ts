@@ -26,3 +26,27 @@ export function handWords(key: string, words: readonly string[]): boolean {
   set.forEach((take) => take(words));
   return true;
 }
+
+// The box shows the handed words and what the person typed whole, but the draft it writes holds 20,000 characters, and what the person
+// typed has its room first there, as it has when a box is left with a file unsent (app/drafts.ts `putWordsBack`): the words give way,
+// not the person's. So the box remembers which words are in front of its text, and writes its draft from the two apart.
+
+/** What the person typed after the handed `words`, when `all`, the box's text, still begins with them; null when it does not (they were
+ *  edited, or the text is another's). The blank line the box put between them is not something the person typed. */
+export function typedAfter(words: string, all: string): string | null {
+  if (!words || !all.startsWith(words)) return null;
+  return all.slice(words.length).replace(/^\s+/, "");
+}
+
+/** The words in front of a box's text once `put` goes in front of `held`: words handed before, if `held` still begins with them, are
+ *  behind these and still in front of what was typed. */
+export function frontAfter(front: string, held: string, put: string): string {
+  return typedAfter(front, held) === null ? put : `${put}\n\n${front}`;
+}
+
+/** What a box that is left puts back as its chat's draft: the words in front of its text, if there are any (`front`, while `all` begins
+ *  with them), before the words of the files it still holds, all of them before what the person typed. */
+export function leaveWords(front: string, all: string, files: readonly string[]): { words: readonly string[]; typed: string } {
+  const typed = typedAfter(front, all);
+  return typed === null ? { words: files, typed: all } : { words: [front, ...files], typed };
+}
