@@ -928,7 +928,8 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | Customize › Connections: sign-ins and who may use them | done | `docs/browser-control.md` | `src/pages/ConnectionsPane.tsx` | 21, 40, 45; proposed 276 |  |
 | Delete the account in the app | done | `README.md:131` | `src/settings/DeleteAccount.tsx` | 124, 140 |  |
 | Offline cache, sealed at rest | done | `docs/runtime-adapter.md` | `src-tauri/src/shop_cache.rs`, `shop_cache_key.rs` | 60 |  |
-| Settings › People: helpers, invites, cover | done | `docs/people.md:229-286` | `src/pages/PeoplePane.tsx` | 32, 15 |  |
+| Settings › People: helpers, invites, cover | done | `docs/people.md`, "The People screen on the desktop" | `src/pages/PeoplePane.tsx` | 32, 15, 237k |  |
+| Settings › Security, and a helper's usual hours | done | `docs/people.md`, "Usual hours and the Security page" | `src/pages/SecurityPane.tsx`, `src/pages/PeoplePane.tsx` | 237k |  |
 | Several shops in one view, and the switcher | done | `docs/several-shops.md` | `src/runtime/http/shop.ts`, `src/i18n/en/shops.ts` | 7, 13 |  |
 | The connected desktop: the shop's work and the owner's everyday writes | done | `docs/runtime-adapter.md` | `src/runtime/http/host.ts` | 5, 20, 44, 52 |  |
 | This Mac as the shop's outpost | done | `docs/browser-control.md` | `src-tauri/src/outpost/`, `src/pages/OutpostPane.tsx` | 8b, 12, 19, 49, 56 | real-site writes wait on the owner's supervised trial (`officeExternalWrites`) |

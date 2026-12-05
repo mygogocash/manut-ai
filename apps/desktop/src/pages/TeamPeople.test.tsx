@@ -18,8 +18,8 @@ import { withoutTags } from "../withoutTags";
 const NOW = new Date(2026, 10, 24, 10, 0).getTime();
 const at = (month: number, day: number, hour = 0, minute = 0) => new Date(2026, month - 1, day, hour, minute).getTime() / 1000;
 
-const mint: ShopHelper = { id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: at(11, 2, 9), devices: 2, sees: { sales: true, chats: false } };
-const nid: ShopHelper = { id: "helper-nid", name: "Nid", identity: { kind: "email", address: "nid@example.com" }, joinedAt: at(11, 9, 9), devices: 1, sees: { sales: false, chats: true } };
+const mint: ShopHelper = { id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: at(11, 2, 9), devices: 2, hours: null, mayHours: false, sees: { sales: true, chats: false } };
+const nid: ShopHelper = { id: "helper-nid", name: "Nid", identity: { kind: "email", address: "nid@example.com" }, joinedAt: at(11, 9, 9), devices: 1, hours: null, mayHours: false, sees: { sales: false, chats: true } };
 const beam: ShopInvite = { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, state: "pending", createdAt: at(11, 24, 9, 20), expiresAt: at(12, 1, 9, 20), link: "https://dev.manut.xyz/join/token-beam" };
 const tum: ShopInvite = { id: "inv-tum", name: "Tum", identity: { kind: "email", address: "tum@example.com" }, state: "pending", createdAt: at(11, 22, 14, 5), expiresAt: at(11, 29, 14, 5), link: "https://dev.manut.xyz/join/token-tum" };
 const old: ShopInvite = { id: "inv-old", name: "Ice", identity: { kind: "email", address: "ice@example.com" }, state: "expired", createdAt: at(11, 10, 9), expiresAt: at(11, 17, 9), link: null };
@@ -41,6 +41,7 @@ const props = (over: Partial<PeopleProps> = {}): PeopleProps => ({
   onCover: () => {},
   onEndCover: () => {},
   onAccess: () => {},
+  onAllowHours: () => {},
   onRetry: () => {},
   ...over,
 });

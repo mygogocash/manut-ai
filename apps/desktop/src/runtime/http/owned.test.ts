@@ -36,6 +36,8 @@ import {
 } from "./testkit";
 
 const NOW = T0 + 600_000;
+/** What the fake API's clock says; a test moves it to cross an approval's expiry. */
+let served = NOW;
 const OWNER_A = shopToken(SHOP_A.id, "owner");
 
 /** Baan Mali's work: Nam's reply draft (done, ฿0.38), Pim's post being written now, Ton's summary that failed on the
@@ -74,7 +76,7 @@ async function opened(over: Partial<ShopWorkJson> = {}, list = [SHOP_A, SHOP_B],
       [SHOP_A.id]: [approvalJson({ id: "a-reply", taskId: "task-reply", createdAt: T0 + 100_000, detail: replyDetail("a-reply", "We open at nine.") })],
       [SHOP_B.id]: [approvalJson({ id: "b-reply", createdAt: T0 + 200_000, detail: replyDetail("b-reply", "Yes, we deliver.") })],
     },
-    () => NOW,
+    () => served,
     { [SHOP_A.id]: work(over), ...more },
   );
   const disk = memoryCacheStore();
@@ -95,6 +97,7 @@ const writes = (api: ReturnType<typeof fakeApi>) => api.calls.filter((c) => c.me
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   vi.setSystemTime(NOW);
+  served = NOW;
   setLang("en");
   // the kept read is sealed, and Node's Web Crypto finishes on its thread pool, which the fake clock never waits for
   useMicrotaskCrypto();
@@ -329,6 +332,20 @@ describe("choosing the team (item 237e)", () => {
     expect(after).toMatchObject({ members: ["nam", "pim"], templates: ["ton"] });
     // consumed: the same approval removes nothing again
     expect(await refusal(req("team.remove", { member: "ton", approval: approval.id }))).toMatchObject({ code: "not_found" });
+  });
+
+  it("refuses a removal whose approval passed its ten minutes, as the API does, and removes nobody", async () => {
+    const { api, req } = await opened();
+    const approval = await req("team.removal", { member: "pim" });
+    await req("team.removalDecision", { approval, approve: true });
+    served += 600_001;
+    expect(await refusal(req("team.remove", { member: "pim", approval: approval.id }))).toMatchObject({ code: "approval_expired" });
+    // the desktop stops it first; the fixture must answer the same if a stale client sent it anyway
+    const sent = await api.fetch(`${ORIGIN}/v1/team/remove`, { method: "POST", headers: { authorization: `Bearer ${OWNER_A}`, "content-type": "application/json" },
+      body: JSON.stringify({ member: "pim", approval: approval.id }) });
+    expect(sent.status).toBe(410);
+    expect(JSON.parse(await sent.text())).toEqual({ error: "approval_expired" });
+    expect(await req("team.state", {})).toMatchObject({ members: ["nam", "pim", "ton"] });
   });
 
   it("keeps the member on a no", async () => {

@@ -35,6 +35,7 @@ import { AvatarEditor, BotFacts, LookLink, NameEditor, PictureActions, placeName
 import { ShopSettings } from "../onboarding/ShopSettings";
 import { PeoplePage, peopleOffered } from "../pages/PeoplePane";
 import { ConsentPage, consentOffered } from "../pages/ConsentPane";
+import { SecurityPage, securityOffered } from "../pages/SecurityPane";
 import { AccountRows, DeleteAccountPage, DELETE_PAGE } from "./DeleteAccount";
 import { SignInGroup } from "./SignInPanel";
 import { setSuggestOn, useSuggestOn } from "../lib/suggest";
@@ -116,9 +117,11 @@ export default function Settings({ page }: SlotProps["settings"]) {
   const asked = pageOf(page);
   // Permission is the owner's: it is listed, and opens, only while the switcher shows a shop the person owns (ConsentPane.tsx).
   const consent = consentOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null);
-  // Which pages are the person's (window/groups.ts): Permission is the owner's and People is where the runtime has them, and a link to
+  // Security, each helper's devices, is the owner's too, listed and opened only at a shop the person owns (item 237k).
+  const security = securityOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null);
+  // Which pages are the person's (window/groups.ts): Permission and Security are the owner's and People is where the runtime has them, and a link to
   // a page that is not theirs opens General, as a page the list does not know always did.
-  const who: Viewer = { people: peopleOffered(), consent };
+  const who: Viewer = { people: peopleOffered(), consent, security };
   // A member's page is kept only while the member is there: a remembered or linked `bot:<name>` of one who was removed has no tab to mark and
   // no page of its own, so it opens General (mayOpen cannot say, as it does not know the members).
   const current = bot && mayOpen(`bot:${bot.name}`, who) ? `bot:${bot.name}` : asked.startsWith("bot:") ? "general" : asked === DELETE_PAGE || mayOpen(asked, who) ? asked : "general";
@@ -166,7 +169,7 @@ export default function Settings({ page }: SlotProps["settings"]) {
   // The page's name over it. Three pages and the team's members head themselves (their own title, and their picture and name), so the
   // window adds none there; Permission is named as the list names it.
   const own = current.startsWith("bot:") || current === "bots" || current === "people" || current === DELETE_PAGE;
-  const title = own ? null : current === "consent" ? t("consent.nav") : t(APP_PAGES.find((p) => p.id === current)?.label ?? "set.general");
+  const title = own ? null : current === "consent" ? t("consent.nav") : current === "security" ? t("people.sec.nav") : t(APP_PAGES.find((p) => p.id === current)?.label ?? "set.general");
   const shown = (id: string) => !found.active || !!found.counts[id];
   const count = (id: string) => found.active && <span className="st-count">{found.counts[id]}</span>;
   // The list (window/groups.ts): each group's pages the person is shown. While a search is on only the pages with a result stay, and the
@@ -195,6 +198,7 @@ export default function Settings({ page }: SlotProps["settings"]) {
       ];
     if (id === "people") return entry(id, <NavIcon name={LIST_ICON.people} />, t("set.people"));
     if (id === "consent") return entry(id, <NavIcon name={LIST_ICON.consent} />, t("consent.nav"));
+    if (id === "security") return entry(id, <NavIcon name={LIST_ICON.security} />, t("people.sec.nav"));
     const p = APP_PAGES.find((x) => x.id === id);
     return p ? entry(id, <NavIcon name={p.icon} />, t(p.label), count(id)) : null;
   };
@@ -267,6 +271,8 @@ export default function Settings({ page }: SlotProps["settings"]) {
                 <PeoplePage />
               ) : current === "consent" ? (
                 <ConsentPage />
+              ) : current === "security" ? (
+                <SecurityPage />
               ) : current === DELETE_PAGE ? (
                 <DeleteAccountPage />
               ) : View ? (

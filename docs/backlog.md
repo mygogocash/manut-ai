@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 27, ready to build 25, waiting on another item 17, waiting on the owner 35, later 18, parked 4.
+In flight 27, ready to build 26, waiting on another item 17, waiting on the owner 35, later 18, parked 4.
 
 ## In flight (27)
 
@@ -42,7 +42,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 346 | `feat/mobile-voice` | Mobile voice dictation, Voice Mode and Call UI (mobile redesign Phase 3, Gate G6, `docs/voice.md`): Swift `manut-voice` (`SFSpeechRecognizer` and `AVSpeechSynthesizer` ... | Opus |
 | 347 | `feat/haptics-scanner` | Native iOS haptics and camera QR scanner (mobile redesign Phase 3): Swift `manut-haptics` (`UIImpactFeedbackGenerator`, respecting `prefers-reduced-motion`, zero haptics ... | Sonnet |
 
-## Ready to build (25)
+## Ready to build (26)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -54,6 +54,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 237c | The canvas brought to what the app does on purpose (standing permission 3; the lead, or a helper given the canvas, each board backed up first as row 168 did): Main ... | Sonnet |
 | 237d | The rest of row 237: the boards no document quotes, read with the canvas open. Row 237 could not open the canvas (the Artifact tool is refused in a helper's session, and ... | Opus |
 | 237e | The AI team's members as templates the owner adds, not made for them (the owner, 4 Dec 2026: "ok for agent just make it as template to let user spawn so not prebuilt for ... | Opus |
+| 237k | A helper's usual hours and the owner's Security page (part of 237i; `docs/decisions/237k-helper-hours-security.md`): one grant per helper, `hours`, off until the owner ... | Opus |
 | 238b | Removing a routine takes the shared removal approval (2): `POST /v1/routines/removal` with `{ routineId, name }`, `/removal/decision` with `{ approval, seenRevision ... | Opus |
 | 238f | Stop a job, the desktop (4): `jobs.stop` in `MissionOps`, Stop on the job view while it runs at a shop the person owns, `chat.interrupt` on a task's thread the same and ... | Sonnet |
 | 238h | A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB) ... | Sonnet |

@@ -1,0 +1,241 @@
+// Settings › Security for the shop's owner (item 237k): each helper with the devices they are signed in on, by kind, when each
+// signed in and when it was last seen, and "Sign out this device". Signing out asks once more in the device's row, with the safe
+// answer holding the focus, and then ends that one session through the API's own session ending (the same one a device's own
+// sign-out uses), so the helper's other devices stay signed in and they can sign in on it again. Nothing here removes a helper:
+// that is People's, which says it signs them out everywhere.
+//
+// Only the owner reads or changes this. The page is listed only while the switcher shows a shop the person owns, and the API answers a
+// helper's session 403 `owner_only` whatever is asked. Like People, the page has its own client of the runtime, and the helpers' names
+// pass through its own state only.
+import { useEffect, useRef, useState } from "react";
+import { t } from "../i18n";
+import type { Op, OpParams, OpResult, ShopRow } from "../lib/protocol";
+import { createRuntime, type RuntimeAdapter } from "../runtime";
+import type { HelperDevice, ShopSecurity } from "../runtime/people";
+import { useStore } from "../state/store";
+import { formKeys } from "./formKeys";
+import { Loading } from "./Loading";
+import { LOADING, load, unavailable, type Load } from "./load";
+import { deviceLines, deviceName, MOVED_ON, nameOrHelper, refusalText } from "./people";
+import { peopleOffered } from "./PeoplePane";
+import "./people.css";
+
+/** Whether Settings lists Security: on a runtime that has people, while the switcher shows a shop the person owns. */
+export const securityOffered = (row: Pick<ShopRow, "role"> | null): boolean => peopleOffered() && row?.role === "owner";
+
+/** The device whose sign-out is being asked about, and what the last answer said. */
+export interface SecurityUi {
+  ask: { helper: string; device: string } | null;
+  busy: boolean;
+  error: string | null;
+  notice: string | null;
+}
+
+export const SECURITY_START: SecurityUi = { ask: null, busy: false, error: null, notice: null };
+
+export interface SecurityProps {
+  state: Load<ShopSecurity>;
+  ui: SecurityUi;
+  nowMs: number;
+  onAsk: (helper: string, device: string) => void;
+  onKeep: () => void;
+  onSignOut: () => void;
+  onRetry: () => void;
+}
+
+/** The question in the device's row: nothing is signed out until the owner says so. */
+function SignOutQuestion({ name, d, p }: { name: string; d: HelperDevice; p: SecurityProps }) {
+  const device = deviceName(d.kind);
+  return (
+    <div className="dialog" role="dialog" aria-labelledby="security-ask-title" onKeyDown={formKeys(p.onKeep)} data-testid="security-question" data-device={d.id}>
+      <h3 id="security-ask-title">{t("people.sec.ask", { name, device })}</h3>
+      <p>{t("people.sec.askEffect", { name })}</p>
+      <div className="chips">
+        <button type="button" className="btn danger solid" disabled={p.ui.busy} onClick={p.onSignOut} data-testid="security-yes">
+          {t("people.sec.yes")}
+        </button>
+        <button type="button" className="btn" autoFocus disabled={p.ui.busy} onClick={p.onKeep} data-testid="security-keep">
+          {t("people.sec.keep")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DeviceRow({ helper, name, d, p }: { helper: string; name: string; d: HelperDevice; p: SecurityProps }) {
+  if (p.ui.ask?.helper === helper && p.ui.ask.device === d.id) return <SignOutQuestion name={name} d={d} p={p} />;
+  const [signedIn, seen] = deviceLines(d, p.nowMs);
+  return (
+    <div className="rowl" data-testid="security-device" data-device={d.id}>
+      <span className="grow">
+        <span className="nm">{deviceName(d.kind)}</span>
+        <span className="mut sub">{signedIn}</span>
+        <span className="mut sub">{seen}</span>
+      </span>
+      <button
+        type="button"
+        className="btn ghost"
+        disabled={p.ui.busy || p.ui.ask !== null}
+        onClick={() => p.onAsk(helper, d.id)}
+        aria-label={`${t("people.sec.signOut")}: ${name}, ${deviceName(d.kind)}`}
+        data-testid="security-sign-out"
+      >
+        {t("people.sec.signOut")}
+      </button>
+    </div>
+  );
+}
+
+/** The page: its name and what it does, then each helper with their devices, or why the devices could not be read. */
+export function SecurityView({ p }: { p: SecurityProps }) {
+  const { state, ui } = p;
+  return (
+    <div className="st-page st-wide people" data-testid="security" aria-busy={state.kind === "loading" || undefined}>
+      <div className="phead">
+        <h1 className="ph1">{t("people.sec.nav")}</h1>
+      </div>
+      <p className="hint">{t("people.sec.intro")}</p>
+      {ui.error && (
+        <p className="msg err" role="alert" data-testid="security-error">
+          {ui.error}
+        </p>
+      )}
+      {ui.notice && (
+        <p className="msg ok" role="status" data-testid="security-notice">
+          {ui.notice}
+        </p>
+      )}
+      {state.kind === "loading" && <Loading label={t("people.sec.loading")} testId="security-loading" strip={false} />}
+      {state.kind === "unavailable" && (
+        <div data-testid="security-unavailable">
+          <p className="msg err" role="status" data-code={state.code}>
+            {refusalText(state.code, state.message)}
+          </p>
+          {state.code !== "owner_only" && state.code !== "no_shop" && state.code !== "not_found" && (
+            <button type="button" className="btn" onClick={p.onRetry} data-testid="security-retry">
+              {t("people.retry")}
+            </button>
+          )}
+        </div>
+      )}
+      {state.kind === "ready" && state.value.helpers.length === 0 && (
+        <p className="none" data-testid="security-no-helpers">
+          {t("people.sec.noHelpers")}
+        </p>
+      )}
+      {state.kind === "ready" &&
+        state.value.helpers.map((h) => {
+          const name = nameOrHelper(h.name);
+          return (
+            <section key={h.id} className="part" aria-label={name} data-testid="security-helper" data-helper={h.id}>
+              <div className="band">
+                <h2 className="bh">{name}</h2>
+              </div>
+              {h.devices.length === 0 && <p className="none">{t("people.sec.noDevices")}</p>}
+              {h.devices.map((d) => (
+                <DeviceRow key={d.id} helper={h.id} name={name} d={d} p={p} />
+              ))}
+            </section>
+          );
+        })}
+    </div>
+  );
+}
+
+/** Asks the runtime to sign one device out, on the shop the list was read for, and says what the list is now. A device or helper the
+ *  runtime says is gone means the list is out of date, so it is read again. */
+export async function signOutStep(
+  call: (shop: string, helper: string, device: string) => Promise<{ helper: string; device: string }>,
+  data: ShopSecurity,
+  ask: { helper: string; device: string },
+): Promise<{ data: ShopSecurity; ui: SecurityUi; reread: boolean }> {
+  const helper = data.helpers.find((h) => h.id === ask.helper);
+  const name = nameOrHelper(helper?.name ?? "");
+  const device = deviceName(helper?.devices.find((d) => d.id === ask.device)?.kind ?? null);
+  try {
+    await call(data.shop, ask.helper, ask.device);
+    const helpers = data.helpers.map((h) => (h.id === ask.helper ? { ...h, devices: h.devices.filter((d) => d.id !== ask.device) } : h));
+    return { data: { ...data, helpers }, ui: { ...SECURITY_START, notice: t("people.sec.done", { name, device }) }, reread: false };
+  } catch (e) {
+    const failed = unavailable(e);
+    const code = failed.kind === "unavailable" ? failed.code : "internal";
+    const message = failed.kind === "unavailable" ? refusalText(code, failed.message) : t("people.err.failed");
+    return { data, ui: { ...SECURITY_START, error: message }, reread: MOVED_ON.has(code) };
+  }
+}
+
+/** The page's state and handlers, read when it is shown and again when the switcher shows another shop. */
+function useSecurity(shop: string | null): SecurityProps {
+  const client = useRef<RuntimeAdapter | null>(null);
+  const viewing = useRef<string | null>(shop);
+  viewing.current = shop;
+  /** Counts the sign-outs that worked, so a read that began before the latest one is not put over the list it left. */
+  const signedOut = useRef(0);
+  const [state, setState] = useState<Load<ShopSecurity>>(LOADING);
+  const [ui, setUi] = useState<SecurityUi>(SECURITY_START);
+
+  useEffect(() => {
+    const own = createRuntime();
+    client.current = own;
+    return () => {
+      client.current = null;
+      own.close();
+    };
+  }, []);
+
+  const ask = async <K extends Op>(op: K, params: OpParams<K>): Promise<OpResult<K>> => {
+    const own = client.current;
+    if (!own) throw { code: "disconnected", message: t("bot.offline") };
+    if (own.status !== "open") await Promise.race([own.connect().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 0))]);
+    return own.request(op, params);
+  };
+  const read = () => load(() => ask("people.security", {}));
+
+  useEffect(() => {
+    setState(LOADING);
+    setUi(SECURITY_START);
+    let live = true;
+    void read().then((r) => live && setState(r));
+    return () => {
+      live = false;
+    };
+    // `ask` reads the client from its ref, so it is the same whenever it is called.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shop]);
+
+  return {
+    state,
+    ui,
+    nowMs: Date.now(),
+    onAsk: (helper, device) => {
+      if (!ui.busy) setUi({ ...SECURITY_START, ask: { helper, device } });
+    },
+    onKeep: () => {
+      if (!ui.busy) setUi(SECURITY_START);
+    },
+    onSignOut: () => {
+      const open = ui.ask;
+      if (ui.busy || !open || state.kind !== "ready") return;
+      const data = state.value;
+      setUi({ ...ui, busy: true });
+      void signOutStep((at, helper, device) => ask("people.signOutDevice", { shop: at, helper, device }), data, open).then((step) => {
+        if (viewing.current !== shop) return;
+        if (step.data !== data) signedOut.current += 1;
+        setState({ kind: "ready", value: step.data });
+        setUi(step.ui);
+        const began = signedOut.current;
+        if (step.reread) void read().then((r) => viewing.current === shop && signedOut.current === began && r.kind === "ready" && setState(r));
+      });
+    },
+    onRetry: () => {
+      setState(LOADING);
+      void read().then((r) => viewing.current === shop && setState(r));
+    },
+  };
+}
+
+/** Settings › Security, for the shop the switcher shows. */
+export function SecurityPage() {
+  const s = useStore();
+  return <SecurityView p={useSecurity(s.shops.current)} />;
+}

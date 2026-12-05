@@ -16,10 +16,14 @@ import {
   countLine,
   coverLine,
   coverReady,
+  deviceLines,
+  deviceName,
   devicesLine,
   endOfDay,
   helperLines,
   helperShopWords,
+  hoursLine,
+  hoursReady,
   identityOf,
   inviteLines,
   inviteReady,
@@ -41,7 +45,7 @@ import {
   type PeopleCalls,
   type PeopleUi,
 } from "./people";
-import { PeopleView, peopleOffered, RolesPane, SafetyPane, type PeopleProps } from "./PeoplePane";
+import { PeopleView, peopleOffered, RolesPane, SafetyPane, type MineProps, type PeopleProps } from "./PeoplePane";
 import { OWNER_LOOK } from "@manut/faces";
 import { personFace } from "../ui/face";
 import { PersonFace } from "../ui";
@@ -52,7 +56,7 @@ const NOW = new Date(2026, 10, 24, 10, 0).getTime();
 const at = (month: number, day: number, hour = 0, minute = 0) => new Date(2026, month - 1, day, hour, minute).getTime() / 1000;
 const SHOP = "pilot:baan-mali";
 
-const mint: ShopHelper = { id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: at(11, 2, 9), devices: 2, sees: { sales: false, chats: false } };
+const mint: ShopHelper = { id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: at(11, 2, 9), devices: 2, hours: null, mayHours: false, sees: { sales: false, chats: false } };
 const beam: ShopInvite = { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, state: "pending", createdAt: at(11, 24, 9, 20), expiresAt: at(12, 1, 9, 20), link: "https://dev.manut.xyz/join/token-beam" };
 const tum: ShopInvite = { id: "inv-tum", name: "Tum", identity: { kind: "email", address: "tum@example.com" }, state: "pending", createdAt: at(11, 22, 14, 5), expiresAt: at(11, 29, 14, 5), link: "https://dev.manut.xyz/join/token-tum" };
 const old: ShopInvite = { id: "inv-old", name: "Ice", identity: { kind: "email", address: "ice@example.com" }, state: "expired", createdAt: at(11, 10, 9), expiresAt: at(11, 17, 9), link: null };
@@ -72,6 +76,7 @@ const props = (over: Partial<PeopleProps> = {}): PeopleProps => ({
   onCopy: () => {},
   onCover: () => {},
   onEndCover: () => {},
+  onAllowHours: () => {},
   onAccess: () => {},
   onRetry: () => {},
   ...over,
@@ -228,8 +233,10 @@ describe("what each role can do", () => {
 describe("sign-in and safety", () => {
   it("says what is true of how everyone signs in, which is Apple, and not what the canvas says of LINE", () => {
     const text = words(renderToString(<SafetyPane />));
-    expect(text).toBe("Sign-in and safety Everyone signs in with their own Apple ID. Nobody shares a password. Signing in with LINE is not available yet. Every approval is recorded with who made it.");
-    expect(text).not.toMatch(/LINE or email|Security/);
+    expect(text).toBe(
+      "Sign-in and safety Everyone signs in with their own Apple ID. Nobody shares a password. Signing in with LINE is not available yet. Every approval is recorded with who made it. Each helper's devices are listed in Security, where you can sign one out.",
+    );
+    expect(text).not.toMatch(/LINE or email/);
   });
 });
 
@@ -332,6 +339,7 @@ function calls(over: Partial<PeopleCalls> = {}) {
     remove: async (shop, helper) => (note("remove", shop), { helper, sessionsEnded: 2, invitesRevoked: 0, coverEnded: false }),
     setAway: async (shop, helper, until) => (note("away", shop), { away: { helperId: helper, name: "Mint", until, inForce: true } }),
     clearAway: async (shop) => (note("back", shop), { away: null }),
+    allowHours: async (shop, helper, allowed) => (note("allowHours", shop), { helper, mayHours: allowed }),
     setAccess: async (shop, helper, access, on) => (note("access", shop), { helper, sees: { sales: false, chats: false, [access]: on } }),
     ...over,
   };
@@ -339,6 +347,103 @@ function calls(over: Partial<PeopleCalls> = {}) {
 }
 /** An error as the runtime throws it. */
 const refused = (code: string, message = "words") => Object.assign(new Error(message), { code, message });
+
+describe("the usual-hours grant", () => {
+  it("turns it on and off for the one helper on the shop the list was read for, and off takes their hours away", async () => {
+    const { fake, sent } = calls();
+    const data = people({ helpers: [{ ...mint, mayHours: true, hours: { from: "18:00", to: "22:00" } }] });
+    const off = await peopleDo(fake, data, { what: "allowHours", helper: "helper-mint", allowed: false });
+    expect(off.data.helpers[0]).toMatchObject({ mayHours: false, hours: null });
+    expect(off.action).toEqual({ type: "done", notice: "Mint can no longer set their usual hours, and the hours they set are gone." });
+    const on = await peopleDo(fake, off.data, { what: "allowHours", helper: "helper-mint", allowed: true });
+    expect(on.data.helpers[0]).toMatchObject({ mayHours: true, hours: null });
+    expect(on.action).toEqual({ type: "done", notice: "Mint can now set their usual hours." });
+    expect(sent).toEqual([{ op: "allowHours", shop: SHOP }, { op: "allowHours", shop: SHOP }]);
+  });
+
+  it("says a helper who is gone in plain words, closes nothing it should not, and reads the list again", async () => {
+    const { fake } = calls({ allowHours: async () => { throw refused("not_a_helper"); } });
+    const step = await peopleDo(fake, people(), { what: "allowHours", helper: "helper-mint", allowed: true });
+    expect(step.action).toMatchObject({ type: "failed", message: "That person is no longer a helper. The list was refreshed." });
+    expect(step.reread).toBe(true);
+    expect(step.data.helpers[0]?.mayHours).toBe(false);
+  });
+});
+
+describe("a helper's own usual hours", () => {
+  const mine = (over: Partial<MineProps> = {}): MineProps => ({
+    state: { kind: "ready", value: { shop: SHOP, hours: null, mayHours: true } },
+    owner: "Noi",
+    from: "",
+    to: "",
+    busy: false,
+    error: null,
+    notice: null,
+    onFrom: () => {},
+    onTo: () => {},
+    onSave: () => {},
+    onClear: () => {},
+    onReload: () => {},
+    ...over,
+  });
+  const helperPage = (m: MineProps) => props({ only: "Only Noi can see and change who can use Manut AI for Ran Pa Noi.", shop: "Ran Pa Noi", state: LOADING, mine: m });
+
+  it("says whom to ask until the owner lets them, and shows no fields", () => {
+    const p = helperPage(mine({ state: { kind: "ready", value: { shop: SHOP, hours: null, mayHours: false } } }));
+    expect(words(view(p))).toContain("Your usual hours Noi has not let you set usual hours at Ran Pa Noi. Ask Noi if you would like to.");
+    expect(byTestId(p, "people-mine-form")).toEqual([]);
+  });
+
+  it("offers a reload, reading only the person's own hours, after a read that failed and while the owner has not let them", () => {
+    const reads: string[] = [];
+    const onReload = () => reads.push("mine");
+    const failed = helperPage(mine({ state: { kind: "unavailable", code: "unreachable", message: "No connection" }, onReload }));
+    (byTestId(failed, "people-mine-retry")[0]!.props.onClick as () => void)();
+    const waiting = helperPage(mine({ state: { kind: "ready", value: { shop: SHOP, hours: null, mayHours: false } }, onReload }));
+    (byTestId(waiting, "people-mine-reload")[0]!.props.onClick as () => void)();
+    expect(reads).toEqual(["mine", "mine"]);
+    // the owner's own retry is not the helper's
+    expect(byTestId(failed, "people-retry")).toEqual([]);
+    expect(byTestId(helperPage(mine({ onReload })), "people-mine-reload")).toEqual([]);
+  });
+
+  it("shows the two times once let, saves only two different times, and clears what is set", () => {
+    const saved: string[] = [];
+    const ready = helperPage(mine({ from: "18:00", to: "22:00", onSave: () => saved.push("save") }));
+    const html = words(view(ready));
+    expect(html).toContain("Your usual hours In the shop's time (Bangkok). Noi sees them on the People page as words only");
+    expect(html).toContain("You have not set usual hours.");
+    expect(byTestId(ready, "people-mine-save")[0]?.props.disabled).toBe(false);
+    expect(byTestId(ready, "people-mine-clear")).toEqual([]);
+    (byTestId(ready, "people-mine-form")[0]!.props.onSubmit as (e: { preventDefault(): void }) => void)({ preventDefault: () => {} });
+    expect(saved).toEqual(["save"]);
+    expect(byTestId(helperPage(mine({ from: "18:00", to: "18:00" })), "people-mine-save")[0]?.props.disabled).toBe(true);
+    expect(byTestId(helperPage(mine({ from: "18:00", to: "" })), "people-mine-save")[0]?.props.disabled).toBe(true);
+    const set = helperPage(mine({ state: { kind: "ready", value: { shop: SHOP, hours: { from: "18:00", to: "22:00" }, mayHours: true } } }));
+    expect(words(view(set))).toContain("Usually online 18:00 to 22:00");
+    expect(byTestId(set, "people-mine-clear")).toHaveLength(1);
+  });
+
+  it("is drawn only at a shop the person helps at, never in the owner's page", () => {
+    expect(byTestId(props({ mine: mine() }), "people-mine")).toEqual([]);
+    expect(hoursLine(null)).toBeNull();
+    expect(hoursReady("22:00", "02:00")).toBe(true);
+    expect(hoursReady("25:00", "02:00")).toBe(false);
+  });
+});
+
+describe("the Security page's words", () => {
+  it("names each kind of device, and says when it signed in and when it was last seen", () => {
+    expect([deviceName("iphone"), deviceName("app"), deviceName(null)]).toEqual(["iPhone", "Manut AI app", "Another device"]);
+    expect(deviceLines({ id: "hs-1", kind: "iphone", signedInAt: at(11, 2, 9), lastSeenAt: at(11, 24, 9, 48) }, NOW)).toEqual(["Signed in 2 November", "Last seen today at 09:48"]);
+  });
+
+  it("says a device that is gone in plain words, and the list moves on", () => {
+    expect(refusalText("unknown_device", "x")).toBe("That device is not signed in any more. The list was refreshed.");
+    expect(refusalText("bad_hours", "x")).toBe("Choose two different times of day.");
+    expect(refusalText("helper_only", "x")).toBe("Only a helper has usual hours here.");
+  });
+});
 
 describe("making a change", () => {
   it("names the shop the list was read for in every change, never another", async () => {
@@ -495,11 +600,30 @@ describe("the page, drawn", () => {
     expect(html.startsWith("People Invite a helper Who can use Manut AI for Baan Mali 2 people, 1 invited Helpers are free, up to 3. An invite that waits counts as one. ")).toBe(true);
     expect(html).toContain("Fon (you) Signed in on 1 device Owner");
     expect(html).toContain(
-      "Mint Helper since 2 November mint@example.com. Signed in on 2 devices. Helper Remove What Mint can see See sales, the AI budget and the plan See customer chats and orders",
+      "Mint Helper since 2 November mint@example.com. Signed in on 2 devices. May set their usual hours Helper Remove What Mint can see See sales, the AI budget and the plan See customer chats and orders",
     );
     expect(html).toContain("Beam Invite made today at 09:20. It works once, until Tuesday 1 December. Nobody can open a LINE invite yet: signing in with LINE is not built. Invited Copy link Cancel invite");
     // the canvas's words for what the page could not say as built are not on it, and no price but free
-    expect(html).not.toMatch(/Usually online|Undo|We send the invite|Send invite|Use Code|Security|฿|baht|\(example\)/);
+    expect(html).not.toMatch(/Usually online|Undo|We send the invite|Send invite|Use Code|฿|baht|\(example\)/);
+  });
+
+  it("shows a helper's usual hours as words, and the owner's switch for them, off until the owner turns it on (item 237k)", () => {
+    const off = byTestId(props(), "people-hours-switch");
+    expect(off).toHaveLength(1);
+    expect(off[0]?.props.role).toBe("switch");
+    expect(off[0]?.props["aria-checked"]).toBe(false);
+    expect(off[0]?.props["aria-label"]).toBe("Mint may set their usual hours");
+    const turned: [string, boolean][] = [];
+    const press = { stopPropagation: () => {} };
+    (byTestId(props({ onAllowHours: (h, a) => turned.push([h, a]) }), "people-hours-switch")[0]!.props.onClick as (e: typeof press) => void)(press);
+    expect(turned).toEqual([["helper-mint", true]]);
+    const withHours = people({ helpers: [{ ...mint, mayHours: true, hours: { from: "18:00", to: "22:00" } }] });
+    const html = words(view(props({ state: { kind: "ready", value: withHours } })));
+    expect(html).toContain("Signed in on 2 devices. Usually online 18:00 to 22:00 May set their usual hours");
+    expect(byTestId(props({ state: { kind: "ready", value: withHours } }), "people-hours-switch")[0]?.props["aria-checked"]).toBe(true);
+    // Nothing can be turned while a change is on its way or a question is open.
+    expect(byTestId(props({ ui: ui({ type: "begin", at: "who" }) }), "people-hours-switch")[0]?.props.disabled).toBe(true);
+    expect(byTestId(props({ ui: ui({ type: "askRemove", helper: "x" }) }), "people-hours-switch")[0]?.props.disabled).toBe(true);
   });
 
   it("gives each helper two switches of their own, off until the owner turns them on, named for that helper", () => {

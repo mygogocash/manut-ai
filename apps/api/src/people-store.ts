@@ -29,6 +29,13 @@
 ///   written in the same change as the session it names, and signing out or removing the helper leaves it, so the owner
 ///   still hears of a sign-in that was over before their app looked. It is dropped when it is older than a session lasts
 ///   and beyond the newest `MAX_SIGN_INS`, at the next change.
+/// - `grants` and `hours` (item 237k): what the owner let each helper do beyond what every helper may, and the usual hours a
+///   helper with the `hours` grant wrote for themselves. A grant is off until the owner turns it on for that one helper, and
+///   each turn is in the audit log. The hours are words the People page shows ("Usually online 18:00 to 22:00"): nothing
+///   reads them to route, wait or decide, and approval-core never sees them. A helper's removal takes both with them.
+///
+/// Each helper session also keeps the kind of device that opened it, when, and when it was last seen (a check refreshes it
+/// at most every `SEEN_STEP_MS`, quietly), for the owner's Security page, which can sign one device out.
 ///
 /// Atomicity. As in memory-store.ts, every change runs inside `transactionSync` with the synchronous KV API of
 /// SQLite-backed objects: it reads the record, applies one rule and writes the result and its audit entry without a
@@ -60,9 +67,44 @@ const SYSTEM: AuditActor = { kind: "system" };
 /// an owner session of the account the operator linked (`ownerAccount` below; docs/people.md, "Who is deciding").
 const OWNER_ID = "owner";
 
+/// The kinds of device a helper session is listed as on the owner's Security page (item 237k). The Worker reads it from the
+/// request that opened the session (people.ts, `deviceKindOf`): it is a label for the owner to recognise a device by, and
+/// nothing checks it, so a device that names itself wrongly gains nothing.
+export const DEVICE_KINDS = ["app", "mac", "windows", "linux", "iphone", "ipad", "android", "other"] as const;
+export type DeviceKind = (typeof DEVICE_KINDS)[number];
+
+/// What the owner may let one helper do beyond what every helper may (item 237k). Each is off until the owner turns it on
+/// for that helper. `hours`: the helper may write their own usual hours.
+export const HELPER_GRANTS = ["hours"] as const;
+export type HelperGrant = (typeof HELPER_GRANTS)[number];
+
+/// A helper's usual hours, as wall-clock times in the shop's own time ("18:00" to "22:00"). `to` before `from` runs past
+/// midnight. Words only: nothing compares them to a clock.
+export type UsualHours = { from: string; to: string };
+
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/// The hours exactly as the record keeps them, or null when `value` is not two different times of day with nothing else.
+export function keptHours(value: unknown): UsualHours | null {
+  if (!isRecord(value) || Object.keys(value).length !== 2) return null;
+  const { from, to } = value;
+  if (typeof from !== "string" || typeof to !== "string" || !CLOCK.test(from) || !CLOCK.test(to) || from === to) return null;
+  return { from, to };
+}
+
+/// How stale a session's last-seen time may grow before a check writes it again: often enough for the owner to tell a
+/// device in use from one left in a drawer, rarely enough that checks stay reads nearly always.
+export const SEEN_STEP_MS = 10 * 60 * 1000;
+
 /// One helper session: whose it is, which of their sessions in the rules' state, when it runs out, and when it was
-/// ended by the helper's removal.
-type HelperSession = { sessionId: string; helperId: string; expiresAt: number; endedAt?: number };
+/// ended by the helper's removal. `device`, `openedAt` and `seenAt` are absent on sessions opened before item 237k.
+type HelperSession = { sessionId: string; helperId: string; expiresAt: number; endedAt?: number; device?: DeviceKind;
+  openedAt?: number; seenAt?: number };
+
+/// One device of a helper as the owner's Security page lists it: the session's id (no credential), its kind, when it was
+/// opened and when it was last seen.
+export type HelperDevice = { sessionId: string; helperId: string; device: DeviceKind | null; openedAt: number;
+  seenAt: number };
 
 /// The account the shop's owner signs in with, linked by the operator (docs/several-shops.md): the link's id, which the
 /// audit log and the owner's decisions name; the verified provider subject the account signs in as (`apple:<sub>`, the
@@ -100,12 +142,18 @@ export type PeopleRecord = {
   deletionClaim?: DeletionClaim;
   /// Newest first. Absent on a record written before sign-ins were kept, which lists none.
   signIns?: HelperSignIn[];
+  /// By helper id. Absent, or a helper absent from it, means no grant.
+  grants?: Record<string, HelperGrant[]>;
+  /// By helper id. Absent means none written.
+  hours?: Record<string, UsualHours>;
 };
 
 /// What the Worker reads: the rules' state, the names, how many sessions each helper has running now, the owner's linked
-/// account with how many of its sessions run now, and the sign-ins to tell the owner of (`listedSignIns`). Never a hash.
+/// account with how many of its sessions run now, the sign-ins to tell the owner of (`listedSignIns`), each helper's grants
+/// and usual hours, and each helper device running now (`helperDevices`). Never a hash.
 export type PeopleView = { state: PeopleState; names: Record<string, string>; devices: Record<string, number>;
-  ownerAccount: OwnerAccount | null; ownerDevices: number; signIns: HelperSignIn[] };
+  ownerAccount: OwnerAccount | null; ownerDevices: number; signIns: HelperSignIn[];
+  grants: Record<string, HelperGrant[]>; hours: Record<string, UsualHours>; helperDevices: HelperDevice[] };
 
 /// What checking a helper session answers. `sees` is what the owner lets that helper see now (`rules.helperSees`), read in
 /// the same check as the session itself, so a switch the owner turns off holds from the helper's very next request.
@@ -164,6 +212,21 @@ export function keptIdentity(value: unknown): Identity | null {
 /// ended is kept until then too, so a late request with it is told why it no longer works.
 function livingSessions<T extends { expiresAt: number }>(sessions: Record<string, T>, nowMs: number): Record<string, T> {
   return Object.fromEntries(Object.entries(sessions).filter(([, session]) => session.expiresAt > nowMs));
+}
+
+/// When a session was opened: as it was kept, or for a session opened before that was kept, its end less the time every
+/// session lasts, which is the same thing.
+const openedAtOf = (session: HelperSession) => session.openedAt ?? session.expiresAt - SIGN_IN_LISTED_MS;
+
+/// Each helper device running at `nowMs`, of helpers the shop still has, last seen first.
+function helperDevicesOf(record: PeopleRecord, nowMs: number): HelperDevice[] {
+  const helpers = new Map(record.state.helpers.map((helper) => [helper.id, helper]));
+  return Object.values(record.sessions)
+    .filter((session) => session.endedAt === undefined && session.expiresAt > nowMs &&
+      helpers.get(session.helperId)?.sessions.includes(session.sessionId))
+    .map((session) => ({ sessionId: session.sessionId, helperId: session.helperId, device: session.device ?? null,
+      openedAt: openedAtOf(session), seenAt: session.seenAt ?? openedAtOf(session) }))
+    .sort((a, b) => b.seenAt - a.seenAt);
 }
 
 function devicesOf(record: PeopleRecord, nowMs: number): Record<string, number> {
@@ -256,12 +319,14 @@ export async function peopleTenantRoute(storage: DurableObjectStorage, request: 
       const nowMs = Date.now();
       return json({ state: record.state, names: record.names, devices: devicesOf(record, nowMs),
         ownerAccount: record.ownerAccount ?? null, ownerDevices: ownerDevicesOf(record, nowMs),
-        signIns: listedSignIns(record, nowMs) } satisfies PeopleView);
+        signIns: listedSignIns(record, nowMs), grants: record.grants ?? {}, hours: record.hours ?? {},
+        helperDevices: helperDevicesOf(record, nowMs) } satisfies PeopleView);
     }
     // The export carries who the people are, the owner's linked account and what helpers passed on, never a session's
     // hash.
     if (route === "GET /people/export") {
-      return json({ state: record.state, names: record.names, ownerAccount: record.ownerAccount ?? null });
+      return json({ state: record.state, names: record.names, ownerAccount: record.ownerAccount ?? null,
+        grants: record.grants ?? {}, hours: record.hours ?? {} });
     }
     return json({ error: "not_found" }, 404);
   }
@@ -286,7 +351,8 @@ export async function peopleTenantRoute(storage: DurableObjectStorage, request: 
         ...(signIns ? { signIns: recentSignIns(signIns, nowMs) } : {}) } satisfies PeopleRecord);
       // Most changes are one entry; what a helper may see is one for each switch that changed.
       for (const { record, missed } of [done.audit ?? []].flat()) auditPutSync(kv, tenant, record, missed);
-      wrote = true;
+      // A quiet write (a session's last-seen time) changes nothing anyone is shown live, so it wakes no desktop.
+      wrote = done.quiet !== true;
     }
     return done.answer;
   });
@@ -297,8 +363,9 @@ export async function peopleTenantRoute(storage: DurableObjectStorage, request: 
 
 /// What one operation came to: its answer, and when it changed something, the record to write and the audit entry to
 /// write with it (`record` null when the actor cannot be recorded: the shop's miss count goes up instead).
+/// `quiet`: the write keeps a session's last-seen time only, which the live feed has no reason to ping for.
 type AuditOf = { record: AuditRecord | null; missed: AuditAction };
-type Done = { answer: Answer; next?: PeopleRecord; audit?: AuditOf | AuditOf[] };
+type Done = { answer: Answer; next?: PeopleRecord; audit?: AuditOf | AuditOf[]; quiet?: true };
 type Operation = (record: PeopleRecord, body: Record<string, unknown>, nowMs: number) => Done;
 
 function refused(status: number, error: string, extra: Record<string, unknown> = {}): Done {
@@ -330,11 +397,40 @@ function sessionFields(body: Record<string, unknown>): { hash: string; sessionId
   return { hash: tokenHash, sessionId, expiresAt };
 }
 
-/// A new helper session for `helperId`, from the hash, the id and the end the Worker chose.
-function newSession(body: Record<string, unknown>, helperId: string): { hash: string; session: HelperSession } | null {
+/// A device kind the Worker named, or none: anything else is not kept.
+const deviceOf = (value: unknown): DeviceKind | undefined =>
+  (DEVICE_KINDS as readonly unknown[]).includes(value) ? value as DeviceKind : undefined;
+
+/// A new helper session for `helperId`, from the hash, the id, the end and the device kind the Worker chose, opened and
+/// seen now.
+function newSession(body: Record<string, unknown>, helperId: string, nowMs: number):
+  { hash: string; session: HelperSession } | null {
   const fields = sessionFields(body);
-  return fields ? { hash: fields.hash, session: { sessionId: fields.sessionId, helperId, expiresAt: fields.expiresAt } } : null;
+  if (!fields) return null;
+  const device = deviceOf(body.device);
+  return { hash: fields.hash, session: { sessionId: fields.sessionId, helperId, expiresAt: fields.expiresAt,
+    ...(device ? { device } : {}), openedAt: nowMs, seenAt: nowMs } };
 }
+
+/// The record's map for helper `helperId` without them in it, or undefined when nothing is left, so a removal leaves no
+/// trace of their grants or hours.
+function without<T>(map: Record<string, T> | undefined, helperId: string): Record<string, T> | undefined {
+  if (!map || !Object.hasOwn(map, helperId)) return map;
+  const { [helperId]: _gone, ...rest } = map;
+  return Object.keys(rest).length > 0 ? rest : undefined;
+}
+
+/// The record with `key` set to `value`, or taken out of the record when `value` is undefined.
+function withField<K extends "grants" | "hours">(record: PeopleRecord, key: K, value: PeopleRecord[K]): PeopleRecord {
+  const next: PeopleRecord = { ...record };
+  if (value === undefined) delete next[key];
+  else next[key] = value;
+  return next;
+}
+
+/// Whether the owner let `helperId` do `grant`.
+const granted = (record: PeopleRecord, helperId: string, grant: HelperGrant): boolean =>
+  Object.hasOwn(record.grants ?? {}, helperId) && (record.grants?.[helperId] ?? []).includes(grant);
 
 const OPERATIONS: Readonly<Record<string, Operation>> = {
   /// `{ inviteId, identity, name, actor }`: the owner invites one person (`rules.invite`).
@@ -370,7 +466,7 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     // A session with no verified identity is no one's account: the rules answer it as the wrong one.
     const account = keptIdentity(body.account) ?? { kind: "email", address: "" };
     if (!text(body.inviteId) || !text(body.helperId)) return refused(400, "invalid_request");
-    const fresh = newSession(body, body.helperId);
+    const fresh = newSession(body, body.helperId, nowMs);
     if (!fresh) return refused(400, "invalid_request");
     const answered = rules.acceptInvite(record.state, body.inviteId, account, body.helperId, fresh.session.sessionId, nowMs);
     if (answered.answer === "wrong_account") {
@@ -402,7 +498,7 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     const account = keptIdentity(body.account);
     const helper = account ? record.state.helpers.find((one) => rules.sameIdentity(one.identity, account)) : undefined;
     if (!helper) return refused(403, "not_a_helper");
-    const fresh = newSession(body, helper.id);
+    const fresh = newSession(body, helper.id, nowMs);
     if (!fresh) return refused(400, "invalid_request");
     const added = rules.addSession(record.state, helper.id, fresh.session.sessionId);
     if (!added.ok) return refused(403, added.refused);
@@ -419,10 +515,85 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     };
   },
 
-  /// `{ tokenHash }`: whether a helper session still works, and whose it is. Reads only.
+  /// `{ tokenHash }`: whether a helper session still works, and whose it is. It reads only, except that a working session
+  /// last seen more than `SEEN_STEP_MS` ago is marked seen now, in a quiet write with no audit entry and no ping, for the
+  /// owner's Security page.
   "POST /people/session-check": (record, body, nowMs) => {
     const held = heldSession(record.sessions, body.tokenHash);
-    return { answer: { status: 200, body: held ? checkHelperSession(record, held.session, nowMs) : UNAUTHORIZED } };
+    const checked = held ? checkHelperSession(record, held.session, nowMs) : UNAUTHORIZED;
+    if (!held || !checked.ok || nowMs - (held.session.seenAt ?? openedAtOf(held.session)) < SEEN_STEP_MS) {
+      return { answer: { status: 200, body: checked } };
+    }
+    return {
+      answer: { status: 200, body: checked },
+      next: { ...record, sessions: { ...record.sessions, [held.hash]: { ...held.session, seenAt: nowMs } } },
+      quiet: true,
+    };
+  },
+
+  /// `{ helperId, sessionId, actor }`: the owner signs one of a helper's devices out from the Security page (item 237k).
+  /// It ends that session exactly as the device's own sign-out does (`end-helper-session`): its id leaves the helper's open
+  /// sessions (`rules.endSession`) and it leaves the record, in one write with its audit entry, and no other session
+  /// changes. A session that is not that helper's, or no longer works, is `unknown_device`, and nothing is written.
+  "POST /people/end-helper-device": (record, body, nowMs) => {
+    if (!text(body.helperId) || !text(body.sessionId)) return refused(400, "invalid_request");
+    const held = Object.entries(record.sessions).find(([, session]) => session.sessionId === body.sessionId &&
+      session.helperId === body.helperId);
+    const checked = held ? checkHelperSession(record, held[1], nowMs) : UNAUTHORIZED;
+    if (!held || !checked.ok) return refused(404, "unknown_device");
+    const ended = rules.endSession(record.state, checked.helperId, checked.sessionId);
+    if (!ended.ok) return refused(404, "unknown_device");
+    const { [held[0]]: _signedOut, ...sessions } = record.sessions;
+    return {
+      answer: { status: 200, body: { helperId: checked.helperId, signedOut: checked.sessionId } },
+      next: { ...record, state: ended.state, sessions },
+      audit: entry(body.actor, SYSTEM, "helper.device_signed_out", { helperId: checked.helperId }),
+    };
+  },
+
+  /// `{ helperId, grant, allowed, actor }`: the owner turns one grant on or off for one helper (item 237k). Turning off
+  /// `hours` also takes away the hours the helper wrote under it, so nothing is shown that they may no longer change. A
+  /// turn that changes nothing writes and records nothing.
+  "POST /people/grant": (record, body) => {
+    if (!text(body.helperId) || !(HELPER_GRANTS as readonly unknown[]).includes(body.grant) ||
+      typeof body.allowed !== "boolean") {
+      return refused(400, "invalid_request");
+    }
+    const helperId = body.helperId;
+    const grant = body.grant as HelperGrant;
+    if (!record.state.helpers.some((helper) => helper.id === helperId)) return refused(404, "not_a_helper");
+    const had = Object.hasOwn(record.grants ?? {}, helperId) ? record.grants?.[helperId] ?? [] : [];
+    const answer = (grants: readonly HelperGrant[]): Answer => ({ status: 200, body: { helperId, grants } });
+    if (had.includes(grant) === body.allowed) return { answer: answer(had) };
+    const now = body.allowed ? [...had, grant] : had.filter((one) => one !== grant);
+    const grants = now.length > 0 ? { ...record.grants, [helperId]: now } : without(record.grants, helperId);
+    let next = withField(record, "grants", grants);
+    if (!body.allowed && grant === "hours") next = withField(next, "hours", without(record.hours, helperId));
+    return {
+      answer: answer(now),
+      next,
+      audit: entry(body.actor, SYSTEM, body.allowed ? "helper.hours_allowed" : "helper.hours_disallowed", { helperId }),
+    };
+  },
+
+  /// `{ helperId, hours }`: a helper writes their own usual hours (`{ from, to }`), or clears them (`null`), from their own
+  /// session (item 237k). Only a helper the owner gave the `hours` grant may: anyone else is refused `owner_only`, as every
+  /// owner's route answers a helper. Writing the same hours again changes and records nothing.
+  "POST /people/hours": (record, body) => {
+    if (!text(body.helperId) || !Object.hasOwn(body, "hours")) return refused(400, "invalid_request");
+    const helperId = body.helperId;
+    const hours = body.hours === null ? null : keptHours(body.hours);
+    if (body.hours !== null && !hours) return refused(400, "bad_hours");
+    if (!record.state.helpers.some((helper) => helper.id === helperId)) return refused(403, "not_a_helper");
+    if (!granted(record, helperId, "hours")) return refused(403, "owner_only");
+    const had = Object.hasOwn(record.hours ?? {}, helperId) ? record.hours?.[helperId] ?? null : null;
+    if (had?.from === hours?.from && had?.to === hours?.to) return { answer: { status: 200, body: { hours } } };
+    return {
+      answer: { status: 200, body: { hours } },
+      next: withField(record, "hours", hours ? { ...record.hours, [helperId]: hours } : without(record.hours, helperId)),
+      audit: entry({ kind: "helper", id: helperId }, SYSTEM, hours ? "helper.hours_set" : "helper.hours_cleared",
+        { helperId }),
+    };
   },
 
   /// `{ tokenHash }`: a device signs the helper out: that one session ends, and no other. It leaves the record altogether,
@@ -647,7 +818,9 @@ function removal(record: PeopleRecord, body: Record<string, unknown>, nowMs: num
   return {
     answer: { status: 200, body: { removed: helperId, sessionsEnded: removed.endSessions.length,
       invitesRevoked: removed.revokedInvites, coverEnded: removed.coverEnded } },
-    next: { ...record, state: removed.state, sessions },
+    // Their grants and their hours go with them: a helper invited again starts with none (item 237k).
+    next: withField(withField({ ...record, state: removed.state, sessions }, "grants", without(record.grants, helperId)),
+      "hours", without(record.hours, helperId)),
     audit: entry(actor, SYSTEM, action, { helperId }),
   };
 }

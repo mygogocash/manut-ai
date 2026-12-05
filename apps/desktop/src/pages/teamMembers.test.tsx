@@ -10,6 +10,7 @@ import { MockHost, MockRuntime } from "../runtime/mock";
 import type { TeamState } from "../runtime/mission";
 import { createStore } from "../state/store";
 import { PAUSE_START } from "./pause";
+import { RemovalIntent, RemovalSlot } from "../runtime/removalIntent";
 import { TeamView, type TeamAddProps, type TeamPauseProps, type TeamRosterProps, type TeamRow } from "./TeamPage";
 import { withoutTags } from "../withoutTags";
 
@@ -82,6 +83,48 @@ describe("adding a member on the Team page", () => {
     expect(words(html)).toContain("Writes posts");
     (byId(alone, "team-suggest-ton")[0].props.onClick as () => void)();
     expect(onOpen).toHaveBeenCalledWith("ton");
+  });
+
+  // The lead's ruling on #425 (item 237k, docs/decisions/237k-helper-hours-security.md): Keep stays live while a removal is on its
+  // way, as item 327 drew it, and the approval still settles once. A Keep pressed before the yes is sent drops it, so no removal
+  // goes out; a Keep pressed after the yes was sent answers nothing a second time.
+  it("keeps Keep live while the removal is on its way, and the approval settles once whichever moment Keep is pressed", async () => {
+    setLang("en");
+    const busy = renderToString(<TeamView members={rows} pause={pause(team())} roster={roster({ busy: true, removing: { name: "nam", displayName: "Nam" } })} />);
+    expect(busy).not.toMatch(/<button[^>]*disabled[^>]*data-testid="team-remove-keep"/i);
+
+    // Keep while the yes is still being decided: the removal is never sent, and the request is decided once, yes, never then no.
+    const approval = { id: "member-removal-1", revision: 1 };
+    let decided!: () => void;
+    const decide = vi.fn((_: unknown, approve: boolean) => (approve ? new Promise<void>((done) => { decided = done; }) : Promise.resolve()));
+    const slot = new RemovalSlot();
+    const early = new RemovalIntent({ open: async () => approval, decide });
+    slot.hold(early);
+    const removeEarly = vi.fn(async () => undefined);
+    const pressed = early.perform(() => slot.isCurrent(early), removeEarly);
+    await vi.waitFor(() => expect(decide).toHaveBeenCalledOnce());
+    slot.drop();
+    decided();
+    expect(await pressed).toBe(false);
+    expect(removeEarly).not.toHaveBeenCalled();
+    expect(decide.mock.calls).toEqual([[approval, true]]);
+
+    // Keep once the yes was sent and the removal is on its way: that removal is the only one, and Keep sends no answer of its own.
+    const decideLate = vi.fn(async () => undefined);
+    const late = new RemovalIntent({ open: async () => approval, decide: decideLate });
+    slot.hold(late);
+    let sent!: () => void;
+    const removeLate = vi.fn(() => new Promise<void>((done) => { sent = done; }));
+    const going = late.perform(() => slot.isCurrent(late), removeLate);
+    await vi.waitFor(() => expect(removeLate).toHaveBeenCalledOnce());
+    slot.drop();
+    sent();
+    await going;
+    await Promise.resolve();
+    expect(decideLate.mock.calls).toEqual([[approval, true]]);
+    expect(removeLate).toHaveBeenCalledOnce();
+    await expect(late.perform(() => true, removeLate)).rejects.toThrow();
+    expect(removeLate).toHaveBeenCalledOnce();
   });
 
   it("gives the caption a class of its own: the kit's .hint is a tooltip's where one is used, and it took the words off the page", () => {

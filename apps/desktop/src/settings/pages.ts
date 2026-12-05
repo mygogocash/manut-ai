@@ -103,6 +103,6 @@ export const APP_PAGES: Page[] = [...EVERYDAY_PAGES, ...HOOD_PAGES];
 /** Whether page `id` lives under "Under the hood". */
 export const inHood = (id: string): boolean => HOOD_PAGES.some((p) => p.id === id);
 
-/** The icons of the entries that are not App pages: the team's list, the shop's people, the shop's permission for cloud work and
- *  "Under the hood". */
-export const LIST_ICON = { bots: "grid", people: "users", consent: "shield-check", hood: "wrench" } as const satisfies Record<string, IconName>;
+/** The icons of the entries that are not App pages: the team's list, the shop's people, the shop's permission for cloud work, the
+ *  helpers' devices (Security) and "Under the hood". */
+export const LIST_ICON = { bots: "grid", people: "users", consent: "shield-check", security: "lock", hood: "wrench" } as const satisfies Record<string, IconName>;
