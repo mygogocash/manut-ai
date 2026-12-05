@@ -128,62 +128,25 @@
   font-size: var(--fs-13);
 }
 
-/* The follow-up box stays at the bottom of the page (the canvas's .ask.follow). */
+/* The follow-up box stays at the bottom of the page. The box itself is the chat's Composer (chat/chat.css), so its surface, focus
+   and Send are the chat's own (item 306); this only holds it at the foot and keeps it to the column. */
 .jobv .ask {
   position: sticky;
   bottom: 16px;
   margin: auto auto 16px;
   width: calc(100% - 40px);
   max-width: 696px;
-  padding: 10px 10px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--rad-xl);
-  background: var(--aui-surface);
-  box-shadow: var(--aui-shadow-card);
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-/* The desktop's own: the focus ring goes round the box, not the borderless field inside it, as Home's ask box does. */
-.jobv .ask:focus-within {
+.jobv .ask .cw {
+  width: 100%;
+  margin: 0;
+}
+.jobv .ask .composer:focus-within {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-}
-.jobv .askin {
-  width: 100%;
-  min-height: 44px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--rad);
-  background: transparent;
-  font-size: var(--fs-15);
-  color: var(--ink);
-  outline: 0;
-}
-.jobv .askin::placeholder {
-  color: var(--aui-placeholder);
-}
-.jobv .askrow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.jobv .send {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 34px;
-  height: 34px;
-  margin-left: auto;
-  border-radius: var(--rad-pill);
-  background: var(--aui-primary);
-  color: var(--aui-on-primary);
-}
-.jobv .send:disabled {
-  opacity: 0.45;
-  pointer-events: none;
 }
 
 /* Under the hood: the same job as a table of steps in the mono face, for developers. */
@@ -380,9 +343,17 @@
   font-size: var(--fs-13);
   font-weight: 500;
 }
+/* The Date label and its chips stay together: when the row wraps at 900px the whole group drops to its own line rather than
+   leaving the label alone at the end of the line above (item 307). */
+.actv .datel-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px 10px;
+  margin-left: 14px;
+}
 .actv .lab.datel {
   flex: none;
-  margin-left: 14px;
+  white-space: nowrap;
 }
 .actv .fgroup {
   display: flex;
@@ -779,6 +750,13 @@
   flex: 3 1 440px;
   min-width: 0;
   gap: 10px;
+}
+/* Not paused, the page has nothing to put in a right panel (Pause everyone's own question says what it does not do), so the
+   list takes the full column, centred like the other menu pages (item 307). */
+.teamp.solo .pane {
+  flex: 1 1 auto;
+  max-width: 760px;
+  margin-inline: auto;
 }
 .teamp .side2 {
   flex: 2 1 300px;

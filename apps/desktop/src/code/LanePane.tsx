@@ -20,6 +20,7 @@
 // `LanePaneView` takes everything it shows as props and uses no hooks, so a test can draw it; `LanePane` reads the stores.
 import { Chip } from "@manut/ui-kit";
 import { useLanePorts } from "../running/ports";
+import { SessionRunning } from "../running/SessionRunning";
 import "./lanepane.css";
 import { LaneFiles } from "./LaneFiles";
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
@@ -99,6 +100,9 @@ export interface LanePaneProps {
   open?: PaneDiffProps["open"];
   openFailed?: PaneDiffProps["openFailed"];
   commitWords?: PaneDiffProps["commitWords"];
+  /** What this session started that still runs (running/SessionRunning.tsx, item 270), above whichever view is open: it draws
+   *  nothing while the session has no command. */
+  running?: ReactNode;
   /** What the link in the line under the chips does: opens Settings › Code, where "Show the code" is (item 251b). Without it the line is
    *  drawn with no link. */
   onSettings?: () => void;
@@ -197,7 +201,7 @@ export function commitWordsFor(folder: string | null, host: CommitHost, on: bool
   return folder && on ? (files) => <CommitWords key={folder} host={host} worktree={folder} files={files} /> : undefined;
 }
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, onSettings }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, onSettings }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
@@ -210,6 +214,7 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
           </Chip>
         ))}
       </div>
+      {running}
       {/* The canvas's Code board ends on this line (docs/decisions/archive.md:541, left out until there was an owner's view). The pane is
           drawn only in the developer's view, so the line is the developer's, and its link is the way to the owner's. */}
       <p className="mut lp-hint" data-testid="lane-pane-hint">
@@ -370,6 +375,7 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       open={openLine.open}
       openFailed={openLine.failed}
       commitWords={commitWords}
+      running={<SessionRunning chatKey={chatKey} />}
       onSettings={openCodeSettings}
     />
   );
