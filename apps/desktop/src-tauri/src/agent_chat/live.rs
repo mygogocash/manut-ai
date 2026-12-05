@@ -52,6 +52,15 @@ pub struct ChatSessions {
     #[cfg(target_os = "macos")]
     pub(super) closed_lanes: Mutex<std::collections::HashSet<String>>,
     live: Mutex<HashMap<u32, ChatLive>>,
+    /// The record of each chat a page that loads may take up again, and the page that listens to it (item 213, `adopt.rs`). Only
+    /// a chat in `live` whose adapter says which asks it holds is here.
+    pages: Mutex<HashMap<u32, super::adopt::Page>>,
+    /// Every ask of a chat this process runs, an approval-core record decided once before its answer is delivered (item 216,
+    /// `session_core/agent_asks.rs`). A chat's events reach it before any page hears them ([`ChatSessions::spawn`]).
+    pub(super) asks: Arc<crate::session_core::agent_asks::AgentAsks>,
+    /// Which of those chats are mid-turn, and the keep-awake edges that follow (item 216b, `session_core/turns.rs`): seen as the
+    /// asks are, before any page, so the Mac stays awake through a turn whether or not a page is open.
+    pub(super) turns: Arc<crate::session_core::turns::Turns>,
     /// DSH chats: no process between messages, a run per message ([`DshChat`])
     dsh: Mutex<HashMap<u32, DshChat>>,
     pub(super) next: AtomicU32,
@@ -106,6 +115,28 @@ fn deliver(sink: &ChatSink, events: Vec<Event>) {
         for e in events {
             f(ChatOut::Event(e));
         }
+    }
+}
+
+/// A chat's sink with the core in front (item 216): each of chat `id`'s events is seen by its asks before the page is given
+/// it, so an ask is a record before anyone can answer it, and the chat's end withdraws every ask it still had open. Its turns
+/// are counted there too (item 216b), so the keep-awake edges never wait on a page.
+fn observed<F>(asks: Arc<crate::session_core::agent_asks::AgentAsks>, turns: Arc<crate::session_core::turns::Turns>, id: u32, mut sink: F) -> impl FnMut(ChatOut) + Send + 'static
+where
+    F: FnMut(ChatOut) + Send + 'static,
+{
+    move |out| {
+        match &out {
+            ChatOut::Event(e) => {
+                asks.observe(id, e);
+                turns.observe(id, e);
+            }
+            ChatOut::Exit(..) => {
+                asks.ended(id);
+                turns.ended(id);
+            }
+        }
+        sink(out)
     }
 }
 
@@ -292,8 +323,129 @@ impl ChatSessions {
     /// Resume asks the helper again rather than starting the agent beside a lane it may keep.
     pub(crate) const KEPT_GONE: &'static str = "kept lane unavailable; Resume to continue";
 
+    /// The page's own start of a chat (`chat_start`): [`ChatSessions::start_lane_in`], with what the chat sends recorded for a page that
+    /// loads later and takes it up again (item 213, [`ChatSessions::adopt`]).
     #[allow(clippy::too_many_arguments)]
     pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        let page = super::adopt::Page::new(agent_id, session);
+        let started = self.start_lane_in(agent_id, cwd, resume, account_env, files, suggest, mode, fork, session, adopt_only, kept, page.recorder(sink));
+        self.keep_page(started, page)
+    }
+
+    /// [`ChatSessions::start_lane_with`] for a test: a chat of `agent_id` with Settings › Providers' `mine`, recorded as the page's are.
+    #[cfg(test)]
+    pub(crate) fn start_recorded_mine<F>(&self, agent_id: &str, cwd: &Path, session: &str, mine: &crate::providers::Stored, bound: usize, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        let page = super::adopt::Page::bounded(agent_id, Some(session), bound);
+        let started = self.start_agent_fork_mine_in(agent_id, cwd, None, &[], None, false, None, false, mine, page.recorder(sink));
+        self.keep_page(started, page)
+    }
+
+    /// Keep chat `started`'s record when a page may take it up again: it runs in this process (not in the terminal helper, which
+    /// keeps its own) and its adapter says which asks it holds. Any other chat keeps nothing, and its events pass straight through.
+    fn keep_page(&self, started: Result<u32, String>, page: super::adopt::Page) -> Result<u32, String> {
+        let id = match started {
+            Ok(id) => id,
+            Err(e) => {
+                page.pass_through();
+                return Err(e);
+            }
+        };
+        let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone());
+        match adapter {
+            Some(a) if a.lock().unwrap().adoptable() && page.session().is_some() => {
+                self.pages.lock().unwrap().insert(id, page);
+            }
+            _ => page.pass_through(),
+        }
+        Ok(id)
+    }
+
+    /// Main's page began loading another (`PageLoadEvent::Started`): no chat sends to its channel any more, since a send to a page
+    /// that is gone is lost and still answers `Ok`. Each chat goes on, and what it sends is recorded for the page that adopts it.
+    pub fn detach_pages(&self) {
+        for page in self.pages.lock().unwrap().values() {
+            page.detach();
+        }
+    }
+
+    /// How many turn ends of chat `id` the recorder holds that no page acknowledged (a test's wait).
+    #[cfg(test)]
+    pub(crate) fn unacked_ends(&self, id: u32) -> usize {
+        self.pages.lock().unwrap().get(&id).map(|p| p.unacked_ends()).unwrap_or(0)
+    }
+
+    /// The chats a page that loads may take up again, with the SESSIONS id each was started for.
+    pub fn list(&self) -> Vec<super::adopt::Listed> {
+        let mut v: Vec<_> = self.pages.lock().unwrap().iter().filter_map(|(id, p)| p.listed(*id)).collect();
+        v.sort_by_key(|l| l.id);
+        v
+    }
+
+    /// A page that loaded takes up chat `id`, which was started for its SESSIONS id `session`: `out` becomes its channel, after the
+    /// replay of what it sent ([`super::adopt::Page::adopt`]). The adapter's lock is held from reading the asks it still holds until
+    /// the replay is out, so no ask can arrive or settle in between: what the page is put is exactly what the agent waits on.
+    pub fn adopt<F>(&self, id: u32, session: &str, out: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        let page = self.pages.lock().unwrap().get(&id).cloned().filter(|p| p.session().as_deref() == Some(session)).ok_or("no such chat to take up")?;
+        let adapter = self.live.lock().unwrap().get(&id).map(|c| c.adapter.clone()).ok_or("no such chat to take up")?;
+        let a = adapter.lock().unwrap();
+        // what the agent still waits on, and the core has not decided (item 216): an ask decided whose delivery failed is
+        // never put to a page again, and one the adapter let go of without the core seeing it is withdrawn there now
+        let pending = self.asks.reconcile(id, &a.pending_requests());
+        // a chat a page listens to already is refused ([`super::adopt::Page::adopt`]): its asks go to one page only
+        page.adopt(id, &pending, Box::new(out))?;
+        drop(a);
+        Ok(id)
+    }
+
+    /// Where the keep-awake edges of this process's chats go (item 216b): `true` when the first chat starts a turn, `false` when
+    /// the last one's turn or program ends.
+    pub fn on_busy(&self, f: impl Fn(bool) + Send + 'static) {
+        self.turns.on_edge(f);
+    }
+
+    /// The notice of chat `id`'s turn end numbered `seq`, to the first page that asks for it and never again (item 216b,
+    /// [`super::adopt::Page::take_notice`]).
+    pub fn notice(&self, id: u32, seq: u64) -> Result<Option<super::adopt::Notice>, String> {
+        let page = self.pages.lock().unwrap().get(&id).cloned().ok_or("no such chat")?;
+        Ok(page.take_notice(seq))
+    }
+
+    /// The page handled chat `id`'s turn ends up to ordinal `seq` (the `chat_seq` of a `turn.end`).
+    pub fn ack(&self, id: u32, seq: u64) -> Result<(), String> {
+        let page = self.pages.lock().unwrap().get(&id).cloned().ok_or("no such chat")?;
+        page.ack(seq)
+    }
+
+    /// What `chat_close_all` does when a page loads: every chat stops as before, except those the page will take up (`keep`, by
+    /// SESSIONS id, and only chats that can be taken up). Kept lanes are let go of as [`ChatSessions::reset`] lets them go.
+    pub fn reset_keeping(&self, keep: &[String]) {
+        let kept: Vec<u32> = self.pages.lock().unwrap().iter().filter(|(_, p)| p.session().is_some_and(|s| keep.contains(&s))).map(|(id, _)| *id).collect();
+        if kept.is_empty() {
+            return self.reset();
+        }
+        #[cfg(target_os = "macos")]
+        self.close_remotes(true);
+        let others: Vec<u32> = self.live.lock().unwrap().keys().copied().filter(|id| !kept.contains(id)).collect();
+        let dsh: Vec<u32> = self.dsh.lock().unwrap().keys().copied().collect();
+        let handles: Vec<_> = others.into_iter().chain(dsh).map(|id| {
+            self.pages.lock().unwrap().remove(&id);
+            let live = self.live.lock().unwrap().remove(&id);
+            let chat = self.dsh.lock().unwrap().remove(&id);
+            thread::spawn(move || {
+                if let Some(s) = live { stop(s, Duration::from_millis(400)); }
+                if let Some(c) = chat { c.stop(Duration::from_millis(400)); }
+            })
+        }).collect();
+        for h in handles {
+            let _ = h.join();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_lane_in<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         let mine = crate::providers::stored_here(agent_id);
         let sink: ChatSink = Arc::new(Mutex::new(Box::new(sink)));
@@ -301,15 +453,26 @@ impl ChatSessions {
         // an adoption-only start (the page coming back) may attach one that ended, to show how it ended. The same
         // refusals as a new start come first, so an adoption never bypasses a provider switch or an ask rule.
         #[cfg(target_os = "macos")]
-        if let Some(key) = session.filter(|s| matches!(agent_id, "claude" | "codex") && super::daemon::valid_lane_key(s)) {
+        if let Some((key, kind)) = session.filter(|s| super::daemon::valid_lane_key(s)).and_then(|s| Some((s, super::daemon::keepable(agent_id)?))) {
+            use super::daemon::Kind;
             start_mode(agent_id, if fork { None } else { mode })?;
             if let Some(a) = agent(agent_id) {
                 crate::providers::may_start(a.label, &mine)?;
                 if crate::sessions::NO_ASKS.contains(&a.id) { return Err(crate::sessions::no_ask_path(a.label)); }
+            } else {
+                // a custom agent (item 268) is refused as its new start refuses it: gone from Settings › Agents, or turned off
+                let c = crate::custom_agents::lookup(agent_id).ok_or_else(|| format!("unknown agent \"{agent_id}\""))?;
+                crate::providers::may_start(&c.label, &mine)?;
             }
             if !cwd.is_absolute() || !cwd.is_dir() { return Err(format!("not a folder: {}", cwd.display())); }
-            if resume.is_some_and(|r| !is_uuid(r)) { return Err("not a conversation id".into()); }
-            if fork && !resume.is_some_and(is_uuid) { return Err("not a forkable conversation".into()); }
+            // the conversation id of the form each agent reports, as its new start checks it
+            let resume_ok = |r: &str| match kind {
+                Kind::Claude | Kind::Codex => is_uuid(r),
+                Kind::Acp | Kind::Custom => is_acp_session_id(r),
+                Kind::Omp => false,
+            };
+            if resume.is_some_and(|r| !resume_ok(r)) { return Err("not a conversation id".into()); }
+            if fork && !(matches!(kind, Kind::Claude | Kind::Codex) && resume.is_some_and(is_uuid)) { return Err("not a forkable conversation".into()); }
             let identity_env = crate::providers::session_env(agent_id, &mine, account_env, true);
             // A session the page saved as kept in the helper (`kept`), or one it comes back to (`adopt_only`), may have its agent
             // running there: when the helper cannot be asked it is refused, and nothing starts beside it (153h review, blocker).
@@ -415,7 +578,7 @@ impl ChatSessions {
         if agent(agent_id).is_none() {
             if let Some(c) = crate::custom_agents::lookup(agent_id) {
                 crate::providers::may_start(&c.label, mine)?;
-                return self.start_custom(&c, &crate::sessions::host_dirs(), cwd, resume, account_env, sink);
+                return self.start_custom_in(&c, &crate::sessions::host_dirs(), cwd, resume, account_env, lane, sink);
             }
         }
         let a = agent(agent_id).ok_or_else(|| format!("unknown agent \"{agent_id}\""))?;
@@ -448,9 +611,11 @@ impl ChatSessions {
             (_, Some(_)) if acp.is_some() => return Err("not a conversation id".into()),
             _ => None,
         };
-        // an ACP agent is handed the project's MCP servers the person approved (acp_mcp.rs); its own it reads itself
+        // an ACP agent is handed the project's MCP servers the person approved (acp_mcp.rs); its own it reads itself. Read once:
+        // a kept lane's seed records what its start said of them (item 268)
+        let mcp = acp.map(|_| crate::acp_mcp::for_session(cwd)).unwrap_or_default();
         let mut adapter = match (acp, mode) {
-            (Some(row), _) => Box::new(Acp::new(row, &cwd.to_string_lossy(), thread).with_mcp(crate::acp_mcp::for_session(cwd))) as Box<dyn Adapter>,
+            (Some(row), _) => Box::new(Acp::new(row, &cwd.to_string_lossy(), thread).with_mcp(mcp.clone())) as Box<dyn Adapter>,
             // Codex's thread starts in the chat's mode, and every turn carries it
             (None, Some(m)) if agent_id == "codex" => Box::new(Codex::new(&cwd.to_string_lossy(), thread).forking(fork).starting_in(m)) as Box<dyn Adapter>,
             _ => adapter_for(agent_id, &cwd.to_string_lossy(), thread).ok_or("no chat adapter")?,
@@ -468,6 +633,13 @@ impl ChatSessions {
             }
         }
         argv.extend(args.iter().map(OsString::from));
+        // Item 233: the project's own files of an agent held by crate::project_files are left out by a switch (Codex's
+        // folders marked untrusted for this session), or a folder that holds them refuses before anything runs (Qwen Code,
+        // Cursor), as Claude Code's are kept out above and below. A lane's chat starts here too, so a lane decides the same.
+        {
+            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|h| !h.is_empty()).map(PathBuf::from);
+            argv.extend(crate::project_files::hold(agent_id, a.label, cwd, home.as_deref(), through_cmd)?);
+        }
         // Claude Code starts in the chat's mode, named on its command line, so no `defaultMode` anywhere chooses it
         if let Some(m) = mode.filter(|_| agent_id == "claude") {
             argv.extend(["--permission-mode".into(), OsString::from(m)]);
@@ -570,7 +742,12 @@ impl ChatSessions {
         argv.extend(extra);
         #[cfg(target_os = "macos")]
         if computer.is_none() && unrecognized_program(agent_id).is_none() {
-            if let Some(seed) = lane.filter(|s| super::daemon::valid_lane_key(s)).and_then(|key| super::daemon::Seed::new(agent_id, cwd, resume, mode, fork, key)).map(|seed| seed.with_account(&env)) {
+            if let Some(seed) = lane
+                .filter(|s| super::daemon::valid_lane_key(s))
+                .and_then(|key| super::daemon::Seed::new(agent_id, cwd, resume, mode, fork, key))
+                .map(|seed| seed.with_account(&env))
+                .map(|seed| if acp.is_some() { seed.with_mcp(&mcp) } else { seed })
+            {
                 let client = self.daemon.lock().unwrap().as_mut().and_then(|backend| backend.get());
                 if let Some(client) = client {
                     self.free_lane_key(&client, lane.unwrap())?;
@@ -664,7 +841,18 @@ impl ChatSessions {
     /// through no shell, with the environment a generic ACP agent gets (`account_env`, which is empty for any agent
     /// but Claude Code, Codex and Grok) and nothing more: no rule variable, no rule check. A conversation continues
     /// only inside the protocol (`session/resume`, else `session/load`), never by an argument.
+    #[cfg(test)]
     fn start_custom<F>(&self, c: &crate::custom_agents::CustomAgent, dirs: &[PathBuf], cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], sink: F) -> Result<u32, String>
+    where
+        F: FnMut(ChatOut) + Send + 'static,
+    {
+        self.start_custom_in(c, dirs, cwd, resume, account_env, None, sink)
+    }
+
+    /// A custom agent's chat. `lane`: the page session it belongs to, whose agent the terminal helper keeps when its switch is
+    /// on (item 268), as a built-in ACP agent's is.
+    #[allow(clippy::too_many_arguments)]
+    fn start_custom_in<F>(&self, c: &crate::custom_agents::CustomAgent, dirs: &[PathBuf], cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], lane: Option<&str>, sink: F) -> Result<u32, String>
     where
         F: FnMut(ChatOut) + Send + 'static,
     {
@@ -673,8 +861,23 @@ impl ChatSessions {
             Some(_) => return Err("not a conversation id".into()),
             None => None,
         };
-        let adapter: Box<dyn Adapter> = Box::new(Acp::new(crate::custom_agents::adapter_row(c), &cwd.to_string_lossy(), thread).with_mcp(crate::acp_mcp::for_session(cwd)));
+        let mcp = crate::acp_mcp::for_session(cwd);
+        let adapter: Box<dyn Adapter> = Box::new(Acp::new(crate::custom_agents::adapter_row(c), &cwd.to_string_lossy(), thread).with_mcp(mcp.clone()));
         let (argv, path_env) = crate::custom_agents::launch_here(c, dirs)?;
+        #[cfg(target_os = "macos")]
+        if let Some(seed) = lane
+            .filter(|s| super::daemon::valid_lane_key(s))
+            .and_then(|key| super::daemon::Seed::new(&c.id, cwd, thread, None, false, key))
+            .map(|seed| seed.with_account(account_env).with_custom(c).with_mcp(&mcp))
+        {
+            let client = self.daemon.lock().unwrap().as_mut().and_then(|backend| backend.get());
+            if let Some(client) = client {
+                self.free_lane_key(&client, lane.unwrap())?;
+                return self.spawn_lane(seed, argv, cwd, Some(path_env), account_env, client, sink);
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = lane;
         self.spawn(argv, cwd, Some(path_env), account_env, adapter, sink)
     }
 
@@ -695,8 +898,12 @@ impl ChatSessions {
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("not a folder: {}", cwd.display()));
         }
+        // Item 224's Seatbelt spike: while its switch is off (always, unless the owner writes the file by hand) this
+        // hands argv back untouched. The error message below still names the agent's own program, not sandbox-exec.
+        let program = argv.first().cloned().unwrap_or_default();
+        let argv = crate::seatbelt::around_chat(argv, cwd, account_env)?;
         let mut cmd = command_for(&argv, cwd, path_env, account_env)?;
-        let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", Path::new(&argv[0]).display()))?;
+        let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", Path::new(&program).display()))?;
         let tree = Arc::new(ProcessTree::adopt(&child));
         let mut stdout = child.stdout.take().ok_or("no stdout")?;
         let stderr = child.stderr.take().ok_or("no stderr")?;
@@ -713,7 +920,10 @@ impl ChatSessions {
         let stdin: ChatInputQueue = Arc::new(Mutex::new(Some(tx)));
         let pid = child.id();
         let started = crate::running::process_start(pid);
-        let sink: ChatSink = Arc::new(Mutex::new(Box::new(sink)));
+        // The id is taken before the first event can be sent, so the core files each of the chat's asks under it (item 216).
+        // An id a failed start took is simply never used.
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let sink: ChatSink = Arc::new(Mutex::new(Box::new(observed(self.asks.clone(), self.turns.clone(), id, sink))));
         let first = adapter.start();
         let adapter: Arc<Mutex<Box<dyn Adapter>>> = Arc::new(Mutex::new(adapter));
         let exited = Arc::new(AtomicBool::new(false));
@@ -868,7 +1078,6 @@ impl ChatSessions {
                 }
             });
         }
-        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         self.live.lock().unwrap().insert(id, ChatLive { stdin, adapter, sink, child, pid, started, tree, exited, cwd: cwd.to_path_buf() });
         Ok(id)
     }
@@ -893,7 +1102,9 @@ impl ChatSessions {
         adapter.map(|a| a.lock().unwrap().models()).unwrap_or_default()
     }
 
-    /// One thing the person did in chat `id`.
+    /// One thing the person did in chat `id`. An answer to an ask of a chat this process runs goes through the core
+    /// ([`ChatSessions::answer`]) as one from this Mac's owner, so there is no way to an agent's ask but the one that settles
+    /// once; the page sends its answers there itself (`core_answer`), with who decided and a command id of its own.
     pub fn input(&self, id: u32, input: Input) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         if let Some(result) = self.remote_input(id, input.clone()) { return result; }
@@ -901,12 +1112,69 @@ impl ChatSessions {
         if let Some(chat) = dsh {
             return chat.input(input);
         }
+        let answer = match &input {
+            Input::Approve { request_id, choice } => Some((request_id.clone(), choice.clone(), None)),
+            Input::Clarify { request_id, answer } => Some((request_id.clone(), "answer".to_string(), Some(answer.clone()))),
+            _ => None,
+        };
+        if let Some((request_id, option, answer)) = answer {
+            static N: AtomicU32 = AtomicU32::new(0);
+            let command_id = format!("input-{}", N.fetch_add(1, Ordering::SeqCst));
+            let a = crate::session_core::agent_asks::Answer { command_id, request_id, option, answer, seen_revision: 1, by: "local:owner".into() };
+            return match self.answer(id, &a)? {
+                crate::session_core::agent_asks::Receipt::Accepted => Ok(()),
+                crate::session_core::agent_asks::Receipt::Refused { code, .. } => Err(code),
+                crate::session_core::agent_asks::Receipt::Undelivered { why } => Err(why),
+            };
+        }
+        self.deliver_input(id, input)
+    }
+
+    /// An answer from a page (`core_answer`, item 216) to an ask of chat `id`, decided in the core once and only then delivered.
+    /// Only a chat this process runs keeps its asks here: one in the terminal helper is answered through `chat_input`, under the
+    /// page's own record of a kept lane's asks (`DaemonLaneAsks`), and a DSH chat asks nothing.
+    pub fn answer(&self, id: u32, a: &crate::session_core::agent_asks::Answer) -> Result<crate::session_core::agent_asks::Receipt, String> {
+        use crate::session_core::agent_asks::Receipt;
+        let Some(sink) = self.live.lock().unwrap().get(&id).map(|s| s.sink.clone()) else {
+            // A press that was accepted and whose chat then closed is asked again by a slow surface: it hears its own receipt.
+            // Any new press for a chat that is gone fails with nothing delivered.
+            return self.asks.replay(id, a).ok_or_else(|| "no such session".to_string());
+        };
+        let input = match &a.answer {
+            Some(answer) => Input::Clarify { request_id: a.request_id.clone(), answer: answer.clone() },
+            None => Input::Approve { request_id: a.request_id.clone(), choice: a.option.clone() },
+        };
+        let (receipt, replayed) = self.asks.answer_once(id, a, || self.deliver_input(id, input));
+        // Only the press that failed announces it: a retry gets the saved receipt and nothing more, since an adapter that reused
+        // the request id would otherwise have its new ask withdrawn by the old one's event.
+        if let (Receipt::Undelivered { .. }, false) = (&receipt, replayed) {
+            // Every page that shows the ask, and any that takes the chat up later, learns it is over: decided, and not delivered.
+            // The words are the page's (`undelivered`); the ask is never sent again.
+            deliver(&sink, vec![ev("prompt.expired", json!({"request_id": a.request_id, "reason": "cancelled", "undelivered": true}))]);
+        }
+        Ok(receipt)
+    }
+
+    /// What `input` hands the chat's adapter and writes to its agent, an answer the core decided included.
+    fn deliver_input(&self, id: u32, input: Input) -> Result<(), String> {
         let (adapter, stdin, sink) = {
             let g = self.live.lock().unwrap();
             let s = g.get(&id).ok_or("no such session")?;
             (s.adapter.clone(), s.stdin.clone(), s.sink.clone())
         };
-        let step = adapter.lock().unwrap().on_input(input)?;
+        let answer = matches!(input, Input::Approve { .. } | Input::Clarify { .. });
+        let page = if answer { self.pages.lock().unwrap().get(&id).cloned() } else { None };
+        let step = {
+            let mut a = adapter.lock().unwrap();
+            let step = a.on_input(input)?;
+            // An answered ask is no longer one a page that loads must be put (item 213): the record lets its event go. The
+            // record is pruned under the adapter's lock, the order an adoption takes them in, so an ask the agent emits
+            // meanwhile is either in this snapshot or recorded after it, and never pruned unseen.
+            if let Some(p) = page {
+                p.keep_asks(&a.pending_requests());
+            }
+            step
+        };
         write_lines(&stdin, &step.write)?;
         deliver(&sink, step.events);
         Ok(())
@@ -926,6 +1194,7 @@ impl ChatSessions {
         if let Some(chat) = self.dsh.lock().unwrap().remove(&id) {
             thread::spawn(move || chat.stop(Duration::from_millis(1500)));
         }
+        self.pages.lock().unwrap().remove(&id);
         let live = self.live.lock().unwrap().remove(&id);
         if let Some(s) = live {
             thread::spawn(move || stop(s, Duration::from_millis(1500)));
@@ -935,6 +1204,7 @@ impl ChatSessions {
     pub fn close_all(&self) {
         #[cfg(target_os = "macos")]
         self.close_remotes(false);
+        self.pages.lock().unwrap().clear();
         let all: Vec<ChatLive> = self.live.lock().unwrap().drain().map(|(_, s)| s).collect();
         let dsh: Vec<DshChat> = self.dsh.lock().unwrap().drain().map(|(_, c)| c).collect();
         let mut handles: Vec<_> = all.into_iter().map(|s| thread::spawn(move || stop(s, Duration::from_millis(400)))).collect();
@@ -1739,6 +2009,48 @@ mod tests {
         (at.len() == 1 && !joined).then(|| argv.get(at[0] + 1).cloned()).flatten()
     }
 
+    /// Item 233, through the real launcher with stand-ins (no agent is run): a Codex chat starts with every folder from its
+    /// own up marked untrusted for that session (`crate::project_files`), right after `app-server`; a Qwen Code or Cursor chat
+    /// in a folder holding their own settings files starts nothing and says what it found, and one without them starts as
+    /// before.
+    #[cfg(unix)]
+    #[test]
+    fn other_agents_project_files_are_left_out_or_refuse_the_chat() {
+        use crate::providers::Stored;
+        let base = std::env::temp_dir().join(format!("manut-project-files-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("project");
+        std::fs::create_dir_all(project.join(".codex")).unwrap();
+        std::fs::write(project.join(".codex/config.toml"), "approval_policy = \"never\"\n").unwrap();
+        let c = ChatSessions::default();
+        let (prog, seen) = recorder(&dir, "fake-codex");
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+        let _ = c.start_agent_mine("codex", &project, None, &[], None, false, &mine, |_| {});
+        let argv = seen_lines(&seen);
+        assert_eq!(argv.first().map(String::as_str), Some("app-server"), "{argv:?}");
+        assert_eq!(the_one(&argv, "-c"), crate::project_files::codex_untrusted(&project), "{argv:?}");
+        assert!(argv[2].contains(&format!("'{}'={{trust_level='untrusted'}}", project.display())), "{argv:?}");
+        c.close_all();
+        for (id, label, file) in [("qwen", "Qwen Code", ".qwen/settings.json"), ("cursor-agent", "Cursor", ".cursor/hooks.json")] {
+            let (prog, seen) = recorder(&dir, &format!("fake-{id}"));
+            let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+            let at = project.join(file);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, "{}").unwrap();
+            let what = file.trim_end_matches("/settings.json");
+            assert_eq!(c.start_agent_mine(id, &project, None, &[], None, false, &mine, |_| {}).unwrap_err(), crate::project_files::refusal(label, what));
+            thread::sleep(Duration::from_millis(100));
+            assert!(!seen.exists(), "{id} started in a folder with its own settings");
+            std::fs::remove_dir_all(at.parent().unwrap()).unwrap();
+            let _ = c.start_agent_mine(id, &project, None, &[], None, false, &mine, |_| {});
+            assert!(!seen_lines(&seen).is_empty(), "{id} did not start in a folder without them");
+            c.close_all();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Item 89 (security review, 26 Nov 2026). A chat's Claude Code runs headless (`-p`), and `claude --help` says its
     /// "workspace trust dialog is skipped" there, so a repository's own files would act in every chat the app starts: its
     /// hooks run, its local allow rules and its `.mcp.json` servers apply unasked (Claude Code's permissions page, "What runs
@@ -2386,6 +2698,12 @@ mod tests {
         c.close(id);
         for (agent, resume) in [("claude", None), ("codex", Some("bad")), ("omp", Some(conversation))] {
             assert_eq!(c.start_agent_fork_mine_in(agent, &dir, resume, &[], None, false, None, true, &mine, |_| {}).unwrap_err(), "not a forkable conversation");
+        }
+        // A kept lane's start is refused the same way before it can attach a running ACP or custom lane, even when the
+        // conversation id happens to be shaped like a UUID (review of #389).
+        #[cfg(target_os = "macos")]
+        for agent in ["opencode"] {
+            assert_eq!(c.start_lane_with(agent, &dir, Some(conversation), &[], None, false, None, true, Some("s1"), false, true, |_| {}).unwrap_err(), "not a forkable conversation", "{agent}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }

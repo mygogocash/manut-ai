@@ -73,7 +73,7 @@ import {
 import type { ShopTemplate } from "@manut/shop-templates";
 import { checkedTemplate, newShopSetup } from "./routine-setup";
 import { beginMake, twice } from "./shops-store";
-import { REPLY_REVISION, type ActionProposalJSON } from "./task-object";
+import { REPLY_REVISION, type ActionProposalJSON, type ReplyClaim } from "./task-object";
 import type { GoogleEnv } from "./google";
 import { authCall, credStub, tenantCall, tenantDelete, tenantExport, type TenantDataEnv } from "./tenant-data";
 
@@ -91,6 +91,8 @@ export type PilotEnv = TenantDataEnv & GoogleEnv & {
 };
 
 type Flags = () => Promise<Pick<FeatureFlags, "officeCloud" | "officeExternalWrites" | "officeInbound">>;
+/// The switches proposing a reply reads, which the routine runner also has (item 237j).
+type ReplyFlags = () => Promise<Pick<FeatureFlags, "officeCloud" | "officeExternalWrites">>;
 
 /// What other modules hear from the pilot's routes, after the route has its answer. Owner messages on LINE
 /// (owner-line.ts) listen for a proposed reply to send its owner a card; the pilot itself knows nothing of them.
@@ -1538,8 +1540,8 @@ async function ensureShopTask(env: PilotEnv, shop: PilotShopRecord): Promise<boo
 /// kill switches as the session propose route apply. Consent is not needed
 /// to propose, as for the operator path through `consentGate`: the owner
 /// gives it on the link, before approving, which is the step that sends.
-async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<string, unknown>, flags: Flags,
-  actor: AuditActor): Promise<Response> {
+async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<string, unknown>, flags: ReplyFlags,
+  actor: AuditActor, claim?: ReplyClaim): Promise<Response> {
   const current = await flags();
   if (!current.officeCloud) return json({ error: "feature_disabled", feature: "officeCloud" }, 403);
   if (!current.officeExternalWrites) return json({ error: "feature_disabled", feature: "officeExternalWrites" }, 403);
@@ -1585,8 +1587,10 @@ async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<s
   const proposed = await env.TASK.get(env.TASK.idFromName(shop.taskId)).fetch(
     new Request("https://task/actions", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-tenant": tenant },
+      // The routine runner's claim goes only with its own mark (task-object.ts, `proposeAction`).
+      headers: { "content-type": "application/json", "x-tenant": tenant, ...(claim ? { "x-routines": "1" } : {}) },
       body: JSON.stringify({
+        ...(claim ? { claim } : {}),
         connectionId: message.connectionId,
         providerAccountId: meta.accountId,
         operationType: LINE_PUSH_OPERATION,
@@ -1620,6 +1624,46 @@ async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<s
     expiresAtMs: Date.parse(action.expiresAt),
   });
   return json({ taskId: shop.taskId, actionId: action.id, approvalUrl: `${webOrigin}/approve/${token}`, expiresAt: action.expiresAt });
+}
+
+/// A night routine's reply under the owner's standing allowance (item 237j, routines.ts): proposed through this very flow,
+/// so it is the ordinary reply (the message's own author and connection, the same switches, an approval-core request of
+/// kind `reply` opened in the same write, the owner's link), with the runner's claim beside it and the system as its
+/// proposer. Answers the reply's task and action, or the refusal's code.
+export async function proposeRoutineReply(env: PilotEnv, shop: PilotShopRecord, messageId: string, text: string,
+  claim: ReplyClaim, flags: ReplyFlags): Promise<{ ok: true; taskId: string; actionId: string } | { ok: false; error: string }> {
+  const answer = await proposeReply(env, shop, { messageId, text }, flags, { kind: "system" }, claim);
+  const body = (await answer.json().catch(() => null)) as { taskId?: string; actionId?: string; error?: string } | null;
+  if (answer.ok && typeof body?.taskId === "string" && typeof body.actionId === "string") {
+    return { ok: true, taskId: body.taskId, actionId: body.actionId };
+  }
+  return { ok: false, error: typeof body?.error === "string" ? body.error : "reply_unavailable" };
+}
+
+/// What follows a night reply the allowance settled (item 237j), as a link's approval is followed (`decideByLink`): the
+/// decision time on the pilot's reply record with its `reply.decided` entry, by the system, and the send through the
+/// broker's begin gate and its finish, awaited here since a routine's run has no request to outlive. Answers whether LINE
+/// confirmed it; a begin the broker refused sends nothing.
+export async function sendAllowedReply(env: PilotEnv, tenant: string, taskId: string, action: ActionProposalJSON):
+  Promise<boolean> {
+  const recorded = await pilotWrite(env, tenant, "/pilot/reply-decided", { actionId: action.id,
+    decidedAt: action.approval?.at ?? new Date().toISOString(), approve: true, actor: { kind: "system" } })
+    .catch(() => null);
+  if (!recorded?.ok) await countAuditMiss(env, tenant, "reply.decided");
+  else await recorded.body?.cancel();
+  const dispatch = { tenant, grantRevision: action.grantRevision };
+  const begun = await beginDispatchAction(env, taskId, action.id, dispatch).catch(() => null);
+  if (!begun?.ok) return false;
+  const finished = await finishDispatchAction(env, taskId, action.id, { ...dispatch, proposal: begun.proposal })
+    .catch(() => null);
+  // A settlement that records `failed` or `unknown` is still an HTTP success, so only the state it answers says whether
+  // LINE confirmed the send.
+  if (!finished?.ok) {
+    await finished?.body?.cancel();
+    return false;
+  }
+  const settled = (await finished.json().catch(() => null)) as { state?: string } | null;
+  return settled?.state === "confirmed";
 }
 
 /// `GET /v1/admin/pilot/actions`: every reply's live state, newest first,

@@ -17,6 +17,14 @@
 # gh pr create (every session and script shares the owner's hourly GraphQL limit, which ran out on 2 Dec 2026), comments
 # `@coderabbitai review` on it (CodeRabbit does not review a draft on its own), and prints the pull request's number and
 # address. It never marks a pull request ready, merges, closes or edits one: the lead does that, through finish-item.sh.
+#
+# It also starts CI once on the branch's head (item 299b, 4 Dec 2026). A push of a helper's branch starts no run (ci.yml
+# runs on pushes of main and alpha alone, since 61% of a morning's CI minutes went to helpers' push runs that were later
+# cancelled), and a draft's pull request run checks nothing. So the helper runs this after its last push, as it already
+# does to open the pull request and again after each later push, and this starts the one run that shows the helper its
+# failures (ci-wait.sh reads it). That is cheaper than a run on every push of a pull request that is not a draft, and the
+# run is not wasted: when alpha has not moved by the time the item reaches the queue's front, the queue merges on it. It
+# starts none when the head already has a run that was not cancelled, so running this twice on one head costs nothing.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=item-pr.sh
@@ -34,7 +42,24 @@ body=$(cat "$body_file")
 [ -n "$body" ] || refuse "the body file is empty; say what is done, what is left and what needs the owner"
 git rev-parse --git-dir > /dev/null 2>&1 || refuse "run it in the item's worktree"
 # The branch on GitHub, read from this worktree's origin, as finish-item.sh reads it: its own ref, exactly (item-pr.sh).
-[ -n "$(pr_remote_head . origin "$branch" 2>/dev/null)" ] || refuse "$branch is not on GitHub; push it first (git push -u origin $branch)"
+remote_head=$(pr_remote_head . origin "$branch" 2>/dev/null)
+[ -n "$remote_head" ] || refuse "$branch is not on GitHub; push it first (git push -u origin $branch)"
+
+# Starts CI on the branch's head on GitHub unless a push's or a hand-started run of it is there and was not cancelled.
+# REST only, as below. Returns 1 when GitHub could not be read or would not start one, having said how to start it by hand.
+start_ci() {
+  local runs
+  runs=$(gh api "repos/$pr_repo/actions/workflows/ci.yml/runs?branch=$branch&head_sha=$remote_head&per_page=20" \
+    --jq '[.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and .conclusion != "cancelled")] | length') ||
+    { echo "could not read CI's runs of $branch; start one by hand: gh workflow run ci.yml --repo $pr_repo --ref $branch"; return 1; }
+  if [ "$runs" != "0" ]; then echo "CI already has a run on ${remote_head:0:8}"; return 0; fi
+  if gh api -X POST "repos/$pr_repo/actions/workflows/ci.yml/dispatches" -f ref="$branch" --silent; then
+    echo "started CI on ${remote_head:0:8}: .claude/skills/lead-merge/scripts/ci-wait.sh $branch waits for it"
+    return 0
+  fi
+  echo "GitHub would not start CI; start it by hand: gh workflow run ci.yml --repo $pr_repo --ref $branch"
+  return 1
+}
 
 pr_token
 list=$(pr_open_for "$branch") || refuse "could not read the pull requests of $branch from GitHub"
@@ -59,6 +84,7 @@ if [ -n "$list" ]; then
       exit 1
     fi
   fi
+  start_ci || exit 1
   exit 0
 fi
 
@@ -81,4 +107,5 @@ if ! gh api -X POST "repos/$pr_repo/issues/$number/comments" -f body="@coderabbi
   exit 1
 fi
 echo "asked CodeRabbit to review it"
+start_ci || { echo "#$number $url"; exit 1; }
 echo "#$number $url"

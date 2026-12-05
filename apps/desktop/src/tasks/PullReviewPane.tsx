@@ -1,6 +1,10 @@
 // The GitHub review reads independently of the request's description. A failed read keeps what was shown
 // and offers a retry. Repair buttons only write a draft; they never have a send or mutation capability.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { SelectionNote, type NoteTarget } from "../chat/box/SelectionNote";
+import { carry } from "../chat/box/carry";
+import { dropHeld, heldNotes, holdNote, pullKey, watchHeld } from "./pullNotes";
+import { pullLaneSource } from "./pulls";
 import { PaneDiffView } from "../code/PaneDiff";
 import { setDiffPrefs, useDiffPrefs } from "../code/diffPrefs";
 import { OPEN_FILES, setViewed, type DiffFolds } from "../code/viewedDiff";
@@ -93,7 +97,29 @@ export function ReviewCommentsView({ data, current, opened, onOpen, onMove, onAc
   </section>;
 }
 
-export function PullReview({ host, row, detail, lane }: { host: TaskHost; row: BoardRow; detail: PullDetail; lane: { id: string; key: string } | null }) {
+export function PullReview({ host, row, detail, lane, onStartLane }: { host: TaskHost; row: BoardRow; detail: PullDetail; lane: { id: string; key: string } | null; onStartLane?: () => void }) {
+  const diffBox = useRef<HTMLElement>(null);
+  const waiting = useSyncExternalStore(watchHeld, () => heldNotes(pullKey(row)));
+  // Lines selected in the request's diff become a note for its lane (item 254). With a lane the chip goes into its box; with none the
+  // note is held and Start lane's menu opens, and the chip follows the lane the person makes (pullNotes.ts). Nothing is sent.
+  const noteTarget: NoteTarget | undefined = (lane || (onStartLane && pullLaneSource(row.source, row.repo, row.pull.number))) ? {
+    within: diffBox,
+    hint: t(lane ? "prs.note.toLane" : "prs.note.makeLane"),
+    into: (chip) => {
+      if (lane) {
+        const s = getSessions();
+        // Recheck before writing, as repair does: a lane closed while the note was typed must not send it into another box.
+        const target = reviewLane(s.getState().list, row, (id) => s.chatKey(id));
+        if (!target || target.id !== lane.id || reviewBoxKey(target, (id) => s.chatKey(id)) !== lane.key) return null;
+        const refused = carry(lane.key, chip);
+        if (!refused) getStore().actions.openSession(lane.id);
+        return refused;
+      }
+      const refused = holdNote(row, chip);
+      if (!refused) onStartLane?.();
+      return refused;
+    },
+  } : undefined;
   const diffRead = useCallback(() => host.pullDiff ? host.pullDiff(row.repo, row.pull.number) : Promise.reject(new Error("no_shell")), [host, row.repo, row.pull.number]);
   const commentsRead = useCallback(() => host.pullComments ? host.pullComments(row.repo, row.pull.number) : Promise.reject(new Error("no_shell")), [host, row.repo, row.pull.number]);
   const diff = useRead(diffRead);
@@ -160,8 +186,12 @@ export function PullReview({ host, row, detail, lane }: { host: TaskHost; row: B
       <p className="l2">{t("prs.unsent")}</p>
       {draftFull && <p role="alert">{t("prs.draftFull")}</p>}
     </div>}
-    <section className="prs-sec prs-pull-diff" data-testid="prs-diff">
+    <section ref={diffBox} className="prs-sec prs-pull-diff" data-testid="prs-diff" {...(noteTarget ? { "data-note-source": "" } : {})}>
       <div className="band">{t("prs.diff")}</div>
+      {noteTarget && <SelectionNote chatKey={lane?.key ?? pullKey(row)} scope={{}} box={diffBox} target={noteTarget} />}
+      {waiting.length > 0 && <p className="l2" role="status" data-testid="prs-held-notes">
+        {t("prs.note.waiting", { n: waiting.length })} <button type="button" className="btn" data-testid="prs-held-drop" onClick={() => dropHeld(pullKey(row))}>{t("prs.note.drop")}</button>
+      </p>}
       {diff.busy && !diff.data ? <Spinner /> : <>
         {diff.data?.tooLarge && <p role="status">{t("prs.diffTooLarge")}</p>}
         {!diff.data?.tooLarge && <PaneDiffView whole={diff.data ?? { files: [], moreFiles: 0 }} scopes={null} prefs={prefs} onPrefs={setDiffPrefs} current={currentFile} onCurrent={setCurrentFile} viewed={viewed} onViewed={(file, yes) => setViewedFiles((was) => setViewed(was, file, yes))} folds={folds} onFolds={setFolds} read={{ failed: diff.failed, busy: diff.busy, retry: diff.retry }} />}

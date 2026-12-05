@@ -8,6 +8,7 @@ import { replyChipFor, useStore } from "../state/store";
 import { openExternal } from "../lib/openExternal";
 import { shortTime } from "../app/time";
 import { Avatar, CloseIcon, IconButton, SourceIcon } from "../ui";
+import { shownId } from "../ui/face";
 import logo from "../assets/manut-mark.svg";
 import { withZone } from "../lib/zone";
 import { awayTime, cadence, isFailure, nextRun, sourceList, sourceName, statusText } from "./format";
@@ -128,7 +129,7 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
         <Avatar bot={bot.name} size={40} />
         <div>
           <b>{bot.display_name}</b>
-          <span className="details-sub">{tr("pn.profile", { name: bot.name })}</span>
+          <span className="details-sub">{tr("pn.profile", { name: shownId(bot.name) })}</span>
           <span className="details-sub mono" title={model}>
             {model}
           </span>
