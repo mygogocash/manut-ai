@@ -1,0 +1,7 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+The phone's non-secret UI preferences in UserDefaults: read the allowlisted document, write a validated replacement, and remove it.
+"""
+permissions = ["allow-read", "allow-write", "allow-remove"]

@@ -78,7 +78,7 @@ describe("the shell around the frame", () => {
   it("opens on the chat that needs the person, under the Manut tab, with the tab bar and no opaque top bar", async () => {
     show();
     await sheetOf();
-    expect(title()).toBe("Shop launch plan");
+    expect(title()).toBe("October launch plan");
     expect(current()).toBe("manut");
     expect(document.querySelector(".pf-bar")).toBeNull();
     expect(screen.getByRole("navigation", { name: f["phone.tabs"] })).toBeTruthy();
@@ -94,25 +94,28 @@ describe("the shell around the frame", () => {
     expect(title()).toBe(f["phone.home"]);
     expect(current()).toBe("home");
     const waits = screen.getByTestId("phone-home-needs");
-    expect(within(waits).getAllByRole("button").map((b) => b.getAttribute("data-chat"))).toEqual(["launch"]);
+    // Home's first card is one stationary button: the count and the oldest ask's line
+    expect(waits.tagName).toBe("BUTTON");
+    expect(waits.getAttribute("data-count")).toBe("1");
+    expect(waits.textContent).toContain("October launch plan");
     // what waits comes before the greeting
-    expect(waits.compareDocumentPosition(document.querySelector(".pf-hello")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(waits.compareDocumentPosition(screen.getByTestId("home-greeting")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByTestId("shell-tab-more"));
     expect(title()).toBe(f["phone.more"]);
     expect(current()).toBe("more");
     expect(document.querySelector(".pf-more .machines-layout")).toBeTruthy();
     // and back to the chat under Manut
     fireEvent.click(screen.getByTestId("shell-tab-manut"));
-    await waitFor(() => expect(title()).toBe("Shop launch plan"));
+    await waitFor(() => expect(title()).toBe("October launch plan"));
   });
 
   it("opens a chat from Home's card on top of Home, puts its approval up again, and Back returns to Home", async () => {
     const { sent } = show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("shell-tab-home"));
-    fireEvent.click(within(screen.getByTestId("phone-home-needs")).getByText("Shop launch plan").closest("button")!);
+    fireEvent.click(screen.getByTestId("phone-home-needs"));
     await sheetOf();
-    expect(title()).toBe("Shop launch plan");
+    expect(title()).toBe("October launch plan");
     expect(current()).toBe("home");
     fireEvent.click(screen.getByTestId("phone-sheet-later"));
     await waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
@@ -140,7 +143,7 @@ describe("a deep link", () => {
     show({ start: { host: MAC, chat: "launch" } });
     const sheet = await sheetOf();
     expect(within(sheet).getByRole("heading", { name: "Send a LINE broadcast" })).toBeTruthy();
-    expect(title()).toBe("Shop launch plan");
+    expect(title()).toBe("October launch plan");
     expect(current()).toBe("home");
     fireEvent.click(screen.getByTestId("phone-sheet-later"));
     await waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
@@ -186,9 +189,9 @@ describe("reselecting the Manut tab", () => {
     show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("shell-tab-manut"));
-    await waitFor(() => expect(title()).toBe("Shop launch plan"));
+    await waitFor(() => expect(title()).toBe("October launch plan"));
     fireEvent.click(screen.getByTestId("shell-tab-manut"));
-    expect(title()).toBe("Shop launch plan");
+    expect(title()).toBe("October launch plan");
     expect(current()).toBe("manut");
   });
 });

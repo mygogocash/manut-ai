@@ -125,7 +125,7 @@ label.imp-row:hover {
 }
 .imp-n2 {
   color: var(--muted);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -164,7 +164,7 @@ label.imp-row:hover {
   border-radius: 999px;
   border: 1px solid var(--line);
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
 }
 .imp-f {
   display: flex;

@@ -21,6 +21,7 @@ import { box } from "./ja/box";
 import { brief } from "./ja/brief";
 import { bub } from "./ja/bub";
 import { buddy } from "./ja/buddy";
+import { canvas } from "./ja/canvas";
 import { card } from "./ja/card";
 import { carry } from "./ja/carry";
 import { chat } from "./ja/chat";
@@ -145,6 +146,7 @@ import { several } from "./ja/several";
 import { shops } from "./ja/shops";
 import { side } from "./ja/side";
 import { signin } from "./ja/signin";
+import { signup } from "./ja/signup";
 import { sims } from "./ja/sims";
 import { skills } from "./ja/skills";
 import { skl } from "./ja/skl";
@@ -212,6 +214,7 @@ export const ja: Record<Key, string> = {
   ...brief,
   ...bub,
   ...buddy,
+  ...canvas,
   ...card,
   ...carry,
   ...chat,
@@ -336,6 +339,7 @@ export const ja: Record<Key, string> = {
   ...shops,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,

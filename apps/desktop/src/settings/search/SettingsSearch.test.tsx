@@ -9,8 +9,9 @@ import { HOOD_PAGES, EVERYDAY_PAGES } from "../pages";
 import { SearchBanner } from "./SearchBanner";
 import { SearchField } from "./SearchField";
 import { clearSettingsQuery, focusSettingsSearch, getSettingsQuery, registerSettingsSearch, scopeNow, scopeTo, setSettingsQuery } from "./state";
+import { withoutTags } from "../../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 
 function fakeStorage(seed: Record<string, string> = {}): Storage {

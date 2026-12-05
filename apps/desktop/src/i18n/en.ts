@@ -22,6 +22,7 @@ import { box } from "./en/box";
 import { brief } from "./en/brief";
 import { bub } from "./en/bub";
 import { buddy } from "./en/buddy";
+import { canvas } from "./en/canvas";
 import { card } from "./en/card";
 import { carry } from "./en/carry";
 import { chat } from "./en/chat";
@@ -146,6 +147,7 @@ import { several } from "./en/several";
 import { shops } from "./en/shops";
 import { side } from "./en/side";
 import { signin } from "./en/signin";
+import { signup } from "./en/signup";
 import { sims } from "./en/sims";
 import { skills } from "./en/skills";
 import { skl } from "./en/skl";
@@ -213,6 +215,7 @@ export const en = {
   ...brief,
   ...bub,
   ...buddy,
+  ...canvas,
   ...card,
   ...carry,
   ...chat,
@@ -337,6 +340,7 @@ export const en = {
   ...shops,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,

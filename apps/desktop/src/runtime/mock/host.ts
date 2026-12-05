@@ -56,6 +56,7 @@ import {
   ROUTINE_SEED,
   SKILL_SEED,
   type BotSeed,
+  type HistorySeed,
 } from "./seed";
 import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
 import { PracticePeople, type PeopleResult } from "./people";
@@ -277,9 +278,9 @@ export class MockHost {
     const boot = this.now();
     this.bots = Object.fromEntries(BOT_SEED.map((b) => [b.name, { ...b, running: false }]));
     // Buddy's welcome is said in the person's language, and says how Buddy answers
-    const seeded = (name: string): readonly (readonly ["user" | "assistant", string, number])[] => (name === "buddy" ? [["assistant", t("buddy.hello"), 3600]] : (HISTORY_SEED[name] ?? []));
+    const seeded = (name: string): readonly HistorySeed[] => (name === "buddy" ? [["assistant", t("buddy.hello"), 3600]] : (HISTORY_SEED[name] ?? []));
     this.history = Object.fromEntries(
-      BOT_SEED.map((b) => [b.name, seeded(b.name).map(([role, text, ago], i) => ({ id: `seed-${b.name}-${i}`, role, text, ts: boot - ago }))]),
+      BOT_SEED.map((b) => [b.name, seeded(b.name).map(([role, text, ago, job], i) => ({ id: `seed-${b.name}-${i}`, role, text, ts: boot - ago, ...(job ? { job: { ...job } } : {}) }))]),
     );
     // Buddy's model is whatever answers it, the person's own coding agent; it has no reasoning level of the demo's
     this.models = Object.fromEntries(
@@ -311,6 +312,7 @@ export class MockHost {
         costSatang: j.costSatang,
         tookSeconds: j.tookSeconds,
         trace: j.trace.map((t) => ({ ...t })),
+        ...(j.draft ? { draft: j.draft } : {}),
       };
     });
     this.activity = ACTIVITY_SEED.map(({ ago, ...e }) => ({ ...e, text: e.text ? { ...e.text } : null, at: boot - ago }));

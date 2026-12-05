@@ -1,0 +1,18 @@
+[package]
+name = "tauri-plugin-manut-haptics"
+version = "0.1.0"
+description = "The iPhone app's haptics (item 347): impact, notification and selection feedback, none when Reduce Motion is on."
+edition = "2021"
+publish = false
+# Tauri's plugin build links the Swift package under this name.
+links = "tauri-plugin-manut-haptics"
+
+[lib]
+name = "tauri_plugin_manut_haptics"
+path = "src/lib.rs"
+
+[dependencies]
+tauri = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

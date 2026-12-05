@@ -49,6 +49,7 @@ export const helpers = {
   // the Helpers card once the round runs (item 102h, src/jobs/HelperRunCard.tsx)
   "helpers.run.label": "Helper lanes of this round",
   "helpers.run.summary": "Helper lanes: {running} running, {waiting} waiting, {back} back",
+  "helpers.run.progress": "Helper lanes back",
   "helpers.run.cap": "This Mac runs {n} at once",
   "helpers.run.link": "Helper {n}: {title}",
   "helpers.run.open": "Open the chat of Helper {n}",
