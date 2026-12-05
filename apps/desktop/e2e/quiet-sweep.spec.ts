@@ -137,8 +137,8 @@ test("Code opens on the grey Lanes band and its next step; each coding tool is i
   await start(page);
   await page.getByTestId("menu-code").click();
   const code = page.getByTestId("page-code");
-  // the + menu's key stands beside New lane, as the palette's rows carry theirs (item 167d): ⇧⌘N here, Ctrl+Shift+N off a
-  // Mac, since item 301 gave ⌘N to a new chat
+  // the + menu's key stands beside New lane, as the palette's rows carry theirs (item 167d): ⇧⌘N here, Ctrl+Shift+N off a Mac,
+  // since ⌘N is New chat everywhere (item 301)
   await expect(code.getByTestId("lanes-band")).toHaveText(/^Lanes(⇧⌘N|CtrlShiftN)New lane$/);
   // with no lane yet the band's empty state is the next step (item 167g): what Kit should build, over the lane's own chat box
   await expect(code.getByTestId("next-step")).toContainText("What should Kit build?");
@@ -183,24 +183,26 @@ test("at 900 wide, Customize's right panel follows the list at its own height, i
     expect(gap, row).toBeLessThanOrEqual(32);
     expect(await page.getByTestId(side).evaluate((e) => [getComputedStyle(e).borderLeftWidth, getComputedStyle(e).borderTopWidth])).toEqual(["0px", "1px"]);
   }
-  // at 1280 they stand side by side again, the panel's edge on its left
+  // at 1280 Customize's list and panel stand side by side again, the panel's edge on its left
   await page.setViewportSize({ width: 1280, height: 820 });
   await expect.poll(() => page.getByTestId("routines").evaluate((e) => getComputedStyle(e).borderLeftWidth)).toBe("1px");
 });
 
 test("the Voice board's words on everyday pages: team members, Routines, Skills and tools; and a member's picture button is the face's square", async ({ page }) => {
   await start(page);
-  // Home's button and Customize's entry name the routines with the one word
-  await expect(page.getByTestId("page-home").getByRole("button", { name: /^Routines/ })).toBeVisible();
+  // Customize's entry names the routines with the one word (Home's own Routines button left Home with item 324: Automations
+  // is under More since item 323)
   await openMore(page, "customize");
   await expect(page.getByTestId("nav-automations").locator(".l1")).toHaveText("All routines");
   await expect(page.getByTestId("nav-plugins").locator(".l1")).toHaveText("Skills and tools");
   expect(await page.getByTestId("page-customize").innerText()).not.toMatch(/Automations|Plugins/);
-  // Settings names the team, never bots, on its everyday side
+  // Settings names the team, never bots, on its everyday side: the team is the Shop group's, "All members" and one entry for each
+  // (the heading read "Team members" before the window's groups, item 326)
   await settingsFromMenu(page);
   const list = page.locator(".st-nav");
-  await expect(list).toContainText("Team members");
-  await expect(list).toContainText("All team members");
+  await expect(page.getByTestId("settings-group-shop")).toContainText("All members");
+  await expect(list).toContainText("Shop");
+  await expect(list).toContainText("All members");
   expect(await list.innerText()).not.toMatch(/\bbots?\b/i);
   await page.locator(".st-nav").getByText("Kami", { exact: true }).click();
   const pic = page.getByTestId("avatar-edit");

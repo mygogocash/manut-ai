@@ -8,7 +8,7 @@
 //    selected row scrolls into view, the region divider stays put, "Show N more" kept, the dock (bots only, while
 //    BOTS is scrolled) ends below TERMINALS; a tile brings its bot back into view;
 // 4. a short window keeps one row of dock tiles (the dock's bots-only rules: wire.spec.ts);
-// 5. ⌘⇧N opens the + menu on the Code page, ⌘⇧] / ⌘⇧[ step through terminals.
+// 5. ⌘N/⌘T open the + menu, ⌘⇧] / ⌘⇧[ step through terminals.
 // Shots (taken first): MANUT_SHOTS=<dir> -> termsessions-{sidebar-dark,sidebar-light,many-scroll,plus-menu}.png,
 // sidebar-dock-{dark,light}.png, terminals-groups-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
@@ -420,12 +420,14 @@ test("a short window keeps one row of tiles", async ({ page }) => {
   expect(h).toBeLessThan(44 * 2);
 });
 
-test("⌘⇧N opens the TERMINALS + menu on the Code page", async ({ page }) => {
+// New session is ⇧⌘N (Ctrl+Shift+N elsewhere) since item 301, and only on the Code page, where the + menu is: ⌘N is a new chat now,
+// and off the Code page the key is left alone.
+test("⇧⌘N / ⌘T open the TERMINALS + menu", async ({ page }) => {
   await open(page);
-  // item 301: ⌘N is a new chat with Manut, and a new session is ⌘⇧N, the Code page's own key, with no ⌘T
   await openCode(page);
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
   await page.locator("body").click({ position: { x: 900, y: 450 } });
-  await page.keyboard.press("ControlOrMeta+Shift+n");
+  await page.keyboard.press(`${mod}+Shift+n`);
   await expect(page.getByTestId("session-menu")).toBeVisible();
   await expect(page.getByTestId("session-agent-shell")).toBeVisible();
 });
