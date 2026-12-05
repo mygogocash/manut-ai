@@ -412,8 +412,10 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
    *  102l-5); every other runtime has no such list, and nothing sends it there. `sent_on_from`: on the Connected runtime, the title of the
    *  conversation whose words (`text`, and nothing else) a reach card's Send there or Start conversation posts, posted as `sentOnFrom`
    *  for the API to give the model as the mark, now and in every later turn; every other runtime has no reach cards on Connected's
-   *  conversations, and nothing sends it there. */
-  "chat.send": { params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string }; result: { input_id: string } };
+   *  conversations, and nothing sends it there. `files`: on the Connected runtime, the ids `chat.attach` answered for the text files
+   *  this message carries (at most one), posted as the message's `file`, never inside `text` (item 238d); other runtimes stage their
+   *  files and ignore it. */
+  "chat.send": { params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; note?: string; sent_on_from?: string; files?: string[] }; result: { input_id: string } };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Steer the main chat's running turn (Hermes' `session.steer`): `queued` = taken, `rejected` = not (no turn runs,
    *  or Hermes refused). The bridge never sends a refused steer another way. */
@@ -567,6 +569,8 @@ export interface AttachResult {
   text: string;
   /** `@file:…` for a staged file; the prompt must carry it. Empty for images and PDFs. */
   ref_text: string;
+  /** The Connected runtime's id for a text file it holds for the next message (item 238d), which `chat.send` names in `files`. */
+  id?: string;
 }
 
 export interface MediaFile {

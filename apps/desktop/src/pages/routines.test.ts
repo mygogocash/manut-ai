@@ -17,6 +17,7 @@ import {
   formProblem,
   formTrigger,
   nameLine,
+  nightWindow,
   nextLine,
   whenLine,
   problemText,
@@ -47,6 +48,9 @@ const row = (over: Partial<RoutineRow> = {}): RoutineRow => ({
   next: bkk(23, 8),
   timeZone: "Asia/Bangkok",
   removable: true,
+  nightReplies: null,
+  nightRepliesAllowable: false,
+  nightWindow: null,
   ...over,
 });
 
@@ -337,7 +341,7 @@ describe("how the form and the switches move", () => {
   const act = (s: RoutinesUi, ...as: Parameters<typeof routinesReduce>[1][]) => as.reduce(routinesReduce, s);
 
   it("starts with the form closed and nothing on its way", () => {
-    expect(start).toEqual({ form: null, problem: null, saving: false, switching: null, ask: null, removing: null, error: null });
+    expect(start).toEqual({ form: null, problem: null, saving: false, switching: null, ask: null, removing: null, night: null, error: null });
   });
 
   it("opens the form as a fresh one each time, and closes it", () => {
@@ -433,6 +437,8 @@ describe("an action the owner takes, applied to the routines the page shows", ()
         routinePause: (shop, routine) => rt.request("routine.pause", { shop, routine }),
         routineResume: (shop, routine) => rt.request("routine.resume", { shop, routine }),
         routineRemove: (shop, routine) => rt.request("routine.remove", { shop, routine }),
+        routineAllowNightReplies: (shop, routine) => rt.request("routine.allowNightReplies", { shop, routine }),
+        routineStopNightReplies: (shop, routine) => rt.request("routine.stopNightReplies", { shop, routine }),
       },
       listed.shop,
     );
@@ -442,7 +448,7 @@ describe("an action the owner takes, applied to the routines the page shows", ()
     const no = async (): Promise<never> => {
       throw { code, message };
     };
-    return { routineCreate: no, routinePause: no, routineResume: no, routineRemove: no };
+    return { routineCreate: no, routinePause: no, routineResume: no, routineRemove: no, routineAllowNightReplies: no, routineStopNightReplies: no };
   };
   const filled = (over: Partial<RoutineForm> = {}): RoutineForm => ({ ...FORM_START, name: "Remind me about parcels", ...over });
 
@@ -510,7 +516,7 @@ describe("removing a routine, as the page asks it", () => {
     const no = async (): Promise<never> => {
       throw { code, message };
     };
-    return { routineCreate: no, routinePause: no, routineResume: no, routineRemove: no };
+    return { routineCreate: no, routinePause: no, routineResume: no, routineRemove: no, routineAllowNightReplies: no, routineStopNightReplies: no };
   };
 
   it("asks in the routine's row first, closes the form for it, and keeps the routine until the owner says yes", () => {
@@ -589,7 +595,7 @@ describe("the calls the page makes name the shop its list was read for", () => {
       return { routine: row(), } as never;
     };
     const calls = routineCallsFor(
-      { routineCreate: record("create"), routinePause: record("pause"), routineResume: record("resume"), routineRemove: record("remove") },
+      { routineCreate: record("create"), routinePause: record("pause"), routineResume: record("resume"), routineRemove: record("remove"), routineAllowNightReplies: record("allow"), routineStopNightReplies: record("stop") },
       "pilot:shop-a",
     );
     const make = { name: "Remind me", action: "draft", trigger: { kind: "daily", at: "15:00" } } as const;
@@ -608,6 +614,8 @@ describe("the calls the page makes name the shop its list was read for", () => {
         routinePause: async (...a) => (sent.push(a), { routine: row() }),
         routineResume: async (...a) => (sent.push(a), { routine: row() }),
         routineRemove: async (...a) => (sent.push(a), { routine: "r1" }),
+        routineAllowNightReplies: async (...a) => (sent.push(a), { routine: row() }),
+        routineStopNightReplies: async (...a) => (sent.push(a), { routine: row() }),
       },
       null,
     );
@@ -645,5 +653,83 @@ describe("what the page says when the runtime refuses a routine", () => {
         expect(t(k, { max: 50 }, l).trim(), `${l} ${k}`).not.toBe("");
         if (l !== "en") expect(t(k, { max: 50 }, l), `${l} ${k}`).not.toBe(t(k, { max: 50 }, "en"));
       }
+  });
+});
+
+describe("night replies, as the page asks them and as the runtime answers", () => {
+  const act = (s: RoutinesUi, ...as: Parameters<typeof routinesReduce>[1][]) => as.reduce(routinesReduce, s);
+  async function demo(): Promise<{ calls: RoutineCalls; rows: RoutineRow[] }> {
+    const rt = new MockRuntime(new MockHost({ now: () => NOW / 1000 }));
+    await rt.connect();
+    const listed = await rt.request("routine.list", {});
+    const calls = routineCallsFor(
+      {
+        routineCreate: (shop, params) => rt.request("routine.create", { shop, ...params }),
+        routinePause: (shop, routine) => rt.request("routine.pause", { shop, routine }),
+        routineResume: (shop, routine) => rt.request("routine.resume", { shop, routine }),
+        routineRemove: (shop, routine) => rt.request("routine.remove", { shop, routine }),
+        routineAllowNightReplies: (shop, routine) => rt.request("routine.allowNightReplies", { shop, routine }),
+        routineStopNightReplies: (shop, routine) => rt.request("routine.stopNightReplies", { shop, routine }),
+      },
+      listed.shop,
+    );
+    return { calls, rows: listed.routines };
+  }
+  const nightRow = (rows: RoutineRow[]) => rows.find((r) => r.id === "night-replies") as RoutineRow;
+
+  it("asks in the card first, closes the form and the Remove question for it, and leaves it off until the owner says Turn on", () => {
+    const open = act(ROUTINES_START, { type: "open" });
+    const asked = act(open, { type: "nightAsk", routine: "night-replies" });
+    expect(asked).toMatchObject({ night: "night-replies", form: null, ask: null });
+    expect(act(asked, { type: "remove", routine: "r1" })).toMatchObject({ night: null, ask: "r1" });
+    expect(act(asked, { type: "nightKeep" })).toMatchObject({ night: null });
+    expect(act(ROUTINES_START, { type: "nightAsk", routine: "night-replies" }, { type: "reset" })).toEqual(ROUTINES_START);
+  });
+
+  it("holds still while a request is on its way, and a refusal keeps the confirm open with its words", () => {
+    const going = act(ROUTINES_START, { type: "nightAsk", routine: "night-replies" }, { type: "begin", what: "night", routine: "night-replies" });
+    expect(going).toMatchObject({ switching: "night-replies", night: "night-replies" });
+    expect(act(going, { type: "nightKeep" })).toEqual(going);
+    expect(act(going, { type: "nightAsk", routine: "other" })).toEqual(going);
+    const refused = act(going, { type: "failed", message: "Not now." });
+    expect(refused).toMatchObject({ switching: null, night: "night-replies", error: "Not now." });
+    expect(act(going, { type: "done", what: "night" })).toMatchObject({ switching: null, night: null, error: null });
+  });
+
+  it("turns it on and off through the runtime, putting the answer in the routine's place", async () => {
+    const { calls, rows } = await demo();
+    const on = await routineDo(calls, rows, { what: "night", row: nightRow(rows), on: true });
+    expect(on.action).toEqual({ type: "done", what: "night" });
+    expect(on.reread).toBe(false);
+    expect(nightRow(on.rows).nightReplies).toMatchObject({ from: "21:00", to: "08:00" });
+    expect(on.rows.map((r) => r.id)).toEqual(rows.map((r) => r.id));
+    const off = await routineDo(calls, on.rows, { what: "night", row: nightRow(on.rows), on: false });
+    expect(nightRow(off.rows).nightReplies).toBeNull();
+  });
+
+  it("keeps the routine as it was and says the runtime's words when it refuses, and drops one the runtime says is gone", async () => {
+    const { calls, rows } = await demo();
+    const brief = rows[0];
+    const refused = await routineDo(calls, rows, { what: "night", row: brief, on: true });
+    expect(refused.rows).toEqual(rows);
+    expect(refused.action).toMatchObject({ type: "failed" });
+    const gone = await routineDo(calls, rows, { what: "night", row: { ...brief, id: "no-such" }, on: true });
+    expect(gone.rows).toEqual(rows);
+    const goneUi = await routineDo(refuses("not_found", "x"), rows, { what: "night", row: brief, on: false });
+    expect(goneUi.rows.map((r) => r.id)).not.toContain(brief.id);
+  });
+
+  const refuses = (code: string, message: string): RoutineCalls => {
+    const no = async (): Promise<never> => {
+      throw { code, message };
+    };
+    return { routineCreate: no, routinePause: no, routineResume: no, routineRemove: no, routineAllowNightReplies: no, routineStopNightReplies: no };
+  };
+
+  it("says the night from the agreed window when it is on, and from the routine's own when it is off, and none when it has neither", () => {
+    const base = row();
+    expect(nightWindow({ nightReplies: null, nightWindow: { from: "21:00", to: "08:00" } })).toEqual({ from: "21:00", to: "08:00" });
+    expect(nightWindow({ nightReplies: { from: "22:00", to: "07:00", timeZone: "Asia/Bangkok", since: 1 }, nightWindow: { from: "21:00", to: "08:00" } })).toEqual({ from: "22:00", to: "07:00" });
+    expect(nightWindow(base)).toBeNull();
   });
 });

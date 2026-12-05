@@ -4,6 +4,7 @@
 // chat messages, because cron.manage has neither (BOUNDARY rule 24).
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Automation, Bot } from "../lib/protocol";
+import { memberName } from "../lib/lead";
 import { helpedShop, ownersWords } from "../lib/shops";
 import { useStore } from "../state/store";
 import { t } from "../i18n";
@@ -39,7 +40,7 @@ const PLATFORM: Record<string, string> = { discord: "Discord", slack: "Slack", t
 
 /** Where a job's result goes, as one or more `{icon, text}` parts (Hermes' `deliver` may combine targets). */
 export function deliverParts(a: Automation, bots: Bot[]): { source: string | null; bot: string | null; text: string }[] {
-  const nameOf = (n: string) => bots.find((b) => b.name === n)?.display_name ?? n;
+  const nameOf = (n: string) => memberName(bots, n);
   return (a.deliver || "local").split(",").map((raw) => {
     const d = raw.trim();
     const low = d.toLowerCase();
@@ -87,7 +88,7 @@ export function AutomationsPage() {
   }, [list]);
   const failed = shown.filter((a) => statusOf(a) === "failed").length;
   const paused = shown.filter((a) => a.paused).length;
-  const nameOf = (n: string) => bots.find((b) => b.name === n)?.display_name ?? n;
+  const nameOf = (n: string) => memberName(bots, n);
 
   useEffect(() => {
     void s.loadAutomations();
@@ -385,7 +386,7 @@ function Detail({
 }) {
   const [confirm, setConfirm] = useState(false);
   useEffect(() => setConfirm(false), [a.id]);
-  const botName = bots.find((b) => b.name === a.bot)?.display_name ?? a.bot;
+  const botName = memberName(bots, a.bot);
   const created = toSec(a.created_at);
   const next = toSec(a.next_run_at);
   const last = toSec(a.last_run_at);

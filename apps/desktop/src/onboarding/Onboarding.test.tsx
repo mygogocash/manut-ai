@@ -139,8 +139,8 @@ describe("Your shop", () => {
   it("asks for the person's name, the shop's name, what it sells and where it sells, holding what was typed", () => {
     const html = draw("shop");
     const text = words(html);
-    expect(html).toMatch(/<h1[^>]*>Tell Buddy about your shop<\/h1>/);
-    expect(text).toContain("Buddy will use this to answer in your shop’s voice. It stays on this computer, and you can change it later in Settings.");
+    expect(html).toMatch(/<h1[^>]*>Tell Manut about your shop<\/h1>/);
+    expect(text).toContain("Manut will use this to answer in your shop’s voice. It stays on this computer, and you can change it later in Settings.");
     expect(html).toMatch(/<label for="frun-person">Your name <span class="mut">Optional<\/span><\/label><input id="frun-person"[^>]*value="Fon"/);
     expect(html).toMatch(/<label for="frun-shop">Shop name<\/label><input id="frun-shop"[^>]*required=""[^>]*value="Baan Mali"/);
     expect(html).toMatch(/<label for="frun-sells">What you sell <span class="mut">Optional<\/span><\/label><input id="frun-sells"[^>]*placeholder="For example: scented candles and soap"/);
@@ -237,7 +237,7 @@ describe("Your team", () => {
   it("says where the team will show when the runtime lists none of them", () => {
     const html = draw("team", { team: [] });
     expect(html).not.toContain('class="tag"');
-    expect(words(html)).toContain("Buddy and the team show here when the app reaches them.");
+    expect(words(html)).toContain("Manut and the team show here when the app reaches them.");
   });
 });
 

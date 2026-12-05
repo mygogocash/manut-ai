@@ -24,9 +24,11 @@ export class RemovalIntent {
   }
 
   async cancel(): Promise<void> {
+    // Marked before the busy check: a Keep pressed while the approval is still being decided cannot undo that decision, but
+    // it must stop `perform` from consuming it (CodeRabbit, 4 Dec 2026), or the member leaves after the owner said keep.
+    this.cancelled = true;
     if (this.busy) return;
     this.busy = true;
-    this.cancelled = true;
     try {
       const opened = await this.opening;
       if (opened.ok && !this.approved) await this.actions.decide(opened.approval, false);
@@ -39,7 +41,7 @@ export class RemovalIntent {
 
   async perform(current: () => boolean, consume: (approval: RemovalApproval) => Promise<unknown>): Promise<boolean> {
     const approval = await this.approve();
-    if (!current()) return false;
+    if (this.cancelled || !current()) return false;
     await consume(approval);
     return current();
   }
@@ -61,3 +63,37 @@ export class RemovalIntent {
     } finally { this.busy = false; }
   }
 }
+
+// The one removal a page has open. A page holds the intent here so that a removal whose dialog was replaced by another member's, or
+// whose page was left, can no longer be carried out when its approval comes back (CodeRabbit, 4 Dec 2026): `perform` asks
+// `isCurrent`, and a replaced or released intent is also cancelled so its request settles no.
+export class RemovalSlot {
+  private held: RemovalIntent | null = null;
+
+  hold(intent: RemovalIntent): void {
+    this.drop();
+    this.held = intent;
+  }
+
+  isCurrent(intent: RemovalIntent): boolean {
+    return this.held === intent;
+  }
+
+  /** Forgets the held intent and settles its request no. A transport failure of that Cancel is left for the approval to expire. */
+  drop(): void {
+    const old = this.held;
+    this.held = null;
+    if (old) void old.cancel().catch(() => undefined);
+  }
+
+  /** Forgets `intent` without cancelling it, for a removal that was carried out, while it is still the one held. The owner may have opened
+   *  the question for another member while it was carried out: that one is held now, and forgetting it would stop its removal from being
+   *  carried out when its approval comes back (CodeRabbit, 5 Dec 2026). */
+  clear(intent: RemovalIntent): void {
+    if (this.held === intent) this.held = null;
+  }
+}
+
+/** The removal dialog still open once `done`'s removal was carried out: none if the open one was that removal's, and another member's,
+ *  opened while it was carried out, stays open, as its question has not been answered (CodeRabbit, 5 Dec 2026). */
+export const leftOpen = <T extends { intent: RemovalIntent }>(open: T | null, done: RemovalIntent): T | null => (open?.intent === done ? null : open);

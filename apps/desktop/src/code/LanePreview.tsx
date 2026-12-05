@@ -8,6 +8,7 @@
 // previewFrame.ts lets it (the shell's own loopback rule, a host the app's CSP names, not the app's own origin, not Windows);
 // otherwise the view says why and keeps Open in browser. `LanePreviewView` takes everything it shows as props and uses no hooks,
 // so a test can draw it; LanePane.tsx reads the store (previewStore.ts) and hands it over.
+import { Button } from "@manut/ui-kit";
 import { listText, t, type Key } from "../i18n";
 import { previewDisplayRun, type PreviewRecord } from "./previewStore";
 import { framePlan, type FrameHere, type NoFrame } from "./previewFrame";
@@ -67,20 +68,13 @@ function Lines({ lines }: { lines: string[] }) {
   );
 }
 
+/** Stop is the kit's button in its busy state (item 328): while the run is being stopped it says the verb after a ring, keeps its width
+ *  and its place in the tab order, and a press does nothing, which is what the hand-built one did and no longer has to. */
 function StopButton({ busy, onStop }: { busy: boolean; onStop: () => void }) {
   return (
-    <button
-      type="button"
-      className="btn"
-      aria-busy={busy}
-      aria-disabled={busy || undefined}
-      onClick={() => {
-        if (!busy) onStop();
-      }}
-      data-testid="lane-preview-stop"
-    >
-      {busy ? t("lane.preview.stopping") : t("lane.preview.stop")}
-    </button>
+    <Button busy={busy} busyLabel={t("lane.preview.stopping")} onClick={onStop} testId="lane-preview-stop">
+      {t("lane.preview.stop")}
+    </Button>
   );
 }
 
@@ -104,9 +98,9 @@ export function LanePreviewView({ dir, record, samples, onStart, onStop, onOpen,
       <>
         <Command label={ready.label} script={ready.script} />
         <div className="lp-acts">
-          <button type="button" className="btn dark" onClick={onStart} data-testid="lane-preview-start">
+          <Button kind="primary" onClick={onStart} testId="lane-preview-start">
             {again ? t("lane.preview.startAgain") : t("lane.preview.start")}
-          </button>
+          </Button>
         </div>
       </>
     ) : plan && "none" in plan ? (
@@ -153,13 +147,13 @@ export function LanePreviewView({ dir, record, samples, onStart, onStop, onOpen,
             <Command label={run.label} />
             <div className="lp-acts">
               {frame && "src" in frame && (
-                <button type="button" className="btn" onClick={onReload} data-testid="lane-preview-reload">
+                <Button onClick={onReload} testId="lane-preview-reload">
                   {t("lane.preview.reload")}
-                </button>
+                </Button>
               )}
-              <button type="button" className="btn dark" onClick={onOpen} data-testid="lane-preview-open">
+              <Button kind="primary" onClick={onOpen} testId="lane-preview-open">
                 {t("lane.preview.open")}
-              </button>
+              </Button>
               <StopButton busy={false} onStop={onStop} />
             </div>
             {frame && "no" in frame && (

@@ -3,14 +3,15 @@ import { beginMachineInput, clearMachineInputs, machineUpdateHeld } from "../rem
 // (item 125d), which keeps the app's one store and re-exports every name here.
 import { recordError } from "../report/errors";
 import { changes } from "../lib/changes";
+import { memberName } from "../lib/lead";
 import { errText } from "../lib/errText";
 import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
-import type { RuntimeAdapter } from "../runtime";
+import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import type { MemoryFact } from "../runtime/memory";
 import type { ActivityEvent, Job, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineRow } from "../runtime/routines";
-import { promptText } from "../chat/parts/attachFiles";
+import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { getDraft } from "../app/drafts";
@@ -64,11 +65,13 @@ import {
   type AppState,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
-import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState } from "./prefs";
+import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState, FACES_KEY } from "./prefs";
+import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
 import { reduce, type Action } from "./reducer";
+import { AddUnsure, settledAdd } from "./teamAdd";
 import { createNavigation } from "./navigation";
 import { askDisplay } from "../windows/askDisplay";
 import { bringChatForward, bringLaneForward, laneAway, returnBeforeScopeChange } from "../windows/holder";
@@ -77,6 +80,9 @@ import { bringChatForward, bringLaneForward, laneAway, returnBeforeScopeChange }
 
 /** What an answer to an ask came to at the runtime: taken, or not, with the runtime's own word for why when it gave one. */
 export type AnswerRun = { readonly ok: true } | { readonly ok: false; readonly code?: string };
+
+/** A change to the choices in a chat's box (item 80): the model, the effort and the approval level, each as the agent listed it. */
+export type BoxChange = { model?: string; effort?: string; approval?: string };
 
 export interface Actions {
   init(): Promise<void>;
@@ -88,8 +94,9 @@ export interface Actions {
    *  says whether it waits for the turn or is steered in (chat/box/keys.ts; absent: Settings' choice). */
   send(text: string, how?: FollowUp): Promise<void>;
   /** Sends to `bot`'s main chat without opening it (Home's Cmd+Enter): the person stays where they are. The chat box's
-   *  "Reply there" chip stays where it is, for that box's own next message. */
-  sendAway(bot: string, text: string): Promise<void>;
+   *  "Reply there" chip stays where it is, for that box's own next message. With `files`, they are attached first, as
+   *  `sendWithFiles` does (a file that cannot be sends nothing and rejects). */
+  sendAway(bot: string, text: string, files?: OutFile[]): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
@@ -152,6 +159,15 @@ export interface Actions {
    *  `bots.update`. */
   teamPause(): Promise<TeamState>;
   teamResume(): Promise<TeamState>;
+  /** Adds a member to the viewed shop's team from its template (item 237e), and answers the team as it now stands. */
+  teamAdd(member: string): Promise<TeamState>;
+  /** Gives a member just added the name the owner chose (`bots.rename`), held as the team's writes are: refused while a switch of shops is on
+   *  its way, and waited for by one. */
+  teamRename(member: string, name: string): Promise<void>;
+  /** Removing a member: the shared removal approval opened for exactly it, settled once, then consumed by the removal. */
+  teamRemoval(member: string): Promise<OpMap["team.removal"]["result"]>;
+  teamRemovalDecision(approval: OpMap["team.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
+  teamRemove(member: string, approval: string): Promise<TeamState>;
   /** Customize: what the team knows and its routines, straight from the runtime and never cached in the store (the page keeps
    *  its own copy). A list says the shop it was read for, and each change names that shop, so it never lands on another one
    *  because the switcher moved meanwhile. They reject with the runtime's own error: a refusal from the rules (`already_known`,
@@ -170,6 +186,8 @@ export interface Actions {
   routineRemoval(shop: string | null, routine: string, name: string): Promise<OpMap["routine.removal"]["result"]>;
   routineRemovalDecision(shop: string | null, approval: OpMap["routine.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
   routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
+  routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
@@ -184,8 +202,9 @@ export interface Actions {
   /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
   startTaskThread(bot: string, title: string, text: string): Promise<string | null>;
   /** Open `bot`'s main chat and send `text` there (Home's Chat ask, the pages' "say it in words" box, Run now): to `bot`
-   *  even when another member is pressed while the chat loads, and without the chat box's "Reply there" chip. */
-  sendTo(bot: string, text: string): Promise<void>;
+   *  even when another member is pressed while the chat loads, and without the chat box's "Reply there" chip. With
+   *  `files`, they are attached first, as `sendWithFiles` does (Home's box). */
+  sendTo(bot: string, text: string, files?: OutFile[]): Promise<void>;
   /** The bot's own `cron.manage` through the bridge: pause, resume or remove one job, or add one. Rejects with
    *  the bridge's error (Hermes' own text when it refused). */
   automationDo(bot: string, job: string, action: "pause" | "resume" | "remove", approval?: string): Promise<void>;
@@ -212,7 +231,7 @@ export interface Actions {
   /** Read the chat box's own choices of `bot`'s main chat, or of its thread `thread` (`agent.box`). */
   loadAgentBox(bot: string, thread?: string): Promise<void>;
   /** A choice in that box; resolves to the runtime's reason when it refused, else null (the box then shows it). */
-  setAgentBox(change: { model?: string; effort?: string; approval?: string }, bot: string, thread?: string): Promise<string | null>;
+  setAgentBox(change: BoxChange, bot: string, thread?: string): Promise<string | null>;
   peek(sessionId: string, limit?: number, bot?: string): Promise<void>;
   /** Change the main chat's model (the selected bot's, or `bot`'s). */
   setModel(change: { model?: string; provider?: string; reasoning?: string }, bot?: string): Promise<void>;
@@ -234,6 +253,11 @@ export interface Actions {
   closeSettings(): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
   pinBot(bot: string, on: boolean): void;
+  /** A member's look from the look editor (item 322), or null for its own default look again: every face of the member
+   *  draws it at once. Kept for `team` (runtime/index.ts `teamKey`), since every team has a Nam: the team being viewed
+   *  unless the caller names one, as the editor names the team it opened on, so a shop switched in the meantime never
+   *  takes the look. Saved on this computer (`manut.faces`), but for a shop made in Practice, whose looks last the run. */
+  setFaceLook(bot: string, pick: FacePick | null, team?: string): void;
   /** Put a bot in the roster (the sidebar list) or take it out ("Remove from list"; the profile stays). The last
    *  listed bot is never taken out; taking out the open bot opens the first one left. Saved on this computer. */
   listBot(bot: string, on: boolean): void;
@@ -313,8 +337,10 @@ export interface Actions {
   newThread(bot: string, away?: boolean): Promise<string | null>;
   /** `./thread <text>`: a new thread under `bot`, opened, with `first` sent as its first message (it names the
    *  thread); an empty `first` is the same as newThread. Nothing goes to the bot's main chat. `away`: the thread is not
-   *  opened (Home's Cmd+Enter). */
-  newThreadWith(bot: string, first: string, away?: boolean): Promise<string | null>;
+   *  opened (Home's Cmd+Enter). `files`: attached first, so a file that cannot be sends nothing and makes no thread.
+   *  `choice`: the model, effort and approval level the new thread starts with, set before its first message goes (Home's
+   *  box, where they were picked before the thread existed); one the agent no longer offers is said in the thread. */
+  newThreadWith(bot: string, first: string, away?: boolean, extra?: { files?: OutFile[]; choice?: BoxChange }): Promise<string | null>;
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
   openThread(bot: string, thread: string | null): Promise<void>;
   /** A thread's messages as the runtime keeps them, read and nothing more: no chat opens, nothing in the store changes (item 97,
@@ -400,6 +426,10 @@ export function newWatchRows(chat: Chat | undefined, msgs: readonly Msg[], seen:
   const have = new Set((chat?.items ?? []).map((i) => i.id));
   return msgs.filter((m) => m.role === "assistant" && m.watch && m.ts > seen && !have.has(m.id));
 }
+
+/** How long a switch of shops waits for the team writes on their way before it goes on without them: the second window's `SWITCH_HOLD_MS`
+ *  (windows/display.ts), the one wait a switch already has, which this file does not import, as it would bring the window shell with it. */
+export const TEAM_WRITE_WAIT_MS = 30_000;
 
 const WATCH_SEEN_KEY = "manut.watchSeen";
 const localWatchSeen = {
@@ -521,14 +551,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const to = chatTarget(bot);
       try {
         let wire = p.wire;
+        let files: { files?: string[] } = {};
         if (p.files?.length) {
           const results: AttachResult[] = [];
           for (const f of p.files) results.push(await bridge.request("chat.attach", { bot: to.bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
           wire = toWire(promptText(p.text, results), skillNames.get(bot) ?? []);
+          files = heldFiles(results);
         }
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
-        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true } : { ...to, text: wire, queued: true });
+        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true, ...files } : { ...to, text: wire, queued: true, ...files });
         dispatch({ type: "send.ok", bot, id, now: now() });
         idleLater(bot, id);
       } catch (e) {
@@ -611,6 +643,63 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   };
   const fail = (e: unknown) => dispatch({ type: "error", message: errText(e) });
   const botArg = (bot?: string) => bot ?? state.selectedBot;
+
+  /** Attach each file to `bot`'s next message, in order (`chat.attach`). One that cannot be read or attached rejects, so
+   *  nothing is sent (and, for a new thread, none is made). */
+  const attachAll = async (bot: string, files: OutFile[]): Promise<AttachResult[]> => {
+    const results: AttachResult[] = [];
+    for (const f of files) {
+      try {
+        results.push(await bridge.request("chat.attach", { bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
+      } catch (e) {
+        throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
+      }
+    }
+    return results;
+  };
+  /** A message with files to `bot`'s main chat (the open one, or one Home sends to without opening it). `attached` is what
+   *  attaching them already gave, for a caller that did it first (`sendTo`); without it they are attached here. A message
+   *  that must wait attaches its own files when it goes out, whatever was passed. */
+  const sendFilesIn = async (bot: string, text: string, files: OutFile[], how?: FollowUp, attached?: AttachResult[]): Promise<void> => {
+    if (!files.length) return sendIn(bot, text, how);
+    if (mustHold(state, bot)) {
+      // held with its files: they are attached when it goes out (an attach stages for the very next send)
+      const id = `local-${++localSeq}`;
+      const t = text.trim();
+      const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
+      holdIfBusy(bot, id, { text, wire: toWire(t, skillNames.get(bot) ?? []), files }, { type: "local.user", bot, id, text: t, now: now(), files: shown, skills: tokenNames(t, bot) });
+      return;
+    }
+    const results = attached ?? (await attachAll(bot, files));
+    const sent = toWire(promptText(text, results), skillNames.get(bot) ?? []);
+    const id = `local-${++localSeq}`;
+    const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
+    dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), files: shown, sent, skills: tokenNames(text.trim(), bot) });
+    try {
+      await guardedSend({ bot, text: sent, ...heldFiles(results) });
+      dispatch({ type: "send.ok", bot, id, now: now() });
+    } catch (e) {
+      dispatch({ type: "send.failed", bot, id, error: errText(e) });
+    }
+  };
+  /** The rest of a message with files to a thread, once its files are attached: the bubble, the thread's first words as
+   *  its title, the send. */
+  const sendThreadFiles = async (bot: string, thread: string, text: string, files: OutFile[], results: AttachResult[]): Promise<void> => {
+    const key = threadRoute(bot, thread);
+    const id = `local-${++localSeq}`;
+    const t = text.trim();
+    const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
+    const sent = promptText(text, results);
+    dispatch({ type: "local.user", bot: key, id, text: t, now: now(), files: shown, sent });
+    const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
+    if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(t) || files[0].name), last: now() / 1000 } });
+    try {
+      await guardedSend({ bot, session: thread, text: sent, ...heldFiles(results) });
+      dispatch({ type: "send.ok", bot: key, id, now: now() });
+    } catch (e) {
+      dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
+    }
+  };
 
   const watchSeen = opts.watchSeen ?? localWatchSeen;
   /** The person saw `bot`'s automation answers up to now. */
@@ -712,7 +801,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "agentBox", key, box: null });
     }
   };
-  const setAgentBox = async (change: { model?: string; effort?: string; approval?: string }, bot: string, thread?: string): Promise<string | null> => {
+  const setAgentBox = async (change: BoxChange, bot: string, thread?: string): Promise<string | null> => {
     try {
       const { box } = await bridge.request("agent.set", { ...(thread ? { bot, session: thread } : { bot }), ...change });
       dispatch({ type: "agentBox", key: thread ? folderKey(bot, thread) : bot, box });
@@ -800,10 +889,82 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     await Promise.allSettled([...loaded.map(loadChat), ...threaded.map(loadThreads), ...peekUnlisted(), loadElsewhere(), loadRoutines(), loadAutomations(), loadShops()]);
   };
 
+  /** A switch of shops whose end the app has not seen: from the press until a `shops.list` read after the runtime answered the switch says
+   *  which shop it shows. The runtime shows the new shop as soon as it takes `shops.switch`, and
+   *  the app only once `shops.list` has said so, and the team ops name no shop (they act on the one the runtime shows), so in that gap a team
+   *  write pressed in the shop still on the screen would act on the other one, and a team read would answer with the other one's team. Both are
+   *  refused meanwhile (`whileShown`), with the words for it. A list that fails leaves the end unseen, since the shop on the screen may not be
+   *  the runtime's: the hold stays, the next refused press asks for the list again, a reconnect reads it, and the switcher can be pressed for
+   *  the shop on the screen to put the runtime there (CodeRabbit, 5 Dec 2026).
+   *
+   *  Each switch holds a marker of its own, and only a list read after it was answered lets it go: an older switch that fails or ends cannot lift
+   *  the hold of a newer one. Nor can a list asked before the switch was answered, even one that names the switch's shop: it may be the answer
+   *  of a moment the runtime showed that shop before, from a list that was slow (CodeRabbit, 5 Dec 2026). The pages see the shop it is for (`shops.switching`) and
+   *  wait to read the team until the hold is gone. */
+  type Switch = { to: string; answered: boolean };
+  let switching: Switch | null = null;
+  const holdSwitch = (next: Switch | null): void => {
+    switching = next;
+    dispatch({ type: "shops.switching", to: next?.to ?? null });
+  };
+  /** `shopMoves` counts the times the shop in view moved or began to: a switch sent, and a shop shown that was not the one before. A team op
+   *  answered after a move was made in the shop that was shown when it went out, and the runtime answers for the one it shows by then, so its
+   *  answer is not taken for this one's (`whileShown`, `teamAdd`). A count, not a comparison of shops, so a switch to another shop and back
+   *  while the op was out is a move too. */
+  let shopMoves = 0;
+  /** The lists of shops asked for (`loadShops`), counted, and the count of the newest one whose shop was put on the screen: an older list
+   *  that answers after it is dropped. */
+  let listsAsked = 0;
+  let listShown = 0;
+  /** The members just added, each with the count of moves (`shopMoves`) its add was answered at: the custom name that follows goes out only
+   *  while the shop shown is still that one (`teamRename`). */
+  const addedAt = new Map<string, number>();
+  /** The team writes on their way. A switch waits for them before it sends `shops.switch` (`writesDone`), so each is answered for the shop it
+   *  was pressed in, which is the shop its caller keeps the answer for: a Resume pressed and then a switch is the banner's Resume of the shop it
+   *  was pressed in, whatever the runtime shows by the time it answers (CodeRabbit, 5 Dec 2026). */
+  const writes = new Set<Promise<unknown>>();
+  const writesDone = (): Promise<void> =>
+    writes.size === 0
+      ? Promise.resolve()
+      : new Promise((resolve) => {
+          // A write that never answers must not hold the switcher for ever: after `TEAM_WRITE_WAIT_MS` the switch goes on, and the write's late
+          // answer is refused by `whileShown`, since the shop has moved by then.
+          const timer = setTimeout(resolve, TEAM_WRITE_WAIT_MS);
+          void Promise.allSettled([...writes]).then(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+  const teamRefusal = (words: "team.shopSwitching" | "team.shopMoved", code: "shop_switching" | "shop_moved") => Object.assign(new Error(tr(words)), { code });
+  /** A team op for the shop shown. It is refused while a switch's end is unseen, and its answer is refused too when the shop moved while it was
+   *  out, as the answer is then the team of the shop the runtime shows by now. A write (any op but a read) is counted while it is out, for a
+   *  switch to wait for. */
+  const whileShown = <T>(op: () => Promise<T>, write = true): Promise<T> => {
+    if (switching !== null) {
+      // The runtime answered the switch and the list that was to say where it is failed: it is asked for again, so a later press can go through.
+      if (switching.answered) void loadShops();
+      return Promise.reject(teamRefusal("team.shopSwitching", "shop_switching"));
+    }
+    const at = shopMoves;
+    const out = op().then((answer) => {
+      if (shopMoves !== at) throw teamRefusal("team.shopMoved", "shop_moved");
+      return answer;
+    });
+    if (write) {
+      writes.add(out);
+      const done = () => void writes.delete(out);
+      void out.then(done, done);
+    }
+    return out;
+  };
+
   /** The person's shops (`shops.list`), for the switcher in the account row. A runtime with no shops to show (or one
    *  that does not know the op) lists none. When the shop every page shows is not the one it was, every page is read
    *  again for it (`shop.switched`), whoever moved it: the switcher, or a runtime whose viewed shop left. */
   const loadShops = async (): Promise<void> => {
+    // The switch this list is read after, once the runtime has answered it: whatever shop the list names is then the one the runtime shows.
+    const asked = switching?.answered ? switching : null;
+    const seq = ++listsAsked;
     let r: OpMap["shops.list"]["result"];
     try {
       r = await bridge.request("shops.list", {});
@@ -815,15 +976,31 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
       return;
     }
+    // A list asked before one that has already said where the runtime is says nothing newer: the runtime may have moved between the two (a
+    // switch away and back), and the older shop it names would go back on the screen while the team ops act on the one the runtime shows.
+    if (seq < listShown) return;
+    // While a switch's end is unseen, only a list read after its answer says which shop the runtime shows; one asked before that is taken for
+    // its shops and not for the shop it names, which keeps the one on the screen until the switch is over (CodeRabbit, 5 Dec 2026).
+    const sure = switching === null || switching === asked;
+    if (sure) listShown = seq;
     const before = state.shops;
-    dispatch({ type: "shops", list: Array.isArray(r.shops) ? r.shops : [], current: r.current ?? null, left: Array.isArray(r.left) ? r.left : [] });
+    dispatch({ type: "shops", list: Array.isArray(r.shops) ? r.shops : [], current: sure ? (r.current ?? null) : before.current, left: Array.isArray(r.left) ? r.left : [] });
+    // The app now shows the shop the runtime shows, if the list was read after the switch on its way was answered: that switch is over,
+    // whichever shop the list names (the runtime refused it, or kept to where it was). A list asked before then lifts nothing, whatever it names.
+    if (switching !== null && switching === asked) holdSwitch(null);
     if (before.loaded && before.current !== state.shops.current) await showShop();
   };
 
   /** Reads every page again for the shop now shown, as the start reads them: the team, the chat open with its asks, the
    *  other members' chats and threads, and the lists. */
   const showShop = async (): Promise<void> => {
+    shopMoves += 1;
     dispatch({ type: "shop.switched" });
+    // the lists went with the shop: the sidebar's quiet bars stand in for them until the reads below end, however they end
+    dispatch({ type: "threads.loading", on: true });
+    await readShop().finally(() => dispatch({ type: "threads.loading", on: false }));
+  };
+  const readShop = async (): Promise<void> => {
     try {
       const { bots } = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots });
@@ -836,7 +1013,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (first) await selectBot(first).catch(fail);
     await Promise.allSettled([
       ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadChat(b.name)),
-      ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name)),
+      loadOtherThreads(first),
       ...peekUnlisted(),
       loadAutomations(),
     ]);
@@ -849,9 +1026,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const key = threadKey(bot, thread);
     threadKeys.add(key);
     setChatRoute(key, {
-      label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${
-        state.bots.find((b) => b.name === bot)?.display_name ?? bot
-      }`,
+      label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${memberName(state.bots, bot)}`,
       open: () => void actions.openThread(bot, thread),
       send: (text) => actions.threadSend(bot, thread, text),
       interrupt: () => actions.threadInterrupt(bot, thread),
@@ -876,6 +1051,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       /* an offline bot, or a bridge without threads: the bot row shows none */
     }
   };
+  /** Reads the lists of the online members but `first`, and ends the sidebar's quiet bars (`threadsLoading`) with them, not with the
+   *  slower reads that go beside them (the members' chats, the profiles outside the list): the bars stand in for the lists alone. */
+  const loadOtherThreads = (first: string | undefined) =>
+    Promise.allSettled(selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name))).then(() =>
+      dispatch({ type: "threads.loading", on: false }),
+    );
   const loadThread = async (bot: string, thread: string) => {
     const key = threadRoute(bot, thread);
     const since = now();
@@ -976,6 +1157,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "hello", hello: await bridge.request("hello", {}) });
         const { bots } = await bridge.request("bots.list", {});
         dispatch({ type: "bots", bots });
+        // the members are known: until their lists are read the sidebar draws its quiet bars where the chats will be
+        dispatch({ type: "threads.loading", on: true });
         // pick up where the person left off: the bot, panel and Plans view saved before a restart (a bot that
         // is gone takes them with it)
         const saved = opts.resume?.();
@@ -1014,7 +1197,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
         await Promise.allSettled([
           ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadChat(b.name)),
-          ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name)),
+          loadOtherThreads(first),
           // every bot outside the list, not only `online` ones: bots.list reads offline for any profile the bridge
           // has not attached yet, which is every one of these at start; chat.open attaches on demand, and one that
           // cannot start just fails and is skipped
@@ -1024,6 +1207,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       } catch (e) {
         fail(e);
       }
+      // a start that failed, or had no other member to read, ends the bars too
+      dispatch({ type: "threads.loading", on: false });
       markResumed();
       opts.onSettled?.();
     },
@@ -1033,11 +1218,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (place) dispatch({ type: "ui.navigate", place });
     },
     send: (text, how) => sendIn(state.selectedBot, text, how),
-    async sendAway(bot, text) {
-      if (!text.trim()) return;
+    async sendAway(bot, text, files) {
+      if (!text.trim() && !files?.length) return;
       // the chat is read first when it never was, so its answer lands in a chat that knows its history
       if (!state.chats[bot]?.loaded) await loadChat(bot).catch(fail);
-      await sendIn(bot, text, undefined, false);
+      // without the chat box's chip either way: a message with files never carries one (sendFilesIn)
+      await (files?.length ? sendFilesIn(bot, text, files) : sendIn(bot, text, undefined, false));
     },
     setReplyTo(chip, bot) {
       const b = botArg(bot);
@@ -1046,33 +1232,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async sendWithFiles(text, files, how) {
       const bot = state.selectedBot;
       if (!bot) return;
-      if (!files.length) return actions.send(text, how);
-      if (mustHold(state, bot)) {
-        // held with its files: they are attached when it goes out (an attach stages for the very next send)
-        const id = `local-${++localSeq}`;
-        const t = text.trim();
-        const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
-        holdIfBusy(bot, id, { text, wire: toWire(t, skillNames.get(bot) ?? []), files }, { type: "local.user", bot, id, text: t, now: now(), files: shown, skills: tokenNames(t, bot) });
-        return;
-      }
-      const results: AttachResult[] = [];
-      for (const f of files) {
-        try {
-          results.push(await bridge.request("chat.attach", { bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
-        } catch (e) {
-          throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
-        }
-      }
-      const sent = toWire(promptText(text, results), skillNames.get(bot) ?? []);
-      const id = `local-${++localSeq}`;
-      const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
-      dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), files: shown, sent, skills: tokenNames(text.trim(), bot) });
-      try {
-        await guardedSend({ bot, text: sent });
-        dispatch({ type: "send.ok", bot, id, now: now() });
-      } catch (e) {
-        dispatch({ type: "send.failed", bot, id, error: errText(e) });
-      }
+      return sendFilesIn(bot, text, files, how);
     },
     async queueSendNow(id, which) {
       const bot = botArg(which);
@@ -1149,7 +1309,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
-        if (route) await route.approve(requestId, choice);
+        if (route) await (by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
         dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}) });
@@ -1172,17 +1332,32 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     },
     async switchShop(shop) {
-      if (shop === state.shops.current) return;
+      // The shop on the screen is pressed again only while the end of a switch is unseen: the runtime may be at the other one, and a switch
+      // puts it here, which is the way back the person has when the list keeps failing.
+      if (shop === state.shops.current && switching === null) return;
       // A lane in the second window was moved under the shop shown now: it comes back to main first, with the words its window passed on,
       // and the switch goes on only once nothing the window asked for is still running, so nothing it started is carried across to
       // another shop (item 163m, docs/second-window.md "Runtime changes, sign-out or shop switch"). Every press waits for an operation a
       // return gave up while it runs, for at most `SWITCH_HOLD_MS` (display.ts, item 163n). With no second window it is true at once.
       if (!(await returnBeforeScopeChange())) return dispatch({ type: "error", message: tr("second.switchWait") });
+      // From here no team op goes out. The writes already on their way are waited for first, so each is answered for the shop it was pressed
+      // in; a newer press of the switcher made while this one waits takes its place.
+      const mine: Switch = { to: shop, answered: false };
+      holdSwitch(mine);
+      await writesDone();
+      if (switching !== mine) return;
+      shopMoves += 1;
+      // The shop moves here, so every write still out is one `whileShown` will refuse the answer of, and none is this shop's to wait for: a
+      // write that never answers would otherwise hold every later switch for `TEAM_WRITE_WAIT_MS` again (CodeRabbit, 5 Dec 2026).
+      writes.clear();
       try {
         await bridge.request("shops.switch", { shop });
       } catch (e) {
-        return fail(e);
+        fail(e);
       }
+      // Answered or refused, the runtime has had its say, and the list read now says where it is and lets the hold go (`loadShops`). A refusal
+      // does not lift it alone: a switch whose reply was lost may have moved the runtime all the same.
+      mine.answered = true;
       await loadShops();
     },
     dismissShopNotice(id) {
@@ -1231,9 +1406,59 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     missionReplay: (job) => bridge.request("jobs.replay", { job }),
     missionActivity: () => bridge.request("activity.list", {}),
     missionOlder: () => bridge.request("jobs.older", {}),
-    teamState: () => bridge.request("team.state", {}),
-    teamPause: () => bridge.request("team.pause", {}),
-    teamResume: () => bridge.request("team.resume", {}),
+    // A read too is the shop's the runtime shows: in the gap of a switch it would be the other shop's team, kept under this one's name.
+    teamState: () => whileShown(() => bridge.request("team.state", {}), false),
+    teamPause: () => whileShown(() => bridge.request("team.pause", {})),
+    teamResume: () => whileShown(() => bridge.request("team.resume", {})),
+    teamAdd: (member) =>
+      whileShown(async () => {
+        // the shop the add is made in, to know it again when the add is answered or the team is read after it was not
+        const at = shopMoves;
+        let team: TeamState;
+        try {
+          team = await bridge.request("team.add", { member });
+        } catch (e) {
+          // A reply that did not come is not a member that was not made: the team is read again before the add is called refused, and a
+          // member it lists is one the add made, so the dialog goes on and the roster below lists it (teamAdd.ts) (CodeRabbit, 5 Dec 2026).
+          // The team read has to be the shop's the add was made in: the runtime answers for the shop it shows, so after a switch a member
+          // it lists may be another shop's, and the add is then not known to have gone through. Any failure of the read is `AddUnsure`
+          // (settledAdd), so a move before or during it says that, with the add's own words (CodeRabbit, 5 Dec 2026).
+          team = await settledAdd(member, e, async () => {
+            if (shopMoves !== at) throw new Error("shop moved", { cause: e });
+            const read = await bridge.request("team.state", {});
+            if (shopMoves !== at) throw new Error("shop moved", { cause: e });
+            return read;
+          });
+        }
+        // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
+        // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026). Not when the
+        // shop moved meanwhile: the roster in the store is then another shop's, which has its own member list read for it (`readShop`), and
+        // a member made in the shop that was left is not listed in it.
+        if (shopMoves === at) {
+          listBot(member, true);
+          addedAt.set(member, at);
+        }
+        return team;
+      }).catch((e: unknown) => {
+        // An add answered after the shop moved (a switch gave up waiting for it) was made in the shop that was left, and may have made the
+        // member there: whether it did is not known for the shop shown, which is what `AddUnsure` says, with the add's own words.
+        throw (e as { code?: unknown } | null)?.code === "shop_moved" ? new AddUnsure(e) : e;
+      }),
+    // The name a member just added goes by. `bots.rename` names no shop either, so it goes through the same hold as the add: refused while a
+    // switch is on its way, and waited for by one, so a custom name never lands on the member of the same id in another shop. A refused rename
+    // leaves the member under its template's name (addMemberRules.ts `addTeamMember`) (CodeRabbit, 5 Dec 2026).
+    teamRename: async (member, name) => {
+      // And only in the shop it was added in. A press of the switcher is held for, but the runtime can show another shop by itself between the
+      // add's answer and the rename (the shop in view left, and `shops.update` said so), which no hold covers (CodeRabbit, 5 Dec 2026).
+      const at = addedAt.get(member);
+      addedAt.delete(member);
+      if (at !== undefined && at !== shopMoves) throw teamRefusal("team.shopMoved", "shop_moved");
+      const r = await whileShown(() => bridge.request("bots.rename", { bot: member, name }));
+      dispatch({ type: "bots", bots: state.bots.map((b) => (b.name === member ? { ...b, display_name: r.display_name } : b)) });
+    },
+    teamRemoval: (member) => whileShown(() => bridge.request("team.removal", { member })),
+    teamRemovalDecision: (approval, approve) => whileShown(() => bridge.request("team.removalDecision", { approval, approve })),
+    teamRemove: (member, approval) => whileShown(() => bridge.request("team.remove", { member, approval })),
     memoryList: () => bridge.request("memory.list", {}),
     memoryRemember: (shop, text) => bridge.request("memory.remember", { shop, text }),
     memoryConfirm: (shop, fact) => bridge.request("memory.confirm", { shop, fact }),
@@ -1248,6 +1473,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineRemoval: (shop, routine, name) => bridge.request("routine.removal", { shop, routine, name }),
     routineRemovalDecision: (shop, approval, approve) => bridge.request("routine.removalDecision", { shop, approval, approve }),
     routineRemove: (shop, routine, approval) => bridge.request("routine.remove", { shop, routine, approval }),
+    routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
+    routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
     artifactsPublish: (ask) => bridge.request("artifacts.publish", { ask }),
     artifactsPublishSkills: (ask) => bridge.request("artifacts.publishSkills", { ask }),
@@ -1272,12 +1499,28 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     },
     openPlugins: (bot) => dispatch({ type: "ui.plugins", bot: bot ?? state.ui.pluginsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
-    async sendTo(bot, text) {
-      if (!text.trim()) return;
+    async sendTo(bot, text, files) {
+      if (!text.trim() && !files?.length) return;
+      // The files are attached before the chat opens (item 248): one that cannot be sends nothing and opens nothing, so Home,
+      // which still holds the words and the pictures, says why. The chat is read first when it never was, because whether an
+      // answer runs there decides if the message goes now or waits. One that waits is queued at once, before the chat opens:
+      // opening takes time, and a turn that ended meanwhile would have the files attached after Home has gone, with nowhere
+      // to say that one could not be. Queued, it attaches them when it goes out, and a failure shows on its own row.
+      let attached: AttachResult[] | undefined;
+      let queued = false;
+      if (files?.length) {
+        if (!state.chats[bot]?.loaded) await loadChat(bot).catch(fail);
+        if (mustHold(state, bot)) {
+          // holds it in this same step: sendFilesIn reads the chat's state again before anything is awaited
+          await sendFilesIn(bot, text, files);
+          queued = true;
+        } else attached = await attachAll(bot, files);
+      }
       if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
+      if (queued) return;
       // To `bot` itself, not to whoever is selected once the chat has loaded: the person may press another member while
       // it loads, and the words were meant for this one (Home's Chat ask, a page's box, Run now).
-      await sendIn(bot, text, undefined, false);
+      await (files?.length ? sendFilesIn(bot, text, files, undefined, attached) : sendIn(bot, text, undefined, false));
     },
     async automationDo(bot, job, action, approval) {
       await bridge.request(`automations.${action}` as "automations.remove", approval ? { bot, job, approval } : { bot, job });
@@ -1383,6 +1626,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     pinBot(bot, on) {
       dispatch({ type: "ui.pin", bot, on });
       saveList("manut.pinned", state.ui.pinned);
+    },
+    setFaceLook(bot, pick, team = teamKey(state.shops.current)) {
+      dispatch({ type: "ui.face", team, bot, pick });
+      try {
+        // Every team's looks but those of a team that lasts this run only (a shop made in Practice: runtime/index.ts
+        // `teamLasts`), which stay in memory and go with it.
+        const lasting = Object.fromEntries(Object.entries(state.ui.faces).filter(([t]) => teamLasts(t)));
+        if (typeof localStorage !== "undefined") localStorage.setItem(FACES_KEY, JSON.stringify(lasting));
+      } catch {
+        /* no storage: the look holds for this run */
+      }
     },
     listBot,
     moveBot(bot, to) {
@@ -1537,9 +1791,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         return null;
       }
     },
-    async newThreadWith(bot, first, away = false) {
+    async newThreadWith(bot, first, away = false, extra) {
+      const files = extra?.files ?? [];
+      const choice = extra?.choice && Object.keys(extra.choice).length ? extra.choice : null;
+      // the files are attached first: one that cannot be sends nothing and makes no thread, so the box that holds them
+      // keeps them and shows why
+      const attached = files.length ? await attachAll(bot, files) : [];
       const thread = await actions.newThread(bot, away);
-      if (thread && first.trim()) await actions.threadSend(bot, thread, first);
+      if (!thread) return null;
+      // what was picked before the thread existed is set before its first message goes, so that message is answered as picked
+      const why = choice ? await setAgentBox(choice, bot, thread) : null;
+      if (files.length) await sendThreadFiles(bot, thread, first, files, attached);
+      else if (first.trim()) await actions.threadSend(bot, thread, first);
+      if (why) dispatch({ type: "system.note", bot: threadRoute(bot, thread), text: tr("box.notChanged", { error: why }), now: now() });
       return thread;
     },
     async readThread(bot, thread) {
@@ -1573,7 +1837,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const to = chatTarget(key);
       if (to.session) threadRoute(to.bot, to.session);
       const id = `local-${++localSeq}`;
-      dispatch({ type: "local.user", bot: key, id, text: shown, now: now() });
+      // posted: the words are another conversation's content or Buddy's own, so the prompt history never keeps them
+      dispatch({ type: "local.user", bot: key, id, text: shown, now: now(), posted: true });
       const row = to.session ? (state.threads[to.bot] ?? []).find((r) => r.thread === to.session) : undefined;
       // a conversation the card started reads its first words at once, as the API names it by them: the words alone, since the mark
       // and the note are fields of their own and never part of the text
@@ -1596,24 +1861,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
       // held with its files while the thread's turn runs: they are attached when it goes out (sendHeld)
       if (holdIfBusy(key, id, { text: t, wire: t, files }, { type: "local.user", bot: key, id, text: t, now: now(), files: shown })) return;
-      const results: AttachResult[] = [];
-      for (const f of files) {
-        try {
-          results.push(await bridge.request("chat.attach", { bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
-        } catch (e) {
-          throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
-        }
-      }
-      const sent = promptText(text, results);
-      dispatch({ type: "local.user", bot: key, id, text: t, now: now(), files: shown, sent });
-      const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
-      if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(t) || files[0].name), last: now() / 1000 } });
-      try {
-        await guardedSend({ bot, session: thread, text: sent });
-        dispatch({ type: "send.ok", bot: key, id, now: now() });
-      } catch (e) {
-        dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
-      }
+      await sendThreadFiles(bot, thread, text, files, await attachAll(bot, files));
     },
     async threadInterrupt(bot, thread) {
       try {

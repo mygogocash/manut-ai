@@ -16,6 +16,7 @@ import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { LoadFailed } from "../pages/MenuPage";
 import { maskSecrets } from "../lib/secrets";
 import { watchFirstPaint } from "../measures/start";
+import { codeView } from "../code/codeView";
 
 let started = false;
 
@@ -32,6 +33,12 @@ export function startMain(): void {
 
   // the page's own uncaught errors, kept in memory for Settings › Report a problem and nowhere else
   watchPageErrors();
+
+  // What this Mac draws of Kit's work, owner's or developer's, is decided here and not at the first lane screen (item 251b). The default
+  // reads what this Mac keeps of the person's earlier use of Code, and a lane started from the side menu before Code was ever opened
+  // is one more such fact: decided any later, it would turn a person who has not used Code into a developer the moment their first
+  // lane began. It reads this Mac's own storage only, so it waits on nothing.
+  codeView();
 
   // A reload keeps the shell (and any agent the last page started) alive: stop those before any UI exists.
   void getSessions().reset();

@@ -18,7 +18,7 @@
   font-weight: 500;
 }
 .brain .small {
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 /* A label for screen readers only. */
 .brain .vh {
@@ -87,7 +87,7 @@
   border: 0;
   border-radius: var(--rad);
   background: transparent;
-  font-size: 15px;
+  font-size: var(--fs-15);
   /* The desktop's own: the field takes the page's ink and drops its own outline for the box's. */
   color: var(--ink);
   outline: 0;
@@ -105,7 +105,7 @@
   border-radius: var(--rad);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
 }
 .brain .input:focus-visible {
   outline: 2px solid var(--focus);
@@ -126,7 +126,7 @@
   border: 1px solid var(--line);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -157,7 +157,7 @@
 }
 .brain .lk {
   position: relative;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--aui-muted);
   text-decoration: underline;
@@ -175,7 +175,7 @@
   margin: 0;
   padding: 8px 10px;
   border-radius: var(--rad);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .brain .msg.err {
   background: var(--errbg);
@@ -224,14 +224,14 @@
 }
 .brain .h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 500;
   letter-spacing: 0;
 }
 .brain .hint {
   margin: 2px 0 8px;
   color: var(--aui-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   /* The desktop's own: the chat's pop-up hint is a global `.hint` rule (src/chat/chat.css) that floats it above its
      parent and fades it, which hid every hint on this page once the chat had loaded its sheet. Its place and look are
      undone here. */
@@ -334,7 +334,7 @@
 .brain .field > label,
 .brain .field > legend {
   padding: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
 }
 .brain .pair {
@@ -356,7 +356,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--aui-muted);
 }
 .brain .daychip {
@@ -367,7 +367,7 @@
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: var(--rad-pill);
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
   cursor: pointer;
 }
@@ -404,7 +404,7 @@
   gap: 6px;
   min-height: 52px;
   border-bottom: 2px solid transparent;
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .mpage .tab.on {
@@ -429,7 +429,7 @@
 .brain .conn-line {
   display: block;
   color: var(--aui-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
 }
 
 /* The desktop's own: the Connections tab is one column, the canvas's aside, with the Vault box above this Mac's Outposts box
@@ -460,7 +460,7 @@
 .brain .conncol .box > .none {
   padding: 10px 0;
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 /* What a change did, on the canvas's green ground, as a refusal is on its red. */
 .brain .msg.ok {
@@ -483,7 +483,7 @@
   border-radius: 50%;
   background: #cdddeb;
   color: #111110;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 600;
 }
 .brain .google-acts {
