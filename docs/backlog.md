@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 12, ready to build 39, waiting on another item 27, waiting on the owner 34, later 18, parked 4.
+In flight 12, ready to build 40, waiting on another item 26, waiting on the owner 34, later 18, parked 4.
 
 ## In flight (12)
 
@@ -17,7 +17,6 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 111f | `` | An opt-in Alpha channel (the owner, 4 Dec 2026: "offer users to use alpha version as well ... as opt-in"): Settings > General > Updates offers Stable and "Alpha (early ... | Opus |
 | 234b | `` | The asking rules' remaining holes, second slice (item 234's first slice put the everyday reads on option allow-lists; docs/decisions/234-ask-holes.md): a push read by ... | Opus |
 | 235 | `fix/workflow-holes` | Workflows' two safety holes (`docs/code-editor.md:3304-3306`): the workflow allowance kept where only the app writes it (the shell's own file or the keychain), not in ... | Opus |
-| 258 | `feat/start-sessions` | Starting and arranging sessions (`docs/code-editor.md:132`; `docs/paradev-parity.md:86-87`, `:127`): a coding chat with no project, in a scratch folder with git; an ... | Sonnet |
 | 260b | `feat/agent-signin-rest` | Sign-in marks, meters and versions for every agent, slice 2 (row 260, #362's "Left"): one-press sign-in for Claude Code and Codex when a session needs one (a Rust ... | Opus |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
 | 299b | `chore/ci-spend` | CI that spends minutes only on what merges (the lead's CI review, 4 Dec: 61% of a morning's 6,341 job-minutes went to helpers' push runs later cancelled, 14% to alpha ... | Opus |
@@ -26,8 +25,9 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 307 | `feat/pages-polish` | The pages and Settings tidied (the lead's visual UI review of 4 Dec 2026, Practice, light and dark, 1280 and 900 wide): Artifacts' empty page with its one action and a ... | Sonnet |
 | 335a | `feat/mobile-tokens` | Plan sync, shared mobile design tokens, motion and hover hygiene (mobile redesign Phase 0, Gate G1 approved 5 Dec 2026 in ... | Opus |
 | 335b | `feat/mobile-ui` | Extract `@manut/mobile-ui` and the `MobileHost` adapter (mobile redesign Phase 0, Gate G3): create `packages/mobile-ui` with zero `apps/*` imports and no `fonts.css` ... | Opus |
+| 335d | `feat/shell-css` | Evolve `frameCss.test.ts` into `shellCss.test.ts` (mobile redesign Phase 0): enforce zero hex literals, allowed tokens only, zero custom `@keyframes`, motionless ... | Sonnet |
 
-## Ready to build (39)
+## Ready to build (40)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -54,6 +54,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 253 | Main moving under a lane, the rest (`docs/code-editor.md:1326`, `:3360-3364`): the note for a lane whose folder has left its branch (a branch argument in Rust); the ... | Sonnet |
 | 254 | Review, the rest (`docs/paradev-parity.md:158`, `docs/code-editor.md:1258`): lines selected on a request's own diff sent as a note to a lane, making one when there is ... | Sonnet |
 | 256 | Kept lane folders, the rest (`docs/code-editor.md:3339-3345`, `docs/paradev-parity.md:91`): a lane's folder removed from its own row while the session is listed, and ... | Sonnet |
+| 258 | Starting and arranging sessions (`docs/code-editor.md:132`; `docs/paradev-parity.md:86-87`, `:127`): a coding chat with no project, in a scratch folder with git; an ... | Sonnet |
 | 260 | Sign-in marks, meters and versions for every agent (`docs/code-editor.md:143`, `:680`, `:918`, `:3352`; `docs/paradev-parity.md:135`, `:138`): "Not signed in" on the + ... | Sonnet |
 | 262 | Titles and words by a model, the rest of row 96: commit messages, and agents other than Claude Code for titles and pull request words (`src-tauri/src/title_run.rs`). ... | Sonnet |
 | 268 | Kept lanes for oh-my-pi, the ACP agents and custom agents (`docs/terminal-daemon.md:810-813`): a replay of how each is made proved first, then each kept in the helper as ... | Opus |
@@ -73,7 +74,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 326 | Settings as one window (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md`, brief ... | Sonnet |
 | 327 | My team and people on one page (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md` ... | Sonnet |
 
-## Waiting on another item (27)
+## Waiting on another item (26)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -89,7 +90,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 325 | The canvas beside the chat, for drafts and jobs (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | 324, 238f, 238g | Opus |
 | 329 | First run: a link, one question, the chat (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec ... | 324 | Sonnet |
 | 335c | Non-secret `MobilePrefsStore` and Swift `manut-prefs` plugin (mobile redesign Phase 0): strictly allowlisted non-secret UI prefs (`theme`, `oledDark`, `textSize` ... | 335b | Sonnet |
-| 335d | Evolve `frameCss.test.ts` into `shellCss.test.ts` (mobile redesign Phase 0): enforce zero hex literals, allowed tokens only, zero custom `@keyframes`, motionless ... | 335a, 335b | Sonnet |
 | 336 | Floating liquid-glass chrome, 3-tab bottom bar and dual-host mount (mobile redesign Phase 1, Gates G2 and G3): floating top buttons, strict 3-tab bar (`Home`, `Manut` ... | 335b, 335c, 335d | Opus |
 | 337 | Mobile Screen 1: Home (mobile redesign Phase 1): time-of-day greeting, stationary non-dismissible `Needs you` Card #1 when approvals wait, stacked swipeable proactive ... | 336 | Sonnet |
 | 338 | Mobile Screen 2: persistent `Manut` companion thread and task chats (mobile redesign Phase 1, Gate G7): floating `@manut/faces` `MANUT_LOOK` rounded-square avatar and ... | 336 | Opus |
