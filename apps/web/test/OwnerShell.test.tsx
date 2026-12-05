@@ -45,6 +45,21 @@ describe("the shell's places", () => {
     expect(screen.queryByTestId("shell-back")).toBeNull();
   });
 
+  it("draws Chat as the companion: Manut's face and name floating over one blur, with no bar, and the view's own content", () => {
+    draw("chat");
+    expect(screen.getByTestId("view-body")).toBeTruthy();
+    expect(screen.getByTestId("phone-title").textContent).toBe(s.shell.manut);
+    expect(screen.getByTestId("chat-face").querySelector("[data-face='manut']")).not.toBeNull();
+    expect(screen.getAllByTestId("shell-blur")).toHaveLength(1);
+    expect(current()).toBe("manut");
+  });
+
+  it("floats no title and draws no blur on a page that is not the chat", () => {
+    draw("today");
+    expect(screen.queryByTestId("shell-blur")).toBeNull();
+    expect(screen.queryByTestId("chat-face")).toBeNull();
+  });
+
   it("goes to a tab's root by its address", () => {
     draw("today");
     fireEvent.click(screen.getByTestId("shell-tab-manut"));
