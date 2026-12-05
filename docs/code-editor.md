@@ -4707,6 +4707,32 @@ Built on 4 Dec 2026, with its calls in `docs/decisions/251c-kit-note.md`. It sta
   turn, a turn waiting on an ask, the card's bytes the same in both views, a chat that is not a lane) and `code/kitBox.test.tsx` (the
   chips of each view, and the box reading them).
 
+### Row 251d, built
+
+Built on 4 Dec 2026, with its calls in `docs/decisions/251d-owner-button.md`, on rows 251b and 251g and with row 251h's mark.
+
+- **One function decides.** `ownerStep` (`src/code/ownerStep.ts`) is pure and takes the time as an argument. It starts from `nextStep`'s
+  answer and can only take Merge away: Send for review, a draft and a merged branch are `nextStep`'s as they were. Merge stays only
+  where the request's own read (251g's `readyFor`) is under `PULLS_MAX_AGE` old and says it is ready by the rule under "How a request
+  is known to be ready"; otherwise its `wait` names what the line says, and a mark (the head, and the update time when it judged on an
+  empty list of checks) comes with the button.
+- **Drawn** by `OwnerStepView` (`src/code/ownerButton.tsx`) in `LaneTop`'s header slot in the owner's view: "Send for review" and "Use
+  this change", the line ("Ready to use", or what it waits for) with no number, stack chip or link to Tasks, "Check again" beside a
+  wait, and "Last checked" with the read's time when the read is stale, when it failed, or after a press that read nothing. Over the
+  ask's card, which is the same card in both views, `OwnerWho` says who will see it, never customers.
+- **Reads** go through `readReady`, so under its limit: when the lane shows an open request (as gh's active account), when the window
+  is back (`focus`, `visibilitychange`), and on Check again (`checkAgain`, which reads nothing inside the limit). One timer
+  (`armOwnerTimer`) is set for the moment the button's read turns `PULLS_MAX_AGE` old and only draws again; a newer read sets it again
+  and leaving the lane clears it.
+- **The flow** (`ReviewFlow.owner`, set only by the owner's view): a merge is asked only with the mark (`owner_wait` otherwise, with
+  nothing asked), a GitLab request's method step lists no rebase and starts from the first method it lists, and a `changed` refusal
+  keeps the refused read's time (`refusedRead`) so that read offers nothing again until a later one.
+- **Tests.** `code/ownerStep.test.ts` (every request state, never a button `nextStep` did not offer, unknown fields, the age, empty
+  checks and `headSince`, the refusal), `code/ownerButton.test.tsx` (the words in four languages, the line over the card, Check again
+  under the limit, the timer with fake timers, the flow's guards, and a press to a settle with the app's stand-in shell, a push between
+  the button and the ask, and A to B and back to A), and `e2e/lane-next-step.spec.ts` in both views. Each guard was removed once and a
+  test failed.
+
 ### Row 251e, built
 
 Built on 4 Dec 2026, with its calls in `docs/decisions/251e-owner-code-page.md`. `src/code/OwnerWork.tsx` draws the rows, and
