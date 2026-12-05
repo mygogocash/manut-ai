@@ -22,7 +22,7 @@ const EXEMPT: Record<string, string> = {
 function size(prop: string, value: string): number | null {
   const step = /var\(--fs-(\d+)(?:-(\d))?\)/.exec(value);
   if ((prop === "font-size" || prop === "font") && step) return Number.parseFloat(step[2] ? `${step[1]}.${step[2]}` : step[1]!);
-  if (prop === "font-size") return /^([\d.]+)px$/.test(value.trim()) ? Number.parseFloat(value) : null;
+  if (prop === "font-size") return /^([\d.]+)px(?:\s*!important)?$/i.test(value.trim()) ? Number.parseFloat(value) : null;
   if (prop === "font") {
     const m = /(?:^|\s)([\d.]+)px(?:\/|\s|$)/.exec(value);
     return m ? Number.parseFloat(m[1]!) : null;
@@ -60,6 +60,8 @@ describe("nothing under 12px", () => {
     expect(size("font-size", "var(--fs-10)")).toBe(10);
     expect(size("font-size", "var(--fs-11-5)")).toBe(11.5);
     expect(size("font-size", "var(--fs-12)")).toBe(12);
+    // An `!important` suffix must not hide a small size from the floor.
+    expect(size("font-size", "11px !important")).toBe(11);
     expect(size("font-size", "var(--fs-msg)")).toBeNull();
   });
 

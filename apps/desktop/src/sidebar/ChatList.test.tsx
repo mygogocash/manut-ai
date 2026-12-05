@@ -5,10 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { ChatList, chatGroups, isDeleteKey, type RecentItem } from "./ChatList";
 import { CHAT_PAGE } from "./menu";
+import { withoutTags } from "../withoutTags";
 
 const noop = () => {};
 /** The words drawn, without each row's "⋯" (its menu button's glyph). */
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/⋯/g, " ").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/⋯/g, " ").replace(/\s+/g, " ").trim();
 // Friday 4 December 2026, 15:00 here
 const NOW = new Date(2026, 11, 4, 15, 0).getTime();
 /** Seconds since epoch, `back` days before NOW's day, at 10:00. */

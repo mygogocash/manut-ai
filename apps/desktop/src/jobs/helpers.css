@@ -176,3 +176,7 @@
   font-family: inherit;
   font-size: var(--fs-12);
 }
+/* the round's progress bar sits between the summary and the rows */
+.hr-card > .ui-progress {
+  margin: 2px 0 6px;
+}

@@ -9,8 +9,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expectMaxed, isMaxed, openPanel } from "./panel-max";
 import { chatOpen, homeOpen, openHistory, settingsFromMenu, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mockAt(port: number, op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -266,6 +267,8 @@ test.describe("See the team", () => {
     await expect(page.getByTestId("team-remove-keep")).toBeEnabled();
     await page.getByTestId("team-remove-keep").click();
     await expect(page.getByTestId("team-remove-dialog")).toHaveCount(0);
+    // the keyboard is back on the member's More button, where it was when the menu opened (QA of 5 Dec 2026)
+    await expect(page.getByTestId("team-more-friren")).toBeFocused();
     await bridgeComes();
     await expect(page.getByTestId("team-offline")).toHaveCount(0, { timeout: 30_000 });
     // the held Remove sent nothing: no removal reached the runtime, offline or when the connection came back
@@ -609,6 +612,13 @@ test.describe("Pause everyone", () => {
     await page.getByTestId("pause-keep").click();
     await expect(question).toHaveCount(0);
     expect((await calls("team.pause")).length).toBe(0);
+    // Keep working, like Escape, gives the keyboard back to Pause everyone, the button that asked (QA of 5 Dec 2026)
+    await expect(page.getByTestId("pause-open")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(question).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(question).toHaveCount(0);
+    await expect(page.getByTestId("pause-open")).toBeFocused();
 
     await page.getByTestId("pause-open").click();
     await page.getByTestId("pause-confirm").click();

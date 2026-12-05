@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 const conf = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8")) as { app: { security: { csp: Record<string, string> } } };
 /** The policy Tauri sends with the app's page in a release build (Tauri adds a hash or a nonce only for an inline script
@@ -467,7 +468,7 @@ export function chatDrawingCases({ engine }: { engine: "chromium" | "webkit" }):
 
 // ---- in the chat: the card, the sheet and the limits, in the app itself ------------------------------------------------
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 /** A test-control op on the mock bridge (as markdown.spec.ts sends them). */
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<unknown> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);

@@ -1,7 +1,7 @@
 // Reordering the pinned rows (item 258): the rule (`movePinned`), what a drag and Alt+arrows do with it, and that nothing but a
 // pinned row can be moved or dropped on.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { acceptsPinned, draggedPinned, dropPinned, keyMovePinned, PINNED_DRAG, startPinnedDrag } from "./pinnedDrag";
+import { acceptsPinned, announce, draggedPinned, dropPinned, keyMovePinned, PINNED_DRAG, startPinnedDrag } from "./pinnedDrag";
 import { getRowMarks, movePinned, parseRowMarks, resetRowMarks, setRowMarks, threadRowKey, type RowMarks } from "./rows";
 
 const A = threadRowKey("buddy", "a");
@@ -141,5 +141,53 @@ describe("Alt+Up and Alt+Down on a pinned row", () => {
     }
     expect(keyMovePinned(key("ArrowUp"), [A, B, C], D)).toBe(false);
     expect(getRowMarks()).toBe(was);
+  });
+});
+
+describe("a move says where the row went (item 258)", () => {
+  const key = (k: string) => ({ key: k, altKey: true, ctrlKey: false, metaKey: false, shiftKey: false });
+
+  it("with its new place and the group's size, from a key and from a drop, and says nothing for a move past an end", () => {
+    setRowMarks(three());
+    const moved = vi.fn();
+    keyMovePinned(key("ArrowDown"), [A, B, C], A, moved);
+    expect(moved).toHaveBeenLastCalledWith(1, 3, A);
+    dropPinned(transfer({ [PINNED_DRAG]: C }), [B, A, C], B, moved);
+    // the drop names the dragged row (C), not the row it landed on (B)
+    expect(moved).toHaveBeenLastCalledWith(0, 3, C);
+    moved.mockClear();
+    keyMovePinned(key("ArrowUp"), [C, B, A], C, moved);
+    keyMovePinned(key("ArrowDown"), [C, B, A], A, moved);
+    expect(moved).not.toHaveBeenCalled();
+  });
+
+  it("is spoken in one polite status region that is made once and set again for each move", async () => {
+    const els: Record<string, unknown>[] = [];
+    const body = { appendChild: (el: Record<string, unknown>) => els.push(el) };
+    const make = () => {
+      const attrs: Record<string, string> = {};
+      return { attrs, className: "", textContent: "", setAttribute: (k: string, v: string) => void (attrs[k] = v) };
+    };
+    const writes: string[] = [];
+    const make2 = () => {
+      const el = make();
+      let text = "";
+      Object.defineProperty(el, "textContent", { get: () => text, set: (v: string) => {
+          text = v;
+          writes.push(v);
+        } });
+      return el;
+    };
+    vi.stubGlobal("document", { body, createElement: make2, querySelector: () => els[0] ?? null });
+    vi.useFakeTimers();
+    announce("Check the books moved to place 2 of 3 among the pinned chats");
+    announce("Check the books moved to place 3 of 3 among the pinned chats");
+    await vi.advanceTimersByTimeAsync(50);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    expect(els).toHaveLength(1);
+    // the first move was cleared, then replaced before its text was said: only the newer text is ever written
+    expect(writes).toEqual(["", "", "Check the books moved to place 3 of 3 among the pinned chats"]);
+    expect(els[0]).toMatchObject({ className: "vh", textContent: "Check the books moved to place 3 of 3 among the pinned chats", attrs: { role: "status", "aria-live": "polite" } });
   });
 });

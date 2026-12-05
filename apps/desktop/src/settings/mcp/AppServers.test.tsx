@@ -1,20 +1,20 @@
-// Settings › MCP and Skills › Manut AI's servers (slice a of docs/mcp-servers.md), drawn with react-dom/server: hidden until its switch is on, then
-// each state of the list (being read, a failed read, a build that keeps no list, an unreadable file, none yet, some, a keychain that did not
-// answer), a row's switch, Edit and Remove, the one question before a removal, the form to add or change a server with each refusal, and every
-// language. The page is only ever told a secret's name and whether a value is kept, so none is drawn; a value typed into the form is in a
-// password field and nowhere else.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Settings › MCP and Skills › Manut AI's servers (docs/mcp-servers.md), drawn with react-dom/server: at the top of the page with no switch to turn
+// it on, then each state of the list (being read, a failed read, a build that keeps no list, an unreadable file, none yet, some, a keychain that
+// did not answer), which agents get each server, a row's switch, Edit and Remove, the one question before a removal, the form to add or change a
+// server with each refusal, and every language. The page is only ever told a secret's name and whether a value is kept, so none is drawn; a
+// value typed into the form is in a password field and nowhere else.
+import { afterEach, describe, expect, it } from "vitest";
 import type { ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../../i18n";
 import { AppServers, AppServersView, type AppServersViewProps } from "./AppServers";
 import { emptyForm, formFrom, withBearer, withKind, type FormState } from "./appServersForm";
 import type { AppServer, AppServersList } from "./appServersShell";
-import { APP_SERVERS_KEY, forgetAppServersSetting } from "./appServersSwitch";
 import { McpSkillsView } from "./McpSkillsPage";
+import { withoutTags } from "../../withoutTags";
 
 // `&amp;` is read last: the text `&quot;` is drawn as `&amp;quot;`, and read first it would come out as `"` (item 203).
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 // Made-up values in every place a real one could come from, so a leak says where it was.
 const SECRET = "sk-SECRET-never-on-the-page";
@@ -34,6 +34,7 @@ const PROGRAM: AppServer = {
   on: true,
   added: 1000,
   changed: 1001,
+  digest: "a1".repeat(32),
 };
 const HEADERS: AppServer = {
   name: "shop-api",
@@ -46,6 +47,7 @@ const HEADERS: AppServer = {
   on: false,
   added: 1000,
   changed: 1002,
+  digest: "b2".repeat(32),
 };
 const BEARER: AppServer = { ...HEADERS, name: "shop-token", address: "https://mcp.other.example/mcp", secrets: [{ name: "bearer", kept: true }], bearer: true, on: true };
 
@@ -53,52 +55,24 @@ const LIST: AppServersList = { available: true, readable: true, keychain: true, 
 
 function draw(over: Partial<AppServersViewProps> = {}) {
   return renderToString(
-    <AppServersView state={{ kind: "list", list: LIST }} form={null} refusal={null} line={null} removing={null} busy={false} onAdd={noop} onEdit={noop} onForm={noop} onSave={noop} onCancel={noop} onSwitch={noop} onAskRemove={noop} onRemove={noop} {...over} />,
+    <AppServersView state={{ kind: "list", list: LIST }} form={null} refusal={null} line={null} removing={null} busy={false} onAdd={noop} onEdit={noop} onForm={noop} onSave={noop} onCancel={noop} onSwitch={noop} onAskRemove={noop} onRemove={noop} onForget={noop} {...over} />,
   );
 }
 
-/** A page's storage, as a map, so what the switch keeps is read off it. */
-function storage(initial: Record<string, string> = {}) {
-  const kept = new Map(Object.entries(initial));
-  vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
-  return kept;
-}
+afterEach(() => setLang("en"));
 
-beforeEach(() => forgetAppServersSetting());
-afterEach(() => {
-  vi.unstubAllGlobals();
-  forgetAppServersSetting();
-  setLang("en");
-});
-
-describe("the section is off until its switch is on", () => {
+describe("the section is always on the page", () => {
   const page = (appServers?: ReactNode) =>
     renderToString(<McpSkillsView list={null} project="" seen={{}} labels={{ claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok" }} onChoose={noop} onClear={noop} appServers={appServers} />);
 
-  it("draws nothing on a computer that never turned it on, and the page holding it shows none of it", () => {
-    storage();
-    expect(renderToString(<AppServers />)).toBe("");
-    const html = page(<AppServers />);
-    expect(html).not.toContain("app-servers");
-    expect(words(html)).not.toContain(t("mcp.app.title"));
-    // the rest of the page is as it was
-    expect(words(html)).toContain(t("mcp.intro"));
-  });
-
-  it("is drawn once it is on, at the top of the page, under its intro", () => {
-    storage({ [APP_SERVERS_KEY]: "on" });
-    forgetAppServersSetting();
-    const html = page(<AppServers />);
+  // Slice b hands the list to the agents, so the Developer switch that hid it while nothing did is gone: no setting kept on this computer
+  // decides whether it is drawn.
+  it("is drawn at the top of the page, under its intro, with no switch to turn on", () => {
+    const html = page(<AppServers project="" />);
     expect(html).toContain('data-testid="app-servers"');
     expect(words(html)).toContain(t("mcp.app.loading"));
     expect(html.indexOf(t("mcp.intro").slice(0, 20))).toBeLessThan(html.indexOf('data-testid="app-servers"'));
     expect(html.indexOf('data-testid="app-servers"')).toBeLessThan(html.indexOf('data-testid="mcp-browser"'));
-  });
-
-  it("is off for anything kept under its key but the one value that turns it on", () => {
-    storage({ [APP_SERVERS_KEY]: "true" });
-    forgetAppServersSetting();
-    expect(renderToString(<AppServers />)).toBe("");
   });
 });
 
@@ -111,8 +85,14 @@ describe("what the section says before there is a list", () => {
     expect(html).not.toContain('data-testid="app-add"');
   });
 
-  it("always says that agents do not get these servers yet", () => {
-    for (const state of [{ kind: "loading" }, { kind: "list", list: LIST }] as const) expect(words(draw({ state }))).toContain(t("mcp.app.later"));
+  it("always says when the agents get these servers, and which ACP agents do", () => {
+    for (const state of [{ kind: "loading" }, { kind: "list", list: LIST }] as const) {
+      const text = words(draw({ state }));
+      expect(text).toContain(t("mcp.app.when"));
+      expect(text).toContain(t("mcp.app.acp"));
+      // the agents slice b does not hand the list to are named, so the person does not look for these servers there
+      for (const left of ["Grok", "OpenCode", "oh-my-pi", "Codex in a terminal"]) expect(text).toContain(left);
+    }
   });
 
   it("says why a first read failed, in words of the page's own", () => {
@@ -167,12 +147,75 @@ describe("the rows", () => {
     expect(html).not.toContain("api_key");
   });
 
+  // Which agents get a server is what the shell hands on (`HandOver::for_agent`): a program to every agent that gets the list, an address to the
+  // ACP agents that take one besides Claude Code and Codex, nothing while it is off, and nothing while a value of it is missing.
+  it("says which agents get each server, or that none does while it is off or a value is missing", () => {
+    // the words of one row: from its own test id to the next row's
+    const row = (html: string, name: string) => {
+      const from = html.indexOf(`data-testid="app-server-${name}"`);
+      const next = html.indexOf('data-testid="app-server-', from + 1);
+      return words(html.slice(from, next < 0 ? undefined : next));
+    };
+    const kept = { ...PROGRAM, secrets: [{ name: "SHOP_KEY", kept: true }] };
+    const html = draw({ state: { kind: "list", list: { ...LIST, servers: [kept, HEADERS, BEARER] } } });
+    expect(row(html, "shop-db")).toContain("For Claude Code, Codex and the ACP agents");
+    expect(row(html, "shop-db")).not.toContain("that take an address");
+    expect(row(html, "shop-token")).toContain("For Claude Code, Codex and the ACP agents that take an address");
+    expect(row(html, "shop-api")).toContain("Off: no agent gets it");
+    expect(row(html, "shop-api")).not.toContain("For Claude Code");
+    // a value missing: the missing line says no agent gets it, and the row names none
+    const missing = row(draw(), "shop-db");
+    expect(missing).toContain("No value is kept for OTHER_KEY, so no agent gets it.");
+    expect(missing).not.toContain("For Claude Code");
+  });
+
   it("says which secret has no value kept, and says nothing of it when the keychain did not answer", () => {
-    expect(words(draw())).toContain("No value is kept for OTHER_KEY. Choose Edit to add one.");
+    expect(words(draw())).toContain("No value is kept for OTHER_KEY, so no agent gets it. Choose Edit to add one.");
     const silent = draw({ state: { kind: "list", list: { ...LIST, keychain: false } } });
     expect(silent).toContain('data-testid="app-servers-keychain"');
     expect(words(silent)).toContain(t("mcp.app.keychainSilent"));
     expect(words(silent)).not.toContain("No value is kept");
+  });
+
+  // The shell holds back a server whose values were not sealed to it (CodeRabbit's review of #321): changed outside the app, saved by an earlier
+  // version, or holding `${`; and one whose program runs from a folder an agent works in (its second review). The row says so in place of the
+  // agents that would get it, and that line wins over a missing value's.
+  it("says why a held-back server goes to no agent", () => {
+    const row = (html: string, name: string) => {
+      const from = html.indexOf(`data-testid="app-server-${name}"`);
+      const next = html.indexOf('data-testid="app-server-', from + 1);
+      return html.slice(from, next < 0 ? undefined : next);
+    };
+    for (const [withheld, says] of [
+      ["changed", "changed outside the app, so no agent gets it"],
+      ["earlier", "saved by an earlier version of the app, so no agent gets it"],
+      ["reference", "hold ${, which an agent would fill in"],
+      ["agent_folder", "runs from a folder an agent works in"],
+      ["unmarked", "added or changed outside the app (switched on included)"],
+    ] as const) {
+      const html = draw({ state: { kind: "list", list: { ...LIST, servers: [{ ...PROGRAM, withheld }, BEARER] } } });
+      const held = row(html, "shop-db");
+      expect(words(held), withheld).toContain(says);
+      expect(held, withheld).toContain(`data-withheld="${withheld}"`);
+      expect(words(held), withheld).not.toContain("For Claude Code");
+      expect(words(held), withheld).not.toContain("No value is kept");
+      expect(words(row(html, "shop-token")), withheld).toContain("For Claude Code, Codex and the ACP agents that take an address");
+    }
+    expect(draw()).not.toContain("data-withheld");
+  });
+
+  // item 298c: a row held back by a noted folder names it, and "Forget this folder" asks the shell to let it go; a folder only a lane holds
+  // (no `heldIn`) has no button, since a person cannot forget a lane's folder
+  it("names the noted folder that holds a server back, with Forget this folder, and only then", () => {
+    const html = draw({ state: { kind: "list", list: { ...LIST, servers: [{ ...PROGRAM, withheld: "agent_folder", heldIn: "/Users/fon" }, { ...HEADERS, withheld: "agent_folder" }, BEARER] } } });
+    const held = html.slice(html.indexOf('data-testid="app-server-shop-db"'), html.indexOf(`data-testid="app-server-${HEADERS.name}"`));
+    expect(words(held)).toContain("The folder that holds it back: /Users/fon.");
+    expect(words(held)).toContain("Forget this folder");
+    expect(held).toContain('data-testid="app-forget-shop-db"');
+    expect(held).toContain('aria-label="Forget the folder /Users/fon"');
+    expect(html).not.toContain(`data-testid="app-forget-${HEADERS.name}"`);
+    expect(html).not.toContain('data-testid="app-forget-shop-token"');
+    expect(draw()).not.toContain("app-forget-");
   });
 
   it("asks once before a removal, under the row it is about, and for no other row", () => {
@@ -191,6 +234,14 @@ describe("the rows", () => {
     expect(html).toContain('data-testid="app-servers-line"');
     expect(words(html)).toContain(t("mcp.app.why.form.keychain"));
     expect(html.indexOf('data-testid="app-servers-line"')).toBeLessThan(html.indexOf('data-testid="app-servers-list"'));
+  });
+
+  // A save from a form loaded before another window saved the server: the form is closed and the list read again (AppServers), and the line
+  // above it says why nothing was saved.
+  it("says above the list that a server changed in another window, with no form open", () => {
+    const html = draw({ line: { field: "form", why: "list_changed" } });
+    expect(words(html)).toContain("changed in another window of the app after you opened it, so nothing was saved");
+    expect(html).not.toContain('data-testid="app-form"');
   });
 
   it("holds the switch, Edit, Remove and Add while a command is under way", () => {
@@ -347,10 +398,14 @@ describe("every language", () => {
         expect(text, l).not.toMatch(/\{\w+\}/);
         expect(text, l).toContain(t("mcp.app.title"));
         // the words of the page are the dictionary's, so nothing is English that is not English in every language
-        if (l !== "en") expect(text, l).not.toContain(t("mcp.app.later", undefined, "en"));
+        if (l !== "en") expect(text, l).not.toContain(t("mcp.app.when", undefined, "en"));
       }
       expect(words(states[0]!), l).toContain(t("mcp.app.why.form.file"));
-      expect(words(states[0]!), l).toContain(t("mcp.app.later"));
+      expect(words(states[0]!), l).toContain(t("mcp.app.when"));
+      // the list's rows: an address that is on, one that is off, and a program missing a value
+      expect(words(states[0]!), l).toContain(t("mcp.app.agents.address"));
+      expect(words(states[0]!), l).toContain(t("mcp.app.agents.off"));
+      expect(words(states[0]!), l).toContain(t("mcp.app.missing", { names: "OTHER_KEY" }));
     }
   });
 });

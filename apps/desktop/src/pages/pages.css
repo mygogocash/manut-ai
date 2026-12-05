@@ -618,7 +618,7 @@
 .au-f .pg-chipwrap {
   justify-self: start;
 }
-.au-f .mseg {
+.au-f .ui-modes {
   justify-self: start;
 }
 .au-f-hint {
@@ -1058,10 +1058,6 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.au-f .mseg button {
-  white-space: nowrap;
-  padding: 0 8px;
 }
 /* A narrow list (a small window with the detail panel open): name and toggle on the first line, schedule and status
    under the name, so no column is cut. */

@@ -68,19 +68,44 @@ async function laneOpen(page: Page) {
   return id;
 }
 
-/** The project is a clone of `you/baanmali-preorder`, whose open pull requests are `pulls`. */
-async function setup(page: Page, pulls: unknown[]) {
+/** The project is a clone of `you/baanmali-preorder`, whose open pull requests are `pulls`, drawn in `view` (item 251a's choice; the
+ *  developer's unless a test says otherwise). `ready` is what the host says of request #12 when it is read by number (item 251g). */
+async function setup(page: Page, pulls: unknown[], view: "owner" | "developer" = "developer", ready: unknown = null) {
   await page.addInitScript(
-    ([root, repo, items]) => {
+    ([root, repo, items, v, said]) => {
       localStorage.removeItem("manut.kit.projects");
+      localStorage.setItem("manut.code.view", v as string);
       const w = window as any;
       w.__manutBranches = { [root as string]: "main" };
       w.__manutMockTaken = [];
-      w.__manutTasks = { remotes: { [root as string]: { source: "github", repo } }, boards: { [`github:${repo}`]: items } };
+      w.__manutTasks = { remotes: { [root as string]: { source: "github", repo } }, boards: { [`github:${repo}`]: items }, ...(said ? { ready: { [`github:${repo}:12`]: said } } : {}) };
     },
-    [ROOT, REPO, pulls] as const,
+    [ROOT, REPO, pulls, view, ready] as const,
   );
   await page.goto("/");
+}
+
+/** What the host says of #12 when it is ready: open, mergeable and clean, its three checks passed, at the stand-in shell's own head. */
+const READY = (over: Record<string, unknown> = {}) => ({
+  state: "open",
+  draft: false,
+  head: "0".repeat(40),
+  updated: "2026-12-04T10:00:00Z",
+  mergeable: "MERGEABLE",
+  status: "CLEAN",
+  review: "approved",
+  checks: { passed: 3, failed: 0, pending: 0, total: 3 },
+  ...over,
+});
+const taskCalls = (page: Page, op: string) => page.evaluate((o) => ((window as unknown as { __manutTaskCalls?: Call[] }).__manutTaskCalls ?? []).filter((c) => c.op === o).length, op);
+
+/** The lane open in the owner's view: the chat alone, with no pane. */
+async function ownerLaneOpen(page: Page) {
+  const id = await startIn(page, "Add a PromptPay QR to the checkout.");
+  await openSession(page, id);
+  await expect(page.getByTestId("session-lane")).toHaveAttribute("data-code-view", "owner");
+  await expect(page.getByTestId("session-status")).toHaveText("Ready");
+  return id;
 }
 
 test("with no pull request the top bar names Put up for review, and its press opens item 75's draft and then its one ask, sent only on Yes", async ({ page }) => {
@@ -202,6 +227,66 @@ test("with its request open the top bar names Merge with the request's checks an
   // merged: no step is left, and the top bar says so
   await expect(head(page).getByTestId("lane-step-merged")).toHaveText("Pull request merged");
   await expect(button(page)).toHaveCount(0);
+});
+
+// The owner's view (item 251d): the same button from the same flow, in an owner's words, and Merge only from a recent read of the
+// request itself.
+test("owner's view: Send for review opens the same draft and ask, with one line over the card saying who will see it", async ({ page }) => {
+  await setup(page, [], "owner");
+  await ownerLaneOpen(page);
+  await expect(button(page)).toHaveText("Send for review");
+  await expect(button(page)).toHaveAttribute("data-step", "review");
+  await button(page).click();
+  await expect(panel(page).getByTestId("review-draft")).toBeVisible();
+  await panel(page).getByTestId("review-ask-button").click();
+  await expect(panel(page).getByTestId("review-ask")).toHaveAttribute("data-kind", "open");
+  await expect(panel(page).getByTestId("lane-owner-who")).toHaveText("Everyone who can see the repository will see this request.");
+  await expect(panel(page)).not.toContainText(/customer/i);
+  expect(await count(page, "review.settle")).toBe(0);
+  await panel(page).getByTestId("review-yes").click();
+  await expect(panel(page).getByTestId("review-done")).toHaveAttribute("data-outcome", "opened");
+  // a request the app noted itself offers no Merge until its own read says it is ready; the stand-in host has no read of it
+  await expect(head(page).getByTestId("lane-owner-line")).toBeVisible();
+  await expect(button(page)).toHaveCount(0);
+});
+
+test("owner's view: a ready request offers Use this change, with no number beside it, and merges with the mark on Yes", async ({ page }) => {
+  await setup(page, [PULL()], "owner", READY());
+  await ownerLaneOpen(page);
+  const state = head(page).getByTestId("lane-step-state");
+  await expect(state).toHaveText("Ready to use");
+  await expect(state.getByTestId("lane-step-pull")).toHaveCount(0);
+  await expect(button(page)).toHaveText("Use this change");
+  expect(await taskCalls(page, "ready")).toBe(1);
+  await button(page).click();
+  await expect(panel(page).getByTestId("review-method-step")).toBeVisible();
+  await panel(page).getByTestId("review-merge-ask").click();
+  await expect(panel(page).getByTestId("review-ask")).toHaveAttribute("data-kind", "merge");
+  await expect(panel(page).getByTestId("lane-owner-who")).toContainText("The change joins main, and may be deployed from there.");
+  await expect(panel(page)).not.toContainText(/customer/i);
+  const marks = await page.evaluate(() => ((window as any).__manutSessionCalls as { op: string; mark?: unknown }[]).filter((c) => c.op === "review.ask").map((c) => c.mark));
+  expect(marks).toEqual([{ head: "0".repeat(40) }]);
+  await panel(page).getByTestId("review-yes").click();
+  await expect(panel(page).getByTestId("review-done")).toHaveAttribute("data-outcome", "merged");
+  await expect(button(page)).toHaveCount(0);
+});
+
+test("owner's view: a request with a check running waits with Check again, which reads nothing inside the limit and says when it looked", async ({ page }) => {
+  await setup(page, [PULL()], "owner", READY({ checks: { passed: 2, failed: 0, pending: 1, total: 3 } }));
+  await ownerLaneOpen(page);
+  await expect(head(page).getByTestId("lane-owner-line")).toHaveText("Waiting for its checks");
+  await expect(button(page)).toHaveCount(0);
+  expect(await taskCalls(page, "ready")).toBe(1);
+  await head(page).getByTestId("lane-owner-check").click();
+  await expect(head(page).getByTestId("lane-owner-checked")).toContainText("Last checked");
+  expect(await taskCalls(page, "ready")).toBe(1);
+});
+
+test("developer's view: the same request with a check running still offers Merge, and reads nothing by number", async ({ page }) => {
+  await setup(page, [PULL()], "developer", READY({ checks: { passed: 2, failed: 0, pending: 1, total: 3 } }));
+  await laneOpen(page);
+  await expect(button(page)).toHaveText("Merge");
+  expect(await taskCalls(page, "ready")).toBe(0);
 });
 
 test("pictures in dark and light: Put up for review, its draft and ask, Merge with the request's state, its ask, and a narrow window", async ({ page }) => {
