@@ -12,9 +12,14 @@
 // The Your Mac page itself (pairing, the Macs and their controls) is the host's (host.tsx `YourMac`).
 import type { MacBackend } from "@manut/machine-client";
 import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-kit";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChatTitle } from "../chat/ChatTitle";
-import { CloudAccount } from "../cloud/CloudAccount";
+import { CloudAccount, CloudSessionProvider, useCloudSession } from "../cloud/CloudAccount";
+import { cloudClient, type CloudWorkspace } from "../cloud/client";
+import { CloudChatPage, CloudManutPage, FeedCard } from "../cloud/CloudPages";
+import { useWorkspaceReads, workspaceOf } from "../cloud/useWorkspaceReads";
+import { offlineEn } from "../strings/offline";
+import { cloudReadsEn } from "../strings/cloudReads";
 import { OfflineStorage } from "../offline/OfflineStorage";
 import { isCompanion } from "../chat/model";
 import { useMobileHost } from "../host";
@@ -109,14 +114,42 @@ function tabOf(root: Page, pinned: ReadonlySet<string>): TabId {
   }
 }
 
-/** The Manut tab's page: Manut's own chat (`buddy`) where a Mac lists one, else the chat the app opens on (model.ts
- *  `firstChat`), else Manut's greeting. Item 338 makes it the one lifelong companion thread. */
-function manutPage(chats: readonly PhoneChat[]): Page {
+/** The Manut tab's page: on a signed-in phone, the workspace's lifelong conversation (item 341e, the `manut` page);
+ *  otherwise Manut's own chat (`buddy`) where a Mac lists one, else the chat the app opens on (model.ts `firstChat`), else
+ *  Manut's greeting. */
+function manutPage(chats: readonly PhoneChat[], cloud: boolean): Page {
+  if (cloud) return { kind: "manut" };
   const chat = chats.find((c) => c.row.chat === "buddy") ?? firstChat(chats);
   return chat ? { kind: "chat", place: placeOf(chat) } : { kind: "manut" };
 }
 
-export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = Date.now, bar, unpaired }: FrameProps) {
+/** The client the reads hook holds while the frame has no session: it is never asked, since there is no workspace. */
+const NO_CLIENT = cloudClient({ send: async () => ({ error: "offline" }), forget: async () => false });
+
+/** The workspaces of the session the frame last knew signed in. They are kept while the account checks the session again
+ *  (a read found it over) or cannot reach the API, so the screens do not empty and read again by themselves while it
+ *  checks; they go when the account says the person is signed out. */
+function useKnownWorkspaces(): readonly CloudWorkspace[] | null {
+  const session = useCloudSession();
+  const phase = session?.account.phase ?? null;
+  const [known, setKnown] = useState<readonly CloudWorkspace[] | null>(null);
+  useEffect(() => {
+    if (phase === null || phase.name === "out" || phase.name === "off" || phase.name === "email" || phase.name === "code") setKnown(null);
+    else if (phase.name === "in") setKnown(phase.workspaces);
+  }, [phase]);
+  return phase?.name === "in" ? phase.workspaces : known;
+}
+
+/** The frame, with the one cloud session its screens share where the host has a cloud (item 341e). */
+export function PhoneFrame(props: FrameProps) {
+  return (
+    <CloudSessionProvider {...(props.clock ? { clock: props.clock } : {})}>
+      <FrameBody {...props} />
+    </CloudSessionProvider>
+  );
+}
+
+function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now, bar, unpaired }: FrameProps) {
   const m = s.mac;
   const f = words.frame;
   const shellWords = shellWordsOf(f);
@@ -128,6 +161,26 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const now = useNow(clock);
   const drawerId = useId();
   const toasts = useToasts();
+  // The workspace a signed-in phone reads (item 341e): its conversations, its lifelong conversation with Manut, its update
+  // feed and its requests, through the shared cloud client. None in practice, with no API, or signed out.
+  const session = useCloudSession();
+  const { offline: copy } = useMobileHost();
+  const workspace = workspaceOf(useKnownWorkspaces() ?? []);
+  const check = session?.account.check;
+  const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"] }), [m.you, f]);
+  const ended = useMemo(() => () => void check?.(), [check]);
+  const reads = useWorkspaceReads({
+    client: session?.client ?? NO_CLIENT,
+    workspace: session ? workspace : null,
+    ended,
+    offline: copy,
+    keepWords,
+    feedWords: words.feed ?? null,
+    reason: offlineEn.reason,
+    clock,
+  });
+  const cloudOn = session !== null && workspace !== null;
+  const cloudChats = reads.threads.state === "ok" ? reads.threads.value : [];
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
   const [sheet, setSheet] = useState<{ place: ChatPlace; ask: string } | null>(null);
@@ -171,7 +224,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   }, [ready, entries.length, stack]);
   const startHost = start && entries.some((e) => e.id === start.host) ? start.host : null;
   const startChat = startHost !== null ? (start?.chat ?? null) : null;
-  const opening = stack === null && ready && entries.length > 0 && (startChat !== null || settled || patient);
+  // A signed-in phone with no Mac opens at once on the Manut tab, its workspace's lifelong conversation (item 341e).
+  const opening = stack === null && ready && ((entries.length > 0 && (startChat !== null || settled || patient)) || (entries.length === 0 && cloudOn));
   const opensOn = opening && startChat === null ? firstChat(chats) : null;
   const opensHost = opensOn?.host, opensChat = opensOn?.row.chat;
   useEffect(() => {
@@ -254,7 +308,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const back = stack && stack.length > 1 ? () => moveTo(popOff(stack)) : null;
   const onTab = (tab: TabId) => {
     const target: Page | undefined =
-      tab === "home" ? { kind: "home" } : tab === "more" ? { kind: "more" } : tab === "manut" ? manutPage(chats) : PINNABLE[tab.slice(4)];
+      tab === "home" ? { kind: "home" } : tab === "more" ? { kind: "more" } : tab === "manut" ? manutPage(chats, cloudOn) : PINNABLE[tab.slice(4)];
     if (!target) return;
     // The tab the person is on takes them back to its root, as a tab bar does; the root itself is left as it is. The tab is read
     // from the root, not by resolving Manut's page again: a chat that arrived since would otherwise look like another page and
@@ -287,7 +341,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       </BareFrame>
     );
   }
-  if (entries.length === 0) {
+  if (entries.length === 0 && !cloudOn) {
     return (
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
         <YourMac machines={machines} now={clock} />
@@ -300,9 +354,19 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
 
   const canStart = entries.some((e) => e.remote.may("start"));
   const row = place ? chats.find((c) => samePlace(placeOf(c), place)) : undefined;
+  const cloudThread = page?.kind === "cloud" ? cloudChats.find((t) => t.id === page.thread) : undefined;
+  // The drawer lists the workspace's chats after the Macs', each saying where it lives; with cloud chats beside them, a
+  // Mac's chat says which Mac it is on even when there is only one.
+  const cloudList = cloudOn && cloudChats.length > 0 ? { where: cloudReadsEn.inCloud, chats: cloudChats } : null;
+  const markWhere = multi || cloudList !== null;
+  // The Manut tab on a signed-in phone is a chat too: the lifelong conversation, under the floating title (item 341e).
+  const cloudManut = cloudOn && page?.kind === "manut";
+  const chatLike = page?.kind === "chat" || page?.kind === "cloud" || cloudManut;
   const heading =
     page?.kind === "chat"
       ? ((view?.phase === "paired" && view.open?.view.chat === page.place.chat ? view.open.view.title : "") || row?.row.title || "")
+      : page?.kind === "cloud"
+        ? (cloudThread?.title ?? "")
       : page?.kind === "needs"
         ? f["phone.needsYou"]
         : page?.kind === "more"
@@ -330,8 +394,31 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     ) : (
       <div className="pf-scroll" />
     );
+  } else if (page.kind === "cloud") {
+    content =
+      cloudOn && session && workspace ? (
+        <CloudChatPage
+          key={page.thread}
+          client={session.client}
+          workspace={workspace}
+          thread={page.thread}
+          title={cloudThread?.title ?? ""}
+          w={cloudReadsEn}
+          s={s}
+          manut={f["phone.manut"]}
+          now={now}
+          offline={copy}
+          keepWords={keepWords}
+          reason={offlineEn.reason}
+          ended={ended}
+          clock={clock}
+        />
+      ) : (
+        <div className="pf-scroll" />
+      );
   } else if (page.kind === "home") {
-    content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
+    const feed = cloudOn && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} /> : null;
+    content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} feed={feed} />;
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {
@@ -353,6 +440,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     content = <MorePage machines={machines} now={clock} />;
   } else if (page.kind === "new") {
     content = <NewPage m={m} machines={machines} done={() => go({ kind: "manut" })} />;
+  } else if (cloudManut && workspace) {
+    content = <CloudManutPage reads={reads} workspace={workspace} w={cloudReadsEn} s={s} manut={f["phone.manut"]} now={now} />;
   } else {
     // `patient` ends the wait for the first page and nothing else: the loading lines follow the Macs' lists, however late.
     content = <ManutPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
@@ -366,8 +455,16 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       onTab={onTab}
       pinnable={(id) => Object.hasOwn(PINNABLE, id)}
       // A chat has no bar: its name floats at the top centre over the one blur the thread scrolls under (item 338).
-      title={page?.kind === "chat" ? <ChatTitle companion={isCompanion(page.place.chat)} name={f["phone.manut"]} title={heading} /> : heading}
-      float={page?.kind === "chat"}
+      title={
+        page?.kind === "chat" ? (
+          <ChatTitle companion={isCompanion(page.place.chat)} name={f["phone.manut"]} title={heading} />
+        ) : chatLike ? (
+          <ChatTitle companion={cloudManut} name={f["phone.manut"]} title={heading} />
+        ) : (
+          heading
+        )
+      }
+      float={chatLike}
       titleRef={title}
       back={back}
       menu={modal ? { open: menu, controls: drawerId, onOpen: () => setMenu(true) } : null}
@@ -375,7 +472,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
         page?.kind === "more" ? (
           <MoreAction words={moreWordsOf(f)} />
         ) : // A chat's top right is Call's (item 346), left empty until it is built; New chat is in the drawer and More.
-        canStart && page?.kind !== "chat" ? (
+        canStart && !chatLike ? (
           <Button kind="icon" label={f["phone.newChat"]} className="ps-round" onClick={() => go({ kind: "new" })} testId="phone-new">
             <NewChatIcon />
           </Button>
@@ -385,15 +482,15 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       practice={pill}
       // Home's composer pill, or its one line saying why there is none, sits in the shell's slot above the tab bar. No other
       // page has one yet (the chat keeps its own foot until item 338).
-      pill={page?.kind === "more" && onSearch ? <MorePill words={moreWordsOf(f)} /> : page?.kind === "home" ? <HomeComposer words={f} state={composerState(canStart)} onStart={() => go({ kind: "new" })} /> : null}
+      pill={page?.kind === "more" && onSearch ? <MorePill words={moreWordsOf(f)} /> : page?.kind === "home" && entries.length > 0 ? <HomeComposer words={f} state={composerState(canStart)} onStart={() => go({ kind: "new" })} /> : null}
       notes={bar}
       keyboard={keyboard}
       wide={wide}
       modal={modalOpen}
       rootRef={frame}
       rootProps={edge}
-      sidebar={<Drawer m={m} words={f} chats={chats} page={page} now={now} canStart={canStart} multi={multi} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn} />}
-      drawer={<Drawer m={m} words={f} chats={chats} page={page} now={now} canStart={canStart} multi={multi} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
+      sidebar={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn} />}
+      drawer={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
       overlay={
         <>
           {sheet && sheetRemote && sheetView?.phase === "paired" && sheetView.open && sheetAskView?.kind === "approval" && (

@@ -1,0 +1,55 @@
+// The words of the workspace's reads on the phone (item 341e): the Manut tab's lifelong conversation, the requests in it,
+// the chats kept in the cloud and their read errors. English only for now, as the account card's beside them (cloud.ts):
+// the owner put language last (5 Dec 2026), and a later item moves them into the four dictionaries with the frame's. The
+// feed's sentences are not here: they are the desktop's own `mfeed` words (item 333a), which the host hands over. No word
+// here says "shop": the person's places are workspaces on every screen (item 300).
+import type { CompanionRefusal } from "../cloud/companion";
+
+export const cloudReadsEn = {
+  /** Where a chat lives, beside a Mac's "On {machine}". */
+  inCloud: "In the cloud",
+  loading: "Reading your workspace",
+  failed: "This couldn't be read from your workspace.",
+  offline: "You're offline. Connect, then try again.",
+  retry: "Try again",
+  showEarlier: "Show earlier messages",
+  readingEarlier: "Reading earlier messages",
+  earlierFailed: "Earlier messages couldn't be read.",
+  empty: "This is your conversation with Manut. Ask anything, and it stays here.",
+  messageLabel: "Message Manut",
+  send: "Send",
+  sending: "Sending",
+  /** A helper reads the requests here; the conversation itself is the owner's. */
+  helperNote: "Requests that wait for you show here. The conversation with Manut is the workspace owner's.",
+  noChat: "This chat has no messages.",
+  waiting: "Waiting for you",
+  waitsForOwner: "This waits for the workspace's owner.",
+  approve: "Approve",
+  decline: "Decline",
+  answering: "Sending your answer",
+  approved: "You approved this.",
+  declined: "You declined this.",
+  already: "Someone answered this first.",
+  over: "This request has ended.",
+  unclear: "We couldn't tell whether your answer arrived. Try again in a moment.",
+  notAllowed: "You can't answer this one.",
+  update: "Update Manut AI to answer this request.",
+  sendFailed: (why: CompanionRefusal): string => SEND_FAILED[why],
+};
+
+const SEND_FAILED: Readonly<Record<CompanionRefusal, string>> = {
+  offline: "Didn't send: you're offline.",
+  signed_out: "Didn't send: you're signed out.",
+  session_ended: "Didn't send: the workspace needs opening again. Try again.",
+  owner_only: "Didn't send: only the workspace's owner writes here.",
+  switched_off: "Didn't send: chat is switched off for this workspace.",
+  consent_required: "Didn't send: cloud work needs the owner's consent first.",
+  rate_limited: "Didn't send: that's a lot of messages this hour. Try again later.",
+  budget_exceeded: "Didn't send: this month's AI budget is used up.",
+  companion_full: "Didn't send: this conversation is full.",
+  not_configured: "Didn't send: chat isn't set up for this workspace yet.",
+  too_long: "Didn't send: that message is too long.",
+  unavailable: "Didn't send. Try again in a moment.",
+};
+
+export type CloudReadsWords = typeof cloudReadsEn;

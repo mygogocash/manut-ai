@@ -8,7 +8,7 @@
 // reaches this card. Apple sign-in waits for item 243. Once the device holds no session (a sign-out, or the API's word that
 // it ended), the phone's sealed offline copy is deleted and its key wiped (item 345, `MobileHost.offline`).
 import { Banner, Button, Field } from "@manut/ui-kit";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMobileHost } from "../host";
 import { cloudEn, type CloudWords } from "../strings/cloud";
 import { cloudClient, type CloudClient, type CloudRefusal, type CloudWorkspace } from "./client";
@@ -318,11 +318,46 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
 
 export type CloudAccountState = ReturnType<typeof useCloudAccount>;
 
-/** The card, drawn from the host's cloud transport, or nothing when the host has none. */
+/** The one session a frame's screens share (item 341e): the client and the account's state, so the Manut tab, Home and the
+ *  chat list read under the session the card shows, and a read that finds the session ended asks the card to check it. */
+export interface CloudSessionValue {
+  client: CloudClient;
+  account: CloudAccountState;
+}
+
+const CloudSessionContext = createContext<CloudSessionValue | null>(null);
+
+/** The frame's session, or null where the host has no cloud or nothing provides one. */
+export const useCloudSession = (): CloudSessionValue | null => useContext(CloudSessionContext);
+
+/** Holds the account's state for everything under it, from the host's cloud transport; with no transport, provides nothing. */
+export function CloudSessionProvider({ words = cloudEn, clock, children }: { words?: CloudWords; clock?: () => number; children: ReactNode }) {
+  const { cloud, offline: copy } = useMobileHost();
+  const client = useMemo(() => (cloud ? cloudClient(cloud) : null), [cloud]);
+  if (!client) return <>{children}</>;
+  const forgetCopy = copy ? () => copy.clear() : undefined;
+  return (
+    <SessionHolder key={keyOf(client)} client={client} w={words} {...(clock ? { clock } : {})} {...(forgetCopy ? { forgetCopy } : {})}>
+      {children}
+    </SessionHolder>
+  );
+}
+
+function SessionHolder({ client, w, clock, forgetCopy, children }: { client: CloudClient; w: CloudWords; clock?: () => number; forgetCopy?: () => Promise<unknown>; children: ReactNode }) {
+  const account = useCloudAccount(client, w, clock, forgetCopy);
+  // The account's state is a new object each render, as its hook builds it; the value follows it and nothing else.
+  const value = useMemo(() => ({ client, account }), [client, account]);
+  return <CloudSessionContext.Provider value={value}>{children}</CloudSessionContext.Provider>;
+}
+
+/** The card, drawn from the frame's session where one is provided, else from the host's cloud transport, or nothing when
+ *  the host has none. */
 export function CloudAccount({ words = cloudEn, clock }: { words?: CloudWords; clock?: () => number }) {
+  const session = useCloudSession();
   const { cloud, offline: copy } = useMobileHost();
   // One client for as long as the host keeps its transport.
-  const client = useMemo(() => (cloud ? cloudClient(cloud) : null), [cloud]);
+  const client = useMemo(() => (cloud && !session ? cloudClient(cloud) : null), [cloud, session]);
+  if (session) return <AccountView a={session.account} w={words} />;
   // Keyed by the client, so a host that changes its transport gets a card that checks again from the start.
   if (!client) return null;
   const forgetCopy = copy ? () => copy.clear() : undefined;
@@ -343,7 +378,10 @@ function keyOf(client: CloudClient): number {
 }
 
 function AccountCard({ client, w, clock, forgetCopy }: { client: CloudClient; w: CloudWords; clock?: () => number; forgetCopy?: () => Promise<unknown> }) {
-  const a = useCloudAccount(client, w, clock, forgetCopy);
+  return <AccountView a={useCloudAccount(client, w, clock, forgetCopy)} w={w} />;
+}
+
+function AccountView({ a, w }: { a: CloudAccountState; w: CloudWords }) {
   const { phase, busy } = a;
   const submitEmail = (event: FormEvent) => {
     event.preventDefault();

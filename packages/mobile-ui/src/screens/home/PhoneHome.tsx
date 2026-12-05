@@ -3,6 +3,7 @@
 // card goes. Nothing here answers an ask: the Needs you card opens its chat, where the sheet is.
 import type { Machines } from "@manut/machine-client";
 import { Skeleton } from "@manut/ui-kit";
+import type { ReactNode } from "react";
 import { useMobileHost } from "../../host";
 import { Notify } from "../../mac/Notify";
 import type { Page } from "../../frame/Drawer";
@@ -13,7 +14,7 @@ import { HomeScreen } from "./HomeScreen";
 import { deckOf, greetName, needsCardOf, needsTarget, partOfDay, type CardGo } from "./model";
 import { macSources, type MacExtra } from "./sources";
 
-export function PhoneHome({ s, words, machines, chats, multi, settled, now, go }: {
+export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, feed }: {
   s: MobileStrings;
   words: FrameWords;
   machines: Machines;
@@ -23,6 +24,8 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go }
   settled: boolean;
   now: number;
   go: (page: Page, again?: boolean) => void;
+  /** Manut's updates for a signed-in workspace (item 341e), drawn under the deck. */
+  feed?: ReactNode;
 }) {
   const { userName } = useMobileHost();
   const m = s.mac;
@@ -54,6 +57,7 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go }
           <Skeleton label={m.loadingChats} lines={["100%", "100%"]} />
         )
       }
+      feed={feed}
       foot={<Notify m={m} notify={machines.notify} remote={machines} />}
     />
   );
