@@ -550,7 +550,8 @@ export class MockHost {
   /** The member a one-member pause names: a member of the team, never the lead, who is paused only with everyone. */
   private memberToPause(member: unknown): string {
     const name = this.needText(member, "member");
-    if (!this.bots[name] || this.bots[name].is_default) throw new OpError("not_found", t("team.members.notOn"));
+    // An own-property check: "constructor" and the like are on every object but are no member.
+    if (!Object.hasOwn(this.bots, name) || this.bots[name].is_default) throw new OpError("not_found", t("team.members.notOn"));
     return name;
   }
 

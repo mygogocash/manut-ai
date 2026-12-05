@@ -39,6 +39,11 @@ const memberOps = new Map<string, { issued: number; settled: number }>();
 const listeners = new Set<() => void>();
 const tell = () => listeners.forEach((l) => l());
 
+function keep(next: TeamState, shop: PauseShop): void {
+  answered.set(keyOf(shop), (answered.get(keyOf(shop)) ?? 0) + 1);
+  sharedPause.set(next, shop);
+}
+
 export const sharedPause = {
   /** The team's state as last read for `shop`, or null while nobody has read it. */
   get: (shop: PauseShop): TeamState | null => teams.get(keyOf(shop)) ?? null,
@@ -56,8 +61,11 @@ export const sharedPause = {
   since: (mark: PauseMark): boolean => (answered.get(keyOf(mark.shop)) ?? 0) === mark.answered,
   /** What an operation found: `shop`'s team as the runtime has it after the change. Every read of that shop that began before it is now older. */
   settle(next: TeamState, shop: PauseShop): void {
-    answered.set(keyOf(shop), (answered.get(keyOf(shop)) ?? 0) + 1);
-    sharedPause.set(next, shop);
+    // A whole-team answer (Resume everyone, Add, Remove) is newer than every member operation issued before it answered, so a member
+    // answer still on its way is a team without this change and is dropped (CodeRabbit, 5 Dec 2026).
+    const o = memberOps.get(keyOf(shop));
+    if (o) o.settled = o.issued;
+    keep(next, shop);
   },
   /** A member Pause or Resume of `shop` is about to be sent: its place in the order the operations were issued, for `settleMember`. */
   issueMember(shop: PauseShop): number {
@@ -70,9 +78,9 @@ export const sharedPause = {
    *  older answer is a team without the newer hold. True when it was kept (CodeRabbit, 5 Dec 2026). */
   settleMember(next: TeamState, shop: PauseShop, order: number): boolean {
     const o = memberOps.get(keyOf(shop));
-    if (o && order < o.settled) return false;
+    if (o && order <= o.settled) return false;
     if (o) o.settled = order;
-    sharedPause.settle(next, shop);
+    keep(next, shop);
     return true;
   },
   /** Forgets every shop's team, as a test starts from nothing. */

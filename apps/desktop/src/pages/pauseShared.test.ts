@@ -28,6 +28,16 @@ describe("overlapping member operations", () => {
     expect(sharedPause.get(A)).toBe(both);
   });
 
+  it("drops a member answer that arrives after Resume everyone answered", () => {
+    const resumed = { ...paused, paused: false, since: null, pausedMembers: {} } as TeamState;
+    const member = sharedPause.issueMember(A);
+    sharedPause.settle(resumed, A);
+    expect(sharedPause.settleMember(paused, A, member)).toBe(false);
+    expect(sharedPause.get(A)).toBe(resumed);
+    // a member operation issued after that answer is kept as before
+    expect(sharedPause.settleMember(paused, A, sharedPause.issueMember(A))).toBe(true);
+  });
+
   it("settles answers that arrive in order, and orders each shop on its own", () => {
     const a = sharedPause.issueMember(A);
     const b = sharedPause.issueMember(B);

@@ -361,6 +361,12 @@ describe("Stop on one job", () => {
 });
 
 describe("Pause one member (the redesign's team flow)", () => {
+  it("refuses a name every object has but no member does", async () => {
+    const { rt } = await open();
+    await expect(rt.request("team.pauseMember", { member: "constructor" })).rejects.toMatchObject({ code: "not_found" });
+    expect(await rt.request("team.state", {})).toMatchObject({ pausedMembers: {} });
+  });
+
   it("pauses that member alone: it is paused, the others and Buddy are not, and the app is told", async () => {
     const { rt, events } = await open();
     expect(await rt.request("team.state", {})).toMatchObject({ pausedMembers: {} });
