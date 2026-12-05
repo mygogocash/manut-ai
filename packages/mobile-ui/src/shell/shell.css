@@ -152,6 +152,10 @@
 .ps-tab-list {
   display: flex;
   gap: 4px;
+  /* The list may be no wider than the bar and may shrink, so two long pinned labels ellipsize instead of pushing a tab off
+     a 375 point screen. Five tabs at 56 points still fit. */
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   padding: 4px;
   list-style: none;
@@ -163,6 +167,7 @@
 }
 .ps-tab-item {
   display: flex;
+  min-width: 0;
 }
 /* A tab: 56 by 44 points, a soft pill on the one the person is on, never blue (Gate G1: blue means Working only). */
 .ps-tab {
@@ -198,6 +203,7 @@
   border-radius: 8px;
 }
 .ps-tab-word {
+  min-width: 0;
   max-width: 9em;
   overflow: hidden;
   text-overflow: ellipsis;
