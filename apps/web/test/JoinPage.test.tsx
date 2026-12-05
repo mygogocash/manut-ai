@@ -180,7 +180,7 @@ describe("the join page, against the real client", () => {
     openJoin(api);
     await signIn("beam.k@example.com");
 
-    expect(await screen.findByRole("heading", { name: "This invite to Baan Mali is for another email address" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "This invite to Northlight Studio is for another email address" })).toBeTruthy();
     expect(screen.getByText("Signed in as beam.k@example.com")).toBeTruthy();
     expect(screen.getByText("Sign in with the address Fon sent the invite to, or ask Fon for a new one.")).toBeTruthy();
     expect(document.body.textContent).not.toContain("beam@northlight.example");
@@ -231,7 +231,7 @@ describe("the join page's answers", () => {
     });
     renderWithApi(<JoinPage token={TOKEN} />, api);
     await signIn("beam.k@example.com");
-    expect(await screen.findByRole("heading", { name: "This invite to Baan Mali is for a LINE account" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "This invite to Northlight Studio is for a LINE account" })).toBeTruthy();
     expect(screen.getByText("Signed in as beam.k@example.com")).toBeTruthy();
     expect(screen.getByText("Manut AI can't sign you in with LINE yet. Ask Fon to invite your email address instead.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Switch account" })).toBeTruthy();
@@ -252,12 +252,12 @@ describe("the join page's answers", () => {
       .mockResolvedValueOnce(JOINED);
     const { api, signOut } = signedInApi({ acceptInvite: accept });
     renderWithApi(<JoinPage token={TOKEN} />, api);
-    await signIn("mint@baanmali.example");
+    await signIn("mint@northlight.example");
     expect(await screen.findByRole("heading", { name: "Couldn't check this link" })).toBeTruthy();
     // The page cannot tell whether the join landed before the answer was lost, so it never says that it did not.
     expect(screen.getByText("We could not confirm whether you joined. Check your connection and try again.")).toBeTruthy();
     expect(screen.queryByText(/have not joined/)).toBeNull();
-    expect(screen.getByText("Signed in as mint@baanmali.example")).toBeTruthy();
+    expect(screen.getByText("Signed in as mint@northlight.example")).toBeTruthy();
     expect(signOut).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "You've joined Northlight Studio." })).toBeTruthy();
@@ -443,7 +443,7 @@ describe("the join page as single cards", () => {
 
     await expectOneCard("You've been invited to help with a workspace on Manut AI", "Join a workspace");
     expect(document.activeElement).toBe(screen.getByLabelText("Email"));
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@baanmali.example" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     await screen.findByLabelText("6-digit code");
     await expectOneCard("Check your email", "Join a workspace");
@@ -454,19 +454,19 @@ describe("the join page as single cards", () => {
     await expectOneCard("Checking your link…");
     // Nothing to press while the answer is awaited, and who is signed in is said.
     expect(screen.queryAllByRole("button")).toEqual([]);
-    expect(screen.getByText("Signed in as mint@baanmali.example")).toBeTruthy();
+    expect(screen.getByText("Signed in as mint@northlight.example")).toBeTruthy();
 
     await act(async () => pending.resolve(JOINED));
-    await screen.findByRole("heading", { name: "You've joined Baan Mali." });
-    await expectOneCard("You've joined Baan Mali.");
+    await screen.findByRole("heading", { name: "You've joined Northlight Studio." });
+    await expectOneCard("You've joined Northlight Studio.");
   });
 
   const endings: [JoinAnswer, string][] = [
-    [JOINED, "You've joined Baan Mali."],
-    [{ answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "email" },
-      "This invite to Baan Mali is for another email address"],
-    [{ answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "line" },
-      "This invite to Baan Mali is for a LINE account"],
+    [JOINED, "You've joined Northlight Studio."],
+    [{ answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" }, invitedOn: "email" },
+      "This invite to Northlight Studio is for another email address"],
+    [{ answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" }, invitedOn: "line" },
+      "This invite to Northlight Studio is for a LINE account"],
     [{ answer: "expired" }, "This invite has expired"],
     [{ answer: "revoked" }, "This invite was cancelled"],
     [{ answer: "already_used" }, "This invite has already been used"],
@@ -478,7 +478,7 @@ describe("the join page as single cards", () => {
     it(`gives ${answer.answer} (${heading}) a card and a tab title of its own`, async () => {
       const { api } = signedInApi({ acceptInvite: vi.fn(async () => answer) });
       renderWithApi(<JoinPage token={TOKEN} />, api);
-      await signIn("mint@baanmali.example");
+      await signIn("mint@northlight.example");
       await screen.findByRole("heading", { name: heading });
       await expectOneCard(heading);
     });
@@ -488,16 +488,16 @@ describe("the join page as single cards", () => {
     const focused = async (answer: JoinAnswer | Error, heading: string) => {
       const { api } = signedInApi({ acceptInvite: vi.fn(async () => (answer instanceof Error ? Promise.reject(answer) : answer)) });
       const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
-      await signIn("mint@baanmali.example");
+      await signIn("mint@northlight.example");
       await screen.findByRole("heading", { name: heading });
       const name = document.activeElement?.tagName === "BODY" ? null : (document.activeElement?.textContent ?? null);
       unmount();
       return name;
     };
-    expect(await focused(JOINED, "You've joined Baan Mali.")).toBe("Continue in the browser");
+    expect(await focused(JOINED, "You've joined Northlight Studio.")).toBe("Continue in the browser");
     expect(await focused({ answer: "already_used" }, "This invite has already been used")).toBe("Open Manut AI");
-    expect(await focused({ answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "email" },
-      "This invite to Baan Mali is for another email address")).toBe("Switch account");
+    expect(await focused({ answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" }, invitedOn: "email" },
+      "This invite to Northlight Studio is for another email address")).toBe("Switch account");
     expect(await focused(new ApiError(0, "network"), "Couldn't check this link")).toBe("Try again");
     // An expired invite has nothing to press: the person asks the owner for a new one.
     expect(await focused({ answer: "expired" }, "This invite has expired")).toBeNull();
@@ -505,12 +505,12 @@ describe("the join page as single cards", () => {
 
   it("sends a helper who joined, or who joined before, on to the owner's app, in this tab", async () => {
     for (const [answer, heading, label] of [
-      [JOINED, "You've joined Baan Mali.", "Continue in the browser"],
+      [JOINED, "You've joined Northlight Studio.", "Continue in the browser"],
       [{ answer: "already_used" } as JoinAnswer, "This invite has already been used", "Open Manut AI"],
     ] as const) {
       const { api } = signedInApi({ acceptInvite: vi.fn(async () => answer) });
       const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
-      await signIn("mint@baanmali.example");
+      await signIn("mint@northlight.example");
       await screen.findByRole("heading", { name: heading });
       const link = screen.getByRole("link", { name: label });
       expect(link.getAttribute("href")).toBe("/app/");
@@ -525,7 +525,7 @@ describe("the join page as single cards", () => {
     for (const answer of [{ answer: "expired" }, { answer: "revoked" }, { answer: "unknown" }, { answer: "helper_limit" }] as const) {
       const { api } = signedInApi({ acceptInvite: vi.fn(async () => answer) });
       const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
-      await signIn("mint@baanmali.example");
+      await signIn("mint@northlight.example");
       await screen.findByRole("heading", { level: 1, name: /invite|helpers/ });
       expect(screen.queryAllByRole("link")).toEqual([]);
       expect(screen.queryAllByRole("button")).toEqual([]);
@@ -536,7 +536,7 @@ describe("the join page as single cards", () => {
   it("says one thing for a link that is cut short, changed or never was: the mark, a heading and one sentence", async () => {
     const { api } = signedInApi({ acceptInvite: vi.fn(async () => ({ answer: "unknown" as const })) });
     renderWithApi(<JoinPage token={TOKEN} />, api);
-    await signIn("mint@baanmali.example");
+    await signIn("mint@northlight.example");
     await screen.findByRole("heading", { name: "This invite link does not work" });
     // Nothing says which of those it was, so a guessed link learns nothing about a shop.
     expect(screen.getByRole("article").textContent).toBe(

@@ -30,7 +30,7 @@ function setOnline(online: boolean) {
 
 async function menu() {
   const nav = await screen.findByRole("navigation", { name: "Console" });
-  await within(nav).findByRole("button", { name: "Baan Mali" });
+  await within(nav).findByRole("button", { name: "Northlight Studio" });
   return nav;
 }
 
@@ -50,7 +50,7 @@ describe("a key the API refuses", () => {
     // The two things to do: enter another key, or go to the owner's own app, which is a page of its own.
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Enter another key"]);
     expect(screen.getByRole("link", { name: "Go to my workspace" }).getAttribute("href")).toBe("/app/");
-    expect(container.textContent).not.toMatch(/Baan Mali|Sabai Tea|Khun/);
+    expect(container.textContent).not.toMatch(/Northlight Studio|Willow Tutoring|Khun/);
   });
 
   it("does the same when it is only a shop's own read that is refused", async () => {
@@ -108,7 +108,7 @@ describe("a session left alone for 30 minutes", () => {
     expect(within(alert).getByRole("heading", { name: SIGNED_OUT })).toBeTruthy();
     expect(sessionStorage.getItem(KEY)).toBeNull();
     expect(screen.queryByRole("navigation")).toBeNull();
-    expect(screen.queryByText("Baan Mali")).toBeNull();
+    expect(screen.queryByText("Northlight Studio")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
     expect(screen.getByLabelText("Operator key")).toBeTruthy();
@@ -232,10 +232,10 @@ describe("the side menu", () => {
     // The console opens on a shop's messages, so that shop is the page. It lands on the first shop in an effect that runs a
     // render after the list arrives, so this waits for it: read straight after the shop's button appears, a busy machine
     // (the whole suite at once) reads it between the two renders and finds nothing marked.
-    await waitFor(() => expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBe("page"));
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Northlight Studio" }).getAttribute("aria-current")).toBe("page"));
     fireEvent.click(within(nav).getByRole("button", { name: "Pilot gate" }));
     expect(within(nav).getByRole("button", { name: "Pilot gate" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBeNull();
+    expect(within(nav).getByRole("button", { name: "Northlight Studio" }).getAttribute("aria-current")).toBeNull();
   });
 
   it("has one main landmark beside the menu, holding the page, so a screen reader can skip the menu", async () => {
@@ -257,10 +257,10 @@ describe("the side menu", () => {
 
     fireEvent.click(within(nav).getByRole("button", { name: "Workspaces" }));
     const table = await screen.findByRole("table", { name: "Every workspace" });
-    fireEvent.click(within(table).getByRole("button", { name: "Sabai Tea" }));
-    expect(await screen.findByRole("heading", { name: "Sabai Tea" })).toBeTruthy();
+    fireEvent.click(within(table).getByRole("button", { name: "Willow Tutoring" }));
+    expect(await screen.findByRole("heading", { name: "Willow Tutoring" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Audit for Sabai Tea" }));
+    fireEvent.click(screen.getByRole("button", { name: "Audit for Willow Tutoring" }));
     expect(within(nav).getByRole("button", { name: "Audit" }).getAttribute("aria-current")).toBe("page");
     await waitFor(() => expect(listAudit).toHaveBeenCalled());
     expect(listAudit.mock.calls[0]![0]).toBe("shop_sabaitea");
@@ -272,8 +272,8 @@ describe("the side menu", () => {
     const nav = await menu();
 
     fireEvent.click(within(nav).getByRole("button", { name: "Workspaces" }));
-    fireEvent.click(within(await screen.findByRole("table", { name: "Every workspace" })).getByRole("button", { name: "Sabai Tea" }));
-    await screen.findByRole("heading", { name: "Sabai Tea" });
+    fireEvent.click(within(await screen.findByRole("table", { name: "Every workspace" })).getByRole("button", { name: "Willow Tutoring" }));
+    await screen.findByRole("heading", { name: "Willow Tutoring" });
     expect(screen.queryByRole("table", { name: "Every workspace" })).toBeNull();
 
     fireEvent.click(within(nav).getByRole("button", { name: "Workspaces" }));

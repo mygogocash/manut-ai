@@ -222,7 +222,7 @@ describe("the Lanes band", () => {
 
   it("draws the canvas's three lanes: Checked, Working with its step and time, and Needs you with Answer Kit", () => {
     const out = html(canvas());
-    for (const words of ["Lanes", "PromptPay QR at checkout", "Fix stock sync with Shopee", "Thai date format", "Kit · Claude Code", "kit/promptpay-qr", "kit/fix-stock-sync-shopee", "Checked: 14 tests passed", "Edited 3 files and ran 14 tests.", "Running the tests", "1m 12s", "Kit works on a separate branch. Nothing is live.", "Needs you", "Kit asks: Which year should customers see: 2026 or 2569?", "Answer Kit"]) expect(out, words).toContain(words);
+    for (const words of ["Lanes", "PromptPay QR at checkout", "Fix invoice sync with Xero", "Thai date format", "Kit · Claude Code", "kit/promptpay-qr", "kit/fix-invoice-sync-xero", "Checked: 14 tests passed", "Edited 3 files and ran 14 tests.", "Running the tests", "1m 12s", "Kit works on a separate branch. Nothing is live.", "Needs you", "Kit asks: Which year should customers see: 2026 or 2569?", "Answer Kit"]) expect(out, words).toContain(words);
     // the kit's tag (item 328), in the tone of each lane's mark: the mark's own tone is `data-mark`, and the tag's, which draws it, `data-tone`
     expect(byId(canvas(), "lane-state").map((e) => [e.props.className, e.props["data-mark"], e.props["data-tone"]])).toEqual([["k-tag", "ok", "ok"], ["k-tag", "run", "work"], ["k-tag", "warn", "wait"]]);
   });

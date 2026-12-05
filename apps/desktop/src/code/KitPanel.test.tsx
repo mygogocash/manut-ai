@@ -285,9 +285,9 @@ describe("the panel in both views (item 251e)", () => {
 
     it("names the project over the dial by its name alone, with no path even on hover, where the developer's keeps the path", () => {
       const own = html(full("owner"));
-      expect(own).toMatch(/<span data-testid="kit-project-name">baanmali-preorder<\/span>/);
+      expect(own).toMatch(/<span data-testid="kit-project-name">northlight-portal<\/span>/);
       expect(own).not.toContain(`title="${root}"`);
-      expect(html(full("developer"))).toMatch(new RegExp(`<span class="mono" title="${root}" data-testid="kit-project-name">baanmali-preorder</span>`));
+      expect(html(full("developer"))).toMatch(new RegExp(`<span class="mono" title="${root}" data-testid="kit-project-name">northlight-portal</span>`));
     });
 
     it("puts what a screen reader is told of a card in the cards' polite region", () => {

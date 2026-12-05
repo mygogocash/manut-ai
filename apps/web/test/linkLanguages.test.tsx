@@ -53,7 +53,7 @@ describe.each(OTHER_LANGUAGES)("a visitor whose browser is set to %s", (locale) 
     speak(locale);
     const s = deleteStrings(locale);
     renderWithApi(<DeletePage token="del_abc" />, stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()) }));
-    const card = await screen.findByRole("article", { name: s.title("Baan Mali") });
+    const card = await screen.findByRole("article", { name: s.title("Northlight Studio") });
     expect(within(card).getByText(s.goesMessages(7))).toBeTruthy();
     expect(screen.getByRole("button", { name: s.deleteAll })).toBeTruthy();
     expect(screen.getByRole("button", { name: s.keep })).toBeTruthy();

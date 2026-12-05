@@ -175,7 +175,7 @@ describe("the box in the Simple view (item 328)", () => {
 
   it("names the folder by its name alone and draws no branch, so no file path and no branch is ever shown", () => {
     const simple = renderToString(createElement(NextFootView, { c: chips(), recent: [], onFolder: vi.fn(), onChoose: vi.fn(), simple: true }));
-    expect(simple).toMatch(/data-testid="next-folder"[^>]*>.*baanmali-preorder/);
+    expect(simple).toMatch(/data-testid="next-folder"[^>]*>.*northlight-portal/);
     expect(simple).not.toContain(DEV);
     expect(simple).not.toContain("next-branch");
     expect(simple).not.toContain("From main");
@@ -201,10 +201,10 @@ describe("the box in the Simple view (item 328)", () => {
 });
 
 describe("the chips a box starts with (item 328)", () => {
-  const kept: KeptChips = { root: "/home/you/code/baanmali-preorder", folder: "/home/you/code/storefront", agent: "codex" };
+  const kept: KeptChips = { root: "/home/you/code/northlight-portal", folder: "/home/you/code/storefront", agent: "codex" };
 
   it("are the ones kept with unsent words, so the words go where the person chose, after the box is drawn under the other view", () => {
-    expect(chipsAtStart(kept, "/home/you/code/baanmali-preorder", true)).toEqual({ folder: "/home/you/code/storefront", agent: "codex" });
+    expect(chipsAtStart(kept, "/home/you/code/northlight-portal", true)).toEqual({ folder: "/home/you/code/storefront", agent: "codex" });
   });
 
   it("keep the agent but not the folder once the page shows another project, whose own folder the box starts from", () => {
@@ -212,7 +212,7 @@ describe("the chips a box starts with (item 328)", () => {
   });
 
   it("are none for an empty box: the page's project and the preferred agent, as a new box always has", () => {
-    expect(chipsAtStart(kept, "/home/you/code/baanmali-preorder", false)).toEqual({ folder: null, agent: null });
+    expect(chipsAtStart(kept, "/home/you/code/northlight-portal", false)).toEqual({ folder: null, agent: null });
   });
 });
 

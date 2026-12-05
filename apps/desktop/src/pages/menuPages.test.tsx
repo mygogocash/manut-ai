@@ -86,7 +86,7 @@ describe("Team", () => {
     expect(html).toContain('data-testid="page-team"');
     const names = ["Manut", "Nam", "Ton", "Kit", "Pim"];
     expect(names.map((n) => text.indexOf(n))).toEqual([...names.map((n) => text.indexOf(n))].sort((a, b) => a - b));
-    for (const d of ["Your assistant", "Sales chat", "Books", "Engineer", "Content"]) expect(text, d).toContain(d);
+    for (const d of ["Your assistant", "Customer messages", "Books", "Engineer", "Content"]) expect(text, d).toContain(d);
     // the status is the kit's tag, a dot and the flow's word (item 327): working, waiting for the person, needing a look,
     // not connected and free; the dot's tone says the same thing a second way, never instead of the word
     const tag = (tone: string, word: string) => new RegExp(`data-tone="${tone}"><i aria-hidden="true"></i>${word}<`);

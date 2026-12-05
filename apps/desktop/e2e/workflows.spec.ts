@@ -11,7 +11,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openCode, settingsFromMenu } from "./start";
 import { usePlatform } from "./term-find-helpers";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 /** The nightly workflow's file, exactly as `beforeEach` puts it in the stand-in folder. */
 const NIGHTLY = JSON.stringify({ name: "Nightly tests", project: ROOT, agent: "claude", steps: ["Run the tests.", "Tidy the README."], schedule: { kind: "daily", at: "02:00" } });
 

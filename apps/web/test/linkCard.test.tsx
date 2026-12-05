@@ -75,7 +75,7 @@ describe("the card", () => {
   });
 
   it("says whose a card is in the brand's row, the shop first and the brand under it", () => {
-    render(<LinkCard title="Sends a reply to Khun Ploy on LINE." shop="Baan Mali" />);
+    render(<LinkCard title="Sends a reply to Ploy on LINE." shop="Baan Mali" />);
     const brand = document.querySelector(".lc-brand") as HTMLElement;
     expect(brand.textContent).toBe("Baan MaliManut AI");
     expect(brand.querySelector(".lc-brand-sub")?.textContent).toBe("Manut AI");
