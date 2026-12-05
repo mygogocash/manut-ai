@@ -330,7 +330,7 @@ test("chat: a typing bubble (the status capsule) with the ringed face waits for 
   await expect(tl.getByTestId("typing")).toHaveCount(0);
 
   await emit(ev("kami", "message", { id: "k-a1", text: "Found it: the retry cap." }), ev("kami", "turn.end", { outcome: "done" }));
-  await expect(tl.getByTestId("bubble-bot").last()).toHaveText("Found it: the retry cap.");
+  await expect(tl.getByTestId("bubble-bot").last().locator(".b")).toHaveText("Found it: the retry cap.");
   await expect(tl.getByTestId("typing")).toHaveCount(0);
 });
 
@@ -498,7 +498,7 @@ test("chat: an answer to several messages quotes each one's first line; a click 
   await page.getByTestId("composer").fill("thanks");
   await page.keyboard.press("Enter");
   await emit(ev("kami", "turn.start"), ev("kami", "message", { id: "q-a2", text: "Sure." }), ev("kami", "turn.end", { outcome: "done" }));
-  await expect(tl.getByTestId("bubble-bot").last()).toHaveText("Sure.");
+  await expect(tl.getByTestId("bubble-bot").last().locator(".b")).toHaveText("Sure.");
   await expect(tl.getByTestId("bubble-quote")).toHaveCount(1);
 });
 
