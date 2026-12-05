@@ -77,6 +77,12 @@ export interface ShopTeam {
   /** when each member's face last changed, as the API's revision: a face is read again only when its revision moved. A member with
    *  no entry has none. The pictures themselves are never part of a read. */
   faceRevs: Record<string, number>;
+  /** true when the API says its pause stops a running job at its next safe point (`jobs: "safe_point"`, item 239). An API
+   *  that does not say so is read as one whose pause holds only the routines, so the page never promises more than it does. */
+  stopsJobs?: boolean;
+  /** each member on the team the owner paused alone, with when it began (ms); absent while nobody is. The API leaves it out
+   *  then too, and a read kept before a member could be paused alone has none. */
+  pausedMembers?: Record<string, number>;
 }
 
 /** One of the team's routines as `GET /v1/routines` says it, the timing in the API's words (`@manut/routine-rules`). */
@@ -403,13 +409,28 @@ export function decodeFaceRevs(v: unknown): Record<string, number> {
   return revs;
 }
 
+/** The members paused alone (`team.pausedMembers`, each a member's id and an ISO time), of the members on, or null when none is.
+ *  A member that is not on, or a time that cannot be read, is left out: a pause the app cannot place is never drawn. */
+function pausedOf(v: unknown, members: string[]): Record<string, number> | null {
+  if (!isObj(v)) return null;
+  const paused: Record<string, number> = {};
+  for (const m of members) {
+    const at = ms(v[m]);
+    if (at !== null) paused[m] = at;
+  }
+  return Object.keys(paused).length > 0 ? paused : null;
+}
+
 /** `GET /v1/routines`' team, or null when the answer has none this build can read: a team it cannot read is never shown
  *  as one that is at work. */
 export function decodeTeam(json: unknown): ShopTeam | null {
   const team = isObj(json) && isObj(json.team) ? json.team : null;
   if (!team || typeof team.paused !== "boolean") return null;
-  return { paused: team.paused, since: team.paused ? ms(team.since) : null, members: membersOf(team.members), names: decodeNames(team.names),
-    faceRevs: decodeFaceRevs(team.faceRevs) };
+  const members = membersOf(team.members);
+  const pausedMembers = pausedOf(team.pausedMembers, members);
+  return { paused: team.paused, since: team.paused ? ms(team.since) : null, members, names: decodeNames(team.names),
+    faceRevs: decodeFaceRevs(team.faceRevs),
+    ...(team.jobs === "safe_point" ? { stopsJobs: true } : {}), ...(pausedMembers ? { pausedMembers } : {}) };
 }
 
 /** `GET /v1/routines`' routines, in the order the API listed them (the order they were made). One with no id is kept in

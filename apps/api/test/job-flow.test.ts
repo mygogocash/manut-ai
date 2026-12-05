@@ -128,7 +128,7 @@ describe("the job flow end to end", () => {
     const s = await shop();
     const linear = linearStub();
     const j = await job(s);
-    expect(j).toEqual({ tenant: s.tenant, taskId: s.taskId, attemptId: expect.any(String), fence: expect.any(String),
+    expect(j).toEqual({ tenant: s.tenant, taskId: s.taskId, attemptId: expect.any(String), executorId: expect.any(String), fence: expect.any(String),
       goal: GOAL, capSatang: 20000, deadline: expect.any(String) });
     expect(Date.parse(j.deadline) - Date.now()).toBeGreaterThan(19 * 60 * 1000);
 

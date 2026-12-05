@@ -192,7 +192,7 @@ function workOf(w: ShopWork) {
     tasks: w.tasks.map(taskOf),
     schedules: w.schedules.map(scheduleOf),
     attention: w.attention.map(attentionOf),
-    team: { paused: w.team.paused, since: w.team.since, members: w.team.members, names: w.team.names },
+    team: { paused: w.team.paused, since: w.team.since, members: w.team.members, names: w.team.names, ...(w.team.stopsJobs ? { stopsJobs: true } : {}), ...(w.team.pausedMembers ? { pausedMembers: { ...w.team.pausedMembers } } : {}) },
     routines: w.routines.map((r) => ({
       id: r.id,
       name: r.name,
@@ -296,8 +296,18 @@ function readAttention(v: unknown): Attention | null {
 
 function readTeam(v: unknown): ShopTeam | null {
   if (!isObj(v) || typeof v.paused !== "boolean" || !numOrNull(v.since) || !Array.isArray(v.members) || !v.members.every(isId)) return null;
+  // `stopsJobs` is optional in the file: a copy kept before item 239 has none, and reads as a pause that holds routines only,
+  // whose words promise less, never more, until the next live read says otherwise.
+  if (v.stopsJobs !== undefined && v.stopsJobs !== true) return null;
   // The names are what the file keeps of the team's look; a face is never kept, so a kept read shows none until the API answers.
-  return { paused: v.paused, since: v.since, members: v.members, names: decodeNames(v.names), faceRevs: {} };
+  const team = { paused: v.paused, since: v.since, members: v.members, names: decodeNames(v.names), faceRevs: {},
+    ...(v.stopsJobs ? { stopsJobs: true } : {}) };
+  // Who was paused alone came after version 6 was sealed, so a kept read from before has none, which reads as nobody paused
+  // alone. One that is there but cannot be read makes the team unreadable, as any other field does.
+  if (v.pausedMembers === undefined) return team;
+  const kept = v.pausedMembers;
+  if (!isObj(kept) || !Object.entries(kept).every(([m, at]) => (v.members as string[]).includes(m) && isNum(at))) return null;
+  return { ...team, pausedMembers: { ...(kept as Record<string, number>) } };
 }
 
 function readRoutine(v: unknown): TeamRoutine | null {

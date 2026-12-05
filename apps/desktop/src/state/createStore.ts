@@ -63,6 +63,7 @@ import {
   type Look,
   type MenuPage,
   type AppState,
+  type CanvasRef,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
 import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, initialState, FACES_KEY } from "./prefs";
@@ -140,8 +141,13 @@ export interface Actions {
   openTasks(): void;
   /** Open one of the side menu's pages; `find` (the palette's "Search History for ...") also focuses History's search box, with `query` in it. */
   openPage(page: MenuPage, opts?: { find?: boolean; query?: string }): void;
-  /** Open one job's page (`jobs.list`'s id), and the shop's activity log. Each returns to where it was opened from. */
+  /** Open one job (`jobs.list`'s id) as the canvas beside the place shown (item 325), with its steps; `openDraft` opens the
+   *  same job leading with the draft it wrote; `closeCanvas` closes either. The shop's activity log is a page, and returns to
+   *  where it was opened from. */
   openJob(job: string): void;
+  openDraft(job: string): void;
+  openCanvas(canvas: CanvasRef | null): void;
+  closeCanvas(): void;
   openActivity(): void;
   /** Mission Control's reads and Pause everyone, straight from the runtime (never cached in the store: a page keeps its
    *  own copy). They reject with the runtime's own error, as the connected runtime's "not yet" for a team it is not told of
@@ -163,6 +169,10 @@ export interface Actions {
    *  `bots.update`. */
   teamPause(): Promise<TeamState>;
   teamResume(): Promise<TeamState>;
+  /** Pauses one member (never the lead), or resumes it: Pause everyone's hold for that member alone, held as the team's writes are.
+   *  Its asks stay in Needs you, answerable. */
+  teamPauseMember(member: string): Promise<TeamState>;
+  teamResumeMember(member: string): Promise<TeamState>;
   /** Adds a member to the viewed shop's team from its template (item 237e), and answers the team as it now stands. */
   teamAdd(member: string): Promise<TeamState>;
   /** Gives a member just added the name the owner chose (`bots.rename`), held as the team's writes are: refused while a switch of shops is on
@@ -1415,7 +1425,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
     openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query }),
-    openJob: (job) => dispatch({ type: "ui.job", job }),
+    openJob: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "job", job } }),
+    openDraft: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "draft", job } }),
+    openCanvas: (canvas) => dispatch({ type: "ui.canvas", canvas }),
+    closeCanvas: () => dispatch({ type: "ui.canvas", canvas: null }),
     openActivity: () => dispatch({ type: "ui.activity" }),
     missionJobs: () => bridge.request("jobs.list", {}),
     missionJob: (job) => bridge.request("jobs.get", { job }),
@@ -1428,6 +1441,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     teamState: () => whileShown(() => bridge.request("team.state", {}), false),
     teamPause: () => whileShown(() => bridge.request("team.pause", {})),
     teamResume: () => whileShown(() => bridge.request("team.resume", {})),
+    teamPauseMember: (member) => whileShown(() => bridge.request("team.pauseMember", { member })),
+    teamResumeMember: (member) => whileShown(() => bridge.request("team.resumeMember", { member })),
     teamAdd: (member) =>
       whileShown(async () => {
         // the shop the add is made in, to know it again when the add is answered or the team is read after it was not
@@ -1451,7 +1466,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
         // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026). Not when the
         // shop moved meanwhile: the roster in the store is then another shop's, which has its own member list read for it (`readShop`), and
-        // a member made in the shop that was left is not listed in it.
+        // a member made in the shop that was left is not listed in it. The sidebar shows only a member the bot list knows, so the list is
+        // read first, for a runtime that sends no `bots.update` for an add; a read that fails leaves that event to bring it, and the add
+        // stands (item 237e).
+        if (shopMoves === at) await reloadBots().catch(() => undefined);
         if (shopMoves === at) {
           listBot(member, true);
           addedAt.set(member, at);

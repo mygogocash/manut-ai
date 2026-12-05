@@ -41,6 +41,10 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.r.still3": "루틴은 실행을 건너뛰어요.",
   "pause.r.still4": "루틴은 AI 예산을 쓰지 않아요.",
   "pause.r.hint": "버튼 하나로 팀의 모든 루틴을 멈춰요. 뭔가 이상해서 먼저 살펴보고 싶을 때 쓰세요.",
+  "pause.j.keeps": "답을 기다리는 작업은 그대로 기다려요. 확인 필요의 요청은 만료될 때까지 기다려요.",
+  "pause.j.banner": "{since}부터 모두 일시 정지 중이에요. 새 작업은 시작되지 않고, 진행 중인 작업은 다음 안전한 지점에서 멈춰요.",
+  "pause.j.stopping": "{who}은(는) 다음 안전한 지점에서 멈춰요.",
+  "pause.j.waits": "{who}은(는) 확인 필요에서 답을 기다리고 있어요.",
   "pause.not1": "이미 보낸 것을 되돌리지는 않아요.",
   "pause.not2": "페이지를 내리지는 않아요.",
   // what a screen reader hears once when the Paused banner arrives on a page (Banner `say`)

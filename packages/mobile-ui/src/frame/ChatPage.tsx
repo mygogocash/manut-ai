@@ -10,18 +10,26 @@
 // - Partial: a chat kept from before shows at once, says when it was current, and is brought up to date.
 // - No permission: the box says messages are sent from the Mac, with a lock, since the app watches and answers only.
 // - Error: an answer that did not go says why on its card. Success: the card settles.
+//
+// Item 338 (Gate G7) made it the mobile chat screen. The companion, the Manut tab's one conversation, draws Manut's answers
+// in bubbles; a task or code chat draws them full width with no bubble; the person's own words are in a bubble in both. A
+// message the person sends carries an honest receipt (chat/model.ts): Sending, Queued or Didn't send with Try again, and
+// never Seen. The page scrolls under the shell's floating title, behind its one blur (shell.css `.ps-blur`).
 import { FAMILY } from "@manut/faces";
 import { whenText } from "@manut/format";
 import type { AskView, MacRemote, MacView, MessageView } from "@manut/machine-client";
 import { Banner, BrokenLinkIcon, Button, CloudOffIcon, Notice, Pulse, Skeleton } from "@manut/ui-kit";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
-import { Picture, SendMessage } from "../mac/MachineWork";
+import { Composer } from "../chat/Composer";
+import { answerStyle, receiptOf, reconcile, stillOutgoing, withReceipt, type AnswerStyle, type Outgoing } from "../chat/model";
+import { Picture } from "../mac/MachineWork";
 import type { FrameWords, MobileStrings } from "../strings/frame";
 import type { MacStrings } from "../strings/mac";
 import { MemberFace } from "./Face";
 import { LockIcon, StopIcon } from "./icons";
 import { chatLive, folds, memberOf, type ChatPlace } from "./model";
+import "../chat/chat.css";
 
 type Paired = Extract<MacView, { phase: "paired" }>;
 
@@ -59,12 +67,11 @@ export function LinkBanner({ s, view, now }: { s: MobileStrings; view: Paired; n
   );
 }
 
-/** A message: the person's on the right in a bubble; a reply under the member's face and name where the chat names
- *  them, else under the word Reply. One longer than twelve lines starts folded, with Show all. */
-function Bubble({ m, words, message, member, remote, when }: { m: MacStrings; words: FrameWords; message: MessageView; member: string | null; remote: MacRemote; when: string }) {
+/** A message's words, folded past twelve lines with Show all, and its pictures. */
+function Words({ m, words, message, remote }: { m: MacStrings; words: FrameWords; message: Pick<MessageView, "id" | "text" | "pictures">; remote: MacRemote | null }) {
   const [open, setOpen] = useState(false);
   const long = folds(message.text);
-  const text = (
+  return (
     <>
       <p className={`pf-text${long && !open ? " pf-fold" : ""}`}>{message.text}</p>
       {long && (
@@ -72,9 +79,16 @@ function Bubble({ m, words, message, member, remote, when }: { m: MacStrings; wo
           {open ? words["phone.showLess"] : words["phone.showAll"]}
         </Button>
       )}
-      {message.pictures?.map((p) => <Picture key={p.index} m={m} remote={remote} message={message.id} index={p.index} name={p.name} />)}
+      {remote && message.pictures?.map((p) => <Picture key={p.index} m={m} remote={remote} message={message.id} index={p.index} name={p.name} />)}
     </>
   );
+}
+
+/** A message: the person's on the right in a bubble. An answer in the companion is a bubble on the left, named for a screen
+ *  reader (the floating title already shows whose it is); in a task or code chat it is full width under the member's face
+ *  and name where the chat names them, else under the word Reply. */
+function Bubble({ m, words, message, member, remote, when, style }: { m: MacStrings; words: FrameWords; message: MessageView; member: string | null; remote: MacRemote; when: string; style: AnswerStyle }) {
+  const text = <Words m={m} words={words} message={message} remote={remote} />;
   if (message.role === "user") {
     return (
       <article className="pf-you" aria-label={`${m.you}, ${when}`} data-message={message.id}>
@@ -83,33 +97,121 @@ function Bubble({ m, words, message, member, remote, when }: { m: MacStrings; wo
     );
   }
   const name = member === "manut" ? words["phone.manut"] : m.reply;
+  if (style === "bubble") {
+    return (
+      <article className="pf-reply pc-bubbled" aria-label={`${name}, ${when}`} data-message={message.id} data-style="bubble">
+        <div className="pc-bubble">{text}</div>
+      </article>
+    );
+  }
   return (
-    <article className="pf-reply" data-message={message.id}>
-      {member ? <MemberFace member={member} size={28} /> : <span className="pf-face-gap" aria-hidden="true" />}
-      <div className="pf-reply-body">
+    <article className="pf-reply pc-flat" data-message={message.id} data-style="flat">
+      <div className="pc-who-row">
+        {member ? <MemberFace member={member} size={24} /> : <span className="pf-face-gap" aria-hidden="true" />}
         <p className="pf-who">
           {name}
           <span className="pf-when">{`, ${when}`}</span>
         </p>
-        {text}
       </div>
+      <div className="pf-reply-body">{text}</div>
     </article>
   );
 }
 
-export function ChatPage({ s, words, remote, place, now }: { s: MobileStrings; words: FrameWords; remote: MacRemote; place: ChatPlace; now: number }) {
+/** A message the person sent from this phone that the chat does not hold yet, with its receipt. Didn't send says why, in the
+ *  Mac's words where it gave them, and offers Try again; nothing here ever says Seen. */
+function Sent({ m, words, out, why, confirm, again }: { m: MacStrings; words: FrameWords; out: Outgoing; why: string | null; confirm: (() => void) | null; again: () => void }) {
+  const receipt = out.receipt === "sending" ? words["phone.sending"] : out.receipt === "queued" ? words["phone.queued"] : words["phone.notSent"];
+  return (
+    <div className="pc-out" data-receipt={out.receipt} data-testid="chat-outgoing">
+      <article className="pf-you" aria-label={`${m.you}, ${receipt}`}>
+        <Words m={m} words={words} message={{ id: `out-${out.key}`, text: out.text }} remote={null} />
+      </article>
+      <p className="pc-receipt" role={out.receipt === "failed" ? "alert" : "status"} data-testid="chat-receipt">
+        {receipt}
+        {out.receipt === "failed" && why ? <span className="pc-why">{`. ${why}`}</span> : null}
+      </p>
+      {out.receipt === "sending" && confirm && (
+        // The passkey prompt was closed or did not open: it opens again only inside a tap, as iOS requires.
+        <Button kind="secondary" className="pc-again" onClick={confirm} testId="chat-confirm">
+          {m.confirm}
+        </Button>
+      )}
+      {out.receipt === "failed" && (
+        <Button kind="secondary" className="pc-again" onClick={again} testId="chat-again">
+          {words["phone.tryAgain"]}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Why a send did not go, in the Mac's words, from the operation's note. */
+function whyNot(m: MacStrings, note: string | null): string | null {
+  if (note === null || note === "done") return null;
+  if (note === "no_answer") return m.actionUnknown;
+  return (m.notes as Record<string, string>)[note] ?? null;
+}
+
+export function ChatPage({ s, words, remote, place, now, companion = false }: {
+  s: MobileStrings;
+  words: FrameWords;
+  remote: MacRemote;
+  place: ChatPlace;
+  now: number;
+  /** The Manut tab's one conversation (Gate G7): Manut's answers in bubbles. A task or code chat's are full width. */
+  companion?: boolean;
+}) {
   const m = s.mac;
   const view = remote.view;
+  const style = answerStyle(companion);
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const seen = useRef<{ chat: string; ids: Set<string> } | null>(null);
   const [said, setSaid] = useState("");
+  const [outgoing, setOutgoing] = useState<readonly Outgoing[]>([]);
+  const [why, setWhy] = useState<ReadonlyMap<number, string | null>>(() => new Map());
+  const nextKey = useRef(0);
   const paired = view.phase === "paired" ? view : null;
   const open = paired?.open?.view.chat === place.chat ? paired.open : null;
   const member = memberOf(place.chat, FAMILY);
   const items = open?.loaded ? threadOf(open.view.messages, open.view.asks) : [];
+  const heldMessages = open?.loaded ? open.view.messages : null;
+  // The ids of messages that have answered a send already dropped: pruning must not hand them to a twin send again.
+  const claimed = useRef<Set<string>>(new Set());
+  const pending = stillOutgoing(outgoing, heldMessages ?? [], claimed.current);
+  // A send whose message has arrived is dropped from what is kept, with its failure reason: the client holds only the newest
+  // messages, so one kept here would show its receipt again, and Try again for a delivered message, once it scrolled out.
+  useEffect(() => {
+    if (!heldMessages) return;
+    const gone = reconcile(outgoing, heldMessages, claimed.current);
+    if (gone.size === 0) return;
+    for (const id of gone.values()) claimed.current.add(id);
+    setOutgoing((was) => was.filter((o) => !gone.has(o.key)));
+    setWhy((was) => {
+      const next = new Map(was);
+      for (const k of gone.keys()) next.delete(k);
+      return next;
+    });
+  }, [outgoing, heldMessages]);
   const last = items.at(-1);
-  const lastKey = last ? ("message" in last ? `m${last.message.id}` : `a${last.ask.id}${last.ask.open ? "" : "x"}`) : "";
+  const lastKey = `${last ? ("message" in last ? `m${last.message.id}` : `a${last.ask.id}${last.ask.open ? "" : "x"}`) : ""}/${pending.map((o) => `${o.key}${o.receipt}`).join(",")}`;
+
+  /** Sends `text` to the chat through its remote, the one road, and keeps its receipt honest: Sending until the Mac answers,
+   *  then Queued (until the chat holds it) or Didn't send. */
+  const send = (text: string, again?: Outgoing) => {
+    const ids = new Set((open?.loaded ? open.view.messages : []).map((msg) => msg.id));
+    const key = again?.key ?? nextKey.current++;
+    atEnd.current = true;
+    setOutgoing((was) => (again ? withReceipt(was, key, "sending") : [...was, { key, text, receipt: "sending", before: ids }]));
+    void remote.sendMessage(text).then((answer) => {
+      const after = remote.view;
+      const note = after.phase === "paired" ? after.operation.note : null;
+      const receipt = receiptOf(answer);
+      setWhy((was) => new Map(was).set(key, receipt === "failed" ? whyNot(m, note ?? "no_answer") : null));
+      setOutgoing((was) => withReceipt(was, key, receipt));
+    });
+  };
 
   // The thread opens at its newest end, and follows what arrives while the person is there; one who scrolled back to read
   // stays where they are. A chat just opened is at its end, wherever the last one was left, so that is settled first.
@@ -135,7 +237,20 @@ export function ChatPage({ s, words, remote, place, now }: { s: MobileStrings; w
     if (fresh) setSaid(`${member === "manut" ? words["phone.manut"] : m.reply}: ${fresh.text}`);
   }, [open, place.chat, member, words, m.reply]);
 
-  if (!paired) return <div className="pf-scroll" />;
+  if (!paired) {
+    // A Mac the phone cannot reach because the relay is off says so, as the Home page's banner does; one still being
+    // checked shows nothing yet, so a chat opened early has its place held without a flash of warning.
+    if (view.phase === "unavailable") {
+      return (
+        <div className="pf-scroll">
+          <div className="pf-page">
+            <Notice icon={<CloudOffIcon />} title={m.unavailableTitle} body={m.unavailableBody} />
+          </div>
+        </div>
+      );
+    }
+    return <div className="pf-scroll" />;
+  }
   if (paired.forgotten) {
     // The Mac no longer knows this phone: More › Machines is where it is forgotten here, or paired again.
     return (
@@ -184,7 +299,7 @@ export function ChatPage({ s, words, remote, place, now }: { s: MobileStrings; w
         )}
         {items.map((item) =>
           "message" in item ? (
-            <Bubble key={`m${item.message.id}`} m={m} words={words} message={item.message} member={member} remote={remote} when={when(item.message.ts)} />
+            <Bubble key={`m${item.message.id}`} m={m} words={words} message={item.message} member={member} remote={remote} when={when(item.message.ts)} style={style} />
           ) : item.ask.open ? (
             <div key={`a${item.ask.id}`} className="pf-ask">
               {item.ask.kind === "approval" ? (
@@ -199,6 +314,19 @@ export function ChatPage({ s, words, remote, place, now }: { s: MobileStrings; w
             </ul>
           ),
         )}
+        {pending.map((out) => (
+          <Sent
+            key={`o${out.key}`}
+            m={m}
+            words={words}
+            out={out}
+            why={why.get(out.key) ?? null}
+            confirm={paired.operation.confirm}
+            again={() => {
+              if (!paired.operation.busy) send(out.text, out);
+            }}
+          />
+        ))}
         {open.loaded && open.view.messages.some((msg) => /https?:\/\//i.test(msg.text)) && <p className="hint pf-flat">{m.linksNote}</p>}
       </>
     );
@@ -208,16 +336,19 @@ export function ChatPage({ s, words, remote, place, now }: { s: MobileStrings; w
   const canStop = !!open && state !== null && state !== "done" && live && remote.may("stop");
   return (
     <>
-      <LinkBanner s={s} view={paired} now={now} />
       <div
         ref={scroller}
-        className="pf-scroll"
+        className="pf-scroll pc-scroll"
         onScroll={(e) => {
           const el = e.currentTarget;
           atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 80;
         }}
       >
-        <div className="pf-thread" data-greyed={(greyed && !!open) || undefined} data-testid="phone-thread">
+        {/* What the Mac says of its link stays in view under the floating title as the thread scrolls under it. */}
+        <div className="pc-link">
+          <LinkBanner s={s} view={paired} now={now} />
+        </div>
+        <div className="pf-thread" data-greyed={(greyed && !!open) || undefined} data-style={style} data-testid="phone-thread">
           {body}
         </div>
       </div>
@@ -232,7 +363,14 @@ export function ChatPage({ s, words, remote, place, now }: { s: MobileStrings; w
         <div className="pf-box">
           {canSend ? (
             <div className="pf-send">
-              <SendMessage key={place.chat} m={m} remote={remote} />
+              <Composer
+                key={place.chat}
+                label={m.messageLabel}
+                sendLabel={m.sendMessage}
+                // Until the chat is loaded there is no baseline of what it already holds, and an older message with the same words would be taken for this send arriving.
+                locked={paired.operation.busy || !!paired.operation.confirm || !open?.loaded}
+                send={(text) => send(text)}
+              />
             </div>
           ) : (
             <p className="pf-pill" data-testid="phone-box-locked">

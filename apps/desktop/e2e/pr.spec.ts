@@ -6,8 +6,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { motionDone } from "./motion";
 import { chatOpen } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const DEMO = "dag:20261110_091904_d4a1c7e2/docs-dark-mode";
 const WANT: Record<string, [number, string, string] | null> = {
   "color-tokens": [2353, "merged", "Merged"],

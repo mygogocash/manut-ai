@@ -163,8 +163,8 @@ export interface ExportState {
   kinds: readonly ActivityKind[];
   /** include customer message text; off every time the dialog opens */
   text: boolean;
-  /** saving the file was asked for and this app cannot do it yet */
-  note: "not_yet" | null;
+  /** saving the file was asked for and was not done: this host has no way to save ("not_yet"), or the save failed ("failed") */
+  note: "not_yet" | "failed" | null;
 }
 
 export const EXPORT_START: ExportState = { open: false, range: "7", from: "", to: "", kinds: [...ACTIVITY_KINDS], text: false, note: null };
@@ -177,10 +177,13 @@ export type ExportAction =
   | { type: "to"; to: string }
   | { type: "kind"; kind: ActivityKind }
   | { type: "text" }
-  | { type: "note"; note: "not_yet" };
+  | { type: "note"; note: "not_yet" | "failed" };
 
-/** Saving was asked for and the app cannot do it yet. */
+/** Saving was asked for and this host has no way to do it. */
 export const SAVE_NOT_YET: ExportAction = { type: "note", note: "not_yet" };
+
+/** Saving was asked for and failed: nothing was written. */
+export const SAVE_FAILED: ExportAction = { type: "note", note: "failed" };
 
 /** Any change to what the file holds takes a refusal's note away, since the note was about the file as it was. */
 export function exportReduce(x: ExportState, a: ExportAction): ExportState {

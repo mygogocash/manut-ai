@@ -11,8 +11,9 @@ import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
 import type { HookRoad } from "./hooks";
 import type { HookMade } from "./runner";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const NOW = Date.UTC(2026, 10, 24, 12, 0);
 const nightly = { name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: ["Run the tests.", "Fix them."], schedule: { kind: "daily", at: "02:00" }, timeZone: "Asia/Bangkok" };
@@ -124,7 +125,7 @@ describe("Settings › Workflows", () => {
   });
 
   it("shows a run waiting on the person, with Open lane and Stop after this step", () => {
-    const live = { "nightly.json": { run: "r9", session: "s4", step: 1, steps: ["a", "b"] } };
+    const live = { "nightly.json": { run: "r9", session: "s4", step: 1, steps: [{ kind: "say" as const, text: "a" }, { kind: "say" as const, text: "b" }] } };
     const html = draw({ settings: { ...WORKFLOW_DEFAULTS, on: true }, live, waiting: ["nightly.json"], allowed });
     expect(words(html)).toContain("Waiting for you at step 2 of 2: Kit asks on its card.");
     expect(html).toContain('data-testid="workflow-open-lane"');
@@ -611,5 +612,63 @@ describe("Settings › Workflows", () => {
       // drawing runs no effect: the confirm waits for the panel's commit
       expect(said).toEqual([]);
     });
+  });
+});
+
+describe("steps that ask, wait or choose, and a level (item 273)", () => {
+  const richer = readFolder([
+    {
+      name: "nightly.json",
+      text: JSON.stringify({ ...nightly, level: "edits_alone", steps: ["Run the tests.", { ask: "Fix what fails?" }, { wait: 1 }, { wait: 30 }, { if: "ALL PASS", yes: 6, no: "end" }, "Write a summary."] }),
+    },
+  ]);
+  const wf = (richer[0] as { workflow: { steps: unknown[]; digest: string } }).workflow;
+  const ok = { "nightly.json": { digest: wf.digest, project: nightly.project, at: 1 } };
+
+  it("lists every step in words before it is allowed, and the level it names under the project's dial", () => {
+    const html = draw({ files: richer });
+    const steps = [...html.matchAll(/data-testid="workflow-step" data-kind="(\w+)">([^<]*)</g)].map((m) => [m[1], words(m[2])]);
+    expect(steps).toEqual([
+      ["say", "Run the tests."],
+      ["ask", "Ask you: Fix what fails?"],
+      ["wait", "Wait 1 minute."],
+      ["wait", "Wait 30 minutes."],
+      ["if", 'If the agent\'s last answer says "ALL PASS", go to step 6; otherwise go to the end.'],
+      ["say", "Write a summary."],
+    ]);
+    expect(words(html)).toContain("How much Kit does alone Edits alone · never more than this project's own dial, and with no kept rule");
+    // the line under the switch says a file may name a level, and that the project's dial still bounds it
+    expect(words(html)).toContain("A workflow's file may name a higher level for its lane, up to Edits and safe commands");
+  });
+
+  it("offers Go on and End the run while a run waits at an ask, and says until when a wait lasts", () => {
+    const on = { ...WORKFLOW_DEFAULTS, on: true };
+    const asking = { "nightly.json": { run: "r9", session: "s4", step: 1, steps: wf.steps as never, waiting: { kind: "ask" as const } } };
+    const html = draw({ files: richer, settings: on, live: asking, allowed: ok, onAnswerAsk: noop });
+    expect(words(html)).toContain("Step 2 of 6 asks you: Fix what fails?");
+    expect(html).toContain('data-testid="workflow-ask-go"');
+    expect(html).toContain('data-testid="workflow-ask-end"');
+    // a page drawn with no way to answer offers none
+    expect(draw({ files: richer, settings: on, live: asking, allowed: ok })).not.toContain('data-testid="workflow-ask-go"');
+    pinComputerZone("UTC");
+    const waiting = { "nightly.json": { run: "r9", session: "s4", step: 3, steps: wf.steps as never, waiting: { kind: "wait" as const, until: Date.UTC(2026, 10, 24, 14, 30) } } };
+    const later = words(draw({ files: richer, settings: on, live: waiting, allowed: ok, onAnswerAsk: noop }));
+    expect(later).toContain("Waiting until 14:30, at step 4 of 6");
+    expect(later).not.toContain("Go on");
+  });
+
+  it("says why a run ended at an ask, and why a file's steps are not read", () => {
+    expect(runLine(run({ state: "stopped", why: "asked", reached: 2 }))).toContain("You ended it at one of its questions.");
+    const bad = readFolder([
+      { name: "a.json", text: JSON.stringify({ ...nightly, steps: [{ ask: "Ready?" }, "Run."] }) },
+      { name: "b.json", text: JSON.stringify({ ...nightly, name: "B", steps: ["Run.", { if: "x", yes: 1, no: "end" }] }) },
+      { name: "c.json", text: JSON.stringify({ ...nightly, name: "C", steps: ["Run.", { wait: 0 }] }) },
+      { name: "d.json", text: JSON.stringify({ ...nightly, name: "D", level: "everything_in_project" }) },
+    ]);
+    const html = words(draw({ files: bad }));
+    expect(html).toContain("Step 1 must be a message to the agent.");
+    expect(html).toContain("Step 2 goes to a step that is not after it.");
+    expect(html).toContain("Step 2 is not a message, an ask, a wait of 1 to 1,440 minutes, or an if with yes and no.");
+    expect(html).toContain("Its level: asks_every_time, edits_alone or edits_and_safe_commands.");
   });
 });

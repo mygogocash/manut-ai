@@ -28,7 +28,7 @@ import {
 } from "@manut/routine-rules";
 import { checkTemplate, templateById, type RoutineKind, type ShopTemplate } from "@manut/shop-templates";
 import { sortableId } from "./pilot-store";
-import { activeAllowance, memberOn, type RoutineRun, type RoutineState, type StoredRoutine, type Team } from "./routine-store";
+import { activeAllowance, heldFor, type RoutineRun, type RoutineState, type StoredRoutine, type Team } from "./routine-store";
 import { scheduleStub, tenantCall, type TenantDataEnv } from "./tenant-data";
 import type { WorkerMember } from "./workers";
 
@@ -78,6 +78,13 @@ export type TeamView = {
   /// revision moved (`GET /v1/team/face`).
   names: Partial<Record<WorkerMember, string>>;
   faceRevs: Partial<Record<WorkerMember, number>>;
+  /// `jobs` says what Pause everyone does to a job already running (item 239): it stops at its next safe point, unless a
+  /// request it asked still waits for the owner (job-flow.ts `pausedStop`). The desktop reads it to choose the words its
+  /// page says, so an API without it is read as one whose pause holds only the routines, and the page promises nothing more.
+  jobs: "safe_point";
+  /// Each member the owner paused alone, with when it began, left out while nobody is, so a team read is what it was before
+  /// a member could be paused alone.
+  pausedMembers?: Partial<Record<WorkerMember, string>>;
 };
 export type AllowanceView = { id: string; scope: "order_status_reply"; from: string; to: string; timeZone: string;
   grantedAt: string };
@@ -147,12 +154,13 @@ function rulesOf(routine: StoredRoutine): Routine {
 
 export function teamView(team: Team): TeamView {
   return { paused: team.paused, since: team.since, members: team.members ? [...team.members] : [...WORKERS],
-    names: { ...team.names }, faceRevs: { ...team.faceRevs } };
+    names: { ...team.names }, faceRevs: { ...team.faceRevs }, jobs: "safe_point",
+    ...(team.pausedMembers && Object.keys(team.pausedMembers).length > 0 ? { pausedMembers: { ...team.pausedMembers } } : {}) };
 }
 
 export function routineView(routine: StoredRoutine, team: Team, lastRun: RoutineRun | null, nowMs: number): RoutineView {
   const rules = rulesOf(routine);
-  const runs = !routine.paused && !team.paused && memberOn(team, routine.member);
+  const runs = !routine.paused && heldFor(team, routine.member) === null;
   const next = runs ? nextRun(rules, nowMs) : null;
   return {
     id: routine.id,
