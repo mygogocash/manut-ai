@@ -40,7 +40,8 @@ import {
 /// whether a role may decide a kind, and whether an option was offered. The values below give
 /// every answer to every one of those questions, in every order the operations can be called. So
 /// a rule that holds for every history here holds for every case the code tells apart, and a
-/// broken rule shows up as the shortest history that breaks it.
+/// broken rule shows up as the shortest history that breaks it. It is exhaustive over the values
+/// it generates, not over every input the rules could be given.
 ///
 /// The expected answers come from the `spec*` functions, written from the comments alone and
 /// never by calling the code under test, so a disagreement means the code or its comment is wrong.
@@ -64,6 +65,7 @@ const OFFERED: readonly (readonly ApprovalOption[])[] = [[YES, NO], [YES]];
 const UNASKABLE: readonly (readonly ApprovalOption[])[] = [
   [],
   [YES, YES],
+  [{ id: "", label: "Yes", effect: "approve" }],
   [{ id: "always", label: "Always", effect: "always" as ApprovalOption["effect"] }],
 ];
 
@@ -501,9 +503,8 @@ export function explore(onStep?: (world: World, op: Op, code: Step) => void): Re
     if (decides === undefined) decidesByRevision.set(revision, (decides = decidesFor(revision)));
     // Reduced: the empty store is opened at time 0 only, since the time of opening becomes the
     // request's `createdAt`, which no rule reads. A settled request is checked at the time it
-    // settled only, since no answer about a decided request reads the clock, and a withdrawn one is read at later times too, for the second withdrawal.
-    // A withdrawn request is also given later times, since a second withdrawal answers with the first time and a port that
-    // returned the clock instead would pass at time zero.
+    // settled only, since no answer about a decided request reads the clock. A withdrawn request is
+    // also checked at later times: withdrawing it again answers with its first time, whatever now is.
     const ticks = DEEP || (record !== undefined && (!settled || record.status === "withdrawn"));
     const alphabet: readonly Op[] = [
       ...(ticks ? [tick] : []),

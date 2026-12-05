@@ -6,7 +6,7 @@ import { CLEAR_MS, applyChanges, readChanges, readView } from "@manut/machine-cl
 import { describe, expect, it } from "vitest";
 import { MAX_PHONES } from "./keys";
 import { DEFAULT_GRANT, type Grant, REQUEST_TABLE, STAYS_ON_MACHINE } from "./levels";
-import type { ChatSource, SourceApproval } from "./project";
+import type { ChatSource, SourceApproval, SourceQuestion } from "./project";
 import { DEVICE_CHATS, HOLD_MS, type NotifyTarget, REQUESTS, type ServeDeps, Server } from "./serve";
 import { FakeChats, sampleChats } from "./testkit/chats";
 import { ManualClock } from "./testkit/clock";
@@ -62,7 +62,9 @@ async function setup(options: { open?: boolean; notify?: ServeDeps["notify"]; ch
     [PHONE, DEFAULT_GRANT],
     [OTHER, DEFAULT_GRANT],
   ]);
-  const pushed: { device: string; message: Record<string, unknown> }[] = [];
+  /** What the server pushed, as the host would send it: by `push` to every channel of the device (`session` null), or by
+   *  `pushSession` to that one channel. */
+  const pushed: { device: string; session: string | null; message: Record<string, unknown> }[] = [];
   const clock = new ManualClock(1_800_000_000_000);
   let onSeen: (() => void) | null = null;
   const challenges = new DecisionChallenges();
@@ -84,7 +86,10 @@ async function setup(options: { open?: boolean; notify?: ServeDeps["notify"]; ch
       },
       rp: RP,
       now: () => clock.now,
-      push: (device, message) => pushed.push({ device, message }),
+      push: (device, message) => pushed.push({ device, session: null, message }),
+      pushSession: (device, session, message) => {
+        pushed.push({ device, session, message });
+      },
       ...(options.notify ? { notify: options.notify } : {}),
       ...(options.timers === false ? {} : { timers: clock }),
     });
@@ -895,6 +900,102 @@ describe("the smaller catch-up (item 278a)", () => {
     s.server.publish();
     expect(await s.send(PHONE, { t: "catchup", chat: "kit", cursor: opened.cursor, compact: true })).toMatchObject({ t: "chat" });
     expect(await s.send(PHONE, { t: "catchup", chat: "kit", cursor: { journal: "gone", seq: 0 }, compact: true })).toMatchObject({ t: "chat" });
+  });
+});
+
+describe("the chat in front (item 278b)", () => {
+  type Setup = Awaited<ReturnType<typeof setup>>;
+  /** What reached one channel of `device`, as [chat, kind of event] in the order sent: what was pushed to every channel of
+   *  the device, and what was pushed to that channel alone. A channel is the device's own id unless named. */
+  const heard = (s: Setup, device: string, session = device) =>
+    s.pushed.filter((p) => p.device === device && (p.session === null || p.session === session)).map((p) => [p.message.chat, (p.message.event as { k: string }).k]);
+  /** One request of `device` on its channel `session`, and the server's answer. */
+  const on = async (s: Setup, device: string, session: string, message: Record<string, unknown>) => (await s.server.handle(device, encode({ ...message, id: 1 }), session))[0]!;
+  const thirdApproval: SourceApproval = { kind: "approval", id: "req-3", ts: 1_800_000_500, open: true, title: "Post the sale", command: "post --page shop", choices: ["once", "deny"] };
+  const secondQuestion: SourceQuestion = { kind: "clarify", id: "q-2", ts: 1_800_000_600, open: true, question: "Which branch gets the stock", choices: ["Silom", "Ari"] };
+
+  it("sends a channel every event of its chat in front and only the state of its other chat, and a catch-up brings the rest", async () => {
+    const s = await setup({ open: false });
+    const kept = await s.send(PHONE, { t: "open", chat: "buddy" });
+    await s.send(PHONE, { t: "open", chat: "kit" });
+    // kit is in front. buddy's turn ends with a message and a new ask; kit's starts with a message.
+    s.chats.update("buddy", (items) => [...items, say("m3", "Sent"), thirdApproval], { working: false, step: null });
+    s.chats.update("kit", (items) => [...items, say("k2", "Counting the stock")], { working: true, step: "Counting" });
+    s.server.publish();
+    expect(heard(s, PHONE)).toEqual([["buddy", "state"], ["kit", "state"], ["kit", "message"]]);
+    // Every event of buddy was numbered all the same, so going back to it, the catch-up from the cursor kept brings what
+    // was held back.
+    expect(s.server.journal.cursor("buddy")?.seq).toBe(3);
+    expect(await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: kept.cursor })).toMatchObject({
+      t: "events",
+      events: [{ event: { k: "state" }, cursor: { seq: 1 } }, { event: { k: "message", message: { id: "m3" } }, cursor: { seq: 2 } }, { event: { k: "ask", ask: { id: "req-3" } }, cursor: { seq: 3 } }],
+    });
+    // That catch-up put buddy in front, and kit out of it.
+    s.pushed.length = 0;
+    s.chats.update("buddy", (items) => [...items, say("m4", "And the receipt")]);
+    s.chats.update("kit", (items) => [...items, say("k3", "Twelve left")], { working: false, step: null });
+    s.server.publish();
+    expect(heard(s, PHONE)).toEqual([["buddy", "message"], ["kit", "state"]]);
+  });
+
+  it("records as shown only what it sent: an ask held back cannot be answered until a catch-up carried it", async () => {
+    const s = await setup({ open: false });
+    const kept = await s.send(PHONE, { t: "open", chat: "buddy" });
+    await s.send(PHONE, { t: "open", chat: "kit" });
+    // Out of front, buddy's first approval changes and a new approval and a new question come. Its state is the same, so
+    // nothing of it is sent.
+    s.chats.update("buddy", (items) => [...items.map((i) => (i.kind === "approval" && i.id === "req-1" ? { ...i, command: "line broadcast --to everyone" } : i)), thirdApproval, secondQuestion]);
+    s.server.publish();
+    expect(heard(s, PHONE)).toEqual([]);
+    // None can be answered: the device was shown req-1 at revision 1, which it is no longer, and never saw the other two.
+    expect(await s.send(PHONE, { t: "allow", chat: "buddy", ask: "req-1", revision: 1 })).toMatchObject({ t: "refused", reason: "changed" });
+    for (const ask of [{ ask: "req-1", revision: 2 }, { ask: "req-3", revision: 1 }]) {
+      expect(await s.send(PHONE, { t: "allow", chat: "buddy", ...ask }), `allow ${ask.ask}`).toMatchObject({ t: "refused", reason: "changed" });
+      expect(await s.send(PHONE, { t: "reply", chat: "buddy", ...ask, no: true }), `no to ${ask.ask}`).toMatchObject({ t: "refused", reason: "changed" });
+    }
+    expect(await s.answer(PHONE, { chat: "buddy", ask: "q-2", revision: 1 }, { answer: "Ari" })).toMatchObject({ t: "refused", reason: "changed" });
+    expect(s.challenges.size).toBe(0);
+    // The catch-up carries all three, and then each can be answered.
+    expect(await s.send(PHONE, { t: "catchup", chat: "buddy", cursor: kept.cursor })).toMatchObject({
+      t: "events",
+      events: [{ event: { k: "ask", ask: { id: "req-1", revision: 2 } } }, { event: { k: "ask", ask: { id: "req-3", revision: 1 } } }, { event: { k: "ask", ask: { id: "q-2", revision: 1 } } }],
+    });
+    expect(await s.allow(PHONE, { chat: "buddy", ask: "req-1", revision: 2 })).toMatchObject({ t: "done" });
+    expect(await s.send(PHONE, { t: "reply", chat: "buddy", ask: "req-3", revision: 1, no: true })).toMatchObject({ t: "done" });
+    expect(await s.answer(PHONE, { chat: "buddy", ask: "q-2", revision: 1 }, { answer: "Ari" })).toMatchObject({ t: "done" });
+    expect(s.chats.done).toEqual([
+      { action: "allowOnce", chat: "buddy", ask: "req-1", by: PHONE },
+      { action: "decline", chat: "buddy", ask: "req-3", by: PHONE },
+      { action: "answer", chat: "buddy", ask: "q-2", by: PHONE, answer: "Ari" },
+    ]);
+  });
+
+  it("keeps each channel's own front: two channels of one device are each sent every event of their own chat", async () => {
+    const s = await setup({ open: false });
+    const relay = await on(s, PHONE, "relay", { t: "open", chat: "buddy" });
+    await on(s, PHONE, "door", { t: "open", chat: "kit" });
+    s.chats.update("buddy", (items) => [...items, say("m3", "Sent")], { working: false, step: null });
+    s.chats.update("kit", (items) => [...items, say("k2", "Counting the stock")], { working: true, step: "Counting" });
+    s.server.publish();
+    expect(heard(s, PHONE, "relay")).toEqual([["buddy", "state"], ["buddy", "message"], ["kit", "state"]]);
+    expect(heard(s, PHONE, "door")).toEqual([["buddy", "state"], ["kit", "state"], ["kit", "message"]]);
+    // A channel of the device that has named no chat is sent the state of each, and nothing else.
+    expect(heard(s, PHONE, "list")).toEqual([["buddy", "state"], ["kit", "state"]]);
+    // The other device's channel watches neither.
+    expect(heard(s, OTHER)).toEqual([]);
+    // A catch-up on the door names buddy there too: kit is now out of front on both channels, so its message is held back.
+    await on(s, PHONE, "door", { t: "catchup", chat: "buddy", cursor: relay.cursor });
+    s.pushed.length = 0;
+    s.chats.update("buddy", (items) => [...items, say("m4", "And the receipt")]);
+    s.chats.update("kit", (items) => [...items, say("k3", "Twelve left")]);
+    s.server.publish();
+    expect([heard(s, PHONE, "relay"), heard(s, PHONE, "door")]).toEqual([[["buddy", "message"]], [["buddy", "message"]]]);
+    // The relay's channel ends, and the door keeps its own front.
+    s.server.endSession(PHONE, "relay");
+    s.pushed.length = 0;
+    s.chats.update("buddy", (items) => [...items, say("m5", "Paid")]);
+    s.server.publish();
+    expect(s.pushed.map((p) => [p.session, (p.message.event as { k: string }).k])).toEqual([["door", "message"]]);
   });
 });
 

@@ -10,7 +10,7 @@
 // - Whenever the answer is not certain, every job runs: no green run to measure from, a history that was rewritten, a
 //   list too long for one answer from GitHub, a file no rule names, a request that failed.
 //
-// A branch CI has not passed on yet (a helper's, at its first push: the owner, 26 Nov 2026, wanted many agents' branches
+// A branch CI has not passed on yet (a helper's, at its first run: the owner, 26 Nov 2026, wanted many agents' branches
 // checked at once) is measured from the newest commit CI passed on main, alpha or a pilot branch that is in its history, as
 // GitHub's comparison says ("ahead": that commit is an ancestor of the head). That commit's green run saw every file
 // up to it, so only the branch's own changes are new. When none of the last few such commits is an ancestor, every job
@@ -21,11 +21,17 @@
 // head of an item the lead just merged, so the branch it went into does not check the item again (the owner, 30 Nov
 // 2026). Any green commit in a head's history is as safe a starting point as the branch's own.
 //
-// One run per commit: a branch that CI runs on its pushes (main, alpha, pilot/*, cloud/*, and the helpers' feat/*, fix/*,
-// refactor/*, test/*, docs/*, ci/* and chore/*) is checked by that run, so the pull request's run of the same commit
-// skips every job instead of doing the work twice. A pull request from any other branch, or from a fork, has no push
-// run and is checked by its own. A pull request into main runs every job, whatever its branch: main's ruleset requires
-// that run's CI result (item 194).
+// A merge whose tree CI already passed runs nothing (item 299b, the lead's CI review, 4 Dec 2026). The queue's merge of an
+// item into alpha leaves a tree byte for byte the item's green head, so measured from that head GitHub lists no file. An
+// empty list is otherwise read as not knowing, so it is taken only from a commit CI passed on, and only when GitHub's own
+// answer shows the two commits' trees are the same object.
+//
+// Only what merges spends minutes (item 299b): CI runs on a push of main and alpha alone. A helper's branch is checked by a
+// run started by hand (workflow_dispatch), which the helper's open-pr.sh starts once on its pushed head and the merge
+// queue starts for its front entry; such a run is measured as a push is. A draft pull request's run checks nothing: its
+// branch is checked by that started run, and a run on each push of a draft was most of the minutes spent on 4 Dec 2026.
+// A pull request that is not a draft is checked by its own run, unless its branch is main or alpha, whose push run checks
+// it. A pull request into main runs every job, whatever its branch: main's ruleset requires that run's CI result (item 194).
 
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -38,11 +44,29 @@ export const AREAS = ["typecheck", "api", "web", "phones", "desktop", "e2e", "ru
 const flags = (on) => Object.fromEntries(AREAS.map((area) => [area, on]));
 const only = (...areas) => ({ ...flags(false), ...Object.fromEntries(areas.map((area) => [area, true])) });
 
-/** The branch prefixes ci.yml runs on a push of (its `on.push.branches`, besides main and alpha). */
-export const PUSH_PREFIXES = ["pilot/", "cloud/", "feat/", "fix/", "refactor/", "test/", "docs/", "ci/", "chore/"];
+/** The branches ci.yml runs on a push of (its `on.push.branches`): the two that items merge into, and nothing a helper
+ *  pushes (item 299b). */
+export const pushRuns = (branch) => branch === "main" || branch === "alpha";
 
-/** The branches ci.yml runs on a push of (its `on.push.branches`). */
-export const pushRuns = (branch) => branch === "main" || branch === "alpha" || PUSH_PREFIXES.some((prefix) => branch.startsWith(prefix));
+/** The events whose green runs checked a commit's tree: a push's, and one started by hand, which is measured as a push is.
+ *  A pull request's run is never one, as a draft's is green without checking anything. */
+const CHECKED = new Set(["push", "workflow_dispatch"]);
+
+/** The green runs a list of GitHub's holds, newest first, that checked their commit's tree. */
+const checkedRuns = (list) => (list?.workflow_runs ?? []).filter((each) => CHECKED.has(each?.event));
+
+/**
+ * Whether a comparison that lists no file is GitHub's word that the head's tree is the base's: the base commit's tree
+ * and the head's (the last of the comparison's commits, which must be the head itself) are the same object. Anything
+ * else, a list of commits cut short included, is not certain.
+ */
+function sameTree(diff, head) {
+  const commits = diff?.commits;
+  const last = Array.isArray(commits) ? commits[commits.length - 1] : undefined;
+  const baseTree = diff?.base_commit?.commit?.tree?.sha;
+  const headTree = last?.commit?.tree?.sha;
+  return last?.sha === head && typeof baseTree === "string" && COMMIT.test(baseTree) && baseTree === headTree;
+}
 
 /** The branches items are merged into: a commit CI passed on here is where a new helper's branch is measured from. Items
  *  go into alpha since 2 Dec 2026 (the owner: main is production, alpha the early access before it); the pilot branches
@@ -58,15 +82,15 @@ export const RUST_LEGS = [
 ];
 
 /** The legs a run checks Rust on (item 201, the owner, 2 Dec 2026). Every leg runs on a push to main, alpha or a pilot
- *  branch, on a pull request into main, and on a run started by hand. Linux alone runs anywhere else: an item branch's
- *  push, or a pull request into alpha. GitHub often never gave the macOS halves a runner, so an item's run waited 15
- *  minutes and then failed. A Mac-only break still shows on alpha's own push run, and on every pull request into main,
- *  before anything reaches production. A job's `if` cannot read its matrix, and a macOS leg whose steps are all skipped
- *  still waits for a runner, so the legs themselves are chosen here. */
+ *  branch, or a run started by hand on one, and on a pull request into main. Linux alone runs anywhere else: an item
+ *  branch's run (started by hand since item 299b, as its pushes start none), or a pull request into alpha. GitHub often
+ *  never gave the macOS halves a runner, so an item's run waited 15 minutes and then failed. A Mac-only break still shows
+ *  on alpha's own push run, and on every pull request into main, before anything reaches production. A job's `if` cannot
+ *  read its matrix, and a macOS leg whose steps are all skipped still waits for a runner, so the legs themselves are
+ *  chosen here. */
 export function rustLegs(run, payload) {
-  const everyLeg = (run.event === "push" && integrates(run.branch)) ||
-    (run.event === "pull_request" && payload?.pull_request?.base?.ref === "main") ||
-    run.event === "workflow_dispatch";
+  const everyLeg = (CHECKED.has(run.event) && integrates(run.branch)) ||
+    (run.event === "pull_request" && payload?.pull_request?.base?.ref === "main");
   return everyLeg ? RUST_LEGS : RUST_LEGS.filter((leg) => leg.os === "ubuntu-latest");
 }
 
@@ -138,6 +162,10 @@ export const MOST_FILES = 100;
  *  few. A branch made from an older pilot commit than these is run in full. */
 export const GREEN_RUNS_READ = 100;
 export const MOST_TRIES = 10;
+/** How many of a branch's own green runs are read to find its last checked commit: its draft pull request's runs are
+ *  green too and are passed over, so one is not enough (item 299b). With none among them, the branch is measured as a
+ *  new one is. */
+export const OWN_RUNS_READ = 30;
 
 /**
  * The answer for one run. `api(path)` reads GitHub's REST API as JSON and throws when it cannot.
@@ -173,11 +201,19 @@ export async function decide(run, payload, api) {
       if (pr.head.repo?.full_name === run.repository && pushRuns(pr.head.ref ?? "")) {
         return { areas: flags(false), why: `No job runs here: the push to ${pr.head.ref} runs CI for this commit, and this run would repeat it.` };
       }
+      // A draft is a helper's item still being built, pushed many times: its branch is checked by the run its helper or
+      // the merge queue starts by hand on the head that may merge (item 299b), so a run on every push here would spend
+      // minutes on heads that never merge. Only a pull request into main may be a draft and still run, above.
+      if (pr.draft === true) {
+        return { areas: flags(false), why: "No job runs here: a draft is checked by the run started by hand on its branch (open-pr.sh, or the merge queue), not on each push." };
+      }
       base = pr.base.sha;
       head = pr.head.sha;
-    } else if (run.event === "push") {
-      const green = await api(`/repos/${run.repository}/actions/workflows/ci.yml/runs?branch=${encodeURIComponent(run.branch)}&event=push&status=success&per_page=1`);
-      base = green?.workflow_runs?.[0]?.head_sha;
+    } else if (CHECKED.has(run.event)) {
+      // A run started by hand is measured as a push is (item 299b): it is how a helper's branch and the merge queue's front
+      // entry are checked now that their pushes start no run, and measuring it keeps a docs-only item to a few jobs.
+      const green = await api(`/repos/${run.repository}/actions/workflows/ci.yml/runs?branch=${encodeURIComponent(run.branch)}&status=success&per_page=${OWN_RUNS_READ}`);
+      base = checkedRuns(green)[0]?.head_sha;
       if (!base) {
         const start = await startingPoint(run, api);
         if (typeof start === "string") return all(start);
@@ -198,7 +234,12 @@ export async function decide(run, payload, api) {
     const diff = known ?? await api(`/repos/${run.repository}/compare/${base}...${head}`);
     if (diff?.status !== "ahead") return all(`${head.slice(0, 7)} does not simply follow ${base.slice(0, 7)} (history was rewritten or merged back)`);
     const files = diff.files;
-    if (!Array.isArray(files) || files.length === 0) return all("GitHub listed no changed file");
+    if (!Array.isArray(files)) return all("GitHub listed no changed file");
+    // No file changed since a commit CI passed on: a merge of a green item leaves its tree, so nothing is new (item 299b).
+    // Taken only from a push's or a hand-started run's base, which is always a green commit (a pull request's is the base
+    // branch's tip, which may never have passed), and only when the two trees are the same object.
+    const unchanged = files.length === 0;
+    if (unchanged && (!CHECKED.has(run.event) || !sameTree(diff, head))) return all("GitHub listed no changed file");
     if (files.length >= MOST_FILES) return all(`${files.length} or more files changed, more than one answer is trusted to list`);
     // A renamed file changed where it was as well as where it is.
     const paths = files.flatMap((file) => [file.filename, file.previous_filename].filter((name) => typeof name === "string"));
@@ -216,8 +257,10 @@ export async function decide(run, payload, api) {
       }
     }
     const on = AREAS.filter((area) => areas[area]);
-    const since = `${paths.length} path${paths.length === 1 ? "" : "s"} changed since ${base.slice(0, 7)}, ${from}`;
-    const said = on.length === AREAS.length ? `Every job runs: ${since}, and they reach every area.` : on.length ? `Runs ${on.join(", ")}: ${since}.` : `No job runs: ${since}, and no job can see them.`;
+    const since = unchanged
+      ? `${head.slice(0, 7)} has the very tree of ${base.slice(0, 7)}, ${from}`
+      : `${paths.length} path${paths.length === 1 ? "" : "s"} changed since ${base.slice(0, 7)}, ${from}`;
+    const said = on.length === AREAS.length ? `Every job runs: ${since}, and they reach every area.` : on.length ? `Runs ${on.join(", ")}: ${since}.` : `No job runs: ${since}${unchanged ? ", so nothing in it is new" : ", and no job can see them"}.`;
     return { areas, why: said + rustSinceOwn };
   } catch (error) {
     return all(`what changed could not be read (${error instanceof Error ? error.message : "an error"})`);
@@ -232,10 +275,10 @@ export async function decide(run, payload, api) {
  */
 async function startingPoint(run, api) {
   const none = `CI has not passed on ${run.branch} yet`;
-  const green = await api(`/repos/${run.repository}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=${GREEN_RUNS_READ}`);
+  const green = await api(`/repos/${run.repository}/actions/workflows/ci.yml/runs?status=success&per_page=${GREEN_RUNS_READ}`);
   const seen = new Set();
   const candidates = [];
-  for (const each of green?.workflow_runs ?? []) {
+  for (const each of checkedRuns(green)) {
     const sha = each?.head_sha;
     if (typeof sha !== "string" || seen.has(sha) || !integrates(each?.head_branch ?? "") || each.head_branch === run.branch) continue;
     seen.add(sha);
@@ -266,10 +309,10 @@ async function startingPoint(run, api) {
  */
 async function closerPoint(run, own, ownDiff, api) {
   if (!Array.isArray(ownDiff.files) || ownDiff.files.length === 0) return null;
-  const green = await api(`/repos/${run.repository}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=${GREEN_RUNS_READ}`);
+  const green = await api(`/repos/${run.repository}/actions/workflows/ci.yml/runs?status=success&per_page=${GREEN_RUNS_READ}`);
   const seen = new Set([own, run.sha]);
   const candidates = [];
-  for (const each of green?.workflow_runs ?? []) {
+  for (const each of checkedRuns(green)) {
     const sha = each?.head_sha;
     if (typeof sha !== "string" || seen.has(sha) || each?.head_branch === run.branch) continue;
     seen.add(sha);
@@ -279,11 +322,14 @@ async function closerPoint(run, own, ownDiff, api) {
   let fewest = ownDiff.files.length;
   for (const { sha, branch } of candidates.slice(0, MOST_TRIES)) {
     const diff = await api(`/repos/${run.repository}/compare/${sha}...${run.sha}`);
-    // "ahead": that commit is in the head's history. An empty list would say nothing changed, which every rule here
-    // reads as not knowing, so it is never taken as nearer.
-    if (diff?.status !== "ahead" || !Array.isArray(diff.files) || diff.files.length === 0 || diff.files.length >= fewest) continue;
+    // "ahead": that commit is in the head's history. An empty list says nothing changed only when GitHub's answer also
+    // shows the two trees are one (item 299b: the queue's merge of a green item, 0 files for 616fdcc5, 1edddc41 and
+    // 4e9db3d5); otherwise every rule here reads it as not knowing, and it is never taken as nearer.
+    if (diff?.status !== "ahead" || !Array.isArray(diff.files) || diff.files.length >= fewest) continue;
+    if (diff.files.length === 0 && !sameTree(diff, run.sha)) continue;
     best = { base: sha, diff, from: `the commit CI passed on ${branch} that ${run.branch} holds, nearer than its own last green one` };
     fewest = diff.files.length;
+    if (fewest === 0) break;
   }
   return best;
 }

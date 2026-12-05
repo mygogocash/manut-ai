@@ -61,6 +61,12 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.notSignedIn": "未サインイン",
   "ss.signedOutTip": "{agent} はこのコンピューターでサインインしていません。サインインするには、ターミナルで {command} を実行してください。そのまま開始することもできます。",
   "ss.signedOutTipPlain": "{agent} はこのコンピューターでサインインしていません。ターミナルで、そのエージェント自身のコマンドでサインインしてください。そのまま開始することもできます。",
+  "ss.signin.press": "サインイン",
+  "ss.signin.waiting": "サインイン中",
+  "ss.signin.browser": "ブラウザーで {agent} へのサインインを完了してください。Manut AI は最大 5 分待ちます。",
+  "ss.signin.done": "{agent} にサインインしました。続けるには「再起動」を押してください。",
+  "ss.signin.not": "{agent} はまだサインインしていません。もう一度「サインイン」を押すか、ターミナルからサインインしてください。",
+  "ss.signin.failed": "{agent} のサインインをここで開始できませんでした。ターミナルからサインインしてください。",
   "ss.copiedInstall": "コピーしました",
   "ss.noRulesAgent": "{agent} に設定したご自身の権限ルールがそのまま守られるか Manut AI が確認できなかったため、{agent} を起動しませんでした。",
   "ss.lookingAgents": "エージェントを探しています…",
@@ -147,5 +153,7 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.noAsksCheck": "{agent} 自身の設定で実行前に確認するようになっているか Manut AI が確かめられなかったため、起動しませんでした。このフォルダーのターミナルで omp config list --json が動くこと、PI_CONFIG_FILES が設定されていないことを確かめてから、もう一度チャットを始めてください。",
   // oh-my-pi in a folder whose own tools, plugins or .env variables would act as it starts (item 139b)
   "ss.ompProjectCode": "このフォルダーには独自のコードや変数（{what}）があり、起動した時点で、何も確認されないうちに実行・適用されてしまうため、{agent} は起動しませんでした。それらを使うには、このフォルダーを {agent} のターミナルセッションで開いてください。使わない場合は {what} を削除して（.env なら PI_ か OMP_ で始まる行だけ）、もう一度チャットを始めてください。",
+  "ss.projectFiles": "このフォルダーには {agent} 用の独自の設定（{what}）があり、何も確認されないうちにプログラムを実行したりツールを動かしたりできるため、起動しませんでした。それらを使うには、このフォルダーを {agent} のターミナルセッションで開いてください（そこでは独自に確認します）。使わない場合は、必要なものをご自身の {agent} の設定に移して {what} を削除し、もう一度チャットを始めてください。",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
+  "ss.plan": "Your {agent} plan",
 };

@@ -4,10 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import type { Bot, BotInfo } from "../lib/protocol";
 import { useStore } from "../state/store";
 import { Avatar, SourceIcon, Spinner } from "../ui";
+import { shownId } from "../ui/face";
 import { shortTime } from "../app/time";
 import { lang, t, tx } from "../i18n";
 import { composing } from "../lib/ime";
 import { Icon } from "../ui/icons";
+import { BUDDY } from "../ui/face";
+import { LookEditor } from "../pages/LookEditor";
 
 const SIDE = 256;
 const KINDS = ["image/png", "image/jpeg", "image/webp"];
@@ -142,6 +145,46 @@ export function PictureActions({ ed }: { ed: ReturnType<typeof usePictureEditor>
   );
 }
 
+/** Edit look (item 322), beside Change picture: the look editor on this member, and its Saved once it saves, until the next
+ *  edit. The big face above still takes a picture, as it did before the redesign; this is the flow's way in from the member's
+ *  page. Not offered for Manut, whose face is the logo. */
+export function LookLink({ bot }: { bot: Bot }) {
+  const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState(false);
+  if (bot.name === BUDDY) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="be-link"
+        onClick={() => {
+          setSaved(false);
+          setOpen(true);
+        }}
+        aria-haspopup="dialog"
+        data-testid="look-edit"
+      >
+        {t("face.edit")}
+      </button>
+      {saved && (
+        <span className="be-saved" role="status" data-testid="look-saved">
+          {t("face.saved")}
+        </span>
+      )}
+      {open && (
+        <LookEditor
+          member={bot.name}
+          onClose={() => setOpen(false)}
+          onSaved={() => {
+            setOpen(false);
+            setSaved(true);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 /** The bot's name, shown big; the pencil turns it into a field (Enter saves, Escape cancels). */
 export function NameEditor({ bot }: { bot: Bot }) {
   const s = useStore();
@@ -191,7 +234,7 @@ export function NameEditor({ bot }: { bot: Bot }) {
         ref={field}
         value={value}
         maxLength={64}
-        placeholder={bot.name}
+        placeholder={shownId(bot.name)}
         aria-label={t("id.botName")}
         data-testid="rename-input"
         disabled={busy}
@@ -217,7 +260,7 @@ export function NameEditor({ bot }: { bot: Bot }) {
             {err}
           </span>
         ) : (
-          tx("id.nameHint", { id: <code>{bot.name}</code> })
+          tx("id.nameHint", { id: <code>{shownId(bot.name)}</code> })
         )}
       </div>
     </div>

@@ -265,10 +265,14 @@ plays back, so the mock and the core cannot drift apart unnoticed.
    Row 216's first slice (4 Dec 2026) built steps 2 and 3 for the chats of the app's own process:
    `src-tauri/src/session_core/agent_asks.rs` opens each ask as the adapter emits it, before any page hears it; `core_answer`
    takes a command id, the request, the option, the revision seen and who decided, and answers with a receipt (accepted,
-   refused with approval-core's word, or undelivered); the same command id from the same chat for the same press gets the same receipt, while it is among the newest 512 kept in memory (a receipt is not kept past that, nor across an app restart, and a press whose receipt is gone is decided again by the store, which answers `already_decided` and delivers nothing while the request id still names the ask it decided; an adapter that reuses a request id for a new ask is not protected from such a replay, since the command carries no ask generation, and that is left open). The page's answer route
+   refused with approval-core's word, or undelivered); the same command id from the same chat for the same press gets the same receipt, while it is among the newest 512 kept in memory (a receipt is not kept past that. When one is evicted, a press for an ask already settled in a chat that still exists is decided again by the store, which answers `already_decided` and delivers nothing. An app restart drops the old in-memory chat and its store with every receipt, so nothing of it is answered afterwards. An adapter that reuses a request id for a new ask is not protected from such a replay, since the command carries no ask generation, and that is left open). The page's answer route
    (`sessions/coreAnswer.ts`, under `respond.ts`) calls it in place of `chat_input`, and `chat_input`'s own answers are decided
-   there too. Lanes the terminal helper keeps still settle under `DaemonLaneAsks`. The `power_busy` edges and the end-of-turn
-   notification are its second slice (`docs/decisions/216-core-asks.md`).
+   there too. Lanes the terminal helper keeps still settle under `DaemonLaneAsks`. Its second slice, row 216b (4 Dec 2026,
+   `docs/decisions/216b-core-asks-rest.md`), moved the keep-awake edges and the end-of-turn notification of those chats into
+   the core: `session_core/turns.rs` counts the chats mid-turn from their adapters' events and sends `power.rs` one edge for
+   the first and one for the last, beside the page's own; each turn end's notice is kept in the chat's record
+   (`agent_chat/adopt.rs`) and given once to the first page that asks (`chat_notice`), which says it in its own words, so a
+   turn's notification can be shown at most once across reloads (a reload after a page claimed the notice and before it showed it can lose that notification) and one that ended with no page is told when the next loads.
 5. What approval-core leaves out stays where it is. It has no "approve always" effect, on purpose (`types.ts`), so Always
    allow and Allow for the session approve this one request, and the rule they leave behind is the agent's own (its
    session permission) or Kit's kept rule, as today.
@@ -414,6 +418,30 @@ on a load as before. The asks an adoption replays are read under the adapter's o
 the reading and the replay. Past the bound an adopted chat's asks are answered, though it takes no message, since its adapter
 is the one that ran all along. The browser specs of this row are left for a second slice; the decisions are in
 `docs/decisions/213-adopt-chats.md`.
+
+**What row 217 built (4 Dec 2026), and the journal's interface for rows 218 and 219.** The journal is
+`src-tauri/src/session_core/journal.rs`, the first file of `session_core`. Every event of a chat the page started for a
+SESSIONS row, adopted or not, and each message the person sent (`user.message`, once the chat took it) is kept by
+`agent_chat/adopt.rs`'s recorder and `ChatSessions::input`; streamed `delta` pieces are not. Each entry is masked by item
+205's masker (ids excepted), numbered in its session (`seq`, across runs) and across sessions (`cursor`, within one run),
+held in memory (2 MiB a session, 24 MiB in all) and written to `~/.manut/journal/<session>.jsonl` (0600, a version marker
+per run, 32 MiB a file). The whole interface, small on purpose:
+
+| In Rust (`Journal`) | Command | What it does |
+| --- | --- | --- |
+| `append(session, event)` | (none: the core's own) | Keep an event; send it to every subscription |
+| `hello(webview)` | `core_hello` | `{ protocol, started, cursor, page }`: `page` is the token this window's page subscribes with, moved on when the window's page loads again |
+| `subscribe(webview, page, after, started, send)` | `core_subscribe({ page, after, started }, onEvent)`, `page` from `core_hello` (a request of a page the window has left is refused) | Catch-up after the cursor (`replay: true`), then live, until the window's page loads again; `missing` names sessions the file no longer reaches |
+| `read(session, before, max)` | `journal_read({ session, before?, max? })` | A page of one session, oldest first, newest before `before`; `more` when older entries exist |
+| `prune(keep)` | `journal_prune({ keep })` | Forget every session not in `keep` |
+| `drop_webview(label)` | (page load, `chat_pages`) | End a window's subscriptions |
+
+The page's types (`Entry`, `Delivered`, `Hello`, `Subscribed`, `Read`) are generated by `ts-rs` into
+`src/sessions/journalProtocol.gen.ts`. Row 218 restores its records beside the journal and appends `session.*` events
+through `append`; row 219's outbox can mark an effect by the `cursor` of the turn end that raised it. Today the page uses
+`journal_read` only, after a restart, to put the conversation above a restored chat (`sessions/journalFold.ts`, through
+`chat.older`), and still hears live events on each chat's channel; the subscription, the timeline's full fold and the mock
+host's golden journals are the row's later slices (`docs/decisions/217-core-journal.md`).
 
 **Row 219's outbox, when a page goes between taking an effect and finishing it.** The outbox replaces row 213's
 acknowledgement. The core marks an effect taken, with the page that took it, before handing it over, and the page reports

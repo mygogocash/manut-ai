@@ -15,7 +15,7 @@
   min-height: 0;
   display: grid;
   grid-template-columns: 196px minmax(0, 1fr);
-  font-size: 14px;
+  font-size: var(--fs-14);
   line-height: 1.5;
 }
 /* the list: the side menu's rows (the canvas's .nav), quiet until pointed at or chosen */
@@ -37,7 +37,7 @@
   padding: 0 10px;
   border-radius: var(--rad);
   text-align: left;
-  font-size: 14px;
+  font-size: var(--fs-14);
   color: var(--aui-muted);
 }
 .st-nav button:hover,
@@ -60,7 +60,7 @@
   border-radius: var(--rad);
   background: var(--aui-subtle);
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 600;
 }
 .st-sh {
@@ -132,7 +132,7 @@
   min-width: 0;
   height: 38px;
   padding: 0;
-  font-size: 14px;
+  font-size: var(--fs-14);
   color: var(--ink);
   background: transparent;
   border: 0;
@@ -161,7 +161,7 @@
   margin: 0 auto 16px;
   padding: 0 10px;
   min-height: 34px;
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .st-found-n {
@@ -212,11 +212,11 @@
 .st-title b {
   display: block;
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 600;
 }
 .st-title span {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .st-gh {
@@ -228,7 +228,7 @@
 }
 /* a note under a group, in the canvas's help text, on the rows' text edge */
 .st-note {
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--aui-muted);
   margin: 4px 10px 8px;
 }
@@ -254,11 +254,11 @@
   display: block;
   font-weight: 500;
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
 }
 .st-k span {
   display: block;
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .st-v {
@@ -271,7 +271,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 14px;
+  font-size: var(--fs-14);
   color: var(--body);
   min-width: 0;
   overflow: hidden;
@@ -280,18 +280,18 @@
 }
 .st-val.mono {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .st-val small {
   font-family: var(--font);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--aui-muted);
 }
 .st-tag {
   border: 1px solid var(--line);
   border-radius: var(--rad-sm);
   padding: 0 6px;
-  font-size: 12px !important;
+  font-size: var(--fs-12) !important;
 }
 .st-dot {
   width: 6px;
@@ -319,7 +319,7 @@
   border: 1px solid var(--line);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -393,7 +393,7 @@
 }
 .st-count {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -477,7 +477,7 @@
   box-shadow: 0 0 0 2px var(--line-strong);
 }
 .be-link {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
   padding: 0 12px;
   border-radius: var(--rad);
@@ -491,8 +491,13 @@
   color: var(--aui-muted);
 }
 .be-err {
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--danger);
+}
+/* the look editor's Saved (item 322), quiet beside the link that opened it */
+.be-saved {
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
 }
 .be-id {
   min-width: 0;
@@ -547,7 +552,7 @@
   border: 1px solid var(--aui-border-strong);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 600;
   min-height: 40px;
 }
@@ -557,7 +562,7 @@
 }
 .be-hint {
   flex-basis: 100%;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--aui-muted);
 }
 .be-hint .be-err {
@@ -568,14 +573,14 @@
   align-items: center;
   gap: 6px;
   margin-top: 3px;
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .be-sub code,
 .be-hint code,
 .bc-id code {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 /* a card's profile id is one token: never split at its hyphen ("omh-" / "tui") */
@@ -584,7 +589,7 @@
 }
 .be-desc {
   margin: 6px 0 0;
-  font-size: 14px;
+  font-size: var(--fs-14);
   color: var(--body);
   line-height: 1.45;
 }
@@ -604,7 +609,7 @@
   min-height: 44px;
 }
 .be-facts.muted {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .be-stats {
@@ -614,13 +619,13 @@
 }
 .be-stat b {
   display: block;
-  font-size: 15px;
+  font-size: var(--fs-15);
   font-weight: 600;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 .be-stat span {
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--aui-muted);
 }
 .be-places {
@@ -631,7 +636,7 @@
   margin-top: 10px;
   padding-top: 9px;
   border-top: 1px solid var(--line);
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--body);
 }
 .be-place {
@@ -646,7 +651,7 @@
 }
 .be-since {
   margin-left: auto;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--aui-muted);
 }
 
@@ -660,12 +665,12 @@
 }
 .bots-h b {
   display: block;
-  font-size: 17px;
+  font-size: var(--fs-17);
   font-weight: 600;
   color: var(--ink);
 }
 .bots-h span {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 /* Settings › Developer's fields (DeveloperPage.tsx): the API origin, an identity token and its nonce. */
@@ -677,7 +682,7 @@
   border: 1px solid var(--aui-border-strong);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
   min-height: 40px;
 }
 .dev-in:focus {
@@ -690,7 +695,7 @@
 .dev-code {
   width: 118px;
   font-family: var(--mono);
-  font-size: 14px;
+  font-size: var(--fs-14);
   letter-spacing: 0.28em;
   text-indent: 0.28em;
   text-align: center;
@@ -739,12 +744,12 @@
   gap: 1px;
 }
 .dev-kind b {
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 500;
   color: var(--ink);
 }
 .dev-kind b + span {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 /* Settings › General › Notifications: the two quiet-hours time fields (Settings.slot.tsx `QuietHoursView`). Wide enough for
@@ -764,7 +769,7 @@
   border: 1px solid var(--aui-border-strong);
   background: var(--aui-surface);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
   min-height: 40px;
 }
 .bots-q:focus {
@@ -777,7 +782,7 @@
   gap: 10px;
 }
 .bots-empty {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
   padding: 8px 10px;
 }
@@ -796,7 +801,7 @@
   right: 10px;
   padding: 0 12px;
   border-radius: var(--rad);
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--ink);
   min-height: 34px;
   font-weight: 500;
@@ -851,7 +856,7 @@
   gap: 2px;
 }
 .bc-id b {
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 600;
   color: var(--ink);
   overflow: hidden;
@@ -862,11 +867,11 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--aui-muted);
 }
 .bc-desc {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--body);
   line-height: 1.4;
   display: -webkit-box;
@@ -881,7 +886,7 @@
   margin-top: auto;
   padding-top: 8px;
   border-top: 1px solid var(--line);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
 }
 .bc-model {
@@ -894,7 +899,7 @@
   white-space: nowrap;
   margin-right: auto;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .bc-place {
   display: inline-flex;
@@ -930,7 +935,7 @@
   padding: 0 6px;
   border-radius: var(--r-sm);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 20px;
   color: var(--on-accent);
   background: var(--g-accent);
@@ -950,7 +955,7 @@
   place-items: center;
   color: var(--on-accent);
   background: var(--g-accent);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 /* Appearance's colours (item 99b): Make my own and Import beside what the last press did, then the person's own theme's
    name, its six colours and Delete, as rows of the same group. A refusal is in the danger colour, as Developer's are. */
@@ -961,7 +966,7 @@
 }
 .ap-note {
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .ap-note.bad {
@@ -985,14 +990,14 @@
 .st-soon {
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
   color: var(--aui-muted);
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .st-kbd {
   font-family: var(--font);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
   padding: 1px 6px;
   border-radius: 4px;
@@ -1015,7 +1020,7 @@
 }
 .pv-setup code {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 20px;
   color: var(--aui-muted);
 }
@@ -1024,7 +1029,7 @@
   border-radius: var(--r-sm);
   border: 1px solid var(--line);
   color: var(--aui-muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
   min-height: 28px;
 }
 .pv-copy:hover {
@@ -1036,7 +1041,7 @@
 }
 .pv-empty {
   padding: 10px;
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .pv-item + .pv-item {
@@ -1058,7 +1063,7 @@
   min-width: 0;
   padding: 0 10px;
   text-align: left;
-  font-size: 14px;
+  font-size: var(--fs-14);
   min-height: 44px;
 }
 .pv-mark {
@@ -1098,7 +1103,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
 }
 .pv-use {
@@ -1108,7 +1113,7 @@
 .pv-count {
   flex: none;
   margin-left: auto;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--aui-muted);
   white-space: nowrap;
 }
@@ -1146,7 +1151,7 @@
   border-radius: var(--rad);
   background: transparent;
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-14);
   min-height: 40px;
 }
 .pv-q:focus {
@@ -1155,7 +1160,7 @@
 }
 .pv-none {
   padding: 4px 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--aui-muted);
 }
 .pv-g {
@@ -1163,7 +1168,7 @@
   grid-template-columns: 84px minmax(0, 1fr);
   gap: 8px;
   padding: 5px 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 20px;
 }
 /* models with no vendor prefix ("Opus 5.5"): no vendor cell, so the chips take the whole row instead of the 84px
@@ -1181,7 +1186,7 @@
   min-width: 0;
   height: 20px;
   color: var(--aui-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
 }
 .pv-v > span:last-child {
   overflow: hidden;
@@ -1238,7 +1243,7 @@
   padding: 0 3px;
   border: 1px solid var(--line);
   border-radius: 3px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 16px;
   color: var(--aui-muted);
 }
@@ -1249,7 +1254,7 @@
   padding: 0 10px;
   border-radius: var(--r-sm);
   color: var(--aui-muted);
-  font-size: 12px;
+  font-size: var(--fs-12);
   white-space: nowrap;
   opacity: 0;
   min-height: 28px;
@@ -1278,7 +1283,7 @@
   padding: 0 12px;
   border-radius: var(--rad);
   color: var(--aui-muted);
-  font-size: 13px;
+  font-size: var(--fs-13);
   min-height: 34px;
   font-weight: 500;
 }
@@ -1292,7 +1297,7 @@
 }
 .pv-menu-h {
   padding: 4px 8px 6px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
 }
 .pv-menu-i {
@@ -1316,14 +1321,14 @@
   padding: 0;
   background: none;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .pv-menu-i .pv-mark {
   color: var(--ink);
 }
 .pv-keynote code {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
 }
 .pv-keynote {
@@ -1343,7 +1348,7 @@
   background: var(--aui-surface);
   color: var(--ink);
   min-height: 40px;
-  font-size: 14px;
+  font-size: var(--fs-14);
 }
 
 /* Settings › General › Delete account (DeleteAccount.tsx, item 124): the design canvas's danger pattern (Settings.dc.html,
@@ -1381,7 +1386,7 @@
 .st-del-head h2 {
   margin: 0 0 16px;
   padding-left: 10px;
-  font-size: 17px;
+  font-size: var(--fs-17);
   font-weight: 600;
   color: var(--ink);
 }
@@ -1391,16 +1396,16 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 14px;
+  font-size: var(--fs-14);
   color: var(--body);
 }
 .st-del-none {
   margin: 0 10px;
-  font-size: 14px;
+  font-size: var(--fs-14);
   color: var(--body);
 }
 .st-del-spec {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--aui-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1422,7 +1427,7 @@
   border-radius: var(--rad-xl);
   background: var(--aui-overlay);
   box-shadow: var(--aui-shadow-card);
-  font-size: 14px;
+  font-size: var(--fs-14);
   color: var(--body);
 }
 /* What it came to is no decision, so it is no card: the page's own text, a step in, as the canvas's rows sit. */
@@ -1438,13 +1443,13 @@
 .st-del-dialog h3,
 .st-del-done h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--fs-17);
   font-weight: 600;
   color: var(--ink);
 }
 /* Under the page's own heading the done line is the first line of text, in its weight, not a second heading's size. */
 .st-del-done h3 {
-  font-size: 14px;
+  font-size: var(--fs-14);
 }
 .st-del-dialog p,
 .st-del-done p {
@@ -1454,14 +1459,14 @@
   justify-content: flex-end;
 }
 .st-del-help {
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--aui-muted);
 }
 .st-del-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   color: var(--ink);
 }
@@ -1477,7 +1482,7 @@
   border-radius: var(--rad);
   background: var(--errbg);
   color: var(--aui-danger);
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 
 /* Settings › Shortcuts (item 99): a row's keys with a mark to remove each, its buttons, and the note under them for a key that was
@@ -1520,7 +1525,7 @@
   outline-offset: 1px;
 }
 .keys-wait {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--ink);
 }
 .keys-note {
@@ -1530,7 +1535,7 @@
   justify-content: flex-end;
   gap: 8px;
   max-width: 100%;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   color: var(--aui-muted);
   text-align: right;
 }

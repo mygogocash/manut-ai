@@ -137,8 +137,10 @@ describe("the layer over the page", () => {
     const run = requestLaneScripts(LANE, "setup"); await settle();
     const html = view();
     expect(html).toContain('data-testid="lane-script-cards"');
-    expect(html).toMatch(/<button[^>]*class="st-btn"[^>]*data-testid="lane-script-no"/);
-    expect(html).toMatch(/<button[^>]*class="st-btn dark"[^>]*data-testid="lane-script-allow"/);
+    // the kit's buttons (item 328): the refusal is the plain one, and Allow, the answer the card is asking for, is the primary
+    const button = (id: string) => html.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`))?.[0] ?? "";
+    expect(button("lane-script-no")).toMatch(/class="k-btn"/);
+    expect(button("lane-script-allow")).toMatch(/class="k-btn k-primary"/);
     answerScriptCard(scriptCards()[0].id, false); await run;
   });
 });
