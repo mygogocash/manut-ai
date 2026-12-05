@@ -9,3 +9,6 @@ export { MAX_PINNED, ROOT_TABS, canGoBack, pinTab, pinnedOf, popOff, pushOnto, r
 export { useKeyboardInset, useWide } from "../frame/hooks";
 export { HomeIcon, MoreIcon, NeedsIcon } from "../frame/icons";
 export { MemberFace } from "../frame/Face";
+export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
+export { moreWordsOf, type MoreWords } from "../strings/frame";
+export { MacIcon, WorkspaceIcon } from "../frame/icons";

@@ -353,6 +353,7 @@ export function OwnerApp() {
             notes={offlineNote ? <div className="pf-notes">{offlineNote}</div> : null}
             body={phase.name === "starting" ? <Loading label={s.opening} /> : shellBody}
             mac={mac}
+            mode={mode}
           />
         </Suspense>
       </div>

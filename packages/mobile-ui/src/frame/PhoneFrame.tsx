@@ -15,14 +15,15 @@ import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-ki
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
+import { MoreAction, MoreHub, MorePill, usePrefs, type MoreTile } from "../more";
 import { MobileShell, PracticePill, type PracticeNote } from "../shell/MobileShell";
-import { pinTab, popOff, pushOnto, rootOf, topOf, type Stack, type TabId } from "../shell/model";
-import { shellWordsOf, type MobileStrings, type MobileWords } from "../strings/frame";
+import { pinTab, popOff, pushOnto, rootOf, topOf, type PinnedTab, type Stack, type TabId } from "../shell/model";
+import { fill, moreWordsOf, shellWordsOf, type MobileStrings, type MobileWords } from "../strings/frame";
 import { AskSheet } from "./AskSheet";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
 import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
-import { NewChatIcon } from "./icons";
+import { MacIcon, NeedsIcon, NewChatIcon } from "./icons";
 import {
   EDGE_PX,
   chatLive,
@@ -45,8 +46,9 @@ import "./frame.css";
  *  person from the chat another has already sent. */
 export const SETTLE_MS = 4000;
 
-/** The pinned tabs this frame can open (MobileHost `pinnedTabs`): Needs you, the tile Gate G2 names. */
-const PINNABLE: Readonly<Record<string, Page>> = { needs: { kind: "needs" } };
+/** The pinned tabs this frame can open (MobileHost `pinnedTabs`, or the preferences store's `pinnedTabs`): Needs you, the tile Gate
+ *  G2 names, and Your Mac. Each is also a tile of More (item 339). */
+const PINNABLE: Readonly<Record<string, Page>> = { needs: { kind: "needs" }, machines: { kind: "mac" } };
 
 export interface FrameProps {
   s: MobileStrings;
@@ -91,6 +93,8 @@ function tabOf(root: Page, pinned: ReadonlySet<string>): TabId {
       return "home";
     case "needs":
       return pinned.has("needs") ? pinTab("needs") : "home";
+    case "mac":
+      return pinned.has("machines") ? pinTab("machines") : "more";
     case "more":
     case "new":
       return "more";
@@ -113,7 +117,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const f = words.frame;
   const shellWords = shellWordsOf(f);
   const machines = useMachines(backend);
-  const { YourMac, pinnedTabs, start } = useMobileHost();
+  const { YourMac, pinnedTabs: hostPins, start, onSearch } = useMobileHost();
+  const { prefs } = usePrefs();
   const wide = useWide();
   const keyboard = useKeyboardInset();
   const now = useNow(clock);
@@ -140,7 +145,15 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const remote = (place && entries.find((e) => e.id === place.host)?.remote) || null;
   const view = remote?.view ?? null;
   const modal = !wide;
-  const pinnedIds = new Set((pinnedTabs ?? []).map((t) => t.id).filter((id) => Object.hasOwn(PINNABLE, id)));
+  const waitingCount = chats.filter((c) => c.row.state === "needs_you").length;
+  // The tabs pinned beside the three: the host's own list where it gives one, else what the person pinned on More, kept in the
+  // preferences store. Each is named in the frame's words.
+  const labelOf = (id: string): PinnedTab =>
+    id === "needs"
+      ? { id, label: f["phone.needsYou"], ...(waitingCount > 0 ? { badge: waitingCount } : {}) }
+      : { id, label: f["phone.yourMac"] };
+  const pinnedTabs: readonly PinnedTab[] = hostPins ?? prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id)).map(labelOf);
+  const pinnedIds = new Set(pinnedTabs.map((t) => t.id).filter((id) => Object.hasOwn(PINNABLE, id)));
 
   useBackOnline(machines, () => toasts.say(f["phone.backOnline"]));
 
@@ -285,6 +298,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
         ? f["phone.needsYou"]
         : page?.kind === "more"
           ? f["phone.more"]
+          : page?.kind === "mac"
+            ? f["phone.yourMac"]
           : page?.kind === "new"
             ? f["phone.newChat"]
             : page?.kind === "home"
@@ -311,6 +326,21 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {
+    // What exists now, and nothing that does not: Needs you (with its count) and Your Mac. A tile opens its page on top of More,
+    // so Back returns here.
+    const tiles: MoreTile[] = [
+      {
+        id: "needs",
+        title: f["phone.needsYou"],
+        hue: "arm",
+        icon: <NeedsIcon />,
+        ...(waitingCount > 0 ? { badge: waitingCount, name: fill(f["phone.needsYouCount"], { count: waitingCount }) } : {}),
+        open: () => go({ kind: "needs" }, true),
+      },
+      { id: "machines", title: f["phone.yourMac"], hue: "kit", icon: <MacIcon />, open: () => go({ kind: "mac" }, true) },
+    ];
+    content = <MoreHub words={moreWordsOf(f)} tiles={tiles} />;
+  } else if (page.kind === "mac") {
     content = <MorePage machines={machines} now={clock} />;
   } else if (page.kind === "new") {
     content = <NewPage m={m} machines={machines} done={() => go({ kind: "manut" })} />;
@@ -331,12 +361,16 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       back={back}
       menu={modal ? { open: menu, controls: drawerId, onOpen: () => setMenu(true) } : null}
       action={
-        canStart ? (
+        page?.kind === "more" ? (
+          <MoreAction words={moreWordsOf(f)} />
+        ) : canStart ? (
           <Button kind="icon" label={f["phone.newChat"]} className="ps-round" onClick={() => go({ kind: "new" })} testId="phone-new">
             <NewChatIcon />
           </Button>
         ) : null
       }
+      pill={page?.kind === "more" && onSearch ? <MorePill words={moreWordsOf(f)} /> : undefined}
+      pinned={pinnedTabs}
       practice={pill}
       notes={bar}
       keyboard={keyboard}
