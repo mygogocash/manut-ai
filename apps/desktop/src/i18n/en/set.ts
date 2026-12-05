@@ -93,4 +93,14 @@ export const set = {
   "set.alphaAskNo": "Stay on Stable",
   "set.shortcuts": "Shortcuts",
   "set.allBotsNav": "All members",
+  // The Settings window's list (item 326): its groups, with the shop's own, "set.shop", between them
+  "set.groupYou": "You",
+  "set.groupApp": "App",
+  // What a row says about its own saving (window/save.ts, DevRow.tsx): "Saved" is states.saved
+  "set.saving": "Saving",
+  "set.saveFailed": "Couldn’t save.",
+  "set.saveTry": "Try again.",
+  // the reason when a setting kept on this computer is not there when it is read back (window/save.ts, keptOrThrow)
+  "set.saveNotKept": "This computer would not keep it. Try again.",
+  "set.offlineValue": "Offline",
 };

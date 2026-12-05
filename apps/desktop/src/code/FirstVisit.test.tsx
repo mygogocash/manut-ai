@@ -507,10 +507,13 @@ describe("the first visit's buttons (item 307)", () => {
   it("has one primary, Next or Done, with the two Skips beside it as quiet buttons", () => {
     resetCodeVisit();
     const html = renderToString(<CodePreferences visit />);
-    // the kit writes its attributes in an order of its own, so each button is found by its test id first
-    const tag = (id: string) => html.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`))?.[0] ?? "";
-    expect(tag("code-visit-skip-all")).toContain("k-quiet");
-    expect(tag("code-visit-skip")).toContain("k-quiet");
-    expect(tag("code-visit-next")).toContain("k-primary");
+    // The footer is the kit's Button now (the card-by-card test above checks each step), so this one holds the rule that
+    // item 307 set: a card has exactly one primary, and it is Next, with both Skips quiet and placed before it.
+    expect(html.match(/k-primary/g) ?? []).toHaveLength(1);
+    expect(html).toMatch(/<button[^>]*data-testid="code-visit-next"[^>]*class="k-btn k-primary"/);
+    for (const id of ["code-visit-skip-all", "code-visit-skip"]) {
+      expect(html, id).toMatch(new RegExp(`<button[^>]*data-testid="${id}"[^>]*class="k-btn k-quiet"`));
+      expect(html.indexOf(`data-testid="${id}"`), id).toBeLessThan(html.indexOf('data-testid="code-visit-next"'));
+    }
   });
 });

@@ -92,4 +92,11 @@ export const set: Record<keyof typeof en, string> = {
   "set.alphaAskNo": "안정 버전 유지",
   "set.shortcuts": "단축키",
   "set.allBotsNav": "모든 팀원",
+  "set.groupYou": "나",
+  "set.groupApp": "앱",
+  "set.saving": "저장 중",
+  "set.saveFailed": "저장하지 못했습니다.",
+  "set.saveTry": "다시 시도해 주세요.",
+  "set.saveNotKept": "이 컴퓨터에 저장하지 못했습니다. 다시 시도해 주세요.",
+  "set.offlineValue": "오프라인",
 };
