@@ -1,5 +1,6 @@
-// The phone's frame as a person meets it (src/frame/PhoneFrame.tsx, item 330; machines.md, "Chat on the phone" and "Approve
-// on the phone"), over the pretend Mac and under the app's Watch and Answer floor: it opens on the chat that needs them, the
+// The phone's frame as a person meets it (packages/mobile-ui/src/frame/PhoneFrame.tsx, inside this app's host in
+// src/host.tsx; item 330; machines.md, "Chat on the phone" and "Approve on the phone"), over the pretend Mac and under the
+// app's Watch and Answer floor: it opens on the chat that needs them, the
 // approval is a sheet, closing it is never an answer, answering goes the card's one way, the drawer holds everything else.
 // Every request the page sends is recorded, so "answers nothing" and "answers once" are read from what left the phone.
 //
@@ -10,7 +11,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
 import { answerOnly } from "../src/answerOnly";
-import { PhoneFrame, SETTLE_MS } from "../src/frame/PhoneFrame";
+import { PhoneFrame, SETTLE_MS } from "../src/host";
 import { fill, phoneStrings, phoneWords } from "../src/strings";
 import { openDrawer } from "../src/tour";
 
