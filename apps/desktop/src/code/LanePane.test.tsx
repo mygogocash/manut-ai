@@ -20,6 +20,7 @@ import type { Need } from "./preview";
 import { diffKey, OPEN_FILES, setViewed } from "./viewedDiff";
 import { NOT_STARTED, SHOWN, type PreviewRun } from "./previewRun";
 import type { PreviewRecord } from "./previewStore";
+import { withoutTags } from "../withoutTags";
 
 // A diff scrolls itself into view when it opens, by an effect that no server render runs: the two hooks it uses are stood in for, a ref
 // whose element records the scroll and a layout effect that runs at once, so the pane can be seen not to scroll (it is not opened by a click).
@@ -117,7 +118,7 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 const byId = (p: LanePaneProps, id: string) => drawn(LanePaneView(p)).filter((e) => e.props["data-testid"] === id);
 const html = (p: LanePaneProps) => renderToString(createElement(LanePaneView, p));
 /** The text the pane says, once its markup is gone (the server's markers between two pieces of text too). */
-const words = (p: LanePaneProps) => html(p).replace(/<!-- -->/g, "").replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const words = (p: LanePaneProps) => withoutTags(html(p).replace(/<!-- -->/g, "")).replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
 beforeEach(() => scrolled.mockClear());
 afterEach(() => setLang("en"));
@@ -153,7 +154,7 @@ describe("the pane's four chips", () => {
       expect(out.slice(out.indexOf("<aside"), out.indexOf('role="group"'))).not.toContain("<button");
       for (const id of ["review", "review-start", "review-merge-start", "lane-step-button"]) expect(out, `${view} ${id}`).not.toContain(`data-testid="${id}"`);
       for (const b of drawn(LanePaneView(p)).filter((e) => e.type === "button")) {
-        const name = renderToString(b).replace(/<[^>]*>/g, " ");
+        const name = withoutTags(renderToString(b));
         expect(name, view).not.toMatch(/\b(commit|push|discard|merge)\b|put up for review/i);
       }
     }
@@ -462,7 +463,7 @@ describe("Preview", () => {
     expect(stop.props.disabled).toBeUndefined();
     // the kit's button holds both of its faces and shows the one that is not hidden: the verb, as the hand-built one said it
     const shown = drawn(stop.props.children as ReactNode).filter((e) => e.props.className === "k-face" && e.props["aria-hidden"] === undefined);
-    expect(shown.map((f) => renderToString(f).replace(/<[^>]*>/g, ""))).toEqual(["Stopping"]);
+    expect(shown.map((f) => withoutTags(renderToString(f), ""))).toEqual(["Stopping"]);
     press(p, "lane-preview-stop");
     expect(p.preview.onStop).not.toHaveBeenCalled();
     expect(byId(p, "lane-preview-start")).toHaveLength(0);
@@ -607,7 +608,7 @@ describe("Tests", () => {
     const many = Array.from({ length: 12 }, (_, i) => ` FAIL  a.test.ts > case ${i}`).join("\n");
     const p = tests(ran("vitest run", false, `${many}\n      Tests  12 failed (14)\n`));
     // the names the run is told by, not its output, which lists every one
-    const named = renderToString(byId(p, "lane-tests-names")[0]).replace(/<[^>]*>/g, " ");
+    const named = withoutTags(renderToString(byId(p, "lane-tests-names")[0]));
     expect(named).toContain("case 9");
     expect(named).not.toContain("case 10");
     expect(named).toContain("and 2 more");

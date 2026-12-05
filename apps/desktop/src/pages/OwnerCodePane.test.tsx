@@ -12,6 +12,7 @@ import { DICT, LANGS, setLang, t } from "../i18n";
 import { OWNER_CODE_LIFE_MS } from "../runtime/ownerCode";
 import { OwnerCodeView, type OwnerCodeViewProps } from "./OwnerCodePane";
 import type { OwnerCodeState } from "./ownerCode";
+import { withoutTags } from "../withoutTags";
 
 const NOW = Date.UTC(2026, 11, 3, 3, 0, 0);
 const MIN = 60_000;
@@ -30,8 +31,7 @@ const props = (over: Partial<OwnerCodeViewProps> = {}): OwnerCodeViewProps => ({
   ...over,
 });
 const words = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
+  withoutTags(html)
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")

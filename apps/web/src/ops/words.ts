@@ -528,6 +528,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "team.resumed": () => "resumed everyone",
   "team.member_added": (entry) => `added ${entry.subject.memberId ?? "a member"} to the team`,
   "team.member_removed": (entry) => `removed ${entry.subject.memberId ?? "a member"} from the team`,
+  "team.member_paused": (entry) => `paused ${entry.subject.memberId ?? "a member"}`,
+  "team.member_resumed": (entry) => `resumed ${entry.subject.memberId ?? "a member"}`,
   "template.applied": () => "set the workspace up from a template",
   "question.answered": () => "recorded the owner's answer to a first-week question",
   // The owner's people (docs/people.md). The log holds ids only, so a name comes from the people list when it has one.
@@ -820,6 +822,7 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   routine_paused: "The routine was paused.",
   team_paused: "Everyone was paused.",
   member_off: "Its team member was not on.",
+  member_paused: "Its team member was paused.",
   // A shop its owner made does no work, and spends nothing on the model, until an operator counts it in (Count it).
   not_counted_in: "The workspace's owner made it, and it is not counted in yet.",
   routines_off: "Routines were switched off.",

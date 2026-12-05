@@ -14,7 +14,7 @@ import type { AppStrings } from "./strings";
 export type Tone = "ok" | "info" | "warn" | "err";
 
 /// The words a request shows: its tag, what approving it does, and its exact words with what they are.
-function askParts(s: AppStrings, ask: Ask): { tag: string; consequence: string; label: string | null; words: string } {
+export function askParts(s: AppStrings, ask: Ask): { tag: string; consequence: string; label: string | null; words: string } {
   const request = ask.approval.record.request;
   const kind = isUnknown(request.kind) ? request.kind.raw : request.kind;
   const detail = detailOf(request);

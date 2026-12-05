@@ -186,7 +186,7 @@
 /* With the keyboard up, the bar tucks away and the pill docks just above the keyboard (model.ts DOCK_GAP_PX). The page
    already ends where the keyboard begins (frame.css `.pf-main` takes --pf-kb at its foot). */
 .pf-shell[data-kb] .ps-pill {
-  padding-bottom: var(--ps-dock);
+  padding-bottom: calc(var(--ps-dock) + max(0px, env(safe-area-inset-bottom, 0px) - var(--pf-kb, 0px)));
 }
 .ps-tabs {
   flex: none;
@@ -199,11 +199,18 @@
 }
 .ps-tab-list {
   display: flex;
+  /* The row never outgrows the bar: with two pins and a long label, or on a tablet's half-width column, the tabs give way
+     (their labels shrink, below) instead of centring past both edges. */
+  min-width: 0;
   /* The list never grows past the bar, so with pinned tabs beside the three roots a label truncates (its own ellipsis) and
      all five tabs stay on screen at 360px; a flex item would otherwise keep its content's width. */
   box-sizing: border-box;
   max-width: 100%;
   gap: 4px;
+  /* The list may be no wider than the bar and may shrink, so two long pinned labels ellipsize instead of pushing a tab off
+     a 375 point screen. Five tabs at 56 points still fit. */
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   padding: 4px;
   list-style: none;
@@ -226,7 +233,7 @@
   /* 56 points when there is room, never under 44: labels truncate inside the floor, and five tabs of 44 fit 360px. */
   min-width: 44px;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 8px;
   border-radius: var(--rad-pill);
   color: var(--mut);
   font-size: var(--fs-12-5);

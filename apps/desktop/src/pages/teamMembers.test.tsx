@@ -11,9 +11,10 @@ import type { TeamState } from "../runtime/mission";
 import { createStore } from "../state/store";
 import { PAUSE_START } from "./pause";
 import { TeamView, type TeamAddProps, type TeamPauseProps, type TeamRosterProps, type TeamRow } from "./TeamPage";
+import { withoutTags } from "../withoutTags";
 
 const noop = () => {};
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
 /** Every element the view itself draws, without running the components it nests (those may hold hooks). */
 function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {

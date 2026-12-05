@@ -13,8 +13,9 @@ import { ArtifactsPage, ArtifactsView, gate, type ArtifactsViewProps } from "./A
 import { blockedReason, ownSkills, planFromFile, planFromReads, sizeText } from "./artifacts";
 import { FileReview } from "../runtime/fileReview";
 import type { ReadSkill, SkillsPlan } from "../runtime/skillBundle";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const NOW = Date.UTC(2026, 10, 25, 5);
 const LINK: ArtifactLink = { id: "art-1", title: "Menu", kind: "html", bytes: 2560, createdAt: NOW / 1000 - 3600, url: "https://links.example/a/s.k" };
 const PLAN: SharePlan = { shop: "pilot:shop-a", title: "Opening hours", kind: "markdown", text: "# Open every day", bytes: 16 };

@@ -7,8 +7,9 @@
 // is the page's dash), a cost no run reported is no cost, a customer the API names only by a LINE id is not listed as a
 // recipient, and an activity log with no fixed span says none (`keptMonths: null`). Words come from the dictionaries.
 //
-// The team's state is `GET /v1/routines`' team, which apps/api's Pause everyone changes: it holds the team's routines and
-// nothing else (`holds: "routines"`), so the jobs running now go on running, and the page says so.
+// The team's state is `GET /v1/routines`' team, which apps/api's Pause everyone changes. Before item 239 it held the team's
+// routines and nothing else (`holds: "routines"`), so the jobs running now went on running, and the page said so. Since,
+// the API says its pause stops a running job at its next safe point (`jobs: "safe_point"`, `holds: "jobs"`).
 import { t } from "../../i18n";
 import type { ActivityEvent, ActivityKind, Job, JobRow, JobStage, JobStep, TeamState, TraceStep } from "../mission";
 import { isAsk } from "./approvals";
@@ -133,7 +134,8 @@ function traceStep(a: ShopAttempt, nowMs: number): TraceStep {
     ms: a.claimedAt !== null && end !== null && end >= a.claimedAt ? end - a.claimedAt : -1,
     costSatang: a.costSatang,
     tokens: a.tokens,
-    result: live ? "running" : a.outcome === "done" ? "pass" : a.outcome === "failed" || a.status === "active" ? "fail" : null,
+    // A run a stop ended is neither a pass nor a fail, and is said as such, so the canvas never ticks it as done.
+    result: live ? "running" : a.outcome === "done" ? "pass" : a.outcome === "failed" || a.status === "active" ? "fail" : a.outcome === "cancelled" ? "stopped" : null,
   };
 }
 
@@ -155,6 +157,7 @@ export function jobOf(s: ShopSnapshot, id: string): Job | null {
     costSatang: task.attempts.reduce((n, a) => n + (a.costSatang ?? 0), 0),
     tookSeconds: live || !spans.length || spans.includes(null) ? null : Math.round(spans.reduce<number>((n, x) => n + (x ?? 0), 0) / 1000),
     trace: task.attempts.map((a) => traceStep(a, s.readAt)),
+    ...(task.draft?.text ? { draft: task.draft.text } : {}),
   };
 }
 
@@ -272,17 +275,24 @@ export function activityOf(s: ShopSnapshot): ActivityEvent[] {
 /** The team's state (`team.state`) for a shop the person owns, or null for a read with no team (the signed-in tenant, a
  *  shop they help at). Pause everyone holds every member the shop has on and their routines; the routines that would skip
  *  their runs are the ones switched on; the jobs running now are the ones that go on running, since the API's pause does
- *  not stop them (`holds: "routines"`). */
+ *  not stop them (`holds: "routines"`). An API whose team says `jobs: "safe_point"` (item 239) stops each at its next safe
+ *  point (`holds: "jobs"`), except a job whose request waits for the owner, which is marked waiting and keeps waiting. */
 export function teamStateOf(s: ShopSnapshot): TeamState | null {
   if (!s.team) return null;
+  const stops = s.team.stopsJobs === true;
+  const waiting = waitingTasks(s);
   return {
     paused: s.team.paused,
     since: s.team.since === null ? null : sec(s.team.since),
     members: [...s.team.members],
     routines: (s.routines ?? []).filter((r) => !r.paused).length,
-    running: s.tasks.filter((task) => taskRunning(task, s.readAt)).map((task) => ({ id: task.id, title: titleOf(task), bot: memberOf(task), out: null })),
-    holds: "routines",
+    running: s.tasks
+      .filter((task) => taskRunning(task, s.readAt))
+      .map((task) => ({ id: task.id, title: titleOf(task), bot: memberOf(task), out: null, ...(stops && waiting.has(task.id) ? { waiting: true } : {}) })),
+    holds: stops ? "jobs" : "routines",
     // The members the owner can still add from their templates (item 237e), in the roster's order.
     templates: ROSTER_ORDER.filter((m) => !s.team!.members.includes(m)),
+    // Who the owner paused alone, in seconds as `since` is. Always present here, empty when nobody is: the API pauses one member.
+    pausedMembers: Object.fromEntries(Object.entries(s.team.pausedMembers ?? {}).map(([m, at]) => [m, sec(at)])),
   };
 }

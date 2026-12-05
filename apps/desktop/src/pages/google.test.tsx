@@ -29,6 +29,7 @@ import {
 } from "./google";
 import { GooglePane, type GoogleProps } from "./GooglePane";
 import { LOADING } from "./load";
+import { withoutTags } from "../withoutTags";
 
 /** 24 November 2026, 10:00 on this computer's clock; October 2026 and before have ended. */
 const NOW = new Date(2026, 10, 24, 10, 0).getTime();
@@ -64,8 +65,7 @@ const props = (over: Partial<GoogleProps> = {}): GoogleProps => ({
 });
 const ui = (over: Partial<GoogleUi> = {}): GoogleUi => ({ ...GOOGLE_START, ...over });
 const words = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
+  withoutTags(html)
     .replace(/&#x27;/g, "'")
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&")

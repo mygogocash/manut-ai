@@ -32,8 +32,10 @@ export const BOT_SEED: readonly BotSeed[] = [
 export const PROVIDERS: readonly ModelProvider[] = [{ slug: DEMO_PROVIDER, name: "Demo runtime", models: ["demo-standard", "demo-careful"] }];
 export const REASONING_LEVELS: readonly string[] = ["none", "low", "medium", "high"];
 
-/** [role, text, seconds ago]. Kept short: the point is that a chat opens with something in it. */
-export type HistorySeed = readonly ["user" | "assistant", string, number];
+/** [role, text, seconds ago], and for an answer about one of the team's jobs the job it is about (item 325): its card opens the
+ *  job's steps, or with `draft` the draft it wrote, in the canvas beside the chat. Kept short: the point is that a chat opens
+ *  with something in it. */
+export type HistorySeed = readonly ["user" | "assistant", string, number, { id: string; draft: boolean }?];
 
 export const HISTORY_SEED: Readonly<Record<string, readonly HistorySeed[]>> = {
   // Buddy's welcome is in the person's language and says how Buddy answers (`buddy.hello`, host.ts): Buddy answers
@@ -41,9 +43,11 @@ export const HISTORY_SEED: Readonly<Record<string, readonly HistorySeed[]>> = {
   buddy: [],
   nam: [
     ["user", "Did any client ask about their project today?", 2 * 3600],
-    ["assistant", "Three clients did. I drafted a reply for each and I am waiting for you before anything is sent.", 2 * 3600 - 30],
+    ["assistant", "Three clients did. I drafted a reply for each and I am waiting for you before anything is sent.", 2 * 3600 - 30, { id: "weekend-replies", draft: false }],
   ],
   pim: [
+    ["user", "Write a teaser for the spring launch on Instagram.", 18 * 3600 + 60],
+    ["assistant", "I wrote the spring launch teaser. Nothing is posted until you approve it in Needs you.", 18 * 3600, { id: "teaser-post", draft: true }],
     ["user", "Draft a post about our new portfolio.", 5 * 3600],
     ["assistant", "Here is a first draft:\n\n> Our spring portfolio is live. Take a look at the new work this week.\n\nI will not post it until you say so.", 5 * 3600 - 40],
   ],
@@ -120,6 +124,8 @@ export interface JobSeed {
   costSatang: number;
   tookSeconds: number | null;
   trace: readonly TraceStep[];
+  /** the words the member wrote for the owner to read, when the job drafted something (`Job.draft`) */
+  draft?: string;
 }
 
 const step = (tool: string, found: string, ms: number, more: Partial<Omit<TraceStep, "tool" | "found" | "ms">> = {}): TraceStep => ({
@@ -233,6 +239,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     costSatang: 28,
     tookSeconds: 11,
     trace: [step("draft_post", "demo-standard, 588 tokens", 11_000, { costSatang: 28, tokens: 588 })],
+    draft: "The spring portfolio is almost here. Join the list to see it first.",
   },
   {
     id: "order-status",

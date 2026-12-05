@@ -9,11 +9,11 @@ import { EMPTY_SHOP, type ShopProfile } from "./shop";
 import type { FlowState, Making, Screen } from "./flow";
 import { Onboarding, OnboardingView } from "./Onboarding";
 import { HomePage } from "../pages/HomePage";
+import { withoutTags } from "../withoutTags";
 
 /** The text a person would read: tags and attribute values removed, entities decoded where tests compare them. */
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
@@ -72,7 +72,7 @@ describe("Welcome", () => {
   it("leaves Practice out where the app runs a Connected API, and puts the button to go on in the Connected card", () => {
     const html = draw("welcome", { connected: true });
     expect(html).not.toContain('data-testid="frun-way-practice"');
-    expect(words(html)).not.toContain("A sample workspace to try the app");
+    expect(words(html)).not.toContain("A sample workspace");
     // the one way in has the one button, inside its card
     expect(html).toMatch(/data-testid="frun-way-connected">.*data-testid="frun-continue".*<\/section>/s);
     expect(count(html, 'data-testid="frun-continue"')).toBe(1);
