@@ -23,6 +23,8 @@ pub fn run() {
         .plugin(tauri_plugin_manut_vault::init())
         .plugin(tauri_plugin_manut_push::init())
         .plugin(tauri_plugin_manut_prefs::init())
+        .plugin(tauri_plugin_manut_haptics::init())
+        .plugin(tauri_plugin_manut_scanner::init())
         .plugin(tauri_plugin_manut_api::init());
     #[cfg(feature = "spike")]
     let builder = builder.invoke_handler(tauri::generate_handler![spike_report]);
@@ -46,6 +48,34 @@ mod tests {
         assert!(capability.contains("\"manut-prefs:default\""));
         let config = include_str!("../tauri.conf.json");
         assert!(config.contains("\"incognito\": true"));
+    }
+
+    #[test]
+    fn registers_the_haptics_and_scanner_plugins_beside_the_others() {
+        assert_eq!(tauri_plugin_manut_haptics::init::<tauri::Wry>().name(), "manut-haptics");
+        assert_eq!(tauri_plugin_manut_scanner::init::<tauri::Wry>().name(), "manut-scanner");
+    }
+
+    #[test]
+    fn the_default_capability_allows_both_and_the_camera_is_described_for_pairing() {
+        let capability = include_str!("../capabilities/default.json");
+        assert!(capability.contains("\"manut-haptics:default\""));
+        assert!(capability.contains("\"manut-scanner:default\""));
+        // The camera's reason is shown to the person once, when `scan` first asks; iOS refuses to ask without it.
+        for plist in [include_str!("../gen/apple/manut-phone_iOS/Info.plist"), include_str!("../gen/apple/project.yml")] {
+            assert!(plist.contains("NSCameraUsageDescription"));
+            assert!(plist.contains("pair this phone"));
+        }
+    }
+
+    #[test]
+    fn the_scanner_permission_opens_only_the_reader_and_its_dismissal() {
+        let default = include_str!("../scanner/permissions/default.toml");
+        assert!(default.contains("\"allow-scan\"") && default.contains("\"allow-dismiss\""));
+        let haptics = include_str!("../haptics/permissions/default.toml");
+        for name in ["impact", "notification", "selection"] {
+            assert!(haptics.contains(&format!("\"allow-{name}\"")));
+        }
     }
 
     #[test]
