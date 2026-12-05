@@ -12,6 +12,7 @@ import { LOADING } from "./load";
 import { PEOPLE_START, refusalText, type PeopleUi } from "./people";
 import type { PeopleProps } from "./PeoplePane";
 import { InviteCard, PeopleSection } from "./TeamPeople";
+import { withoutTags } from "../withoutTags";
 
 /** Tuesday 24 November 2026, 10:00 on this computer's clock. */
 const NOW = new Date(2026, 10, 24, 10, 0).getTime();
@@ -45,7 +46,7 @@ const props = (over: Partial<PeopleProps> = {}): PeopleProps => ({
 });
 const ui = (over: Partial<PeopleUi>): PeopleUi => ({ ...PEOPLE_START, ...over });
 const draw = (p: PeopleProps, online = true) => renderToString(<PeopleSection p={p} online={online} />);
-const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 /** The opening tag of the element with this test id, as the string render wrote it. */
 const tag = (html: string, id: string) => html.match(new RegExp(`<[^>]*data-testid="${id}"[^>]*>`))?.[0] ?? "";
 const count = (html: string, id: string) => html.split(`data-testid="${id}"`).length - 1;

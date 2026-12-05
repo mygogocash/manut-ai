@@ -44,12 +44,12 @@ test.describe("on a fresh install, which runs Practice", () => {
     await expect(page.getByTestId("dev-email")).toHaveCount(0);
     await expect(first).not.toContainText("Signing in comes later");
 
-    // Practice's button goes on to About you, and stays where it was: the one button, inside Practice's card
+    // Practice's button goes on to the name, and stays where it was: the one button, inside Practice's card
     await expect(practiceCard(page).getByTestId("frun-continue")).toHaveText("Continue on this computer");
     await expect(page.getByTestId("frun-continue")).toHaveCount(1);
     await expect(practiceCard(page)).toContainText("Everything you set up here stays on this computer.");
     await practiceCard(page).getByTestId("frun-continue").click();
-    await expect(first).toHaveAttribute("data-screen", "about");
+    await expect(first).toHaveAttribute("data-screen", "name");
     expect(requests).toEqual([]);
   });
 
@@ -92,7 +92,7 @@ test.describe("in Settings › General, in Practice", () => {
     await expect(group.getByTestId("signin-noapi")).toContainText("To work on your real account, choose Connected in Settings › Developer.");
     // not Developer's pretend sign-in, which would sign an owner in to nothing
     await expect(page.getByTestId("dev-email")).toHaveCount(0);
-    // the group is under About you and above the account
+    // the group is under Your workspace and above the account
     const at = async (id: string) => (await page.getByTestId(id).boundingBox())!.y;
     expect(await at("set-shop")).toBeLessThan(await at("set-signin"));
     expect(await at("set-signin")).toBeLessThan(await at("account-group"));
@@ -156,9 +156,9 @@ test.describe("where the app runs Connected, over an API that has signing in by 
       expect(await sentToSignIn(page)).toEqual([{ path: "/v1/auth/email/code", body: { email: "fon@example.com" } }]);
       expect(await fits(page)).toBe(true);
 
-      // not signed in, the person can still set up About you and sign in later, in Settings › General
+      // not signed in, the person can still name the workspace and sign in later, in Settings › General
       await connectedCard(page).getByTestId("frun-continue").click();
-      await expect(page.getByTestId("first-run")).toHaveAttribute("data-screen", "about");
+      await expect(page.getByTestId("first-run")).toHaveAttribute("data-screen", "name");
     });
 
     for (const [name, scheme, width] of [["light", "light", 1280], ["dark", "dark", 1280], ["narrow", "light", 900]] as const) {

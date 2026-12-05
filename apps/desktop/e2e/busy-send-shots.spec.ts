@@ -5,8 +5,9 @@ import { expect, test } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatOpen } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const DIR = process.env.BUSY_SEND_SHOTS || "";
 const TAG = process.env.BUSY_SEND_TAG || "after";
 

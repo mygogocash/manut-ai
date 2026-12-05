@@ -26,6 +26,7 @@ import {
   signedOutNotice,
   type SignInPanelViewProps,
 } from "./SignInPanel";
+import { withoutTags } from "../withoutTags";
 
 // What the app runs, as this file says it: the API it started on, its session, and the kind of runtime. Everything else of
 // both modules is real, so the panel still draws the real EmailSignIn and the real rows.
@@ -44,7 +45,7 @@ const ORIGIN = "https://api.example.com";
 const SIGNED_OUT: SignInState = { kind: "signed_out" };
 const SIGNED_IN: SignInState = { kind: "signed_in", tenant: "email:3f2a91", signedInAt: 0 };
 const noop = () => {};
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 /** The sign-in by email's form, whole, as it is drawn wherever it is. */
 const form = (html: string) => /<form class="dev-mail".*?<\/form>/s.exec(html)?.[0];
 /** The rows of a group, each from its opening tag to the next row's. */
@@ -58,9 +59,9 @@ function find(node: ReactNode, type: unknown): ReactElement<Record<string, unkno
   return [...(el.type === type ? [el] : []), ...find(el.props.children as ReactNode, type)];
 }
 
-const WELCOME: FlowState = { screen: "welcome", draft: EMPTY_SHOP, problems: [] };
+const WELCOME: FlowState = { screen: "welcome", draft: EMPTY_SHOP, problems: [], making: null };
 const welcome = (connected: boolean) =>
-  renderToString(<OnboardingView flow={WELCOME} lang="en" connected={connected} onEvent={noop} onLang={noop} onEnd={noop} />);
+  renderToString(<OnboardingView flow={WELCOME} lang="en" connected={connected} onEvent={noop} onLang={noop} onMake={noop} />);
 
 const view = (over: Partial<SignInPanelViewProps> = {}): SignInPanelViewProps => ({
   signIn: null,
@@ -323,7 +324,7 @@ describe("the one sign-in", () => {
 
 describe("on the app's store", () => {
   // Settings loads every one of its pages' modules, which takes a few seconds on a cold run.
-  it("puts the group in General between About you and the account, leaves the pretend sign-in to Developer, and keeps Welcome's Practice card", { timeout: 30_000 }, async () => {
+  it("puts the group in General between Your workspace and the account, leaves the pretend sign-in to Developer, and keeps Welcome's Practice card", { timeout: 30_000 }, async () => {
     const { getStore } = await import("../state/store");
     const { default: Settings } = await import("./Settings.slot");
     await getStore().actions.init();
