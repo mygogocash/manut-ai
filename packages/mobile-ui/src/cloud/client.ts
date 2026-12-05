@@ -96,6 +96,8 @@ export interface CloudClient {
   /** `POST /v1/web/sign-out` with `{}`, then the transport forgets the device's session. Nothing is forgotten when the API
    *  could not be reached: the person is told, and stays signed in, as on the web. */
   signOut(): Promise<CloudResult<true>>;
+  /** True only when the transport says its jar holds no session. */
+  jarEmpty(): Promise<boolean>;
   /** `GET /v1/web/approvals?shop=&state=`: any answer with a JSON body, as it came. */
   approvals(workspace: string, state: "open" | "recent"): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/approvals/{requestId}/decision` with exactly `{ shop, optionId, seenRevision }`: as `approvals`. */
@@ -206,6 +208,15 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         return ok({ signedIn: false, emailSignIn: reply.body.emailSignIn !== false });
       }
       return no(good(reply.status) ? { kind: "failed" } : refusalOf(reply));
+    },
+
+    /** True only when the transport says its jar holds no session; not knowing is false. */
+    jarEmpty: async () => {
+      try {
+        return transport.mayHaveSession ? !(await transport.mayHaveSession()) : false;
+      } catch {
+        return false;
+      }
     },
 
     signOut: async () => {

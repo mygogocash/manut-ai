@@ -92,6 +92,8 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
   // A check that answers after the card has gone, or after a newer one began, changes nothing.
   const seq = useRef(0);
   const live = useRef(true);
+  // Whether the code now asked for has already been typed in full once. After that, a correction is sent only by Sign in.
+  const hadFull = useRef(false);
 
   useEffect(() => {
     live.current = true;
@@ -162,6 +164,7 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
         return;
       }
       setCode("");
+      hadFull.current = false;
       setCodeError(null);
       setNotice(null);
       startWait(sent.value.resendIn);
@@ -187,6 +190,7 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
       }
       // A new code replaces the one before, so the box empties and the old answer goes with it.
       setCode("");
+      hadFull.current = false;
       setCodeError(null);
       setNotice(w.newCodeSent);
       startWait(sent.value.resendIn);
@@ -218,7 +222,8 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
    *  is changed waits for Sign in, so fixing one digit never spends a try by surprise. */
   function typeCode(text: string): void {
     const next = codeFrom(text);
-    const completed = next.length === CODE_LENGTH && code.length !== CODE_LENGTH;
+    const completed = next.length === CODE_LENGTH && code.length !== CODE_LENGTH && !hadFull.current;
+    if (next.length === CODE_LENGTH) hadFull.current = true;
     setCode(next);
     if (next !== code) setCodeError((current) => (current?.ended ? current : null));
     if (completed && !codeError?.ended) void signIn(next);
@@ -258,6 +263,12 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
       const result = await client.signOut();
       if (!live.current) return;
       if (!result.ok) {
+        // A connection that dropped after the server's answer can have emptied the jar already, so the card is made to match
+        // the jar and not left offering Sign out for a session that is gone.
+        if (offline(result.refusal) && (await client.jarEmpty()) && live.current) {
+          setPhase({ name: "out" });
+          return;
+        }
         setSignOutError(offline(result.refusal) ? w.signOutOffline : w.signOutFailed);
         return;
       }
@@ -371,7 +382,7 @@ function AccountCard({ client, w, clock }: { client: CloudClient; w: CloudWords;
         <form noValidate onSubmit={submitCode} className="pf-cloud-form" data-testid="cloud-code">
           <p>{w.codeSentTo(phase.sentTo)}</p>
           {a.notice ? (
-            <Banner tone="info" testId="cloud-notice">
+            <Banner tone="info" say={a.notice} testId="cloud-notice">
               {a.notice}
             </Banner>
           ) : null}

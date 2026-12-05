@@ -116,6 +116,8 @@ describe("the cloud account card", () => {
     answer = { status: 401, body: { error: "code_ended" } };
     fireEvent.change(screen.getByLabelText(w.codeLabel), { target: { value: "11111" } });
     fireEvent.change(screen.getByLabelText(w.codeLabel), { target: { value: "111111" } });
+    // The box was full before, so the correction waits for Sign in.
+    fireEvent.click(screen.getByRole("button", { name: w.confirm }));
     expect(await screen.findByText(w.codeEnded)).toBeTruthy();
     // An ended code is not tried again: the one button asks for a new code.
     expect(screen.queryByRole("button", { name: w.confirm })).toBeNull();
@@ -183,6 +185,36 @@ describe("the cloud account card", () => {
     expect(await screen.findByText(w.signOutOffline)).toBeTruthy();
     expect(screen.getByTestId("cloud-workspaces")).toBeTruthy();
     expect(c.jar.cleared).toBe(0);
+  });
+
+  it("shows signed out when a dropped sign-out already emptied the jar", async () => {
+    const c = cloud({ "/v1/web/shops": () => ({ status: 200, body: WORKSPACES }), "/v1/web/sign-out": () => ({ error: "offline" }) }, true);
+    const send = c.transport.send;
+    c.transport.send = async (request) => {
+      const reply = await send(request);
+      if (request.path === "/v1/web/sign-out") c.jar.signedIn = false;
+      return reply;
+    };
+    show(c.transport);
+    await screen.findByTestId("cloud-workspaces");
+    fireEvent.click(screen.getByRole("button", { name: w.signOut }));
+    expect(await screen.findByRole("button", { name: w.start })).toBeTruthy();
+    expect(screen.queryByTestId("cloud-workspaces")).toBeNull();
+  });
+
+  it("does not send a corrected code by itself once the code had been typed in full", async () => {
+    const c = cloud({ "/v1/auth/email/code": sendCodeOk, "/v1/web/sign-in": () => ({ status: 401, body: { error: "wrong_code", triesLeft: 2 } }) });
+    show(c.transport);
+    await toCode();
+    const box = screen.getByLabelText(w.codeLabel);
+    fireEvent.change(box, { target: { value: "123456" } });
+    expect(await screen.findByText(w.wrongCode(2))).toBeTruthy();
+    fireEvent.change(box, { target: { value: "12345" } });
+    fireEvent.change(box, { target: { value: "123457" } });
+    await act(async () => {});
+    expect(c.sent.filter((r) => r.path === "/v1/web/sign-in")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: w.confirm }));
+    await waitFor(() => expect(c.sent.filter((r) => r.path === "/v1/web/sign-in")).toHaveLength(2));
   });
 
   it("says when the cloud could not be read, and reads it again on Try again", async () => {
