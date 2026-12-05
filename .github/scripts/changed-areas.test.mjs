@@ -74,6 +74,20 @@ describe("what a changed file needs", () => {
     }
   });
 
+  it("runs the phone's and the web's jobs for the shared mobile views, and none of the desktop's (item 335b)", () => {
+    for (const path of ["packages/mobile-ui/src/frame/PhoneFrame.tsx", "packages/mobile-ui/src/frame/frame.css",
+      "packages/mobile-ui/test/boundaries.test.ts", "packages/mobile-ui/package.json"]) {
+      assert.deepEqual(on(areasOf([path])), ["api", "packages", "phones", "typecheck", "web"], path);
+    }
+    // A package the desktop imports still runs the desktop's jobs, beside the mobile views or alone.
+    for (const path of ["packages/ui-kit/src/marks.tsx", "packages/format/src/index.ts", "packages/machine-client/src/remote.ts"]) {
+      assert.deepEqual(on(areasOf([path])), ["api", "desktop", "e2e", "packages", "phones", "typecheck", "web"], path);
+      assert.deepEqual(on(areasOf(["packages/mobile-ui/src/index.ts", path])), ["api", "desktop", "e2e", "packages", "phones", "typecheck", "web"], path);
+    }
+    // A name that only starts like it is another package.
+    assert.deepEqual(on(areasOf(["packages/mobile-ui-extra/src/index.ts"])), ["api", "desktop", "e2e", "packages", "phones", "typecheck", "web"]);
+  });
+
   it("runs the two jobs whose tests read the docs for a change of words, and nothing heavy", () => {
     for (const path of ["docs/handoff.md", "docs/plan.md", "README.md", "CLAUDE.md", "apps/desktop/README.md", "apps/api/NOTES.md"]) {
       assert.deepEqual(on(areasOf([path])), ["api", "desktop"], path);

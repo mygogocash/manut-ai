@@ -36,7 +36,7 @@ describe("the key sheet", () => {
     // every action the app registers, by its words and its keys
     expect(html).toContain("Command palette: go anywhere, do anything");
     expect(html).toContain("<kbd class=\"kcap ks-k\">⌘K</kbd>");
-    expect(html).toContain("<kbd class=\"kcap ks-k\">⌘N</kbd><kbd class=\"kcap ks-k\">⌘T</kbd>");
+    expect(html).toContain("<kbd class=\"kcap ks-k\">⌘N</kbd><kbd class=\"kcap ks-k\">⇧⌘O</kbd>");
     expect(html).toContain("Show every shortcut");
     expect(html).toContain("<kbd class=\"kcap ks-k\">⌘/</kbd>");
   });

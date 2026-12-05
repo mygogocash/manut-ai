@@ -1,0 +1,56 @@
+// What the shared mobile views need from the platform they run on (item 335b, Gate G3 in
+// docs/decisions/2026-12-05-mobile-redesign.md): one interface, handed down through a React context, so the views in this
+// package never import an app. The iPhone app gives its own (apps/phone/src/host.tsx); tests give a stand-in.
+//
+// It holds only what the moved views use today. Item 335c adds the preferences store, and later items voice and haptics,
+// each as a field of its own when it is built.
+import type { Machines } from "@manut/machine-client";
+import { createContext, useContext, type ComponentType, type ReactNode } from "react";
+import type { PinnedTab } from "./shell/model";
+
+/** What the frame hands the host's Your Mac page. */
+export interface YourMacProps {
+  /** The frame's one list of Macs, so the page opens no second session to a Mac. */
+  machines: Machines;
+  /** Whether a paired Mac lists its chats on the page. The phone's More page leaves them out, since the drawer has them. */
+  chats?: boolean;
+  /** The clock, in milliseconds. */
+  now: () => number;
+}
+
+/** Where the shell opens instead of where it would by itself (item 336): a chat, with its waiting approval up as a sheet, as a
+ *  tap on a notification or the Live Activity asks (apps/phone/src/nativePush.ts). `host` is the Mac's id in `Machines`. A
+ *  chat on a Mac the phone no longer holds is not opened, and the shell opens as it would have. */
+export interface ShellStart {
+  readonly host: string;
+  readonly chat: string;
+}
+
+export interface MobileHost {
+  /** The Your Mac page: pairing with a Mac, the Macs paired, and each one's controls. It is the web app's own tab
+   *  (apps/web/src/app/mac/MacTab.tsx), which the host draws with its own words, backend and Practice mode, since its
+   *  pairing, passkeys, camera and terminal are each the platform's. The frame shows it before any Mac is paired and on
+   *  its More page. */
+  YourMac: ComponentType<YourMacProps>;
+  /** The tabs the person pinned beside Home, Manut and More, at most two (Gate G2). None by default: item 335c's store
+   *  keeps them and item 339's long-press sets them. */
+  pinnedTabs?: readonly PinnedTab[];
+  /** One starting place, read when the shell first opens (a notification's tap). */
+  start?: ShellStart;
+  /** The person's own name, where the host knows it, for Home's greeting (item 337). Never guessed: left out, Home greets
+   *  without a name. The phone app knows none yet (a Mac pairing names the Mac, not the person). */
+  userName?: string;
+}
+
+const HostContext = createContext<MobileHost | null>(null);
+
+export function MobileHostProvider({ host, children }: { host: MobileHost; children: ReactNode }) {
+  return <HostContext.Provider value={host}>{children}</HostContext.Provider>;
+}
+
+/** The host the views run in. A view drawn with none is a mistake in the host, said at once rather than drawn half. */
+export function useMobileHost(): MobileHost {
+  const host = useContext(HostContext);
+  if (!host) throw new Error("A @manut/mobile-ui view was drawn outside MobileHostProvider");
+  return host;
+}
