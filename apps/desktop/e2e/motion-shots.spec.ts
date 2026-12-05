@@ -11,8 +11,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
 import { chatOpen, openSettings } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const DIR = process.env.MOTION_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {

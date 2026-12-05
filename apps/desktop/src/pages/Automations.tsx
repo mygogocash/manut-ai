@@ -16,7 +16,7 @@ import { FORM_START, formProblem, ROUTINES_START, routineCallsFor, routineDo, ro
 import { RunOnce } from "./RunOnce";
 import { holdImeEnter } from "../lib/ime";
 import { Avatar, PlusIcon, SourceIcon } from "../ui";
-import { Seg } from "../chat/model/Seg";
+import { Modes } from "../ui/Modes";
 import { AskBox, BotChip, errorLine, PageHead, Toggle, atWords, dateWords, nextWords, toSec } from "./kit";
 import { scheduleWords } from "./schedule";
 import { isBrief, PLATFORM_NAME, reasonWords, scheduleLine, watchOf, watchSentence, whereOf, WATCH_EVERY, type WatchInfo } from "./watch";
@@ -603,8 +603,7 @@ function NewForm({ bots, initial, onDone }: { bots: Bot[]; initial?: string; onD
       </label>
       <div className="au-f">
         <span>{t("auto.form.deliver")}</span>
-        <Seg
-          small
+        <Modes
           label={t("auto.form.deliver")}
           value={deliver}
           onChange={(v) => setDeliver(v as "chat" | "none")}
@@ -697,8 +696,7 @@ function NewWatchForm({ bots, initial, onDone }: { bots: Bot[]; initial?: string
       </label>
       <div className="au-f">
         <span>{t("watch.form.platform")}</span>
-        <Seg
-          small
+        <Modes
           label={t("watch.form.platform")}
           value={platform}
           onChange={(v) => setPlatform(v as "slack" | "discord")}
@@ -719,8 +717,7 @@ function NewWatchForm({ bots, initial, onDone }: { bots: Bot[]; initial?: string
       </label>
       <div className="au-f">
         <span>{t("watch.form.every")}</span>
-        <Seg
-          small
+        <Modes
           label={t("watch.form.every")}
           value={String(every)}
           onChange={(v) => setEvery(Number(v))}

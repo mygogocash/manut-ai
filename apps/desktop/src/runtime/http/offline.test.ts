@@ -444,8 +444,9 @@ describe("Practice", () => {
     vi.useRealTimers();
     await vi.dynamicImportSettled();
     await new Promise((resolve) => setTimeout(resolve, 30));
-    // the one thing the shell is asked is which coding agents this computer has, for Buddy to answer through (buddy.ts)
-    expect(shell.calls.filter((c) => c.cmd !== "sessions_agents")).toEqual([]);
+    // the one thing the shell is asked is which coding agents this computer has, for Buddy to answer through (buddy.ts), and which
+    // own AI key is saved, for Manut to choose its road (ownKey.ts, item 304)
+    expect(shell.calls.filter((c) => c.cmd !== "sessions_agents" && c.cmd !== "own_key_status")).toEqual([]);
     expect(store.calls).toEqual([]);
     expect(store.files.size).toBe(1);
   });
@@ -472,8 +473,9 @@ describe("through the desktop shell", () => {
     // Settings moved the saved choice to Practice: this page runs on, reading as before, but keeps nothing more
     saved.set(RUNTIME_KEY, JSON.stringify({ mode: "practice" }));
     await vi.advanceTimersByTimeAsync(POLL_MS);
-    // two reads of five requests each: the person's shops (none), then the signed-in tenant's four
-    await vi.waitFor(() => expect(shell.answered()).toBe(10), PATIENT);
+    // two reads of five requests each: the person's shops (none), then the signed-in tenant's four; and in the first read the
+    // ask for their first workspace (item 305), which this fake API does not make, so it is asked once and never again
+    await vi.waitFor(() => expect(shell.answered()).toBe(11), PATIENT);
     await settle();
     expect(keep).toHaveBeenCalledTimes(1);
     // back to this shop: it is kept again from the next read

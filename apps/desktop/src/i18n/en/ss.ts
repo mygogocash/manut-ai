@@ -103,6 +103,7 @@ export const ss = {
   "ss.paused": "Paused",
   "ss.newTitle": "New session",
   "ss.termClaude": "Terminal view: Claude Code's own terminal, continuing this conversation (--resume). Back to chat continues it too.",
+  "ss.termCodex": "Terminal view: Codex's own terminal, continuing this conversation (codex resume). Back to chat continues it too.",
   "ss.termOmh": "Terminal view: starts oh-my-hermes in a new terminal; this chat stays as it is.",
   "ss.termFresh": "Terminal view: starts {agent} fresh in its own terminal; this chat stays as it is.",
   "ss.missing": "{program} was not found on this computer · {how}",

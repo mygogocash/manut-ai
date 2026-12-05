@@ -2,10 +2,11 @@
 // effort next to the model, the agent's own `/` commands, the branch and context line, a message sent while a
 // turn runs, and the model menu's search and provider groups.
 import { expect, test, type Page } from "@playwright/test";
+import { MOCK_PORT } from "./mockPort";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string): Promise<{ calls?: { op: string; input?: Record<string, unknown> }[] }> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);

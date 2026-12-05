@@ -16,8 +16,9 @@ import { join } from "node:path";
 // side menu lists recent threads without a tree; threads are opened from History and the composer's ./thread.
 test.skip(true, "the bots' thread tree left with the sidebar (ThreadTree.tsx and BotRow.tsx are no longer rendered): rows under each bot, their states, times, row × and row cards have no place in the side menu");
 import { chatOpen } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {

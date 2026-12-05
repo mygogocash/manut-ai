@@ -1,0 +1,336 @@
+/* The canvas beside the chat (item 325; docs/design/redesign/design-system/components/Canvas). The stage around the page is
+   `display: contents` until a canvas opens (App.tsx), so a page with no canvas lays out as it always has. With one open the
+   stage is a row: the page on the left, never under 320px, and the canvas on the right, half the room until its divider is
+   dragged, never under 320px either. A room too narrow for both shows the canvas over the page, full width, as a phone does.
+   The job's own pieces (.you, .steps, .prose, .to, .acrow, .box, .trace, .hint, .err, .chip) are mission.css's, which the
+   canvas carries with the page's own classes. */
+
+.stage,
+.stage-page {
+  display: contents;
+}
+.stage.on {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+.stage.on > .stage-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 320px;
+  min-height: 0;
+}
+
+.canvas {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 50%;
+  min-width: 320px;
+  min-height: 0;
+  background: var(--main);
+  border-left: 1px solid var(--line-soft);
+  outline: none;
+}
+.canvas.over {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border-left: 0;
+}
+.canvas.dragging {
+  user-select: none;
+}
+
+/* The divider: a 6px strip on the canvas's left edge, a line while it is in use or focused. */
+.canvas-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+}
+.canvas-divider::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background-color var(--tr-hover);
+}
+.canvas-divider:hover::after,
+.canvas-divider.on::after,
+.canvas-divider:focus-visible::after {
+  background: var(--aui-focus);
+}
+.canvas-divider:focus-visible {
+  outline: none;
+}
+
+/* The job canvas: header, then the body that scrolls, then the box. */
+.canvas .cv {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+}
+.cv-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 12px 10px 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.cv-titles {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cv-title {
+  margin: 0;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.cv-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-13);
+}
+.cv-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.cv-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+}
+.canvas .cv .you {
+  align-self: flex-end;
+}
+/* The chat's pop-up `.hint` is a global rule (src/chat/chat.css) that floats it above its parent: in the canvas a hint is a line
+   in its place (the stop note, a draft's promise, the slow step), so its place and look are undone here, as people.css does. */
+.canvas .hint {
+  position: static;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  animation: none;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+}
+.cv-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--rad);
+  background: var(--warnbg);
+  font-size: var(--fs-13);
+}
+.cv-banner.err {
+  background: var(--errbg);
+}
+
+/* The steps: an ordered list of rows, each a button that opens in place. Done is ticked, the current one is blue and its mark
+   shimmers (the Loading move: work in progress), the wait is amber, a failure red, a step a stop cut short struck through. */
+.cv-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cv-step {
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+}
+.cv-step[data-state="current"] {
+  border-color: var(--aui-blue);
+  background: var(--bluebg);
+}
+.cv-step[data-state="waiting"] {
+  border-color: var(--aui-amber);
+  background: var(--warnbg);
+}
+.cv-step[data-state="failed"] {
+  border-color: var(--aui-danger);
+  background: var(--errbg);
+}
+.cv-steph {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cv-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  border-radius: var(--rad-pill);
+  color: var(--aui-muted);
+}
+.cv-step[data-state="done"] .cv-mark {
+  color: var(--aui-success);
+}
+.cv-step[data-state="current"] .cv-mark {
+  background: var(--aui-blue);
+}
+.cv-step[data-state="waiting"] .cv-mark {
+  color: var(--aui-warning);
+}
+.cv-step[data-state="failed"] .cv-mark {
+  color: var(--aui-danger);
+}
+.cv-words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  /* a step's words are capped at three lines; opening it shows the rest */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cv-steph[aria-expanded="true"] .cv-words {
+  display: block;
+}
+.cv-step[data-state="stopped"] .cv-words {
+  text-decoration: line-through;
+  color: var(--aui-muted);
+}
+.cv-step .hint,
+.cv-step .cv-needs {
+  margin: 0;
+  padding: 0 10px 8px 32px;
+}
+.cv-needs {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.cv-fold {
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  padding: 4px 2px;
+}
+.cv-starting {
+  margin: 0;
+}
+
+/* A draft, at reading size. */
+.cv-draftbox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cv-drafth {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-13);
+}
+.cv-draft {
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  overflow-wrap: anywhere;
+}
+/* A blank line parts the draft's paragraphs (JobCanvas.tsx); a single line break inside one stays a line break, so the draft
+   reads as it was written and as Copy gives it. */
+.cv-draft p {
+  white-space: pre-wrap;
+}
+.cv-switch {
+  align-self: flex-start;
+}
+
+/* The box stays at the canvas's foot. */
+.canvas .cv-ask {
+  flex: none;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--line-soft);
+}
+
+/* The draft card under an answer (DraftCard.tsx): a raised edge on hover says it opens. */
+.draft-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: box-shadow var(--tr-hover), border-color var(--tr-hover);
+}
+.draft-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--aui-shadow-card);
+}
+.draft-card .dc-icon {
+  flex: none;
+  color: var(--aui-muted);
+}
+.draft-card .dc-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.draft-card .dc-title {
+  font-weight: 600;
+  font-size: var(--fs-13);
+}
+.draft-card .dc-sub {
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+}
+.draft-steps {
+  margin-top: 6px;
+}

@@ -60,6 +60,7 @@ const REFUSAL_KEY: Readonly<Record<string, Key>> = {
   unknown_template: "make.fail.unknown_template",
   too_many_shops: "make.fail.too_many_shops",
   sign_ups_full: "make.fail.sign_ups_full",
+  too_many_from_here: "make.fail.too_many_from_here",
   rate_limited: "make.fail.rate_limited",
   unavailable: "make.fail.unavailable",
   signed_out: "rt.signedOut",

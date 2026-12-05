@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import type { Account, AccountCli, AccountGroup } from "../lib/protocol";
 import type { LoginStatus } from "../settings/accounts/native";
-import { agentSignedOut, signedOutTip, type SignInKnowledge } from "./signedOut";
+import { agentSignedOut, signedOutTip, signInRead, type SignInKnowledge } from "./signedOut";
 
 const account = (over: Partial<Account> = {}): Account => ({ id: "default", label: "", email: "", state: "ready", ...over });
 const group = (cli: AccountCli, accounts: Account[], active: string | null = "default"): AccountGroup => ({ cli, installed: true, active, accounts });
@@ -44,6 +44,41 @@ describe("an agent the app can tell is not signed in", () => {
     expect(agentSignedOut(known([group("claude", [], null)]), "claude")).toBe(false);
     const all = [group("claude", [account({ state: "login" })]), group("pi", [account({ state: "login" })]), group("omp", [account({ state: "login" })])];
     for (const agent of ["omp", "opencode", "omo", "dsh", "omh", "cursor", "my-own"]) expect(agentSignedOut(known(all), agent), agent).toBe(false);
+  });
+});
+
+// Item 251f: Home's Make on Connected needs a sign-in it has read, so it tells "not read yet" from "cannot tell", which
+// `agentSignedOut` (only said where the app knows) is false for alike.
+describe("what the app has read of a sign-in", () => {
+  it("is in or out for the account a new session runs as, where the CLI or the bridge can say", () => {
+    const groups = [group("claude", [account(), account({ id: "work" })], "work"), group("codex", [account({ state: "login" })])];
+    expect(signInRead(known(groups, { "claude:work": status(true) }), "claude")).toBe("in");
+    expect(signInRead(known(groups, { "claude:work": status(false), "claude:default": status(true) }), "claude")).toBe("out");
+    // the CLI could not be asked: the bridge's own state tells, as Settings › Accounts does
+    expect(signInRead(known(groups), "codex")).toBe("out");
+    expect(signInRead(known([group("codex", [account({ state: "active" })])]), "codex")).toBe("in");
+  });
+
+  it("is unread while this computer's accounts have not been read, for an agent whose sign-in they would tell", () => {
+    for (const agent of ["claude", "codex", "grok"]) expect(signInRead(known(null), agent), agent).toBe("unread");
+  });
+
+  it("is unknown where it can never be told: an agent with no account check, or a CLI with no account listed", () => {
+    // not even a read of every account makes these known, so a caller does not wait for one
+    const all = [group("claude", [account({ state: "login" })]), group("pi", [account({ state: "login" })])];
+    for (const agent of ["opencode", "pi", "omo", "dsh", "cursor", "my-own"]) expect(signInRead(known(all), agent), agent).toBe("unknown");
+    expect(signInRead(known(null), "opencode")).toBe("unknown");
+    expect(signInRead(known([group("codex", [account()])]), "claude")).toBe("unknown");
+    expect(signInRead(known([group("claude", [], null)]), "claude")).toBe("unknown");
+  });
+
+  it("is what agentSignedOut says out of, and nothing else", () => {
+    const groups = [group("claude", [account()]), group("codex", [account({ state: "login" })])];
+    for (const [agent, read] of [["claude", "in"], ["codex", "out"], ["grok", "unknown"], ["opencode", "unknown"]] as const) {
+      expect(signInRead(known(groups), agent)).toBe(read);
+      expect(agentSignedOut(known(groups), agent), agent).toBe(read === "out");
+    }
+    expect(agentSignedOut(known(null), "claude")).toBe(false);
   });
 });
 

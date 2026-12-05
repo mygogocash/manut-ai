@@ -103,6 +103,7 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.paused": "멈춤",
   "ss.newTitle": "새 세션",
   "ss.termClaude": "터미널 보기: Claude Code 자체 터미널에서 이 대화를 이어가요 (--resume). 채팅으로 돌아와도 이어져요.",
+  "ss.termCodex": "터미널 보기: Codex 자체 터미널에서 이 대화를 이어가요 (codex resume). 채팅으로 돌아와도 이어져요.",
   "ss.termOmh": "터미널 보기: 새 터미널에서 oh-my-hermes를 시작해요. 이 채팅은 그대로예요.",
   "ss.termFresh": "터미널 보기: {agent}를 자체 터미널에서 새로 시작해요. 이 채팅은 그대로예요.",
   "ss.missing": "이 컴퓨터에서 {program}를 찾지 못했어요 · {how}",

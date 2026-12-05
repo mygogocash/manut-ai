@@ -81,3 +81,10 @@ export function whyKey(e: unknown): "off" | "busy" | "too_many" | "timeout" | "c
   const known = ["off", "busy", "too_many", "timeout", "cancelled", "empty", "unsupported"] as const;
   return known.find((k) => k === m) ?? "other";
 }
+
+/** The material of a commit message: the files not committed yet and the first lines of each change, masked and cut as a pull
+ *  request's are (item 262). No commit subjects go in, since there are none for work that is not committed. */
+export const commitMaterial = (files: Parameters<typeof pullMaterial>[1]): string => pullMaterial([], files);
+
+/** A commit message as the page offers it for copying: the subject, a blank line, then the body when there is one. */
+export const commitText = (words: Pick<TitleWords, "title" | "body">): string => (words.body.trim() ? `${words.title}\n\n${words.body.trim()}` : words.title);

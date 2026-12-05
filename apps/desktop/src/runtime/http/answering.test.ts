@@ -327,7 +327,8 @@ describe("through the desktop shell", () => {
     await rt.connect();
     await rt.request("chat.open", { bot: "buddy" });
     await rt.request("approval.respond", { bot: "buddy", request_id: "action-1@1", choice: "once" });
-    const posts = shell.commands("api_request").filter((c) => c.args.method === "POST");
+    // The ask for a first workspace (item 305), which this fake API does not make, is not this test's.
+    const posts = shell.commands("api_request").filter((c) => c.args.method === "POST" && !String(c.args.url).endsWith("/v1/shops/first"));
     expect(posts.map((c) => c.args)).toEqual([{ url: `${origin}${PATH}`, method: "POST", bearer: "access-1", body: '{"optionId":"approve","seenRevision":1}' }]);
     await vi.waitFor(() => expect(api.to("GET", "/v1/approvals")).toHaveLength(2), PATIENT);
     rt.close();
@@ -352,8 +353,9 @@ describe("Practice", () => {
     rt.close();
     vi.useRealTimers();
     await vi.dynamicImportSettled();
-    // the shell is asked one thing, which coding agents this computer has, for Buddy to answer through (buddy.ts)
-    expect(shell.calls.filter((c) => c.cmd !== "sessions_agents")).toEqual([]);
+    // the shell is asked two things, which coding agents this computer has and which own AI key is saved, for Manut to answer
+    // through (buddy.ts, ownKey.ts)
+    expect(shell.calls.filter((c) => c.cmd !== "sessions_agents" && c.cmd !== "own_key_status")).toEqual([]);
     expect(api.calls).toEqual([]);
   });
 });

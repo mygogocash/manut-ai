@@ -49,6 +49,7 @@ import {
   type MenuPage,
   type Ui,
   type AppState,
+  type CanvasRef,
 } from "./types";
 import { activityText, THINKING, THINKING_MAX, parsePlan, answerSoFar, shownText, ownBlocksHidden } from "./activity";
 import { hasHelperBlock, streamingHelpers } from "../jobs/helperBlocks";
@@ -154,8 +155,8 @@ export type Action =
   | { type: "ui.automations"; job?: string | null }
   | { type: "ui.plugins"; bot?: string | null }
   | { type: "ui.tasks" }
-  /** One job's page, or the activity log, each returning to where it was opened from. */
-  | { type: "ui.job"; job: string }
+  /** The canvas beside the place shown: a job or its draft, or null to close it (item 325). The activity log, after it, is a page that returns to where it was opened from. */
+  | { type: "ui.canvas"; canvas: CanvasRef | null }
   | { type: "ui.activity" }
   /** A page of the side menu fills the main column; `find` also asks History's search box for the focus. */
   | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string }
@@ -820,7 +821,8 @@ export function reduce(state: AppState, a: Action): AppState {
       const chats = Object.fromEntries(
         Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
       );
-      const ui = { ...state.ui, thread: null, ...(state.ui.view === "job" ? { view: "home" as const, job: null } : {}) };
+      // A job of the last shop is not one of this shop's, so its canvas closes.
+      const ui = { ...state.ui, thread: null, canvas: null };
       return { ...state, chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
     }
     case "approval.resolved":
@@ -880,8 +882,10 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, view: "plugins", back: backOf(state.ui), ...(a.bot ? { pluginsBot: a.bot } : {}) } };
     case "ui.tasks":
       return { ...state, ui: { ...state.ui, view: "tasks", back: backOf(state.ui) } };
-    case "ui.job":
-      return { ...state, ui: { ...state.ui, view: "job", back: backOf(state.ui), job: a.job } };
+    case "ui.canvas":
+      // The canvas and the side panel share the room right of the chat, and only one stands there (the redesign has no
+      // standing right panel): opening the canvas closes the panel, and the panel closes the canvas (below).
+      return { ...state, ui: { ...state.ui, canvas: a.canvas, ...(a.canvas ? { panelOpen: false, panelMax: false } : {}) } };
     case "ui.activity":
       return { ...state, ui: { ...state.ui, view: "activity", back: backOf(state.ui) } };
     case "ui.navigate":
@@ -922,16 +926,16 @@ export function reduce(state: AppState, a: Action): AppState {
     case "ui.panel": {
       const open = a.open ?? !state.ui.panelOpen;
       // closing the panel also restores it: it opens again at its own width
-      return { ...state, ui: { ...state.ui, panelOpen: open, ...(open ? {} : { panelMax: false }) } };
+      return { ...state, ui: { ...state.ui, panelOpen: open, ...(open ? { canvas: null } : { panelMax: false }) } };
     }
     case "ui.panelTab":
-      return { ...state, ui: { ...state.ui, panelOpen: true, panelTab: a.tab } };
+      return { ...state, ui: { ...state.ui, panelOpen: true, canvas: null, panelTab: a.tab } };
     case "ui.run":
-      return { ...state, ui: { ...state.ui, panelOpen: true, panelTab: "runs", runId: a.run } };
+      return { ...state, ui: { ...state.ui, panelOpen: true, canvas: null, panelTab: "runs", runId: a.run } };
     case "ui.panelMax":
       return {
         ...state,
-        ui: { ...state.ui, panelMax: a.open, ...(a.open ? { panelOpen: true, ...(a.tab ? { panelTab: a.tab } : {}) } : {}) },
+        ui: { ...state.ui, panelMax: a.open, ...(a.open ? { panelOpen: true, canvas: null, ...(a.tab ? { panelTab: a.tab } : {}) } : {}) },
       };
     case "ui.draft":
       return { ...state, ui: { ...state.ui, draft: { bot: a.bot, text: a.text, n: (state.ui.draft?.n ?? 0) + 1 } } };
