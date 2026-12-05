@@ -121,6 +121,8 @@ export const ASK_RULE: readonly AskRuleCase[] = [
   {
     name: "an ask that opens while it reads aloud stops the voice at once",
     async run(h) {
+      // An engine without a mouth (VoiceEngines.mouth may be null) has no voice to stop; the other cases still bind it.
+      if (!h.engines.mouth) return;
       const r = rig(h);
       await r.reading();
       r.mode.chat(false, true);

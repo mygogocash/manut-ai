@@ -86,6 +86,9 @@ export function phoneEars(): Ears {
   };
 }
 
+/** The most pieces the plugin reads in one call (`readableParts` in VoiceRules.swift keeps 64). */
+const MAX_NATIVE_PARTS = 64;
+
 /** Reading aloud through the plugin: the answer in short pieces, `done` once the last is read, and nothing after a
  *  cancel. The voices are read once, when the mouth is made, since a settings list asks for them at once. */
 export function phoneMouth(): Mouth {
@@ -103,9 +106,21 @@ export function phoneMouth(): Mouth {
         run += 1;
         done();
       };
-      const onDone = new Channel<{ kind: "done" }>();
-      onDone.onmessage = finished;
-      void call("speak", { parts: chunks(text), lang, voice: voice ?? null, onDone }).catch(finished);
+      // The plugin reads at most MAX_NATIVE_PARTS pieces a call and a new call replaces the one in progress, so a long
+      // answer goes in batches, each sent once the one before has been read, and `done` follows the last.
+      const batches: string[][] = [];
+      const all = chunks(text);
+      for (let i = 0; i < all.length; i += MAX_NATIVE_PARTS) batches.push(all.slice(i, i + MAX_NATIVE_PARTS));
+      const send = (at: number) => {
+        if (mine !== run) return;
+        if (at >= batches.length) return finished();
+        const onDone = new Channel<{ kind: "done" }>();
+        onDone.onmessage = () => send(at + 1);
+        void call("speak", { parts: batches[at], lang, voice: voice ?? null, onDone }).catch(finished);
+      };
+      // An empty answer still makes one call, so the plugin ends the turn and lets other audio come back.
+      if (batches.length === 0) batches.push([]);
+      send(0);
     },
     cancel() {
       run += 1;

@@ -39,6 +39,16 @@ describe("the person's voice choices", () => {
     expect(readPrefs(broken)).toEqual(DEFAULT_PREFS);
     expect(() => savePrefs({ lang: "en-US" }, broken)).not.toThrow();
   });
+
+  it("keeps a choice for the window when the storage refuses it, so consent is asked once", () => {
+    const refusing = { getItem: () => null, setItem: () => { throw new Error("full"); } };
+    savePrefs({ where: "apple" }, refusing);
+    expect(readPrefs(refusing).where).toBe("apple");
+    savePrefs({ lang: "en-US" }, refusing);
+    expect(readPrefs(refusing)).toMatchObject({ lang: "en-US", where: "apple" });
+    // another store is not touched by it
+    expect(readPrefs({ getItem: () => null, setItem: () => undefined })).toEqual(DEFAULT_PREFS);
+  });
 });
 
 describe("when listening may start", () => {

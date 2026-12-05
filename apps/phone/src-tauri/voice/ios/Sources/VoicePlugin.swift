@@ -282,6 +282,8 @@ class VoicePlugin: Plugin, AVSpeechSynthesizerDelegate {
       invoke.resolve()
       if parts.isEmpty {
         self.done(turn)
+        // The speech cut off above can no longer release the session (its turn is gone), so release it here.
+        self.deactivate()
         return
       }
       if self.live == nil {
@@ -322,8 +324,10 @@ class VoicePlugin: Plugin, AVSpeechSynthesizerDelegate {
 
   // The synthesizer may tell its delegate on a queue of its own: each hops to the main queue, where the turns are kept.
   func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-    let key = ObjectIdentifier(utterance)
+    // The identifier is made on the main queue from an utterance the block holds, so a freed one's cannot be reused by a
+    // newer utterance before the block runs.
     DispatchQueue.main.async {
+      let key = ObjectIdentifier(utterance)
       guard let turn = self.turnOf.removeValue(forKey: key) else { return }
       if self.readings.finished(of: turn) {
         self.done(turn)
@@ -333,8 +337,7 @@ class VoicePlugin: Plugin, AVSpeechSynthesizerDelegate {
   }
 
   func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-    let key = ObjectIdentifier(utterance)
-    DispatchQueue.main.async { self.turnOf.removeValue(forKey: key) }
+    DispatchQueue.main.async { self.turnOf.removeValue(forKey: ObjectIdentifier(utterance)) }
   }
 
   // MARK: Refusals

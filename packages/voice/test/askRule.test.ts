@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { ASK_RULE, ASSENT, type EngineHarness } from "../src/askRule";
 import type { HearCallbacks } from "../src/engine";
 
-type Flaw = "none" | "deaf-cancel" | "loud-cancel";
+type Flaw = "none" | "deaf-cancel" | "loud-cancel" | "mute";
 
 /** An engine over a pretend platform, with one flaw or none. */
 function harness(flaw: Flaw): EngineHarness {
@@ -32,7 +32,7 @@ function harness(flaw: Flaw): EngineHarness {
           };
         },
       },
-      mouth: {
+      mouth: flaw === "mute" ? null : {
         voices: () => [],
         speak: (_text, _lang, _voice, done) => void (voice = done),
         cancel: () => {
@@ -65,6 +65,10 @@ function harness(flaw: Flaw): EngineHarness {
 
 describe("voice never answers an ask", () => {
   for (const c of ASK_RULE) it(`holds for an engine that keeps it: ${c.name}`, () => c.run(harness("none")));
+
+  it("holds the cases for an engine with no mouth, which has no voice to stop", async () => {
+    for (const c of ASK_RULE) await c.run(harness("mute"));
+  });
 
   it("catches a microphone that keeps listening after voice mode drops it", async () => {
     await expect(ASK_RULE[0]!.run(harness("deaf-cancel"))).rejects.toThrow(/microphone still listened/);

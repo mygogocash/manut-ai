@@ -52,8 +52,15 @@ export const PREF_KEYS = { lang: "manut.voice.lang", where: "manut.voice.where",
 type Store = Pick<Storage, "getItem" | "setItem">;
 const browserStore = (): Store | undefined => (typeof localStorage === "undefined" ? undefined : localStorage);
 
+// What a store would not keep (private browsing, a full disk), held per store so the choice lasts until the window
+// closes and a consent given once is not asked for again. `NO_STORE` stands for there being no storage at all.
+const NO_STORE = {};
+const held = new WeakMap<object, VoicePrefs>();
+
 /** The person's voice choices; anything missing or unreadable is the default. */
 export function readPrefs(store: Store | undefined = browserStore()): VoicePrefs {
+  const kept = held.get(store ?? NO_STORE);
+  if (kept) return kept;
   try {
     const lang = store?.getItem(PREF_KEYS.lang);
     const where = store?.getItem(PREF_KEYS.where);
@@ -90,11 +97,14 @@ export function onPrefs(fn: () => void): () => void {
 export function savePrefs(change: Partial<VoicePrefs>, store: Store | undefined = browserStore()): VoicePrefs {
   const next = { ...readPrefs(store), ...change };
   try {
-    store?.setItem(PREF_KEYS.lang, next.lang);
-    store?.setItem(PREF_KEYS.where, next.where);
-    store?.setItem(PREF_KEYS.voices, JSON.stringify(next.voices));
+    if (!store) throw new Error("no storage");
+    store.setItem(PREF_KEYS.lang, next.lang);
+    store.setItem(PREF_KEYS.where, next.where);
+    store.setItem(PREF_KEYS.voices, JSON.stringify(next.voices));
+    held.delete(store);
   } catch {
-    /* no storage: the choice holds until the window closes */
+    // No storage: the choice holds in memory until the window closes, and readPrefs reads it from there.
+    held.set(store ?? NO_STORE, next);
   }
   for (const l of listeners) l();
   return next;

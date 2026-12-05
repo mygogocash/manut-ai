@@ -188,6 +188,34 @@ describe("the iPhone's reading aloud", () => {
     await settle();
     expect(later).not.toHaveBeenCalled();
   });
+
+  it("reads an answer of more than 64 pieces in batches, and says done only after the last", async () => {
+    const mouth = phoneMouth();
+    await settle();
+    const done = vi.fn();
+    mouth.speak(Array.from({ length: 65 }, (_, i) => `line ${i}`).join("\n"), "en-US", undefined, done);
+    expect(native.state.reading?.parts).toHaveLength(64);
+    native.state.reading!.onDone.send({ kind: "done" });
+    await settle();
+    expect(done).not.toHaveBeenCalled();
+    expect(native.state.reading?.parts).toEqual(["line 64"]);
+    native.state.reading!.onDone.send({ kind: "done" });
+    await settle();
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends no further batch after a cancel", async () => {
+    const mouth = phoneMouth();
+    await settle();
+    const done = vi.fn();
+    mouth.speak(Array.from({ length: 65 }, (_, i) => `line ${i}`).join("\n"), "en-US", undefined, done);
+    const first = native.state.reading!.onDone;
+    mouth.cancel();
+    first.send({ kind: "done" });
+    await settle();
+    expect(native.state.reading).toBeNull();
+    expect(done).not.toHaveBeenCalled();
+  });
 });
 
 describe("the iPhone's voice in the app and out of it", () => {
