@@ -727,15 +727,10 @@ describe("the approvals waiting, one row each", () => {
     const listActions = vi.fn().mockResolvedValueOnce([waiting(OLDER, FAILED)]).mockReturnValueOnce(slow.promise);
     const retryOwnerCard = vi.fn().mockResolvedValueOnce(SENT_NOW);
     show(reads({ listActions, retryOwnerCard }), { shop: LINKED });
-    const heldSend = deferred<OwnerCard>();
-    retryOwnerCard.mockReturnValueOnce(heldSend.promise);
-    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
-    await waitFor(() => expect(retryOwnerCard).toHaveBeenCalledTimes(1));
+    const send = await screen.findByRole("button", { name: "Send the card again" });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(listActions).toHaveBeenCalledTimes(2));
-    await act(async () => {
-      heldSend.resolve(SENT_NOW);
-    });
+    fireEvent.click(send);
     await screen.findByText("Card sent to Fon on LINE at 14:00.");
 
     await act(async () => {
@@ -857,12 +852,16 @@ describe("the approvals waiting, one row each", () => {
     // answers after the send does, it is the same attempt before its outcome, so the outcome stands.
     const slow = deferred<ReplyAction[]>();
     const listActions = vi.fn().mockResolvedValueOnce([waiting(OLDER, FAILED)]).mockReturnValueOnce(slow.promise);
-    const retryOwnerCard = vi.fn().mockResolvedValueOnce(SENT_NOW);
+    const heldSend = deferred<OwnerCard>();
+    const retryOwnerCard = vi.fn(() => heldSend.promise);
     show(reads({ listActions, retryOwnerCard }), { shop: LINKED });
-    const send = await screen.findByRole("button", { name: "Send the card again" });
+    fireEvent.click(await screen.findByRole("button", { name: "Send the card again" }));
+    await waitFor(() => expect(retryOwnerCard).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(listActions).toHaveBeenCalledTimes(2));
-    fireEvent.click(send);
+    await act(async () => {
+      heldSend.resolve(SENT_NOW);
+    });
     await screen.findByText("Card sent to Fon on LINE at 14:00.");
 
     await act(async () => {
