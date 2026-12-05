@@ -362,7 +362,22 @@ const tokenPx = (sheet: Sheet, value: string): number | null => {
   }
   return null;
 };
-const heightOf = (sheet: Sheet, r: CssRule) => decls(r, /^(height|min-height)$/).map((d) => (TOUCH_TOKEN.test(d.value.trim()) ? tokenPx(sheet, d.value) : px(d.value)));
+/** The height a rule gives a control, as the used height CSS 2.2 computes: `height`, raised to `min-height`, capped by `max-height`, and a
+ *  minimum beats a smaller maximum. Empty when the rule sets neither height nor min-height (a lone max-height gives no size); `null`
+ *  when a value is not one the check can read, so it credits nothing. */
+const heightOf = (sheet: Sheet, r: CssRule): Array<number | null> => {
+  const read = (prop: string) => {
+    const d = decls(r, new RegExp(`^${prop}$`)).at(-1);
+    if (!d) return undefined;
+    const v = d.value.replace(/\s*!important/, "").trim();
+    return TOUCH_TOKEN.test(v) ? tokenPx(sheet, v) : px(v);
+  };
+  const [h, min, max] = [read("height"), read("min-height"), read("max-height")];
+  if (h === undefined && min === undefined) return [];
+  if (h === null || min === null || max === null) return [null];
+  const raised = Math.max(h ?? 0, min ?? 0);
+  return [max === undefined ? raised : Math.min(raised, Math.max(max, min ?? 0))];
+};
 /** What a selector's last compound is conditioned on besides its classes: pseudo-classes and attributes. */
 const statesOf = (compound: string) => new Set(compound.match(/:{1,2}[\w-]+(?:\([^)]*\))?|\[[^\]]*\]/g) ?? []);
 const contextOf = (selector: string) => selector.slice(0, selector.length - subject(selector).length).trim();
@@ -478,6 +493,13 @@ const fallbacks =
       const blurs = r.decls.some((d) => d.prop.endsWith("backdrop-filter"));
       if (blurs && !twin.some((t) => decls(t, /backdrop-filter$/).some((d) => d.value === "none"))) out.push(`${sheet.file}: rule 9 (fallbacks), ${r.selector} blurs and its reduced-transparency rule does not set backdrop-filter: none`);
     }
+    // An important move on a class beats the kit's important universal reset (more specific, same importance), so even with the kit's
+    // block a sheet may not force one: only an important stop is allowed.
+    for (const r of sheet.rules.filter((r) => !r.at.some((a) => REDUCED_MOTION.test(a)))) {
+      for (const d of decls(r, /^(animation|transition)(-.*)?$/).filter((d) => /!important/.test(d.value) && !STOPS_MOVE.test(d.value.trim()))) {
+        out.push(`${sheet.file}: rule 9 (fallbacks), ${r.selector} { ${d.prop} } is !important, which beats the kit's reduced-motion reset`);
+      }
+    }
     if (!kitStopsMotion) {
       const stopped = sheet.rules.filter((r) => r.at.some((a) => REDUCED_MOTION.test(a)));
       for (const r of sheet.rules.filter((r) => !r.at.some((a) => REDUCED_MOTION.test(a)))) {
@@ -563,6 +585,13 @@ describe("every stylesheet under src/, as item 336's will be", () => {
     // a height counts only where it applies: another section's rule, or one behind a media query, does not cover this one
     expect(touchTargets(sheetOf(".toolbar button { min-height: 44px } .footer button { padding: 0 }"))).toHaveLength(1);
     expect(touchTargets(sheetOf("@media (min-width: 600px) { button { min-height: 44px } } .pf button { padding: 0 }"))).toHaveLength(1);
+    // the used height is what counts: a max-height can shrink a tall height, and a sufficient min-height beats a smaller height or max
+    expect(touchTargets(sheetOf("button { height: 44px; max-height: 20px; padding: 0; border: 0 }"))).toHaveLength(1);
+    expect(touchTargets(sheetOf("button { height: 44px; max-height: 60px }"))).toEqual([]);
+    expect(touchTargets(sheetOf("button { min-height: 44px; max-height: 20px }"))).toEqual([]);
+    expect(touchTargets(sheetOf(".pf-pill { height: 44px; min-height: 48px }"))).toEqual([]);
+    expect(touchTargets(sheetOf(".pf-pill { height: 44px }"))).toHaveLength(1);
+    expect(touchTargets(sheetOf("button { height: 44px; min-height: 30px }"))).toEqual([]);
     expect(touchTargets(sheetOf(".footer button { min-height: 44px } .footer button:active { padding: 0 }"))).toEqual([]);
     expect(touchTargets(sheetOf("button { min-height: 44px } .footer button:active { padding: 0 }"))).toEqual([]);
   });
@@ -605,6 +634,10 @@ describe("every stylesheet under src/, as item 336's will be", () => {
     expect(fallbacks(true)(sheetOf(`@media (min-width: 900px) { ${glass} } @media (prefers-reduced-transparency: reduce) { .bar { background: var(--aui-overlay); backdrop-filter: none } }`))).toEqual([]);
     // the kit's block also holds repeating animations to one turn
     expect(KIT_STOPS_MOTION(motionCss.replace("animation-iteration-count: 1 !important;", ""))).toBe(false);
+    // an important animation outruns the kit's reset; the same one without it, or an important stop, is fine
+    expect(fallbacks(true)(sheetOf(".busy { animation: var(--anim-spin) !important }"))).toHaveLength(1);
+    expect(fallbacks(true)(sheetOf(".busy { animation: var(--anim-spin) }"))).toEqual([]);
+    expect(fallbacks(true)(sheetOf(".busy { animation: none !important }"))).toEqual([]);
     // with no kit block to lean on, a sheet's own transition has to be switched off by its own
     const moves = ".a { transition: opacity var(--tr-hover) }";
     expect(fallbacks(false)(sheetOf(moves))).toHaveLength(1);
