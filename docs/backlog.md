@@ -30,7 +30,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 337 | `feat/mobile-home` | Mobile Screen 1: Home (mobile redesign Phase 1): time-of-day greeting, stationary non-dismissible `Needs you` Card #1 when approvals wait, stacked swipeable proactive ... | Sonnet |
 | 338 | `feat/mobile-chat` | Mobile Screen 2: persistent `Manut` companion thread and task chats (mobile redesign Phase 1, Gate G7): floating `@manut/faces` `MANUT_LOOK` rounded-square avatar and ... | Opus |
 | 342 | `feat/companion-ui` | Lift `answerOnly.ts`, companion rollover and unified timeline (mobile redesign Phase 2, Gate G4): replace watch-and-answer cap with grant-aware composer in ... | Opus |
-| 346 | `feat/mobile-voice` | Mobile voice dictation, Voice Mode and Call UI (mobile redesign Phase 3, Gate G6, `docs/voice.md`): Swift `manut-voice` (`SFSpeechRecognizer` and `AVSpeechSynthesizer` ... | Opus |
+| 346 | `` | Mobile voice dictation, Voice Mode and Call UI (mobile redesign Phase 3, Gate G6, `docs/voice.md`): Swift `manut-voice` (`SFSpeechRecognizer` and `AVSpeechSynthesizer` ... | Opus |
 
 ## Ready to build (40)
 

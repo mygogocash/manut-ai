@@ -187,8 +187,20 @@ export function useVoiceMode(chat: VoiceChat): Mode {
     mode?.chat(chat.running, chat.asking);
   }, [mode, chat.running, chat.asking, last, chat.answers.length]);
 
+  // Voice was asked for while an ask waited: it says so, in the line and aloud, and listens to nothing, until the ask is decided.
+  const [refused, setRefused] = useState(false);
+  useEffect(() => {
+    if (!chat.asking) setRefused(false);
+  }, [chat.asking]);
   const start = async (): Promise<boolean> => {
-    if (!mode || !engines || chat.asking || mode.state.phase !== "off") return false;
+    if (!mode || !engines) return false;
+    if (chat.asking) {
+      setRefused(true);
+      const lang = readPrefs().lang;
+      engines.mouth?.speak(consentWords(lang).askSpoken, lang, undefined, () => undefined);
+      return false;
+    }
+    if (mode.state.phase !== "off") return false;
     const lang = readPrefs().lang;
     const plan = await planListen(engines.ears, lang, platform, consent.ask);
     // The ask may have opened while the person was answering the question: it still stops here.
@@ -200,7 +212,8 @@ export function useVoiceMode(chat: VoiceChat): Mode {
     return false;
   };
   const on = state.phase !== "off";
-  const text = lineOf(state, platform);
+  const waiting = refused && chat.asking && !on;
+  const text = waiting ? voiceWords.asked : lineOf(state, platform);
   const line = text ? <VoiceLine testId="voice-mode-line" text={text} heard={state.phase === "listening" ? state.heard : ""} stop={on ? { label: voiceWords.stop, onStop: () => mode?.stop() } : null} /> : null;
   return { available: mode !== null && !chat.asking, state, on, start, stop: () => mode?.stop(), line, card: consent.card };
 }

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { standIn } from "../../../packages/mobile-ui/test/voiceStandIn";
 import { PRACTICE_SHOPS, practiceOwner } from "../src/api/practiceOwner";
 import { practiceBackend } from "../src/app/mac/practice";
-import { readNeeds, type NeedsRead } from "../src/app/needs";
+import { mayAnswer, readNeeds, type NeedsRead } from "../src/app/needs";
 import { OwnerShell, type ShellView } from "../src/app/OwnerShell";
 import { en as s } from "../src/app/strings";
 import { stubApi } from "./helpers";
@@ -17,7 +17,11 @@ vi.mock("@manut/mobile-ui/voice", () => ({ webSpeechVoice: () => held.engines })
 
 const NOW = Date.parse("2026-12-05T03:00:00Z");
 const flush = async () => {
-  for (let i = 0; i < 12; i++) await act(async () => void (await Promise.resolve()));
+  for (let i = 0; i < 12; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
 };
 
 /** The practice world with no request waiting, so the conversation can be talked to. */
@@ -114,7 +118,7 @@ describe("the Manut view's microphone", () => {
     held.engines = engine.engines;
     const w = await world();
     // the practice world has requests waiting
-    expect(w.needs.ok && w.needs.asks.length).toBeGreaterThan(0);
+    expect(w.needs.ok && w.needs.asks.filter(mayAnswer).length).toBeGreaterThan(0);
     draw("chat", w);
     await flush();
     expect(screen.queryByTestId("chat-mic")).toBeNull();
@@ -158,6 +162,9 @@ describe("Call", () => {
     await flush();
     expect(engine.log.listens).toEqual([]);
     expect(screen.getByTestId("chat-call").getAttribute("aria-pressed")).toBe("false");
+    // it says why, in the line and aloud
+    expect(screen.getByTestId("voice-mode-line").textContent).toContain("There is something to approve");
+    expect(engine.log.spoken).toEqual([consentWords("en-US").askSpoken]);
     expect(w.send).not.toHaveBeenCalled();
     expect(w.decide).not.toHaveBeenCalled();
   });

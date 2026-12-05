@@ -2,7 +2,7 @@
 // these hold most closely is the rule that never bends (docs/voice.md): voice never answers an ask. When an ask opens, each of
 // them stops listening and reading in the same render, the one sentence is said, and nothing heard meanwhile is sent.
 import type { ApprovalAsk, MacRemote, MacView, MessageView, OpenChat } from "@manut/machine-client";
-import { ASSENT, PAUSE_MS, PREF_KEYS, voiceWords as consentWords } from "@manut/voice";
+import { ASSENT, PAUSE_MS, PREF_KEYS, voiceWords as consentWords, type VoiceEngines } from "@manut/voice";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,8 +19,10 @@ const f = phoneWords.frame;
 const NOW = Date.parse("2026-12-05T03:00:00Z");
 const SEC = NOW / 1000;
 
-const hostOf = (voice: MobileHost["voice"]): MobileHost => ({ YourMac: () => null, voice, voicePlatform: "web" });
-const settle = () => act(async () => void (await Promise.resolve()));
+const hostOf = (voice: VoiceEngines | null): MobileHost => ({ YourMac: () => null, voice, voicePlatform: "web" });
+const settle = () => act(async () => {
+  await Promise.resolve();
+});
 
 beforeEach(() => {
   // English recognizes on the device in the stand-in, so no question is asked unless a test makes one.
@@ -331,6 +333,9 @@ describe("voice mode", () => {
     await begin();
     expect(go.started).toBe(false);
     expect(engine.log.listens).toEqual([]);
+    // it says why, in the line and aloud, once, and listens to nothing
+    expect(line()).toContain("There is something to approve");
+    expect(engine.log.spoken).toEqual([consentWords("en-US").askSpoken]);
   });
 
   it("does not start when the question before audio leaves is answered 'Not now'", async () => {
@@ -347,7 +352,6 @@ describe("voice mode", () => {
 });
 
 describe("Call, on a chat", () => {
-  const msg = (id: string, role: "user" | "assistant", text: string, ts = SEC - 600): MessageView => ({ id, role, text, ts });
   const approval = (id: string): ApprovalAsk => ({ kind: "approval", id, revision: 1, open: true, ts: SEC - 10, title: "Send a LINE broadcast", command: "line push --all", offers: ["once", "deny"] });
   const chatView = (over: { state?: string; messages?: MessageView[]; asks?: ApprovalAsk[] } = {}): MacView => {
     const open: OpenChat = {

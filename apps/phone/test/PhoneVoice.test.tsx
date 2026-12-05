@@ -92,8 +92,12 @@ describe("with the phone's voice", () => {
     const { sent } = show();
     await home();
     fireEvent.click(screen.getByTestId("home-mic"));
-    await act(async () => void (await Promise.resolve()));
-    await act(async () => void (await Promise.resolve()));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
     act(() => engine.hear("order flowers for Friday"));
     expect(screen.getByTestId("home-composer").textContent).toContain("order flowers for Friday");
     fireEvent.click(screen.getByTestId("home-composer"));
@@ -109,10 +113,16 @@ describe("with the phone's voice", () => {
     const { sent } = show();
     await home();
     fireEvent.click(screen.getByTestId("home-mic"));
-    await act(async () => void (await Promise.resolve()));
-    await act(async () => void (await Promise.resolve()));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
     for (const word of ["yes", "allow", "approve", "ใช่", "อนุญาต"]) act(() => engine.hear(word, true));
-    await act(async () => void (await new Promise((done) => setTimeout(done, 50))));
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 50));
+    });
     // the words only sit in the pill; the pretend Mac was asked nothing that answers, starts or sends
     expect(sent.filter((message) => ["allow", "reply", "send", "start", "stop"].includes(String(message.t)))).toEqual([]);
     expect(screen.getByTestId("phone-home-needs")).not.toBeNull();

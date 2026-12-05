@@ -185,9 +185,11 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
     if (el.scrollTop < 160) older();
   };
 
-  // Voice mode on this conversation (Call, item 346b). It reads only what is shown: a request that waits (a card here, not yet
-  // answered) stops it listening and reading at once, and what it says goes through `send`, the one road, with its receipts.
-  const asking = items.some((item) => "ask" in item && !item.settled && !answered.has(askId(item.ask.approval)));
+  // Voice mode on this conversation (Call, item 346b). It reads only what is shown: a request that waits for this person's own
+  // decision (a card with buttons here, not yet answered) stops it listening and reading at once, and what it says goes through
+  // `send`, the one road, with its receipts. A request only someone else may decide (a helper's, waiting for the owner) has no
+  // buttons for this person, so it is not theirs to be told "there is something to approve" about.
+  const asking = items.some((item) => "ask" in item && !item.settled && !answered.has(askId(item.ask.approval)) && mayAnswer(item.ask));
   const voice = useCall(
     call,
     {
