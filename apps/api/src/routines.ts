@@ -496,8 +496,10 @@ export async function runRoutineOccurrence(env: RoutineEnv, occurrence: RoutineO
     }
     // A run that asked the owner did its part, as one that drafted did. No routine asks yet: an append of Ton's books is
     // started by the owner or an operator, and a monthly schedule for it is a later step.
+    // A run Pause everyone stopped part way is skipped and says so, as every run is while the team is paused.
     return end(run.outcome === "done" || run.outcome === "asked" ? { status: "done", taskId: run.taskId }
-      : { status: "failed", taskId: run.taskId, reason: codeOf(run.reason) });
+      : run.outcome === "cancelled" ? { status: "skipped", taskId: run.taskId, reason: run.reason }
+        : { status: "failed", taskId: run.taskId, reason: codeOf(run.reason) });
   } catch {
     return end({ status: "failed", reason: "job_error" });
   }
