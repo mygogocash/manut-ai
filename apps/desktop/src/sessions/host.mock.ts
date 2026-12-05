@@ -211,6 +211,10 @@ export interface LaneStart {
    *  first, as the automatic pull does, and answers `config:<setting>` instead of making anything when it names a program or
    *  another address. A lane the person starts themselves never sets it. */
   unattended?: boolean;
+  /** Item 235: a workflow's lane, the project's real path as its run checked it. The shell makes the lane only from that very
+   *  folder, and looks again once git has made the lane's folder: a folder swapped for a link meanwhile makes no lane, and the
+   *  answer is `swapped`. Every other lane leaves it out. */
+  checked?: string;
 }
 
 /** A lane's working folder the mock shell made: its record, as lane.rs writes one. */
@@ -258,8 +262,12 @@ export type MockGlobals = MockTurnGlobals & {
   /** e2e: folders that are there already ("empty", "full" or "file"), as New project's shell would find them; anything else is
    *  not there yet */
   __manutFolders?: Record<string, "empty" | "full" | "file">;
-  /** e2e: what the new repository's ask refuses with (`not_signed_in`, ...), and what its Yes answers when it fails */
-  __manutRepoAsk?: { refuse?: string; fail?: string };
+  /** e2e: what the new repository's ask refuses with (`not_signed_in`, ...), and what its Yes answers when it fails. `hold`: the shell does
+   *  not answer the next ask (`"ask"`) or the next Yes (`"settle"`) until the spec calls `__manutRepoRelease`, so a spec can look at the
+   *  page while the shell is still working. */
+  __manutRepoAsk?: { refuse?: string; fail?: string; hold?: "ask" | "settle" };
+  /** e2e: lets go of the answer `__manutRepoAsk.hold` is holding; set by the mock when it holds one */
+  __manutRepoRelease?: () => void;
   __manutSessionCalls?: MockCall[];
   /** e2e: every message a mock terminal's program printed and every acknowledgement of one, in the order they happened */
   __manutSessionFlow?: MockFlow[];
@@ -332,6 +340,8 @@ export type MockGlobals = MockTurnGlobals & {
   /** e2e: how many of a folder's own agent settings files come along into a lane (`config`) and how many stay (`stayed`) */
   __manutConfig?: Record<string, number>;
   __manutStayed?: Record<string, number>;
+  /** e2e (item 235): project folders a test swapped for a link after a workflow's run checked them: no workflow lane is made there */
+  __manutSwapped?: string[];
   /** e2e: what the shell reads for Settings › MCP and Skills; without it, a browser has nothing to read */
   __manutAgentConfig?: unknown;
   /** e2e: what git says of each folder for the main branch moving (src/code/moved.ts; none = the canvas's project, a
@@ -929,16 +939,16 @@ export class MockHost implements SessionHost, BuddyHost {
     if (fork && (!["claude", "codex"].includes(agent) || !resume)) throw new Error("not a forkable conversation");
     // as the shell's `try_attach_lane`: a session the page saved as kept, or comes back to, starts nothing when the helper cannot be
     // asked (the switch off, a refused hand-over), never a second agent beside a kept one
-    if (session && (agent === "claude" || agent === "codex") && (savedKept || adoptOnly) && (!this.g.__manutMockDaemonOn || this.g.__manutMockLaneUnreachable)) throw new Error(KEPT_UNREACHABLE);
+    if (session && keptInHelper(agent) && (savedKept || adoptOnly) && (!this.g.__manutMockDaemonOn || this.g.__manutMockLaneUnreachable)) throw new Error(KEPT_UNREACHABLE);
     // as `try_attach_lane` when the helper is asked and its list or attach fails partway: the start fails with the shell's own words
-    if (session && (agent === "claude" || agent === "codex") && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && this.g.__manutMockLaneFails) throw new Error(this.g.__manutMockLaneFails);
+    if (session && keptInHelper(agent) && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && this.g.__manutMockLaneFails) throw new Error(this.g.__manutMockLaneFails);
     if (fork) mode = agent === "claude" ? "default" : "ask";
     const id = ++this.next;
     this.log({ op: "chat.start", id, agent, cwd, ...(resume ? { resume } : {}), ...(account ? { account } : {}), ...(session ? { session } : {}), ...(mode ? { mode } : {}), ...(fork ? { fork } : {}) });
-    // as the shell's `start_lane_with`: a Claude Code or Codex session still kept by the helper is handed back by any
+    // as the shell's `start_lane_with`: a session still kept by the helper is handed back by any
     // start of that session, never started beside it; only an adoption-only start fails when there is none. A helper that cannot be
     // asked hands nothing back, so a start that does not say the session is kept starts afresh, as the shell's does
-    const kept = session && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && (agent === "claude" || agent === "codex") ? this.g.__manutMockKeptChats?.[session] : undefined;
+    const kept = session && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && keptInHelper(agent) ? this.g.__manutMockKeptChats?.[session] : undefined;
     if (kept) {
       delete this.g.__manutMockKeptChats![session!];
       this.keptChats.set(id, onEvent);
@@ -1125,6 +1135,8 @@ export class MockHost implements SessionHost, BuddyHost {
     const selected = source?.kind === "branch" ? source.branch : source?.kind === "pull" ? `manut/${source.source === "github" ? "pr" : "mr"}-${source.number}` : undefined;
     const current = folders[cwd];
     if (!current) throw new Error("not_a_repository");
+    // a workflow's lane only from the very folder its run checked, as that folder still is (item 235)
+    if (start?.checked && (cwd !== start.checked || this.g.__manutSwapped?.includes(cwd))) throw new Error("swapped");
     const taken = (this.g.__manutMockTaken ??= []);
     // As lane_source.rs does (item 147): a chosen branch no folder holds is the lane's own branch, and the lane is made from the
     // developer's, as ever; one a folder holds gets a branch of the usual name, made from it.
@@ -1342,8 +1354,18 @@ export class MockHost implements SessionHost, BuddyHost {
   }
   /** The new repositories' asks, by id: answered once, as review.rs's are. */
   private repoAsks = new Map<string, { state: "waiting" | "decided" | "withdrawn"; ask: RepoAsk }>();
+  /** Holds the shell's answer to the next ask or Yes when the spec asked for it (`__manutRepoAsk.hold`), until it calls `__manutRepoRelease`. */
+  private async held(step: "ask" | "settle"): Promise<void> {
+    const r = this.g.__manutRepoAsk;
+    if (r?.hold !== step) return;
+    delete r.hold;
+    await new Promise<void>((release) => {
+      this.g.__manutRepoRelease = release;
+    });
+  }
   async repoAsk(folder: string, name: string, isPublic: boolean): Promise<RepoAsk> {
     const r = this.g.__manutRepoAsk ?? {};
+    await this.held("ask");
     if (r.refuse) throw new Error(r.refuse);
     if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}(\/[A-Za-z0-9_][A-Za-z0-9._-]{0,99})?$/.test(name.trim())) throw new Error("bad_repo_name");
     const id = Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
@@ -1360,6 +1382,8 @@ export class MockHost implements SessionHost, BuddyHost {
       if (repo.state !== "waiting") throw new Error(repo.state === "decided" ? "already_decided" : "withdrawn");
       repo.state = "decided";
       this.log({ op: "repo.settle", path: repo.ask.folder, yes, ...(yes ? { command: repo.ask.plan } : {}) });
+      // as the shell: the ask is claimed once, then `gh repo create` runs, and the answer comes when it has
+      await this.held("settle");
       if (!yes) return { outcome: "declined", pushed: false, url: "", number: 0, step: "", error: "" };
       const fail = this.g.__manutRepoAsk?.fail;
       if (fail) return { outcome: "failed", pushed: false, url: "", number: 0, step: "create", error: fail };
@@ -1561,8 +1585,8 @@ export class MockHost implements SessionHost, BuddyHost {
     // nor what a commit would save: a commit or a push asks
     return null;
   }
-  async mainMoved(cwd: string, o: { base?: string | null; show?: string[] } = {}) {
-    this.log({ op: "main.moved", cwd, show: o.show ?? [], ...(o.base ? { base: o.base } : {}) });
+  async mainMoved(cwd: string, o: { base?: string | null; branch?: string | null; show?: string[] } = {}) {
+    this.log({ op: "main.moved", cwd, show: o.show ?? [], ...(o.base ? { base: o.base } : {}), ...(o.branch ? { branch: o.branch } : {}) });
     // a lane's folder is a worktree of the developer's repository: the base moved there as it did for the developer
     const v = (this.g.__manutMoved ?? { [MOCK_MOVED_ROOT]: MOCK_MOVED })[this.repoOf(cwd)];
     if (!v) return null;
@@ -1570,7 +1594,7 @@ export class MockHost implements SessionHost, BuddyHost {
     const both = (o.show ?? []).flatMap((p) => v.both.filter((b) => b.path === p));
     // as the shell reads it: the branch the folder has checked out now (a lane's own in its folder), against the branch the
     // page names as the base, else the answer's own
-    const branch = this.g.__manutBranches?.[cwd] || v.branch;
+    const branch = o.branch || this.g.__manutBranches?.[cwd] || v.branch;
     return { ...v, branch, base: o.base || v.base, both };
   }
   /** As the shell answers: the address e2e gave for the folder, else none. */
@@ -1747,6 +1771,10 @@ const CODEX_MOCK_POLICY: Record<string, { approval: string; sandbox: string }> =
 };
 /** The mode a chat starts in when the page names none, as the shell's `careful_mode`. */
 const MOCK_CAREFUL: Partial<Record<AgentId, string>> = { claude: "default", codex: "ask" };
+/** As the shell's `daemon::keepable` (item 268): every agent whose chat the terminal helper may keep, which is every chat agent
+ *  but these. pi and OmO never ask, and DeepSeek Harness and Oh My Hermes run no process the helper could keep. */
+const NOT_KEPT_IN_HELPER: readonly string[] = ["pi", "omo", "dsh", "omh"];
+export const keptInHelper = (agent: string): boolean => !NOT_KEPT_IN_HELPER.includes(agent);
 
 /** One mock chat agent. `/approve` asks to run `rm -rf ./build`; `/slow` streams long enough to stop with
  *  Esc; `/exit` ends the program; `/title <name>` names the conversation as the agent; anything else gets a

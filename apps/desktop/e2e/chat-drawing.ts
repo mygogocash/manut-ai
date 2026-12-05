@@ -686,7 +686,7 @@ export function chatDrawingUiCases({ engine, layout }: { engine: "chromium" | "w
       await expect(card.getByTestId("drawing-still")).toBeVisible();
       await card.getByTestId("drawing-again").click();
       await expect(page.getByTestId("drawing-frame")).toHaveCount(1);
-      await page.getByTestId("menu-home").click();
+      await page.getByTestId("menu-new").click();
       await expect(page.locator("iframe")).toHaveCount(0);
     });
 

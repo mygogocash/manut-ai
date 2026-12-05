@@ -494,6 +494,11 @@
   font-size: var(--fs-12-5);
   color: var(--danger);
 }
+/* the look editor's Saved (item 322), quiet beside the link that opened it */
+.be-saved {
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
+}
 .be-id {
   min-width: 0;
   flex: 1;

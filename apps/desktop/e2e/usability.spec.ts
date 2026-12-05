@@ -2,7 +2,7 @@
 // approval card, and the sidebar's Automations and Plugins rows opening their pages.
 import { expect, test, type Page } from "@playwright/test";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen, openChat, shortcutsPage, startDone } from "./start";
+import { chatOpen, openChat, shortcutsPage, startDone, settingsFromMenu, openMore } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 
@@ -92,13 +92,13 @@ test("a background answer and an approval raise notifications; a watched chat ra
 test("Notify me can be turned off in Settings and stays off", async ({ page }) => {
   await fakeNotifications(page);
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   const seg = page.getByTestId("notify-seg");
   await expect(seg.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
   await seg.getByRole("radio", { name: "Off" }).click();
   await page.reload();
   await startDone(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("notify-seg").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
   await page.getByRole("button", { name: "Close settings" }).click();
 
@@ -185,7 +185,7 @@ test("Automations and Plugins are pages now, not Soon", async ({ page }) => {
   // the two entries are on the Customize page (the sidebar's foot buttons left with the sidebar); the page they open
   // replaces that one, so the entry is not checked for aria-current after the click
   for (const [id, page_] of [["automations", "automations"], ["plugins", "plugins"]] as const) {
-    await page.getByTestId("menu-customize").click();
+    await openMore(page, "customize");
     const b = page.getByTestId(`nav-${id}`);
     await expect(b).toBeEnabled();
     await expect(b).not.toContainText("Soon");

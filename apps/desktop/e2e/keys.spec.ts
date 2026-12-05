@@ -96,7 +96,7 @@ test("back and forward can be changed, shown in the sheet, kept after reload, an
     await page.keyboard.press(`${mod}+Shift+${key}`);
     await expect(page.getByTestId(`keys-${action}`).getByTestId("keys-now")).toHaveText(mac ? `⇧⌘${key.toUpperCase()}` : `Ctrl+Shift+${key.toUpperCase()}`);
   }
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   await page.getByTestId("menu-code").click();
   await page.keyboard.press(`${mod}+Shift+u`);
   await expect(page.getByTestId("page-home")).toBeVisible();
@@ -110,7 +110,7 @@ test("back and forward can be changed, shown in the sheet, kept after reload, an
   await page.keyboard.press("Escape");
   await page.reload();
   await chatOpen(page);
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   await page.getByTestId("menu-code").click();
   await page.keyboard.press(`${mod}+Shift+u`);
   await expect(page.getByTestId("page-home")).toBeVisible();

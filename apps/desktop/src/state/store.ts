@@ -40,11 +40,11 @@ export { BUBBLE_STYLES, CHAT_WIDTHS, PALETTES, MENU_PAGES, isMenuPage } from "./
 export type {
   PanelTabId, Step, Turn, SubagentRow, Fanout, MessageItem, SentFile, OutFile, ActivityItem, AskExpiry, ApprovalItem,
   ClarifyItem, RoutineItem, RoutineAddedItem, PluginAddedItem, BriefNoticeItem, SystemItem, ThreadLinkItem,
-  ThreadRouteItem, HelpersAskItem, ReachAskItem, ShareAskItem, ChatItem, TimelineItem, Chat, ReplyChip, Peek, Theme, Palette, BubbleStyle, TextSize, ChatWidth, Look,
+  ThreadRouteItem, HelpersAskItem, ReachAskItem, ShareAskItem, ChatItem, TimelineItem, Chat, ReplyChip, Peek, Theme, Palette, BubbleStyle, TextSize, ChatWidth, FaceMoves, Look,
   MenuPage, Ui, FocusAsk, ShopsState, AppState,
 } from "./types";
 export { activityText, WORKING, THINKING, PENDING_TURN_MS, THINKING_MAX, parsePlan, liveLabel, answerSoFar, turnHasActivity } from "./activity";
-export { DEFAULT_LOOK, LOOK_VERSION, parseLook, savedLook, ROSTER_KEY, seedRoster, readTheme, initialState } from "./prefs";
+export { DEFAULT_LOOK, LOOK_VERSION, parseLook, savedLook, ROSTER_KEY, seedRoster, readTheme, initialState, FACES_KEY, parseFaces } from "./prefs";
 export { SUB_STEPS, subagentEnded, answerSlot, replyOf, replyChipFor } from "./helpers";
 export { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 export type { ChatRoute } from "./chatRoutes";
