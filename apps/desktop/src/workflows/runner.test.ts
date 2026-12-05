@@ -10,6 +10,7 @@ import type { LaneMade } from "../code/laneBranch";
 import { resetKitAsks } from "../code/kitAsks";
 import { addRule, resetKitProjects, setLevel, updateKitProjects } from "../code/project";
 import { resetLanes } from "../code/laneStore";
+import type { SavedSession } from "../app/resume";
 import { createWorkflows } from "./runner";
 import { askAgain, dropWebAllowances } from "./allow";
 import { checkDraft, emptyDraft, saveChecked } from "./form";
@@ -33,8 +34,7 @@ const nightly = {
 };
 
 /** This computer's storage, in memory. */
-function memory() {
-  const m = new Map<string, string>();
+function memory(m = new Map<string, string>()) {
   (globalThis as { localStorage?: unknown }).localStorage = {
     getItem: (k: string) => m.get(k) ?? null,
     setItem: (k: string, v: string) => void m.set(k, String(v)),
@@ -78,11 +78,18 @@ async function setup(
     branchless?: boolean;
     /** item 235: how long a run waits for the shell's record and project check */
     shellWait?: number;
+    /** item 272: the storage the app before this one wrote, so a restart reads its runs */
+    storage?: Map<string, string>;
+    /** item 272: the sessions that come back before the workflows store is made */
+    restore?: SavedSession[];
+    /** item 272: the shell's record as the app before this one left it (the shell keeps it in a file, so it outlives the app) */
+    shellAllowed?: unknown;
   } = {},
 ) {
   /** What each lane's start asked of the shell (`lane_worktree`'s `start`). */
   const starts: unknown[] = [];
-  const storage = memory();
+  // item 272: a restarted app reads the storage the one before it wrote
+  const storage = memory(o.storage);
   // a setup is a fresh run of the app: no delivery was taken in it yet (item 109)
   forgetTakenForTests();
   if (o.on !== false) storage.set("manut.workflows", JSON.stringify({ on: true, skippedKept: 50 }));
@@ -116,6 +123,8 @@ async function setup(
     },
     chatClose: async () => {},
     removeFiles: async () => {},
+    // what a restore asks of the shell (item 272): the saved copies and kept history of sessions that are gone
+    pruneFiles: async () => {},
     ...(o.lanes === false
       ? {}
       : {
@@ -144,7 +153,7 @@ async function setup(
   let readFails = false;
   /** Item 235: the stand-in shell's own record of the allowances (src-tauri/src/workflows.rs), which only it writes: its answer
    *  as read, or `broken` when it cannot read or write it. */
-  const shell: { allowed: unknown; broken: boolean } = { allowed: {}, broken: false };
+  const shell: { allowed: unknown; broken: boolean } = { allowed: structuredClone(o.shellAllowed ?? {}), broken: false };
   const folder: WorkflowsHost = {
     kind: "mock",
     // item 271's Save, as the shell's `write_new` does it: a new file in the folder and nothing else, never an allowance
@@ -153,6 +162,7 @@ async function setup(
       files.push({ name, text });
       return { ok: true, path: `/w/.manut/workflows/${name}` };
     },
+    replace: async () => ({ ok: false, why: "unwritable" }),
     read: async () => {
       if (readFails) throw new Error("the folder could not be read");
       return { path: "/w/.manut/workflows", state: "ok", files, more: 0 };
@@ -193,6 +203,8 @@ async function setup(
       shell.allowed = next;
     },
   };
+  // item 272: the sessions come back before the workflows store is made, as resumeBoot.ts restores them before the app renders
+  if (o.restore) ss.restore(o.restore);
   const wf = createWorkflows({ sessions: () => ss, store: () => store, host: folder, now: () => clock, ...(o.shellWait ? { shellWait: o.shellWait } : {}) });
   wf.start();
   const settle = async () => {
@@ -910,6 +922,7 @@ describe("the clock", () => {
     const host: WorkflowsHost = {
       kind: "mock",
       write: async () => ({ ok: false, why: "unwritable" }),
+      replace: async () => ({ ok: false, why: "unwritable" }),
       read: async () => ({ path: "", state: "missing", files: [], more: 0 }),
       folder: async () => "",
       project: async () => ({ why: "not_repo" }),
@@ -919,6 +932,364 @@ describe("the clock", () => {
     };
     const wf = createWorkflows({ sessions: () => ss, store: () => store, host, now: () => DUE + 1000 });
     expect(wf.getState().runs[0]).toMatchObject({ state: "stopped", why: "app_closed", reached: 2 });
+  });
+});
+
+describe("a run that survives a restart (item 272)", () => {
+  type T = Awaited<ReturnType<typeof setup>>;
+  /** The run's lane as the resume snapshot saves it while it runs: a chat that continues its own conversation. */
+  const laneSaved = (t: T, sid: string, over: Partial<SavedSession> = {}): SavedSession => {
+    const r = t.ss.getState().list.find((x) => x.id === sid)!;
+    return { id: r.id, agent: r.agent, cwd: r.cwd, startedAt: r.startedAt, view: "chat", running: true, agentSession: "11111111-2222-4333-8444-555555555555", ...(r.lane ? { lane: r.lane } : {}), workflow: r.workflow, ...(r.mode ? { mode: r.mode } : {}), ...over };
+  };
+  /** A run of three steps whose first ended done and whose second was sent when the app closed. `ask`: step 2 asked first. */
+  const closedInStep2 = async (ask = false) => {
+    const t = await setup();
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    await t.turn(sid);
+    await t.emit(sid, { event: "turn.start" });
+    if (ask) await t.emit(sid, { event: "approval.request", request_id: "p1", title: "Run this command?", command: "gh pr create", cwd: LANE, choices: ["deny", "once", "session"] });
+    expect(t.runs()[0]).toMatchObject({ state: "running", reached: 2, done: 1, ...(ask ? { asked: 2 } : {}) });
+    return { t, sid };
+  };
+
+  it("sends again a step that had not ended and never asked, then goes on to the end", async () => {
+    const { t, sid } = await closedInStep2();
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    // the lane came back paused, as a running chat does; the run pressed its Resume once, which continued the same conversation in
+    // the same lane folder, and sent step 2 into it again: it had done nothing public
+    expect(t2.started).toEqual([LANE]);
+    expect(t2.modes).toEqual(["default"]);
+    expect(t2.sent).toEqual(["Fix what fails."]);
+    expect(t2.live()).toMatchObject({ session: sid, step: 1 });
+    expect(t2.runs()[0]).toMatchObject({ state: "running", reached: 2, done: 1, resumed: 1 });
+    await t2.turn(sid);
+    expect(t2.sent).toEqual(["Fix what fails.", "Run them again."]);
+    await t2.turn(sid);
+    expect(t2.runs()[0]).toMatchObject({ state: "done", reached: 3, done: 3, resumed: 1 });
+    expect(t2.live()).toBeUndefined();
+  });
+
+  it("goes on with the next step when the app closed just after a step ended done", async () => {
+    const t = await setup();
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    // step 1 ended done; the app closed before step 2 could be sent
+    t.storage.set("manut.workflows.runs", JSON.stringify(t.runs().map((r) => ({ ...r, done: 1, reached: 1 }))));
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    expect(t2.sent).toEqual(["Fix what fails."]);
+    expect(t2.runs()[0]).toMatchObject({ state: "running", reached: 2, resumed: 1 });
+  });
+
+  it("never sends again a step that had asked before doing something: it may have sent, posted or paid", async () => {
+    const { t, sid } = await closedInStep2(true);
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    // its lane is not started again only to be left idle: the person decides, from the lane as it was
+    expect(t2.started).toEqual([]);
+    expect(t2.sent).toEqual([]);
+    expect(t2.live()).toBeUndefined();
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked", reached: 2, done: 1 });
+  });
+
+  it("keeps the person's Stop after this step across a restart: the unfinished step is not followed by the next", async () => {
+    const { t, sid } = await closedInStep2();
+    t.wf.stopAfterStep("nightly.json");
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    // the lane is not resumed only to be stopped, and no step is sent
+    expect(t2.started).toEqual([]);
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "person", reached: 2, done: 1 });
+  });
+
+  it("never sends again a step whose ask marker the storage did not keep", async () => {
+    const { t, sid } = await closedInStep2();
+    // from here the storage refuses every write, as when it is full, but still lets a key go
+    (globalThis as unknown as { localStorage: { setItem: () => void } }).localStorage.setItem = () => {
+      throw new Error("quota");
+    };
+    await t.emit(sid, { event: "approval.request", request_id: "p1", title: "Run this command?", command: "gh pr create", cwd: LANE, choices: ["deny", "once", "session"] });
+    expect(t.live()).toBeUndefined();
+    expect(t.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs().filter((r) => r.state === "running")).toEqual([]);
+  });
+
+  it("never sends again a step whose ask marker, end and removal the storage all refused, as long as the small barred key was kept", async () => {
+    const { t, sid } = await closedInStep2();
+    const ls = (globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void; removeItem: () => void } }).localStorage;
+    const keep = ls.setItem;
+    // a full storage refuses the big runs list and every removal, but still keeps a tiny key
+    ls.setItem = (k, v) => {
+      if (k !== "manut.workflows.barred") throw new Error("quota");
+      keep(k, v);
+    };
+    ls.removeItem = () => {
+      throw new Error("denied");
+    };
+    await t.emit(sid, { event: "approval.request", request_id: "p1", title: "Run this command?", command: "gh pr create", cwd: LANE, choices: ["deny", "once", "session"] });
+    // the stored record still reads as a running step that never asked
+    expect(JSON.parse(t.storage.get("manut.workflows.runs")!)[0]).toMatchObject({ state: "running" });
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+  });
+
+  it("keeps a Stop after this step pressed while the project was still being checked, before the run's record existed", async () => {
+    let during = () => {};
+    const t = await setup({ onProject: () => during() });
+    during = () => t.wf.stopAfterStep("nightly.json");
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    expect(JSON.parse(t.storage.get("manut.workflows.runs")!)[0]).toMatchObject({ state: "running", stop: "person" });
+  });
+
+  it("keeps the stop that turning Workflows off and on again during a step asked for", async () => {
+    const { t, sid } = await closedInStep2();
+    t.wf.setOn(false);
+    t.wf.setOn(true);
+    expect(JSON.parse(t.storage.get("manut.workflows.runs")!)[0]).toMatchObject({ stop: "off" });
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "off", reached: 2, done: 1 });
+  });
+
+  it("never sends the next step after a Stop whose record the storage did not keep, as long as the small barred key was", async () => {
+    const { t, sid } = await closedInStep2();
+    const ls = (globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void } }).localStorage;
+    const keep = ls.setItem;
+    ls.setItem = (k, v) => {
+      if (k !== "manut.workflows.barred") throw new Error("quota");
+      keep(k, v);
+    };
+    t.wf.stopAfterStep("nightly.json");
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped" });
+  });
+
+  it("drops the stored run when a Stop was kept neither in the record nor in the barred key", async () => {
+    const { t, sid } = await closedInStep2();
+    const ls = (globalThis as unknown as { localStorage: { setItem: () => void } }).localStorage;
+    ls.setItem = () => {
+      throw new Error("quota");
+    };
+    t.wf.stopAfterStep("nightly.json");
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs().filter((r) => r.state === "running")).toEqual([]);
+  });
+
+  it("does not drop the shared history when the barred id was kept and only the runs list was refused", async () => {
+    const { t, sid } = await closedInStep2();
+    const ls = (globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void; removeItem: (k: string) => void } }).localStorage;
+    const keep = ls.setItem;
+    const removed: string[] = [];
+    ls.setItem = (k, v) => {
+      if (k !== "manut.workflows.barred") throw new Error("quota");
+      keep(k, v);
+    };
+    ls.removeItem = (k) => void removed.push(k);
+    await t.emit(sid, { event: "approval.request", request_id: "p1", title: "Run this command?", command: "gh pr create", cwd: LANE, choices: ["deny", "once", "session"] });
+    expect(removed).not.toContain("manut.workflows.runs");
+  });
+
+  it("does not send a step of a file that changed while the project was checked, as Go on presses it", async () => {
+    let during = () => {};
+    const { t, sid } = await closedInStep2(true);
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)], onProject: () => during() });
+    await t2.settle();
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+    const id = t2.runs()[0].id;
+    // the folder is read again with other text while the shell looks at the project
+    during = () => {
+      t2.files[0] = { name: "nightly.json", text: text({ steps: ["Run the tests.", "Fix what fails.", "Push to main."] }) };
+      void t2.wf.refresh();
+    };
+    await t2.wf.goOnFrom("nightly.json", id);
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "changed" });
+  });
+
+  it("goes on only from the exact text allowed: a file changed while the app was closed ends the run", async () => {
+    const { t, sid } = await closedInStep2();
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)], files: [{ name: "nightly.json", text: text({ steps: ["Run the tests.", "Push to main."] }) }] });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "changed" });
+  });
+
+  it("goes on only in the folder allowed", async () => {
+    const { t, sid } = await closedInStep2();
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)], projects: { [DEV]: { real: "/w/elsewhere" } } });
+    await t2.settle();
+    expect(t2.sent).toEqual([]);
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "moved" });
+  });
+
+  it("ends as the app closed it while Workflows is off, or when its lane did not come back running", async () => {
+    const { t, sid } = await closedInStep2();
+    const snapshot = new Map(t.storage);
+    // Workflows was turned off in the earlier app's storage: the run ends as the app opens, and nothing is resumed or sent
+    const offStore = new Map(snapshot);
+    offStore.set("manut.workflows", JSON.stringify({ on: false, skippedKept: 50 }));
+    const off = await setup({ storage: offStore, shellAllowed: t.shell.allowed, on: false, restore: [laneSaved(t, sid)] });
+    await off.settle();
+    expect(off.started).toEqual([]);
+    expect(off.sent).toEqual([]);
+    expect(off.runs()[0]).toMatchObject({ state: "stopped", why: "app_closed" });
+    // a lane saved as not running comes back ended: the run does not press Restart for the person
+    const ended = await setup({ storage: new Map(snapshot), shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid, { running: false })] });
+    await ended.settle();
+    expect(ended.sent).toEqual([]);
+    expect(ended.runs()[0]).toMatchObject({ state: "stopped", why: "app_closed" });
+    // and a lane that was closed is gone
+    const gone = await setup({ storage: new Map(snapshot), shellAllowed: t.shell.allowed, restore: [] });
+    await gone.settle();
+    expect(gone.runs()[0]).toMatchObject({ state: "stopped", why: "closed_lane" });
+  });
+
+  it("never sends again a step in flight in a lane the terminal helper kept, whose turn is not running now (item 272b)", async () => {
+    const { t, sid } = await closedInStep2();
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid, { daemonKept: true })] });
+    await t2.settle();
+    // the helper may have let the step finish, or ask, while the app was closed, and the run did not hear it
+    expect(t2.sent).toEqual([]);
+    expect(t2.live()).toBeUndefined();
+    expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_unsure", reached: 2, done: 1 });
+  });
+
+  describe("Go on from the next step (item 272b)", () => {
+    it("goes on from the step after the one that asked, which is never sent again", async () => {
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+      await t2.settle();
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+      const id = t2.runs()[0].id;
+      expect(await t2.wf.goOnFrom("nightly.json", id)).toBe(true);
+      await t2.settle();
+      // the lane's Resume was pressed, and only step 3 went into it
+      expect(t2.started).toEqual([LANE]);
+      expect(t2.sent).toEqual(["Run them again."]);
+      expect(t2.runs()[0]).toMatchObject({ id, state: "running", reached: 3, done: 2, resumed: 1 });
+      expect(t2.runs()[0].why).toBeUndefined();
+      expect(t2.runs()[0].ended).toBeUndefined();
+      await t2.turn(sid);
+      expect(t2.runs()[0]).toMatchObject({ state: "done", reached: 3, done: 3 });
+    });
+
+    it("goes on after a run whose step was not known to have ended in a kept lane", async () => {
+      const { t, sid } = await closedInStep2();
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid, { daemonKept: true })] });
+      await t2.settle();
+      expect(t2.runs()[0]).toMatchObject({ why: "resume_unsure" });
+      expect(await t2.wf.goOnFrom("nightly.json", t2.runs()[0].id)).toBe(true);
+      await t2.settle();
+      expect(t2.sent).toEqual(["Run them again."]);
+      expect(t2.runs()[0]).toMatchObject({ state: "running", done: 2 });
+    });
+
+    it("is checked again like a run: a file changed meanwhile ends it, sending nothing", async () => {
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+      await t2.settle();
+      t2.files[0] = { name: "nightly.json", text: text({ steps: ["Run the tests.", "Push to main.", "x"] }) };
+      expect(await t2.wf.goOnFrom("nightly.json", t2.runs()[0].id)).toBe(true);
+      await t2.settle();
+      expect(t2.sent).toEqual([]);
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "changed" });
+    });
+
+    it("is refused for a run that did not stop for this, while Workflows is off, or for a run not the page's", async () => {
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+      await t2.settle();
+      const id = t2.runs()[0].id;
+      expect(await t2.wf.goOnFrom("nightly.json", "nope")).toBe(false);
+      expect(await t2.wf.goOnFrom("other.json", id)).toBe(false);
+      t2.wf.setOn(false);
+      expect(await t2.wf.goOnFrom("nightly.json", id)).toBe(false);
+      t2.wf.setOn(true);
+      // a run the person stopped is theirs: nothing goes on from it
+      t2.storage.set("manut.workflows.runs", JSON.stringify(t2.runs().map((r) => ({ ...r, why: "person" }))));
+      const t3 = await setup({ storage: t2.storage, shellAllowed: t2.shell.allowed, restore: [laneSaved(t, sid)] });
+      expect(await t3.wf.goOnFrom("nightly.json", id)).toBe(false);
+      expect(t3.sent).toEqual([]);
+    });
+
+    it("sends nothing and leaves the stopped record when the continuation could not be saved", async () => {
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+      await t2.settle();
+      const id = t2.runs()[0].id;
+      const ls = (globalThis as unknown as { localStorage: { setItem: () => void } }).localStorage;
+      ls.setItem = () => {
+        throw new Error("quota");
+      };
+      expect(await t2.wf.goOnFrom("nightly.json", id)).toBe(false);
+      await t2.settle();
+      expect(t2.sent).toEqual([]);
+      expect(t2.runs()[0]).toMatchObject({ id, state: "stopped", why: "resume_asked" });
+    });
+
+    it("is refused while the folder cannot be read, and the record stays for another try", async () => {
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+      await t2.settle();
+      const id = t2.runs()[0].id;
+      t2.failRead(true);
+      expect(await t2.wf.goOnFrom("nightly.json", id)).toBe(false);
+      expect(t2.live()).toBeUndefined();
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+      t2.failRead(false);
+      expect(await t2.wf.goOnFrom("nightly.json", id)).toBe(true);
+    });
+
+    it("is refused for a workflow whose text is no longer the run's, leaving the record as it was", async () => {
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+      await t2.settle();
+      const id = t2.runs()[0].id;
+      t2.files[0] = { name: "nightly.json", text: text({ steps: ["Run the tests.", "Fix what fails.", "Run them again.", "x"] }) };
+      await t2.wf.refresh();
+      await t2.allow();
+      expect(await t2.wf.goOnFrom("nightly.json", id)).toBe(false);
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped", why: "resume_asked" });
+    });
+
+    it("does not send a step when the person withdrew the allowance while the project was checked", async () => {
+      let during = () => {};
+      const { t, sid } = await closedInStep2(true);
+      const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)], onProject: () => during() });
+      await t2.settle();
+      during = () => void t2.wf.disallow("nightly.json");
+      expect(await t2.wf.goOnFrom("nightly.json", t2.runs()[0].id)).toBe(true);
+      await t2.settle();
+      expect(t2.sent).toEqual([]);
+      expect(t2.runs()[0]).toMatchObject({ state: "stopped" });
+      expect(t2.runs()[0].why).not.toBe("resume_asked");
+    });
+  });
+
+  it("holds its workflow while it is picked up: a press meanwhile is told it is running, and starts no second run", async () => {
+    const { t, sid } = await closedInStep2();
+    const t2 = await setup({ storage: t.storage, shellAllowed: t.shell.allowed, restore: [laneSaved(t, sid)] });
+    expect(await t2.wf.runNow("nightly.json")).toBe("running");
+    await t2.settle();
+    expect(t2.runs().filter((r) => r.state === "running")).toHaveLength(1);
   });
 });
 

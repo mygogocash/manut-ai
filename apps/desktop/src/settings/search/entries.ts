@@ -67,16 +67,8 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
       ...under("acct.group", ["acct.delete"]),
       // bringing over from ChatGPT (item 311)
       ...under("gpt.group", ["gpt.importRow", "gpt.importHint"], ["gpt.memRow", "gpt.memHint"]),
-      ...under(
-        "set.appearance",
-        ["look.theme", "look.themeHint"],
-        ["look.bubbles"],
-        ["look.size", "look.sizeHint"],
-        ["look.width", "look.widthHint"],
-        ["look.faces", "look.facesHint"],
-        ["look.colours", "look.coloursHint"],
-        ["lang.title", "lang.hint"],
-      ),
+      // the language row stands on its own, after the account (Appearance has a page of its own since item 326)
+      ...under(undefined, ["lang.title", "lang.hint"]),
       ...under(
         "set.notifications",
         ["set.notify", "set.notifyHint"],
@@ -111,9 +103,23 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
         ["suggest.agents", "titles.agentsHint"],
       ),
       ...under("set.system", ["win.close", mac() ? "win.closeHint" : "win.closeHintOther"], ["awake.title", "awake.hint"]),
-      isAppStore() ? { group: "set.system", title: "set.updates", hint: "set.updatesHint" } : { group: "set.system", title: "set.updates", hint: holdsAlphaKey() ? "set.updatesAlphaNote" : "set.updatesStableNote" },
       ...under("set.runtime", ["set.connection"]),
     ],
+  },
+  // how the app looks on this computer: the theme, the bubbles, the text size, the chat's width and the colours (item 326 moved it out of General)
+  appearance: {
+    label: "set.appearance",
+    rows: () =>
+      under(
+        undefined,
+        ["look.theme", "look.themeHint"],
+        ["look.bubbles"],
+        ["look.size", "look.sizeHint"],
+        ["look.width", "look.widthHint"],
+        // Faces move (item 322), the row between the chat's width and the colours
+        ["look.faces", "look.facesHint"],
+        ["look.colours", "look.coloursHint"],
+      ),
   },
   // every keyboard shortcut, by group, with its keys to set, add, remove and reset (item 99)
   shortcuts: {
@@ -127,6 +133,15 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
     rows: () => [
       ...under(undefined, ["voice.set.lang", "voice.set.langHint"], ["voice.set.where", "voice.set.whereHint"], ["voice.set.voice", "voice.set.voiceHint"]),
       ...under("voice.set.works", ["voice.set.mic"], ["voice.set.speech"]),
+    ],
+  },
+  // the channel is the one row a search can find: how the update is going is a state, so it has no line (item 326, UpdatesPage.tsx)
+  updates: {
+    label: "set.updates",
+    rows: () => [
+      isAppStore()
+        ? { title: "set.updates", hint: "set.updatesHint" }
+        : { title: "set.updatesChannel", hint: holdsAlphaKey() ? "set.updatesAlphaNote" : "set.updatesStableNote" },
     ],
   },
   remote: {

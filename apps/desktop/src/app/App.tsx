@@ -104,11 +104,16 @@ export function App() {
   }, []);
 
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
+  // Settings is a window over the app (item 326), not a page in the main column: the place it was opened from stays drawn behind
+  // it, which is where closing it lands (the store's `back`, with a session only while it is still open). Everything below that
+  // reads which place is showing reads this, so the chat's panel and the terminal stay as they were under the window.
+  const settingsOpen = s.ui.view === "settings";
+  const shown = settingsOpen ? (s.ui.back === "session" && !s.ui.session ? "chat" : s.ui.back) : s.ui.view;
   // the terminal panel's next tab starts in the open thread's folder (the bot's main chat: home)
-  const threadCwd = s.ui.view === "chat" && bot && s.ui.thread ? ((s.threads[bot.name] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? null) : null;
+  const threadCwd = shown === "chat" && bot && s.ui.thread ? ((s.threads[bot.name] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? null) : null;
   useEffect(() => setTerminalCwd(threadCwd), [threadCwd]);
   // `@name` in any chat text opens that bot's chat; the open chat's own bot is not a link
-  const current = s.ui.view === "chat" ? s.selectedBot : null;
+  const current = shown === "chat" ? s.selectedBot : null;
   const mentions = useMemo<Mentions>(() => {
     const names = new Map(s.bots.map((b) => [b.name, b.display_name || b.name]));
     return {
@@ -125,13 +130,13 @@ export function App() {
   // the kit's controls say a few words of their own (a field's count, a toast's Undo): in the person's language, made once per language
   const kitSays = useMemo(() => kitWords(s.ui.lang), [s.ui.lang]);
   // a bot's chat shows its Details and Plans; a SESSIONS chat shows Plans for that session alone
-  const onSession = s.ui.view === "session" && !!s.ui.session;
-  const panelOpen = s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || onSession);
+  const onSession = shown === "session" && !!s.ui.session;
+  const panelOpen = s.ui.panelOpen && ((shown === "chat" && !!bot) || onSession);
   // maximised in place: the panel takes the chat column's room; the chat stays mounted (draft, scroll, stream)
   const panelMax = panelOpen && !onSession && s.ui.panelMax;
   const Details = slots.detailsPanel;
   const close = () => s.togglePanel(false);
-  const MenuPageView = isMenuPage(s.ui.view) ? MENU_PAGE_VIEWS[s.ui.view] : null;
+  const MenuPageView = isMenuPage(shown) ? MENU_PAGE_VIEWS[shown] : null;
 
   // the side menu's width and whether it shows, on the window (sidebar/SideEdge.tsx)
   const [sideDrag, setSideDrag] = useSideDrag();
@@ -166,21 +171,27 @@ export function App() {
         {/* while everyone is paused, on every page, first in the page: Resume is the first thing the keyboard reaches in the page, after the
             side menu, which comes before every page (item 327; docs/design/redesign/flows/team.md, "Keyboard and screen reader") */}
         <PauseBanner />
-        {MenuPageView ? <MenuPageView /> : s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
+        {/* The page is inert under the Settings window: it stays mounted behind it, and a field of it that takes the focus late (a new session's
+            composer, once its folder is read) would otherwise get the keys the window's own Tab handler cannot bring back. The terminal below
+            is left out of it, as before: Settings' GitHub sign-in opens a tab there and the page that asked for it stays open to hear it end.
+            `display: contents` keeps the page's own boxes where they were in the column. */}
+        <div style={{ display: "contents" }} inert={settingsOpen}>
+        {MenuPageView ? <MenuPageView /> : shown === "automations" ? (
           <AutomationsPage />
-        ) : s.ui.view === "plugins" ? (
+        ) : shown === "plugins" ? (
           <PluginsPage />
-        ) : s.ui.view === "tasks" ? (
+        ) : shown === "tasks" ? (
           <TasksPage />
-        ) : s.ui.view === "job" ? (
-          <JobPage />
-        ) : s.ui.view === "activity" ? (
+        ) : shown === "job" ? (
+          <JobPage key={s.ui.job ?? ""} />
+        ) : shown === "activity" ? (
           <ActivityPage />
-        ) : s.ui.view === "session" ? (
+        ) : shown === "session" ? (
           <Suspense fallback={null}>
             <SessionView />
           </Suspense>
         ) : <Chat />}
+        </div>
         {term.mounted && (
           <Suspense fallback={null}>
             <TerminalPanel />
@@ -205,6 +216,9 @@ export function App() {
             <DetailsFallback bot={bot} onClose={close} />
           ))}
       </aside>
+      {/* Settings: one window over the app, with the place it was opened from still drawn behind it (item 326). It is under the
+          palette, the key sheet and the confirm cards, which open over it. */}
+      {settingsOpen && <SettingsView />}
       {/* The undo toasts of a closed terminal belong to the app, not to the Code page's list: ⌘W closes the terminal in
           view, and the list is not drawn then. */}
       <CloseToasts />

@@ -4,8 +4,9 @@ import {
   ApiError, useApi, type AuditPage, type Identity, type InviteView, type OwnerAccountView, type People, type PeopleHelper,
   type Shop,
 } from "../api";
-import { endOfShopDay, formatStamp, langOf } from "../format";
+import { endOfShopDay, formatStamp } from "../format";
 import { CheckIcon } from "../ui/marks";
+import { withoutNoteWords } from "./console/redact";
 import { CopyButton } from "./CopyButton";
 import { useLoad, type Loaded } from "./useLoad";
 import {
@@ -94,7 +95,9 @@ export function PeopleView({ shops, tenant: chosen, onForget }: {
   const api = useApi();
   const [tenant, setTenant] = useState(() => chosen ?? shops?.[0]?.tenant ?? "");
   const shop = shops?.find((s) => s.tenant === tenant) ?? null;
-  const people = useLoad(shop ? () => api.getPeople(shop.tenant) : null, `people:${shop?.tenant ?? ""}`);
+  // The notes helpers passed on are dropped as the answer arrives: they are often about a customer's request, and the console holds no
+  // message text (console/redact.ts).
+  const people = useLoad(shop ? () => api.getPeople(shop.tenant).then(withoutNoteWords) : null, `people:${shop?.tenant ?? ""}`);
   // Who changed the list, read from the shop's audit log. A log that cannot be read leaves the people as they are: the page says
   // so in its own section, and nothing else on it waits for the log.
   const changes = useLoad(shop ? () => api.listAudit(shop.tenant, { limit: CHANGES_READ }) : null,
@@ -446,23 +449,27 @@ function PeopleBoard({ shop, people, reload, changes }: {
             {W.noNotes(owner)}
           </p>
         ) : (
-          <ul aria-label={W.notesLabel(shop.name)} style={listStyle}>
-            {[...people.passedOn].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).map((note) => {
-              const by = note.name || note.by;
-              return (
-                <li key={note.requestId} className="rowl" style={rowStyle}>
-                  <Avatar name={by} tone={1} />
-                  <span className="grow" style={lines}>
-                    <span style={{ fontWeight: 500 }}>{W.notePassedBy(by)}</span>
-                    <span lang={langOf(note.note)} style={{ overflowWrap: "anywhere" }}>{note.note}</span>
-                    <span className="mut" style={{ fontSize: 12.5 }}>{W.noteWhen(note.at)}</span>
-                    <span className="mut" style={{ fontSize: 12.5, overflowWrap: "anywhere" }}>{W.noteRequest(note.requestId)}</span>
-                  </span>
-                  <span className="tag">{W.kindOf(note.kind)}</span>
-                </li>
-              );
-            })}
-          </ul>
+          <>
+            <p className="hint" style={{ margin: 0, padding: "0 10px" }}>
+              {W.notesHidden}
+            </p>
+            <ul aria-label={W.notesLabel(shop.name)} style={listStyle}>
+              {[...people.passedOn].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).map((note) => {
+                const by = note.name || note.by;
+                return (
+                  <li key={note.requestId} className="rowl" style={rowStyle}>
+                    <Avatar name={by} tone={1} />
+                    <span className="grow" style={lines}>
+                      <span style={{ fontWeight: 500 }}>{W.notePassedBy(by)}</span>
+                      <span className="mut" style={{ fontSize: 12.5 }}>{W.noteWhen(note.at)}</span>
+                      <span className="mut" style={{ fontSize: 12.5, overflowWrap: "anywhere" }}>{W.noteRequest(note.requestId)}</span>
+                    </span>
+                    <span className="tag">{W.kindOf(note.kind)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
         )}
       </section>
 

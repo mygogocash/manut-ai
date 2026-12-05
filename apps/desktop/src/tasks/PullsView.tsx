@@ -311,7 +311,7 @@ function PullDetailPane({ host, merge, row, worktree, root, lane, chat, onClose,
     const source = pullLaneSource(row.source, row.repo, row.pull.number);
     if (!source) return;
     // The + menu lives on the Code page: from Tasks that page opens first and the menu opens as it mounts (newMenu.ts), as
-    // ⌘N does. Asked from Tasks alone, the press would wait for a page nobody went to. A note on the request's lines (item 254)
+    // ⌘⇧N does. Asked from Tasks alone, the press would wait for a page nobody went to. A note on the request's lines (item 254)
     // opens the same menu, so there is one way to make the request's lane.
     if (getStore().getState().ui.view !== "code") getStore().actions.openPage("code");
     openNewSessionMenu({ chat: true, folder: row.folder, source });
