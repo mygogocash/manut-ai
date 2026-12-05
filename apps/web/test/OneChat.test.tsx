@@ -1,0 +1,190 @@
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, type PilotApi, type WebAnswer } from "../src/api";
+import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
+import { PRACTICE_CHAT, PRACTICE_HELPED_CHAT } from "../src/api/practiceChatLink";
+import { chatReadOf } from "../src/app/OneChat";
+import { OwnerApp } from "../src/app/OwnerApp";
+import { en as s } from "../src/app/strings";
+import { appPath, openPath } from "../src/open/chatLink";
+import { OWNED } from "./appKit";
+import { renderWithApi, stubApi } from "./helpers";
+
+// One chat in the owner's web app (item 331b, src/app/OneChat.tsx), the page a chat link opens in the browser: read only
+// through the link's own route, which the API checks as any chat read; one card for a chat that is not there and one the
+// person may not see; a signed-out visitor comes back to the same chat after signing in; Back and Copy link.
+
+const CHAT = { workspace: OWNED.id, chat: "cht-mq3k9x2ab-7fd-1a2b3c4d" };
+const w = s.oneChat;
+
+function chatAnswer(next: string | null = null, messages = [
+  { id: "m3", from: "owner", text: "Draft the LINE note", at: "2026-12-06T02:00:00.000Z" },
+  { id: "m4", from: "buddy", text: "Here is a draft.", at: "2026-12-06T02:01:00.000Z", stopReason: "max_tokens" },
+]): WebAnswer {
+  return { status: 200, body: { thread: { id: CHAT.chat, title: "Songkran ideas", createdAt: "x", updatedAt: "x", messageCount: 4 },
+    messages, next } };
+}
+
+function openAt(path: string, api: PilotApi, mode: "live" | "fake" = "live") {
+  window.history.replaceState(null, "", path);
+  return renderWithApi(<OwnerApp />, api, mode);
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/");
+});
+
+describe("one chat a link opens", () => {
+  it("reads the chat through the link's route and shows its messages, with Back and no tabs", async () => {
+    const webChatByLink = vi.fn(async () => chatAnswer());
+    openAt(appPath(CHAT), stubApi({
+      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webApprovals: async () => ({ status: 200, body: { requests: [] } }),
+      webChatByLink,
+    }));
+    expect(await screen.findByRole("heading", { name: "Songkran ideas", level: 1 })).toBeTruthy();
+    expect(webChatByLink).toHaveBeenCalledWith(CHAT.workspace, CHAT.chat, undefined);
+    const list = screen.getByRole("list", { name: w.messages });
+    expect(list.textContent).toContain("Draft the LINE note");
+    expect(list.textContent).toContain("Here is a draft.");
+    expect(list.textContent).toContain(w.cut);
+    expect(screen.getByRole("link", { name: w.back }).getAttribute("href")).toBe("/app/");
+    expect(screen.queryByRole("navigation")).toBeNull();
+    // It only reads: nothing on the page answers, sends or approves.
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([w.copyLink]);
+  });
+
+  it("goes Back to the app's own pages without leaving it", async () => {
+    openAt(appPath(CHAT), stubApi({
+      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webApprovals: async () => ({ status: 200, body: { requests: [] } }),
+      webChatByLink: async () => chatAnswer(),
+    }));
+    await screen.findByRole("heading", { name: "Songkran ideas" });
+    fireEvent.click(screen.getByRole("link", { name: w.back }));
+    expect(window.location.pathname).toBe("/app/");
+    expect(await screen.findByRole("navigation")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Songkran ideas" })).toBeNull();
+  });
+
+  it("copies the chat's link, the hand-off page's address, which grants nothing", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    openAt(appPath(CHAT), stubApi({
+      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webApprovals: async () => ({ status: 200, body: { requests: [] } }),
+      webChatByLink: async () => chatAnswer(),
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: w.copyLink }));
+    await screen.findByText(w.copied);
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}${openPath(CHAT)}`);
+    expect(writeText.mock.calls[0]![0]).not.toContain("Songkran");
+
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    fireEvent.click(screen.getByRole("button", { name: w.copyLink }));
+    expect(await screen.findByText(`${w.copyFailed} ${window.location.origin}${openPath(CHAT)}`)).toBeTruthy();
+  });
+
+  it("shows earlier messages on asking, through the same route", async () => {
+    const webChatByLink = vi.fn(async (_shop: string, _thread: string, before?: string) => before === "m3"
+      ? chatAnswer(null, [{ id: "m1", from: "owner", text: "First words", at: "2026-12-06T01:00:00.000Z" }])
+      : chatAnswer("m3"));
+    openAt(appPath(CHAT), stubApi({
+      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webApprovals: async () => ({ status: 200, body: { requests: [] } }),
+      webChatByLink,
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: w.earlier }));
+    await screen.findByText("First words");
+    expect(webChatByLink).toHaveBeenLastCalledWith(CHAT.workspace, CHAT.chat, "m3");
+    expect(screen.queryByRole("button", { name: w.earlier })).toBeNull();
+    const texts = [...screen.getByRole("list", { name: w.messages }).querySelectorAll("li")].map((li) => li.textContent ?? "");
+    expect(texts[0]).toContain("First words");
+  });
+
+  it("says offline or a failure plainly, and reads again on Try again", async () => {
+    const webChatByLink = vi.fn<PilotApi["webChatByLink"]>()
+      .mockRejectedValueOnce(new ApiError(0, "network"))
+      .mockResolvedValueOnce({ status: 503, body: { error: "chat_unavailable" } })
+      .mockResolvedValueOnce(chatAnswer());
+    openAt(appPath(CHAT), stubApi({
+      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webApprovals: async () => ({ status: 200, body: { requests: [] } }),
+      webChatByLink,
+    }));
+    expect(await screen.findByText(w.offlineBody)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: s.tryAgain }));
+    expect(await screen.findByText(w.failedBody)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: s.tryAgain }));
+    expect(await screen.findByRole("heading", { name: "Songkran ideas" })).toBeTruthy();
+  });
+});
+
+describe("nothing leaks", () => {
+  it("shows one card with one message for a chat that is not there, one the person may not see, and a malformed link", async () => {
+    const shown: string[] = [];
+    for (const path of [appPath(CHAT), appPath({ ...CHAT, chat: "cht-000000000-000-00000000" }), `/app/chat/${CHAT.workspace}`,
+      `/app/chat/${CHAT.workspace}/${CHAT.chat}/x`]) {
+      const webChatByLink = vi.fn(async () => ({ status: 404, body: { error: "chat_not_found" } }));
+      const view = openAt(path, stubApi({
+        webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+        webApprovals: async () => ({ status: 200, body: { requests: [] } }),
+        webChatByLink,
+      }));
+      const body = await screen.findByText(w.refusedBody);
+      expect(screen.getByRole("heading", { name: w.refusedTitle })).toBeTruthy();
+      expect(screen.getByRole("link", { name: w.goToChats }).getAttribute("href")).toBe("/app/");
+      shown.push(body.closest("section")?.textContent ?? "");
+      // A link of the wrong shape is never sent to the API at all.
+      if (path.endsWith("/x") || !path.includes("cht-")) expect(webChatByLink).not.toHaveBeenCalled();
+      view.unmount();
+    }
+    expect(new Set(shown).size).toBe(1);
+  });
+
+  it("reads a chat body field by field and refuses one it cannot read", () => {
+    expect(chatReadOf({ thread: {}, messages: [] })).toBeNull();
+    expect(chatReadOf(null)).toBeNull();
+    expect(chatReadOf({ thread: { title: "t" }, messages: [{ id: "m1", from: "someone", text: "x", at: "y" }], next: 3 }))
+      .toEqual({ title: "t", messages: [], next: null });
+  });
+});
+
+describe("a link opened while signed out", () => {
+  it("returns to the same chat after signing in (practice)", async () => {
+    const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
+    openAt(appPath(PRACTICE_CHAT), api, "fake");
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByText(`Practice mode: no email was sent. Your code is ${PRACTICE_SIGN_IN_CODE}.`);
+    fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: PRACTICE_SIGN_IN_CODE } });
+    expect(await screen.findByRole("heading", { name: "Ideas for the Songkran weekend", level: 1 })).toBeTruthy();
+    expect(window.location.pathname).toBe(appPath(PRACTICE_CHAT));
+  });
+
+  it("refuses the practice chat in the workspace the person only helps at, as one that is not there", async () => {
+    const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
+    openAt(appPath(PRACTICE_HELPED_CHAT), api, "fake");
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByText(`Practice mode: no email was sent. Your code is ${PRACTICE_SIGN_IN_CODE}.`);
+    fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: PRACTICE_SIGN_IN_CODE } });
+    expect(await screen.findByText(w.refusedBody)).toBeTruthy();
+  });
+
+  it("shows the sign-in when the chat read says the sign-in ended, and keeps the address", async () => {
+    let signedIn = true;
+    openAt(appPath(CHAT), stubApi({
+      webShops: async () => (signedIn ? { signedIn: true, shops: [OWNED] } : { signedIn: false, emailSignIn: true }),
+      webApprovals: async () => ({ status: 200, body: { requests: [] } }),
+      webChatByLink: async () => {
+        signedIn = false;
+        return { status: 401, body: { error: "signed_out", emailSignIn: true } };
+      },
+    }));
+    expect(await screen.findByLabelText("Email")).toBeTruthy();
+    await act(async () => undefined);
+    await waitFor(() => expect(window.location.pathname).toBe(appPath(CHAT)));
+  });
+});

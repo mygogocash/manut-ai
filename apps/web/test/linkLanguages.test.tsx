@@ -7,7 +7,7 @@ import { ownerStrings } from "../src/approve/strings";
 import { DeletePage } from "../src/delete/DeletePage";
 import { deleteStrings } from "../src/delete/strings";
 import { joinStrings } from "../src/join/strings";
-import { DEMO_CHAT, DEMO_OPEN_TOKENS } from "../src/open/demo";
+import { DEMO_OPEN_TOKENS } from "../src/open/demo";
 import { OpenPage } from "../src/open/OpenPage";
 import { openStrings } from "../src/open/strings";
 import { paidStrings } from "../src/paid/strings";
@@ -85,14 +85,14 @@ describe.each(OTHER_LANGUAGES)("a visitor whose browser is set to %s", (locale) 
     expect(document.documentElement.lang).toBe(LINK_LANG_TAG[locale]);
   });
 
-  it("sees the hand-off in that language, with the chat's title left as the chat's own", () => {
+  it("sees the hand-off in that language, with a title that says a chat is opening and never which (item 331b)", () => {
     speak(locale);
     const s = openStrings(locale);
     renderWithApi(<OpenPage token={DEMO_OPEN_TOKENS.chat} />, stubApi({}), "fake");
     expect(screen.getByRole("article", { name: s.openingTitle })).toBeTruthy();
     expect(screen.getByRole("link", { name: s.useBrowser }).getAttribute("href")).toBe("/app/");
-    expect(document.title).toBe(s.tabOpening(DEMO_CHAT));
-    expect(document.title).toContain("October launch plan");
+    expect(document.title).toBe(s.tabOpeningChat);
+    expect(document.title).toContain("Manut AI");
     expect(document.documentElement.lang).toBe(LINK_LANG_TAG[locale]);
   });
 

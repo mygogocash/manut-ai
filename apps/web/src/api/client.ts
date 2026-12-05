@@ -556,6 +556,8 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
     },
+    webChatByLink: (shop, thread, before) =>
+      answerOf(send({ method: "GET", path: "/v1/web/chat/link", query: before === undefined ? { shop, thread } : { shop, thread, before }, web: true })),
 
     getOwnerLine: () => request<OwnerLineStatus>({ method: "GET", path: "/v1/admin/pilot/owner-line", admin: true }),
     setOwnerLineAccount: (input: NewOwnerLineAccount) =>

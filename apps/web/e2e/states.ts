@@ -575,6 +575,42 @@ export const STATES: PageState[] = [
     buttons: [],
     links: ["Go to my chats"],
   },
+  // A chat link's live hand-off page (item 331b, open/chatLink.ts), with practice's two chats (api/practiceChatLink.ts):
+  // after two seconds it offers the browser, and the page is the same for a chat the visitor may see and one they may not.
+  // Then the chat in the owner's app after signing in, and the one card for a chat the person may not see.
+  {
+    page: "open",
+    name: "a chat link: opening, then the browser after two seconds",
+    path: "/open/chat/shop_baanmali/cht-mq3k9x2ab-7fd-1a2b3c4d",
+    shows: "If nothing happens:",
+    buttons: [],
+    links: ["Use the browser instead"],
+  },
+  {
+    page: "open",
+    name: "a chat link to a chat the visitor may not see, the same page",
+    path: "/open/chat/pilot:practice-khao-soi-nimman/cht-mq3k9x2ab-8ce-5e6f7a8b",
+    shows: "If nothing happens:",
+    buttons: [],
+    links: ["Use the browser instead"],
+  },
+  {
+    page: "app",
+    name: "one chat a link opened, after signing in",
+    path: "/app/chat/shop_baanmali/cht-mq3k9x2ab-7fd-1a2b3c4d",
+    reach: signIn,
+    shows: "Ideas for the Songkran weekend",
+    buttons: ["Copy link"],
+  },
+  {
+    page: "app",
+    name: "a chat link the person may not see, one message",
+    path: "/app/chat/pilot:practice-khao-soi-nimman/cht-mq3k9x2ab-8ce-5e6f7a8b",
+    reach: signIn,
+    shows: "This chat doesn't exist or you can't see it.",
+    buttons: [],
+    links: ["Go to my chats"],
+  },
   // The owner's web app, which a person adds to their home screen: signing in, then Today, Needs you across a shop they
   // own and one they help at, the answers, Chat and their shops. Practice's person owns Baan Mali and helps at Khao Soi
   // Nimman; the sign-in-off link stands for every real environment today.
