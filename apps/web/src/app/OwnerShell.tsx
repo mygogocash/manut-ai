@@ -1,3 +1,7 @@
+// The kit's controls, which the shell's buttons and its screen-reader text (`k-vh`) are drawn with, as the iPhone app loads
+// them (apps/phone/src/main.tsx). The app without the shell never loads this chunk, so its pages are as before; the sheet
+// styles only the kit's own `k-` and `ui-` classes.
+import "@manut/ui-kit/controls.css";
 import type { MacBackend } from "@manut/machine-client";
 import { MobileHostProvider, type MobileHost, type YourMacProps } from "@manut/mobile-ui";
 import {
