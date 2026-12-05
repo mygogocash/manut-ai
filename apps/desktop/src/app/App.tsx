@@ -42,6 +42,7 @@ import { CustomizePage } from "../pages/CustomizePage";
 import { HistoryPage } from "../pages/HistoryPage";
 import { JobPage } from "../pages/JobPage";
 import { ActivityPage } from "../pages/ActivityPage";
+import { UpdatesPage } from "../pages/UpdatesPage";
 import { Onboarding } from "../onboarding/Onboarding";
 import { isFirstRunOpen } from "../onboarding/flow";
 import { ImportPast, useImportOffer } from "../importPast/ImportPast";
@@ -183,6 +184,8 @@ export function App() {
           <TasksPage />
         ) : shown === "job" ? (
           <JobPage />
+        ) : shown === "updates" ? (
+          <UpdatesPage />
         ) : shown === "activity" ? (
           <ActivityPage />
         ) : shown === "session" ? (

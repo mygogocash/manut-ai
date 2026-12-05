@@ -469,8 +469,9 @@ export interface Ui {
   /** "session" = a terminal session (listed on the Code page) fills the main column; `session` names it.
    *  "automations" and "plugins" are entries of the Customize page; "job" is one job's page (`job` names it) and
    *  "activity" the shop's activity log, both opened from History, Home or a member's page and returning to where they
-   *  were opened from; the menu's own pages are `MenuPage`. */
-  view: "chat" | "settings" | "session" | "automations" | "plugins" | "tasks" | "job" | "activity" | MenuPage;
+   *  were opened from; "updates" is Manut's update feed (item 333a), opened from Manut's chat and returning there; the menu's own
+   *  pages are `MenuPage`. */
+  view: "chat" | "settings" | "session" | "automations" | "plugins" | "tasks" | "job" | "activity" | "updates" | MenuPage;
   /** Where a page's back arrow (and Settings' ×) returns: the chat, the session or the menu page it was opened from. */
   back: "chat" | "session" | MenuPage;
   /** Bumped by the command palette's "Search History for ..." row: the History page's search box takes the focus on each new value. */

@@ -157,6 +157,8 @@ export type Action =
   /** One job's page, or the activity log, each returning to where it was opened from. */
   | { type: "ui.job"; job: string }
   | { type: "ui.activity" }
+  /** Manut's update feed (item 333a), returning to where it was opened from. */
+  | { type: "ui.updates" }
   /** A page of the side menu fills the main column; `find` also asks History's search box for the focus. */
   | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string }
   /** A history move restores navigation fields only. It never replays the action that opened the place. */
@@ -874,6 +876,8 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, view: "tasks", back: backOf(state.ui) } };
     case "ui.job":
       return { ...state, ui: { ...state.ui, view: "job", back: backOf(state.ui), job: a.job } };
+    case "ui.updates":
+      return { ...state, ui: { ...state.ui, view: "updates", back: backOf(state.ui) } };
     case "ui.activity":
       return { ...state, ui: { ...state.ui, view: "activity", back: backOf(state.ui) } };
     case "ui.navigate":

@@ -87,6 +87,7 @@ import { mention } from "./en/mention";
 import { menu } from "./en/menu";
 import { mode } from "./en/mode";
 import { move } from "./en/move";
+import { mfeed } from "./en/mfeed";
 import { mp } from "./en/mp";
 import { nav } from "./en/nav";
 import { needs } from "./en/needs";
@@ -276,6 +277,7 @@ export const en = {
   ...menu,
   ...mode,
   ...move,
+  ...mfeed,
   ...mp,
   ...nav,
   ...needs,
