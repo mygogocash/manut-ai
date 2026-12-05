@@ -149,6 +149,9 @@ const count = (v: unknown): number | null => (typeof v === "number" && Number.is
 
 function decodeChatThread(v: unknown): ChatThreadView | null {
   if (!isObj(v) || typeof v.id !== "string" || !API_ID.test(v.id) || typeof v.title !== "string") return null;
+  // A companion segment (item 342a) is not a task chat: this build lists no segments, because a send from an earlier one
+  // is answered by the live one and would give two rows the same conversation. The mobile companion reads them itself.
+  if (v.companion === true) return null;
   const createdAt = msOf(v.createdAt);
   const updatedAt = msOf(v.updatedAt);
   const messageCount = count(v.messageCount);
