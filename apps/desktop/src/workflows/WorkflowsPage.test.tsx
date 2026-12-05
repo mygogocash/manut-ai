@@ -11,8 +11,9 @@ import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
 import type { HookRoad } from "./hooks";
 import type { HookMade } from "./runner";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const NOW = Date.UTC(2026, 10, 24, 12, 0);
 const nightly = { name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: ["Run the tests.", "Fix them."], schedule: { kind: "daily", at: "02:00" }, timeZone: "Asia/Bangkok" };

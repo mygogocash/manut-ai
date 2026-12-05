@@ -5,9 +5,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { motionDone } from "./motion";
 import { chatOpen, openSettings } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 const SHOTS = process.env.ICON_SHOTS;
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 /** One op to the mock bridge (as inbox.spec.ts sends them). */
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {

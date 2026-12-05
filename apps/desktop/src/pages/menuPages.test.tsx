@@ -13,11 +13,11 @@ import { resetCodeView, setCodeView } from "../code/codeView";
 import { createStore, getStore, selectAsks, type Ask } from "../state/store";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED } from "../runtime/mock/seed";
+import { withoutTags } from "../withoutTags";
 
 /** The text a person would read: tags and attribute values removed, entities decoded where tests compare them. */
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")

@@ -9,9 +9,10 @@ import { forgetKeys, KEYS_KEY, setKeys } from "../app/keys";
 import { getStore, selectSidebarBots } from "../state/store";
 import { SideMenu, Sidebar, type Budget, type RecentItem, type SideMenuProps } from "./Sidebar";
 import type { SideRow } from "./menu";
+import { withoutTags } from "../withoutTags";
 
 /** The words drawn, without each chat's "⋯" (its menu button's glyph). */
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/⋯/g, " ").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/⋯/g, " ").replace(/\s+/g, " ");
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const noop = () => {};
 

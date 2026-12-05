@@ -5,9 +5,10 @@ import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t, type Key } from "../i18n";
 import { checkDraft, emptyDraft, type Draft } from "./form";
 import { WorkflowFormView, type WorkflowFormViewProps } from "./WorkflowForm";
+import { withoutTags } from "../withoutTags";
 
 const noop = () => {};
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const agents = [{ id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" }, { id: "codex", label: "Codex", mode: "chat", path: null }, { id: "pi", label: "Pi", path: "/bin/pi", off: true }] as never;
 const good: Draft = { ...emptyDraft(), name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: ["Run the tests."] };
 
