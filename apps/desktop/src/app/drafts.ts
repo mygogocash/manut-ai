@@ -9,7 +9,8 @@ export const MAX_DRAFT = MAX_LEN;
 
 const drafts = new Map<string, string>();
 /** The chats whose draft was put back short of some of its words (item 324, `putWordsBack`): the box says so when the person comes
- *  back, for as long as the draft is the one that was put back. Kept for as long as the page lives, as the drafts are. */
+ *  back, for as long as the draft is the one that was put back. The restart snapshot keeps it with the drafts (resume.ts `leftOut`), so
+ *  a draft that comes back short after a restart still says so. */
 const leftOut = new Set<string>();
 const fns = changes();
 
@@ -60,8 +61,11 @@ export function wordsBack(kept: readonly string[], typed: string): { text: strin
 export function putWordsBack(key: string, kept: readonly string[], typed: string): void {
   const { text, cut } = wordsBack(kept, typed);
   setDraft(key, text);
+  const was = leftOut.has(key);
   if (cut && text) leftOut.add(key);
   else leftOut.delete(key);
+  // the mark is in the snapshot too, and may change while the words stay as they were
+  if (was !== leftOut.has(key)) fns.emitSnapshot();
 }
 
 /** Whether `key`'s draft was put back short of some of its words and is still as it was put back. */
@@ -73,9 +77,53 @@ export function allDrafts(): Record<string, string> {
   return Object.fromEntries(drafts);
 }
 
-/** Put saved drafts back (a draft already typed in this page load wins). */
-export function loadDrafts(saved: Record<string, string>): void {
-  for (const [k, v] of Object.entries(saved)) if (!drafts.has(k) && v) drafts.set(k, cutDraft(v));
+/** The words of the files made by Attach as file that are in a chat's box unsent (item 324), by chat key, kept beside its draft and not
+ *  in it (the box shows its draft, and a file's words in it would be shown twice). The restart snapshot keeps them, and a restart puts
+ *  them in front of the draft as leaving the chat does (`loadDrafts`), so a quit or a reload with such a file unsent does not lose them.
+ *  Each is kept to one character past what a draft holds: no more of it can come back, and that one says that some was left out. */
+const unsent = new Map<string, string>();
+
+/** What chat `key`'s box holds now in files made by Attach as file, unsent, in the order they were made; none when there are none. */
+export function setUnsentWords(key: string, words: readonly string[]): void {
+  const joined = words.filter((w) => w.trim()).join("\n\n");
+  const kept = joined.slice(0, endOfPoints(joined, 0, MAX_LEN + 1));
+  if ((unsent.get(key) ?? "") === kept) return;
+  if (kept) unsent.set(key, kept);
+  else unsent.delete(key);
+  fns.emitSnapshot();
+}
+
+/** The words kept for chat `key` by `setUnsentWords`, for its own box's leaving (Home's, which keeps them in Drafts). */
+export function unsentWordsOf(key: string): string {
+  return unsent.get(key) ?? "";
+}
+
+/** Every chat's unsent words, for the restart snapshot. */
+export function allUnsentWords(): Record<string, string> {
+  return Object.fromEntries(unsent);
+}
+
+/** The chats whose draft is still the one put back short (`draftLeftOut`), for the restart snapshot. */
+export function leftOutKeys(): string[] {
+  return [...leftOut].filter((k) => drafts.has(k));
+}
+
+/** Put saved drafts back (a draft already typed in this page load wins), with the mark on those that were put back short (`short`).
+ *  The words of files made by Attach as file that were unsent when the app went (`words`, `setUnsentWords`) go in front of their chat's
+ *  draft as leaving the chat puts them (`putWordsBack`): the file is gone with the page, and its words come back this way. */
+export function loadDrafts(saved: Record<string, string>, short: readonly string[] = [], words: Record<string, string> = {}): void {
+  const typedNow = new Set(drafts.keys());
+  for (const [k, v] of Object.entries(saved)) {
+    if (typedNow.has(k) || !v) continue;
+    drafts.set(k, cutDraft(v));
+    if (short.includes(k)) leftOut.add(k);
+  }
+  for (const [k, w] of Object.entries(words)) {
+    if (typedNow.has(k) || !w.trim()) continue;
+    const { text, cut } = wordsBack([w], drafts.get(k) ?? "");
+    if (text) drafts.set(k, text);
+    if (cut && text) leftOut.add(k);
+  }
 }
 
 export function onDraftChange(fn: () => void): () => void {
@@ -86,4 +134,5 @@ export function onDraftChange(fn: () => void): () => void {
 export function clearDrafts(): void {
   drafts.clear();
   leftOut.clear();
+  unsent.clear();
 }

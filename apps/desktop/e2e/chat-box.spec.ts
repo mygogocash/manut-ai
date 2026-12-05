@@ -340,6 +340,35 @@ test.describe("Manut's chat in Practice", () => {
     await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
   });
 
+  test("a reload with a file made by Attach as file unsent brings its words back as the draft, and the line that some were left out with them", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    const typed = "then summarise it";
+    await page.getByTestId("composer").fill(typed);
+    // the app goes with the file still in the box, as a quit or an update restart takes it
+    await page.reload();
+    await openChat(page, "buddy", "Manut");
+    // the file went with the page; its words come back as leaving the chat puts them, in front of what was typed, which keeps its room
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000 - typed.length - 2) + "\n\n" + typed);
+    await expect(page.getByTestId("attach-chip")).toHaveCount(0);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+  });
+
+  test("a draft put back short keeps its line through a reload, until the person changes it", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+    await page.reload();
+    await openChat(page, "buddy", "Manut");
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+    await page.getByTestId("composer").fill("a".repeat(100));
+    await expect(page.getByTestId("composer-left-out")).toHaveCount(0);
+    await page.reload();
+    await openChat(page, "buddy", "Manut");
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(100));
+    await expect(page.getByTestId("composer-left-out")).toHaveCount(0);
+  });
+
   test("the line stays through another leave and return, and goes when the person changes the draft", async ({ page }) => {
     await pasteAsFile(page, "a");
     await leaveAndReturn(page);

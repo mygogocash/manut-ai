@@ -2,7 +2,7 @@
 // own bookkeeping both ask it, so words typed while a slow send was on its way are never cleared with the ones that went.
 import { afterEach, describe, expect, it } from "vitest";
 import { cutDraft } from "./draftCut";
-import { clearDrafts, draftLeftOut, getDraft, leftOfDraft, loadDrafts, MAX_DRAFT, putWordsBack, setDraft, wordsBack } from "./drafts";
+import { allDrafts, allUnsentWords, clearDrafts, draftLeftOut, getDraft, leftOfDraft, leftOutKeys, loadDrafts, MAX_DRAFT, putWordsBack, setDraft, setUnsentWords, unsentWordsOf, wordsBack } from "./drafts";
 
 describe("leftOfDraft", () => {
   it("is empty when nothing was typed since: the send took everything", () => {
@@ -157,6 +157,52 @@ describe("putWordsBack: the draft and the note that some of its words were left 
     putWordsBack("kami", ["   "], "  ");
     expect(getDraft("kami")).toBe("");
     expect(draftLeftOut("kami")).toBe(false);
+  });
+
+  it("is listed for the restart snapshot while the draft is the one put back, and comes back with it", () => {
+    putWordsBack("kami", ["a".repeat(MAX_DRAFT + 1)], "then summarise it");
+    expect(leftOutKeys()).toEqual(["kami"]);
+    const saved = { kami: getDraft("kami") };
+    clearDrafts();
+    loadDrafts(saved, ["kami"]);
+    expect(draftLeftOut("kami")).toBe(true);
+    // the first change clears it, as before a restart
+    setDraft("kami", "then summarise");
+    expect(leftOutKeys()).toEqual([]);
+  });
+});
+
+describe("unsent words: a file made by Attach as file, unsent when the app goes (item 324)", () => {
+  afterEach(clearDrafts);
+
+  it("are kept beside the draft, not in it, one character past what a draft holds, and go when there are none", () => {
+    setDraft("kami", "Summarise it");
+    setUnsentWords("kami", ["a".repeat(30_000), "b".repeat(10)]);
+    expect(getDraft("kami")).toBe("Summarise it");
+    expect(allUnsentWords()).toEqual({ kami: "a".repeat(MAX_DRAFT + 1) });
+    expect(unsentWordsOf("kami")).toHaveLength(MAX_DRAFT + 1);
+    setUnsentWords("kami", []);
+    expect(allUnsentWords()).toEqual({});
+  });
+
+  it("come back after a restart in front of the chat's draft, as leaving the chat puts them, and the box says the end was left out", () => {
+    setUnsentWords("kami", ["a".repeat(30_000)]);
+    const saved = { drafts: allDrafts(), words: allUnsentWords() };
+    clearDrafts();
+    loadDrafts({ kami: "Summarise it" }, [], saved.words);
+    expect(getDraft("kami")).toBe(`${"a".repeat(MAX_DRAFT - "Summarise it".length - 2)}\n\nSummarise it`);
+    expect(draftLeftOut("kami")).toBe(true);
+    // a chat with no draft of its own gets the words alone
+    clearDrafts();
+    loadDrafts({}, [], { friren: "short words" });
+    expect(getDraft("friren")).toBe("short words");
+    expect(draftLeftOut("friren")).toBe(false);
+  });
+
+  it("do not touch a draft typed in this page load before the snapshot was read", () => {
+    setDraft("kami", "typed now");
+    loadDrafts({ kami: "older" }, [], { kami: "a".repeat(30_000) });
+    expect(getDraft("kami")).toBe("typed now");
   });
 });
 

@@ -13,7 +13,7 @@ import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { cutDraft } from "../../app/draftCut";
-import { draftLeftOut, getDraft, leftOfDraft, putWordsBack, setDraft } from "../../app/drafts";
+import { draftLeftOut, getDraft, leftOfDraft, putWordsBack, setDraft, setUnsentWords } from "../../app/drafts";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
@@ -230,6 +230,19 @@ export function Composer({
     keepDraft(text);
   }, [keepDraft, text]);
   const [chips, setChips] = useState<Chip[]>([]);
+  /** The words of the files made by Attach as file that are in the box unsent, kept beside the draft (app/drafts.ts `setUnsentWords`)
+   *  and not in it: the draft is what the box shows, and other places read it while the box is open (a Retry puts the failed message
+   *  back after it), where the file's words would be shown twice, once in the file and once in the text. Only a restart reads them, and
+   *  puts them in front of the draft as leaving the chat does, so a quit or a reload with the file unsent no longer loses them. A file a
+   *  send has taken is the send's (`handedOver`), so its words are not kept while the send is on its way. */
+  const keepUnsent = useCallback(() => {
+    const kept = [...asWords.current]
+      .filter(([id]) => latest.current.some((c) => c.id === id) && !handedOver.current.has(id))
+      .map(([, words]) => words);
+    setUnsentWords(bot.name, kept);
+  }, [bot.name]);
+  // as the chips change: a file made, sent, set aside or taken out
+  useEffect(() => keepUnsent(), [keepUnsent, chips]);
   /** The toasts this box says (the design system's Toast: 4 seconds, held while the pointer or the focus is on one): "Already attached",
    *  and what the chat's answers say here, which is "Copied" (boxNotes.ts). */
   const toasts = useToasts();
@@ -815,6 +828,8 @@ export function Composer({
         .filter(([id]) => latest.current.some((c) => c.id === id) && !handedOver.current.has(id))
         .map(([, words]) => words);
       asWords.current.clear();
+      // they are in the draft from here on, and kept for a restart there (`keepUnsent`)
+      setUnsentWords(bot.name, []);
       // leaving mid-walk through earlier prompts (promptHistory.ts) keeps the text typed before the walk as the draft, not the prompt on
       // show; the same one write puts the files' words in front of it, so neither source is written over by the other. Words a failed
       // send handed this box (`front`) are words too: they go before the files' and give way, as those do, to what was typed. The text is
@@ -884,6 +899,9 @@ export function Composer({
     setSending(true);
     setErr(null);
     for (const c of good) handedOver.current.add(c.id);
+    // The words kept for a restart let go of the files this send took (`keepUnsent`): they are the send's now, and a send that fails
+    // gives them back below.
+    keepUnsent();
     // The words of the files here that Attach as file made. A box that goes while this send is on its way does not put them back as the
     // draft (the send has them, and may go), so a send that then fails has to: nothing went, and the box and its files are gone.
     const madeWords = [...asWords.current].filter(([id]) => good.some((c) => c.id === id)).map(([, words]) => words);
@@ -892,7 +910,9 @@ export function Composer({
         handedOver.current.delete(c.id);
         if (!mounted.current && c.url) URL.revokeObjectURL(c.url);
       }
-      if (mounted.current || !madeWords.length) return;
+      // the files are the box's again, and so are their words, kept for a restart
+      if (mounted.current) return keepUnsent();
+      if (!madeWords.length) return;
       // A box for this chat that opened again while the send was on its way read its draft before these words were in it, and does not
       // read it again (its next edit would write what it holds over them), and what it holds may be longer than a draft: so it is
       // handed the words, to put in front of what it holds (`takeWords`). With no box open they are the draft, as a box left with the

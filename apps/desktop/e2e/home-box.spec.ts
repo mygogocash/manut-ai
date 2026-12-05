@@ -318,6 +318,17 @@ test.describe("Home's box is the chat's own", () => {
   const homeDraft = (page: Page) =>
     page.evaluate(async () => ((await import(/* @vite-ignore */ "/src/app/drafts.ts" as string)) as { getDraft(key: string): string }).getDraft("home"));
 
+  test("a reload with a file made by Attach as file unsent in Home's box keeps its words in Drafts, in front of what was typed (item 324)", async ({ page }) => {
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    await page.reload();
+    await homeOpen(page);
+    // the file went with the page; Home keeps what its box held in Drafts, and that is the file's words as well as what was typed
+    await expect(homeAsk(page)).toHaveValue("");
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue(/^a{19986}\n\nSummarise it$/);
+  });
+
   test("a file made by Attach as file that went with a send leaves none of its words behind as Home's draft, or in Drafts (item 324)", async ({ page }) => {
     await pasteAsFile(page);
     await homeAsk(page).fill("Summarise it");
