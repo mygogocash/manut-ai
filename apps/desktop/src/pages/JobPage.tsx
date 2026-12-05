@@ -4,12 +4,15 @@
 // It is opened from a job in History, on Home or on a member's page, and returns to where it was opened from.
 //
 // The page shows what the runtime says of the job and nothing else. A runtime that cannot say (the connected one, for
-// now) gets the unavailable state with its own words. The question goes to the member who did the job, through the one path
-// Home's ask box uses. The three ways to answer "not yet" (Something was wrong, Do this whenever, Replay as a test) are
-// jobActions.ts's, each a short exchange on this page that ends in a step the owner takes on purpose.
+// now) gets the unavailable state with its own words. The question goes to the member who did the job, or to whoever the
+// runtime names (Buddy on Connected, where a member has no conversations), through the one path Home's ask box uses. The
+// three ways to answer "not yet" (Something was wrong, Do this whenever, Replay as a test) are jobActions.ts's, each a short
+// exchange on this page that ends in a step the owner takes on purpose. A job the runtime says can be done again offers Do it
+// again with a note (item 238g), sent once and read again when it ends.
 import { Fragment, useEffect, useReducer, useRef, useState } from "react";
 import "./mission.css";
 import { t } from "../i18n";
+import { holdImeEnter } from "../lib/ime";
 import type { Job } from "../runtime/mission";
 import { getStore, useStore } from "../state/store";
 import { ArrowLeft, IconButton } from "../ui";
@@ -62,6 +65,27 @@ export interface JobViewProps {
   onCopy: () => void;
   /** how the last Copy trace went */
   copy: "idle" | "done" | "failed";
+  /** Do it again with a note, for a job whose view says `redo`: the note box, and how the last ask went */
+  redo?: RedoState;
+  onRedo?: (change: "open" | "cancel" | "send") => void;
+  onRedoNote?: (note: string) => void;
+}
+
+/** Do it again with a note on the job view: whether the note box is open, its words, and how the last ask went (`going` while the
+ *  member works, `done` once the new draft is in, `failed` with the words to say). */
+export interface RedoState {
+  open: boolean;
+  note: string;
+  state: "idle" | "going" | "done" | "failed";
+  message?: string;
+}
+
+export const REDO_IDLE: RedoState = { open: false, note: "", state: "idle" };
+
+/** What the redo state becomes when a request sent for job `sentFor` settles while the page shows `shown`. The state belongs to the job
+ *  shown, so an outcome for another job is dropped: applied, it would open that job's form with this job's note and name. */
+export function settledRedo(current: RedoState, sentFor: string, shown: string | null, next: RedoState): RedoState {
+  return sentFor === shown ? next : current;
 }
 
 /** The question as the member reads it: the owner's words, with the job they are about. */
@@ -70,6 +94,68 @@ export const jobQuestion = (title: string, question: string): string => t("job.a
 function Chevron() {
   return (
     <Icon name="chevron-right" />
+  );
+}
+
+/** Do it again with a note: the button, then the note box with Ask again and Cancel, and how the last ask went. While the member
+ *  works the box cannot be sent again, since a second ask would start a second run. */
+function RedoBox(p: { redo: RedoState; who: string; onRedo?: JobViewProps["onRedo"]; onRedoNote?: JobViewProps["onRedoNote"] }) {
+  const going = p.redo.state === "going";
+  return (
+    <div className="redo" data-testid="job-redo-box">
+      {!p.redo.open ? (
+        <button type="button" className="chip" onClick={() => p.onRedo?.("open")} data-testid="job-redo">
+          {t("job.redo")}
+        </button>
+      ) : (
+        <form
+          className="ask follow"
+          onKeyDown={holdImeEnter}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!going) p.onRedo?.("send");
+          }}
+        >
+          <label className="vh" htmlFor="job-redo-note">
+            {t("job.redo.note")}
+          </label>
+          <input
+            id="job-redo-note"
+            className="askin"
+            type="text"
+            autoComplete="off"
+            value={p.redo.note}
+            placeholder={t("job.redo.note")}
+            disabled={going}
+            onChange={(e) => p.onRedoNote?.(e.target.value)}
+            data-testid="job-redo-note"
+          />
+          <div className="askrow">
+            <button type="button" className="btn" disabled={going} onClick={() => p.onRedo?.("cancel")} data-testid="job-redo-cancel">
+              {t("job.redo.cancel")}
+            </button>
+            <button type="submit" className="btn pri" disabled={going || !p.redo.note.trim()} data-testid="job-redo-send">
+              {t("job.redo.send")}
+            </button>
+          </div>
+        </form>
+      )}
+      {going && (
+        <p className="hint" role="status" data-testid="job-redo-going">
+          {t("job.redo.going", { who: p.who })}
+        </p>
+      )}
+      {p.redo.state === "done" && (
+        <p className="hint" role="status" data-testid="job-redo-done">
+          {t("job.redo.done", { who: p.who })}
+        </p>
+      )}
+      {p.redo.state === "failed" && p.redo.message && (
+        <p className="err" role="alert" data-testid="job-redo-error">
+          {p.redo.message}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -242,6 +328,9 @@ export function JobView(p: JobViewProps) {
               </button>
             )}
           </div>
+          {j.redo && p.redo && (
+            <RedoBox redo={p.redo} who={p.who || j.bot} onRedo={p.onRedo} onRedoNote={p.onRedoNote} />
+          )}
           {p.panel === "wrong" && <WrongPanel p={p} who={p.who} />}
           {p.panel === "again" && p.routine.form && (
             <div className="jobfix brain" data-testid="job-again-panel">
@@ -363,6 +452,12 @@ export function JobPage() {
   const asking = useRef(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
+  const [redo, setRedo] = useState<RedoState>(REDO_IDLE);
+  // The job the page shows now, for a redo that settles after the person moved to another one.
+  const shown = useRef<string | null>(id);
+  shown.current = id;
+  // Each ask to do it again reads the job once more when it ends, so the page shows the new draft, or what the read says now.
+  const [reads, setReads] = useState(0);
   // Moves on when another job is shown or a new correction starts, so a request still on its way answers nobody (answerGuard).
   const guard = useRef(answerGuard()).current;
   // Pausing or resuming the team moves a running job to paused and back, so the page reads the job again.
@@ -377,6 +472,7 @@ export function JobPage() {
     routineDispatch({ type: "reset" });
     setReplay(REPLAY_START);
     setCopy("idle");
+    setRedo(REDO_IDLE);
   }, [id, guard]);
   useEffect(() => {
     // A page opened with no job to show says so, in the runtime's own "not here" words, instead of waiting for ever.
@@ -391,9 +487,27 @@ export function JobPage() {
     return () => {
       live = false;
     };
-  }, [id, paused]);
+  }, [id, paused, reads]);
 
   const job = state.kind === "ready" ? state.value : null;
+  const who = job ? memberName(s.bots, job.bot) : "";
+
+  /** Sends the note once. Whatever the answer, the job is read again; a redo with no answer is never sent again from here. */
+  const sendRedo = async () => {
+    if (!job || redo.state === "going") return;
+    const note = redo.note;
+    const sentFor = job.id;
+    const settle = (next: RedoState) => setRedo((r) => settledRedo(r, sentFor, shown.current, next));
+    setRedo((r) => ({ ...r, state: "going", message: undefined }));
+    try {
+      const ran = await getStore().actions.missionRedo(job.id, note);
+      settle(ran.outcome === "drafted" ? { ...REDO_IDLE, state: "done" } : { open: true, note, state: "failed", message: t("job.redo.failed", { who, reason: ran.reason }) });
+    } catch (e) {
+      const message = e instanceof Error || (typeof e === "object" && e !== null && "message" in e) ? String((e as { message: unknown }).message) : "";
+      settle({ open: true, note, state: "failed", message: message || t("rt.change.refused") });
+    }
+    setReads((n) => n + 1);
+  };
 
   const submit = async (text: string): Promise<boolean> => {
     const words = text.trim();
@@ -403,7 +517,9 @@ export function JobPage() {
     // The store reports a failed request only through lastError: clear it, then look after the call, as Home does.
     const store = getStore();
     store.dispatch({ type: "error", message: null });
-    const sent = await sendAsk(s, { to: "thread", bot: job.bot }, jobQuestion(job.title, words));
+    // A new conversation with whoever the runtime says takes questions about the job: the member, or Manut on Connected,
+    // where a member has no conversations (item 238g's `askTo`).
+    const sent = await sendAsk(s, { to: "thread", bot: job.askTo ?? job.bot }, jobQuestion(job.title, words));
     asking.current = false;
     if (!sent) setAskError(store.getState().lastError || t("card.notTaken"));
     return !!sent;
@@ -488,7 +604,7 @@ export function JobPage() {
   return (
     <JobView
       load={state}
-      who={job ? memberName(s.bots, job.bot) : ""}
+      who={who}
       nowMs={Date.now()}
       onBack={() => s.closeSettings()}
       hood={hood}
@@ -510,6 +626,13 @@ export function JobPage() {
       askError={askError}
       onCopy={() => void copyTrace()}
       copy={copy}
+      redo={redo}
+      onRedo={(change) => {
+        if (change === "open") setRedo({ ...REDO_IDLE, open: true });
+        else if (change === "cancel") setRedo(REDO_IDLE);
+        else void sendRedo();
+      }}
+      onRedoNote={(note) => setRedo((r) => ({ ...r, note, ...(r.state === "going" ? {} : { state: "idle" as const, message: undefined }) }))}
     />
   );
 }

@@ -183,6 +183,13 @@
   opacity: 0.45;
   pointer-events: none;
 }
+/* A primary that cannot be used is outlined and faint, never a grey filled block that reads as a dead primary (item 307). */
+.mpage .btn.dark:disabled {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--ink);
+  opacity: 0.4;
+}
 /* The canvas's larger touch targets: each control reaches a few pixels past its top and bottom. */
 .mpage .btn::after,
 .home .lk::after {
