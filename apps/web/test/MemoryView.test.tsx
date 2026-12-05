@@ -82,7 +82,7 @@ describe("the Memory page", () => {
     const known = texts(KNOWN);
     expect(known).toHaveLength(5);
     // Newest first: what the sheet taught the team two days ago, down to what Fon said twelve days ago.
-    expect(known.map((text) => ["costs ฿118", "best seller", "Reply warmly", "Free shipping", "Gift wrapping"].findIndex((part) => text.includes(part)))).toEqual([0, 1, 2, 3, 4]);
+    expect(known.map((text) => ["takes about 12 hours", "most asked for", "Reply warmly", "start at ฿8,000", "Rush work"].findIndex((part) => text.includes(part)))).toEqual([0, 1, 2, 3, 4]);
     // The two things customers said wait, and say only that.
     expect(texts(WAITING)).toEqual([`${WAITING_CUSTOMER}Not confirmed`, `${WAITING_CUSTOMER}Not confirmed`]);
     expect(screen.getByRole("form", { name: TELL })).toBeTruthy();

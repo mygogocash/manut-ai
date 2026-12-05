@@ -23,12 +23,12 @@ vi.mock("../src/ops/console/WaitingReplies", async (importOriginal) => {
   };
 });
 
-const SHOP: Shop = { tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: true, ownerLinkedAt: "2026-12-01T03:00:00.000Z" };
+const SHOP: Shop = { tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: true, ownerLinkedAt: "2026-12-01T03:00:00.000Z" };
 const CARD: OwnerCard = { state: "failed", attempts: 1, lastTriedAt: "2026-12-04T05:00:00.000Z", reason: "provider_429" };
 
 /// Every word below is one a leak would carry, the customer's name, what they wrote, the reply's own words (`reply`'s default) and the
 /// approval link, or one the rows have no use for: the id of the message the reply answers.
-const WORDS = ["Khun Ploy", "ยังไม่ได้รับของเลยค่ะ", "ขออภัยที่พัสดุล่าช้านะคะ", "https://web.test/approve/x", "msg-of-khun-ploy"];
+const WORDS = ["Ploy", "ยังไม่ได้รับไฟล์งานเลยค่ะ", "ขออภัยที่ส่งงานล่าช้านะคะ", "https://web.test/approve/x", "msg-of-khun-ploy"];
 
 /// The reply as an API could send it, with the customer's name and words beside its own, which no route answers today.
 function leaky(action: ReplyAction): ReplyAction {

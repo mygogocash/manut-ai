@@ -966,10 +966,10 @@ describe("the Routines page in the console, over the practice world", () => {
     renderWithApi(<OpsConsole />, api);
     const menu = await screen.findByRole("navigation", { name: "Console" });
     await within(menu).findByRole("button", { name: "Northlight Studio" });
-    fireEvent.click(await within(menu).findByRole("button", { name: "Sabai Snacks" }));
+    fireEvent.click(await within(menu).findByRole("button", { name: "Willow Bakery" }));
     fireEvent.click(within(menu).getByRole("button", { name: "Routines" }));
-    await screen.findByRole("list", { name: "Sabai Snacks's routines" });
-    const rows = rowsOf("Sabai Snacks's routines");
+    await screen.findByRole("list", { name: "Willow Bakery's routines" });
+    const rows = rowsOf("Willow Bakery's routines");
     expect(rows).toHaveLength(4);
     await waitFor(() => expect(within(rows[0]!).getByText("Made from the Packaged food and drinks template.")).toBeTruthy());
     for (const row of rows) {

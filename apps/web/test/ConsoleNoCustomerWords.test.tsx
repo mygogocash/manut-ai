@@ -108,7 +108,7 @@ async function openConsole(setup?: (fake: PilotApi) => Promise<unknown>) {
   const seen = watched(fake);
   renderWithApi(<OpsConsole />, seen.api);
   const nav = await screen.findByRole("navigation", { name: "Console" });
-  await within(nav).findByRole("button", { name: "Baan Mali" });
+  await within(nav).findByRole("button", { name: "Northlight Studio" });
   await drawnFully(seen);
   return { words, seen, nav };
 }
@@ -121,33 +121,33 @@ describe("what the practice world holds, which the console must not draw", () =>
     signedIn();
     const words = await customerWords(fakeApi());
     // A test that looks for nothing passes for nothing, so the kinds that must be there are named.
-    expect(words.names).toContain("Khun Ploy");
+    expect(words.names).toContain("Ploy");
     expect(words.names).toContain("Uploy");
     expect(words.names).toContain("line:Ujoy");
-    expect(words.texts).toContain("สวัสดีค่ะ สั่งเทียนหอมไปตั้งแต่วันพุธ ยังไม่ได้รับของเลยค่ะ");
-    expect(words.texts).toContain("ขออภัยที่พัสดุล่าช้านะคะ ตอนนี้ของออกจากคลังแล้ว คาดว่าจะถึงภายในวันอังคารค่ะ");
+    expect(words.texts).toContain("สวัสดีค่ะ จ่ายมัดจำไปตั้งแต่วันพุธ ยังไม่ได้รับไฟล์งานเลยค่ะ");
+    expect(words.texts).toContain("ขออภัยที่ส่งงานล่าช้านะคะ ตอนนี้ไฟล์พร้อมแล้ว คาดว่าจะส่งให้ภายในวันอังคารค่ะ");
     expect(words.texts).toContain("Closed on Mondays");
     expect(words.texts).toContain("The customer sent a photo of the broken jar. It looks right to me.");
-    expect(words.texts.some((text) => text.startsWith("Hi Khun Nok, thank you for waiting"))).toBe(true);
+    expect(words.texts.some((text) => text.startsWith("Hi Nok, thank you for waiting"))).toBe(true);
   });
 
   it("is noticed when a page does draw one: a name in its words, and words in an attribute", async () => {
     signedIn();
     const words = await customerWords(fakeApi());
-    expect(leaksIn("<li>Khun Ploy</li>", words)).toEqual(["Khun Ploy"]);
+    expect(leaksIn("<li>Ploy</li>", words)).toEqual(["Ploy"]);
     expect(leaksIn('<button aria-label="Closed on Mondays">x</button>', words)).toEqual(["Closed on Mondays"]);
-    expect(leaksIn("<li>Baan Mali, Sabai Tea and 7 messages</li>", words)).toEqual([]);
+    expect(leaksIn("<li>Northlight Studio, Willow Tutoring and 7 messages</li>", words)).toEqual([]);
   });
 
   it("is noticed in an attribute even when markup would write the words differently, as it does for & and a quote", () => {
     // `innerHTML` turns the & and the quotes below into entities inside the attribute, so only the attribute's own value holds the words.
-    const words = { names: [], texts: ['Fish & "chips" for Khun Ploy'] };
+    const words = { names: [], texts: ['Fish & "chips" for Ploy'] };
     const button = document.createElement("button");
-    button.setAttribute("aria-label", 'Fish & "chips" for Khun Ploy');
+    button.setAttribute("aria-label", 'Fish & "chips" for Ploy');
     document.body.append(button);
     try {
       expect(leaksIn(document.body.innerHTML, words)).toEqual([]);
-      expect(leaksIn(drawn(), words)).toEqual(['Fish & "chips" for Khun Ploy']);
+      expect(leaksIn(drawn(), words)).toEqual(['Fish & "chips" for Ploy']);
     } finally {
       button.remove();
     }
@@ -160,7 +160,7 @@ describe("the operator console draws no customer's name and no message text", ()
     expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBe("page");
     expect(leaksIn(drawn(), words)).toEqual([]);
 
-    fireEvent.click(within(await screen.findByRole("table")).getByRole("button", { name: "Baan Mali" }));
+    fireEvent.click(within(await screen.findByRole("table")).getByRole("button", { name: "Northlight Studio" }));
     await drawnFully(seen);
     // The page really drew: the approvals waiting are counted, and not one reply's words is on it.
     expect(screen.getByText("Approvals waiting", { selector: "dt" }).nextElementSibling?.textContent).toMatch(/^\d+ · oldest /);
@@ -179,7 +179,7 @@ describe("the operator console draws no customer's name and no message text", ()
 
   it("on a shop's own page, in each of its tabs", async () => {
     const { words, seen, nav } = await openConsole();
-    fireEvent.click(within(nav).getByRole("button", { name: "Baan Mali" }));
+    fireEvent.click(within(nav).getByRole("button", { name: "Northlight Studio" }));
     await drawnFully(seen);
     // There is no Messages tab: a shop's page has no tab of customers' messages or of replies to them.
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(SHOP_TABS);
@@ -194,8 +194,8 @@ describe("the operator console draws no customer's name and no message text", ()
   it("on the First week tab of a shop made from a template, which the other shops do not have", async () => {
     // The tab holds the owner's answers to the questions the template asks, which are the shop's own record and stay; no customer's
     // word may come in beside them.
-    const { words, seen, nav } = await openConsole((fake) => fake.createShop({ name: "Sabai Snacks", ownerName: "Dao", template: "food" }));
-    fireEvent.click(await within(nav).findByRole("button", { name: "Sabai Snacks" }));
+    const { words, seen, nav } = await openConsole((fake) => fake.createShop({ name: "Willow Bakery", ownerName: "Dao", template: "food" }));
+    fireEvent.click(await within(nav).findByRole("button", { name: "Willow Bakery" }));
     await drawnFully(seen);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([...SHOP_TABS, "First week"]);
     fireEvent.click(screen.getByRole("tab", { name: "First week" }));
@@ -217,7 +217,7 @@ describe("the operator console draws no customer's name and no message text", ()
     // Memory: what the owner said and what documents taught the team stay; what a customer said is a line that says so.
     fireEvent.click(within(nav).getByRole("button", { name: "Memory" }));
     await drawnFully(seen);
-    expect(screen.getByText("Gift wrapping is free in December.")).toBeTruthy();
+    expect(screen.getByText("Rush work costs 25% more.")).toBeTruthy();
     expect(screen.getAllByText("Something a customer said, waiting for Fon. Its words are not shown in this console.")).toHaveLength(2);
     expect(leaksIn(drawn(), words)).toEqual([]);
 
@@ -231,7 +231,7 @@ describe("the operator console draws no customer's name and no message text", ()
 
   it("on one shop's approvals waiting, a row each with no words, before and after the owner's card is sent again", async () => {
     const { words, seen } = await openConsole();
-    fireEvent.click(within(await screen.findByRole("table")).getByRole("button", { name: "Baan Mali" }));
+    fireEvent.click(within(await screen.findByRole("table")).getByRole("button", { name: "Northlight Studio" }));
     await drawnFully(seen);
     // The practice world has three replies waiting for Fon, who is linked on LINE: two whose cards may not have arrived (one refused,
     // one unanswered), each offered again, and one whose card arrived. A walk that drew no rows would pass for nothing.
@@ -255,7 +255,7 @@ describe("the operator console draws no customer's name and no message text", ()
       fireEvent.click(within(nav).getByRole("button", { name: label }));
       await drawnFully(seen);
     }
-    fireEvent.click(within(nav).getByRole("button", { name: "Baan Mali" }));
+    fireEvent.click(within(nav).getByRole("button", { name: "Northlight Studio" }));
     await drawnFully(seen);
     for (const name of SHOP_TABS) {
       fireEvent.click(screen.getByRole("tab", { name }));

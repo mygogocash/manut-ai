@@ -284,7 +284,7 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "the workspace's data waits for the owner",
     path: "/delete/demo-delete",
-    shows: "Delete everything Manut AI stores for Khao Soi Nimman?",
+    shows: "Delete everything Manut AI stores for Noi Photography?",
     buttons: ["Delete forever", "Keep it"],
   },
   // The name typed, so Delete forever is on; and the phone offline, so both answers wait.
@@ -292,7 +292,7 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "the workspace's name is typed and Delete forever is on",
     path: "/delete/demo-delete",
-    reach: (page) => typeShopName(page, "Khao Soi Nimman"),
+    reach: (page) => typeShopName(page, "Noi Photography"),
     shows: "The name matches. Delete forever is on.",
     buttons: ["Delete forever", "Keep it"],
   },
@@ -312,7 +312,7 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "being deleted",
     path: "/delete/demo-delete-deleting",
-    shows: "Deleting Khao Soi Nimman's data…",
+    shows: "Deleting Noi Photography's data…",
     buttons: [],
   },
   {
@@ -407,7 +407,7 @@ export const STATES: PageState[] = [
     name: "the invite is for another email",
     path: "/join/demo-join-wrong",
     reach: signIn,
-    shows: "This invite to Khao Soi Nimman is for another email address",
+    shows: "This invite to Noi Photography is for another email address",
     buttons: ["Switch account"],
   },
   {
@@ -415,7 +415,7 @@ export const STATES: PageState[] = [
     name: "the invite is for a LINE account",
     path: "/join/demo-join-line",
     reach: signIn,
-    shows: "This invite to Khao Soi Nimman is for a LINE account",
+    shows: "This invite to Noi Photography is for a LINE account",
     buttons: ["Switch account"],
   },
   {

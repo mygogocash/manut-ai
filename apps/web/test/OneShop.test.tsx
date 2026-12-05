@@ -9,7 +9,7 @@ import { reply, routine, routinesView, usage } from "./consoleFixtures";
 import { deferred, renderWithApi, stubApi } from "./helpers";
 
 const NOW = Date.parse("2026-12-04T07:00:00Z");
-const SHOP: Shop = { tenant: "t1", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true };
+const SHOP: Shop = { tenant: "t1", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_1", consent: true };
 const NOTHING_LOADED = "Offline. Workspaces will load when you are back. Actions are off.";
 const PAUSED: Team = { paused: true, since: "2026-12-04T05:00:00.000Z", members: ["nam", "pim", "ton"] };
 const TEAM_ON: Team = { paused: false, since: null, members: ["nam", "pim", "ton"] };
@@ -88,8 +88,8 @@ async function settled() {
 
 // The first link opens the shop's own page (its LINE account, payments, data and owner link). There is no page of messages.
 const OPEN_LABELS = [
-  "Workspace page for Baan Mali", "Drafts for Baan Mali", "Audit for Baan Mali", "Memory for Baan Mali", "People for Baan Mali",
-  "Model spend for Baan Mali", "Connections for Baan Mali", "Routines for Baan Mali",
+  "Workspace page for Northlight Studio", "Drafts for Northlight Studio", "Audit for Northlight Studio", "Memory for Northlight Studio", "People for Northlight Studio",
+  "Model spend for Northlight Studio", "Connections for Northlight Studio", "Routines for Northlight Studio",
 ];
 
 function buttonNames(): (string | null)[] {
@@ -104,7 +104,7 @@ function descriptionOf(button: HTMLElement): string | null {
 
 function openAsk() {
   fireEvent.click(screen.getByRole("button", { name: "Pause this workspace's team…" }));
-  return screen.getByRole("dialog", { name: "Pause Baan Mali's team?" });
+  return screen.getByRole("dialog", { name: "Pause Northlight Studio's team?" });
 }
 
 function type(ask: HTMLElement, reason: string) {
@@ -114,7 +114,7 @@ function type(ask: HTMLElement, reason: string) {
 describe("one shop's facts", () => {
   it("says the team's state, what failed last and why, the approvals waiting by how long, and this month's spend", async () => {
     show(reads());
-    expect(screen.getByRole("heading", { name: "Baan Mali" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Northlight Studio" })).toBeTruthy();
     await waitFor(() => expect(approvals()).toBe("2 · oldest 2 h"));
     const team = fact("Team");
     expect(team.querySelector(".tag")?.textContent).toBe("On");
@@ -542,7 +542,7 @@ describe("the approvals waiting, one row each", () => {
     // The rows were drawn, so a page with nothing on it does not pass.
     expect(waitingRows()).toHaveLength(2);
     const drawn = drawnIn(container);
-    for (const word of ["Khun Ploy", "ยังไม่ได้รับของเลยค่ะ", "ขออภัยที่พัสดุล่าช้านะคะ", "https://web.test/approve/x"]) {
+    for (const word of ["Ploy", "ยังไม่ได้รับไฟล์งานเลยค่ะ", "ขออภัยที่ส่งงานล่าช้านะคะ", "https://web.test/approve/x"]) {
       expect(drawn, word).not.toContain(word);
     }
   });
@@ -1121,7 +1121,7 @@ describe("the approvals waiting, one row each", () => {
 describe("moving around from one shop", () => {
   it("starts with focus on the shop's name, so a screen reader is told where it is", () => {
     show(reads());
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Baan Mali" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Northlight Studio" }));
   });
 
   it("goes back to the table on All shops", () => {
@@ -1145,8 +1145,8 @@ describe("moving around from one shop", () => {
     await settled();
     const links = within(screen.getByRole("group", { name: "Open" })).getAllByRole("button");
     expect(links.map((link) => link.getAttribute("aria-label"))).toEqual(OPEN_LABELS);
-    fireEvent.click(screen.getByRole("button", { name: "Audit for Baan Mali" }));
-    fireEvent.click(screen.getByRole("button", { name: "Routines for Baan Mali" }));
+    fireEvent.click(screen.getByRole("button", { name: "Audit for Northlight Studio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Routines for Northlight Studio" }));
     expect(onOpen.mock.calls).toEqual([["audit"], ["routines"]]);
   });
 });
@@ -1229,7 +1229,7 @@ describe("pausing a shop's team", () => {
     expect(pauseTeam.mock.calls[0]![0]).toEqual({ tenant: "t1" });
     expect(Object.keys(pauseTeam.mock.calls[0]![0])).toEqual(["tenant"]);
     expect(within(done).getAllByText(/./).map((line) => line.textContent)).toEqual([
-      "Paused Baan Mali's team. Nothing new starts until it is resumed.",
+      "Paused Northlight Studio's team. Nothing new starts until it is resumed.",
       "Your reason: “Owner asked us to stop”",
       "The owner has not been told. Tell them yourself.",
       "To resume, use Resume on the Routines page.",
@@ -1460,7 +1460,7 @@ describe("pausing a shop's team", () => {
     fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "Pause this workspace's team…" }).hasAttribute("disabled")).toBe(true);
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Baan Mali" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Northlight Studio" }));
   });
 
   it("shows the team as the pause left it while the read that follows is still on its way, and what that read says after", async () => {
@@ -1473,7 +1473,7 @@ describe("pausing a shop's team", () => {
     const ask = openAsk();
     type(ask, "Owner asked us to stop");
     fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
-    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    await screen.findByText("Paused Northlight Studio's team. Nothing new starts until it is resumed.");
     // The read after the pause has not come back, and the page does not say On beside a confirmation that says Paused. The read is
     // started by an effect that follows the confirmation, so it is waited for, not assumed.
     await waitFor(() => expect(getRoutines).toHaveBeenCalledTimes(2));
@@ -1485,7 +1485,7 @@ describe("pausing a shop's team", () => {
       reread.resolve(routinesView("t1", { team: TEAM_ON }));
     });
     expect(fact("Team").querySelector(".tag")?.textContent).toBe("On");
-    expect(screen.queryByText(/Paused Baan Mali's team/)).toBeNull();
+    expect(screen.queryByText(/Paused Northlight Studio's team/)).toBeNull();
     expect(screen.getByRole("button", { name: "Pause this workspace's team…" })).toBeTruthy();
   });
 
@@ -1510,7 +1510,7 @@ describe("pausing a shop's team", () => {
     });
     // The read says Paused, as the confirmation does, and the page is drawn from it: focus is where the operator put it.
     expect(fact("Team").querySelector(".tag")?.textContent).toBe("Paused");
-    expect(screen.getByText("Paused Baan Mali's team. Nothing new starts until it is resumed.")).toBeTruthy();
+    expect(screen.getByText("Paused Northlight Studio's team. Nothing new starts until it is resumed.")).toBeTruthy();
     expect(document.activeElement).toBe(refresh);
   });
 
@@ -1524,7 +1524,7 @@ describe("pausing a shop's team", () => {
     const ask = openAsk();
     type(ask, "Owner asked us to stop");
     fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
-    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    await screen.findByText("Paused Northlight Studio's team. Nothing new starts until it is resumed.");
     expect(fact("Team").querySelector(".tag")?.textContent).toBe("Paused");
     expect(within(fact("Team")).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Nam Paused", "Pim Paused", "Ton Paused"]);
     expect(screen.getByText("Paused", { selector: ".top .tag" })).toBeTruthy();
@@ -1542,7 +1542,7 @@ describe("pausing a shop's team", () => {
     const ask = openAsk();
     type(ask, "Owner asked us to stop");
     fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
-    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    await screen.findByText("Paused Northlight Studio's team. Nothing new starts until it is resumed.");
     await waitFor(() => expect(getRoutines).toHaveBeenCalledTimes(2));
     await settled();
     expect(fact("Team").querySelector(".tag")?.textContent).toBe("Paused");
@@ -1567,7 +1567,7 @@ describe("pausing a shop's team", () => {
     const ask = openAsk();
     type(ask, "Owner asked us to stop");
     fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
-    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    await screen.findByText("Paused Northlight Studio's team. Nothing new starts until it is resumed.");
     await waitFor(() =>
       expect(within(fact("Team")).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Nam Paused", "Pim Off", "Ton Paused"]),
     );
@@ -1575,7 +1575,7 @@ describe("pausing a shop's team", () => {
     await waitFor(() => expect(fact("Team").textContent).toBe("Could not be read"));
     expect(getRoutines).toHaveBeenCalledTimes(3);
     // The pause was made, and the confirmation says so; what the team looks like now is not known.
-    expect(screen.getByText("Paused Baan Mali's team. Nothing new starts until it is resumed.")).toBeTruthy();
+    expect(screen.getByText("Paused Northlight Studio's team. Nothing new starts until it is resumed.")).toBeTruthy();
     expect(screen.getByText("Checking…", { selector: ".top .con-checking" })).toBeTruthy();
   });
 
@@ -1593,7 +1593,7 @@ describe("pausing a shop's team", () => {
     const ask = openAsk();
     type(ask, "Owner asked us to stop");
     fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
-    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    await screen.findByText("Paused Northlight Studio's team. Nothing new starts until it is resumed.");
     // The read that follows the pause failed: the pause's own answer is what there is.
     await waitFor(() => expect(getRoutines).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByText("Couldn't read all of this workspace.")).toBeTruthy());
@@ -1623,7 +1623,7 @@ describe("pausing a shop's team", () => {
     await act(async () => {
       answer.resolve(PAUSED);
     });
-    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    await screen.findByText("Paused Northlight Studio's team. Nothing new starts until it is resumed.");
     expect(fact("Team").querySelector(".tag")?.textContent).toBe("Paused");
     expect(screen.getByText("Offline. Showing workspaces as of 14:03. Actions are off.")).toBeTruthy();
   });
@@ -1643,7 +1643,7 @@ describe("pausing a shop's team", () => {
     await act(async () => {
       answer.resolve(PAUSED);
     });
-    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    await screen.findByText("Paused Northlight Studio's team. Nothing new starts until it is resumed.");
     expect(screen.queryByText(NOTHING_LOADED)).toBeNull();
     expect(screen.getByText("Offline. Showing workspaces as of 14:00. Actions are off.")).toBeTruthy();
   });
@@ -1657,7 +1657,7 @@ describe("pausing a shop's team", () => {
     const ask = openAsk();
     type(ask, "Owner asked us to stop");
     fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
-    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    await screen.findByText("Paused Northlight Studio's team. Nothing new starts until it is resumed.");
     expect(screen.getByText("Couldn't read all of this workspace.")).toBeTruthy();
     expect(screen.queryByText(/Nothing was changed/)).toBeNull();
     // The way to read again is still there.
@@ -1699,7 +1699,7 @@ describe("pausing a shop's team", () => {
       await found();
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.getByText("This workspace's team is already paused.")).toBeTruthy();
-      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Baan Mali" }));
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Northlight Studio" }));
     });
 
     it("leaves focus where the operator had moved it, outside the ask", async () => {
@@ -1724,18 +1724,18 @@ describe("pausing a shop's team", () => {
     const ask = openAsk();
     type(ask, "Owner asked us to stop");
     fireEvent.click(within(ask).getByRole("button", { name: "Pause" }));
-    await screen.findByText("Paused Baan Mali's team. Nothing new starts until it is resumed.");
+    await screen.findByText("Paused Northlight Studio's team. Nothing new starts until it is resumed.");
     // The read that was on screen said the team was on, and it is older than the pause: it does not take the confirmation away.
     await waitFor(() => expect(getRoutines).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByText("Paused", { selector: ".top .tag" })).toBeTruthy());
-    expect(screen.getByText("Paused Baan Mali's team. Nothing new starts until it is resumed.")).toBeTruthy();
+    expect(screen.getByText("Paused Northlight Studio's team. Nothing new starts until it is resumed.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Pause this workspace's team…" })).toBeNull();
 
     // The owner resumes the team, and the operator presses Refresh: the confirmation is out of date, and the button is back.
     team = TEAM_ON;
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByRole("button", { name: "Pause this workspace's team…" })).toBeTruthy();
-    expect(screen.queryByText(/Paused Baan Mali's team/)).toBeNull();
+    expect(screen.queryByText(/Paused Northlight Studio's team/)).toBeNull();
   });
 
   it("says a team that is already paused is, offers no pause, and says where to resume it", async () => {

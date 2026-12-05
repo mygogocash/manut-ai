@@ -1424,9 +1424,9 @@ describe("the Make a routine form in the console, over the practice world", () =
     // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
     const menu = await screen.findByRole("navigation", { name: "Console" });
     await within(menu).findByRole("button", { name: "Northlight Studio" });
-    fireEvent.click(await within(menu).findByRole("button", { name: "Sabai Snacks" }));
+    fireEvent.click(await within(menu).findByRole("button", { name: "Willow Bakery" }));
     fireEvent.click(within(menu).getByRole("button", { name: "Routines" }));
-    await screen.findByRole("region", { name: "Make a routine for Sabai Snacks" });
+    await screen.findByRole("region", { name: "Make a routine for Willow Bakery" });
     typeInto("Name", "Snack post");
     fireEvent.click(radio("Pim, content"));
     typeInto("Time of day", "10:00");

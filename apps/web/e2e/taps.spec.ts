@@ -60,10 +60,10 @@ test("Delete forever waits for the workspace's name, then deletes the workspace'
   // Almost the name is not the name, and nothing is sent by pressing a button that is off.
   await field.fill("Khao Soi Nimma");
   await expect(remove).toBeDisabled();
-  await field.fill("  Khao Soi Nimman ");
+  await field.fill("  Noi Photography ");
   await expect(remove).toBeEnabled();
   await remove.tap();
-  await shows(page, "Done. Khao Soi Nimman's data is deleted.");
+  await shows(page, "Done. Noi Photography's data is deleted.");
   await expect(page.getByRole("button")).toHaveCount(0);
 });
 
@@ -119,7 +119,7 @@ test("the owner's app: Sign out goes back to signing in", async ({ page }) => {
 test("the join page: Switch account goes back to signing in", async ({ page }) => {
   await page.goto("/join/demo-join-wrong");
   await signIn(page);
-  await shows(page, "This invite to Khao Soi Nimman is for another email address");
+  await shows(page, "This invite to Noi Photography is for another email address");
   // The one thing to do has the focus, so a keyboard or a screen reader starts on it (the flow's last block).
   await expect(page.getByRole("button", { name: "Switch account", exact: true })).toBeFocused();
   await tap(page, "Switch account");
@@ -129,7 +129,7 @@ test("the join page: Switch account goes back to signing in", async ({ page }) =
 test("the join page: Continue in the browser opens the owner's app, which asks to sign in as it does for anyone", async ({ page }) => {
   await page.goto("/join/demo-join");
   await signIn(page);
-  await shows(page, "You've joined Khao Soi Nimman.");
+  await shows(page, "You've joined Noi Photography.");
   const next = page.getByRole("link", { name: "Continue in the browser", exact: true });
   await expect(next).toBeFocused();
   await next.tap();
