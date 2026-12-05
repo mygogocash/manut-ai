@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 17, ready to build 40, waiting on another item 21, waiting on the owner 34, later 18, parked 4.
+In flight 17, ready to build 40, waiting on another item 22, waiting on the owner 34, later 18, parked 4.
 
 ## In flight (17)
 
@@ -79,7 +79,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 326 | Settings as one window (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md`, brief ... | Sonnet |
 | 327 | My team and people on one page (the chat-first redesign the owner approved on 4 Dec 2026, "ok good let's continue implement"; spec `docs/design/redesign/README.md` ... | Sonnet |
 
-## Waiting on another item (21)
+## Waiting on another item (22)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -88,6 +88,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 238g | Steer is "Do it again" with a note (5): `POST /v1/jobs/redo` with exactly `{ taskId, note }` runs the job again as a new attempt of its member on the same task, the note ... | 238e | Opus |
 | 257 | What comes into a new lane's folder (`docs/code-editor.md:3319-3320`, `:3334`): the developer's uncommitted changes, or an ask first; other agents' project files ... | 233 | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
+| 272b | A run's step that asked, the rest (item 272, "Left"): a "Go on from the next step" button on a run that stopped because its step had asked, which the person chooses and ... | 272 | Sonnet |
 | 273 | Richer workflows (`docs/code-editor.md:3310-3311`): steps that branch, wait or ask the person, and a run on another project's lane settings (a level per workflow, which ... | 271 | Opus |
 | 274b | The webhook-only link on Settings › Sharing and access (the rest of 274): shown there when it is on, with the same turn-off as the webhook card. Size S | 274 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
