@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen, openCode } from "./start";
+import { chatOpen, openCode, settingsFromMenu } from "./start";
 
 const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -171,7 +171,7 @@ test.skip("a SESSIONS agent's reply with a draft shows no chip", async ({ page }
 test("Ask the bot fills the current bot's composer and sends nothing", async ({ page }) => {
   await open(page);
   const before = (await mock("mock.submits")).submits.length;
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   // Your agents are a part of Settings › Providers since item 74
   await page.getByTestId("settings-nav-providers").click();
   await expect(page.getByTestId("agents-ask-bot")).toHaveText("Ask the bot");

@@ -35,10 +35,12 @@ const snapshot = (n: number, keep: number) =>
     { id: `m${i}`, role: "assistant" as const, text: `answer ${i}`, ts: 1 },
   ]);
 
-async function rig(saved: SavedSession[], options: { setup?: (host: SessionHost) => void; held?: HeldChat[]; read?: (session: string, before?: number) => Promise<JournalRead> } = {}) {
+async function rig(saved: SavedSession[], options: { setup?: (host: SessionHost) => void; held?: HeldChat[]; read?: (session: string, before?: number) => Promise<JournalRead>; slowFiles?: boolean } = {}) {
   const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"] };
   const host: SessionHost = new MockHost(g);
   host.reset = async () => undefined;
+  // a saved copy that takes a while to read, so the chat opens after the journal has been read
+  if (options.slowFiles) host.readFile = async () => { await new Promise<void>((done) => setTimeout(done, 50)); return new Uint8Array([1, 2, 3]); };
   options.setup?.(host);
   const reads: string[] = [];
   const prunes: string[][] = [];
@@ -150,4 +152,23 @@ test("a chat restored with sent files still gets the journal's older messages wh
   await new Promise<void>((done) => setTimeout(done, 0));
   release();
   await vi.waitFor(() => expect(t.texts("s1").filter((x) => x.startsWith("question") || x.startsWith("answer")).length).toBeGreaterThanOrEqual(60));
+});
+
+test("a chat restored a second time still finds its older messages: the restore's prefix is not stacked", async () => {
+  // what the first restart left in the snapshot: every id already carries the restore's `r-`
+  const again = row({ messages: snapshot(30, 20).map((m) => ({ ...m, id: `r-${m.id}` })) });
+  const t = await rig([again]);
+  await vi.waitFor(() => expect(t.texts("s1")).toHaveLength(60));
+  expect(new Set(t.ids("s1")).size).toBe(60);
+  expect(t.ids("s1").every((id) => /^r-(?!r-)/.test(id)), "one prefix, however many restarts").toBe(true);
+});
+
+test("a chat with saved sent files is filled from the journal after its files are read, not before", async () => {
+  const book = { s1: { "1": { ts: 1, text: "a picture", files: [{ name: "a.png", size: 3, kind: "image", path: "/w/a.png" }] } } };
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => (k === "manut.sessions.files" ? JSON.stringify(book) : null), setItem: () => {}, removeItem: () => {} };
+  (globalThis.URL as { createObjectURL?: unknown }).createObjectURL = () => "blob:a";
+  const t = await rig([row()], { slowFiles: true });
+  await vi.waitFor(() => expect(t.reads).toEqual(["s1"]));
+  await vi.waitFor(() => expect(t.texts("s1")).toContain("question 1"));
+  expect(t.texts("s1")).toHaveLength(61);
 });

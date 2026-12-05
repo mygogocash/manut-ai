@@ -34,7 +34,7 @@ or plain `http://` to this computer only (`localhost`, `127.0.0.1`, `[::1]`), wi
 (`src/runtime/setting.ts`). The choice is kept on this computer in `manut.runtime` (the mode and the origin, never a
 token) and applies at the next start, because the store is built around one runtime. The page offers Restart to
 apply; like any reload, that stops the terminals the app runs and its chats of agents other than Claude Code and Codex,
-whose chats the new page takes up and which carry on (item 213), and the page says so. Saving
+whose chats (a helper's lane excepted, which a restart stops) the new page takes up and which carry on (item 213), and the page says so. Saving
 Practice, or another origin, also deletes the last read of the shop that was kept for offline use (`saveRuntimeChoice`
 in `src/runtime/link.ts` is the only code that saves the choice, and a test keeps it so).
 
@@ -163,6 +163,7 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `approval.respond` | the person's answer, through the decide route (Answering approvals, below) |
 | `clarify.respond` | the owner's answer to one of Buddy's first-week questions (item 238a), `POST /v1/questions/answer` with exactly `{ questionId, text }` and the owner session of the shop the card's id names (Buddy's first-week questions, below). No other question reaches Connected, so an id that names none of the person's shops or questions is `not_found` |
 | `routine.list` | the shop's team routines, then its other schedules as routines, for the shop the switcher shows, with the shop they were read for (`shop`). A shop the person only helps at is refused `owner_only` (Customize › Memory and routines, below) |
+| `team.add`, `team.removal`, `team.removalDecision`, `team.remove` | for a shop the person owns (item 237e): `team.add` adds a member from its template through `POST /v1/team/add` with exactly `{ member }`; removing one opens the shared removal approval for that member, settles it once and is consumed by `POST /v1/team/remove`, the request held live and never kept offline. `team.state` lists the members still to add as `templates`. Practice answers "not yet": its sample team is fixed |
 | `routine.create`, `routine.remove`, `routine.pause`, `routine.resume`, `team.pause`, `team.resume`, and `automations.pause` and `.resume` of a team routine | for a shop the person owns, through apps/api's routines routes with that shop's session (A shop the person owns, and Customize › Memory and routines, below). Every `routine.*` change names the shop its list was read for |
 | `memory.list` | what the team knows, `GET /v1/memory`, for the shop the switcher shows, read live when the page asks and kept nowhere (Customize › Memory and routines, below) |
 | `memory.remember`, `memory.confirm`, `memory.correct` | the owner's say over a fact, to `POST /v1/memory/remember`, `/confirm` or `/correct`, with the shop its list was read for |
@@ -173,6 +174,7 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `people.invite`, `people.cancelInvite`, `people.remove`, `people.setAway`, `people.clearAway` | the owner's change, to `POST /v1/people/invites`, `/invites/revoke`, `/remove`, `/away` or `/away/clear` (below) |
 | `consent.read` | whether the team may work for the shop the switcher shows in the cloud, `GET /v1/consent/cloud`, for Settings › Shop › Permission (below). A shop the person only helps at is refused `owner_only` with nothing sent |
 | `consent.set` | the owner's switch, to `PUT /v1/consent/cloud` with exactly `{ enabled }` and the session of the shop the consent was read for (below) |
+| `chat.attach` | Manut only, for a shop the person owns: a text file (UTF-8, no NUL byte, 1 to 20,000 characters) held in memory for the chat's next message and answered with an `id`; a picture or a PDF is refused `not_text` in words, with nothing held. `chat.send` names the id in `files` (at most one), and the file is posted as the message's `file`, never inside `text`. Every held file is dropped at the next send, at a shop switch and at sign-out (item 238d; `docs/connected-writes.md`, 3) |
 | every other write (`chat.steer`, `automations.add`, `jobs.replay`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. Each one an owner needs is designed, in the order an owner meets it, in `docs/connected-writes.md` (item 238) |
 
 The runtime's capabilities are `automations` only, so the Automations page shows and the screens that need a runtime on
@@ -574,6 +576,7 @@ drew an empty list for it ("No team yet", "Nothing here yet", "Nobody is working
 
 - **In the switcher.** A shop the person helps at is listed after the ones they own, marked "Helper" (as before), and the account row now
   marks it too while it is the shop shown ("Helper" after its name), so a person who only helps at one shop, who has no switcher, knows.
+  (Since item 323 the mark is on the workspace's name at the top of the sidebar, which opens the switcher for one shop too.)
   Home says "Helping Noi at Ran Pa Noi" where it says "For Baan Mali" of a shop the person owns. The shop is opened with `POST
   /v1/shops/session` and exactly `{ shop }`, with the sign-in, and the API's record of the person says the role: nothing here chooses it.
   The session is kept, opened again near its 30 days and after any 401 but `removed`, and ended at sign-out, exactly as an owner's is

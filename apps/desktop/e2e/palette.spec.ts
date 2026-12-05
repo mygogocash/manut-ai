@@ -106,7 +106,10 @@ test("an action whose place is not open is not listed: the microphone only with 
   await page.getByTestId("menu-code").click();
   await page.keyboard.press(`${key}+k`);
   await page.getByTestId("palette-input").fill("pause");
-  await expect(page.getByTestId("palette-row")).toHaveCount(1); // the History row alone
+  // nothing matches, so only the ways forward: Ask Manut instead (item 323), then the History row
+  await expect(page.getByTestId("palette-row")).toHaveCount(2);
+  await expect(page.locator('[data-testid="palette-row"][data-row="ask:manut"]')).toBeVisible();
+  await expect(page.locator('[data-testid="palette-row"][data-row="history:search"]')).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByTestId("menu-team").click();
   await page.keyboard.press(`${key}+k`);

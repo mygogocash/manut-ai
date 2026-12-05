@@ -77,9 +77,11 @@ export interface ModelMenuProps {
   notes?: ReactNode;
   /** The menu's last line: where a choice applies. */
   foot: string;
+  /** Where the card opens: above the box, as a chat's does, or below it where the box sits high on the page (Home's, item 248). */
+  side?: "top" | "bottom";
 }
 
-/** The model and its effort, as one quiet button in the chat box; the card opens above the box. */
+/** The model and its effort, as one quiet button in the chat box; the card opens above the box (or below it, with `side`). */
 export function ModelMenu(p: ModelMenuProps) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"effort" | "models">("effort");
@@ -210,7 +212,7 @@ export function ModelMenu(p: ModelMenuProps) {
           setOpen(false);
           if (why === "escape") pillRef.current?.focus();
         }}
-        side="top"
+        side={p.side ?? "top"}
         align="right"
         label={t("mp.title")}
         width={330}

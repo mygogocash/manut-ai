@@ -1,17 +1,19 @@
-// The side menu, as the design canvas draws it (`<nav class="sb">` in Main.dc.html and KitNavigation.dc.html, 196px
-// wide): the brand mark and Search, then New, Needs you (with the count of open asks), Team, Code, Artifacts, Customize and
-// History, a Recent list of the three newest threads (while the code mode is open, the lanes in its place: MenuLanes.tsx,
-// item 167a), and at the foot the budget pill and the account row, which names
-// the person with their shop and opens Settings. New and the brand mark open Home. A person in two or more shops also has
-// the shop switcher at the end of the account row (ShopSwitcher.tsx), and is told above the row when their place in a
-// shop ended (docs/several-shops.md). It replaces the sidebar the fork took from Oh My Hermes (a search box, a tasks bar, a
-// needs strip, the BOTS and TERMINALS lists and a foot of icon buttons), and each of those now lives on one of the menu's
-// pages (src/pages). The coding tools' use, which sat in the foot as three small marks, is on the Code page, one click
-// away (item 85i). The budget pill shows only what the runtime gives it, and no runtime gives a budget yet; hiding the
-// menu is not built yet.
+// The side menu as the chat-first redesign draws it (item 323; docs/design/redesign: the SidebarRow component, screens P3 and
+// P13, and the flows chat.md, more.md and account.md): at the top the workspace's name, which opens the switcher
+// (WorkspaceMenu.tsx), and the button that hides the menu; then New chat, Manut, Search, Needs you (with the count of open asks)
+// and My team; then every chat, grouped by day (ChatList.tsx; while the code mode is open, the lanes in their place,
+// MenuLanes.tsx, item 167a); and at the foot what the runtime and this computer add, More (MoreMenu.tsx: Artifacts, Customize,
+// Activity, Automations, Machines), Code and the person's name, which opens the account menu (AccountMenu.tsx: Settings,
+// Language, Help, Sign out).
 //
-// menu.ts decides which row is current. `SideMenu` draws whatever it is given, so tests can draw any state, and
-// `Sidebar` feeds it from the app's store.
+// Nothing that was here leaves the app: Artifacts and Customize moved into More; History, which listed every chat, is the chat
+// list itself now, and its page, with its Archive, kinds and search, opens from ⌘K's Search; the account row's one press to
+// Settings is the account menu's first item, and ⌘, still opens Settings anywhere; the shop switcher at the end of the account
+// row is the workspace's name at the top. The budget pill, the notice that a shop's place ended, the disk chip, an update and
+// the mode line stay at the foot.
+//
+// menu.ts decides which row is lit. `SideMenu` draws whatever it is given, so tests can draw any state, and `Sidebar` feeds it
+// from the app's store.
 import { LaterWatcher } from "../chat/box/LaterRows";
 import type { ReactNode } from "react";
 // sidebar.css still styles what the menu's foot carries (the disk chip, the update control), the usage meters the Code
@@ -19,35 +21,30 @@ import type { ReactNode } from "react";
 import "./sidebar.css";
 import "../sessions/sessions.css";
 import "./menu.css";
-import { t, type Key } from "../i18n";
+import { t, type Key, type Lang } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop, leftWords } from "../lib/shops";
 import { can } from "../runtime";
+import { startedOrigin, useShowingCache, useSignIn } from "../runtime/link";
 import { selectAsks, selectSidebarBots, shopName, useStore, viewedShopName, type ShopsState } from "../state/store";
 import { useSessions } from "../sessions/sessions";
 import { terminalMark } from "../sessions/terminalState";
 import { AccountsWatcher } from "../settings/accounts/useAccounts";
 import { isDesktop } from "../settings/accounts/native";
 import { accountLabel, EMPTY_SHOP } from "../onboarding/shop";
-import { currentRow, MENU_ROWS, recentParts, rowPage, type MenuRow } from "./menu";
+import { currentMore, currentRow, homeBot, recentParts, rowPage, TOP_ROWS, type MoreEntry, type RecentThread, type SideRow } from "./menu";
 import { rowStatus } from "../threads/ThreadTree";
-import { MoreButton, settledWhy, useRowMenu } from "./RowMenu";
+import { settledWhy } from "./RowMenu";
 import { threadRowKey, useRowMarks } from "./rows";
 import { RowsWatcher } from "./RowsWatcher";
 import { useInbox } from "./inbox";
-import { useRowSelect, useSelectionEscape } from "./useRowSelect";
-import { dragRef, type ThreadRef } from "../chat/box/threadContext";
-import { removeEntry } from "../threads/RemoveConversation";
-import type { ConversationRef } from "../threads/removeAsk";
-import { canRemove, type ThreadRow } from "../threads/types";
-
-type RowSelect = ReturnType<typeof useRowSelect>;
+import { canRemove } from "../threads/types";
 import { togglePalette } from "../palette/state";
+import { openKeySheet } from "../keysheet/state";
 import { BrandMark, MenuIcon, SearchGlyph } from "./menuIcons";
 import { Icon } from "../ui/icons";
 import { DiskChip } from "./DiskChip";
 import { ModeLine } from "./ModeLine";
-import { ShopSwitcher } from "./ShopSwitcher";
 import { UpdateButton } from "./UpdateButton";
 import { satangText } from "../pages/job";
 import { setSideHidden, useSide } from "./sideState";
@@ -56,111 +53,70 @@ import { isMacHere, type KeyAction } from "../app/keys";
 import { MenuLanesView, useMenuLanes, type MenuLanesProps } from "./MenuLanes";
 import { openLane } from "../code/Lanes";
 import { MachineRows } from "../machines/MachineRows";
+import { ChatList, type RecentItem } from "./ChatList";
+import { WorkspaceMenu } from "./WorkspaceMenu";
+import { MoreMenu } from "./MoreMenu";
+import { AccountMenu } from "./AccountMenu";
 
-const LABEL: Record<MenuRow, Key> = {
-  new: "menu.new",
+export type { RecentItem } from "./ChatList";
+
+/** A row that opens a place (Search opens ⌘K and More its menu, so they are not among these). */
+export type PlaceRow = Exclude<SideRow, "search" | "more">;
+
+const WORDS: Record<Exclude<SideRow, "more">, Key> = {
+  new: "menu.newChat",
+  manut: "menu.manut",
+  search: "nav.search",
   needs: "menu.needs",
-  team: "menu.team",
+  team: "menu.myTeam",
   code: "menu.code",
-  artifacts: "menu.artifacts",
-  customize: "menu.customize",
-  history: "menu.history",
 };
 
-/** A thread as Recent names it, and what opens it. */
-export interface RecentItem {
-  key: string;
-  title: string;
-  open: () => void;
-  /** Pinned (on top, marked) or settled (below, small and quiet); none for a plain recent chat. */
-  place?: "pinned" | "settled";
-  /** The row's key for its menu (rows.ts); a row without one has no menu. */
-  rowKey?: string;
-  /** Its turn runs: Snooze also offers "Until it finishes" (item 94). */
-  working?: boolean;
-  /** Why it settled by itself, on its quiet second line ("Done after 3 quiet days"); none for a row the person settled. */
-  why?: string | null;
-  /** The chat it is, for a drag onto an open chat's box (item 97); none: not draggable. */
-  drag?: ThreadRef;
-  /** A conversation with Buddy (item 102l-6): its menu ends with Remove, which asks first. None for any other row. */
-  remove?: ConversationRef;
-}
+/** The key of a row's action, shown in its tooltip (item 167d). */
+const ROW_KEY: Partial<Record<SideRow, KeyAction>> = { search: "search" };
 
-/** One chat of Recent: the row, and the menu of what can be done to it (Pin, Snooze, Done for now, Archive), to it alone or to every
- *  row selected with it (item 94). */
-function RecentRow({ item, select }: { item: RecentItem; select: RowSelect }) {
-  const marks = useRowMarks();
-  const keys = item.rowKey ? select.actsOn(item.rowKey) : [];
-  const many = keys.length > 1;
-  const menu = useRowMenu({ rowKey: item.rowKey ?? "", kind: "chat", mark: item.rowKey ? marks[item.rowKey] : undefined, name: many ? t("row.count", { n: keys.length }) : item.title, working: item.working, keys, extra: item.remove ? removeEntry(item.remove) : undefined });
-  const selected = select.selected(item.rowKey);
-  return (
-    <li className={`rec-li${item.place ? ` ${item.place}` : ""}${menu.isOpen ? " menu-open" : ""}`} data-place={item.place} data-flip={item.key} data-row-key={item.rowKey} data-sel={selected || undefined} onContextMenu={item.rowKey ? menu.onContextMenu : undefined}>
-      <button type="button" className="rec" title={item.title} onClick={(e) => select.click(e, item.rowKey, item.open)} onKeyDown={(e) => select.keyDown(e, item.rowKey)} {...(item.drag ? dragRef(item.drag) : {})} data-testid="menu-recent">
-        {item.place === "pinned" && (
-          <span className="rec-pin" role="img" aria-label={t("row.pinned")} title={t("row.pinned")} data-testid="menu-recent-pin">
-            <PinGlyph />
-          </span>
-        )}
-        {item.title}
-        {item.why && (
-          <span className="rec-why" data-testid="menu-recent-why">
-            {item.why}
-          </span>
-        )}
-        {selected && <span className="vh">, {t("row.selected")}</span>}
-      </button>
-      {item.rowKey && <MoreButton name={item.title} onOpen={menu.open} className="rec-more" />}
-      {menu.menu}
-    </li>
-  );
-}
-
-/** A pinned chat's mark: the set's pin (src/ui/icons.tsx). */
-function PinGlyph() {
-  return <Icon name="pin" />;
-}
-
-export function SideMenu({
-  current,
-  needs,
-  recent,
-  working = [],
-  settings,
-  account = accountLabel(EMPTY_SHOP),
-  helping = false,
-  shops,
-  notice,
-  onRow,
-  onSearch,
-  onAccount,
-  onHide,
-  hidden = false,
-  foot,
-  budget = null,
-  lanes,
-  machines,
-}: {
-  /** the row marked current, or none (a thread, Settings) */
-  current: MenuRow | null;
+export interface SideMenuProps {
+  /** the row lit, or none (a thread, a job, History, Settings) */
+  current: SideRow | null;
+  /** the entry of More whose page is open, or none */
+  more?: MoreEntry | null;
   /** how many asks wait on the person; no count shows at 0 */
   needs: number;
+  /** Every chat: pinned ones (`place` "pinned"), the ones in their days, and the ones put away (`place` "settled"). */
   recent: RecentItem[];
   /** The Working group (item 94): chats whose turn runs, when the person turned the group on; nothing is drawn while it is empty. */
   working?: RecentItem[];
-  /** Settings is open: the account row is current, as on the canvas's Settings board */
+  /** The team's chats are still being read. */
+  loading?: boolean;
+  /** The API cannot be reached: Delete… waits for the connection. */
+  offline?: boolean;
+  /** Settings is open: the account row is lit */
   settings: boolean;
-  /** who the account row names and the initial in its avatar (onboarding/shop.ts `accountLabel`); "You" by default */
+  /** who the account row names and the initial in its circle (onboarding/shop.ts `accountLabel`); "You" by default */
   account?: { name: string; initial: string };
-  /** the shop the account row names is one the person only helps at: the row says "Helper" after it */
+  /** the workspace the pages show, by name, for the top of the menu */
+  workspace?: string;
+  /** the shop shown is one the person only helps at: "Helper" beside its name, and More leaves out the owner's pages */
   helping?: boolean;
-  /** the person's shops, for the switcher at the end of the account row; it shows only with two or more */
+  /** the person's shops, for the switcher under the workspace's name */
   shops?: { list: readonly ShopRow[]; current: string | null; onSwitch: (id: string) => void };
   /** that the person's place in a shop ended, said above the account row until dismissed */
   notice?: { text: string; dismiss: () => void } | null;
-  onRow: (row: MenuRow) => void;
+  onRow: (row: PlaceRow) => void;
+  onMore?: (entry: MoreEntry) => void;
   onSearch: () => void;
+  /** Settings, the account menu's first item */
   onAccount: () => void;
+  /** the rest of the account menu: the language in use and its change, the key sheet, Report a problem, and Sign out… while a
+   *  sign-in is held */
+  lang?: Lang;
+  signedIn?: boolean;
+  onLanguage?: (lang: Lang) => void;
+  onKeySheet?: () => void;
+  onReport?: () => void;
+  onSignOut?: () => void;
+  /** New workspace…, the switcher's last item */
+  onNewWorkspace?: () => void;
   /** Hide the whole menu (the owner, 27 Nov 2026); SideShow at the top left brings it back */
   onHide?: () => void;
   /** the menu is hidden: off screen, it takes no focus and no clicks */
@@ -169,86 +125,94 @@ export function SideMenu({
   foot?: ReactNode;
   /** the shop's AI spend this month against its cap, in integer satang, when the runtime gives them; none draws no pill */
   budget?: Budget | null;
-  /** Every project's lanes (item 167a). While the Code row is current and a lane is listed they take the place of Recent and the
-   *  Working group, which are Buddy's chats; anywhere else, or with no lane listed, Recent is drawn as before. */
+  /** Every project's lanes (item 167a). While Code is lit and a lane is listed they take the place of the chats, which are Manut's;
+   *  anywhere else, or with no lane listed, the chats are drawn. */
   lanes?: MenuLanesProps;
   /** The chats of the machines this desktop is connected to, each row marked with its machine (item 108e): a group under the
-   *  lanes or Recent, drawn only when there is one. */
+   *  lanes or the chats, drawn only when there is one. */
   machines?: ReactNode;
-}) {
+}
+
+const noop = () => {};
+
+export function SideMenu({
+  current,
+  more = null,
+  needs,
+  recent,
+  working = [],
+  loading = false,
+  offline = false,
+  settings,
+  account = accountLabel(EMPTY_SHOP),
+  workspace = "",
+  helping = false,
+  shops,
+  notice,
+  onRow,
+  onMore = noop,
+  onSearch,
+  onAccount,
+  lang = "en",
+  signedIn = false,
+  onLanguage = noop,
+  onKeySheet = noop,
+  onReport = noop,
+  onSignOut = noop,
+  onNewWorkspace = noop,
+  onHide,
+  hidden = false,
+  foot,
+  budget = null,
+  lanes,
+  machines,
+}: SideMenuProps) {
   const showLanes = current === "code" && !!lanes && lanes.groups.length > 0;
-  // Recent and the Working group are one list to select in, in the order they are drawn
-  const order = showLanes ? [] : [...recent, ...working].flatMap((r) => (r.rowKey ? [r.rowKey] : []));
-  const select = useRowSelect("recent", order);
-  useSelectionEscape();
   // the person's keys for the buttons that have one, in their tooltips (item 167d)
   const keys = useKeys();
   const keyed = (label: string, a: KeyAction) => keyedProps(label, keyShown(keys, a, isMacHere()));
+  const row = (r: Exclude<SideRow, "more">) => {
+    const words = t(WORDS[r]);
+    const key = ROW_KEY[r];
+    return (
+      <button
+        key={r}
+        type="button"
+        className="nav"
+        aria-current={current === r ? "page" : undefined}
+        {...(key ? keyed(words, key) : {})}
+        onClick={() => (r === "search" ? onSearch() : onRow(r))}
+        data-testid={`menu-${r}`}
+      >
+        {/* each row's drawing (menuIcons.tsx); Manut's row has Manut's own mark */}
+        {r === "manut" ? <BrandMark size={16} /> : r === "search" ? <SearchGlyph /> : <MenuIcon row={r} />}
+        <span className="nav-t">{words}</span>
+        {r === "needs" && needs > 0 && (
+          <span className="cnt" data-testid="menu-needs-count">
+            {needs}
+          </span>
+        )}
+      </button>
+    );
+  };
   return (
     <nav className="sb" aria-label={t("menu.label")} data-testid="sidebar" data-select-scope="recent" inert={hidden} aria-hidden={hidden || undefined}>
-      <div className="brand">
-        {/* The mark leads where New does, as the canvas's mark links to Home. */}
-        <button type="button" className="sb-home" aria-label={t("menu.home")} onClick={() => onRow("new")} data-testid="menu-home">
-          <BrandMark />
-        </button>
-        <button type="button" className="ib" aria-label={t("nav.search")} {...keyed(t("nav.search"), "search")} onClick={onSearch} data-testid="menu-search">
-          <SearchGlyph />
-        </button>
+      <div className="sb-top">
+        <WorkspaceMenu name={workspace} helping={helping} list={shops?.list ?? []} current={shops?.current ?? null} onSwitch={shops?.onSwitch ?? noop} onNew={onNewWorkspace} />
         {onHide && (
           <button type="button" className="ib" aria-label={t("side.hide")} {...keyed(t("side.hide"), "sidebar")} onClick={onHide} data-testid="menu-hide">
             <Icon name="panel-left" />
           </button>
         )}
       </div>
-      {MENU_ROWS.map((row) => (
-        <button
-          key={row}
-          type="button"
-          className={row === "new" ? "nav new" : "nav"}
-          aria-current={current === row ? "page" : undefined}
-          onClick={() => onRow(row)}
-          data-testid={`menu-${row}`}
-        >
-          <MenuIcon row={row} />
-          {t(LABEL[row])}
-          {row === "needs" && needs > 0 && (
-            <span className="cnt" data-testid="menu-needs-count">
-              {needs}
-            </span>
-          )}
-        </button>
-      ))}
-      {showLanes && lanes && <MenuLanesView {...lanes} />}
-      {!showLanes && recent.length > 0 && (
-        <>
-          <div className="sb-h" id="menu-recent-h">
-            {t("menu.recent")}
-          </div>
-          <ul className="sb-recent" aria-labelledby="menu-recent-h" data-arrive="sidebar" data-arrive-rows=".rec-li" data-flip-list>
-            {recent.map((r) => (
-              <RecentRow key={r.key} item={r} select={select} />
-            ))}
-          </ul>
-        </>
-      )}
-      {!showLanes && working.length > 0 && (
-        <>
-          <div className="sb-h" id="menu-working-h">
-            {t("menu.working")}
-          </div>
-          <ul className="sb-recent sb-working" aria-labelledby="menu-working-h" data-testid="menu-working">
-            {working.map((r) => (
-              <RecentRow key={r.key} item={r} select={select} />
-            ))}
-          </ul>
-        </>
-      )}
-      {machines}
+      <div className="sb-links">{TOP_ROWS.map((r) => row(r as Exclude<SideRow, "more">))}</div>
+      <div className="sb-chats" data-testid="menu-chats">
+        {showLanes && lanes ? <MenuLanesView {...lanes} /> : <ChatList recent={recent} working={working} loading={loading} offline={offline} />}
+        {machines}
+      </div>
       <div className="sb-foot">
         {foot}
-        {/* Who uses the app, and their settings. The canvas names the owner and the shop here ("Fon, Baan Mali"): the
-            row names them as the first-run setup took them on this computer, and says "You" for what it was not told,
-            never anything made up. */}
+        {/* That the person's place in a shop ended, until they dismiss it. */}
         {notice && (
           <div className="sb-shop-note" role="status" data-testid="shop-notice">
             <span className="sb-shop-note-t">{notice.text}</span>
@@ -260,23 +224,9 @@ export function SideMenu({
         {/* The canvas's plan pill: the AI budget this month, read and never guessed, so it shows only with the runtime's
             numbers. */}
         {budget && <BudgetPill budget={budget} />}
-        <div className="acct-row">
-          <button type="button" className="acct" aria-current={settings ? "page" : undefined} {...keyed(t("nav.settings"), "settings")} onClick={onAccount} data-testid="nav-settings">
-            <span className="av" aria-hidden="true">
-              {account.initial}
-            </span>
-            <span className="acct-n">{account.name}</span>
-            {/* A shop the person only helps at is marked so on the row that names it, as the switcher marks it, so a helper
-                with one shop (and so no switcher) knows too. */}
-            {helping && (
-              <span className="acct-role" data-testid="acct-role">
-                {t("shops.helper")}
-              </span>
-            )}
-            <span className="vh">, {t("nav.settings")}</span>
-          </button>
-          {shops && <ShopSwitcher list={shops.list} current={shops.current} onSwitch={shops.onSwitch} />}
-        </div>
+        <MoreMenu helper={helping} lit={current === "more"} current={more} onOpen={onMore} />
+        {row("code")}
+        <AccountMenu account={account} settings={settings} lang={lang} signedIn={signedIn} onSettings={onAccount} onLanguage={onLanguage} onKeySheet={onKeySheet} onReport={onReport} onSignOut={onSignOut} />
       </div>
     </nav>
   );
@@ -307,67 +257,104 @@ export function shopNotice(shops: Pick<ShopsState, "left" | "dismissed">, dismis
   return left ? { text: leftWords(left), dismiss: () => dismiss(left.id) } : null;
 }
 
+/** What each of More's entries opens: its page in the main column, or Settings' page of the machines. */
+function openMore(s: ReturnType<typeof useStore>, entry: MoreEntry): void {
+  if (entry === "artifacts" || entry === "customize") s.openPage(entry);
+  else if (entry === "activity") s.openActivity();
+  else if (entry === "automations") s.openAutomations();
+  else s.openSettings("machines");
+}
+
 export function Sidebar() {
   const side = useSide();
   const s = useStore();
   const sessions = useSessions();
   const members = selectSidebarBots(s).map((b) => b.name);
+  const lead = homeBot(s.bots, members);
   const untitled = t("thread.untitled");
   const marks = useRowMarks();
   const inbox = useInbox();
-  const parts = recentParts(s.threads, members, marks, (bot, row) => rowStatus(s, bot, row) === "needs_you", Date.now(), 3, { working: (bot, row) => rowStatus(s, bot, row) === "running", group: inbox.working });
-  const item = (place: RecentItem["place"]) => (r: { bot: string; thread: string; title: string; working?: boolean; kind?: ThreadRow["kind"] }): RecentItem => ({
+  const offline = useShowingCache();
+  const signIn = useSignIn(startedOrigin());
+  // every chat, not the newest three: the list is the team's whole history now, drawn fifty at a time (ChatList.tsx)
+  const parts = recentParts(s.threads, members, marks, (bot, row) => rowStatus(s, bot, row) === "needs_you", Date.now(), Number.POSITIVE_INFINITY, { working: (bot, row) => rowStatus(s, bot, row) === "running", group: inbox.working });
+  const item = (place: RecentItem["place"]) => (r: RecentThread): RecentItem => ({
     key: `${r.bot}:${r.thread}`,
     title: r.title || untitled,
     open: () => void s.openThread(r.bot, r.thread),
     place,
+    ts: r.ts,
     rowKey: threadRowKey(r.bot, r.thread),
     working: r.working,
+    needs: r.needs,
     why: place === "settled" ? settledWhy(marks[threadRowKey(r.bot, r.thread)]) : null,
     drag: { kind: "thread", bot: r.bot, thread: r.thread },
     ...(canRemove(r) ? { remove: { bot: r.bot, thread: r.thread, title: r.title || untitled } } : {}),
   });
   const recent = [...parts.pinned.map(item("pinned")), ...parts.recent.map(item(undefined)), ...parts.settled.map(item("settled"))];
-  // New (and the brand mark) opens Home; every other row opens its own page.
-  const go = (row: MenuRow) => s.openPage(rowPage(row));
-  const current = currentRow(s.ui, s.selectedBot);
+  // Manut's row opens the lead's own chat, where its first-week questions and updates arrive; with no team yet, New chat's Home
+  const go = (row: PlaceRow) => {
+    if (row === "manut") {
+      if (lead) void s.selectBot(lead);
+      else s.openPage("home");
+      return;
+    }
+    s.openPage(rowPage(row));
+  };
+  const current = currentRow(s.ui, s.selectedBot, lead);
   // the lanes are read only while the code mode is open, where they are drawn
   const lanes = useMenuLanes(current === "code", !side.hidden);
   return (
     <>
-    <RowsWatcher />
-    <SideMenu
-      current={current}
-      needs={selectAsks(s).length + sessions.list.filter((r) => terminalMark(r)?.status === "needs_you").length}
-      recent={recent}
-      working={parts.working.map(item(undefined))}
-      settings={s.ui.view === "settings"}
-      account={accountLabel({ person: s.ui.shop.person, shop: viewedShopName(s) })}
-      helping={!!helpedShop(s.shops)}
-      shops={{ list: s.shops.list.map((r) => ({ ...r, name: shopName(s, r) })), current: s.shops.current, onSwitch: (id) => void s.switchShop(id) }}
-      notice={shopNotice(s.shops, s.dismissShopNotice)}
-      onRow={go}
-      onSearch={() => togglePalette()}
-      onHide={() => setSideHidden(true)}
-      hidden={side.hidden}
-      onAccount={() => s.openSettings()}
-      lanes={{ groups: lanes.groups, marks: lanes.marks, open: s.ui.view === "session" ? s.ui.session : null, onOpen: openLane }}
-      machines={<MachineRows variant="menu" />}
-      foot={
-        <>
-          {/* A chip when the home folder's volume is low on space (src/lib/disk.ts), and nothing while it is fine. */}
-          <DiskChip />
-          {/* the desktop app's shell keeps the accounts in every mode (item 74); a runtime may keep them too */}
-          {(can("accounts") || isDesktop()) && <AccountsWatcher />}
-          {/* sends a message kept for when its account's limit resets (item 95) */}
-          <LaterWatcher />
-          {/* A newer signed release, which shows nothing until in-app updates are turned on (updater.ts). */}
-          <UpdateButton />
-          {/* Practice mode, or the API host it is connected to: never a guess about which data this is. */}
-          <ModeLine onOpen={() => s.openSettings("developer")} />
-        </>
-      }
-    />
+      <RowsWatcher />
+      <SideMenu
+        current={current}
+        more={currentMore(s.ui)}
+        needs={selectAsks(s).length + sessions.list.filter((r) => terminalMark(r)?.status === "needs_you").length}
+        recent={recent}
+        working={parts.working.map(item(undefined))}
+        // while the start or a switch of shop reads the lists: a member's list that is absent says nothing of it (an offline member's is never
+        // asked for, a read that failed does not come back), so it is the store's own state and not read from `threads`
+        loading={s.threadsLoading}
+        offline={offline}
+        settings={s.ui.view === "settings"}
+        account={accountLabel({ person: s.ui.shop.person, shop: "" })}
+        workspace={viewedShopName(s)}
+        helping={!!helpedShop(s.shops)}
+        shops={{ list: s.shops.list.map((r) => ({ ...r, name: shopName(s, r) })), current: s.shops.current, onSwitch: (id) => void s.switchShop(id) }}
+        notice={shopNotice(s.shops, s.dismissShopNotice)}
+        onRow={go}
+        onMore={(entry) => openMore(s, entry)}
+        onSearch={() => togglePalette()}
+        onHide={() => setSideHidden(true)}
+        hidden={side.hidden}
+        onAccount={() => s.openSettings()}
+        lang={s.ui.lang}
+        signedIn={signIn?.kind === "signed_in"}
+        onLanguage={(l) => s.setLanguage(l)}
+        onKeySheet={() => openKeySheet()}
+        onReport={() => s.openSettings("report")}
+        // the sign-out is Settings › Developer's, the one place it is done today
+        onSignOut={() => s.openSettings("developer")}
+        // Make your shop, in Settings › Developer (docs/several-shops.md, "A shop its owner makes")
+        onNewWorkspace={() => s.openSettings("developer")}
+        lanes={{ groups: lanes.groups, marks: lanes.marks, open: s.ui.view === "session" ? s.ui.session : null, onOpen: openLane }}
+        machines={<MachineRows variant="menu" />}
+        foot={
+          <>
+            {/* A chip when the home folder's volume is low on space (src/lib/disk.ts), and nothing while it is fine. */}
+            <DiskChip />
+            {/* the desktop app's shell keeps the accounts in every mode (item 74); a runtime may keep them too */}
+            {(can("accounts") || isDesktop()) && <AccountsWatcher />}
+            {/* sends a message kept for when its account's limit resets (item 95) */}
+            <LaterWatcher />
+            {/* A newer signed release, which shows nothing until in-app updates are turned on (updater.ts). */}
+            <UpdateButton />
+            {/* Practice mode, or the API host it is connected to: never a guess about which data this is. */}
+            <ModeLine onOpen={() => s.openSettings("developer")} />
+          </>
+        }
+      />
     </>
   );
 }
