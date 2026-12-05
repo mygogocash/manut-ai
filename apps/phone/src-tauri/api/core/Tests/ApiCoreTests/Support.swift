@@ -42,8 +42,13 @@ final class MemoryStore: JarStore, @unchecked Sendable {
 
   func cookies() -> [Cookie] {
     guard let kept else { return [] }
-    return (try? JSONDecoder().decode([Cookie].self, from: kept)) ?? []
+    return (try? JSONDecoder().decode(KeptJar.self, from: kept))?.cookies ?? []
   }
+}
+
+/// A jar's item as the app writes it, for a test that starts with one kept.
+func keptJar(_ cookies: [Cookie], origin: String = devOrigin.text) -> Data {
+  try! JSONEncoder().encode(KeptJar(origin: origin, cookies: cookies))
 }
 
 /// A Keychain that keeps one item in memory, answers as the Security framework does, and remembers every call.

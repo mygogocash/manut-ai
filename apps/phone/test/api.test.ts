@@ -29,6 +29,16 @@ describe("the phone's pipe to the API", () => {
     expect(calls[0]?.args).toEqual({ method: "GET", path: "/v1/web/approvals?shop=t_1&state=waiting" });
   });
 
+  it("answers failed, and calls no plugin, for a body that cannot be JSON", async () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    for (const body of [{ value: 1n }, circular]) {
+      const { calls, api } = plugin(() => ({ status: 200, body: "{}" }));
+      expect(await api.request("POST", "/v1/web/shops", body)).toEqual({ error: "failed" });
+      expect(calls).toEqual([]);
+    }
+  });
+
   it("reads every status as an answer", async () => {
     const { api } = plugin(() => ({ status: 401, body: "{\"error\":\"signed_out\"}" }));
     const result = await api.request("POST", "/v1/web/shops", {});

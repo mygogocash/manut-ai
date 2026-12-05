@@ -55,9 +55,11 @@ function resultOf(answer: unknown): ApiResult {
 export function phoneApi(call: PluginCall = invoke): PhoneApi {
   return {
     request: async (method, path, body) => {
-      const args: Record<string, unknown> = { method, path };
-      if (body !== undefined) args.body = JSON.stringify(body);
       try {
+        // Inside the try because `body` is unknown: a bigint or a circular object throws here, and the page is told
+        // `failed` as for any other request that could not leave the phone.
+        const args: Record<string, unknown> = { method, path };
+        if (body !== undefined) args.body = JSON.stringify(body);
         return resultOf(await call(command("request"), args));
       } catch {
         // No plugin (a browser preview of the app) or a refused call: nothing reached the API.

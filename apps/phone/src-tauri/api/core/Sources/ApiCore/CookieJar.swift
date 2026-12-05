@@ -127,6 +127,12 @@ public enum SetCookie {
   }
 }
 
+/// What the jar's item holds: the cookies and the API origin that set them.
+struct KeptJar: Codable {
+  let origin: String
+  let cookies: [Cookie]
+}
+
 /// Where the jar rests between launches: the Keychain item in the app (`KeychainJarStore`), memory in the tests.
 public protocol JarStore: Sendable {
   /// The jar as it was kept, or nil when nothing is kept. Throws when the item is there but cannot be read now.
@@ -139,16 +145,29 @@ public protocol JarStore: Sendable {
 /// reads its status and body, and never sees a cookie or a `Set-Cookie` line. An actor, so the answers of requests made
 /// at once change the jar one at a time, in the order they arrive, each on top of what the last one left: none loses
 /// another's cookie.
+///
+/// The jar is bound to the one API origin this build reaches. Every build of the app shares one Keychain item, so a dev
+/// build and a production build would otherwise read each other's session and send it to the wrong API; the item
+/// therefore records the origin that set its cookies, and a jar for another origin reads it as empty and never sends it.
 public actor CookieJar {
   private let store: JarStore
+  private let origin: ApiOrigin?
   private let now: @Sendable () -> Date
   /// Nil until the kept jar has been read.
   private var cookies: [String: Cookie]?
+  /// Counts the clears. An answer whose request began before a clear must not put cookies back after it (a sign-in still
+  /// in flight when the owner signs out), so `absorb` is told the count the request began under.
+  private var cleared = 0
 
-  public init(store: JarStore, now: @escaping @Sendable () -> Date = { Date() }) {
+  /// `origin` is nil in a build with no API, whose jar is always empty.
+  public init(store: JarStore, origin: ApiOrigin?, now: @escaping @Sendable () -> Date = { Date() }) {
     self.store = store
+    self.origin = origin
     self.now = now
   }
+
+  /// What a request that is about to start must hand back to `absorb`.
+  public func generation() -> Int { cleared }
 
   /// The `Cookie` header for a web route: every live cookie, by name, or nil when there is none.
   public func header() -> String? {
@@ -161,8 +180,11 @@ public actor CookieJar {
     current()?[SetCookie.signInName]?.live(at: now()) ?? false
   }
 
-  /// Takes in an answer's `Set-Cookie` value, and keeps the jar if anything changed.
-  public func absorb(_ header: String) {
+  /// Takes in an answer's `Set-Cookie` value, and keeps the jar if anything changed. `generation` is what `generation()`
+  /// said when the request began; if the jar was cleared since, the answer is stale and changes nothing.
+  public func absorb(_ header: String, generation: Int? = nil) {
+    if let generation, generation != cleared { return }
+    guard origin != nil else { return }
     let at = now()
     let changes = SetCookie.lines(header).compactMap { SetCookie.change($0, now: at) }
     guard !changes.isEmpty, var jar = current() else { return }
@@ -180,6 +202,7 @@ public actor CookieJar {
   /// Empties the jar and removes its item. Throws when the item could not be removed, so the page knows a sign-out did
   /// not finish on this phone.
   public func clear() throws {
+    cleared += 1
     cookies = [:]
     try store.remove()
   }
@@ -199,15 +222,18 @@ public actor CookieJar {
       cookies = [:]
       return cookies
     }
-    let kept = (try? JSONDecoder().decode([Cookie].self, from: data)) ?? []
+    // An item with no origin, or another's, was set by another API (or before the origin was recorded): none of it is
+    // used, and the next change writes the item over.
+    let kept = (try? JSONDecoder().decode(KeptJar.self, from: data)).flatMap { $0.origin == origin?.text ? $0.cookies : nil } ?? []
     cookies = Dictionary(kept.map { ($0.name, $0) }, uniquingKeysWith: { _, last in last })
     return cookies
   }
 
   /// A failed write keeps the jar in memory for this launch: the requests go on working, and the next change writes again.
   private func keep(_ jar: [String: Cookie]) {
+    guard let origin else { return }
     let list = jar.values.sorted { $0.name < $1.name }
-    guard let data = try? JSONEncoder().encode(list) else { return }
+    guard let data = try? JSONEncoder().encode(KeptJar(origin: origin.text, cookies: list)) else { return }
     try? store.save(data)
   }
 }

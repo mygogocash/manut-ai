@@ -20,7 +20,7 @@ final class ApiClientTests: XCTestCase {
   }
 
   private func client(origin: ApiOrigin? = devOrigin, maxAnswer: Int = ApiRules.maxAnswer) -> ApiClient {
-    let made = ApiClient(origin: origin, jar: CookieJar(store: store), configuration: stubConfiguration(), maxAnswer: maxAnswer)
+    let made = ApiClient(origin: origin, jar: CookieJar(store: store, origin: devOrigin), configuration: stubConfiguration(), maxAnswer: maxAnswer)
     clients.append(made)
     return made
   }
@@ -66,7 +66,7 @@ final class ApiClientTests: XCTestCase {
   }
 
   func testTheOpenRoutesCarryNoCookie() async throws {
-    try store.save(JSONEncoder().encode([Cookie(name: "__Host-manut-sign-in", value: "s", expires: nil)]))
+    try store.save(keptJar([Cookie(name: "__Host-manut-sign-in", value: "s", expires: nil)]))
     StubServer.reply = { [unowned self] _ in json("{\"sent\":true}") }
     let api = client()
     _ = try await api.send(method: "POST", path: "/v1/auth/email/code", body: "{\"email\":\"a@b.c\"}").get()
@@ -116,6 +116,22 @@ final class ApiClientTests: XCTestCase {
     if case .failure(let refusal) = outcome { XCTAssertEqual(refusal, .failed) } else { XCTFail("a 307 was answered") }
   }
 
+  func testACookieInTheHeadersIsKeptWhenTheBodyIsRefused() async {
+    let line = "__Host-manut-sign-in=web-2.r; Max-Age=600; Path=/; Secure; HttpOnly; SameSite=Strict"
+    StubServer.reply = { _ in .answer(status: 200, headers: ["Set-Cookie": line, "Content-Length": "2048"], body: Data(repeating: 0x61, count: 2048)) }
+    let outcome = await client(maxAnswer: 1024).send(method: "POST", path: "/v1/web/shops", body: "{}")
+    XCTAssertEqual(outcome, .failure(.failed))
+    XCTAssertEqual(store.cookies().map(\.value), ["web-2.r"], "the rotated session is not lost with the body")
+  }
+
+  func testACookieOnARefusedRedirectIsNotKept() async {
+    let line = "__Host-manut-sign-in=planted; Max-Age=600; Path=/; Secure; HttpOnly; SameSite=Strict"
+    StubServer.reply = { _ in .answer(status: 302, headers: ["Set-Cookie": line, "Location": "https://evil.example/"], body: Data()) }
+    let outcome = await client().send(method: "GET", path: "/v1/web/shops", body: nil)
+    XCTAssertEqual(outcome, .failure(.failed))
+    XCTAssertEqual(store.cookies(), [])
+  }
+
   func testAnAnswerOverTheCapFails() async {
     StubServer.reply = { _ in .answer(status: 200, headers: [:], body: Data(repeating: 0x61, count: 1025)) }
     let over = await client(maxAnswer: 1024).send(method: "GET", path: "/v1/web/shops", body: nil)
@@ -150,7 +166,7 @@ final class ApiClientTests: XCTestCase {
   }
 
   func testSignOutClearsTheJarAsTheServerSays() async throws {
-    try store.save(JSONEncoder().encode([
+    try store.save(keptJar([
       Cookie(name: "__Host-manut-sign-in", value: "s", expires: nil), Cookie(name: "__Host-manut-access", value: "t", expires: nil),
     ]))
     let cleared = [
@@ -158,7 +174,7 @@ final class ApiClientTests: XCTestCase {
       "__Host-manut-access=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict",
     ].joined(separator: ", ")
     StubServer.reply = { [unowned self] _ in json("{\"signedOut\":true}", setCookie: cleared) }
-    let jar = CookieJar(store: store)
+    let jar = CookieJar(store: store, origin: devOrigin)
     let api = ApiClient(origin: devOrigin, jar: jar, configuration: stubConfiguration())
     clients.append(api)
     _ = try await api.send(method: "POST", path: "/v1/web/sign-out", body: "{}").get()

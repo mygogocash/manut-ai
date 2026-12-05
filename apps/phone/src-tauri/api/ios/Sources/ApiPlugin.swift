@@ -46,7 +46,7 @@ class ApiPlugin: Plugin {
   private let client: ApiClient
 
   init(origin: ApiOrigin?) {
-    jar = CookieJar(store: KeychainJarStore())
+    jar = CookieJar(store: KeychainJarStore(), origin: origin)
     client = ApiClient(origin: origin, jar: jar)
     super.init()
   }

@@ -25,8 +25,10 @@ public final class ApiClient: NSObject, URLSessionDataDelegate, @unchecked Senda
     var data = Data()
     var redirected = false
     var tooLarge = false
-    let done: (Result<(HTTPURLResponse, Data), ApiRefusal>) -> Void
-    init(done: @escaping (Result<(HTTPURLResponse, Data), ApiRefusal>) -> Void) { self.done = done }
+    /// Taken when the headers arrive, the moment a dropped connection can no longer take it back.
+    var setCookie: String?
+    let done: (Result<(HTTPURLResponse, Data), ApiRefusal>, String?) -> Void
+    init(done: @escaping (Result<(HTTPURLResponse, Data), ApiRefusal>, String?) -> Void) { self.done = done }
   }
 
   /// The session's settings: ephemeral, with no cache, no cookie storage (the jar is this file's own), no stored
@@ -69,23 +71,27 @@ public final class ApiClient: NSObject, URLSessionDataDelegate, @unchecked Senda
   public func send(method: String, path: String, body: String?) async -> Result<ApiAnswer, ApiRefusal> {
     guard let origin, let checked = ApiRules.check(method: method, path: path, body: body) else { return .failure(.failed) }
     let cookie = checked.web ? await jar.header() : nil
+    // Read with the cookies: a clear after this point makes the answer's cookies stale (see `CookieJar.generation`).
+    let generation = await jar.generation()
     guard let request = ApiRules.urlRequest(checked, origin: origin, cookie: cookie) else { return .failure(.failed) }
-    let outcome = await withCheckedContinuation { continuation in
-      start(request) { continuation.resume(returning: $0) }
+    let (outcome, setCookie) = await withCheckedContinuation { continuation in
+      start(request) { continuation.resume(returning: ($0, $1)) }
     }
+    // Kept whatever became of the body: the headers were the API's, and the cookie in them is already its answer.
+    if let setCookie { await jar.absorb(setCookie, generation: generation) }
     switch outcome {
     case .failure(let refusal):
       return .failure(refusal)
     case .success(let (response, data)):
-      // The address is checked again: nothing but the API's own origin may set a cookie here.
       guard origin.holds(response.url) else { return .failure(.failed) }
-      if let setCookie = response.value(forHTTPHeaderField: "Set-Cookie") { await jar.absorb(setCookie) }
       guard let text = String(data: data, encoding: .utf8) else { return .failure(.failed) }
       return .success(ApiAnswer(status: response.statusCode, body: text))
     }
   }
 
-  private func start(_ request: URLRequest, done: @escaping (Result<(HTTPURLResponse, Data), ApiRefusal>) -> Void) {
+  private func start(
+    _ request: URLRequest, done: @escaping (Result<(HTTPURLResponse, Data), ApiRefusal>, String?) -> Void
+  ) {
     let task = session.dataTask(with: request)
     lock.lock()
     running[task.taskIdentifier] = Pending(done: done)
@@ -128,6 +134,8 @@ public final class ApiClient: NSObject, URLSessionDataDelegate, @unchecked Senda
     _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
   ) {
+    let state = pending(dataTask)
+    state?.setCookie = setCookie(of: response, redirected: state?.redirected ?? false)
     if response.expectedContentLength > Int64(maxAnswer) {
       pending(dataTask)?.tooLarge = true
       completionHandler(.cancel)
@@ -154,7 +162,17 @@ public final class ApiClient: NSObject, URLSessionDataDelegate, @unchecked Senda
     lock.unlock()
     guard let state else { return }
     state.done(Self.outcome(response: task.response, error: error, redirected: state.redirected,
-                            tooLarge: state.tooLarge, data: state.data))
+                            tooLarge: state.tooLarge, data: state.data), state.setCookie ?? setCookie(of: task.response, redirected: state.redirected))
+  }
+
+  /// The `Set-Cookie` value the task's headers carried, whatever became of its body, so a connection that drops after the
+  /// headers does not lose a refreshed session (the API rotates the refresh cookie as it answers). Only the API's own
+  /// address may set a cookie, and a redirect or any 3xx answer is refused whole, its cookies with it.
+  private func setCookie(of response: URLResponse?, redirected: Bool) -> String? {
+    guard !redirected, let http = response as? HTTPURLResponse, origin?.holds(http.url) == true,
+      !(300..<400).contains(http.statusCode)
+    else { return nil }
+    return http.value(forHTTPHeaderField: "Set-Cookie")
   }
 
   /// What a finished task means for the page. A redirect, an answer over the cap or an answer that is not HTTP is

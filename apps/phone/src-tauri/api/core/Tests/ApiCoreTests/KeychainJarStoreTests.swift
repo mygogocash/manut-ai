@@ -61,10 +61,10 @@ final class KeychainJarStoreTests: XCTestCase {
   func testAJarRoundTripsThroughTheItem() async throws {
     let keychain = FakeKeychain()
     let now = Date(timeIntervalSince1970: 1_800_000_000)
-    let jar = CookieJar(store: KeychainJarStore(calls: keychain), now: { now })
+    let jar = CookieJar(store: KeychainJarStore(calls: keychain), origin: devOrigin, now: { now })
     await jar.absorb("__Host-manut-sign-in=web-1.r; Max-Age=600; Path=/; Secure; HttpOnly; SameSite=Strict")
     // A new launch reads the same item.
-    let again = CookieJar(store: KeychainJarStore(calls: keychain), now: { now })
+    let again = CookieJar(store: KeychainJarStore(calls: keychain), origin: devOrigin, now: { now })
     let signedIn = await again.signedIn()
     XCTAssertTrue(signedIn)
     let header = await again.header()

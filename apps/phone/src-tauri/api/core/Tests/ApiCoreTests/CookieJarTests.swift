@@ -78,7 +78,7 @@ final class CookieJarTests: XCTestCase {
   func testTheJarSendsLiveCookiesAndForgetsEndedOnes() async {
     var clock = start
     let store = MemoryStore()
-    let jar = CookieJar(store: store, now: { [clock] in clock })
+    let jar = CookieJar(store: store, origin: devOrigin, now: { [clock] in clock })
     await jar.absorb([set("__Host-manut-sign-in", "web-1.r", 2_592_000), set("__Host-manut-access", "t", 60)]
       .joined(separator: ", "))
     let header = await jar.header()
@@ -86,14 +86,14 @@ final class CookieJarTests: XCTestCase {
     let signedIn = await jar.signedIn()
     XCTAssertTrue(signedIn)
     clock = start.addingTimeInterval(61)
-    let later = CookieJar(store: store, now: { [clock] in clock })
+    let later = CookieJar(store: store, origin: devOrigin, now: { [clock] in clock })
     let laterHeader = await later.header()
     XCTAssertEqual(laterHeader, "__Host-manut-sign-in=web-1.r", "the access cookie ended, the sign-in lasts")
   }
 
   func testClearingLinesRemoveCookiesAndTheItemKeepsTheRest() async {
     let store = MemoryStore()
-    let jar = CookieJar(store: store, now: { [start] in start })
+    let jar = CookieJar(store: store, origin: devOrigin, now: { [start] in start })
     await jar.absorb([set("__Host-manut-sign-in", "s", 600), set("__Host-manut-access", "t", 60),
                       set("__Host-manut-shop-0123456789abcdef", "mos1.x~y", 60)].joined(separator: ", "))
     await jar.absorb([set("__Host-manut-access", "", 0), set("__Host-manut-shop-0123456789abcdef", "", 0)]
@@ -105,7 +105,7 @@ final class CookieJarTests: XCTestCase {
 
   func testNothingButTheApisCookiesIsEverKept() async {
     let store = MemoryStore()
-    let jar = CookieJar(store: store, now: { [start] in start })
+    let jar = CookieJar(store: store, origin: devOrigin, now: { [start] in start })
     await jar.absorb([set("tracker", "x", 60), set("__Host-other", "y", 60)].joined(separator: ", "))
     XCTAssertNil(store.kept)
     XCTAssertEqual(store.saves, 0)
@@ -117,7 +117,7 @@ final class CookieJarTests: XCTestCase {
 
   func testClearEmptiesTheJarAndRemovesTheItem() async throws {
     let store = MemoryStore()
-    let jar = CookieJar(store: store, now: { [start] in start })
+    let jar = CookieJar(store: store, origin: devOrigin, now: { [start] in start })
     await jar.absorb(set("__Host-manut-sign-in", "s", 600))
     try await jar.clear()
     XCTAssertNil(store.kept)
@@ -127,10 +127,9 @@ final class CookieJarTests: XCTestCase {
   }
 
   func testAnItemThatCannotBeReadNowIsNeitherUsedNorWrittenOver() async {
-    let kept = try! JSONEncoder().encode([Cookie(name: "__Host-manut-sign-in", value: "s", expires: nil)])
-    let store = MemoryStore(kept)
+    let store = MemoryStore(keptJar([Cookie(name: "__Host-manut-sign-in", value: "s", expires: nil)]))
     store.unreadable = true
-    let jar = CookieJar(store: store, now: { [start] in start })
+    let jar = CookieJar(store: store, origin: devOrigin, now: { [start] in start })
     await jar.absorb(set("__Host-manut-access", "t", 60))
     let header = await jar.header()
     XCTAssertNil(header)
@@ -141,8 +140,57 @@ final class CookieJarTests: XCTestCase {
     XCTAssertEqual(after, "__Host-manut-sign-in=s")
   }
 
+  func testAnAnswerThatBeganBeforeAClearChangesNothing() async throws {
+    let store = MemoryStore()
+    let jar = CookieJar(store: store, origin: devOrigin, now: { [start] in start })
+    await jar.absorb(set("__Host-manut-sign-in", "old", 600))
+    // A sign-in is in flight (it began under this generation) when the owner signs out.
+    let began = await jar.generation()
+    try await jar.clear()
+    await jar.absorb(set("__Host-manut-sign-in", "late", 600), generation: began)
+    let signedIn = await jar.signedIn()
+    XCTAssertFalse(signedIn)
+    XCTAssertNil(store.kept)
+    // A request that began after the clear is taken in as usual.
+    let after = await jar.generation()
+    await jar.absorb(set("__Host-manut-sign-in", "new", 600), generation: after)
+    let again = await jar.signedIn()
+    XCTAssertTrue(again)
+  }
+
+  func testAnItemSetByAnotherOriginIsNeverUsedOrSent() async {
+    let other = keptJar([Cookie(name: "__Host-manut-sign-in", value: "dev-session", expires: nil)], origin: "https://manut.xyz")
+    let store = MemoryStore(other)
+    let jar = CookieJar(store: store, origin: devOrigin, now: { [start] in start })
+    let header = await jar.header()
+    XCTAssertNil(header)
+    let signedIn = await jar.signedIn()
+    XCTAssertFalse(signedIn)
+    // The next change writes the item over, now for this origin, with nothing of the other's.
+    await jar.absorb(set("__Host-manut-access", "t", 60))
+    XCTAssertEqual(store.cookies().map(\.name), ["__Host-manut-access"])
+    let kept = try? JSONDecoder().decode(KeptJar.self, from: store.kept ?? Data())
+    XCTAssertEqual(kept?.origin, "https://dev.manut.xyz")
+  }
+
+  func testAnItemWithNoOriginIsNotUsed() async {
+    let old = try! JSONEncoder().encode([Cookie(name: "__Host-manut-sign-in", value: "s", expires: nil)])
+    let jar = CookieJar(store: MemoryStore(old), origin: devOrigin, now: { [start] in start })
+    let signedIn = await jar.signedIn()
+    XCTAssertFalse(signedIn)
+  }
+
+  func testAJarForABuildWithNoApiIsAlwaysEmpty() async {
+    let store = MemoryStore()
+    let jar = CookieJar(store: store, origin: nil, now: { [start] in start })
+    await jar.absorb(set("__Host-manut-sign-in", "s", 600))
+    let header = await jar.header()
+    XCTAssertNil(header)
+    XCTAssertEqual(store.saves, 0)
+  }
+
   func testAnItemThatDoesNotDecodeStartsEmpty() async {
-    let jar = CookieJar(store: MemoryStore(Data("not json".utf8)), now: { [start] in start })
+    let jar = CookieJar(store: MemoryStore(Data("not json".utf8)), origin: devOrigin, now: { [start] in start })
     let header = await jar.header()
     XCTAssertNil(header)
     await jar.absorb(set("__Host-manut-access", "t", 60))
@@ -152,7 +200,7 @@ final class CookieJarTests: XCTestCase {
 
   func testAnswersArrivingAtOnceLoseNoCookie() async {
     let store = MemoryStore()
-    let jar = CookieJar(store: store, now: { [start] in start })
+    let jar = CookieJar(store: store, origin: devOrigin, now: { [start] in start })
     let names = (0..<200).map { String(format: "__Host-manut-shop-%016x", $0) }
     await withTaskGroup(of: Void.self) { group in
       for name in names {
