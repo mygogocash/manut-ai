@@ -183,9 +183,6 @@ describe("the iPhone app", () => {
       "src/host.tsx: ../../web/src/app/strings",
       "src/main.tsx: ../../desktop/src/theme/fonts.css",
       "src/main.tsx: ../../web/src/app.css",
-      // prefs.ts imports and re-exports the shared schema, so it is listed twice (docs/decisions/335c-mobile-prefs.md).
-      "src/prefs.ts: ../../web/src/app/prefsSchema",
-      "src/prefs.ts: ../../web/src/app/prefsSchema",
       "src/setup.ts: ../../web/src/app/mac/practice",
       "src/strings.ts: ../../desktop/src/i18n/en/phone",
       "src/strings.ts: ../../web/src/app/strings",

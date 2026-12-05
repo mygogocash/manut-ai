@@ -36,7 +36,24 @@ export interface AppServer {
   /** When it was added and last changed, in seconds since 1970. */
   added: number;
   changed: number;
+  /** Why no agent gets it, when the shell can tell from the list alone (`mcp_servers::Shown::withheld`). */
+  withheld?: Withheld;
+  /** With `agent_folder`: the noted folder that holds it back, which "Forget this folder" lets go (`mcp_servers::Shown::held_in`). None when only a
+   *  lane's folder holds it, which a person cannot forget. */
+  heldIn?: string;
+  /** What the server is now, as the shell last saved it (`mcp_servers::Shown::digest`): an Edit form sends it back with its save, and the
+   *  shell refuses a save from a form loaded before another copy of the app changed the server (`form.list_changed`). Not a secret. */
+  digest: string;
 }
+
+/** `reference`: its program or an argument holds `${`, as slice a allowed. `changed`: its program, arguments or address are not the ones its
+ *  values were saved for here, so it was changed outside the app. `earlier`: saved by slice a, before each value was sealed to its server.
+ *  `agent_folder`: its program, a file an argument names, or the folder programs run in is inside a folder an agent works in (a project a
+ *  session started in, a lane), where that agent could rewrite what runs; it is handed on again once it is moved out. `unmarked`: it does not
+ *  carry the mark only a save or a switch in Settings puts on it (`mcp_servers::Entry::mark`), so it was added or changed outside the app, its
+ *  `on` included, or saved before marks; a save from its Edit form mends it, and its values are kept. */
+export type Withheld = "reference" | "changed" | "earlier" | "agent_folder" | "unmarked";
+const WITHHELD: readonly Withheld[] = ["reference", "changed", "earlier", "agent_folder", "unmarked"];
 
 /** The whole list (`mcp_servers::Listing`). */
 export interface AppServersList {
@@ -58,6 +75,8 @@ export interface AppSecretIn {
 /** A server to add or change (`mcp_servers::Draft`). `adding` says which. */
 export interface AppDraft {
   adding: boolean;
+  /** For a change, the server's `digest` as the form was loaded with it; empty for an addition. */
+  digest: string;
   name: string;
   kind: ServerKind;
   program: string;
@@ -79,10 +98,13 @@ export type Outcome = { ok: true; list: AppServersList } | { ok: false; refusal:
 
 export interface AppServersShell {
   list(): Promise<Outcome>;
-  /** Adds a server, or changes one (`draft.adding` says which). */
-  save(draft: AppDraft): Promise<Outcome>;
+  /** Adds a server, or changes one (`draft.adding` says which). `project` is the folder Settings › MCP and Skills has chosen, if any: a new
+   *  name must be new to the servers that project has of its own as well. */
+  save(draft: AppDraft, project?: string): Promise<Outcome>;
   switch(name: string, on: boolean): Promise<Outcome>;
   remove(name: string): Promise<Outcome>;
+  /** Trusts a noted folder again (`heldIn` of a server): the shell forgets it, and what it alone held back is handed again. */
+  forgetFolder(folder: string): Promise<Outcome>;
 }
 
 const MAX_SERVERS = 50;
@@ -118,8 +140,23 @@ function readServer(raw: unknown): AppServer | null {
     on: r.on === true,
     added: count(r.added),
     changed: count(r.changed),
+    // one of the codes the page has words for, or none
+    ...withheldOf(r.withheld),
+    ...heldInOf(r.withheld, r.heldIn),
+    digest: typeof r.digest === "string" && /^[0-9a-f]{64}$/.test(r.digest) ? r.digest : "",
   };
 }
+
+/** The noted folder named for an `agent_folder` row: a path, and only with that reason. */
+const heldInOf = (why: unknown, v: unknown): { heldIn?: string } => {
+  const folder = why === "agent_folder" ? str(v, 4096) : null;
+  return folder ? { heldIn: folder } : {};
+};
+
+const withheldOf = (v: unknown): { withheld?: Withheld } => {
+  const w = WITHHELD.find((x) => x === v);
+  return w ? { withheld: w } : {};
+};
 
 /** The shell's answer to any of the four commands. A malformed answer reads as a build that keeps no list, which offers nothing. */
 export function readList(raw: unknown): AppServersList {
@@ -161,15 +198,20 @@ export function tauriAppServersShell(core: Core = () => import("@tauri-apps/api/
   };
   return {
     list: () => call("mcp_servers_list"),
-    save: (draft) => call("mcp_servers_save", { draft }),
+    save: (draft, project) => call("mcp_servers_save", { draft, cwd: project || null }),
     switch: (name, on) => call("mcp_servers_switch", { name, on }),
     remove: (name) => call("mcp_servers_remove", { name }),
+    forgetFolder: (folder) => call("mcp_servers_forget_folder", { folder }),
   };
 }
 
 export interface MockCall {
-  op: "list" | "save" | "switch" | "remove";
+  op: "list" | "save" | "switch" | "remove" | "forget";
+  /** The folder a `forget` was given. */
+  folder?: string;
   draft?: AppDraft;
+  /** The project folder a save was given, when one was chosen. */
+  project?: string;
   name?: string;
   on?: boolean;
 }
@@ -181,6 +223,8 @@ interface MockState {
   refuse?: Refusal;
   /** The next save, switch or removal waits until this settles, once, so a spec can look at the page while a command is under way. */
   hold?: Promise<void>;
+  /** Saves so far, across every shell on this list, so that no two saves ever give a server the same digest. */
+  saves?: number;
 }
 
 export interface MockGlobals {
@@ -189,11 +233,14 @@ export interface MockGlobals {
 }
 
 /** A shell of the page's own, keeping the list in `g.__manutAppServers`. It does what the real one does with the list (an empty value keeps a
- *  kept one, a new secret needs a value, a name is new) and keeps no value at all, so nothing it answers could carry one. */
+ *  kept one, a new secret needs a value, a name is new, a form loaded before the server last changed is stale) and keeps no value at all, so
+ *  nothing it answers could carry one. A server a spec lists without a `digest` has the empty one. */
 export function mockAppServersShell(g: MockGlobals): AppServersShell {
   const m: MockState = (g.__manutAppServers ??= { list: { available: true, readable: true, keychain: true, servers: [] }, calls: [] });
   const refuse = (field: RefusalField, why: string, named?: string): Outcome => ({ ok: false, refusal: { field, why, ...(named ? { with: named } : {}) } });
-  const answer = (): Outcome => ({ ok: true, list: structuredClone(m.list) });
+  const digestOf = (s: AppServer): string => (typeof s.digest === "string" ? s.digest : "");
+  const answer = (): Outcome => ({ ok: true, list: structuredClone({ ...m.list, servers: m.list.servers.map((s) => ({ ...s, digest: digestOf(s) })) }) });
+  // each save gives the server a new digest, as the shell's new save generation does; the count is in the shared state
   const refused = (): Outcome | null => {
     const r = m.refuse;
     m.refuse = undefined;
@@ -209,14 +256,15 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
       m.calls.push({ op: "list" });
       return answer();
     },
-    async save(draft) {
-      m.calls.push({ op: "save", draft: structuredClone(draft) });
+    async save(draft, project) {
+      m.calls.push({ op: "save", draft: structuredClone(draft), ...(project ? { project } : {}) });
       await held();
       const no = refused();
       if (no) return no;
       const at = m.list.servers.findIndex((s) => s.name === draft.name);
       if (draft.adding && at >= 0) return refuse("name", "listed");
       if (!draft.adding && at < 0) return refuse("form", "not_listed");
+      if (!draft.adding && draft.digest !== digestOf(m.list.servers[at]!)) return refuse("form", "list_changed");
       // a header cannot take the name of the bearer token's one secret, as the shell's `check_secret_names` has it
       if (draft.kind === "address" && !draft.bearer) {
         const reserved = draft.secrets.findIndex((s) => s.name.toLowerCase() === "bearer");
@@ -225,8 +273,13 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
       const old = at >= 0 ? m.list.servers[at]! : null;
       const names = draft.bearer ? ["bearer"] : draft.secrets.map((s) => s.name);
       const keptBefore = old && old.bearer === draft.bearer ? old.secrets.filter((s) => s.kept).map((s) => s.name) : [];
+      // A server changed outside the app or saved by an earlier version keeps no value: the shell's would be sealed to another entry. The
+      // shell keeps one for a changed server whose program or address is put back; this stand-in knows no seal and asks for each again.
+      const unsealed = old?.withheld === "changed" || old?.withheld === "earlier";
       for (const [i, s] of draft.secrets.entries()) {
-        if (s.value === "" && !keptBefore.includes(names[i]!)) return refuse("secrets", "value_missing", String(i + 1));
+        if (s.value !== "") continue;
+        if (!keptBefore.includes(names[i]!)) return refuse("secrets", "value_missing", String(i + 1));
+        if (unsealed) return refuse("secrets", "value_again", String(i + 1));
       }
       const now = Math.floor(Date.now() / 1000);
       const next: AppServer = {
@@ -240,6 +293,7 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
         on: old ? old.on : true,
         added: old ? old.added : now,
         changed: now,
+        digest: (m.saves = (m.saves ?? 0) + 1).toString(16).padStart(64, "0"),
       };
       if (at >= 0) m.list.servers[at] = next;
       else m.list.servers.push(next);
@@ -264,6 +318,20 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
       m.list.servers = m.list.servers.filter((x) => x.name !== name);
       return answer();
     },
+    async forgetFolder(folder) {
+      m.calls.push({ op: "forget", folder });
+      await held();
+      const no = refused();
+      if (no) return no;
+      const held_ = m.list.servers.filter((x) => x.heldIn === folder);
+      if (held_.length === 0) return refuse("form", "not_listed");
+      // what the folder alone held back is handed again, as the shell hands it once the folder is not noted
+      for (const s of held_) {
+        delete s.withheld;
+        delete s.heldIn;
+      }
+      return answer();
+    },
   };
 }
 
@@ -281,6 +349,9 @@ const noShell: AppServersShell = {
     return { ok: false, refusal: { field: "form", why: "unavailable" } };
   },
   async remove() {
+    return { ok: false, refusal: { field: "form", why: "unavailable" } };
+  },
+  async forgetFolder() {
     return { ok: false, refusal: { field: "form", why: "unavailable" } };
   },
 };

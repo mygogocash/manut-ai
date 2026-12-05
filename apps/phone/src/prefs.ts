@@ -12,9 +12,9 @@ import {
   type MobilePrefsBacking,
   type MobilePrefsStore,
   type MobilePrefsStoreOptions,
-} from "../../web/src/app/prefsSchema";
+} from "@manut/mobile-ui/prefs";
 
-export * from "../../web/src/app/prefsSchema";
+export * from "@manut/mobile-ui/prefs";
 
 export const PREFS_PLUGIN_NAME = "manut-prefs";
 

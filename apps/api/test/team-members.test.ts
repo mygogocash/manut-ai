@@ -145,3 +145,23 @@ describe("237e: a member is removed only through the shared removal approval", (
     expect((await remove(other.owner, "nam", ask.id)).status).toBe(404);
   });
 });
+
+describe("pausing one member (the redesign's team flow)", () => {
+  const pause = (owner: Headers, member: string, verb = "pause") =>
+    asSession<{ team: Team & { pausedMembers?: Record<string, string> }; error?: string }>(owner, "POST",
+      `/v1/team/member/${verb}`, { member });
+
+  it("pauses only a member on the team, and a removed member's pause goes with it", async () => {
+    const shop = await ownShop();
+    expect(await pause(shop.owner, "nam")).toEqual({ status: 404, body: { error: "not_on_team" } });
+    expect(await pause(shop.owner, "nam", "resume")).toEqual({ status: 404, body: { error: "not_on_team" } });
+    await add(shop.owner, "nam");
+    expect(Object.keys((await pause(shop.owner, "nam")).body.team.pausedMembers ?? {})).toEqual(["nam"]);
+    const ask = await open(shop.owner, "nam");
+    expect((await settle(shop.owner, ask)).status).toBe(200);
+    expect(await remove(shop.owner, "nam", ask.id)).toEqual({ status: 200,
+      body: { team: { paused: false, since: null, members: [], jobs: "safe_point" } } });
+    // Added again, Nam starts at work, as a new member does.
+    expect(await add(shop.owner, "nam")).toEqual({ status: 200, body: { team: { paused: false, since: null, members: ["nam"], jobs: "safe_point" } } });
+  });
+});

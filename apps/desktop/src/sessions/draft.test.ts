@@ -77,9 +77,9 @@ describe("draft defaults", () => {
     expect(missingNote("gemini")).toBe("gemini was not found on this computer · install: npm install -g @google/gemini-cli");
   });
 
-  it("the folder: the last folder used, else home, else nothing yet", () => {
-    expect(draftFolder([rec("claude", "/w/old", 1), rec("codex", "/w/new", 4)], "/home/k")).toBe("/w/new");
-    expect(draftFolder([], "/home/k")).toBe("/home/k");
+  it("the folder: the last folder used, else the scratch folder, else nothing yet (never the home folder)", () => {
+    expect(draftFolder([rec("claude", "/w/old", 1), rec("codex", "/w/new", 4)], "/s")).toBe("/w/new");
+    expect(draftFolder([], "/s")).toBe("/s");
     expect(draftFolder([], null)).toBe("");
   });
 
@@ -181,15 +181,40 @@ describe("a New session chat", () => {
     expect(live.resume).toBeUndefined();
   });
 
-  it("with no recents it opens in home once home is known; a folder the person picked stays", async () => {
+  // item 298c: the home folder is noted as a folder an agent works in once a session starts there, which holds back every program of the
+  // app's MCP servers, so a chat nobody chose a folder for starts in the app's scratch folder and the home folder only when picked
+  it("with no recents it opens in the scratch folder once it is known, never home; a folder the person picked stays", async () => {
     const { ss } = setup();
     const id = ss.draft();
     expect(ss.getState().list[0].cwd).toBe("");
     await ss.loadAgents();
-    expect(ss.getState().list[0]).toMatchObject({ cwd: "/home/you", agent: "claude" });
+    expect(ss.getState().list[0]).toMatchObject({ cwd: "/home/you/.manut/scratch", agent: "claude" });
+    expect(ss.getState().home).toBe("/home/you");
+    expect(ss.getState().list[0].cwd).not.toBe(ss.getState().home);
     ss.setDraft(id, { cwd: "/w/picked" });
     await ss.loadAgents();
     expect(ss.getState().list[0].cwd).toBe("/w/picked");
+  });
+
+  // item 298c: what the shell is told to start a chat in is what it notes as a folder an agent works in, so a chat with no folder must
+  // be told the scratch folder, never the home folder
+  it("a new chat with no folder starts in the scratch folder, so the home folder is not noted", async () => {
+    const { ss, calls } = setup();
+    await ss.loadAgents();
+    const id = ss.draft();
+    expect(await ss.start(id, "hello")).toBe(true);
+    const folders = calls().flatMap((c) => ("cwd" in c && typeof c.cwd === "string" ? [c.cwd] : []));
+    expect(folders).toContain("/home/you/.manut/scratch");
+    expect(folders).not.toContain("/home/you");
+  });
+
+  it("a person who picks the home folder from the chip still starts there", async () => {
+    const { ss, calls } = setup();
+    await ss.loadAgents();
+    const id = ss.draft();
+    ss.setDraft(id, { cwd: ss.getState().home! });
+    expect(await ss.start(id, "hello")).toBe(true);
+    expect(calls().find((c) => c.op === "chat.start")).toMatchObject({ cwd: "/home/you" });
   });
 
   it("the first message starts the agent in the chosen folder and is its first prompt; then both are fixed", async () => {

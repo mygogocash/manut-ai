@@ -54,8 +54,9 @@ export interface JobRecipient {
   status: RecipientStatus;
 }
 
-/** How a step of the trace ended; null while the step has no verdict (most steps just run). */
-export type TraceResult = "pass" | "fail" | "running";
+/** How a step of the trace ended; null while the step has no verdict (most steps just run). `stopped` is a step a stop ended
+ *  before it finished (Connected's `cancelled` outcome), which the canvas strikes through rather than ticks (item 325). */
+export type TraceResult = "pass" | "fail" | "running" | "stopped";
 
 /** One tool call or model call of a job, for the developers' view. */
 export interface TraceStep {
@@ -91,6 +92,10 @@ export interface Job extends JobRow {
   askTo?: string;
   /** the owner may ask for it again with a note (`jobs.redo`): a member's job, not running, at a shop the person owns */
   redo?: boolean;
+  /** the words a member wrote for the owner to read, as they wrote them, when the job drafted something: what the canvas
+   *  beside the chat shows at full size (item 325). Absent when it drafted nothing. A draft is never sent from there: anything
+   *  that goes out asks first, through the approval the member's own work raises. */
+  draft?: string;
 }
 
 /** The kinds the activity log filters by, in the order its chips show them. */
@@ -165,6 +170,11 @@ export interface TeamState {
    *  make it as template to let user spawn so not prebuilt for them"). Present only where the runtime lets the owner choose the
    *  team (`team.add`, and removal through the shared removal approval); absent in Practice, whose sample team is fixed. */
   templates?: string[];
+  /** Each member the owner paused alone, with when it began (seconds), as `since` is for everyone. Present, empty while nobody is,
+   *  only where the runtime pauses one member (`team.pauseMember`, the redesign's "Pause or remove one member"); absent where it
+   *  cannot, and the page then draws a member's Pause unavailable. A member paused alone is held as Pause everyone holds the team
+   *  (`holds` says how), and its requests stay in Needs you, answerable. */
+  pausedMembers?: Record<string, number>;
 }
 
 /** What a list of the shop's work (`jobs.list`, `activity.list`) says about the work it does not hold: `more` when the shop has
@@ -198,6 +208,10 @@ export interface MissionOps {
   /** Stops every member at the next safe point and starts nothing new. Unsends nothing, takes no page offline. */
   "team.pause": { params: Record<string, never>; result: TeamState };
   "team.resume": { params: Record<string, never>; result: TeamState };
+  /** Pause everyone's hold for one member (never the lead): its routines skip and nothing new starts for it, until
+   *  `team.resumeMember`. It answers nothing and cancels nothing the member asked. Owner only. */
+  "team.pauseMember": { params: { member: string }; result: TeamState };
+  "team.resumeMember": { params: { member: string }; result: TeamState };
   /** Stops one running job at its next safe point (the connected runtime: `POST /v1/jobs/stop`, the owner's). Nothing already sent is
    *  taken back, and the job can run again. `already` is true when the job had stopped before the stop reached it (the API's
    *  `not_running`), which is not a failure: the screen says so and reads the job again. */

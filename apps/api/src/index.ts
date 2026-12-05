@@ -28,6 +28,7 @@ import { ApnsTokenObject } from "./apns-token-object";
 import { HookIndexObject } from "./hook-index";
 import { HookObject } from "./hook-object";
 import { hooksResealRoute } from "./hooks-reseal";
+import { buddyHostedRoute, BUDDY_HOSTED_CHAT_PATH, BUDDY_HOSTED_PATH, buddyHostedSwitchedOn } from "./buddy-hosted";
 import { chatRoute, isChatPath } from "./chat";
 import { memoryRoute } from "./memory";
 import { modelAdminRoute } from "./model-gateway";
@@ -175,6 +176,12 @@ export interface Env {
   /// Buddy's chat on the owner's session (chat.ts; docs/connected-chat.md): the default of `buddyChat`, which no environment
   /// sets. Each message is a model call billed to the shop's cap, so the chat stays off until the owner says.
   BUDDY_CHAT?: string;
+  /// Buddy's hosted free allowance (buddy-hosted.ts; docs/pilot-api.md, "Buddy's hosted allowance (item 304)"). Built and off:
+  /// the routes say so and touch nothing until BUDDY_HOSTED is exactly "on" and the gateway has its provider key. No
+  /// environment sets it: the allowance's size and the prices are the owner's decisions. BUDDY_FREE_ALLOWANCE_SATANG, a
+  /// string of digits, sets the allowance per shop per month; 0 when unset.
+  BUDDY_HOSTED?: string;
+  BUDDY_FREE_ALLOWANCE_SATANG?: string;
   ARTIFACT_ORIGIN?: string;
   ARTIFACT_READ_LIMITER?: RateLimit;
   /// Making a shop of one's own (self-serve.ts; docs/pilot-api.md, "Making a shop of your own"). Built and off: the route
@@ -305,6 +312,11 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   // wakes the AuthObject or the shop's object for every call, so every try under /v1/chat/ or /v1/web/chat/ counts, any
   // method and any path, before the session is read: past the limit nothing is read, and the gateway is never asked.
   else if (isChatPath(pathname) || isWebChatPath(pathname)) binding = env.CHAT_LIMITER;
+  // Manut's hosted allowance (buddy-hosted.ts) reads the owner's session, so while it is on every try counts in the chat's
+  // bucket; while it is off the routes touch nothing, so nothing is counted either.
+  else if ((pathname === BUDDY_HOSTED_PATH || pathname === BUDDY_HOSTED_CHAT_PATH) && buddyHostedSwitchedOn(env)) {
+    binding = env.CHAT_LIMITER;
+  }
   // Any method: the link is a bearer capability, so every probe counts. The
   // owner's two kinds of link share one limit, so probing both doubles nothing.
   else if (pathname.startsWith("/v1/pilot/approvals/") || pathname.startsWith("/v1/pilot/deletions/")) {
@@ -988,6 +1000,10 @@ export default {
     // the owner's own session only, behind its own switch; and the owner's reads and deletion of what it kept.
     const chat = await chatRoute(request, url, env, () => featureFlags(env));
     if (chat) return chat;
+    // Buddy's hosted free allowance (buddy-hosted.ts): off until BUDDY_HOSTED is "on"; the owner's own session only, and
+    // every call goes through the gateway's hold.
+    const buddyHosted = await buddyHostedRoute(request, url, env);
+    if (buddyHosted) return buddyHosted;
 
     // Nam, Pim and Ton (workers.ts). The admin gate above already required both credentials and the exact method; the
     // runner reads the kill switches and the owner's consent before it creates anything.

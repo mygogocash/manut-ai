@@ -298,6 +298,30 @@ export const lane: Record<keyof typeof en, string> = {
   // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
   "lane.pane.viewHint": "オーナーに表示されるのはKitのメモだけです。開発者にはDiff、プレビュー、テストも表示されます。",
   "lane.pane.viewLink": "表示する内容を設定で変更",
+  // オーナーのボタン、その一行と「もう一度確認」、確認カードの上の一行 (item 251d)
+  "lane.owner.review": "レビューに出す",
+  "lane.owner.merge": "この変更を使う",
+  "lane.owner.ready": "使える状態です",
+  "lane.owner.checkAgain": "もう一度確認",
+  "lane.owner.checked": "最後の確認 {time}。",
+  "lane.owner.wait.reading": "使える状態か確認しています",
+  "lane.owner.wait.failed": "使える状態か確認できませんでした",
+  "lane.owner.wait.stale": "しばらく確認していません",
+  "lane.owner.wait.changed": "確認の後に変わりました。新しい確認を待っています。",
+  "lane.owner.wait.closed": "この変更はもう開いていません",
+  "lane.owner.wait.draft": "まだ下書きです",
+  "lane.owner.wait.conflict": "メインの版とぶつかっています。Kit に直してもらってください。",
+  "lane.owner.wait.checksFailedOne": "{n} 件のチェックが失敗しました。Kit に直してもらってください。",
+  "lane.owner.wait.checksFailedMany": "{n} 件のチェックが失敗しました。Kit に直してもらってください。",
+  "lane.owner.wait.changes": "レビューで変更を求められました。Kit に対応してもらってください。",
+  "lane.owner.wait.checks": "チェックを待っています",
+  "lane.owner.wait.newHead": "チェックが始まるのを待っています",
+  "lane.owner.wait.review": "レビューを待っています",
+  "lane.owner.wait.behind": "メインの版が先に進みました。Kit に最新にしてもらってください。",
+  "lane.owner.wait.blocked": "プロジェクトが求めるものを待っています",
+  "lane.owner.wait.unknown": "ホストが使える状態だと言うのを待っています",
+  "lane.owner.whoOpen": "リポジトリを見られる人は全員このリクエストを見られます。",
+  "lane.owner.whoMerge": "リポジトリを見られる人は全員これを見られます。変更は {base} に入り、そこから公開されることがあります。",
   // The owner's one line for a running preview, and its Stop (item 251b)
   "lane.owner.previewStarting": "プレビューを起動しています",
   "lane.owner.previewRunning": "プレビュー実行中",
@@ -305,5 +329,5 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.fix": "Kit に直してもらう",
   "lane.fixTip": "失敗したチェックを見るよう Kit にメッセージを送ります。その後 Kit がプッシュするものは、先にあなたに確認します。",
   "lane.fixAsk": "プルリクエスト #{n} のチェックが失敗しました。何が失敗したかを読んで直し、何を変えたか教えてください。",
-  "lane.free": "AI の予算からは費用がかかりません。"
+  "lane.free": "AI の予算からは費用がかかりません。",
 };
