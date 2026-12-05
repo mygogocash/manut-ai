@@ -179,7 +179,17 @@ export async function openCompanion(api: PilotApi, shop: string, want = COMPANIO
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
 /// knows the segment they were written to (a new one at a rollover, which needs nothing else from the page).
 export async function sendToCompanion(api: PilotApi, shop: string, text: string, pager: Pager): Promise<Read<Pager>> {
-  const read = await ask(() => api.webCompanionSend({ shop, text }));
+  let read = await ask(() => api.webCompanionSend({ shop, text }));
+  // As in openCompanion: an ended workspace session is opened again once and the send made again. A 401 means the message
+  // was not accepted, so sending it again cannot write it twice.
+  if (!read.ok && read.why === "session_ended") {
+    try {
+      await api.webShops();
+    } catch {
+      return { ok: false, why: "offline" };
+    }
+    read = await ask(() => api.webCompanionSend({ shop, text }));
+  }
   if (!read.ok) return { ok: false, why: read.why };
   const thread = segmentOf(read.value.thread);
   if (!thread) return { ok: false, why: "unavailable" };

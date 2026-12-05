@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import type { PilotApi, WebShop } from "../api";
 import { langOf } from "../format";
 import { Loading, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../ui/owner";
-import { answeredWords, AskCard, type Tone } from "./AskCard";
+import { answeredWords, AskCard, NeedsNotices, type Tone } from "./AskCard";
 import { askId, type Outcome } from "./asks";
 import {
   finalCompanionRefusal,
@@ -77,7 +77,10 @@ export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRe
     items.push({ at: ask.approval.record.request.createdAt, key: `a:${id}`, ask, settled });
   };
   if (needs?.ok) {
-    for (const ask of needs.asks) add(ask, false);
+    // A request in both lists was settled between the two reads, so the recent list's record is the true one: the open
+    // record is never drawn for an id found there, even when the settled one is too old to be drawn at all.
+    const recent = new Set(needs.recent.map((ask) => askId(ask.approval)));
+    for (const ask of needs.asks) if (!recent.has(askId(ask.approval))) add(ask, false);
     // The shop's own record of a settled request is authoritative: when an answer kept here (one that came back unclear) is
     // now in the recent list, the record is drawn and the old open card is not, so Approve and Decline never come back.
     const from = done || messages.length === 0 ? Number.NEGATIVE_INFINITY : messages[0]!.at;
@@ -247,12 +250,13 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
             </div>
           )}
           {lead}
+          {needs?.ok && <NeedsNotices s={s} needs={needs} />}
           {pager && pager.messages.length === 0 && pending.length === 0 && <p className="hint pf-flat">{w.empty}</p>}
           {items.map((item) =>
             "message" in item ? (
               <Bubble key={item.key} s={s} message={item.message} when={when(item.at)} />
             ) : item.settled ? (
-              <Settled key={item.key} s={s} ask={item.ask} now={now} />
+              <Settled key={item.key} s={s} ask={item.ask} outcome={answered.get(askId(item.ask.approval)) ?? null} now={now} />
             ) : (
               <div key={item.key} className="pf-ask" data-testid="companion-ask">
                 <AskCard
@@ -327,7 +331,9 @@ function Bubble({ s, message, when }: { s: AppStrings; message: CompanionMessage
 }
 
 /// A request settled elsewhere, at the time it was asked: what it was, and how it was settled, from the shop's record.
-function Settled({ s, ask, now }: { s: AppStrings; ask: Ask; now: number }) {
+/// What the person's own answer came to is kept beside the record when it was a warning (a send that failed, an action this
+/// build does not know), since the record says only that it was approved.
+function Settled({ s, ask, outcome, now }: { s: AppStrings; ask: Ask; outcome: Answered | null; now: number }) {
   const detail = ask.approval.record.request.detail as { text?: unknown } | undefined;
   const words = typeof detail?.text === "string" ? detail.text : "";
   return (
@@ -339,6 +345,11 @@ function Settled({ s, ask, now }: { s: AppStrings; ask: Ask; now: number }) {
       <span className="hint" style={{ margin: 0 }}>
         {answeredWords(s, ask, now)}
       </span>
+      {outcome && (outcome.tone === "warn" || outcome.tone === "err") && (
+        <div className={`banner ${outcome.tone}`} role="alert" data-testid="companion-settled-outcome">
+          <span className="grow">{outcome.text}</span>
+        </div>
+      )}
     </div>
   );
 }

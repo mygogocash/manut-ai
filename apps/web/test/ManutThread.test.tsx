@@ -336,3 +336,41 @@ describe("the timeline's order", () => {
     expect(all.filter((item) => "ask" in item && item.settled).length).toBe(needs.recent.length);
   });
 });
+
+describe("what review of #520 found, round 5", () => {
+  it("draws a request found in both lists only in its settled form, even one too old to be drawn", async () => {
+    const { needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const both = needs.asks[0]!;
+    const raced: NeedsRead = { ...needs, recent: [both, ...needs.recent] };
+    const mine = (read: NeedsRead, done: boolean, messages = [{ key: "x/m1", from: "owner" as const, text: "hi", at: NOW }]) =>
+      timelineOf(messages, read, new Map(), done).filter((item) => "ask" in item && item.ask === both);
+    const drawn = mine(raced, true);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0] && "settled" in drawn[0] && drawn[0].settled).toBe(true);
+    // Older than the messages read so far, the settled record is not drawn, and the open one must not come back in its place.
+    expect(mine(raced, false)).toHaveLength(0);
+    // A request only in the open list stays open.
+    expect(mine(needs, false)).toHaveLength(1);
+  });
+
+  it("says a workspace's requests could not be read, and how many entries could not", async () => {
+    const { api, needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    show(api, { ...needs, problems: [{ shop: PRACTICE_SHOPS[1]!, why: "unavailable" }], unreadable: 2 });
+    await screen.findAllByTestId("companion-ask");
+    expect(screen.getByText(s.shopUnreadable(PRACTICE_SHOPS[1]!.name))).toBeTruthy();
+    expect(screen.getByText(s.unreadable(2))).toBeTruthy();
+  });
+
+  it("keeps a warning from the person's own answer on the card once the shop's record settles it", async () => {
+    const { api, needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const settled = needs.recent[0]!;
+    const kept = new Map([[askId(settled.approval), { outcome: { kind: "approved" } as never, tone: "warn" as Tone, text: "The reply did not go out.", ask: settled }]]);
+    render(<ManutThread s={s} api={api} shops={PRACTICE_SHOPS} needs={needs} answered={kept} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />);
+    const card = (await screen.findAllByTestId("companion-settled")).find((el) => el.getAttribute("data-ask") === settled.approval.record.request.id)!;
+    expect(within(card).getByTestId("companion-settled-outcome").textContent).toBe("The reply did not go out.");
+    expect(within(card).queryByRole("button")).toBeNull();
+  });
+});
