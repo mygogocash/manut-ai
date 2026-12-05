@@ -4,6 +4,11 @@ import Tauri
 import UIKit
 import WebKit
 
+/// The page's name for one scan, sent with `scan` and again with `dismiss`.
+struct ScanArgs: Decodable {
+  let id: String?
+}
+
 /// What the page reads: one of the three keys, the others left out (the synthesized encoder skips a nil).
 struct Answer: Encodable {
   let text: String?
@@ -29,8 +34,16 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
   private let preview = AVCaptureVideoPreviewLayer()
   private let queue = DispatchQueue(label: "co.gogocash.gogocode.scanner")
   private var finish: ((ScanAnswer) -> Void)?
+  /// Set when the camera could not be set up. The refusal is answered once the reader has appeared, because UIKit ignores
+  /// a dismissal asked for while the reader is still being presented, which would leave a black screen with no way out.
+  private var setupFailed = false
+  /// Called on the main queue once the reader is gone, so the plugin can forget it.
+  var onGone: (() -> Void)?
+  /// The page's name for this scan, which a dismiss must match.
+  let scanId: String
 
-  init(finish: @escaping (ScanAnswer) -> Void) {
+  init(scanId: String, finish: @escaping (ScanAnswer) -> Void) {
+    self.scanId = scanId
     self.finish = finish
     super.init(nibName: nil, bundle: nil)
     modalPresentationStyle = .fullScreen
@@ -44,10 +57,10 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
     guard let device = AVCaptureDevice.default(for: .video),
       let input = try? AVCaptureDeviceInput(device: device),
       session.canAddInput(input)
-    else { return done(.refused) }
+    else { setupFailed = true; return }
     session.addInput(input)
     let output = AVCaptureMetadataOutput()
-    guard session.canAddOutput(output) else { return done(.refused) }
+    guard session.canAddOutput(output) else { setupFailed = true; return }
     session.addOutput(output)
     output.setMetadataObjectsDelegate(self, queue: .main)
     // Only QR: the other symbologies are never decoded, so nothing else on a shelf or a screen is ever read.
@@ -80,6 +93,7 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    if setupFailed { return done(.refused) }
     // startRunning blocks, so it is off the main queue.
     queue.async { [session] in if !session.isRunning { session.startRunning() } }
   }
@@ -94,8 +108,18 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
     guard let finish else { return }
     self.finish = nil
     let session = self.session
-    queue.async { if session.isRunning { session.stopRunning() } }
-    dismiss(animated: true) { finish(answer) }
+    // stopRunning blocks, so it runs on the camera's queue; the dismissal and the answer wait for it to return, so the
+    // camera is off before the page hears anything.
+    queue.async { [weak self] in
+      if session.isRunning { session.stopRunning() }
+      DispatchQueue.main.async {
+        guard let self else { return finish(answer) }
+        self.dismiss(animated: true) {
+          self.onGone?()
+          finish(answer)
+        }
+      }
+    }
   }
 
   /// Dismisses the reader as a Cancel, for the page's abort.
@@ -106,38 +130,60 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
 /// (a `NSCameraUsageDescription` alone asks nothing). Tauri calls each command on its own queue; the reader is
 /// presented and dismissed on the main one.
 class ScannerPlugin: Plugin {
-  private weak var reader: ScannerViewController?
+  /// The open reader. Held until it is gone (`onGone`), so a later scan can never open a second one behind it.
+  private var reader: ScannerViewController?
+  /// Scans waiting on the camera permission, by the page's name for them. Touched on the main queue only.
+  private var waiting: [String: Invoke] = [:]
 
   @objc public func scan(_ invoke: Invoke) {
+    let scanId = (try? invoke.parseArgs(ScanArgs.self))?.id ?? UUID().uuidString
+    DispatchQueue.main.async { [weak self] in self?.begin(invoke, scanId) }
+  }
+
+  private func begin(_ invoke: Invoke, _ scanId: String) {
     switch AVCaptureDevice.authorizationStatus(for: .video) {
-    case .authorized: present(invoke)
+    case .authorized: present(invoke, scanId)
     case .notDetermined:
+      // Tracked before the question is asked, so an abort while the system's prompt is up answers this scan as
+      // cancelled, and the later answer to the prompt cannot open a reader for it.
+      waiting[scanId] = invoke
       AVCaptureDevice.requestAccess(for: .video) { granted in
-        if granted { self.present(invoke) } else { invoke.resolve(Answer(ScanAnswer.refused)) }
+        DispatchQueue.main.async { [weak self] in
+          guard let self, let invoke = self.waiting.removeValue(forKey: scanId) else { return }
+          if granted { self.present(invoke, scanId) } else { invoke.resolve(Answer(ScanAnswer.refused)) }
+        }
       }
     default: invoke.resolve(Answer(ScanAnswer.refused))
     }
   }
 
-  /// Dismisses an open reader as a Cancel: what the page's abort calls.
+  /// Ends the scan the page names, as a Cancel: what the page's abort calls. A name that matches nothing (the scan
+  /// already ended, or belongs to another scan) does nothing.
   @objc public func dismiss(_ invoke: Invoke) {
-    DispatchQueue.main.async { [weak self] in self?.reader?.cancel() }
+    let scanId = (try? invoke.parseArgs(ScanArgs.self))?.id
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let scanId else { return }
+      if let pending = self.waiting.removeValue(forKey: scanId) {
+        pending.resolve(Answer(ScanAnswer.cancelled))
+      } else if let reader = self.reader, reader.scanId == scanId {
+        reader.cancel()
+      }
+    }
     invoke.resolve()
   }
 
-  private func present(_ invoke: Invoke) {
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      // One reader at a time: a second call while one is open is a cancel of the second.
-      guard self.reader == nil,
-        let top = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController }).first
-      else { return invoke.resolve(Answer(ScanAnswer.cancelled)) }
-      var presenter = top
-      while let next = presenter.presentedViewController { presenter = next }
-      let reader = ScannerViewController { answer in invoke.resolve(Answer(answer)) }
-      self.reader = reader
-      presenter.present(reader, animated: true)
-    }
+  /// Runs on the main queue.
+  private func present(_ invoke: Invoke, _ scanId: String) {
+    // One reader at a time: a second call while one is open is a cancel of the second.
+    guard reader == nil,
+      let top = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController }).first
+    else { return invoke.resolve(Answer(ScanAnswer.cancelled)) }
+    var presenter = top
+    while let next = presenter.presentedViewController { presenter = next }
+    let reader = ScannerViewController(scanId: scanId) { answer in invoke.resolve(Answer(answer)) }
+    reader.onGone = { [weak self] in self?.reader = nil }
+    self.reader = reader
+    presenter.present(reader, animated: true)
   }
 }
 

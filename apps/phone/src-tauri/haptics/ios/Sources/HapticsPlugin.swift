@@ -63,10 +63,17 @@ final class UIKitHaptics: HapticEngine {
 /// The page's haptics (apps/phone/src/haptics.ts). Each command answers at once and plays on the main queue, so the page
 /// never waits on a tap. A word the plugin does not know is answered like any other: quietly, with nothing played.
 class HapticsPlugin: Plugin {
-  private let haptics = Haptics(engine: UIKitHaptics(), motion: SystemMotion())
+  /// Made on first use, on the main queue: UIKitHaptics is main-actor isolated, so a stored-property initializer (which
+  /// is not) cannot build it. Only the main queue reads or writes this.
+  private var haptics: Haptics?
 
   private func fire(_ invoke: Invoke, _ choice: HapticChoice?) {
-    DispatchQueue.main.async { [haptics] in haptics.fire(choice) }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      let haptics = self.haptics ?? MainActor.assumeIsolated { Haptics(engine: UIKitHaptics(), motion: SystemMotion()) }
+      self.haptics = haptics
+      haptics.fire(choice)
+    }
     invoke.resolve()
   }
 

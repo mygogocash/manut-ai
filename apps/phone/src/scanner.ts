@@ -39,10 +39,15 @@ export function nativeScanner(call: PluginCall = invoke, available: boolean = in
     available,
     async scan(signal) {
       if (!available || signal?.aborted) return { cancelled: true };
-      const dismiss = () => void call(command("dismiss")).then(undefined, () => undefined);
+      // The scan's own name, so an abort's dismiss can only end the scan that asked and never one that opened since.
+      const id = crypto.randomUUID();
+      const dismiss = () => void call(command("dismiss"), { id }).then(undefined, () => undefined);
       signal?.addEventListener("abort", dismiss, { once: true });
       try {
-        return resultOf(await call(command("scan")));
+        const result = resultOf(await call(command("scan"), { id }));
+        // The native side may have answered with a text just before the abort reached it: the abort wins, so an aborted
+        // scan never becomes a pairing offer.
+        return signal?.aborted ? { cancelled: true } : result;
       } catch {
         return { cancelled: true };
       } finally {

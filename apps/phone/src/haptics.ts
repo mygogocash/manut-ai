@@ -43,8 +43,9 @@ function reducedMotion(): boolean {
 
 export function haptics(call: PluginCall = invoke, reduced: () => boolean = reducedMotion): Haptics {
   const send = (name: string, args: Record<string, unknown> | undefined, options?: HapticOptions) => {
-    if (options?.busy || reduced()) return;
     try {
+      // Inside the try so a preference check that throws is as quiet as one that says "reduced".
+      if (options?.busy || reduced()) return;
       // Not awaited: the page goes on at once, and a plugin that is missing (a browser, the Mac's tests) or refuses is
       // no one's problem.
       call(command(name), args).then(undefined, () => undefined);

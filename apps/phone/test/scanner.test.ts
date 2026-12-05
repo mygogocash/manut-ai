@@ -65,6 +65,42 @@ describe("the camera reader", () => {
     expect(plugin.calls).toEqual([]);
   });
 
+  it("answers cancelled when the abort lands just as the native side answers with a text", async () => {
+    const controller = new AbortController();
+    const call: PluginCall = (command) => {
+      if (command.endsWith("|scan")) {
+        controller.abort();
+        return Promise.resolve({ text: LINK });
+      }
+      return Promise.resolve(undefined);
+    };
+    expect(await nativeScanner(call, true).scan(controller.signal)).toEqual({ cancelled: true });
+    expect(await pairingFromScan(nativeScanner(call, true), AbortSignal.abort())).toEqual({ cancelled: true });
+  });
+
+  it("names its scan in both calls so a dismiss only ends the scan that asked", async () => {
+    const seen: Array<[string, Record<string, unknown> | undefined]> = [];
+    let release: (value: unknown) => void = () => undefined;
+    const call: PluginCall = (command, args) => {
+      seen.push([command, args]);
+      if (command.endsWith("|dismiss")) return Promise.resolve(undefined);
+      return new Promise((resolve) => (release = resolve));
+    };
+    const controller = new AbortController();
+    const pending = nativeScanner(call, true).scan(controller.signal);
+    controller.abort();
+    release({ cancelled: true });
+    await pending;
+    const scanId = seen[0]?.[1]?.id;
+    expect(typeof scanId).toBe("string");
+    expect(seen[1]?.[1]?.id).toBe(scanId);
+    // A second scan gets its own name.
+    const second = nativeScanner(call, true).scan();
+    release({ cancelled: true });
+    await second;
+    expect(seen[2]?.[1]?.id).not.toBe(scanId);
+  });
+
   it("does not dismiss on an abort that comes after the scan ended", async () => {
     const plugin = fakePlugin({ text: "x" });
     const controller = new AbortController();

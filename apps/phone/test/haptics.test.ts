@@ -75,6 +75,19 @@ describe("the phone's haptics", () => {
     }
   });
 
+  it("never throws when the reduced-motion check itself throws, and plays nothing", () => {
+    const plugin = fakePlugin("ok");
+    const h = haptics(plugin.call, () => {
+      throw new Error("no preference");
+    });
+    expect(() => {
+      h.impact("light");
+      h.notification("success");
+      h.selection();
+    }).not.toThrow();
+    expect(plugin.calls).toHaveLength(0);
+  });
+
   it("returns at once and waits on nothing", () => {
     const h = haptics(fakePlugin("hang").call, () => false);
     expect(h.selection()).toBeUndefined();
