@@ -1,5 +1,5 @@
 export const owners = {
-  // a shop the person only helps at: each page that is the owner's says so, in place of a list a helper's session cannot read
+  // a workspace the person only helps at: each page that is the owner's says so, in place of a list a helper's session cannot read
   // (src/lib/shops.ts `ownersWords`, src/pages/OwnersOnly.tsx; docs/people.md, "The helper's session")
   "owners.title": "Only {owner} sees this",
   "owners.theOwner": "the owner",

@@ -5,13 +5,32 @@
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
 import { OpError } from "../mock/host";
-import { CLOUD_KINDS, CLOUD_MEMBERS, UPDATES_PAGE, type CloudKind, type UpdateOpens, type UpdateOps, type UpdatePost } from "../updates";
+import { CLOUD_KINDS, CLOUD_MEMBERS, SUMMARY_LANGUAGES, UPDATES_PAGE, type CloudKind, type SummaryLanguage, type SummarySwitch,
+  type UpdateOpens, type UpdateOps, type UpdatePost } from "../updates";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 
 export const FEED_PATH = "/v1/feed";
 
+/** The owner's daily summary switch (item 333b; docs/pilot-api.md, "Manut's daily summary"). */
+export const SUMMARY_PATH = "/v1/feed/summary";
+
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
+/** The longest summary the API keeps (`MAX_SUMMARY_CHARS`), in UTF-16 units here: a longer answer is cut rather than drawn whole. */
+const SUMMARY_MAX_CHARS = 1_200;
+
+/** The switch as `/v1/feed/summary` answers it, or null when the answer is not one. */
+export function decodeSummary(v: unknown): SummarySwitch | null {
+  if (!isObj(v) || typeof v.on !== "boolean" || !Number.isInteger(v.hour) || !Number.isInteger(v.minute) || typeof v.timeZone !== "string") {
+    return null;
+  }
+  const hour = v.hour as number;
+  const minute = v.minute as number;
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  const language = (SUMMARY_LANGUAGES as readonly unknown[]).includes(v.language) ? (v.language as SummaryLanguage) : "en";
+  const cost = typeof v.maxDailySatang === "number" && Number.isSafeInteger(v.maxDailySatang) && v.maxDailySatang >= 0 ? v.maxDailySatang : null;
+  return { on: v.on, hour, minute, timeZone: v.timeZone, language, maxDailySatang: cost };
+}
 
 function decodeOpens(v: unknown): UpdateOpens | null {
   if (!isObj(v)) return null;
@@ -34,7 +53,10 @@ export function decodePost(v: unknown): UpdatePost | null {
       if ((typeof value === "number" && Number.isSafeInteger(value)) || (typeof value === "string" && ID.test(value))) params[name] = value;
     }
   }
-  return { id: v.id, kind: v.kind as CloudKind, member: v.member as string, at, opens, params };
+  // A summary's words come only with a summary, and a summary with none is not one this build can say.
+  const text = v.kind === "summary" && typeof v.text === "string" && v.text.trim() !== "" ? v.text.slice(0, SUMMARY_MAX_CHARS) : undefined;
+  if (v.kind === "summary" && text === undefined) return null;
+  return { id: v.id, kind: v.kind as CloudKind, member: v.member as string, at, opens, params, ...(text !== undefined ? { text } : {}) };
 }
 
 /** `GET /v1/feed`'s answer, or null when it is not one. */
@@ -69,6 +91,34 @@ export function updateHandlers(link: OwnerLink): Handlers {
       const read = decodeFeed(ok(await link.read(viewed.shop, `${FEED_PATH}?${query.toString()}`), viewed.shop));
       if (!read) throw new OpError("unavailable", t("mfeed.err.unavailable"));
       return { shop: viewed.shop, ...read };
+    },
+    "updates.summary": async () => {
+      link.live();
+      const viewed = await link.viewed();
+      if (!viewed) throw new OpError("no_shop", t("mfeed.err.noShop"));
+      // The switch is the owner's alone: a helper's page shows nothing of it, and the API is not asked.
+      if (viewed.role !== "owner") return { shop: viewed.shop, summary: null };
+      const summary = decodeSummary(ok(await link.read(viewed.shop, SUMMARY_PATH), viewed.shop));
+      if (!summary) throw new OpError("unavailable", t("mfeed.err.unavailable"));
+      return { shop: viewed.shop, summary };
+    },
+    "updates.setSummary": async (p) => {
+      link.live();
+      const viewed = await link.viewed();
+      if (!viewed) throw new OpError("no_shop", t("mfeed.err.noShop"));
+      // The write is for the shop the owner acted on: if the switcher moved on after the click, nothing is written to the new one.
+      if (viewed.shop !== p.shop) throw new OpError("no_shop", t("mfeed.err.noShop"));
+      if (viewed.role !== "owner") throw new OpError("owner_only", t("mfeed.summary.ownerOnly"));
+      // An edit of the hour alone leaves `on` out, so the API keeps the switch as it holds it now and a stale read here can
+      // never turn the summary back on.
+      const body: Record<string, unknown> = {};
+      if (p.on !== undefined) body.on = p.on;
+      if (p.hour !== undefined) body.hour = p.hour;
+      if (p.minute !== undefined) body.minute = p.minute;
+      if (p.language !== undefined) body.language = p.language;
+      const summary = decodeSummary(ok(await link.write(viewed.shop, SUMMARY_PATH, body), viewed.shop));
+      if (!summary) throw new OpError("unavailable", t("mfeed.err.unavailable"));
+      return { shop: viewed.shop, summary };
     },
   };
 }

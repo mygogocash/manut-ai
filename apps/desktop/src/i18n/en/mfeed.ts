@@ -15,7 +15,7 @@ export const mfeed = {
   "mfeed.device.out": "Sign it out",
   "mfeed.device.seen": "You said this was you.",
   "mfeed.err.unavailable": "Updates could not be read right now.",
-  "mfeed.err.noShop": "There is no shop to read updates for yet.",
+  "mfeed.err.noShop": "There is no workspace to read updates for yet.",
   "mfeed.kind.job.done": "{who} finished a job.",
   "mfeed.kind.job.failed": "{who} could not finish a job.",
   "mfeed.kind.routine.done": "{who} ran a routine.",
@@ -26,4 +26,14 @@ export const mfeed = {
   "mfeed.kind.budget.near": "{percent}% of this month's AI budget is used.",
   "mfeed.kind.kit.done": "{who} finished a coding job.",
   "mfeed.kind.kit.stopped": "{who} stopped on a coding job.",
+  // Manut's daily summary (item 333b): the owner's switch at the top of Updates, and the one line said when the budget stopped it
+  "mfeed.kind.summary.skipped": "Skipped today's summary: the AI budget is used up.",
+  "mfeed.summary.title": "Daily summary",
+  "mfeed.summary.label": "Each day Manut posts a short summary of the day before.",
+  "mfeed.summary.at": "Posts at",
+  "mfeed.summary.cost": "Spends from your AI budget: at most {cost} a day.",
+  "mfeed.summary.costUnknown": "Spends from your AI budget.",
+  "mfeed.summary.off": "Off: nothing is written or spent.",
+  "mfeed.summary.failed": "Couldn't change the daily summary. Try again.",
+  "mfeed.summary.ownerOnly": "Only the workspace's owner can change the daily summary.",
 };

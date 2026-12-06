@@ -8,16 +8,21 @@
 // (test/liveWords.test.ts): written once, in English, Japanese, Korean and Chinese. The app shows the English today. The
 // frame in @manut/mobile-ui names the keys it reads (`FrameWords`) and may not import the desktop, so this app hands the
 // words over; a dictionary that lost a key fails the type check on `frame` below.
-import { fill, settingsWordsOf, type FrameWords } from "@manut/mobile-ui";
+import { fill, settingsWordsOf, type FeedWords, type FrameWords } from "@manut/mobile-ui";
+import { mfeed as feedEn } from "../../desktop/src/i18n/en/mfeed";
 import { phone as frameEn } from "../../desktop/src/i18n/en/phone";
 import { en, type AppStrings } from "../../web/src/app/strings";
 
 export { fill, type FrameWords };
 
 const frame: FrameWords = frameEn;
+// Home's feed card (item 341e) says each update as the desktop's Manut page does (item 333a): the same four dictionaries' `mfeed`
+// area, whose English the app shows today, as it does the frame's.
+const feed: FeedWords = feedEn;
 
 export const phoneWords = {
   frame,
+  feed,
   // Settings and Search (item 340), from the same area; a dictionary that lost a key fails the type check here.
   settings: settingsWordsOf(frameEn),
   tryWithoutMac: "Try without a Mac",

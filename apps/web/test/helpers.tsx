@@ -80,6 +80,7 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
     webChatPin: missing("webChatPin"),
     webCompanionSend: missing("webCompanionSend"),
     webSignOut: missing("webSignOut"),
+    webShop: missing("webShop"),
     getOwnerLine: missing("getOwnerLine"),
     setOwnerLineAccount: missing("setOwnerLineAccount"),
     createOwnerLinkCode: missing("createOwnerLinkCode"),

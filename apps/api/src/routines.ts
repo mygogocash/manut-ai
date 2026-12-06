@@ -72,6 +72,14 @@ export function nightOf(ms: number): string {
   return new Date(ms + BANGKOK_MS - 12 * 3_600_000).toISOString().slice(0, 10);
 }
 
+/// The feed line a night reply is counted on: one for each routine, night and Bangkok calendar day. The day is in the key because
+/// the daily summary counts a line on the day of its time, and a line that kept the later reply's time would carry the replies
+/// from before midnight into the next day's total. A night that crosses midnight is therefore two lines, one for each day.
+export function nightReplyKey(routineId: string, ms: number): string {
+  const day = new Date(ms + 7 * 3_600_000).toISOString().slice(0, 10);
+  return `night:${routineId}:${nightOf(ms)}:${day}`;
+}
+
 export type { RoutineRun } from "./routine-store";
 export type { RoutinesView, RoutineView, TeamView } from "./routine-setup";
 
@@ -729,14 +737,14 @@ export async function replyUnderAllowance(env: RoutineEnv, tenant: string, routi
   const confirmed = await sendAllowedReply(env, tenant, taskId, settled.action);
   await appendAudit(env, tenant, { actor: { kind: "system" }, action: "reply.allowed",
     subject: { routineId, taskId, actionId, messageId, allowanceId: allowance.id }, outcome: "approved" });
-  // Manut's feed counts the night's replies the owner's allowance sent, one line a night for each routine (update-store.ts,
+  // Manut's feed counts the night's replies the owner's allowance sent, one line a night and day for each routine (update-store.ts,
   // `merge`): how many, and the routine by its id. Never the customer, the order or the words, which stay in the reply's
   // own record. It never throws, so the reply above stands whatever happens to the post. Only a reply the send confirmed
   // is counted: one that failed or whose end is unknown stays in its action's own state, not in "answered".
   if (confirmed) {
     const nowMs = Date.now();
     await postUpdate(env, tenant, { kind: "night.replied", member: "nam", at: nowMs, opens: { routine: routineId },
-      params: { routineId, count: 1 }, merge: `night:${routineId}:${nightOf(nowMs)}` });
+      params: { routineId, count: 1 }, merge: nightReplyKey(routineId, nowMs) });
   }
   return { result: "sent", actionId, confirmed };
 }

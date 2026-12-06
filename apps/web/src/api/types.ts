@@ -547,6 +547,29 @@ export type WebCompanionSend = { shop: string; text: string; file?: { name: stri
 /// (src/app/asks.ts), since every answer of the decision route's table is one to show.
 export type WebAnswer = { status: number; body: unknown };
 
+/// The shop routes `webShop` may call (item 344a): the ones the Scheduled, Customize and Budget controls use, each exactly as
+/// docs/pilot-api.md's `/v1/web/*` table has it. A path outside this list cannot be written, so a control cannot reach a route
+/// it was not built for (vault, Google, export and account deletion are slice b).
+export type WebShopRoute =
+  | "GET /v1/web/routines"
+  | "POST /v1/web/routines/pause"
+  | "POST /v1/web/routines/resume"
+  | "POST /v1/web/routines/remove"
+  | "POST /v1/web/routines/allowance"
+  | "POST /v1/web/routines/allowance/revoke"
+  | "GET /v1/web/memory"
+  | "POST /v1/web/memory/remember"
+  | "POST /v1/web/memory/confirm"
+  | "POST /v1/web/memory/correct"
+  | "POST /v1/web/memory/removal"
+  | "POST /v1/web/memory/removal/decision"
+  | "POST /v1/web/memory/forget"
+  | "GET /v1/web/budget";
+
+/// One call to a shop's route, as the person's session for that shop makes it. `fields` are the inner route's own fields, with
+/// no `shop` (the client adds it, as the API strips it).
+export type WebShopCall = { shop: string; route: WebShopRoute; fields?: Record<string, unknown> };
+
 /// Who set a shop's monthly model cap, and when. `setBy` is the operator's Cloudflare Access email, and null for a
 /// service token (and in practice mode, whose key has no identity).
 export type ModelCapOverride = { capSatang: number; setAt: string; setBy: string | null };
@@ -1090,6 +1113,10 @@ export interface PilotApi {
   webChatPin(input: { shop: string; id: string; pinned: boolean }): Promise<WebAnswer>;
   /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds and clears its cookies.
   webSignOut(): Promise<void>;
+  /// One of `WebShopRoute` for one shop (item 344a): a read as `GET ...?shop=`, a change as a `POST` of `{ shop, ...fields }`. As
+  /// `webApprovals`, every answer with a JSON body resolves as it is, since a refusal (`owner_only`, `session_ended`, an approval
+  /// refused) is an answer to show; only no answer, or one with no JSON, rejects.
+  webShop(call: WebShopCall): Promise<WebAnswer>;
 
   /// Owner messages on LINE (docs/pilot-api.md): whether they are on, and Manut AI's own account.
   getOwnerLine(): Promise<OwnerLineStatus>;

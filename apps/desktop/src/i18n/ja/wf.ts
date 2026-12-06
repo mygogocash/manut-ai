@@ -73,7 +73,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.file.version": "このアプリが読めるバージョンではありません。",
   "wf.file.field": "このアプリが知らないフィールドがあります：{detail}。",
   "wf.file.name": "名前：1〜80 文字。",
-  "wf.file.project": "プロジェクト：/Users/you/code/shop のようなフォルダーの完全なパス。",
+  "wf.file.project": "プロジェクト：/Users/you/code/my-appのようなフォルダーの完全なパス。",
   "wf.file.agent": "エージェント：claude や codex のようなエージェントの ID。",
   "wf.file.steps": "ステップ：1〜20 個のメッセージのリスト。",
   "wf.file.step": "ステップ {detail} が空か、4,000 文字を超えています。",
