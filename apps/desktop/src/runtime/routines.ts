@@ -22,6 +22,7 @@
 // everywhere in the protocol, although the package counts milliseconds: each runtime converts at its own edge.
 import { createRoutine, type ActionKind, type RoutineRefusal, type Trigger } from "@manut/routine-rules";
 import { t, type Key } from "../i18n";
+import type { RemovalApproval } from "./removalIntent";
 
 /** A routine as the Routines list shows it. */
 export interface RoutineRow {
@@ -157,7 +158,12 @@ export interface RoutineOps {
   /** Takes the allowance back at once; that only narrows what goes without asking, so it needs no confirm. Turning it off when it
    *  is off answers the routine unchanged. */
   "routine.stopNightReplies": { params: { shop: string | null; routine: string }; result: { routine: RoutineRow } };
-  /** Takes a routine away, with its runs and its clock. The answer names the routine and holds none of it. Refused `not_found`
-   *  for one the shop no longer has. */
-  "routine.remove": { params: { shop: string | null; routine: string }; result: { routine: string } };
+  /** Opens the exact removal ask for one routine, by its id and the name the owner saw (item 238b): nothing is removed. Only
+   *  Customize's Remove question opens one, and only its destructive press settles yes. */
+  "routine.removal": { params: { shop: string | null; routine: string; name: string }; result: RemovalApproval };
+  /** Settles that ask once: the owner's Remove (`approve`), or Cancel, Escape or a press outside (not `approve`). */
+  "routine.removalDecision": { params: { shop: string | null; approval: RemovalApproval; approve: boolean }; result: Record<string, never> };
+  /** Takes a routine away, with its runs and its clock, consuming the settled yes `approval` names. Refused `approval_required`
+   *  without one. The answer names the routine and holds none of it. Refused `not_found` for one the shop no longer has. */
+  "routine.remove": { params: { shop: string | null; routine: string; approval?: string }; result: { routine: string } };
 }

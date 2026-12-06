@@ -1,4 +1,4 @@
-// What the "Jump to bottom" pill counts as new (item 102l-6): messages that came in since the person let go of the bottom. Older messages
+// What the "Jump to latest" pill counts as new (item 102l-6): messages that came in since the person let go of the bottom. Older messages
 // that Show older put above everything they had are not new, however many.
 import { describe, expect, it } from "vitest";
 import type { TimelineItem } from "../../state/store";

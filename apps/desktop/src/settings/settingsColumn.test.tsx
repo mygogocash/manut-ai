@@ -26,10 +26,10 @@ const noop = () => {};
 describe("Settings' pages", () => {
   it("lists the everyday pages first and the developer pages under the hood, every id kept", () => {
     // Appearance and Updates became pages of their own in item 326 (they were groups and a row of General); every other id is kept
-    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "voice", "updates", "remote", "machines"]);
+    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "ai", "voice", "updates", "remote", "machines"]);
     expect(HOOD_PAGES.map((p) => p.id)).toEqual(["terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     // Code joins the developer pages without changing the other pages' order or ids.
-    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "voice", "updates", "remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
+    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "ai", "voice", "updates", "remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     expect(inHood("terminal")).toBe(true);
     expect(inHood("code")).toBe(true);
     expect(inHood("general")).toBe(false);
@@ -94,9 +94,9 @@ describe("Settings' list", () => {
     const list = nav(renderToString(<Settings page="general" onClose={noop} />));
     const entries = [...list.matchAll(/<button[^>]*data-testid="(settings-nav-[a-z]+|settings-hood)"[^>]*>([^]*?)<\/button>/g)];
     const ids = entries.map((m) => m[1]);
-    // You (General, Appearance, Shortcuts, Voice), then Shop (the team, People, and Permission, which Practice's own shop has because the
+    // You (General, Appearance, Shortcuts, Manut's AI, Voice), then Shop (the team, People, and Permission, which Practice's own shop has because the
     // person owns it, item 232), then App (Updates, Sharing and access, Machines), then the hood (item 326)
-    expect(ids).toEqual(["settings-nav-general", "settings-nav-appearance", "settings-nav-shortcuts", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-updates", "settings-nav-remote", "settings-nav-machines", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
+    expect(ids).toEqual(["settings-nav-general", "settings-nav-appearance", "settings-nav-shortcuts", "settings-nav-ai", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-updates", "settings-nav-remote", "settings-nav-machines", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
     for (const [, id, inner] of entries) expect(inner, id).toMatch(/^<span class="st-nav-i" aria-hidden="true"><svg class="ic" width="16" height="16"/);
     // every page's icon is its own, and so is each entry's that is not an App page
     const icons = [...EVERYDAY_PAGES, ...HOOD_PAGES].map((p) => p.icon);
@@ -196,12 +196,13 @@ describe("the one segmented switch", () => {
     expect(html).toContain('role="radio" aria-checked="true" class="ui-mode">Dark<');
   });
 
-  it("is the only one Settings uses: no page of Settings imports the old one; Home's mode is the top-left picker now", () => {
+  it("is the only one Settings uses: no page of Settings imports the old one; Home's mode is the new chat's strip now", () => {
     for (const f of ["settings/Settings.slot.tsx", "settings/Appearance.tsx", "settings/VoicePage.tsx", "settings/DeveloperPage.tsx", "settings/terminal/TerminalPage.tsx"]) {
       expect(read(f), f).not.toMatch(/chat\/model\/Seg|<Seg\b/);
     }
-    // Home's mode moved to the top left, as ChatGPT names its model there (ModePicker.tsx, the owner's ask of 27 Nov 2026)
-    expect(read("pages/HomePage.tsx")).toContain("<ModePicker");
+    // Home's mode is the strip over the new chat's box (item 324), the kit's Segmented, which is this same switch; it was a
+    // menu at the top left from 27 Nov 2026 until then
+    expect(read("pages/HomePage.tsx")).toContain("<Segmented");
     expect(read("pages/home.css")).not.toMatch(/\.mode\b|\.modes\b/);
     // the switch and its look moved into the kit in item 321 (packages/ui-kit/controls.css), unchanged
     const ui = parseCss(read("../../../packages/ui-kit/controls.css")).rules;

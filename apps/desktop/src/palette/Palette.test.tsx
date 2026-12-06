@@ -142,8 +142,9 @@ describe("the keys the palette teaches", () => {
   it("shows a row's key at its tail as the Search board draws it, a cap for each key, and names it to assistive technology", () => {
     const html = draw({ groups: withKeys });
     const keyedRow = rowHtml(html, "do:new-session");
-    expect(keyedRow).toContain('aria-keyshortcuts="Meta+N"');
-    expect(keyedRow).toMatch(/<span class="pal-n">New chat or terminal<\/span><span class="kcaps" aria-hidden="true" data-testid="keycaps"><kbd class="kcap">⌘<\/kbd><kbd class="kcap">N<\/kbd><\/span><\/li>/);
+    // a new session is ⌘⇧N (item 301): ⌘N is the new chat's
+    expect(keyedRow).toContain('aria-keyshortcuts="Shift+Meta+N"');
+    expect(keyedRow).toMatch(/<span class="pal-n">New chat or terminal<\/span><span class="kcaps" aria-hidden="true" data-testid="keycaps"><kbd class="kcap">⇧<\/kbd><kbd class="kcap">⌘<\/kbd><kbd class="kcap">N<\/kbd><\/span><\/li>/);
     // a row whose action has no key shows none
     const plain = rowHtml(html, "do:new-chat");
     expect(plain).not.toContain("kcap");
@@ -154,8 +155,8 @@ describe("the keys the palette teaches", () => {
     mac(false);
     forgetKeys();
     const keyedRow = rowHtml(draw({ groups: withKeys }), "do:new-session");
-    expect(keyedRow).toContain('aria-keyshortcuts="Control+N"');
-    expect(keyedRow).toContain('<kbd class="kcap">Ctrl</kbd><kbd class="kcap">N</kbd>');
+    expect(keyedRow).toContain('aria-keyshortcuts="Control+Shift+N"');
+    expect(keyedRow).toContain('<kbd class="kcap">Ctrl</kbd><kbd class="kcap">Shift</kbd><kbd class="kcap">N</kbd>');
   });
 
   it("shows the key the person set, and follows when they change it", () => {

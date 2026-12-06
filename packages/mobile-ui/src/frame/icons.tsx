@@ -150,3 +150,10 @@ export const CustomizeIcon = () => (
     <circle cx="15" cy="16" r="2.2" />
   </Icon>
 );
+
+// The composer's send button (item 338): an arrow up, the way a message leaves.
+export const SendIcon = () => (
+  <Icon>
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </Icon>
+);

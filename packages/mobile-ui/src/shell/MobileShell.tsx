@@ -16,8 +16,13 @@
 // The shell decides nothing about an ask. A sheet is drawn over it (`overlay`), never inside anything that moves, and while
 // one is up the page, its chrome, its tabs and the sidebar are all inert: a tab, Back or a closed drawer can only change
 // where the person is, and an ask is answered by its own buttons alone.
+//
+// A chat (item 338) asks for a floating top (`float`): the page then runs to the top of the screen and scrolls under the
+// round buttons and the title, behind one blurred layer (`.ps-blur`), a single composited surface whatever the page holds,
+// with an opaque ground where the person asked for less transparency. The top's height is measured as it changes (a larger
+// text size, the Practice pill, a note) and handed to the page as `--ps-top-h`, so the page's first line starts below it.
 import { Button } from "@manut/ui-kit";
-import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from "react";
+import { useLayoutEffect, useRef, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { useMobileHost } from "../host";
 import { MemberFace } from "../frame/Face";
 import { BackIcon, HomeIcon, MenuIcon, MoreIcon } from "../frame/icons";
@@ -76,6 +81,9 @@ export interface MobileShellProps {
   pinned?: readonly PinnedTab[];
   title: ReactNode;
   titleRef?: Ref<HTMLHeadingElement>;
+  /** The page has its own level-one heading, so a screen reader is told the page's and never this one as well. The title stays
+   *  visible. */
+  titleHidden?: boolean;
   /** Back to the page this one was opened from; none at a tab's root. */
   back?: (() => void) | null;
   /** The drawer's button, on a phone. A tablet has the sidebar instead, and no button. */
@@ -102,7 +110,29 @@ export interface MobileShellProps {
   rootProps?: HTMLAttributes<HTMLDivElement>;
   rootRef?: Ref<HTMLDivElement>;
   testId?: string;
+  /** The page scrolls under a floating top, behind the one blur (a chat, item 338). */
+  float?: boolean;
   children: ReactNode;
+}
+
+/** Keeps `--ps-top-h` on `main` at the floating top's height, as it changes. A browser with no ResizeObserver (a test's
+ *  jsdom) keeps the stylesheet's fallback. */
+function useTopHeight(on: boolean) {
+  const main = useRef<HTMLElement>(null);
+  const top = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const box = top.current, page = main.current;
+    if (!on || !box || !page) return;
+    const set = () => page.style.setProperty("--ps-top-h", `${Math.ceil(box.getBoundingClientRect().height)}px`);
+    set();
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(set);
+    watch?.observe(box);
+    return () => {
+      watch?.disconnect();
+      page.style.removeProperty("--ps-top-h");
+    };
+  }, [on]);
+  return { main, top };
 }
 
 function Tab({ id, label, current, badge, onTab, children }: { id: TabId; label: string; current: boolean; badge?: number | undefined; onTab: (tab: TabId) => void; children: ReactNode }) {
@@ -143,6 +173,8 @@ export function MobileShell(props: MobileShellProps) {
   const { pinnedTabs } = useMobileHost();
   const pinned: PinnedTab[] = pinnedOf(props.pinned ?? pinnedTabs, props.pinnable);
   const kb = tucked(keyboard);
+  const float = props.float === true;
+  const measured = useTopHeight(float);
   const lead = props.back ? (
     <Button kind="icon" label={words.back} className="ps-round" onClick={props.back} testId="shell-back">
       <BackIcon />
@@ -167,6 +199,7 @@ export function MobileShell(props: MobileShellProps) {
       className="pf pf-shell"
       data-wide={wide || undefined}
       data-kb={kb || undefined}
+      data-float={float || undefined}
       style={{ "--pf-kb": `${keyboard}px` } as CSSProperties}
       data-testid={props.testId ?? "phone-frame"}
       {...props.rootProps}
@@ -176,18 +209,22 @@ export function MobileShell(props: MobileShellProps) {
           {props.sidebar}
         </div>
       )}
-      <main className="pf-main ps-main" inert={modal || undefined}>
-        <header className="ps-top">
+      <main ref={measured.main} className="pf-main ps-main" inert={modal || undefined}>
+        {/* The one blur the page scrolls under: a picture of a surface, for nobody to read or press. */}
+        {float && <div className="ps-blur" aria-hidden="true" data-testid="shell-blur" />}
+        <header ref={measured.top} className="ps-top">
           <div className="ps-row">
             <div className="ps-slot">{lead}</div>
-            <h1 ref={props.titleRef} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title">
+            <h1 ref={props.titleRef} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title" aria-hidden={props.titleHidden || undefined}>
               {props.title}
             </h1>
             <div className="ps-slot ps-slot-end">{props.action}</div>
           </div>
           {props.practice && <PracticePill words={words} practice={props.practice} />}
+          {/* Over a page that runs under the top, the notes float with it, so the page never starts under them. */}
+          {float && props.notes ? <div className="ps-notes">{props.notes}</div> : null}
         </header>
-        {props.notes}
+        {!float && props.notes}
         <div className="ps-body">{props.children}</div>
         {props.pill && <div className="ps-pill">{props.pill}</div>}
         <nav className="ps-tabs" aria-label={words.tabs} hidden={kb || undefined} data-testid="shell-tabs">

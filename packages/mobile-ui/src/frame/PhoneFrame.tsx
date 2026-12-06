@@ -13,6 +13,10 @@
 import type { MacBackend } from "@manut/machine-client";
 import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-kit";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChatTitle } from "../chat/ChatTitle";
+import { CloudAccount } from "../cloud/CloudAccount";
+import { OfflineStorage } from "../offline/OfflineStorage";
+import { isCompanion } from "../chat/model";
 import { MobileHostProvider, useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
 import { MoreAction, MoreHub, MorePill, usePrefs, type MoreTile } from "../more";
@@ -42,8 +46,10 @@ import {
   type ChatPlace,
   type PhoneChat,
 } from "./model";
-import { HomePage, ManutPage, MorePage, NeedsPage, NewPage } from "./Pages";
+import { ManutPage, MorePage, NeedsPage, NewPage } from "./Pages";
 import { searchSourcesOf } from "./searchSources";
+import { HomeComposer, composerState } from "../screens/home";
+import { PhoneHome } from "../screens/home/PhoneHome";
 import "./frame.css";
 
 /** How long the app waits for every Mac's chats before it opens on what it has: a Mac that is slow to answer does not keep a
@@ -114,8 +120,6 @@ function manutPage(chats: readonly PhoneChat[]): Page {
   return chat ? { kind: "chat", place: placeOf(chat) } : { kind: "manut" };
 }
 
-const samePage = (a: Page, b: Page): boolean => (a.kind === "chat" && b.kind === "chat" ? samePlace(a.place, b.place) : a.kind === b.kind);
-
 export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = Date.now, bar, unpaired }: FrameProps) {
   const m = s.mac;
   const f = words.frame;
@@ -133,6 +137,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const toasts = useToasts();
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
+  const menuOpen = useRef(false);
+  menuOpen.current = menu;
   const [sheet, setSheet] = useState<{ place: ChatPlace; ask: string } | null>(null);
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
   const [patient, setPatient] = useState(false);
@@ -141,14 +147,25 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const [top, setTop] = useState<"settings" | "search" | null>(null);
   // The host a screen under the shell sees: this frame draws Settings and Search itself (they need its Macs and chats), so it
   // gives More and the drawer the two ways in. With no words for them, none is given and nothing is drawn dead.
+  // When either opens from the drawer, its close hands the focus to the menu button: the drawer is shut and inert by then, so
+  // the element the overlay would return to cannot take it and the focus would drop to the top of the page.
+  const fromDrawer = useRef(false);
   const openSettings = useCallback(() => {
+    fromDrawer.current = menuOpen.current;
     setMenu(false);
     setTop("settings");
   }, []);
   const openSearch = useCallback(() => {
+    fromDrawer.current = menuOpen.current;
     setMenu(false);
     setTop("search");
   }, []);
+  const closeTop = () => {
+    // A result that opened a page has already asked for the page's title: the destination is announced, not the menu button.
+    if (fromDrawer.current && refocus.current !== "title") refocus.current = "menu";
+    fromDrawer.current = false;
+    setTop(null);
+  };
   const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
   const frame = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -244,7 +261,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     const to = refocus.current;
     refocus.current = null;
     if (to === "title") title.current?.focus();
-    else if (to === "menu") frame.current?.querySelector<HTMLElement>("[data-menu]")?.focus();
+    // A page with Back has no menu button, so the focus falls back to Back: shut, the drawer is inert and would drop it.
+    else if (to === "menu") frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]")?.focus();
   });
 
   /** Moves to the stack `next`: the Mac of the chat left goes back to its list, unless the page now on screen is a chat of
@@ -273,8 +291,10 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     const target: Page | undefined =
       tab === "home" ? { kind: "home" } : tab === "more" ? { kind: "more" } : tab === "manut" ? manutPage(chats) : PINNABLE[tab.slice(4)];
     if (!target) return;
-    // The tab the person is on takes them back to its root, as a tab bar does; the root itself is left as it is.
-    if (stack && samePage(stack[0], target)) {
+    // The tab the person is on takes them back to its root, as a tab bar does; the root itself is left as it is. The tab is read
+    // from the root, not by resolving Manut's page again: a chat that arrived since would otherwise look like another page and
+    // replace the open root, throwing away what was stacked above it.
+    if (stack && tabOf(stack[0], pinnedIds) === tab) {
       if (stack.length > 1) moveTo(rootOf(stack[0]));
       return;
     }
@@ -306,6 +326,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     return (
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
         <YourMac machines={machines} now={clock} />
+        <CloudAccount />
+        <OfflineStorage />
         {unpaired}
       </BareFrame>
     );
@@ -339,12 +361,12 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     );
   } else if (page.kind === "chat") {
     content = remote ? (
-      <ChatPage key={`${page.place.host}\n${page.place.chat}`} s={s} words={f} remote={remote} place={page.place} now={now} />
+      <ChatPage key={`${page.place.host}\n${page.place.chat}`} s={s} words={f} remote={remote} place={page.place} now={now} companion={isCompanion(page.place.chat)} />
     ) : (
       <div className="pf-scroll" />
     );
   } else if (page.kind === "home") {
-    content = <HomePage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
+    content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {
@@ -379,22 +401,27 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       tab={stack ? tabOf(stack[0], pinnedIds) : null}
       onTab={onTab}
       pinnable={(id) => Object.hasOwn(PINNABLE, id)}
-      title={heading}
+      // A chat has no bar: its name floats at the top centre over the one blur the thread scrolls under (item 338).
+      title={page?.kind === "chat" ? <ChatTitle companion={isCompanion(page.place.chat)} name={f["phone.manut"]} title={heading} /> : heading}
+      float={page?.kind === "chat"}
       titleRef={title}
       back={back}
       menu={modal ? { open: menu, controls: drawerId, onOpen: () => setMenu(true) } : null}
       action={
         page?.kind === "more" ? (
           <MoreAction words={moreWordsOf(f)} />
-        ) : canStart ? (
+        ) : // A chat's top right is Call's (item 346), left empty until it is built; New chat is in the drawer and More.
+        canStart && page?.kind !== "chat" ? (
           <Button kind="icon" label={f["phone.newChat"]} className="ps-round" onClick={() => go({ kind: "new" })} testId="phone-new">
             <NewChatIcon />
           </Button>
         ) : null
       }
-      pill={page?.kind === "more" && (sw || onSearch) ? <MorePill words={moreWordsOf(f)} /> : undefined}
       pinned={pinnedTabs}
       practice={pill}
+      // Home's composer pill, or its one line saying why there is none, sits in the shell's slot above the tab bar. No other
+      // page has one yet (the chat keeps its own foot until item 338).
+      pill={page?.kind === "more" && (sw || onSearch) ? <MorePill words={moreWordsOf(f)} /> : page?.kind === "home" ? <HomeComposer words={f} state={composerState(canStart)} onStart={() => go({ kind: "new" })} /> : null}
       notes={bar}
       keyboard={keyboard}
       wide={wide}
@@ -417,8 +444,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
               close={closeSheet}
             />
           )}
-          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={{ ...(settings ?? { version: "" }), prefs: lookPrefs }} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={() => setTop(null)} />}
-          {sw && top === "search" && <SearchOverlay words={sw} sources={searchSourcesOf(machines, chats, { multi, canStart, go })} close={() => setTop(null)} />}
+          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={{ ...(settings ?? { version: "" }), prefs: lookPrefs }} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={closeTop} />}
+          {sw && top === "search" && <SearchOverlay words={sw} sources={searchSourcesOf(machines, chats, { multi, canStart, go })} close={closeTop} />}
           <ToastShelf notes={toasts.notes} onGone={toasts.gone} />
         </>
       }

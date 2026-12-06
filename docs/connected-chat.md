@@ -258,7 +258,7 @@ are Claude's (`docs/decisions/102l-connected-chat.md`). What a person sees:
   conversation's shop) and puts them above, keeping what the person was reading where it was; the button stays while there are older ones
   and is gone once the first message is shown. Messages read back are drawn as the first page is (a sent-on mark in front, no reach block
   after `noted: true`). A page that cannot be read says why next to the button and offers Try again, and what is shown has not changed.
-  The "Jump to bottom" pill does not count them as new messages. Nothing read is kept on disk.
+  The "Jump to latest" pill does not count them as new messages. Nothing read is kept on disk.
 
 Where it differs from the design above:
 

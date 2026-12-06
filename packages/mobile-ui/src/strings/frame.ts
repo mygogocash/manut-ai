@@ -34,6 +34,11 @@ export const FRAME_WORD_KEYS = [
   "phone.allClear",
   "phone.allClearBody",
   "phone.recent",
+  "phone.greetNamed",
+  "phone.homeAsk",
+  "phone.deck",
+  "phone.askAnything",
+  "phone.cannotStart",
   "phone.boxLocked",
   "phone.showAll",
   "phone.showLess",
@@ -59,6 +64,10 @@ export const FRAME_WORD_KEYS = [
   "phone.search",
   "phone.settings",
   "phone.account",
+  "phone.sending",
+  "phone.queued",
+  "phone.notSent",
+  "phone.tryAgain",
 ] as const;
 
 export type FrameWordKey = (typeof FRAME_WORD_KEYS)[number];

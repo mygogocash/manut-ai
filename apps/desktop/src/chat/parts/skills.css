@@ -13,7 +13,9 @@
 .cm-mirror {
   position: absolute;
   top: 0;
-  left: 0;
+  /* where the textarea starts: a field with side padding (the box's rows, box.css) sets the textarea in, and an absolute box is
+     placed from the padding edge, so the mirror takes the same inset or its pills sit left of their words */
+  left: var(--cm-inset, 0);
   overflow: hidden;
   pointer-events: none;
   color: transparent;
@@ -21,7 +23,7 @@
   font: inherit;
   font-size: var(--fs-msg);
   line-height: var(--lh-box);
-  padding: 5px 0;
+  padding: var(--py-box) 0;
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }
@@ -37,7 +39,7 @@
 /* monospace pill: picker rows and sent bubbles (text drawn as HTML, so the width may differ) */
 .sk-pill {
   font-family: var(--mono);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   padding: 1px 5px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--ink) 9%, transparent);
@@ -115,7 +117,7 @@
   flex: none;
   max-width: 30%;
   font-family: var(--mono);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -124,7 +126,7 @@
 .sk-kind {
   flex: none;
   margin-left: auto;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   font-weight: 560;
   color: var(--accent);
 }

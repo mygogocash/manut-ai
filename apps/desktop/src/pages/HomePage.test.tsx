@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { clearDrafts, setDraft } from "../app/drafts";
-import type { AgentBox } from "../lib/protocol";
+import type { AgentBox, Bot } from "../lib/protocol";
 import { createStore, getStore, selectAsks, type ApprovalItem } from "../state/store";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED, CLARIFY_SEED } from "../runtime/mock/seed";
@@ -16,11 +16,11 @@ import { HomeView, needsYouRows, workingRows, type HomeAskRow, type HomeViewProp
 import { HomeBox, type HomeBoxProps } from "./HomeBox";
 import { DraftsView, draftWords, type DraftRow } from "./HomeDrafts";
 import { HOME_BOX } from "./home";
+import { withoutTags } from "../withoutTags";
 
 /** The text a person would read: tags and attribute values removed, entities decoded where tests compare them. */
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
@@ -49,15 +49,20 @@ const worker = (over: Partial<WorkingRow> = {}): WorkingRow => ({
   ...over,
 });
 
+const CHAT_CARDS = ["Reply to waiting customers", "Explain yesterday’s sales", "Draft a 12.12 post"];
+
 function draw(over: Partial<HomeViewProps> = {}) {
   setLang("en");
   return renderToString(
     <HomeView
+      greeting="Afternoon, Fronk. What can I help with?"
       mode="chat"
       modes={["chat", "make"]}
+      kit="Kit"
       box={<div data-testid="the-box" />}
       onMode={noop}
-      onChip={noop}
+      starters={CHAT_CARDS}
+      onStarter={noop}
       asks={[]}
       waiting={0}
       onSeeAll={noop}
@@ -68,59 +73,101 @@ function draw(over: Partial<HomeViewProps> = {}) {
   );
 }
 
-describe("Home's ask box", () => {
-  it("is the canvas's: the brand with the mode's word, the mode at the top left, and the ask box under the brand, over the suggestions", () => {
+describe("the new-chat screen (item 324)", () => {
+  it("is one column: the greeting as the page's h1, the strip, the box, then three starter cards, and no top bar", () => {
     const html = draw();
-    const text = words(html);
     expect(html).toContain('data-testid="page-home"');
-    expect(html).toMatch(/<h1[^>]*>Home<\/h1>/);
-    expect(text).toContain("Manut AI chat");
-    // the mode at the top left, as ChatGPT names its model there: the brand and the mode in use, a menu behind it
-    expect(html).toMatch(/aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*aria-label="Mode: Chat. Change the mode"[^>]*data-testid="home-mode-pick"/);
-    expect(html).toMatch(/data-testid="home-mode-now"[^>]*>Chat</);
-    // the title stays for screen readers
-    expect(html).toMatch(/<h1[^>]*class="vh"[^>]*>Home<\/h1>/);
-    // the box is the one the page is given, in the brand's column and before the suggestions
-    expect(html).toMatch(/<div class="lockup">.*?<\/div><div data-testid="the-box"><\/div><div class="wide sugg">/s);
-    // the old form, with a text field of its own, is gone
+    expect(html).toMatch(/<section class="mpage nc-page" aria-labelledby="page-home-title" data-testid="page-home">/);
+    expect(html).toMatch(/<h1 id="page-home-title" class="nc-hi" data-testid="nc-greeting">Afternoon, Fronk. What can I help with\?<\/h1>/);
+    // the order the flow gives, which is the Tab order too: strip, box, cards
+    const at = (needle: string) => html.indexOf(needle);
+    expect(at('data-testid="nc-greeting"')).toBeLessThan(at('data-testid="nc-strip"'));
+    expect(at('data-testid="nc-strip"')).toBeLessThan(at('data-testid="the-box"'));
+    expect(at('data-testid="the-box"')).toBeLessThan(at('data-testid="nc-starters"'));
+    // no top bar, no lockup, no mode menu at the top left, no Automations button: the menu has those now
+    for (const gone of ['class="top"', "lockup", "home-mode-pick", "home-automations", "home-chip"]) expect(html, gone).not.toContain(gone);
     expect(html).not.toContain("<form");
     expect(html).not.toContain("<input");
   });
 
-  it("names the shop under the brand once the first-run setup took its name, and nothing before", () => {
-    const html = draw({ shop: "Baan Mali" });
-    expect(html).toMatch(/<div class="lockup">.*?<\/div><p class="for" data-testid="home-shop">For Baan Mali<\/p>/s);
-    expect(draw()).not.toContain('data-testid="home-shop"');
-    expect(draw({ shop: "" })).not.toContain('data-testid="home-shop"');
+  it("draws the strip as a radio group, Chat and Make with Kit, the mode in use checked", () => {
+    const html = draw();
+    expect(html).toMatch(/class="ui-modes k-seg nc-strip" role="radiogroup" aria-label="What this chat is for" data-testid="nc-strip"/);
+    expect(html).toMatch(/role="radio" aria-checked="true" class="ui-mode">Chat</);
+    expect(html).toMatch(/role="radio" aria-checked="false" class="ui-mode">Make with Kit</);
+    expect(draw({ mode: "make" })).toMatch(/aria-checked="true" class="ui-mode">Make with Kit</);
+    // Kit is named as the team calls Kit
+    expect(words(draw({ kit: "Kiet" }))).toContain("Make with Kiet");
   });
 
-  it("says each mode's words and suggests the mode's four jobs", () => {
-    const chat = draw({ mode: "chat" });
-    expect(words(chat)).toContain("Manut AI chat");
-    // the suggestions' title, which also names the box (HomeBox): a question or a job, since Chat is the canvas's Chat and
-    // Team made one
-    expect(words(chat)).toContain("Ask Manut, or give the team a job");
-    expect(words(chat)).toMatch(/Reply to waiting customers Explain yesterday’s sales Draft a 12.12 post Set a routine/);
-    expect(count(chat, 'data-testid="home-chip"')).toBe(4);
-    const make = draw({ mode: "make" });
-    expect(words(make)).toContain("Manut AI make");
-    expect(words(make)).toMatch(/Ask Manut to make something Build a pre-order page Fix the stock sync Make a booking form Add PromptPay to checkout/);
-    expect(count(make, 'data-testid="home-chip"')).toBe(4);
+  it("shows no strip while the team can take only Chat", () => {
+    expect(draw({ modes: ["chat"] })).not.toContain('data-testid="nc-strip"');
+  });
+
+  it("offers three starter cards, each a button read as a starter, and draws none when there are none", () => {
+    const html = draw();
+    expect(count(html, 'data-testid="nc-starter"')).toBe(3);
+    expect(html).toMatch(/role="group" aria-label="Starters" data-testid="nc-starters"/);
+    expect(html).toContain('aria-label="Starter: Reply to waiting customers"');
+    expect(words(html)).toMatch(/Reply to waiting customers Explain yesterday’s sales Draft a 12.12 post/);
+    // the flow's Error: cards that could not be written are simply not shown, and the box stays
+    const none = draw({ starters: null });
+    expect(none).not.toContain("nc-starters");
+    expect(none).toContain('data-testid="the-box"');
+  });
+
+  it("draws three skeleton cards while the cards are written (the flow's Loading), with the box already there", () => {
+    const html = draw({ starters: "loading" });
+    expect(html).toMatch(/aria-busy="true" data-testid="nc-starters"/);
+    expect(count(html, "nc-card-skel")).toBe(3);
+    expect(html).not.toContain('data-testid="nc-starter"');
+    expect(html).toContain('data-testid="the-box"');
+  });
+
+  it("offline: a banner above the greeting says what waits, and Make with Kit is off with the reason (the flow's Offline)", () => {
+    const html = draw({ offline: true });
+    expect(html.indexOf('data-testid="nc-offline"')).toBeLessThan(html.indexOf('data-testid="nc-greeting"'));
+    expect(words(html)).toContain("You're offline. What you type waits here until you're back.");
+    const make = /<button[^>]*>Make with Kit/.exec(html)?.[0] ?? "";
+    expect(make).toContain('aria-disabled="true"');
+    expect(make).toContain('aria-describedby="nc-strip-make-why"');
+    expect(make).toContain('title="Needs a connection"');
+    expect(make).not.toContain("disabled=\"\"");
+    expect(html).toContain('<span id="nc-strip-make-why" class="k-vh">Needs a connection</span>');
+    // Chat stays as it was, and the box is still there
+    expect(/<button[^>]*>Chat<\/button>/.exec(html)?.[0]).not.toContain("aria-disabled");
+    expect(html).toContain('data-testid="the-box"');
+    expect(draw()).not.toContain("nc-offline");
+  });
+
+  it("a person whose chat is switched off sees one sentence and who to ask, and no box (the flow's No permission)", () => {
+    const html = draw({ chatOff: { owner: "Fronk" } });
+    expect(words(html)).toContain("Chat is switched off for you");
+    expect(words(html)).toContain("Ask Fronk to let you chat with the team.");
+    for (const gone of ["the-box", "nc-strip", "nc-starters"]) expect(html, gone).not.toContain(gone);
+    expect(words(draw({ chatOff: { owner: "" } }))).toContain("Ask the owner to let you chat with the team.");
+  });
+
+  it("tells a helper whose shop it is, under the greeting, and never who is working (the team is the owner's)", () => {
+    const html = draw({ helped: { name: "Ran Pa Noi", owner: "Noi" }, working: [worker()] });
+    expect(html).toMatch(/<p class="nc-for" data-testid="home-shop">Helping Noi at Ran Pa Noi<\/p>/);
+    expect(html).not.toContain('data-testid="home-working"');
+    expect(draw()).not.toContain('data-testid="home-shop"');
   });
 
   it("after a send that stayed on Home, one quiet line under the box says where it went, with Open (item 95)", () => {
     const open = vi.fn();
     const html = draw({ started: { name: "Manut", words: "Translate a message", open } });
-    // under the box, over the suggestions
+    // under the box, over the cards
     expect(html).toMatch(/<div data-testid="the-box"><\/div><p class="started mo-rise" role="status" data-testid="home-started">/);
     expect(words(html)).toContain("Sent to Manut: Translate a message Open");
     expect(html).toMatch(/<button type="button" class="lk" data-testid="home-started-open">Open<\/button>/);
     expect(draw()).not.toContain('data-testid="home-started"');
   });
 
-  it("offers only the modes it is given", () => {
-    const html = draw({ modes: ["chat"] });
-    expect(html).not.toContain('data-testid="home-mode-make"');
+  it("is the flow's Empty for a new workspace: the cards, and no Needs you, Working now or Recent work", () => {
+    const html = draw();
+    for (const gone of ["home-needs", "home-working", "home-recent", "home-idle", "home-needs-empty"]) expect(html, gone).not.toContain(gone);
   });
 
   it("leaves out what the runtime has no data or setting for: the budget, the quick links, Updates and Careful", () => {
@@ -130,17 +177,9 @@ describe("Home's ask box", () => {
     expect(html).not.toContain("planp");
     for (const w of ["Sales", "Content", "Books", "Stock", "Updates", "Careful", "Routines"]) expect(text, w).not.toContain(w);
   });
-
-  it("shows Automations with how many jobs there are, only when the runtime has them", () => {
-    expect(draw()).not.toContain('data-testid="home-automations"');
-    const html = draw({ automations: { count: 5, open: noop } });
-    expect(html).toContain('data-testid="home-automations"');
-    expect(words(html)).toMatch(/Routines 5/);
-    expect(words(draw({ automations: { count: 0, open: noop } }))).not.toMatch(/Routines 0/);
-  });
 });
 
-/** A box as the agent lists it: two models, two effort levels and Buddy's two approval levels, with the main chat's own picks. */
+/** A box as the agent lists it: two models, two effort levels and Manut's two approval levels, with the main chat's own picks. */
 const BOX: AgentBox = {
   agent: "claude",
   label: "Claude Code",
@@ -168,15 +207,22 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
   afterEach(() => {
     clearDrafts();
     getStore().dispatch({ type: "agentBox", key: "buddy", box: null });
+    getStore().dispatch({ type: "bots", bots: [] });
   });
 
-  it("is the Composer every chat draws: its field named for the mode, the + for files, and Send that waits for words", () => {
+  const team = (): Bot[] =>
+    // the lead's id stays `buddy`; the team reads its name as Manut (item 320)
+    ["buddy", "kit"].map((name) => ({ name, display_name: name === "kit" ? "Kit" : "Manut", is_default: name === "buddy", model: "", provider: "", description: "", status: "online", running: false }));
+
+  it("is the Composer every chat draws: its field named for who takes the ask, the + for files, and Send that waits for words", () => {
+    getStore().dispatch({ type: "bots", bots: team() });
     const html = drawBox();
     expect(html).toContain('data-testid="home-box"');
     const field = tagOf(html, "composer");
     expect(field).toMatch(/^<textarea/);
-    expect(field).toContain('placeholder="Ask anything or give the team a job, in Thai or English"');
-    expect(field).toContain('aria-label="Ask Manut, or give the team a job"');
+    // the flow's words (item 324): "Ask Manut anything", read as "Message Manut"
+    expect(field).toContain('placeholder="Ask Manut anything"');
+    expect(field).toContain('aria-label="Message Manut"');
     // the + is there because a message from Home takes files as a chat's does
     expect(html).toContain('data-testid="attach"');
     expect(tagOf(html, "send")).toContain('disabled=""');
@@ -187,11 +233,47 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     expect(html).not.toContain("<input type=\"text\"");
   });
 
-  it("says each mode's words in its box", () => {
-    expect(tagOf(drawBox(), "composer")).toContain('placeholder="Ask anything or give the team a job, in Thai or English"');
+  it("says each mode's words in its box, naming the member who takes the ask, and the app while nobody can", () => {
+    getStore().dispatch({ type: "bots", bots: team() });
+    expect(tagOf(drawBox(), "composer")).toContain('placeholder="Ask Manut anything"');
     const make = drawBox({ mode: "make", route: { to: "thread", bot: "kit" } });
-    expect(tagOf(make, "composer")).toContain('placeholder="What should Manut make?"');
-    expect(tagOf(make, "composer")).toContain('aria-label="Ask Manut to make something"');
+    expect(tagOf(make, "composer")).toContain('placeholder="What should Kit make?"');
+    expect(tagOf(make, "composer")).toContain('aria-label="Message Kit"');
+    getStore().dispatch({ type: "bots", bots: [] });
+    expect(tagOf(drawBox({ route: null }), "composer")).toContain('placeholder="Ask Manut AI anything"');
+  });
+
+  it("offline, still takes words and keeps them, with Send waiting and a chip that says so (item 324)", () => {
+    setDraft(HOME_BOX, "Reply to waiting customers");
+    const html = drawBox({ away: "offline" });
+    expect(html).toContain(">Reply to waiting customers</textarea>");
+    expect(tagOf(html, "composer")).not.toContain("disabled");
+    expect(tagOf(html, "send")).toContain('disabled=""');
+    expect(html).toMatch(/<span class="bx-away" role="status" data-testid="composer-away">Offline · kept as a draft<\/span>/);
+    expect(drawBox()).not.toContain("composer-away");
+  });
+
+  it("counts from 18,000 of the flow's 20,000 characters beside Send, and says the count in words with the field (item 324)", () => {
+    getStore().dispatch({ type: "bots", bots: team() });
+    setDraft(HOME_BOX, "a".repeat(17_999));
+    expect(drawBox()).not.toContain("composer-count");
+    setDraft(HOME_BOX, "ก".repeat(18_000));
+    const html = drawBox();
+    expect(html).toMatch(/<span class="bx-count" aria-hidden="true" data-testid="composer-count">18,000 \/ 20,000<\/span><span id="([^"]+)" class="vh">18,000 of 20,000 characters<\/span>/);
+    const id = /<span id="([^"]+)" class="vh">/.exec(html)![1];
+    expect(tagOf(html, "composer")).toContain(`aria-describedby="${id}"`);
+    expect(tagOf(html, "send")).not.toContain("disabled");
+    expect(html).not.toContain("composer-too-long");
+  });
+
+  it("while the connection is only being made, Send waits without a chip; an empty box has nothing to say is kept", () => {
+    setDraft(HOME_BOX, "Reply to waiting customers");
+    const connecting = drawBox({ away: "connecting" });
+    expect(tagOf(connecting, "composer")).not.toContain("disabled");
+    expect(tagOf(connecting, "send")).toContain('disabled=""');
+    expect(connecting).not.toContain("composer-away");
+    setDraft(HOME_BOX, "");
+    expect(drawBox({ away: "offline" })).not.toContain("composer-away");
   });
 
   it("holds what was typed in it as any chat's box does (kept under its own key), and Send goes once there is someone to take it", () => {
@@ -208,6 +290,36 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
   it("Send's tooltip says what it does here, and what Cmd+Enter does instead", () => {
     expect(tagOf(drawBox(), "send")).toMatch(/title="Send and open the chat \((⌘|Ctrl\+)Enter sends and stays here\)"/);
     expect(tagOf(drawBox({ after: "stay" }), "send")).toMatch(/title="Send and stay here \((⌘|Ctrl\+)Enter sends and opens the chat\)"/);
+  });
+
+  // Item 251f: Make on Connected starts a lane on this Mac, and the person is told so before they press Send.
+  const LANE = { to: "lane", mac: { agent: "claude", agentWord: "Claude Code", folder: "/Users/mali/baanmali-preorder", account: "" } } as const;
+
+  it("Send's tooltip says where a Make goes when it starts a lane on this Mac, and says nothing of Cmd+Enter, which a lane ignores", () => {
+    const send = tagOf(drawBox({ mode: "make", route: LANE }), "send");
+    expect(send).toMatch(/title="Start a lane in baanmali-preorder with Claude Code on this Mac and open it"/);
+    expect(send).not.toMatch(/Enter sends/);
+    // the lane's words win over Settings' stay, and a team's route keeps the two tooltips above
+    expect(tagOf(drawBox({ mode: "make", route: LANE, after: "stay" }), "send")).toContain("Start a lane in baanmali-preorder");
+    expect(drawBox({ mode: "make", route: { to: "thread", bot: "kit" } })).not.toContain("Start a lane");
+  });
+
+  it("offers no + and no member's controls for a lane, which starts with words alone and is no member's chat", () => {
+    getStore().dispatch({ type: "agentBox", key: "buddy", box: BOX });
+    const html = drawBox({ mode: "make", route: LANE });
+    expect(html).not.toContain('data-testid="attach"');
+    expect(html).not.toContain('data-testid="model-pill"');
+  });
+
+  it("says where a lane goes in every language, with the folder and the agent in the words", () => {
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      const send = tagOf(renderToString(createElement(HomeBox, { mode: "make", route: LANE, after: "open", onSent: noop })), "send");
+      expect(send, lang).toMatch(/title="[^"]*baanmali-preorder[^"]*Claude Code[^"]*"|title="[^"]*Claude Code[^"]*baanmali-preorder[^"]*"/);
+      expect(send, lang).not.toContain("Start a lane");
+      expect(send, lang).not.toContain("{folder}");
+    }
+    setLang("en");
   });
 
   it("is Home's own box for no chat: its key is `home`, which Drafts writes as Home", () => {
@@ -255,7 +367,7 @@ describe("Home's Needs you", () => {
     expect(count(html, 'data-testid="home-need"')).toBe(2);
     expect(text).toContain("Send a reply to a customer");
     // the exact action, as the card shows it
-    expect(html).toContain('<code class="act">Reply to Khun Mali on LINE: &quot;Your order ships tomorrow morning.&quot;</code>');
+    expect(html).toContain('<code class="act quote">Reply to Khun Mali on LINE: &quot;Your order ships tomorrow morning.&quot;</code>');
     expect(text).toContain("Which page should the post go on?");
     expect(text).toMatch(/Nam · 3m/);
     expect(text).toMatch(/Pim · now/);
@@ -285,13 +397,17 @@ describe("Home's Needs you", () => {
     expect(draw({ waiting: 1, asks: [need({ approve: noop, busy: true })] })).toMatch(/<button[^>]*disabled=""[^>]*data-testid="home-approve"/);
   });
 
-  it("says nothing waits, in the canvas's words, when no ask is open", () => {
+  it("is not drawn while no ask is open: the menu's Needs you row says so, and the new-chat screen stays a new chat (item 324)", () => {
     const html = draw();
-    const text = words(html);
-    expect(text).toContain("Needs you Nothing waiting");
-    expect(text).toContain("Nothing needs you yet");
-    expect(text).toContain("When the team wants to send, post or pay, the request waits here for your approval.");
+    expect(html).not.toContain('data-testid="home-needs"');
     expect(html).not.toContain('data-testid="home-see-all"');
+    expect(words(html)).not.toContain("Nothing needs you yet");
+  });
+
+  it("keeps an ask settled here in view, with its settled line, even once nothing else waits", () => {
+    const html = draw({ waiting: 0, asks: [need({ key: "nam:a1", settled: "Allowed once" })] });
+    expect(words(html)).toContain("Needs you Nothing waiting");
+    expect(count(html, 'data-testid="home-settled"')).toBe(1);
   });
 });
 
@@ -307,10 +423,10 @@ describe("Home's Working now", () => {
     expect(count(html, 'class="ui-av"')).toBe(2);
   });
 
-  it("says nothing is running while nobody works", () => {
-    const text = words(draw());
-    expect(text).toContain("Working now See the team");
-    expect(text).toContain("Nothing is running right now.");
+  it("is not drawn while nobody works: the menu's rows carry the working dot", () => {
+    const html = draw();
+    expect(html).not.toContain('data-testid="home-working"');
+    expect(words(html)).not.toContain("Nothing is running right now.");
   });
 });
 

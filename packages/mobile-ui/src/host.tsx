@@ -5,9 +5,12 @@
 // It holds only what the moved views use today. Item 335c adds the preferences store, and later items voice and haptics,
 // each as a field of its own when it is built.
 import type { Machines } from "@manut/machine-client";
-import { createContext, useContext, type ComponentType, type ReactNode } from "react";
+import type { VoiceEngines } from "@manut/voice";
+import { createContext, useContext, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import type { CloudTransport } from "./cloud/client";
+import type { OfflineStore } from "./offline/model";
 import type { HostSettings } from "./settings/model";
-import type { MobilePrefsStore } from "./prefsSchema";
+import { createMemoryPrefsStore, type MobilePrefsStore } from "./prefsSchema";
 import type { PinnedTab } from "./shell/model";
 
 /** What the frame hands the host's Your Mac page. */
@@ -34,6 +37,19 @@ export interface MobileHost {
    *  pairing, passkeys, camera and terminal are each the platform's. The frame shows it before any Mac is paired and on
    *  its More page. */
   YourMac: ComponentType<YourMacProps>;
+  /** The platform's voice (item 346a; Gate G6's VoiceHost): its listening and reading aloud behind @manut/voice's
+   *  interfaces, the iPhone's `manut-voice` plugin (apps/phone/src/voice.ts) or the browser's Web Speech
+   *  (`@manut/mobile-ui/voice`). None, or null, where the platform cannot listen: the views then show no microphone. The
+   *  screens that draw it are items 337 and 338. */
+  voice?: VoiceEngines | null;
+  /** The way to Manut AI's cloud (item 341c): the web's fetch on the API's origin, or the phone's `manut-api` plugin. The
+   *  frame's account card signs in and lists the workspaces through it, beside the Your Mac page. Null where there is no
+   *  cloud to reach: a build with no API, and practice, which reaches nothing. */
+  cloud?: CloudTransport | null;
+  /** The sealed offline copy (item 345): the iPhone's `manut-offline` plugin (apps/phone/src/offline.ts), which keeps
+   *  nothing until the person turns it on in Settings › Storage. None, or null, where chats live in memory only: the web at
+   *  `/app/`, practice, and a build with no plugin. Signing out clears it. */
+  offline?: OfflineStore | null;
   /** The tabs the person pinned beside Home, Manut and More, at most two (Gate G2). None by default: item 335c's store
    *  keeps them and item 339's long-press sets them. */
   pinnedTabs?: readonly PinnedTab[];
@@ -50,12 +66,20 @@ export interface MobileHost {
   onSearch?: () => void;
   /** Opens Settings (item 340), from the gear at the top right of More and the Account button in the drawer. None until 340. */
   onSettings?: () => void;
+  /** The person's own name, where the host knows it, for Home's greeting (item 337). Never guessed: left out, Home greets
+   *  without a name. The phone app knows none yet (a Mac pairing names the Mac, not the person). */
+  userName?: string;
 }
 
 const HostContext = createContext<MobileHost | null>(null);
 
+/** A host that gives no preferences store gets one in memory, made once for this provider, so every view under it (Settings in
+ *  the frame, the look the shell applies, a pin on More) reads and changes the same one. A store made per hook call would let
+ *  Settings change a store that nothing else reads. A nested provider copies the outer host, so it inherits the same store. */
 export function MobileHostProvider({ host, children }: { host: MobileHost; children: ReactNode }) {
-  return <HostContext.Provider value={host}>{children}</HostContext.Provider>;
+  const [fallback] = useState(createMemoryPrefsStore);
+  const value = useMemo(() => (host.prefs ? host : { ...host, prefs: fallback }), [host, fallback]);
+  return <HostContext.Provider value={value}>{children}</HostContext.Provider>;
 }
 
 /** The host the views run in. A view drawn with none is a mistake in the host, said at once rather than drawn half. */

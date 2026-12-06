@@ -11,13 +11,14 @@ import "../box/box.css";
 import type { SlotProps } from "../../features";
 import { getStore, useStore } from "../../state/store";
 import { ChevronDown, ModelIcon, Popover, SearchIcon } from "../../ui";
-import { Seg } from "./Seg";
+import { Modes } from "../../ui/Modes";
 import { CheckIcon } from "./CheckIcon";
 import { levelOptions, reasoningLabel } from "./levels";
 import { filterRows, modelRows, vendorsPresent, type ModelRow } from "./modelSearch";
 import { t, tx } from "../../i18n";
 import { composing } from "../../lib/ime";
 import { useBotReady } from "../connect/ready";
+import { offerModelMenu } from "../box/askModel";
 
 export const slot = "modelPicker";
 
@@ -48,6 +49,8 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
     setOpen(false);
     setNote(null);
   }, [bot.name]);
+  // the thread's "Try a faster model" (chat/box/askModel.ts) opens this list; the person picks in it as ever
+  useEffect(() => offerModelMenu(bot.name, () => setOpen(true)), [bot.name]);
   useEffect(() => {
     if (!open) return;
     setQuery("");
@@ -226,7 +229,7 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
             )}
           </div>
           <div className="mp-h mp-h2">{t("mp.reasoning")}</div>
-          <Seg
+          <Modes
             label={t("mp.reasoning")}
             value={reasoning}
             options={levelOptions(opts?.reasoning_levels)}

@@ -1,9 +1,10 @@
 import { isUnknown, mayDecide, type OptionEffect } from "@manut/approval-core";
+import type { ReactNode } from "react";
 import { langOf } from "../format";
 import { CheckIcon } from "../ui/marks";
 import { OWNER_CARD as CARD, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../ui/owner";
 import { answerable, detailOf, type Outcome } from "./asks";
-import { whoDecided, type Ask } from "./needs";
+import { whoDecided, type Ask, type NeedsRead } from "./needs";
 import type { AppStrings } from "./strings";
 
 /// One request on the owner's phone, as the phone board draws one: who asks and where, what approving does in one sentence,
@@ -14,7 +15,7 @@ import type { AppStrings } from "./strings";
 export type Tone = "ok" | "info" | "warn" | "err";
 
 /// The words a request shows: its tag, what approving it does, and its exact words with what they are.
-function askParts(s: AppStrings, ask: Ask): { tag: string; consequence: string; label: string | null; words: string } {
+export function askParts(s: AppStrings, ask: Ask): { tag: string; consequence: string; label: string | null; words: string } {
   const request = ask.approval.record.request;
   const kind = isUnknown(request.kind) ? request.kind.raw : request.kind;
   const detail = detailOf(request);
@@ -92,6 +93,7 @@ export function AskCard({
   waiting = false,
   onAnswer,
   now = Date.now(),
+  extra = null,
 }: {
   s: AppStrings;
   ask: Ask;
@@ -104,6 +106,9 @@ export function AskCard({
   waiting?: boolean;
   onAnswer: (effect: OptionEffect) => void;
   now?: number;
+  /// What the card's place adds under its words, inside the card: the Manut tab's Pass on for a helper (item 342). It never
+  /// answers the request.
+  extra?: ReactNode;
 }) {
   const request = ask.approval.record.request;
   const kind = isUnknown(request.kind) ? request.kind.raw : request.kind;
@@ -201,11 +206,36 @@ export function AskCard({
           </button>
         </div>
       )}
+      {!settled && extra}
       {!settled && request.expiresAt !== undefined && (
         <p className="hint" style={{ margin: 0 }}>
           {s.expiresHint(whenText(s, new Date(request.expiresAt).toISOString(), now))}
         </p>
       )}
     </article>
+  );
+}
+
+/// What a read of the shops' requests could not bring, said above them: a shop that could not be read just now or that the
+/// person has left, and entries nothing could show. Needs you and the Manut tab say it the same way, so a request that is
+/// missing from the list is never mistaken for one that does not exist.
+export function NeedsNotices({ s, needs }: { s: AppStrings; needs: Extract<NeedsRead, { ok: true }> }) {
+  return (
+    <>
+      {needs.problems.map((problem) => (
+        <div key={problem.shop.id} className={`banner ${problem.why === "left" ? "err" : "warn"}`} role="status">
+          <span className="grow">
+            {problem.why === "left"
+              ? s.shopLeft(problem.shop.name, problem.left.why, problem.left.at === null ? null : whenText(s, new Date(problem.left.at).toISOString()))
+              : s.shopUnreadable(problem.shop.name)}
+          </span>
+        </div>
+      ))}
+      {needs.unreadable > 0 && (
+        <p className="hint" style={{ margin: 0 }}>
+          {s.unreadable(needs.unreadable)}
+        </p>
+      )}
+    </>
   );
 }

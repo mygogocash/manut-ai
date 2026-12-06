@@ -44,12 +44,12 @@ test.describe("on a fresh install, which runs Practice", () => {
     await expect(page.getByTestId("dev-email")).toHaveCount(0);
     await expect(first).not.toContainText("Signing in comes later");
 
-    // Practice's button goes on to Your shop, and stays where it was: the one button, inside Practice's card
+    // Practice's button goes on to the name, and stays where it was: the one button, inside Practice's card
     await expect(practiceCard(page).getByTestId("frun-continue")).toHaveText("Continue on this computer");
     await expect(page.getByTestId("frun-continue")).toHaveCount(1);
     await expect(practiceCard(page)).toContainText("Everything you set up here stays on this computer.");
     await practiceCard(page).getByTestId("frun-continue").click();
-    await expect(first).toHaveAttribute("data-screen", "shop");
+    await expect(first).toHaveAttribute("data-screen", "name");
     expect(requests).toEqual([]);
   });
 
@@ -158,7 +158,7 @@ test.describe("where the app runs Connected, over an API that has signing in by 
 
       // not signed in, the person can still set the shop up and sign in later, in Settings › General
       await connectedCard(page).getByTestId("frun-continue").click();
-      await expect(page.getByTestId("first-run")).toHaveAttribute("data-screen", "shop");
+      await expect(page.getByTestId("first-run")).toHaveAttribute("data-screen", "name");
     });
 
     for (const [name, scheme, width] of [["light", "light", 1280], ["dark", "dark", 1280], ["narrow", "light", 900]] as const) {

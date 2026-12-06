@@ -27,6 +27,8 @@ export function redoWords(code: string, blank = false): string | null {
       return t("job.redo.paused");
     case "member_off":
       return t("job.redo.memberOff");
+    case "member_paused":
+      return t("job.redo.memberPaused");
     case "invalid_note":
       return blank ? t("job.redo.blank") : t("job.redo.long", { max: MAX_REDO_NOTE });
     case "consent_required":

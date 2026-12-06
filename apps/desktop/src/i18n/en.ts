@@ -8,6 +8,7 @@ import { acpreg } from "./en/acpreg";
 import { act } from "./en/act";
 import { addm } from "./en/addm";
 import { ag } from "./en/ag";
+import { ans } from "./en/ans";
 import { art } from "./en/art";
 import { ashare } from "./en/ashare";
 import { ask } from "./en/ask";
@@ -15,12 +16,14 @@ import { att } from "./en/att";
 import { auto } from "./en/auto";
 import { aw } from "./en/aw";
 import { awake } from "./en/awake";
+import { bai } from "./en/bai";
 import { bb } from "./en/bb";
 import { bot } from "./en/bot";
 import { box } from "./en/box";
 import { brief } from "./en/brief";
 import { bub } from "./en/bub";
 import { buddy } from "./en/buddy";
+import { canvas } from "./en/canvas";
 import { card } from "./en/card";
 import { carry } from "./en/carry";
 import { chat } from "./en/chat";
@@ -52,6 +55,7 @@ import { find } from "./en/find";
 import { gate } from "./en/gate";
 import { gathered } from "./en/gathered";
 import { google } from "./en/google";
+import { gpt } from "./en/gpt";
 import { graph } from "./en/graph";
 import { harness } from "./en/harness";
 import { head } from "./en/head";
@@ -87,8 +91,10 @@ import { mention } from "./en/mention";
 import { menu } from "./en/menu";
 import { mode } from "./en/mode";
 import { move } from "./en/move";
+import { mfeed } from "./en/mfeed";
 import { mp } from "./en/mp";
 import { nav } from "./en/nav";
+import { nc } from "./en/nc";
 import { needs } from "./en/needs";
 import { nextstep } from "./en/nextstep";
 import { note } from "./en/note";
@@ -144,6 +150,7 @@ import { several } from "./en/several";
 import { shops } from "./en/shops";
 import { side } from "./en/side";
 import { signin } from "./en/signin";
+import { signup } from "./en/signup";
 import { sims } from "./en/sims";
 import { skills } from "./en/skills";
 import { skl } from "./en/skl";
@@ -185,6 +192,7 @@ import { voice } from "./en/voice";
 import { watch } from "./en/watch";
 import { wf } from "./en/wf";
 import { wfform } from "./en/wfform";
+import { wfstep } from "./en/wfstep";
 import { win } from "./en/win";
 import { worktrees } from "./en/worktrees";
 import { zone } from "./en/zone";
@@ -197,6 +205,7 @@ export const en = {
   ...act,
   ...addm,
   ...ag,
+  ...ans,
   ...art,
   ...ashare,
   ...ask,
@@ -204,12 +213,14 @@ export const en = {
   ...auto,
   ...aw,
   ...awake,
+  ...bai,
   ...bb,
   ...bot,
   ...box,
   ...brief,
   ...bub,
   ...buddy,
+  ...canvas,
   ...card,
   ...carry,
   ...chat,
@@ -241,6 +252,7 @@ export const en = {
   ...gate,
   ...gathered,
   ...google,
+  ...gpt,
   ...graph,
   ...harness,
   ...head,
@@ -276,8 +288,10 @@ export const en = {
   ...menu,
   ...mode,
   ...move,
+  ...mfeed,
   ...mp,
   ...nav,
+  ...nc,
   ...needs,
   ...nextstep,
   ...note,
@@ -333,6 +347,7 @@ export const en = {
   ...shops,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,
@@ -374,6 +389,7 @@ export const en = {
   ...watch,
   ...wf,
   ...wfform,
+  ...wfstep,
   ...win,
   ...worktrees,
   ...zone,

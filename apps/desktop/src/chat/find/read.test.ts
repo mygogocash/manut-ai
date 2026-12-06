@@ -22,7 +22,7 @@ function chat(steps: Kid[] = []) {
   return el(
     "div",
     { class: "thread" },
-    el("div", { class: "tl-anchor", "data-find-skip": "" }, el("button", {}, "Jump to bottom")),
+    el("div", { class: "tl-anchor", "data-find-skip": "" }, el("button", {}, "Jump to latest")),
     row("u1", "user", el("div", { class: "msg u" }, el("div", { class: "b" }, "Why is the total wrong?"))),
     row(
       "t1",

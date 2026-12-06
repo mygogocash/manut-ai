@@ -186,6 +186,66 @@
   font-size: var(--fs-15);
 }
 
+/* The cloud account card (item 341c): its forms stack as the card does, and each workspace is a name over its role. */
+.pf-cloud-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pf-cloud-sub {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--mut);
+}
+.pf-cloud-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pf-cloud-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pf-cloud-name {
+  font-weight: 600;
+}
+
+/* Settings › Storage (item 345): the switch, the size and Clear, then the copy read-only, a list of words with no control
+   but Close. */
+.pf-offline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pf-offline-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pf-offline-list,
+.pf-offline-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pf-offline-list > li,
+.pf-offline-messages > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pf-offline-messages {
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+
 /* Manut's page: the greeting, then what is waiting, then the latest chats. */
 .pf-hello {
   display: flex;
@@ -339,7 +399,9 @@
   gap: 8px;
   padding: 8px var(--pf-r) calc(8px + var(--pf-safe-b)) var(--pf-l);
 }
-.pf-foot > * {
+/* The live region a screen reader hears (`.k-vh`) keeps the kit's one-pixel box: stretched to the foot's width it pushed the
+   page 16px wider than the screen (item 338). */
+.pf-foot > :not(.k-vh) {
   width: 100%;
   max-width: 720px;
   margin-right: auto;

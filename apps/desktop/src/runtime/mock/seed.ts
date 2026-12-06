@@ -32,8 +32,10 @@ export const BOT_SEED: readonly BotSeed[] = [
 export const PROVIDERS: readonly ModelProvider[] = [{ slug: DEMO_PROVIDER, name: "Demo runtime", models: ["demo-standard", "demo-careful"] }];
 export const REASONING_LEVELS: readonly string[] = ["none", "low", "medium", "high"];
 
-/** [role, text, seconds ago]. Kept short: the point is that a chat opens with something in it. */
-export type HistorySeed = readonly ["user" | "assistant", string, number];
+/** [role, text, seconds ago], and for an answer about one of the team's jobs the job it is about (item 325): its card opens the
+ *  job's steps, or with `draft` the draft it wrote, in the canvas beside the chat. Kept short: the point is that a chat opens
+ *  with something in it. */
+export type HistorySeed = readonly ["user" | "assistant", string, number, { id: string; draft: boolean }?];
 
 export const HISTORY_SEED: Readonly<Record<string, readonly HistorySeed[]>> = {
   // Buddy's welcome is in the person's language and says how Buddy answers (`buddy.hello`, host.ts): Buddy answers
@@ -41,9 +43,11 @@ export const HISTORY_SEED: Readonly<Record<string, readonly HistorySeed[]>> = {
   buddy: [],
   nam: [
     ["user", "Did anyone ask about delivery today?", 2 * 3600],
-    ["assistant", "Three customers did. I drafted a reply for each and I am waiting for you before anything is sent.", 2 * 3600 - 30],
+    ["assistant", "Three customers did. I drafted a reply for each and I am waiting for you before anything is sent.", 2 * 3600 - 30, { id: "weekend-replies", draft: false }],
   ],
   pim: [
+    ["user", "Write a teaser for the 12.12 sale on Instagram.", 18 * 3600 + 60],
+    ["assistant", "I wrote the 12.12 teaser. Nothing is posted until you approve it in Needs you.", 18 * 3600, { id: "teaser-post", draft: true }],
     ["user", "Draft a post for the weekend sale.", 5 * 3600],
     ["assistant", "Here is a first draft:\n\n> New arrivals this weekend. Come by on Saturday for the first look.\n\nI will not post it until you say so.", 5 * 3600 - 40],
   ],
@@ -60,11 +64,13 @@ export const SKILL_SEED: readonly Skill[] = [
 
 /** The composer's `/` menu: the demo runtime's own scripted turns, so they can be found without reading this file. */
 export const COMMAND_SEED: readonly SlashCommand[] = [
-  { name: "approve", description: "Demo: the team asks before it sends something", hint: "", kind: "command", prefix: "/" },
-  { name: "clarify", description: "Demo: the team asks one question", hint: "", kind: "command", prefix: "/" },
-  { name: "interview", description: "Demo: the team asks several questions at once", hint: "", kind: "command", prefix: "/" },
-  { name: "delegate", description: "Demo: two helpers work side by side", hint: "[fail]", kind: "command", prefix: "/" },
-  { name: "shops", description: "Demo: requests from both of your shops wait in Needs you", hint: "", kind: "command", prefix: "/" },
+  // No "Demo:" lead and no "[fail]" hint (item 306): a person sees this menu in Practice, so each row reads as a plain command.
+  // `/delegate fail` still makes the second helper fail (host.ts); only the menu stopped advertising it.
+  { name: "approve", description: "The team asks before it sends something", hint: "", kind: "command", prefix: "/" },
+  { name: "clarify", description: "The team asks one question", hint: "", kind: "command", prefix: "/" },
+  { name: "interview", description: "The team asks several questions at once", hint: "", kind: "command", prefix: "/" },
+  { name: "delegate", description: "Two helpers work side by side", hint: "", kind: "command", prefix: "/" },
+  { name: "shops", description: "Requests from both of your shops wait in Needs you", hint: "", kind: "command", prefix: "/" },
 ];
 
 /** What the scripted approval asks for: an outward-facing action, named exactly, as every real one will be. */
@@ -118,6 +124,8 @@ export interface JobSeed {
   costSatang: number;
   tookSeconds: number | null;
   trace: readonly TraceStep[];
+  /** the words the member wrote for the owner to read, when the job drafted something (`Job.draft`) */
+  draft?: string;
 }
 
 const step = (tool: string, found: string, ms: number, more: Partial<Omit<TraceStep, "tool" | "found" | "ms">> = {}): TraceStep => ({
@@ -231,6 +239,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     costSatang: 28,
     tookSeconds: 11,
     trace: [step("draft_post", "demo-standard, 588 tokens", 11_000, { costSatang: 28, tokens: 588 })],
+    draft: "12.12 is almost here. Our New Year gift sets are back, and you can pre-order from today.",
   },
   {
     id: "order-status",

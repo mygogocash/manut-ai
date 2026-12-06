@@ -572,6 +572,28 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
         body: { shop: input.shop, optionId: input.optionId, seenRevision: input.seenRevision },
         web: true,
       })),
+    webPassOn: (input) =>
+      answerOf(send({
+        method: "POST",
+        path: `/v1/web/approvals/${encodeURIComponent(input.requestId)}/pass-on`,
+        body: { shop: input.shop, note: input.note },
+        web: true,
+      })),
+    webCompanion: (shop) => answerOf(send({ method: "GET", path: "/v1/web/chat/companion", query: { shop }, web: true })),
+    webChatThread: (shop, id, page) =>
+      answerOf(send({
+        method: "GET",
+        path: `/v1/web/chat/threads/${encodeURIComponent(id)}`,
+        // Only the keys the route allows, each once; the route refuses any other.
+        query: {
+          shop,
+          ...(page?.before === undefined ? {} : { before: page.before }),
+          ...(page?.limit === undefined ? {} : { limit: String(page.limit) }),
+        },
+        web: true,
+      })),
+    webCompanionSend: (input) =>
+      answerOf(send({ method: "POST", path: "/v1/web/chat/messages", body: { shop: input.shop, text: input.text, thread: "companion" }, web: true })),
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
     },

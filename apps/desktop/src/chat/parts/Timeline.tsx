@@ -1,10 +1,13 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
-import { answerSlot, answerSoFar, askOpen, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
+import { answerSlot, answerSoFar, askOpen, getStore, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
+import { getDraft } from "../../app/drafts";
+import { editBack } from "../../state/queue";
 import { slots } from "../../features";
 import { dayLabel, hhmm, sameDay } from "../../app/time";
 import { Bubble } from "./Bubble";
+import { Greeting } from "./Greeting";
 import type { QueueChoice, QueueOffReasons } from "./QueueMark";
 import type { MessageItem } from "../../state/store";
 
@@ -15,6 +18,12 @@ export interface SessionQueue {
   pick(id: string, c: QueueChoice): void;
 }
 import { quoteFor } from "./answers";
+import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
+import { TurnEndLine } from "./TurnEndLine";
+import { endWords, hearEnds, replayTarget, startHeard, turnEnds } from "./turnEnd";
+import { silentSince } from "./slow";
+import { askModelMenu, useModelMenuOffered } from "../box/askModel";
+import { takeJump } from "./jump";
 import { SystemDetail } from "./SystemDetail";
 import { ErrorBoundary } from "../../ui/ErrorBoundary";
 import { capsuleOf } from "../../ui/capsule";
@@ -57,6 +66,8 @@ export function Timeline({
   bot,
   face,
   onEditLast,
+  onRegenerate,
+  onStop,
   connectionNotice = true,
   queue,
   emptyHint,
@@ -67,6 +78,11 @@ export function Timeline({
   bot: Bot;
   face?: ReactNode;
   onEditLast?: () => void;
+  /** Sends the words of the person's last message again (regenerate.ts); the last answer carries Regenerate when it is given. The very
+   *  function that sends a typed message, so an approval it leads to is asked as ever. */
+  onRegenerate?: (text: string) => void;
+  /** Stops the turn: the last answer's control is Stop while one runs. */
+  onStop?: () => void;
   connectionNotice?: boolean;
   queue?: SessionQueue;
   /** what an empty chat says instead of "Say hi to <bot>" (a new thread asks what it is about): one line, not two */
@@ -88,6 +104,8 @@ export function Timeline({
   // the answer being written, in whole lines: never word by word, never the commentary beside a tool call
   const writing = chat?.turn ? answerSoFar(chat.turn) : "";
   const typing = awaitingFirstToken(chat) || (answersOnSend && answeringOnSend(chat));
+  // the typing bubble's "Try a faster model" (after a minute of silence) opens the box's own model menu, when this chat's box has one
+  const modelMenu = useModelMenuOffered(bot.name);
   // rows that arrived while this chat was open Rise once; the answer that was already on screen as it streamed, an
   // error and a note do not (docs/motion.md)
   const wasWriting = useRef(false);
@@ -111,11 +129,43 @@ export function Timeline({
   const lastBot = useRef<string | null>(null);
   // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind)
   const lastUser = onEditLast ? [...items].reverse().find((i) => i.kind === "user") : undefined;
+  // the answer that carries Regenerate, or Try again when it was cut short (regenerate.ts); not one whose turn was lost from view
+  const regen = onRegenerate ? replayTarget(items) : null;
+  // the chat's last answer: its row of Copy, Regenerate and the cost stays shown (item 324), the cost only under an answer to
+  // something the person sent (answered.ts)
+  const { id: lastAnswer, cost: costShown } = lastAnswerOf(items);
+  // the turns that ended stopped or failed, each with the line that goes after its last row (turnEnd.ts)
+  const ends = useMemo(() => turnEnds(items), [items]);
+  // a member's chat can say "Nothing was sent"; a coding chat's agent has modes that never ask, so its line says only what the asks show
+  const member = !bot.name.startsWith("agent:");
+  // A screen reader hears once that the member answered, when the turn is over (answered.ts). A runtime that answers on send
+  // has no turn while its answer is on its way, so its typing counts as the member working. Words kept from a turn that was stopped
+  // or failed are no answer: the line after them is what is said then.
+  const working = !!chat?.turn || typing;
+  const sayable = lastAnswerOf(items.filter((i) => !(i.kind === "assistant" && i.partial))).id;
+  const watch = useRef(startWatch(bot.name, sayable, working));
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    const next = watchAnswers(watch.current, bot.name, sayable, working);
+    watch.current = next.watch;
+    if (next.say === "answered") setSaid(t("ans.answered", { name: bot.display_name }));
+    else if (next.say === "quiet") setSaid("");
+  }, [bot.name, bot.display_name, sayable, working]);
+  // a turn that ends stopped or failed while the person is here is said once, politely, in the same region: what the line says. A
+  // turn already ended when the chat opened is history and is never said, and neither is one in the history that arrives after it
+  // opened (`chat.loaded`): the endings there when it arrives are marked as heard, not said, and nothing is said while it is read.
+  const loaded = !!chat?.loaded;
+  const heard = useRef(startHeard(bot.name, loaded, ends));
+  useEffect(() => {
+    const next = hearEnds(heard.current, bot.name, loaded, ends);
+    heard.current = next.heard;
+    for (const end of next.say) setSaid(endWords(end, member));
+  }, [bot.name, ends, member, loaded]);
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
   const lastSent = [...items].reverse().find((i) => i.kind === "user" && (!i.held || i.autoSteer) && !i.error && !i.steerUnknown)?.id;
-  // the way back: the Jump to bottom pill and the pinned own message (TimelineJump.tsx)
+  // the way back: the Jump to latest pill and the pinned own message (TimelineJump.tsx)
   const nav = useTimelineNav(ref, items, bot.name, pinned);
   const { measure } = nav;
   const keptFiles =
@@ -176,6 +226,21 @@ export function Timeline({
     window.setTimeout(() => el.classList.remove("lit"), 1400);
   }, []);
 
+  // History opened this chat at a message (item 302, jump.ts): bring that row into view and light it, once its row is drawn. The view
+  // is unpinned from the bottom first, or the next arrival would take it back down.
+  useEffect(() => {
+    const id = takeJump(bot.name, (m) => !!ref.current?.querySelector(`[data-row="${CSS.escape(m)}"]`));
+    if (!id) return;
+    const el = ref.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`);
+    if (!el) return;
+    pinned.current = false;
+    el.scrollIntoView({ block: "center" });
+    el.classList.remove("lit");
+    void el.offsetWidth;
+    el.classList.add("lit");
+    window.setTimeout(() => el.classList.remove("lit"), 1400);
+  }, [bot.name, items]);
+
   const render = (it: TimelineItem, prev?: TimelineItem, at = -1): ReactNode => {
     switch (it.kind) {
       case "user": {
@@ -188,7 +253,10 @@ export function Timeline({
             onQueue={off ? (queue ? (c: QueueChoice) => queue.pick(it.id, c) : queuePick(it.id)) : undefined}
             queueBusy={it.held && chat?.steering === it.id}
             queueOff={off ?? undefined}
+            queuedFor={bot.display_name}
             last={it.id === lastSent}
+            // Didn't send · Try again (item 324): the words back in this chat's box, in front of anything typed since
+            onRetry={it.error && it.text.trim() ? () => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: editBack(it.text, getDraft(bot.name)) }) : undefined}
           />
         );
       }
@@ -199,11 +267,11 @@ export function Timeline({
           return (
             <>
               <WatchLine name={it.watch.name} ts={it.watch.ts} text={it.text} />
-              <Bubble item={it} bot={bot.name} face faceEl={face} drawingsBy={bot.display_name} />
+              <Bubble item={it} bot={bot.name} face faceEl={face} drawingsBy={bot.display_name} who={bot.display_name} last={it.id === lastAnswer} cost={it.id === lastAnswer && costShown} />
             </>
           );
         // a finished answer's html and svg blocks offer a drawing by this chat's member or agent (src/chat/drawing/)
-        return <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} />;
+        return <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} who={bot.display_name} last={it.id === lastAnswer} cost={it.id === lastAnswer && costShown} onRegenerate={regen?.answer === it.id ? () => onRegenerate?.(regen.text) : undefined} onStop={regen?.answer === it.id && chat?.turn ? onStop : undefined} />;
       case "activity": {
         const C = slots.activity ?? ActivityFallback;
         return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} waiting={waits && chat?.turn?.id === it.turn.id} />;
@@ -260,6 +328,7 @@ export function Timeline({
         item={{ kind: "assistant", text: writing }}
         streaming
         bot={bot.name}
+        who={bot.display_name}
         face={!botSpoke(slotId ? items[items.findIndex((i) => i.id === slotId) - 1] : items[items.length - 1])}
         faceEl={face}
         live={faceRow === "streaming"}
@@ -276,7 +345,15 @@ export function Timeline({
   const aboveLine = !!liveId && items.some((i) => i.kind === "activity" && i.id === liveId);
   const typingRow = typing ? (
     <div className={`row row-assistant row-typing${aboveLine ? " above-line" : ""}`} data-kind="typing">
-      <TypingRow bot={bot.name} name={bot.display_name} face={face} capsule={capsuleOf(chat?.turn) ?? "thinking"} />
+      <TypingRow
+        bot={bot.name}
+        name={bot.display_name}
+        face={face}
+        capsule={capsuleOf(chat?.turn) ?? "thinking"}
+        since={silentSince(chat)}
+        onStop={onStop}
+        onFaster={modelMenu ? () => void askModelMenu(bot.name) : undefined}
+      />
     </div>
   ) : null;
 
@@ -331,11 +408,19 @@ export function Timeline({
           {t("tl.noModel", { bot: bot.display_name })}
         </div>
       )}
-      {chat?.loaded && !chat.openError && items.length === 0 && (emptyHint ?? <div className="day">{t("tl.sayHi", { bot: bot.display_name })}</div>)}
+      {chat?.loaded && !chat.openError && items.length === 0 && (emptyHint ?? <Greeting bot={bot} />)}
       {items.map((it, i) => {
+        // how the turn that ended on this row ended, when it was stopped or failed: its line goes after the row, and stays when the
+        // row itself is not drawn
+        const end = ends.get(it.id);
+        const endLine = end && (
+          <div className="row row-turnend" data-kind="turnend" data-row={`${it.id}-end`}>
+            <TurnEndLine end={end} member={member} onRetry={end.retry !== undefined && onRegenerate ? () => onRegenerate(end.retry as string) : undefined} />
+          </div>
+        );
         // the live activity line with nothing to say yet: the typing bubble below stands in for it
-        if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return null;
-        if (hideOpenAsks && (it.kind === "approval" || it.kind === "clarify") && askOpen(chat?.items ?? [], it)) return null;
+        if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
+        if (hideOpenAsks && (it.kind === "approval" || it.kind === "clarify") && askOpen(chat?.items ?? [], it)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
         const label = divider(items[i - 1], it);
         // the live activity line holds the face between the typing bubble and the answer, and keeps the typing
         // bubble's height until the turn ends, so neither hand-over moves it
@@ -355,6 +440,7 @@ export function Timeline({
                 {render(it, label ? undefined : items[i - 1], i)}
               </ErrorBoundary>
             </div>
+            {endLine}
           </Fragment>
         );
       })}
@@ -365,6 +451,10 @@ export function Timeline({
     {/* ⌘F in this chat (src/chat/find): a bar at the column's top right while it is open. Looking at a match is the person's own
         move off the bottom, so the column stops following new messages until they scroll back down. */}
     <ChatFind chat={bot.name} scroller={ref} hold={() => void (pinned.current = false)} />
+    {/* the finished answer, said politely and once (the flow's "Manut answered"); outside the column, so it never scrolls */}
+    <div className="vh" role="status" data-testid="answer-said">
+      {said}
+    </div>
     </>
   );
 }

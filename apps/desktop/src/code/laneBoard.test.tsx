@@ -79,7 +79,8 @@ describe("the lane Board", () => {
       setLang(lang);
       const html = draw([], { removed: <div data-testid="kept-stand-in">kit/old</div> });
       for (const group of boardColumns([])) expect(html).toContain(t(`lane.column.${group.column}`));
-      expect(html.match(/No lanes here\./g)).toHaveLength(6);
+      // Item 282 translated the empty line, so it is read from the language's own dictionary, not matched in English.
+      expect(html.split(t("lane.board.empty")).length - 1).toBe(6);
       expect(html.indexOf('data-testid="lane-column-removed"')).toBeLessThan(html.indexOf('data-testid="kept-stand-in"'));
     }
   });

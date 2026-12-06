@@ -17,9 +17,13 @@ export function useMachines(backend: MacBackend | null): Machines | null {
     const made = new Machines(backend);
     setMachines(made);
     const off = made.subscribe(() => redraw((n) => n + 1));
-    void made.start();
     const visible = () => made.setVisible(document.visibilityState !== "hidden");
     const online = () => made.setOnline(true), offline = () => made.setOnline(false);
+    // The list starts true and true and hears only later changes, so a phone that opens in the background or offline is
+    // told first, and no Mac connects as if it were in view while it waits for an event that may never come.
+    visible();
+    made.setOnline(navigator.onLine);
+    void made.start();
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("online", online); window.addEventListener("offline", offline);
     return () => { off(); made.dispose(); document.removeEventListener("visibilitychange", visible); window.removeEventListener("online", online); window.removeEventListener("offline", offline); };

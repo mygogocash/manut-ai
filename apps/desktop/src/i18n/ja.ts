@@ -7,6 +7,7 @@ import { acpreg } from "./ja/acpreg";
 import { act } from "./ja/act";
 import { addm } from "./ja/addm";
 import { ag } from "./ja/ag";
+import { ans } from "./ja/ans";
 import { art } from "./ja/art";
 import { ashare } from "./ja/ashare";
 import { ask } from "./ja/ask";
@@ -14,12 +15,14 @@ import { att } from "./ja/att";
 import { auto } from "./ja/auto";
 import { aw } from "./ja/aw";
 import { awake } from "./ja/awake";
+import { bai } from "./ja/bai";
 import { bb } from "./ja/bb";
 import { bot } from "./ja/bot";
 import { box } from "./ja/box";
 import { brief } from "./ja/brief";
 import { bub } from "./ja/bub";
 import { buddy } from "./ja/buddy";
+import { canvas } from "./ja/canvas";
 import { card } from "./ja/card";
 import { carry } from "./ja/carry";
 import { chat } from "./ja/chat";
@@ -51,6 +54,7 @@ import { find } from "./ja/find";
 import { gate } from "./ja/gate";
 import { gathered } from "./ja/gathered";
 import { google } from "./ja/google";
+import { gpt } from "./ja/gpt";
 import { graph } from "./ja/graph";
 import { harness } from "./ja/harness";
 import { head } from "./ja/head";
@@ -86,8 +90,10 @@ import { mention } from "./ja/mention";
 import { menu } from "./ja/menu";
 import { mode } from "./ja/mode";
 import { move } from "./ja/move";
+import { mfeed } from "./ja/mfeed";
 import { mp } from "./ja/mp";
 import { nav } from "./ja/nav";
+import { nc } from "./ja/nc";
 import { needs } from "./ja/needs";
 import { nextstep } from "./ja/nextstep";
 import { note } from "./ja/note";
@@ -143,6 +149,7 @@ import { several } from "./ja/several";
 import { shops } from "./ja/shops";
 import { side } from "./ja/side";
 import { signin } from "./ja/signin";
+import { signup } from "./ja/signup";
 import { sims } from "./ja/sims";
 import { skills } from "./ja/skills";
 import { skl } from "./ja/skl";
@@ -184,6 +191,7 @@ import { voice } from "./ja/voice";
 import { watch } from "./ja/watch";
 import { wf } from "./ja/wf";
 import { wfform } from "./ja/wfform";
+import { wfstep } from "./ja/wfstep";
 import { win } from "./ja/win";
 import { worktrees } from "./ja/worktrees";
 import { zone } from "./ja/zone";
@@ -196,6 +204,7 @@ export const ja: Record<Key, string> = {
   ...act,
   ...addm,
   ...ag,
+  ...ans,
   ...art,
   ...ashare,
   ...ask,
@@ -203,12 +212,14 @@ export const ja: Record<Key, string> = {
   ...auto,
   ...aw,
   ...awake,
+  ...bai,
   ...bb,
   ...bot,
   ...box,
   ...brief,
   ...bub,
   ...buddy,
+  ...canvas,
   ...card,
   ...carry,
   ...chat,
@@ -240,6 +251,7 @@ export const ja: Record<Key, string> = {
   ...gate,
   ...gathered,
   ...google,
+  ...gpt,
   ...graph,
   ...harness,
   ...head,
@@ -275,8 +287,10 @@ export const ja: Record<Key, string> = {
   ...menu,
   ...mode,
   ...move,
+  ...mfeed,
   ...mp,
   ...nav,
+  ...nc,
   ...needs,
   ...nextstep,
   ...note,
@@ -332,6 +346,7 @@ export const ja: Record<Key, string> = {
   ...shops,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,
@@ -373,6 +388,7 @@ export const ja: Record<Key, string> = {
   ...watch,
   ...wf,
   ...wfform,
+  ...wfstep,
   ...win,
   ...worktrees,
   ...zone,

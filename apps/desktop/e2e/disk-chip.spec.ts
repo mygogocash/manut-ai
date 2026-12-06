@@ -5,9 +5,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatOpen } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 // The mock bridge keeps a question another spec file left open, and every note the page sends is counted here, so each
 // test starts from a clean bridge: CI's shards put spec files side by side by their time, and on 26 Nov 2026 this file
