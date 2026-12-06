@@ -218,7 +218,7 @@ describe("the phone's transport", () => {
 
   it("says failed when the jar could not be emptied, or a transport throws", async () => {
     const stuck: CloudTransport = { send: async () => ({ status: 200, body: {} }), forget: async () => false };
-    expect(await cloudClient(stuck).signOut()).toEqual({ ok: false, refusal: { kind: "failed" } });
+    expect(await cloudClient(stuck).signOut()).toEqual({ ok: false, refusal: { kind: "failed", sessionEnded: true } });
     const thrown: CloudTransport = { send: () => Promise.reject(new Error("boom at https://x")), forget: () => Promise.reject(new Error("x")) };
     expect(await cloudClient(thrown).workspaces()).toEqual({ ok: false, refusal: { kind: "failed" } });
   });

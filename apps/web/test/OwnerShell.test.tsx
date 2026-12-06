@@ -33,6 +33,15 @@ describe("the switch", () => {
     expect(shellViewOf("#needs")).toBe("needs");
     expect(shellViewOf("#pair=AQID")).toBe("mac");
   });
+
+  it("draws Needs you and Workspaces as Home when signed out, where the sign-in is, and nothing else", () => {
+    expect(shellViewOf("#shops", false)).toBe("today");
+    expect(shellViewOf("#needs", false)).toBe("today");
+    expect(shellViewOf("#chat", false)).toBe("chat");
+    expect(shellViewOf("#mac", false)).toBe("mac");
+    expect(shellViewOf("#more", false)).toBe("more");
+    expect(shellViewOf("#shops", true)).toBe("shops");
+  });
 });
 
 describe("the shell's places", () => {
