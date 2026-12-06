@@ -207,6 +207,10 @@ export interface Actions {
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
   /** Manut's update feed (item 333a): a page of the posts of the shop the switcher shows, newest first, older than `before`. */
   updatesList(before?: string): Promise<OpMap["updates.list"]["result"]>;
+  /** Manut's daily summary switch (item 333b), the owner's alone: `summary` is null for a helper. */
+  updatesSummary(): Promise<OpMap["updates.summary"]["result"]>;
+  /** The owner turns the daily summary on or off, or moves its hour. */
+  updatesSetSummary(p: OpMap["updates.setSummary"]["params"]): Promise<OpMap["updates.setSummary"]["result"]>;
   /** Opens Manut's updates (pages/UpdatesPage.tsx), which returns to where it was opened from. */
   openUpdates(): void;
   artifactsPublish(ask: string): Promise<OpMap["artifacts.publish"]["result"]>;
@@ -1519,6 +1523,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
     updatesList: (before) => bridge.request("updates.list", before === undefined ? {} : { before }),
+    updatesSummary: () => bridge.request("updates.summary", {}),
+    updatesSetSummary: (p) => bridge.request("updates.setSummary", p),
     openUpdates: () => dispatch({ type: "ui.updates" }),
     artifactsPublish: (ask) => bridge.request("artifacts.publish", { ask }),
     artifactsPublishSkills: (ask) => bridge.request("artifacts.publishSkills", { ask }),

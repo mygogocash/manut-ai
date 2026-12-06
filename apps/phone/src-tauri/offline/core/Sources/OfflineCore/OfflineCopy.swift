@@ -204,6 +204,10 @@ public final class OfflineCopy {
   }
 
   private func forget() throws {
+    // Whose copy it is goes first, before anything that can fail: `read` treats a file kept for no one as unreadable and
+    // never opens it, and the scope is persisted, so a removal or a key wipe that fails (or an app restart after it) can
+    // never leave the signed-out person's copy readable. The deletion is then retried by the next read or Clear.
+    toggle.scope = nil
     do {
       try FileManager.default.removeItem(at: file)
     } catch CocoaError.fileNoSuchFile {
@@ -211,7 +215,6 @@ public final class OfflineCopy {
     } catch {
       throw OfflineError.failed
     }
-    toggle.scope = nil
     try keys.wipe()
   }
 

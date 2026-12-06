@@ -247,6 +247,49 @@ describe("what waits across the shops", () => {
     expect(screen.queryByText(s.sent)).toBeNull();
   });
 
+  it("keeps a card still sending after reads no longer list it, since delivery is not settled", async () => {
+    let gone = false;
+    const base = twoShops();
+    const { api } = twoShops({
+      webDecide: async () => ({ status: 200, body: { result: { ok: true }, action: "approved" } }),
+      webApprovals: async (shop, state) => (gone && state === "open" ? listing("open") : base.api.webApprovals(shop, state)),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await openNeeds();
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(s.sending)).toBeTruthy();
+    gone = true;
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+    expect(screen.getByText(s.sending)).toBeTruthy();
+  });
+
+  it("does not retire a finished card on reads where a shop could not be listed", async () => {
+    let gone = false;
+    const base = twoShops();
+    const { api } = twoShops({
+      webApprovals: async (shop, state) => {
+        if (!gone) return base.api.webApprovals(shop, state);
+        if (state === "open" && shop === OWNED.id) throw new Error("down");
+        return state === "open" ? listing("open") : base.api.webApprovals(shop, state);
+      },
+    });
+    renderWithApi(<OwnerApp />, api);
+    await openNeeds();
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(s.sent)).toBeTruthy();
+    gone = true;
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+    expect(screen.getByText(s.sent)).toBeTruthy();
+  });
+
   it("keeps no answer from a sign-in that has ended, even one still in flight", async () => {
     let release: (answer: WebAnswer) => void = () => undefined;
     const webDecide = vi.fn(() => new Promise<WebAnswer>((resolve) => {

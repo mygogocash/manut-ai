@@ -105,11 +105,15 @@ type Answered = { ask: Ask; outcome: Outcome; tone: Tone; text: string; settled?
 
 /// What the held cards become after a read that is authoritative: a card whose ask is no longer listed and that only
 /// reports something finished (sent, declined, already decided) is shown for one more read and then retired, so Needs
-/// can say nothing waits. A warning or an error ("do not send it again") stays until the sign-in ends.
+/// can say nothing waits. A warning or an error ("do not send it again") stays until the sign-in ends, and so does an
+/// approval still "sending": the decision is recorded but delivery has not been settled, and the recent listing records
+/// only the decision, so the card must not be retired on its say-so.
 function reconcileAnswered(current: Map<string, Answered>, listed: Set<string>): Map<string, Answered> {
   const next = new Map<string, Answered>();
   for (const [id, one] of current) {
-    if (listed.has(id) || one.tone === "warn" || one.tone === "err") next.set(id, one);
+    const delivering = one.outcome.kind === "decided" && one.outcome.approved
+      && one.outcome.action !== "confirmed" && one.outcome.action !== "failed" && one.outcome.action !== "unknown";
+    if (listed.has(id) || delivering || one.tone === "warn" || one.tone === "err") next.set(id, one);
     else if (!one.settled) next.set(id, { ...one, settled: true });
   }
   return next;
@@ -223,8 +227,12 @@ export function OwnerApp({ cloud: transport }: {
       }
       setOffline(false);
       setNeeds(next);
-      const listed = new Set(next.asks.map((ask) => askId(ask.approval)));
-      setAnswered((current) => reconcileAnswered(current, listed));
+      // A shop that failed to list leaves its asks out, so a card whose ask is "gone" may only be unread: retire cards
+      // after complete reads alone.
+      if (readInFull(next)) {
+        const listed = new Set(next.asks.map((ask) => askId(ask.approval)));
+        setAnswered((current) => reconcileAnswered(current, listed));
+      }
       setReadAt(Date.now());
       if (next.shops) setPhase({ name: "in", shops: next.shops });
     } catch {
