@@ -109,16 +109,22 @@
   overflow-wrap: anywhere;
 }
 /* The morning brief (item 350a): the deck's first card, with the design system's one shadow (tokens.json names the morning
-   brief among the few things that have one), its summary in a few lines, and a dismiss button in its corner. The card's own
-   button and the dismiss button sit side by side in one box, so neither is inside the other. */
+   brief among the few things that have one), its summary in a few lines, and a dismiss button at its side. The box is the
+   card; inside it the card's own button and the dismiss button sit side by side, so neither is inside or over the other. */
 .hs-dismissable {
-  position: relative;
+  display: flex;
+  align-items: flex-start;
+  border: 1px solid var(--line);
   border-radius: var(--rad-lg);
+  background: var(--bg);
   box-shadow: var(--sh);
 }
 .hs-dismissable > .hs-card-open {
-  height: 100%;
-  padding-right: 48px;
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  border: 0;
+  background: transparent;
 }
 .hs-card-text {
   display: -webkit-box;
@@ -132,14 +138,13 @@
   line-clamp: 6;
 }
 .hs-dismiss {
-  position: absolute;
-  top: 0;
-  right: 0;
   display: flex;
+  flex: 0 0 44px;
   align-items: center;
   justify-content: center;
   width: 44px;
   height: 44px;
+  margin: 2px 2px 0 0;
   border: 0;
   border-radius: var(--rad-lg);
   background: transparent;
