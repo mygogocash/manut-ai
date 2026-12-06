@@ -386,6 +386,9 @@ export interface SessionRec {
   paused?: boolean;
   /** The kept process still runs, but its protocol history cannot be reconstructed. */
   historyMissing?: boolean;
+  /** Its connection to the terminal helper ended and the shell is making it again (item 267): with `historyMissing`, the row says it
+   *  is reconnecting and offers no Stop or Resume, since the replay that follows makes it live again by itself. */
+  reconnecting?: boolean;
   /** Native confirmed that this chat lives in the daemon; the next page tries adoption before Resume. */
   daemonKept?: boolean;
   /** The terminal helper's name for the program this row's terminal runs, when the helper keeps it (item 153f, behind its
