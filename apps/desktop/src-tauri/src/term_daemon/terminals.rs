@@ -211,6 +211,7 @@ impl Terminals {
                     // Queued input is not transferred, so part of a line already written cannot be rebuilt.
                     complete: t.ring.complete() && t.offset == 0 && !t.uncommitted,
                 },
+                drawing: t.masker.as_ref().and_then(|m| m.drawing()),
             });
             output.push(bytes);
             stderr.push(t.ring.error_bytes());
@@ -247,6 +248,16 @@ impl Terminals {
         {
             return Err(os::refused());
         }
+        // The shadows' cells are the daemon's memory, so a manifest past the budget is refused as an open past it is.
+        let shadows: u32 = manifest
+            .sessions
+            .iter()
+            .filter(|e| e.session.kind == SessionKind::Terminal)
+            .map(|e| e.session.size.cells())
+            .fold(0, u32::saturating_add);
+        if shadows > MAX_TOTAL_CELLS {
+            return Err(os::refused());
+        }
         let mut adopted = Self::default();
         let mut fds = fds.into_iter();
         for (((entry, bytes), error), tape) in manifest
@@ -270,7 +281,7 @@ impl Terminals {
             // shadow is the screen the page shows, so its diffs go on from there and nothing unmasked crossed (item 205d).
             // The stream masker's scanner starts afresh, as item 205c decided.
             let masker = (record.kind == SessionKind::Terminal)
-                .then(|| ScreenMasker::resumed(record.size, &ring.replay(), ring.alternate()));
+                .then(|| ScreenMasker::resumed(record.size, &ring.replay(), ring.alternate(), entry.drawing));
             let running = matches!(record.status, SessionState::Running {});
             let pty = if running {
                 Some(match record.kind {
@@ -350,6 +361,15 @@ impl Terminals {
             .collect()
     }
 
+    /// The cells the live terminals' shadow screens hold together, against [`MAX_TOTAL_CELLS`].
+    fn shadow_cells(&self) -> u32 {
+        self.live
+            .values()
+            .filter(|t| t.masker.is_some())
+            .map(|t| t.record.size.cells())
+            .fold(0, u32::saturating_add)
+    }
+
     fn prune(&mut self) {
         while self.ended.len() > MAX_TOMBSTONES
             || self.live.len() >= MAX_SESSIONS && !self.ended.is_empty()
@@ -409,6 +429,9 @@ impl Terminals {
                     return Err(ErrorCode::Busy);
                 }
                 if self.live.contains_key(&request.id) {
+                    return Err(ErrorCode::Busy);
+                }
+                if request.kind == SessionKind::Terminal && self.shadow_cells().saturating_add(request.size.cells()) > MAX_TOTAL_CELLS {
                     return Err(ErrorCode::Busy);
                 }
 
@@ -491,6 +514,22 @@ impl Terminals {
                 if !t.record.keep {
                     t.owner = peer;
                 }
+                // Masked bytes a failed handover's flush left for the next tick are already in the ring. A replay carries
+                // them (and counts their credit afresh), so sending them again would be acknowledged twice and overrun
+                // `unacked`. Without a replay the same peer still gets them, and `detach` having cleared their credit, they
+                // are counted again here; another peer never asked for them.
+                let mut kept = Vec::new();
+                for d in std::mem::take(&mut self.pending) {
+                    let ours = matches!(&d.message, Message::Output { id: i, .. } if *i == id);
+                    if !ours {
+                        kept.push(d);
+                    } else if !replay && d.peer == peer {
+                        t.unacked = t.unacked.saturating_add(d.tail.len() as u64);
+                        t.progress = now;
+                        kept.push(d);
+                    }
+                }
+                self.pending = kept;
                 if replay {
                     for (stream, bytes) in [
                         (Stream::Reconstruction, t.ring.reconstruction()),
@@ -591,10 +630,17 @@ impl Terminals {
             Message::Resize { id, size } => {
                 // As an input: a resize that races a detach, the program's exit or its end changes nothing, for that program
                 // alone, and never ends the connection (train 18 review). A terminal that will not take a size keeps its own.
+                if size.validate().is_err() {
+                    return Ok(());
+                }
+                let others = self.shadow_cells();
                 let Some(t) = self.held(&id, peer) else {
                     return Ok(());
                 };
-                if t.pty.as_ref().is_some_and(|pty| pty.resize(size).is_ok()) {
+                // A resize that would push the shadows past the budget is not taken, as one the pty refuses is not.
+                let grown = t.masker.is_some()
+                    && others.saturating_sub(t.record.size.cells()).saturating_add(size.cells()) > MAX_TOTAL_CELLS;
+                if !grown && t.pty.as_ref().is_some_and(|pty| pty.resize(size).is_ok()) {
                     t.record.size = size;
                     if let Some(masker) = &mut t.masker {
                         masker.resize(size, std::time::Instant::now());

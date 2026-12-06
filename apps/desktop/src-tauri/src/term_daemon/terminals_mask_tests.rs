@@ -286,3 +286,67 @@ fn a_key_drawn_out_of_order_on_the_alternate_screen_is_in_no_delivery_ring_repla
         assert!(shows_no_part_of(&terminals.snapshot().unwrap().output.concat(), &key));
     }
 }
+
+/// A failed handover leaves its flushed bytes pending; a same-peer attach with a replay carries them, so the next tick
+/// must not send them again, and the credit is of the replay alone.
+#[test]
+fn a_replay_after_a_failed_handover_is_not_followed_by_the_same_bytes_again() {
+    let key = &keys()[0];
+    let mut terminals = Terminals::default();
+    let mut t = bare(SessionKind::Terminal);
+    let now = Instant::now();
+    let mut out = vec![];
+    t.output(format!("token {}", &key[..20]).into_bytes(), now, &mut out);
+    let id = t.record.id.clone();
+    terminals.live.insert(id.clone(), t);
+    terminals.flush_held(now);
+    let replay = terminals.command(1, Message::Attach { id: id.clone(), replay: true }, &[], now);
+    let replayed = sent(&replay);
+    assert!(String::from_utf8_lossy(&replayed).contains("token "));
+    assert!(sent(&terminals.tick(now)).is_empty(), "the flushed bytes went out twice");
+    assert_eq!(terminals.live[&id].unacked, replayed.len() as u64);
+}
+
+/// Without a replay the same peer still gets the flushed bytes, and their credit is counted so an ack of them is valid.
+#[test]
+fn an_attach_without_a_replay_keeps_the_flushed_bytes_and_their_credit() {
+    let key = &keys()[0];
+    let mut terminals = Terminals::default();
+    let mut t = bare(SessionKind::Terminal);
+    let now = Instant::now();
+    let mut out = vec![];
+    t.output(format!("token {}", &key[..20]).into_bytes(), now, &mut out);
+    let id = t.record.id.clone();
+    terminals.live.insert(id.clone(), t);
+    terminals.flush_held(now);
+    terminals.command(1, Message::Attach { id: id.clone(), replay: false }, &[], now);
+    let delivered = sent(&terminals.tick(now));
+    assert!(!delivered.is_empty());
+    assert_eq!(terminals.live[&id].unacked, delivered.len() as u64);
+    let ack = terminals.command(1, Message::Ack { id, bytes: delivered.len() as u64 }, &[], now);
+    assert!(!ack.iter().any(|d| matches!(d.message, Message::Error { .. })));
+}
+
+/// The shadows' cells of every live terminal together are bounded: Open refuses past the budget, and a resize that would
+/// pass it is not taken.
+#[test]
+fn the_live_terminals_shadow_cells_are_bounded_together() {
+    let mut t = Terminals::default();
+    let big = Size { rows: 1000, cols: 1000 };
+    let ask = |t: &mut Terminals, n: usize, size: Size| {
+        let mut r = super::tests::request(n, "read end", true);
+        r.size = size;
+        t.command(1, Message::Open { request: r }, &[], Instant::now())
+    };
+    for n in 0..2 {
+        assert!(matches!(ask(&mut t, n, big)[0].message, Message::OpenOk { .. }));
+    }
+    let refused = ask(&mut t, 2, big);
+    assert!(matches!(refused[0].message, Message::Error { code: ErrorCode::Busy }));
+    let small = Size { rows: 24, cols: 80 };
+    assert!(matches!(ask(&mut t, 3, small)[0].message, Message::OpenOk { .. }));
+    let id = super::tests::request(3, "", true).id;
+    t.command(1, Message::Resize { id: id.clone(), size: Size { rows: 400, cols: 300 } }, &[], Instant::now());
+    assert_eq!(t.list().iter().find(|s| s.id == id).unwrap().size, small);
+    t.stop(Instant::now());
+}

@@ -21,7 +21,7 @@ use std::ops::Range;
 use std::time::Instant;
 
 use super::mask_stream::{self, StreamMasker, HOLD_TIME};
-use super::records::Size;
+use super::records::{Drawing, Size};
 use super::scanner::{ControlSequence, ControlSequenceScanner, State};
 use crate::mask;
 
@@ -67,6 +67,9 @@ pub struct ScreenMasker {
     controls: Vec<u8>,
     dirty: bool,
     since: Option<Instant>,
+    /// What the shadow holds that its cells and the ring do not: origin mode and the scroll region, mirrored from the
+    /// controls it was given, because vt100 keeps them private. Carried across a handover by [`Self::drawing`].
+    drawing: Drawing,
     rows: HashMap<String, Vec<Range<usize>>>,
 }
 
@@ -89,14 +92,17 @@ impl ScreenMasker {
             controls: Vec::new(),
             dirty: false,
             since: None,
+            drawing: Drawing::default(),
             rows: HashMap::new(),
         }
     }
 
     /// A masker for a terminal adopted in a handover, from its ring's replay: the bytes the page was handed, which are
     /// already masked, so the shadow starts as the screen the page shows and nothing unmasked crosses the handover. When
-    /// the switch to the alternate screen has left the ring, `alternate` (the ring's own record of its modes) says so.
-    pub fn resumed(size: Size, replay: &[u8], alternate: bool) -> Self {
+    /// the switch to the alternate screen has left the ring, `alternate` (the ring's own record of its modes) says so. The
+    /// ring cannot hold what the page is never given (origin mode, the scroll region), so the predecessor's `drawing`
+    /// puts them back.
+    pub fn resumed(size: Size, replay: &[u8], alternate: bool, drawing: Option<Drawing>) -> Self {
         let mut m = Self::new(size);
         m.stream = StreamMasker::resumed(replay);
         // The replay is read as the live bytes were: mode 1047 is the 47 vt100 knows, with its clearing on leaving.
@@ -114,9 +120,55 @@ impl ScreenMasker {
         }
         m.alt = m.shadow.screen().alternate_screen();
         if m.alt {
+            if let Some(d) = drawing {
+                m.restore_drawing(d, size);
+            }
             m.sent = Some(m.shadow.screen().clone());
         }
         m
+    }
+
+    /// Origin mode and the margins back in the shadow. Each moves the cursor home, so the cursor is put back after them,
+    /// as an address relative to the margins when origin mode is on.
+    fn restore_drawing(&mut self, d: Drawing, size: Size) {
+        let (row, col) = self.shadow.screen().cursor_position();
+        let rows = size.rows.max(1);
+        let margins = d.margins.map(|(t, b)| (t.max(1), b.min(rows))).filter(|(t, b)| t < b);
+        if let Some((t, b)) = margins {
+            self.shadow.process(format!("\x1b[{t};{b}r").as_bytes());
+        }
+        if d.origin {
+            self.shadow.process(b"\x1b[?6h");
+        }
+        let top = if d.origin { margins.map_or(0, |(t, _)| t - 1) } else { 0 };
+        self.shadow.process(format!("\x1b[{};{}H", row.saturating_sub(top) + 1, col + 1).as_bytes());
+        self.drawing = Drawing { origin: d.origin, margins };
+    }
+
+    /// What the shadow holds beyond its cells, for a handover; none while it is the default or the program is on the
+    /// normal screen.
+    pub fn drawing(&self) -> Option<Drawing> {
+        (self.alt && self.drawing != Drawing::default()).then_some(self.drawing)
+    }
+
+    /// Origin mode and the scroll region as the controls just given to the shadow leave them, as vt100 reads them.
+    fn note_drawing(&mut self, events: &[ControlSequence]) {
+        let rows = self.shadow.screen().size().0.get();
+        for e in events {
+            match e {
+                ControlSequence::Csi(s, f @ (b'h' | b'l')) if s.starts_with('?') && params(s).any(|p| p == "6") => {
+                    self.drawing.origin = *f == b'h';
+                }
+                ControlSequence::Csi(s, b'r') if s.chars().all(|c| c.is_ascii_digit() || c == ';') => {
+                    let mut it = s.split(';').map(|p| p.parse::<u16>().ok().filter(|n| *n != 0));
+                    let top = it.next().flatten().unwrap_or(1);
+                    let bottom = it.next().flatten().unwrap_or(rows).min(rows);
+                    self.drawing.margins = (top < bottom).then_some((top, bottom));
+                }
+                ControlSequence::Escape(i, b'c') if i.is_empty() => self.drawing = Drawing::default(),
+                _ => {}
+            }
+        }
     }
 
     /// The terminal was given a new size: the shadow takes it, and the next render draws the page whole.
@@ -125,6 +177,10 @@ impl ScreenMasker {
     pub fn resize(&mut self, size: Size, now: Instant) {
         let (rows, cols) = dims(size);
         self.process();
+        // xterm, and vt100, reset the scroll region when the size changes, but not origin mode.
+        if self.shadow.screen().size() != (rows, cols) {
+            self.drawing.margins = None;
+        }
         self.shadow.set_size(rows, cols);
         self.sent = None;
         self.dirty |= self.alt;
@@ -297,6 +353,7 @@ impl ScreenMasker {
                     out.extend(self.stream.feed(upto, now));
                     out.extend(self.stream.flush());
                     self.alt = true;
+                    self.drawing = Drawing::default();
                     self.sent = None;
                     self.dirty = true;
                     return true;
@@ -305,14 +362,21 @@ impl ScreenMasker {
             return false;
         }
         if switch {
-            // The screen as it stands goes out before the program leaves it.
+            // Whether the sequence leaves the alternate screen is read on a copy, before anything is drawn: the screen as it
+            // stands goes out before the program leaves it, but a mode set beside 1049 on a program that stays has made
+            // nothing ready, and drawing then would end the hold a key's tail waits in.
+            let (rows, cols) = self.shadow.screen().size();
             self.process();
-            self.render(out);
-            self.input.extend(shadow);
-            self.process();
-            if !self.shadow.screen().alternate_screen() {
+            let mut probe = vt100::Parser::new(rows, cols, 0);
+            *probe.screen_mut() = self.shadow.screen().clone();
+            probe.process(&shadow);
+            if !probe.screen().alternate_screen() {
+                self.render(out);
+                self.input.extend(shadow);
+                self.process();
                 out.extend(&run);
                 self.alt = false;
+                self.drawing = Drawing::default();
                 self.sent = None;
                 self.dirty = false;
                 self.since = None;
@@ -320,18 +384,39 @@ impl ScreenMasker {
             }
             // The terminal stays on the alternate screen, so a mode set in the same sequence (mouse tracking beside 1049)
             // still reaches the page, as it would have alone.
-            if let Some(passed) = passes(&run, &events) {
+            if let Some(passed) = self.passed(&run, &events) {
                 self.controls.extend(passed);
             }
+            self.input.extend(shadow);
+            self.note_drawing(&events);
             self.dirty = true;
             return false;
         }
-        if let Some(passed) = passes(&run, &events) {
+        if let Some(passed) = self.passed(&run, &events) {
             self.controls.extend(passed);
         }
         self.input.extend(shadow);
+        self.note_drawing(&events);
         self.dirty = true;
         false
+    }
+
+    /// [`passes`], but a cursor position query is answered for the cursor where the program asked, not where the drawing
+    /// after it in the same batch leaves it: the page is put there for the query and back after it. Under origin mode the
+    /// row is the one relative to the margins, as the program's own terminal would report it.
+    fn passed(&mut self, run: &[u8], events: &[ControlSequence]) -> Option<Vec<u8>> {
+        let passed = passes(run, events)?;
+        let query = matches!(events, [ControlSequence::Csi(s, b'n')] if s.trim_start_matches('?') == "6");
+        if !query {
+            return Some(passed);
+        }
+        self.process();
+        let (row, col) = self.shadow.screen().cursor_position();
+        let top = if self.drawing.origin { self.drawing.margins.map_or(0, |(t, _)| t - 1) } else { 0 };
+        let mut at = format!("\x1b7\x1b[{};{}H", row.saturating_sub(top) + 1, col + 1).into_bytes();
+        at.extend(passed);
+        at.extend(b"\x1b8");
+        Some(at)
     }
 
     /// The bytes the shadow is given for a sequence: as written, but for the character sets, which are noted here, and
@@ -583,10 +668,18 @@ fn shadow_replay(replay: &[u8]) -> Vec<u8> {
 }
 
 /// The numeric parameters of a CSI sequence's text, its private marker and intermediates left out.
+///
+/// A mode is read as the emulator and the history ring read it, by its number: `047` is 47. Leading zeros are dropped; a
+/// parameter that is not plain digits (`47:1`, an empty one) is kept as it is, which no mode's number equals.
 fn params(s: &str) -> impl Iterator<Item = &str> {
     s.trim_start_matches(['?', '<', '=', '>'])
         .trim_end_matches(|c: char| (' '..='/').contains(&c))
         .split(';')
+        .map(|p| match p.trim_start_matches('0') {
+            "" if !p.is_empty() => "0",
+            n if p.bytes().all(|b| b.is_ascii_digit()) => n,
+            _ => p,
+        })
 }
 
 /// The SGR that draws a cell as it is drawn: its weight, slant, underline, inversion and colours.

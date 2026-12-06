@@ -386,3 +386,15 @@ fn a_masker_resumed_from_a_ring_goes_on_with_a_key_block_and_a_value() {
     let mut m = StreamMasker::resumed(b"$ ls\r\n");
     assert_eq!(m.feed(b"YWJjZGVm\r\n", t0), b"YWJjZGVm\r\n");
 }
+
+/// A quoted value cut by a handover ends at its closing quote, not at the first space inside it.
+#[test]
+fn a_quoted_value_resumed_from_a_ring_ends_at_its_closing_quote() {
+    let t0 = Instant::now();
+    let mut m = StreamMasker::resumed("export password=\"••••••".as_bytes());
+    let mut out = m.feed(b"zzqq wxyzv\" done\r\n", t0);
+    out.extend(m.flush());
+    let shown = String::from_utf8(out).unwrap();
+    assert!(!shown.contains("zzqq") && !shown.contains("wxyzv"), "{shown}");
+    assert!(shown.ends_with("\" done\r\n"), "{shown}");
+}

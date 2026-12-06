@@ -67,6 +67,9 @@ pub struct StreamMasker {
     /// Whether the start of the line was trimmed while a masked value was still arriving, so the value's name is gone and
     /// what follows, up to a space or a quote, is that value and stays masked.
     cont: bool,
+    /// The quote that opened the value `cont` stands for, when it is a quoted one: the value then ends at its matching
+    /// quote, not at its first space, since the shared patterns let a quoted value hold spaces. Read only while `cont`.
+    quote: Option<char>,
     /// When the oldest byte still held arrived.
     since: Option<Instant>,
 }
@@ -91,6 +94,7 @@ impl StreamMasker {
             ch_sent: false,
             block: false,
             cont: false,
+            quote: None,
             since: None,
         }
     }
@@ -109,6 +113,9 @@ impl StreamMasker {
         let last = plain.trim_end_matches(['\r', '\n']).rsplit('\n').next().unwrap_or("").trim_end_matches('\r');
         m.block = !last.is_empty() && last.chars().all(|c| c == mark);
         m.cont = unended && last.ends_with(mark);
+        // The cells stand where the value was and its opening quote stays before them, so the successor knows where the
+        // value ends without being handed any of its text.
+        m.quote = last.trim_end_matches(mark).chars().next_back().filter(|c| matches!(c, '"' | '\''));
         m
     }
 
@@ -299,7 +306,13 @@ impl StreamMasker {
         let mut spans = mask::mask_spans(&self.line);
         if self.cont {
             let from = self.sent.min(self.line.len());
-            let end = self.line[from..].find(|c: char| c.is_whitespace() || c == '"' || c == '\'').map(|k| from + k);
+            let quote = self.quote;
+            let end = self.line[from..]
+                .find(|c: char| match quote {
+                    Some(q) => c == q,
+                    None => c.is_whitespace() || c == '"' || c == '\'',
+                })
+                .map(|k| from + k);
             self.cont = end.is_none();
             spans.push(0..end.unwrap_or(self.line.len()));
             spans = merged(spans);
@@ -415,7 +428,21 @@ impl StreamMasker {
         }
         // a masked value that reaches what was handed on goes on past the cut, without its name
         let sent = self.sent;
-        self.cont = self.line_spans().iter().any(|s| s.start < s.end && s.end >= sent);
+        let spans = self.line_spans();
+        let open = spans.iter().find(|s| s.start < s.end && s.end >= sent);
+        self.cont = open.is_some();
+        self.quote = open.and_then(|s| {
+            // the quote the value is inside: one opened and not closed in the span, or the one just before it
+            let mut inside = None;
+            for c in self.line[s.clone()].chars() {
+                match inside {
+                    Some(q) if q == c => inside = None,
+                    None if c == '"' || c == '\'' => inside = Some(c),
+                    _ => {}
+                }
+            }
+            inside.or_else(|| self.line[..s.start].chars().next_back().filter(|c| matches!(c, '"' | '\'')))
+        });
         let mut cut = self.sent - CONTEXT_KEEP;
         while !self.line.is_char_boundary(cut) {
             cut -= 1;

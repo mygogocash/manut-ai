@@ -233,7 +233,7 @@ fn a_masker_resumed_from_the_ring_after_a_handover_goes_on_from_the_page_s_scree
     ring.extend(m.flush());
     assert!(shows_no_part_of(&ring, key));
     // The successor is given only the ring, which holds no key, and draws on from it with a diff.
-    let mut next = ScreenMasker::resumed(SIZE, &ring, true);
+    let mut next = ScreenMasker::resumed(SIZE, &ring, true, None);
     assert!(next.alternate());
     let more = [next.feed(format!("{}more", cup(3, 0)).as_bytes(), start), next.flush()].concat();
     assert!(!String::from_utf8_lossy(&more).contains("\x1b[J"), "not drawn whole");
@@ -242,8 +242,8 @@ fn a_masker_resumed_from_the_ring_after_a_handover_goes_on_from_the_page_s_scree
     assert!(row(&p, 3).starts_with("more"));
     assert!(row(&p, 1).starts_with("token •"));
     // A ring whose switch to the alternate screen has left it still resumes there.
-    assert!(ScreenMasker::resumed(SIZE, b"plain text", true).alternate());
-    assert!(!ScreenMasker::resumed(SIZE, b"plain text", false).alternate());
+    assert!(ScreenMasker::resumed(SIZE, b"plain text", true, None).alternate());
+    assert!(!ScreenMasker::resumed(SIZE, b"plain text", false, None).alternate());
 }
 
 #[test]
@@ -385,11 +385,17 @@ fn a_mode_set_beside_1049_on_the_alternate_screen_reaches_the_page() {
 #[test]
 fn a_ring_that_left_by_mode_1047_resumes_on_the_normal_screen() {
     let ring = b"$ vi\r\n\x1b[?47h\x1b[Hdrawing\x1b[?1047l$ ";
-    assert!(!ScreenMasker::resumed(SIZE, ring, false).alternate());
+    let left = ScreenMasker::resumed(SIZE, ring, false, None);
+    assert!(!left.alternate());
+    // The replay's 1047l was read as the 47l it is: the shadow went back to the normal screen with what it held, where an
+    // untranslated 1047l would have left it on the alternate screen and the mode repair would have emptied it.
+    assert!(left.shadow.screen().contents().contains("$ vi"), "{:?}", left.shadow.screen().contents());
     let ring = b"$ vi\r\n\x1b[?1047h\x1b[Hdrawing";
-    assert!(ScreenMasker::resumed(SIZE, ring, true).alternate());
+    let held = ScreenMasker::resumed(SIZE, ring, true, None);
+    assert!(held.alternate());
+    assert!(held.shadow.screen().contents().contains("drawing"));
     // the ring's own record wins when the replay's last mode says the other
-    assert!(!ScreenMasker::resumed(SIZE, b"\x1b[?47hdrawing", false).alternate());
+    assert!(!ScreenMasker::resumed(SIZE, b"\x1b[?47hdrawing", false, None).alternate());
 }
 
 /// A header that fills its row and a body that starts the next one are read apart, so the body is a key block's body.
@@ -412,4 +418,68 @@ fn a_key_block_whose_rows_meet_at_the_screen_edge_is_masked_whole() {
         assert!(!shown.contains("YWJj") && !shown.contains("bW5v"), "row {r}: {shown}");
         assert!(shown.starts_with("•"), "row {r}: {shown}");
     }
+}
+
+/// Mouse tracking beside 1049 on a program that stays on the alternate screen does not end the hold a key's tail waits in.
+#[test]
+fn a_mode_command_that_stays_keeps_the_hold_on_a_pending_tail() {
+    let key = &keys()[2];
+    let tail = &key[key.len() - 20..];
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    let mut out = m.feed(format!("{}{tail}", cup(3, 0)).as_bytes(), start);
+    out.extend(m.feed(b"\x1b[?1049;1000h", start));
+    assert!(out.is_empty(), "drawn before the hold ended: {:?}", String::from_utf8_lossy(&out));
+    out.extend(m.flush());
+    assert!(String::from_utf8_lossy(&out).contains("\x1b[?1000h"));
+}
+
+/// A cursor position query is answered for the cursor where it was asked, wherever the batch goes on to draw.
+#[test]
+fn a_cursor_position_query_is_asked_at_the_cursor_it_was_made_at() {
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    let mut out = m.feed(format!("{}\x1b[6n{}x", cup(1, 2), cup(4, 6)).as_bytes(), start);
+    out.extend(m.flush());
+    assert!(String::from_utf8_lossy(&out).contains("\x1b7\x1b[2;3H\x1b[6n\x1b8"), "{:?}", String::from_utf8_lossy(&out));
+}
+
+/// Mode 047 is mode 47, as the emulator and the ring read it.
+#[test]
+fn a_mode_number_with_leading_zeros_is_the_same_mode() {
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(SIZE);
+    m.feed(b"$ vi\r\n\x1b[?047h\x1b[Hdrawing", start);
+    assert!(m.alternate());
+    let out = m.feed(b"\x1b[?0047l", start);
+    assert!(!m.alternate(), "{out:?}");
+    let m = ScreenMasker::resumed(SIZE, b"\x1b[?001047h\x1b[Hdrawing", false, None);
+    assert!(!m.alternate());
+    assert!(["6", "006"].iter().all(|p| params(&format!("?{p}")).any(|q| q == "6")));
+    assert!(params("?47:1").all(|p| p != "47"));
+}
+
+/// Origin mode and the scroll region, which the ring cannot hold, cross a handover with the masker's drawing state.
+#[test]
+fn origin_mode_and_margins_cross_a_handover() {
+    let start = Instant::now();
+    let (mut old, mut ring) = on_alt(start);
+    ring.extend(old.feed(b"\x1b[3;10r\x1b[?6h\x1b[2;4Hhi", start));
+    ring.extend(old.flush());
+    let drawing = old.drawing().expect("not the default");
+    assert_eq!(drawing, Drawing { origin: true, margins: Some((3, 10)) });
+    let mut next = ScreenMasker::resumed(SIZE, &ring, true, Some(drawing));
+    assert_eq!(next.drawing(), Some(drawing));
+    // Both are resized, which clears the margins but not origin mode, and the program sets margins and addresses again.
+    let bigger = Size { rows: 30, cols: 100 };
+    let step = |m: &mut ScreenMasker| {
+        m.resize(bigger, start);
+        m.feed(b"\x1b[5;12r\x1b[2;3Hmark", start);
+        let out = [m.flush()].concat();
+        let mut p = vt100::Parser::new(NonZeroU16::new(30).unwrap(), NonZeroU16::new(100).unwrap(), 0);
+        p.process(&out);
+        p.screen().contents()
+    };
+    assert_eq!(step(&mut next), step(&mut old));
+    assert!(step(&mut next).contains("mark"));
 }

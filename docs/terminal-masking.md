@@ -100,7 +100,10 @@ and a handover. Instead, while a program is on the alternate screen (modes 47, 1
 - the controls that draw nothing (modes, queries, the keypad, titles) follow the drawing as the program wrote them, and
   every other sequence is drawn by the render or dropped;
 - leaving the alternate screen draws it first, hands on the switch, and the stream masker reads on from there;
-- a handover's successor rebuilds its shadow from the ring, which holds only masked bytes, so nothing unmasked crosses.
+- a handover's successor rebuilds its shadow from the ring, which holds only masked bytes, so nothing unmasked crosses;
+  origin mode and the scroll region, which the page is never given, travel as the manifest session's `drawing` field;
+- the shadows' cells of all live terminals together are bounded at 2 Mi cells (about 256 MiB at the worst), which Open,
+  resize and adoption check, beside each terminal's own 1 Mi.
 
 A key drawn in one read, split across reads, or a character at a time in any order within one hold is never handed on;
 a key's head is masked whenever it is drawn. A tail drawn more than a hold before its head shows, as no single screen
