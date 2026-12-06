@@ -15,6 +15,16 @@ const env = (globalThis as { process?: { env?: Record<string, string | undefined
 const UPDATE = env?.UPDATE_DIAL_CASES === "1";
 const FILE = join(dirname(fileURLToPath(import.meta.url)), "dial.cases.json");
 
+// `kitAsks.ts` reads whether the tools are GNU's from `navigator.platform` (`gnuHere`), so a suite run on CI's Linux runner
+// records `gnu: true` where a Mac records `false`, and the file could then be current on one of them only. The cases are
+// recorded as on a Mac, the app's only shipped platform, before any suite is loaded; a suite that tests Linux says
+// `gnu: true` itself.
+vi.hoisted(() => {
+  const nav = (globalThis as { navigator?: object }).navigator;
+  if (nav) Object.defineProperty(nav, "platform", { value: "MacIntel", configurable: true });
+  else Object.defineProperty(globalThis, "navigator", { value: { platform: "MacIntel" }, configurable: true });
+});
+
 const recorded = vi.hoisted(() => ({
   command: new Map<string, unknown>(),
   ask: new Map<string, unknown>(),
