@@ -1,226 +1,38 @@
-import type { PilotApi, WebAnswer } from "../api";
+import {
+  openCompanion as openShared,
+  readOlder as readShared,
+  sendToCompanion as sendShared,
+  COMPANION_PAGE,
+  type CompanionApi,
+  type Pager,
+  type Read,
+} from "@manut/mobile-ui";
+import type { PilotApi } from "../api";
 
-/// The shop's lifelong conversation with Manut on `/app/` (item 342, Gate G4; docs/pilot-api.md, "Chat", "The companion"),
-/// apart from how it is drawn, so each rule is tested on its own (test/appCompanion.test.ts).
-///
-/// The API keeps the companion as segments, each an ordinary thread of at most 1,000 messages; a new one starts when the live
-/// one is full. The person sees one conversation: the newest page of the live segment first, then, as they scroll up, the
-/// pages before it, and past a segment's first message the newest page of the segment before, with nothing drawn between
-/// them. A page that ends at a segment's start is topped up from the segment before in the same read, so a rollover never
-/// shows as a short page or an empty screen.
-///
-/// Everything here is read field by field from the answer, as the app reads approvals (asks.ts), and kept in the page's
-/// memory only. Sending is the one write, `thread: "companion"`, the owner's words alone.
+/// The shop's lifelong conversation with Manut on `/app/` (item 342, Gate G4). Its rules moved to the shared package
+/// (packages/mobile-ui/src/cloud/companion.ts, item 341e) so the phone reads the conversation by the same ones; `/app/`
+/// hands them its `PilotApi`'s web routes, and keeps calling them by the names it always has (test/appCompanion.test.ts).
+export {
+  COMPANION_PAGE,
+  finalCompanionRefusal,
+  refusalOf,
+  type CompanionMessage,
+  type CompanionRefusal,
+  type Pager,
+  type Read,
+  type Segment,
+} from "@manut/mobile-ui";
 
-/// How many messages one read brings, at least, when there are that many.
-export const COMPANION_PAGE = 30;
-
-export type CompanionMessage = {
-  /// Unique in the whole conversation: the segment's id and the message's (`m1`, `m2`, … restart in each segment).
-  key: string;
-  from: "owner" | "buddy";
-  text: string;
-  /// ms
-  at: number;
-  /// The owner's message only (item 343): when the server let it through to the model, in ms. Only a message with one shows
-  /// Seen; none is ever assumed, so a message kept before item 343, or one whose `seenAt` cannot be read, shows none.
-  seenAt?: number;
-  /// The owner's message only: the text file that went with it, by name and length (the words stay on the server).
-  file?: { name: string; chars: number };
-};
-
-export type Segment = { id: string; segment: number };
-
-/// Why the companion could not be read or a message not sent, as the person is told it.
-export type CompanionRefusal =
-  | "offline"
-  | "signed_out"
-  | "session_ended"
-  | "owner_only"
-  | "switched_off"
-  | "consent_required"
-  | "rate_limited"
-  | "budget_exceeded"
-  | "companion_full"
-  | "not_configured"
-  | "too_long"
-  | "bad_file"
-  | "unavailable";
-
-/// The refusals sending the same words again cannot change until someone does something elsewhere (the operator, the
-/// owner's consent, the budget, a segment removed): the message says why, with no Try again.
-const FINAL: ReadonlySet<CompanionRefusal> = new Set(["owner_only", "switched_off", "consent_required", "budget_exceeded", "companion_full", "not_configured", "too_long", "bad_file", "signed_out"]);
-export const finalCompanionRefusal = (why: CompanionRefusal): boolean => FINAL.has(why);
-
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
-
-function segmentOf(v: unknown): Segment | null {
-  if (!isObj(v) || typeof v.id !== "string" || v.id === "") return null;
-  return { id: v.id, segment: typeof v.segment === "number" && Number.isFinite(v.segment) ? v.segment : 0 };
+/// The four calls the shared rules make, on `/app/`'s own client. A rejection is no answer, as the shared rules read it.
+function routes(api: PilotApi): CompanionApi {
+  return {
+    companion: (shop) => api.webCompanion(shop),
+    thread: (shop, id, page) => api.webChatThread(shop, id, page),
+    send: (input) => api.webCompanionSend(input),
+    reopen: () => api.webShops(),
+  };
 }
 
-function messageOf(segment: string, v: unknown): CompanionMessage | null {
-  if (!isObj(v) || typeof v.id !== "string" || typeof v.text !== "string" || (v.from !== "owner" && v.from !== "buddy")) return null;
-  const at = typeof v.at === "string" ? Date.parse(v.at) : Number.NaN;
-  const mine = v.from === "owner";
-  const seenAt = mine && typeof v.seenAt === "string" ? Date.parse(v.seenAt) : Number.NaN;
-  const file = mine && isObj(v.file) && typeof v.file.name === "string" && typeof v.file.chars === "number" && Number.isSafeInteger(v.file.chars)
-    ? { name: v.file.name, chars: v.file.chars } : null;
-  return { key: `${segment}/${v.id}`, from: v.from, text: v.text, at: Number.isNaN(at) ? 0 : at,
-    ...(Number.isNaN(seenAt) ? {} : { seenAt }), ...(file ? { file } : {}) };
-}
-
-/// What a refused answer means, by its status and `error`.
-export function refusalOf(answer: WebAnswer): CompanionRefusal {
-  const error = isObj(answer.body) && typeof answer.body.error === "string" ? answer.body.error : "";
-  if (answer.status === 401) return error === "signed_out" ? "signed_out" : "session_ended";
-  switch (error) {
-    case "owner_only":
-      return "owner_only";
-    case "feature_disabled":
-      return "switched_off";
-    case "consent_required":
-      return "consent_required";
-    case "rate_limited":
-      return "rate_limited";
-    case "budget_exceeded":
-    case "not_counted_in":
-      return "budget_exceeded";
-    case "companion_full":
-      return "companion_full";
-    case "not_configured":
-      return "not_configured";
-    case "text_too_long":
-      return "too_long";
-    // The server's own checks of an attached file (item 343): the sheet checks the same first, so this is rare.
-    case "invalid_file":
-    case "file_too_long":
-      return "bad_file";
-    default:
-      return "unavailable";
-  }
-}
-
-/// The conversation as far as it has been read.
-export type Pager = {
-  /// Oldest first.
-  messages: CompanionMessage[];
-  /// The segments not yet begun, newest first.
-  queue: Segment[];
-  /// Where the next read starts: the segment being read and the message to read before, or null to begin the next one.
-  cursor: { segment: Segment; before: string } | null;
-  /// Every message there is has been read.
-  done: boolean;
-  /// The live segment's id, or null before the first message.
-  live: string | null;
-};
-
-export type Read<T> = { ok: true; value: T } | { ok: false; why: CompanionRefusal };
-
-async function ask(run: () => Promise<WebAnswer>): Promise<Read<Obj> & { status?: number }> {
-  let answer: WebAnswer;
-  try {
-    answer = await run();
-  } catch {
-    return { ok: false, why: "offline" };
-  }
-  if (answer.status !== 200 || !isObj(answer.body)) return { ok: false, why: refusalOf(answer), status: answer.status };
-  return { ok: true, value: answer.body };
-}
-
-/// Reads the earlier messages until at least `want` more are held or none are left, crossing from a segment's first
-/// message into the segment before it as if there were no boundary. Returns the pager it was given, grown.
-export async function readOlder(api: PilotApi, shop: string, pager: Pager, want = COMPANION_PAGE): Promise<Read<Pager>> {
-  let { queue, cursor } = pager;
-  // Each page read, newest first; they go above what is held, oldest first, once the reading stops.
-  const pages: CompanionMessage[][] = [];
-  const held = new Set(pager.messages.map((one) => one.key));
-  const messages = () => [...pages.toReversed().flat(), ...pager.messages];
-  let gathered = 0;
-  let reopened = false;
-  while (gathered < want) {
-    if (cursor === null) {
-      const [next, ...rest] = queue;
-      if (!next) return { ok: true, value: { ...pager, messages: messages(), queue, cursor: null, done: true } };
-      queue = rest;
-      cursor = { segment: next, before: "" };
-    }
-    const { segment, before } = cursor;
-    const read = await ask(() => api.webChatThread(shop, segment.id, { ...(before ? { before } : {}), limit: Math.min(200, Math.max(want - gathered, 1)) }));
-    if (!read.ok && read.status === 404) {
-      // The owner removed this segment since the companion was read (its removal approval): the conversation reads on
-      // from the segment before it.
-      cursor = null;
-      continue;
-    }
-    if (!read.ok && read.why === "session_ended" && !reopened) {
-      // The workspace session ended since the conversation was opened. It is opened again once, as openCompanion does, and
-      // this page is read again, so pressing Show earlier messages never repeats a read that cannot succeed.
-      reopened = true;
-      try {
-        await api.webShops();
-      } catch {
-        return { ok: false, why: "offline" };
-      }
-      continue;
-    }
-    if (!read.ok) return { ok: false, why: read.why };
-    const page = Array.isArray(read.value.messages) ? read.value.messages : [];
-    const older = page.map((one) => messageOf(segment.id, one)).filter((one): one is CompanionMessage => one !== null);
-    const fresh = older.filter((one) => !held.has(one.key));
-    for (const one of fresh) held.add(one.key);
-    pages.push(fresh);
-    gathered += older.length;
-    const next = read.value.next;
-    cursor = typeof next === "string" && next !== "" && older.length > 0 ? { segment, before: next } : null;
-  }
-  return { ok: true, value: { ...pager, messages: messages(), queue, cursor, done: cursor === null && queue.length === 0 } };
-}
-
-/// Opens the conversation: which segments there are, and the newest page of it.
-export async function openCompanion(api: PilotApi, shop: string, want = COMPANION_PAGE): Promise<Read<Pager>> {
-  let read = await ask(() => api.webCompanion(shop));
-  // A person still signed in whose workspace session ended gets it opened again, once, by reading their workspaces (as
-  // needs.ts does), and the read is made again. Otherwise the conversation would stay shut until the tab was left and opened.
-  if (!read.ok && read.why === "session_ended") {
-    try {
-      await api.webShops();
-    } catch {
-      return { ok: false, why: "offline" };
-    }
-    read = await ask(() => api.webCompanion(shop));
-  }
-  if (!read.ok) return { ok: false, why: read.why };
-  const current = segmentOf(read.value.current);
-  const earlier = (Array.isArray(read.value.earlier) ? read.value.earlier : []).map(segmentOf).filter((one): one is Segment => one !== null);
-  // Newest first by number, whatever order the answer came in; a segment named twice is read once.
-  const seen = new Set<string>();
-  const queue = [...(current ? [current] : []), ...earlier]
-    .toSorted((a, b) => b.segment - a.segment)
-    .filter((one) => (seen.has(one.id) ? false : (seen.add(one.id), true)));
-  const empty: Pager = { messages: [], queue, cursor: null, done: queue.length === 0, live: current?.id ?? null };
-  return queue.length === 0 ? { ok: true, value: empty } : readOlder(api, shop, empty, want);
-}
-
-/// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
-/// knows the segment they were written to (a new one at a rollover, which needs nothing else from the page).
-export async function sendToCompanion(api: PilotApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager>> {
-  let read = await ask(() => api.webCompanionSend({ shop, text, ...(file ? { file } : {}) }));
-  // As in openCompanion: an ended workspace session is opened again once and the send made again. A 401 means the message
-  // was not accepted, so sending it again cannot write it twice.
-  if (!read.ok && read.why === "session_ended") {
-    try {
-      await api.webShops();
-    } catch {
-      return { ok: false, why: "offline" };
-    }
-    read = await ask(() => api.webCompanionSend({ shop, text, ...(file ? { file } : {}) }));
-  }
-  if (!read.ok) return { ok: false, why: read.why };
-  const thread = segmentOf(read.value.thread);
-  if (!thread) return { ok: false, why: "unavailable" };
-  const written = [messageOf(thread.id, read.value.message), messageOf(thread.id, read.value.answer)].filter((one): one is CompanionMessage => one !== null);
-  const held = new Set(pager.messages.map((one) => one.key));
-  return { ok: true, value: { ...pager, messages: [...pager.messages, ...written.filter((one) => !held.has(one.key))], live: thread.id } };
-}
+export const readOlder = (api: PilotApi, shop: string, pager: Pager, want = COMPANION_PAGE): Promise<Read<Pager>> => readShared(routes(api), shop, pager, want);
+export const openCompanion = (api: PilotApi, shop: string, want = COMPANION_PAGE): Promise<Read<Pager>> => openShared(routes(api), shop, want);
+export const sendToCompanion = (api: PilotApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager>> => sendShared(routes(api), shop, text, pager, file);
