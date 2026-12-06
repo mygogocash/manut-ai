@@ -136,10 +136,16 @@ const endOf = (link: StoredChatLink) => link.endedAt ?? link.expiresAt;
 const D = "\\p{Nd}";
 /// One number as written anywhere: digits, with a `,` or `.` only where a digit follows it, so `1,250.50` and the European
 /// `1.250,50` are each read whole, while a comma or full stop that ends a sentence (`THB 500, thanks`) is left outside it.
-const NUM = D + "(?:\\p{Nd}|[,.](?=" + D + "))*";
+/// A space (or a no-break or narrow no-break space) groups thousands too (`12 500`, French and Swedish style), but only when
+/// exactly three digits follow it, so `on 5 Dec` and `table 12 5` are never read as one number. Each step of the loop
+/// still consumes one character and the three branches start with different characters, so it cannot backtrack badly.
+const NUM = D + "(?:\\p{Nd}|[,.](?=" + D + ")|[ \\u00a0\\u202f](?=" + D + "{3}(?!\\p{Nd})))*";
+/// The currency signs and codes, one list for both sides of a number: the standard won sign `₩` and the rupee, dong,
+/// peso, ruble and shekel signs beside the full-width ones, and the codes of the currencies a Thai business meets.
+const CURRENCY_SIGN = "฿|THB|USD|EUR|GBP|JPY|KRW|CNY|RMB|US\\$|\\$|€|£|¥|￥|＄|￡|￦|₩|₹|₫|₱|₽|₪";
 const AMOUNT = new RegExp(
-  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥|￥|＄|￡|￦)\\s{0,8}[+\\-−]?" + NUM +
-  "|(?<!\\p{Nd})(?<!\\p{Nd}[,.])" + NUM + "\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|￥|＄|￡|￦|US\\$|\\$|dollars?|ドル|円|원|元|块)",
+  "(?:" + CURRENCY_SIGN + ")\\s{0,8}[+\\-−]?" + NUM +
+  "|(?<!\\p{Nd})(?<!\\p{Nd}[,.])" + NUM + "\\s{0,8}(?:บาท|สตางค์|baht|satang|dollars?|ドル|円|원|元|块|" + CURRENCY_SIGN + ")",
   "giu");
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`
 /// country code) and a LINE id or handle written with `@`.

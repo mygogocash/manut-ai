@@ -167,6 +167,23 @@ describe("hiding details", () => {
     expect(hideDetails("Pay EUR 500 now")).toBe(`Pay ${HIDDEN} now`);
   });
 
+  it("hides a space-grouped amount whole in both currency positions, and the standard won and other signs (CodeRabbit, 6 Dec 2026)", () => {
+    for (const text of ["Budget EUR 12 500 today", "Budget 12 500 EUR today", "Budget 1 250 000 baht today",
+      "Budget EUR 12 500 today", "Budget 12 500 EUR today", "Budget ฿๑๒ ๕๐๐ today"]) {
+      const hidden = hideDetails(text);
+      expect(hidden, text).toBe(`Budget ${HIDDEN} today`);
+      expect(hidden, text).not.toMatch(/[\d๐-๙]/);
+    }
+    for (const sign of ["₩", "₹", "₫", "₱", "₽", "₪", "GBP ", "JPY ", "KRW "]) {
+      expect(hideDetails(`Pay ${sign}500 now`), sign).toBe(`Pay ${HIDDEN} now`);
+    }
+    expect(hideDetails("Pay 500₩ now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay 500 GBP now")).toBe(`Pay ${HIDDEN} now`);
+    // A space before a group of other than three digits does not join numbers, and a plain date stays.
+    expect(hideDetails("EUR 12 5000 now")).toBe(`${HIDDEN} 5000 now`);
+    expect(hideDetails("on 5 Dec, table 12 5")).toBe("on 5 Dec, table 12 5");
+  });
+
   it("hides a whole amount written with a decimal comma or a decimal point, before or after its currency", () => {
     for (const text of ["Pay EUR 1.250,50 today", "Pay EUR 1,250.50 today", "Pay 1.250,50 EUR today", "Pay 1,250.50 EUR today",
       "Pay ฿๑.๒๕๐,๕๐ today"]) {
