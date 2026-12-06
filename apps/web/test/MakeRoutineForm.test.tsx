@@ -124,7 +124,7 @@ const STARTS_ON = "It starts switched on. Each run still reads the switches and 
 const STOCK_WAITS = "It waits until stock levels are connected: Manut AI has no stock feed yet, so it does not run before then.";
 
 describe("the Make a routine form, and what it offers", () => {
-  it("is offered under the list once the routines are read, for the shop chosen, and not before them or when they could not be read", async () => {
+  it("is offered under the list once the routines are read, for the workspace chosen, and not before them or when they could not be read", async () => {
     const answer = deferred<RoutinesRead>();
     const first = renderPage({ getRoutines: () => answer.promise });
     expect(screen.queryByRole("region", { name: /^Make a routine/ })).toBeNull();
@@ -160,7 +160,7 @@ describe("the Make a routine form, and what it offers", () => {
       .toBe("Each member does only some kinds of work: Nam replies to customers, Pim drafts and sends posts, and Ton briefs the owner, drafts, sends, pays and deletes.");
     expect(helpOf(select("What it does"))).toBe("A summary for the owner to read. It only reaches the owner, so asking first is your choice.");
     expect(helpOf(text("Time of day"))).toBe("On a 24-hour clock, like 08:00 or 21:30, in the time zone below.");
-    expect(helpOf(text("Time zone"))).toBe("Every time above is in this zone. Asia/Bangkok, unless the shop runs on another.");
+    expect(helpOf(text("Time zone"))).toBe("Every time above is in this zone. Asia/Bangkok, unless the workspace runs on another.");
     expect(helpOf(asksBox())).toBe("A brief or a draft only reaches the owner, so asking first is your choice.");
     // Nothing is sent, and nothing is asked, until the operator makes the routine.
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -431,7 +431,7 @@ describe("the Make a routine form, asking before it sends", () => {
     expect(within(dialog).getByText("Next run on 25 November at 06:05.")).toBeTruthy();
   });
 
-  it("says there is no next run while everyone is paused, or while the member is off the team, as the shop's list will", async () => {
+  it("says there is no next run while everyone is paused, or while the member is off the team, as the workspace's list will", async () => {
     const paused = renderPage({ getRoutines: async () => view([MORNING], TEAM_PAUSED) });
     await ready();
     fillDaily();
@@ -442,14 +442,14 @@ describe("the Make a routine form, asking before it sends", () => {
     await ready();
     fillDaily("Post", "10:00");
     fireEvent.click(radio("Pim, content"));
-    expect(within(openQuestion("Post")).getByText("No next run: Pim is not on this shop's team.")).toBeTruthy();
+    expect(within(openQuestion("Post")).getByText("No next run: Pim is not on this workspace's team.")).toBeTruthy();
     off.unmount();
 
     renderPage({ getRoutines: async () => view([MORNING], { paused: true, since: null, members: ["nam", "ton"] }) });
     await ready();
     fillDaily("Post", "10:00");
     fireEvent.click(radio("Pim, content"));
-    expect(within(openQuestion("Post")).getByText("No next run: everyone is paused and Pim is not on this shop's team.")).toBeTruthy();
+    expect(within(openQuestion("Post")).getByText("No next run: everyone is paused and Pim is not on this workspace's team.")).toBeTruthy();
   });
 
   it("says a stock routine waits for stock levels, and still says what else would keep it from running", async () => {
@@ -635,7 +635,7 @@ describe("the Make a routine form, sending exactly the route's body", () => {
     expect(sent(calls, 6).asksFirst).toBe(true);
   });
 
-  it("makes the routine for the shop chosen, so another shop's tenant goes with another shop's form", async () => {
+  it("makes the routine for the workspace chosen, so another workspace's tenant goes with another workspace's form", async () => {
     const { calls } = renderPage({ getRoutines: async (tenant) => view([], TEAM_ON, tenant) }, { tenant: "t2" });
     await screen.findByRole("region", { name: "Make a routine for Sabai Tea" });
     fillDaily();
@@ -784,7 +784,7 @@ describe("the Make a routine form, once the routine is made", () => {
     await ready();
     fillDaily("Evening brief", "17:00");
     saysYes(openQuestion("Evening brief"), "Evening brief");
-    await screen.findByText(/could not read this shop's routines/);
+    await screen.findByText(/could not read this workspace's routines/);
     expect(rowsOf().map((row) => within(row).getAllByText(/Morning brief|Evening brief/)[0]!.textContent)).toEqual(["Morning brief", "Evening brief"]);
     // The notice says it was made: the failed read says nothing of that.
     expect(screen.getByText(/^Made Evening brief\./)).toBeTruthy();
@@ -953,13 +953,13 @@ describe("the Make a routine form, when the API refuses a field", () => {
     expect(calls.createRoutine).toHaveBeenCalledTimes(3);
   });
 
-  it("says the shop's limit once, above the form, in plain words, keeps the question open and everything typed, and says nothing beside a field", async () => {
+  it("says the workspace's limit once, above the form, in plain words, keeps the question open and everything typed, and says nothing beside a field", async () => {
     const { calls } = renderPage({ createRoutine: async () => { throw new ApiError(409, "full"); } });
     await ready();
     fillDaily();
     saysYes(openQuestion());
     const alert = await within(screen.getByRole("region", { name: FORM })).findByRole("alert");
-    expect(alert.textContent).toBe("Baan Mali already has 50 routines, which is the most a shop may have. Remove one, then make this one. What you typed is kept.");
+    expect(alert.textContent).toBe("Baan Mali already has 50 routines, which is the most a workspace may have. Remove one, then make this one. What you typed is kept.");
     expect(MAX_ROUTINES).toBe(50);
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     // It is no field's: none is marked, and the question is still open to be tried again or kept.
@@ -983,7 +983,7 @@ describe("the Make a routine form, when the API refuses a field", () => {
     const dialog = openQuestion();
     saysYes(dialog);
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("The API could not reach this shop's routines, so this routine may or may not have been made. Press Refresh and look at the list before making it again.");
+      .toBe("The API could not reach this workspace's routines, so this routine may or may not have been made. Press Refresh and look at the list before making it again.");
     expect(screen.getByRole("dialog", { name: "Make Morning brief for Baan Mali?" })).toBeTruthy();
     // The list is not read again by itself: the operator looks, and decides.
     expect(calls.getRoutines).toHaveBeenCalledTimes(1);
@@ -1012,7 +1012,7 @@ describe("the Make a routine form, when the API refuses a field", () => {
     expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 
-  it("says a shop that is not a pilot shop, and a shop record that could not be read, in the page's own words", async () => {
+  it("says a workspace that is not a pilot workspace, and a workspace record that could not be read, in the page's own words", async () => {
     let failure: ApiError = new ApiError(404, "shop_not_found");
     renderPage({ createRoutine: async () => { throw failure; } });
     await ready();
@@ -1020,11 +1020,11 @@ describe("the Make a routine form, when the API refuses a field", () => {
     const dialog = openQuestion();
     saysYes(dialog);
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("This is not one of the pilot's shops, so it has no routines. It may have been deleted.");
+      .toBe("This is not one of the pilot's workspaces, so it has no routines. It may have been deleted.");
     failure = new ApiError(503, "shop_unavailable");
     saysYes(dialog);
     await waitFor(() => expect(screen.getByRole("alert").textContent)
-      .toBe("The API could not read this shop's record, so it cannot say whether it is a pilot shop. Nothing was changed. Try again."));
+      .toBe("The API could not read this workspace's record, so it cannot say whether it is a pilot workspace. Nothing was changed. Try again."));
   });
 
   it("says a refusal it has no words for in the console's usual words, above the form, and not beside a field", async () => {
@@ -1315,12 +1315,12 @@ describe("the Make a routine form, one change at a time", () => {
   });
 });
 
-describe("the Make a routine form, for the shop chosen", () => {
-  it("is the shop's own: what is typed for one shop is not carried to another, and the heading and the question name the shop", async () => {
+describe("the Make a routine form, for the workspace chosen", () => {
+  it("is the workspace's own: what is typed for one workspace is not carried to another, and the heading and the question name the workspace", async () => {
     const { calls } = renderPage({ getRoutines: async (tenant) => view([], TEAM_ON, tenant) });
     await ready();
     typeInto("Name", "Typed for Baan Mali");
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
     await screen.findByRole("region", { name: "Make a routine for Sabai Tea" });
     expect(text("Name").value).toBe("");
     fillDaily("Tea brief");
@@ -1404,7 +1404,7 @@ describe("the Make a routine form in the console, over the practice world", () =
     fillDaily("One too many", "08:00");
     saysYes(openQuestion("One too many"), "One too many");
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("Baan Mali already has 50 routines, which is the most a shop may have. Remove one, then make this one. What you typed is kept.");
+      .toBe("Baan Mali already has 50 routines, which is the most a workspace may have. Remove one, then make this one. What you typed is kept.");
     expect(rowsOf()).toHaveLength(50);
     expect(text("Name").value).toBe("One too many");
     // Removing one makes room, and the same question, asked again, makes it.
@@ -1417,7 +1417,7 @@ describe("the Make a routine form in the console, over the practice world", () =
     await waitFor(() => expect(rowsOf()).toHaveLength(50));
   });
 
-  it("makes a routine for a shop made from a template, after the template's own, and says no next run for a member the template turned off", async () => {
+  it("makes a routine for a workspace made from a template, after the template's own, and says no next run for a member the template turned off", async () => {
     const api = practice();
     await api.createShop({ name: "Sabai Snacks", ownerName: "Dao", template: "food" });
     renderWithApi(<OpsConsole />, api);
@@ -1432,7 +1432,7 @@ describe("the Make a routine form in the console, over the practice world", () =
     typeInto("Time of day", "10:00");
     const dialog = screen.getByRole("form", { name: "Make a routine for Sabai Snacks" }).querySelector("button[type=submit]") as HTMLButtonElement;
     fireEvent.click(dialog);
-    expect(within(screen.getByRole("dialog", { name: "Make Snack post for Sabai Snacks?" })).getByText("No next run: Pim is not on this shop's team."))
+    expect(within(screen.getByRole("dialog", { name: "Make Snack post for Sabai Snacks?" })).getByText("No next run: Pim is not on this workspace's team."))
       .toBeTruthy();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Make Snack post" }));
     await screen.findByText(/^Made Snack post\./);
