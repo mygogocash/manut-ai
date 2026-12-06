@@ -332,8 +332,8 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
           ))}
         </div>
       </div>
-      {/* Said once after each answer, apart from the thread, so a screen reader hears Manut's reply without the whole page again. */}
-      <p role="status" aria-live="polite" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" }} data-testid="companion-announce">
+      {/* Said once after each answer, apart from the thread, so a screen reader hears Manut's reply without the whole page again. The kit's `k-vh` hides it, which the layout check also knows is not drawn and so does not measure. */}
+      <p role="status" aria-live="polite" className="k-vh" data-testid="companion-announce">
         {announce}
       </p>
       {shop && pager && (
