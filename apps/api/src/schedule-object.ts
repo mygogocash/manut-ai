@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { checkRoutine, nextRun, toSchedule, type Routine } from "@manut/routine-rules";
 import { readJsonBody } from "./body";
+import { runDailySummary, type SummaryDay, type SummaryEnv, type SummaryOptions, type SummaryOutcome } from "./daily-summary";
+import { isHour, isMinute, isTimeZone } from "./summary-store";
 import { runRoutineOccurrence, type OccurrenceOutcome, type RoutineEnv } from "./routines";
 import { errorCode } from "./log-safe";
 
@@ -46,6 +48,24 @@ type OccurrenceJSON = {
 /// timed by its `nextRun`, with the same rules as a schedule's (one run per intended instant, missed past the grace).
 /// Stored as `rclock:${routineId}`, its runs as `rocc:${occurrenceId}`.
 type RoutineClock = { routine: Routine; tenant: string; createdAt: string };
+
+/// The daily summary's clock (daily-summary.ts): when the owner wants it, in the shop's zone. One a tenant, stored as
+/// `sumclock`, its days as `socc:${occurrenceId}`.
+type SummaryClock = { tenant: string; hour: number; minute: number; timeZone: string; createdAt: string };
+const SUMMARY_CLOCK = "sumclock";
+const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
+
+/// The day before a summary's instant, in the shop's zone: from its midnight to the next (DST included, through the same
+/// `latestDueInstant` the clocks use), and its date as `YYYY-MM-DD`. A zone whose midnight a clock change skips falls back to
+/// the 24 hours before.
+export function summaryDay(timeZone: string, instant: number): SummaryDay {
+  const today = latestDueInstant(0, 0, EVERY_DAY, timeZone, instant, 0) ?? instant - 24 * 3600 * 1000;
+  const yesterday = latestDueInstant(0, 0, EVERY_DAY, timeZone, today - 1, 0) ?? today - 24 * 3600 * 1000;
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(new Date(yesterday));
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return { fromMs: yesterday, toMs: today, day: `${get("year")}-${get("month")}-${get("day")}` };
+}
 
 /// A month and a day: how far back the routine timer looks for its latest instant, so a monthly routine still finds
 /// its own after a long silence (the alarm only ever runs the latest; older ones are not caught up).
@@ -199,6 +219,10 @@ export class ScheduleObject extends DurableObject {
     if (request.method === "POST" && url.pathname === "/routine-clocks") {
       return this.saveRoutineClocks(request);
     }
+    // The daily summary's clock (daily-summary.ts), behind the Worker's `x-summary` header, which no public route forwards.
+    if (url.pathname === "/summary-clock" && (request.method === "POST" || request.method === "DELETE")) {
+      return this.summaryClock(request);
+    }
     const clock = url.pathname.match(/^\/routine-clocks\/([^/]+)$/);
     if (clock && request.method === "DELETE") {
       return this.removeRoutineClock(request, decodeURIComponent(clock[1] ?? ""));
@@ -207,6 +231,14 @@ export class ScheduleObject extends DurableObject {
   }
 
   override async alarm(): Promise<void> {
+    // The daily summary keeps its own switches (the owner's, Manut's AI switch, consent and the budget), which its run reads
+    // itself, so it runs before the routines' kill switches below and is never held by them.
+    // A run is claimed before it starts, so a day is never tried twice and there is nothing to retry.
+    try {
+      await this.summarySweep(Date.now());
+    } catch (error) {
+      console.error("summary clock failed", errorCode(error));
+    }
     // Kill switches: while routines are explicitly disabled, or cloud work is,
     // nothing fires, but the alarm stays armed so re-enabling resumes without
     // a manual re-save. An absent flag defers to the environment default (as
@@ -267,6 +299,11 @@ export class ScheduleObject extends DurableObject {
     }
     for (const [, clock] of await this.ctx.storage.list<RoutineClock>({ prefix: "rclock:" })) {
       const next = nextRun(clock.routine, now);
+      if (next !== null && (soonest === null || next < soonest)) soonest = next;
+    }
+    const summary = await this.ctx.storage.get<SummaryClock>(SUMMARY_CLOCK);
+    if (summary) {
+      const next = nextFire(summary.hour, summary.minute, EVERY_DAY, summary.timeZone, now);
       if (next !== null && (soonest === null || next < soonest)) soonest = next;
     }
     if (soonest === null) await this.ctx.storage.deleteAlarm();
@@ -595,14 +632,14 @@ export class ScheduleObject extends DurableObject {
     }
     // Routine timers count as schedules and their runs as occurrences: the tenant's clocks all go.
     let schedulesWiped = 0;
-    for (const prefix of ["sched:", "rclock:"]) {
+    for (const prefix of ["sched:", "rclock:", SUMMARY_CLOCK]) {
       for (const [key] of await this.ctx.storage.list({ prefix })) {
         await this.ctx.storage.delete(key);
         schedulesWiped++;
       }
     }
     let occurrencesWiped = 0;
-    for (const prefix of ["occ:", "rocc:"]) {
+    for (const prefix of ["occ:", "rocc:", "socc:"]) {
       for (const [key] of await this.ctx.storage.list({ prefix })) {
         await this.ctx.storage.delete(key);
         occurrencesWiped++;
@@ -713,6 +750,65 @@ export class ScheduleObject extends DurableObject {
       }
     }
     return needsRetry;
+  }
+
+  /// `POST /summary-clock` `{ hour, minute, timeZone }`: the daily summary's clock, set or moved; `DELETE /summary-clock`: gone.
+  /// One a tenant, the object's own. The switch itself is the TenantObject's (summary-store.ts), which every run reads again.
+  private async summaryClock(request: Request): Promise<Response> {
+    if (request.headers.get("x-summary") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    const tenant = this.tenantOf(request);
+    if (!tenant) return Response.json({ error: "tenant_required" }, { status: 400 });
+    if (request.method === "DELETE") {
+      await this.ctx.storage.delete(SUMMARY_CLOCK);
+      await this.rearm();
+      return Response.json({ removed: true });
+    }
+    const parsed = await readJsonBody<{ hour?: unknown; minute?: unknown; timeZone?: unknown }>(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+    const { hour, minute, timeZone } = parsed.value;
+    if (!isHour(hour) || !isMinute(minute) || !isTimeZone(timeZone) || nextFire(hour, minute, EVERY_DAY, timeZone, Date.now()) === null) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    const prior = await this.ctx.storage.get<SummaryClock>(SUMMARY_CLOCK);
+    // A clock moved keeps when it was first made, so a new hour later the same day can still catch its slot once, and never
+    // reaches back before the owner turned it on.
+    await this.ctx.storage.put(SUMMARY_CLOCK,
+      { tenant, hour, minute, timeZone, createdAt: prior?.createdAt ?? new Date().toISOString() } satisfies SummaryClock);
+    await this.rearm();
+    return Response.json({ ok: true });
+  }
+
+  /// The daily summary's sweep at `nowMs`: its latest instant, run once. The occurrence is claimed before the run starts, so a
+  /// second alarm, a duplicate delivery or a run that failed part way never makes a second call for the same day. Past the grace
+  /// the day is recorded missed and nothing runs. A run that finds the switch off removes the clock. The alarm calls it with the
+  /// current time; a test can choose the moment and the gateway's provider.
+  async summarySweep(nowMs: number, options: SummaryOptions = {}): Promise<SummaryOutcome | "missed" | null> {
+    const clock = await this.ctx.storage.get<SummaryClock>(SUMMARY_CLOCK);
+    if (!clock) return null;
+    const instant = latestDueInstant(clock.hour, clock.minute, EVERY_DAY, clock.timeZone, nowMs, Date.parse(clock.createdAt));
+    if (instant === null) return null;
+    const key = `socc:${occurrenceID("summary", instant, 1)}`;
+    if (await this.ctx.storage.get(key)) return null;
+    const late = nowMs - instant > OCCURRENCE_GRACE_MS;
+    await this.ctx.storage.put(key, { status: late ? "missed" : "claimed", at: new Date(nowMs).toISOString() });
+    await this.pruneSummaryOccurrences();
+    if (late) return "missed";
+    const outcome = await runDailySummary(this.env as unknown as SummaryEnv, clock.tenant, summaryDay(clock.timeZone, instant),
+      options);
+    await this.ctx.storage.put(key, { status: outcome, at: new Date().toISOString() });
+    if (outcome === "off") {
+      await this.ctx.storage.delete(SUMMARY_CLOCK);
+      await this.rearm();
+    }
+    return outcome;
+  }
+
+  /// The newest 30 days' records, as a schedule keeps its newest 30 occurrences.
+  private async pruneSummaryOccurrences(): Promise<void> {
+    const all = await this.ctx.storage.list<{ at: string }>({ prefix: "socc:" });
+    if (all.size <= 30) return;
+    const oldest = [...all.entries()].sort((a, b) => a[1].at.localeCompare(b[1].at)).slice(0, all.size - 30).map(([k]) => k);
+    await this.ctx.storage.delete(oldest);
   }
 
   private runRoutine(tenant: string, routineId: string, instant: number, late: boolean): Promise<OccurrenceOutcome> {

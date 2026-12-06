@@ -16,6 +16,10 @@ export const CLOUD_KINDS = [
   "team.paused_long",
   "device.new",
   "budget.near",
+  // Manut's daily summary (item 333b), written with the model while the owner has it on, and the one fixed line said instead
+  // when the AI budget was the reason there is none.
+  "summary",
+  "summary.skipped",
 ] as const;
 export type CloudKind = (typeof CLOUD_KINDS)[number];
 
@@ -34,12 +38,35 @@ export interface UpdatePost {
   at: number;
   opens: UpdateOpens;
   params: Record<string, string | number>;
+  /** A daily summary's own words (`summary` alone), which the API masked and capped. Every other kind says its fixed sentence. */
+  text?: string;
 }
 
 export interface UpdateOps {
   /** A page of the posts of the shop the switcher shows, newest first, that the person's role there may see, with the id to ask the
    *  next page before (`next`, null at the end). `no_shop` while they are in none. */
   "updates.list": { params: { before?: string }; result: { shop: string; posts: UpdatePost[]; next: string | null } };
+  /** Manut's daily summary switch for the shop the switcher shows (item 333b): the owner's alone, so a helper is told only that it is
+   *  not theirs (`summary: null`) and the API is not asked. */
+  "updates.summary": { params: Record<string, never>; result: { shop: string; summary: SummarySwitch | null } };
+  /** The owner turns the summary on or off, or moves its hour. Answers the switch as the API kept it. */
+  "updates.setSummary": { params: { on: boolean; hour?: number; minute?: number; language?: SummaryLanguage };
+    result: { shop: string; summary: SummarySwitch } };
+}
+
+/** The languages a summary can be written in (apps/api/src/summary-store.ts, `SUMMARY_LANGUAGES`). */
+export const SUMMARY_LANGUAGES = ["en", "ja", "ko", "zh", "th"] as const;
+export type SummaryLanguage = (typeof SUMMARY_LANGUAGES)[number];
+
+/** The daily summary's switch: off by default, at 08:00 in the shop's zone. `maxDailySatang` is the most one day's summary can cost
+ *  (the call's token caps at the model's price), null when the API cannot say. */
+export interface SummarySwitch {
+  on: boolean;
+  hour: number;
+  minute: number;
+  timeZone: string;
+  language: SummaryLanguage;
+  maxDailySatang: number | null;
 }
 
 /** The most posts a page asks for at once. */

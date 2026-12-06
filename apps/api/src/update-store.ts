@@ -12,7 +12,8 @@
 /// app's dictionaries, so no model is called and nothing is spent to write one), the member it is from, when, what a
 /// click opens, and `params`, which hold only counts, ids, codes and times. Never a customer's name, a message's words, a
 /// routine's name or anything else a person typed: `checkParams` refuses any other value, so a producer that tried could
-/// not write one. A later slice (333c) adds a daily summary written with the model as one more kind, off by default.
+/// not write one. The one exception is Manut's daily summary (item 333b, daily-summary.ts), off by default: a `summary` post
+/// carries the model's `text`, masked and capped here, and every other kind is refused with one.
 ///
 /// Who sees which post. `AUDIENCE` says, per kind, whether a helper may see it and under which of the owner's switches
 /// (`callerSees`, people.ts): a job's end to a helper the owner lets see chats, as `GET /v1/tasks` is; the budget to a
@@ -30,6 +31,8 @@
 /// Only the Worker and the shop's own objects reach these paths, and a post also needs the `x-updates` header, the same
 /// defence in depth as `x-memory` and `x-people`.
 
+// The app's one masker, which a summary's words pass through before they are kept (item 333b).
+import { maskSecrets } from "@manut/mask-secrets";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { sortableId } from "./pilot-store";
@@ -54,8 +57,16 @@ export const UPDATE_KINDS = [
   "team.paused_long",
   "device.new",
   "budget.near",
+  // The daily summary Manut writes with the model when the owner turns it on (item 333b, daily-summary.ts): the one kind
+  // with words of its own (`text`), and the fixed line said instead when the AI budget was the reason there is none.
+  "summary",
+  "summary.skipped",
 ] as const;
 export type UpdateKind = (typeof UPDATE_KINDS)[number];
+
+/// The longest a summary's text may be, in characters (code points). The call's own output cap keeps it far shorter; this
+/// is the store's limit whatever a producer hands in.
+export const MAX_SUMMARY_CHARS = 600;
 
 /// Who a post is from: one of the team, or Manut, the lead, for what is the shop's own (a pause, a device, the budget).
 export const UPDATE_MEMBERS = ["manut", "nam", "pim", "ton"] as const;
@@ -66,14 +77,16 @@ export type UpdateOpens = { task: string } | { routine: string } | { page: "peop
 /// Counts, ids, codes and times only.
 export type UpdateParams = Record<string, string | number>;
 
+/// `text` is a summary's alone (`summary`): the model's words, masked by the app's one masker and capped at MAX_SUMMARY_CHARS.
+/// Every other kind is refused with it, so a fixed-sentence post still cannot carry words.
 export type UpdatePost = { id: string; kind: UpdateKind; member: UpdateMember; at: string; opens: UpdateOpens;
-  params: UpdateParams };
+  params: UpdateParams; text?: string };
 /// A post as it is kept: with the key that merges or the key it was posted once under, which no read shows.
 type KeptPost = UpdatePost & { merge?: string; once?: string };
 
 /// What a producer hands in. `at` is when the event happened (ms); the store mints the id.
 export type UpdateDraft = { kind: UpdateKind; member: UpdateMember; at: number; opens: UpdateOpens; params?: UpdateParams;
-  merge?: string; once?: string };
+  merge?: string; once?: string; text?: string };
 
 /// Whom each kind is for: the owner always; a helper only with the owner's switch named here, and never with null.
 export const AUDIENCE: Readonly<Record<UpdateKind, "chats" | "sales" | null>> = {
@@ -85,6 +98,9 @@ export const AUDIENCE: Readonly<Record<UpdateKind, "chats" | "sales" | null>> = 
   "team.paused_long": null,
   "device.new": null,
   "budget.near": "sales",
+  // A day's summary is told from every kind, the owner's own among them, so it is the owner's alone.
+  summary: null,
+  "summary.skipped": null,
 };
 
 /// The params each kind may carry, by name, and what each must be. Anything else is refused, which is how no post can carry
@@ -92,7 +108,8 @@ export const AUDIENCE: Readonly<Record<UpdateKind, "chats" | "sales" | null>> = 
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
-type ParamRule = "id" | "code" | "count" | "percent" | "month" | "time";
+const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+type ParamRule = "id" | "code" | "count" | "percent" | "month" | "day" | "time";
 const PARAMS: Readonly<Record<UpdateKind, Readonly<Record<string, ParamRule>>>> = {
   "job.done": { taskId: "id" },
   "job.failed": { taskId: "id", reason: "code" },
@@ -102,6 +119,8 @@ const PARAMS: Readonly<Record<UpdateKind, Readonly<Record<string, ParamRule>>>> 
   "team.paused_long": { since: "time", hours: "count" },
   "device.new": { helperId: "id", sessionId: "id" },
   "budget.near": { percent: "percent", month: "month" },
+  summary: { day: "day" },
+  "summary.skipped": { reason: "code", month: "month" },
 };
 
 const enc = encodeURIComponent;
@@ -135,6 +154,8 @@ function paramFits(rule: ParamRule, value: unknown): boolean {
       return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 100;
     case "month":
       return typeof value === "string" && MONTH.test(value);
+    case "day":
+      return typeof value === "string" && DAY.test(value);
     case "time":
       return typeof value === "string" && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
   }
@@ -164,15 +185,30 @@ const isKey = (value: unknown): value is string => typeof value === "string" && 
 /// A draft as a producer or the Worker hands it in, checked whole; null for anything else.
 export function draftOf(value: unknown): UpdateDraft | null {
   if (!isRecord(value)) return null;
-  const allowed = new Set(["kind", "member", "at", "opens", "params", "merge", "once"]);
+  const allowed = new Set(["kind", "member", "at", "opens", "params", "merge", "once", "text"]);
   if (Object.keys(value).some((name) => !allowed.has(name))) return null;
-  const { kind, member, at, opens, params, merge, once } = value;
+  const { kind, member, at, opens, params, merge, once, text } = value;
   if (!isKind(kind) || !isMember(member) || !isTime(at) || !isOpens(opens)) return null;
   if (params !== undefined && !checkParams(kind, params)) return null;
   if ((merge !== undefined && !isKey(merge)) || (once !== undefined && !isKey(once))) return null;
   if (merge !== undefined && once !== undefined) return null;
+  if (!textFits(kind, text)) return null;
   return { kind, member, at, opens, ...(params !== undefined ? { params: params as UpdateParams } : {}),
-    ...(merge !== undefined ? { merge } : {}), ...(once !== undefined ? { once } : {}) };
+    ...(merge !== undefined ? { merge } : {}), ...(once !== undefined ? { once } : {}),
+    ...(typeof text === "string" ? { text } : {}) };
+}
+
+/// Whether `text` is what `kind` may carry: a summary's words (something in them, at most MAX_SUMMARY_CHARS), and nothing at
+/// all for every other kind.
+function textFits(kind: UpdateKind, text: unknown): boolean {
+  if (kind !== "summary") return text === undefined;
+  return typeof text === "string" && text.trim() !== "" && [...text].length <= MAX_SUMMARY_CHARS;
+}
+
+/// A summary's words as they are kept: masked by the app's one masker and cut back to MAX_SUMMARY_CHARS, since a mask can be
+/// longer than what it hides. The producer masks them too; this is the store's own guard whatever it is handed.
+export function keptSummaryText(text: string): string {
+  return [...maskSecrets(text.trim())].slice(0, MAX_SUMMARY_CHARS).join("").trim();
 }
 
 function readPosts(kv: SyncKvStorage, tenant: string): KeptPost[] {
@@ -184,7 +220,9 @@ const view = ({ merge: _merge, once: _once, ...post }: KeptPost): UpdatePost => 
 /// Writes one post, merging or skipping as its keys say, and answers whether anything changed. Synchronous, for a producer
 /// inside the shop's object to call in the transaction that recorded its event, or after it.
 function post(kv: SyncKvStorage, tenant: string, draft: UpdateDraft): boolean {
-  if (!checkParams(draft.kind, draft.params ?? {})) return false;
+  if (!checkParams(draft.kind, draft.params ?? {}) || !textFits(draft.kind, draft.text)) return false;
+  const text = draft.text === undefined ? undefined : keptSummaryText(draft.text);
+  if (text === "") return false;
   const posts = readPosts(kv, tenant);
   const seen = draft.once !== undefined ? (kv.get<string[]>(keys.once(tenant)) ?? []) : [];
   if (draft.once !== undefined && seen.includes(draft.once)) return false;
@@ -201,7 +239,7 @@ function post(kv: SyncKvStorage, tenant: string, draft: UpdateDraft): boolean {
     next = { ...kept, at: kept.at > at ? kept.at : at, params: { ...kept.params, count } };
   } else {
     next = { id: sortableId("upd", draft.at, 0), kind: draft.kind, member: draft.member, at,
-      opens: draft.opens, params: draft.params ?? {}, ...(draft.merge !== undefined ? { merge: draft.merge } : {}),
+      opens: draft.opens, params: draft.params ?? {}, ...(text !== undefined ? { text } : {}), ...(draft.merge !== undefined ? { merge: draft.merge } : {}),
       ...(draft.once !== undefined ? { once: draft.once } : {}) };
   }
   // Newest last, by when the event happened, so a post written late still sits where it belongs.
@@ -278,6 +316,7 @@ export function mayRead(reader: Reader, kind: UpdateKind): boolean {
 /// - `GET /updates?tenant=&role=&sales=&chats=&before=&limit=`: a page of the posts the reader may see, newest first, with
 ///   the id to ask the next page before (`next`, null at the end). `role` and the switches are the Worker's, from the session.
 /// - `GET /updates/export?tenant=`: every post, newest first, for the tenant export.
+/// - `GET /updates/day?tenant=&from=&to=`: how many of each kind happened between two times (ms), for the daily summary.
 /// - `POST /updates/post` with `x-updates` and `{ tenant, ...draft }`: one post (`postSync`), answered `{ posted }`.
 /// `beforeRead` lets the routines store post a long pause's reminder before a read (routine-store.ts, `pausedReminder`). A
 /// post that changed something is pinged by the TenantObject (`takeUnheard`).
@@ -287,6 +326,16 @@ export async function updatesTenantRoute(storage: DurableObjectStorage, request:
     const tenant = url.searchParams.get("tenant") ?? "";
     if (!isValidTenant(tenant)) return json({ error: "invalid_request" }, 400);
     if (url.pathname === "/updates/export") return json({ posts: readPosts(storage.kv, tenant).map(view).reverse() });
+    if (url.pathname === "/updates/day") {
+      const from = Number(url.searchParams.get("from"));
+      const to = Number(url.searchParams.get("to"));
+      if (!isTime(from) || !isTime(to) || to <= from) return json({ error: "invalid_request" }, 400);
+      try {
+        return json({ counts: dayCounts(readPosts(storage.kv, tenant), from, to) });
+      } catch {
+        return json({ error: "updates_unavailable" }, 503);
+      }
+    }
     if (url.pathname !== "/updates") return json({ error: "not_found" }, 404);
     const role = url.searchParams.get("role");
     const reader: Reader | null = role === "owner" ? { role: "owner" }
@@ -316,6 +365,24 @@ export async function updatesTenantRoute(storage: DurableObjectStorage, request:
   const draft = draftOf(rest);
   if (!draft) return json({ error: "invalid_request" }, 400);
   return json({ posted: storage.transactionSync(() => postSync(storage.kv, tenant, draft)) });
+}
+
+/// The kinds a day's summary is told from: every kind but the summary's own, so a summary never counts summaries.
+export type DayCounts = Partial<Record<Exclude<UpdateKind, "summary" | "summary.skipped">, number>>;
+
+/// How many of each kind the posts between `fromMs` (inclusive) and `toMs` (exclusive) say happened: one a post, and a night's
+/// replies by their count. Only kinds and counts come out, never an id or a time, so a summary is written from nothing a person
+/// typed and nothing that names anyone.
+export function dayCounts(posts: readonly UpdatePost[], fromMs: number, toMs: number): DayCounts {
+  const counts: DayCounts = {};
+  for (const kept of posts) {
+    if (kept.kind === "summary" || kept.kind === "summary.skipped") continue;
+    const at = Date.parse(kept.at);
+    if (!(at >= fromMs && at < toMs)) continue;
+    const add = kept.kind === "night.replied" && typeof kept.params.count === "number" ? kept.params.count : 1;
+    counts[kept.kind] = (counts[kept.kind] ?? 0) + add;
+  }
+  return counts;
 }
 
 type Page = { before: string | null; limit: number };

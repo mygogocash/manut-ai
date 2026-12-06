@@ -25,4 +25,13 @@ export const mfeed: Record<keyof typeof en, string> = {
   "mfeed.kind.budget.near": "今月の AI 予算の {percent}% を使いました。",
   "mfeed.kind.kit.done": "{who} がコーディングの仕事を終えました。",
   "mfeed.kind.kit.stopped": "{who} がコーディングの仕事の途中で止まりました。",
+  "mfeed.kind.summary.skipped": "今日のまとめはお休みしました：AI 予算を使い切りました。",
+  "mfeed.summary.title": "毎日のまとめ",
+  "mfeed.summary.label": "毎日、Manut が前の日の短いまとめを投稿します。",
+  "mfeed.summary.at": "投稿する時刻",
+  "mfeed.summary.cost": "AI 予算から使います：1 日あたり最大 {cost}。",
+  "mfeed.summary.costUnknown": "AI 予算から使います。",
+  "mfeed.summary.off": "オフ：何も書かず、何も使いません。",
+  "mfeed.summary.failed": "毎日のまとめを変更できませんでした。もう一度お試しください。",
+  "mfeed.summary.ownerOnly": "毎日のまとめを変更できるのはお店のオーナーだけです。",
 };
