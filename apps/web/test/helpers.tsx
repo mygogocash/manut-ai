@@ -75,6 +75,7 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
     webApprovals: missing("webApprovals"),
     webDecide: missing("webDecide"),
     webSignOut: missing("webSignOut"),
+    webChatByLink: missing("webChatByLink"),
     getOwnerLine: missing("getOwnerLine"),
     setOwnerLineAccount: missing("setOwnerLineAccount"),
     createOwnerLinkCode: missing("createOwnerLinkCode"),

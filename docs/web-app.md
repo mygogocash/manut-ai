@@ -192,6 +192,18 @@ its three chats answer Allow once, No, an answer and Stop, and the third has a t
 machines already paired with Work, so New thread, its chip, the message box, a picture, Forget and Revoke can all be tried
 with nothing sent anywhere.
 
+## A link to one chat
+
+A chat link (item 331b, `docs/decisions/331b-chat-link.md`) is `<origin>/open/chat/<workspace>/<chat>`: the two ids and
+nothing else, so it grants nothing. The hand-off page (`src/open/OpenPage.tsx`, `OpenChatPage`) tries the desktop's
+`manut://chat/<workspace>/<chat>` once, and after two seconds offers "Use the browser instead", which opens
+`/app/chat/<workspace>/<chat>` (`src/app/OneChat.tsx`). There the chat is read through `GET /v1/web/chat/link`, which
+answers a chat that is not there and one the visitor may not see with one 404, drawn as one card: "This chat doesn't exist
+or you can't see it." A visitor who is signed out signs in on the same address and comes back to the chat. The page only
+reads; it has Back to the app and Copy link. The desktop copies the same link from a chat's menu, for a chat the workspace
+keeps. In practice, Baan Mali's sample chat reads and Khao Soi Nimman's, where the person only helps, is the one card; Home
+links both.
+
 ## Not in it yet
 
 Push notifications (they need the owner's call and keys), app stores, LINE, Thai words (the owner's writer), passing a

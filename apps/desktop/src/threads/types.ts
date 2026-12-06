@@ -21,6 +21,9 @@ export interface ThreadRow {
    *  (`chat`), or the team's work on one of the shop's tasks, which the bot keeps as its notes (`task`). Absent where every
    *  thread is a conversation, as in Practice. The screens say which, so a conversation is never taken for work the team does. */
   kind?: "chat" | "task";
+  /** What a link to it names (item 331b, chat/chatLink.ts): the workspace it lives in and its id there. Only a conversation the
+   *  workspace keeps on the API has one; a thread of one Mac, a terminal or a file never does. */
+  link?: { workspace: string; chat: string };
 }
 
 /** Whether a thread's row offers Remove: a conversation with Buddy, on a runtime that marks its threads (the connected runtime). The

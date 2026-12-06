@@ -6,5 +6,3 @@ export const DEMO_OPEN_TOKENS = {
   missing: "demo-open-missing",
 } as const;
 
-/// The chat the opening link names in the practice, shown in the tab's title only.
-export const DEMO_CHAT = "October launch plan";

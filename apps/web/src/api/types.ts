@@ -1067,6 +1067,10 @@ export interface PilotApi {
   webDecide(input: WebDecision): Promise<WebAnswer>;
   /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds and clears its cookies.
   webSignOut(): Promise<void>;
+  /// `GET /v1/web/chat/link?shop=&thread=` (item 331b): one chat a link names, read as the chat read is. Resolves as
+  /// `webApprovals` does: 200 `{ thread, messages, next }`, 401 `signed_out`, and one 404 `chat_not_found` for a chat that
+  /// is not there and one the person may not see alike.
+  webChatByLink(shop: string, thread: string, before?: string): Promise<WebAnswer>;
 
   /// Owner messages on LINE (docs/pilot-api.md): whether they are on, and Manut AI's own account.
   getOwnerLine(): Promise<OwnerLineStatus>;

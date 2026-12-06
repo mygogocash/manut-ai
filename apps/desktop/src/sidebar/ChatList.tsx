@@ -16,12 +16,13 @@
 //
 // The pinned chats are put in order by hand (item 258, pinnedDrag.ts): one is dragged onto another pinned chat and takes its place,
 // or moved one place with Alt+Up and Alt+Down while it has the focus. Only a pinned chat moves and only a pinned chat takes a move.
-import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { t, type Key } from "../i18n";
 import { isMacHere } from "../app/keys";
 import { Icon } from "../ui/icons";
 import { dragRef, type ThreadRef } from "../chat/box/threadContext";
 import { askRemoval, removeEntry } from "../threads/RemoveConversation";
+import { CopyChatLink } from "../chat/ChatLinkEntry";
 import type { ConversationRef } from "../threads/removeAsk";
 import { byChatDay, CHAT_PAGE, type ChatDay } from "./menu";
 import { acceptsPinned, announce, dropPinned, keyMovePinned, startPinnedDrag } from "./pinnedDrag";
@@ -53,6 +54,8 @@ export interface RecentItem {
   drag?: ThreadRef;
   /** A conversation with Manut (item 102l-6): its menu ends with Delete…, which asks first. None for any other row. */
   remove?: ConversationRef;
+  /** The link to it (item 331b): its menu offers Copy link. Only a chat the workspace keeps has one. */
+  copyLink?: string;
 }
 
 /** Whether a key on a focused row is the delete key: ⌘⌫ on a Mac, Ctrl+Backspace or Delete elsewhere. */
@@ -69,6 +72,20 @@ const DAY_WORDS: Record<ChatDay, Key> = {
   earlier: "menu.day.earlier",
 };
 
+/** What a chat's menu adds after its choices: Copy link for a chat that has one (item 331b), then Delete… for a conversation
+ *  with Manut. None for a row with neither. */
+export function rowExtra(item: RecentItem, offline: boolean): ((done: () => void) => ReactNode) | undefined {
+  const remove = item.remove ? removeEntry(item.remove, { offline }) : null;
+  const link = item.copyLink;
+  if (!remove && !link) return undefined;
+  return (done) => (
+    <>
+      {link && <CopyChatLink url={link} done={done} />}
+      {remove?.(done)}
+    </>
+  );
+}
+
 /** One chat: the row, its dot, its "···" and the menu of what can be done to it, to it alone or to every row selected with it.
  *  `pinned` is the keys of the pinned rows as drawn, the places a pinned row can be moved among; a row that is not pinned is given none. */
 export function ChatRow({ item, select, offline = false, arriving, pinned = NO_KEYS, titleOf }: { item: RecentItem; select: RowSelect; offline?: boolean; arriving?: RefObject<string | null>; pinned?: readonly string[]; titleOf?: (key: string) => string | undefined }) {
@@ -82,7 +99,7 @@ export function ChatRow({ item, select, offline = false, arriving, pinned = NO_K
   }, [arriving, item.key]);
   const keys = item.rowKey ? select.actsOn(item.rowKey) : [];
   const many = keys.length > 1;
-  const menu = useRowMenu({ rowKey: item.rowKey ?? "", kind: "chat", mark: item.rowKey ? marks[item.rowKey] : undefined, name: many ? t("row.count", { n: keys.length }) : item.title, working: item.working, keys, extra: item.remove ? removeEntry(item.remove, { offline }) : undefined });
+  const menu = useRowMenu({ rowKey: item.rowKey ?? "", kind: "chat", mark: item.rowKey ? marks[item.rowKey] : undefined, name: many ? t("row.count", { n: keys.length }) : item.title, working: item.working, keys, extra: rowExtra(item, offline) });
   const selected = select.selected(item.rowKey);
   const dot = item.needs ? "wait" : item.working ? "live" : null;
   // Only a pinned row with a key moves, and only among two or more pinned rows (pinnedDrag.ts).

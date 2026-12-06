@@ -1,5 +1,5 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError, useApiSetup, type PilotApi, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
 import { joinStrings } from "../join/strings";
@@ -15,6 +15,9 @@ import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
 import { decideAsk, isOver, readInFull, readNeeds, type Ask, type NeedsRead } from "./needs";
 import type { ShellView } from "./OwnerShell";
 import { MOBILE_SHELL } from "./shellSwitch";
+import { OneChat } from "./OneChat";
+import { appRefOf, isAppChatPath } from "../open/chatLink";
+import { usePathname } from "../router";
 import { appStrings, type AppStrings } from "./strings";
 
 /// The owner's web app (`/app/`, docs/web-app.md): what a shop owner, or one of their helpers, adds to their phone's home
@@ -106,6 +109,11 @@ export function OwnerApp() {
   const online = useOnline();
   const hash = useHash();
   const tab = tabOf(hash);
+  // A chat link opened in the browser (item 331b): `/app/chat/<workspace>/<chat>` draws that one chat in place of the tabs.
+  // The address is never changed by signing in, so a link opened while signed out comes back to the same chat after it.
+  const pathname = usePathname();
+  const chatPath = isAppChatPath(pathname);
+  const chatRef = useMemo(() => appRefOf(pathname), [pathname]);
   const [phase, setPhase] = useState<Phase>({ name: "starting" });
   const [needs, setNeeds] = useState<NeedsRead | null>(null);
   const [readAt, setReadAt] = useState<number | null>(null);
@@ -263,7 +271,7 @@ export function OwnerApp() {
   }
 
   let body: ReactNode;
-  if (tab === "mac" && phase.name !== "starting") {
+  if (tab === "mac" && phase.name !== "starting" && !chatPath) {
     body = <MacTab s={s} backend={mac.backend} practice={mac.practice} opened={opened} />;
   } else switch (phase.name) {
     case "starting":
@@ -290,7 +298,12 @@ export function OwnerApp() {
       );
       break;
     case "in":
-      body = (
+      body = chatPath ? (
+        <OneChat key={pathname} api={api} chat={chatRef} s={s} onSignedOut={() => {
+          flow.reset(s.signedOutBody);
+          setPhase({ name: "signIn" });
+        }} />
+      ) : (
         <SignedIn
           s={s}
           tab={tab}
@@ -325,7 +338,9 @@ export function OwnerApp() {
     // with the words that name a workspace.
     const view = shellViewOf(hash);
     const shellBody =
-      phase.name === "in" && view === "shops" ? (
+      phase.name === "in" && chatPath ? (
+        body
+      ) : phase.name === "in" && view === "shops" ? (
         <SignedIn
           s={{ ...s, shopsTitle: s.shell.workspacesTitle, youOwn: s.shell.youOwnWorkspace, shopNotReady: s.shell.workspaceNotReady }}
           tab="shops"
@@ -411,7 +426,7 @@ export function OwnerApp() {
           {body}
         </main>
       </div>
-      {phase.name !== "starting" && <Tabs s={s} tab={tab} tabs={phase.name === "in" ? TABS : SIGNED_OUT_TABS} />}
+      {phase.name !== "starting" && !chatPath && <Tabs s={s} tab={tab} tabs={phase.name === "in" ? TABS : SIGNED_OUT_TABS} />}
     </div>
   );
 }

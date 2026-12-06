@@ -7,7 +7,9 @@ import { DeletePage } from "./delete/DeletePage";
 import { loadBrandFonts } from "./fonts";
 import { JoinPage } from "./join/JoinPage";
 import { DEMO_OPEN_TOKENS } from "./open/demo";
-import { OpenPage } from "./open/OpenPage";
+import { OpenChatPage, OpenPage } from "./open/OpenPage";
+import { PRACTICE_CHAT, PRACTICE_HELPED_CHAT } from "./api/practiceChatLink";
+import { openPath } from "./open/chatLink";
 import { OpsConsole } from "./ops/OpsConsole";
 import { PaidPage } from "./paid/PaidPage";
 import { DEMO_RECEIPT_TOKENS } from "./receipt/demo";
@@ -35,6 +37,10 @@ export function App({ setup }: { setup?: ApiSetup }) {
         <OpsConsole />
       ) : route.name === "app" ? (
         <OwnerApp />
+      ) : route.name === "openChat" ? (
+        // A chat link's hand-off page (item 331b), live and in practice: it reads nothing and opens the chat only where the
+        // API lets the visitor see it.
+        <OpenChatPage key={route.ref ? openPath(route.ref) : "none"} chat={route.ref} />
       ) : route.name === "paid" ? (
         <PaidPage />
       ) : route.name === "receipt" && api.mode === "fake" ? (
@@ -90,6 +96,8 @@ const DEMO_LINKS: { href: string; label: string }[] = [
   { href: `/open/${DEMO_OPEN_TOKENS.chat}`, label: "A link to a chat: opening Manut AI" },
   { href: `/open/${DEMO_OPEN_TOKENS.missing}`, label: "A link to a chat: it does not exist or is not yours" },
   { href: `/open/${DEMO_OPEN_TOKENS.mac}`, label: "A link to a terminal: open on your Mac" },
+  { href: openPath(PRACTICE_CHAT), label: "A chat link: opening, then the browser after two seconds, then the chat" },
+  { href: openPath(PRACTICE_HELPED_CHAT), label: "A chat link to a chat you can't see: the browser, then one message" },
 ];
 
 /// The codes an owner's app might show, for linking an owner's account on a shop's People page in practice mode: what each one does.
