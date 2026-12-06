@@ -10,7 +10,10 @@ and report. The lead reviews and merges. Work only in your worktree.
 
 ## Before you write
 
-1. Read `CLAUDE.md` (the project's rules), then the docs your brief names, then the code they point at.
+1. Read `CLAUDE.md` (the project's rules), then the docs your brief names, then the code they point at. Write to the
+   rules in `.claude/rules/coderabbit-*.md`. They load by themselves, and CodeRabbit reviews by the same files. They are
+   the mistakes CodeRabbit found most often here, and a pull request took three rounds of its findings to get clean
+   before them (the `coderabbit-standard` skill).
 2. Reuse first: lift from what is here, and from GoSpark, Oh My Hermes, Orca and T3 Code (all ours or MIT), before
    writing new code. Clone another project read-only into `mktemp -d`, never run its scripts, and credit it in
    `README.md`'s Credits with the commit you read.

@@ -1,0 +1,74 @@
+---
+name: coderabbit-standard
+description: How CodeRabbit reviews Manut AI and the rules that answer what it flags - refresh the study of its findings, measure review rounds per pull request, and keep .claude/rules/coderabbit-*.md in step. Use when CodeRabbit keeps raising the same kind of finding, when a fixer brief needs the pattern behind a finding, or every fifty merged pull requests or so to refresh the rules.
+---
+
+# CodeRabbit's standard, learned from its own findings
+
+CodeRabbit is the only reviewer here (the owner, 4 and 5 Dec 2026). The owner asked on 6 Dec to learn how it reviews,
+so code is written to its standard and passes in fewer rounds. This skill is how that study is done and kept current.
+It is not a review: it reads CodeRabbit's past findings and turns them into rules for writing code.
+
+## How CodeRabbit reviews (its docs, read 6 Dec 2026)
+
+- **What it reads.** Each review runs in a sandbox with the whole repository. It reads the diff, the code around it,
+  linked issues, its learnings, and the repository's guideline files. By default those are `CLAUDE.md`, `AGENTS.md`,
+  `.cursorrules` and `.claude/rules/**/*.md`, so the rules in `.claude/rules/` steer its review as well as our writing.
+- **Tools.** It runs about fifty linters and scanners (ESLint, Biome, Oxlint, ShellCheck, markdownlint, actionlint,
+  Semgrep, ast-grep, a secrets scanner and more), all enabled by default, and passes their findings to its model as
+  hints.
+- **Rounds.** A new pull request gets a full review, and each push gets an incremental review of what changed. A fix
+  that leaves a sibling of the same mistake draws the sibling in the next round.
+- **Labels.** Severity is Critical, Major, Minor, Trivial or Info. The category is one of Functional Correctness, Data
+  Integrity & Integration, Stability & Availability, Security & Privacy, Performance & Scalability, or Maintainability &
+  Code Quality. The effort is Quick win or Heavy lift. A security finding adds a kind (such as Sensitive Data Exposure),
+  its reachability and a CWE.
+- **Learnings.** A reply that mentions `@coderabbitai` and explains a preference can become a learning, which it loads
+  before later comments. Path instructions outrank learnings, and the guideline files are for formal standards.
+- **Config.** `.coderabbit.yaml` here only turns on reviews of drafts into `alpha`, and uses the default profile,
+  `chill`. Its other keys (`reviews.path_instructions`, `reviews.tools`, `reviews.pre_merge_checks`,
+  `knowledge_base.code_guidelines`) are documented at https://docs.coderabbit.ai/reference/configuration.
+- **CLI.** `coderabbit review` reviews local changes before a push. It needs a CodeRabbit login, and usage-based billing
+  can charge for reviews past the plan's limits, so whether to use it is the owner's call.
+
+## What it flags here (6 Dec 2026)
+
+There were 2,230 inline findings on 212 pull requests: 1,637 Minor, 592 Major and 1 Critical. 1,282 of them were in
+`apps/desktop`. Only 198 were answered without a change, so CodeRabbit is nearly always right here. A pull request took
+a median of **3 rounds** of findings before it was clean, and 90 of 212 took four or more. Ten pull requests held 23% of
+all findings, and those were the largest.
+
+The 18 root causes and their counts are in `reference/study-2026-12-06.md`. The rules that answer them are in
+`.claude/rules/`. `coderabbit-standard.md` loads in every session. The area files load when their files are open: `-ui` for
+the screens, `-rust`, `-api`, `-scripts` and `-docs`. The ten general rules cover 79% of the findings.
+
+## Refreshing the study
+
+1. Pull the findings and count them:
+   ```bash
+   S=.claude/skills/coderabbit-standard/scripts
+   python3 $S/cr-pull.py /tmp/lead-cc/cr-study/all.jsonl --max 400
+   python3 $S/cr-stats.py /tmp/lead-cc/cr-study/all.jsonl --tsv /tmp/lead-cc/cr-study/dataset.tsv
+   ```
+   `--max 60` reads only the newest pull requests, which shows whether the rounds are coming down since the rules
+   landed. The baseline is a median of 3 and a mean of 3.4.
+2. Sort the findings into root causes with one Sonnet helper, using `templates/classify-brief.md`. It reads the TSV and
+   writes a taxonomy like the reference. The lead stays out of the 2,000 titles. Render the brief with the codex-review
+   skill's renderer, which refuses a word left unfilled:
+   ```bash
+   bash .claude/skills/codex-review/scripts/render-brief.sh .claude/skills/coderabbit-standard/templates/classify-brief.md \
+     TSV=/tmp/lead-cc/cr-study/dataset.tsv PREVIOUS=study-2026-12-06.md OUT=/tmp/lead-cc/cr-study/taxonomy.md \
+     > /tmp/lead-cc/briefs/cr-classify.md
+   ```
+3. Compare its patterns with the reference. Add a rule for a new pattern, sharpen one that still draws findings, and
+   drop one that no longer does. Keep `coderabbit-standard.md` short, because it loads in every session; area detail goes
+   in the area files. Save the new study as `reference/study-<date>.md`.
+
+## Using the rules when CodeRabbit finds something
+
+- **Fix the class, not the instance.** When a finding names one late result, one unbounded read or one missing locale,
+  look for the same mistake across the whole diff and fix every case in the same push. Otherwise the next round finds
+  the siblings.
+- Quote the rule's number in the reply, for example "rule 1, a generation on the read", so the next study can see which
+  rules hold.
+- When CodeRabbit is wrong, answer in the thread with `@coderabbitai` and the reason, so it can keep that as a learning.

@@ -1,0 +1,9 @@
+# CodeRabbit's standard: rules learned from its findings
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 6 Dec 2026 | The rules go in `.claude/rules/` and nowhere else: `coderabbit-standard.md` loads in every session, and the area files (`-ui`, `-rust`, `-api`, `-scripts`, `-docs`) load through `paths` frontmatter when their files are open. | Claude Code loads that folder as project instructions, and CodeRabbit reads `.claude/rules/**/*.md` as guidelines by default, so one file steers both the writing and the review. Keeping the general file short keeps its cost in every session small. | Claude | Delete `.claude/rules/coderabbit-*.md`. |
+| 6 Dec 2026 | `.coderabbit.yaml` is unchanged: profile `chill`, every tool on, and the guideline files at their defaults. | The defaults already read `CLAUDE.md` and `.claude/rules/`, and only 198 of 2,230 findings were answered without a change, so there is nothing to quieten. | Claude | Add the keys in the skill's "Config" line. |
+| 6 Dec 2026 | The study's success measure is review rounds with findings per pull request: a median of 3 and a mean of 3.4 on 6 Dec, with 90 of 212 taking four or more. `cr-stats.py --max 60` on the newest pull requests shows whether that falls. | A round costs a fixer, a CI run and a wait, which is the time the owner wants back. | Claude | Edit `cr-stats.py`. |
+| 6 Dec 2026 | A fixer fixes the class, not the instance: it looks for the same mistake across the whole diff before pushing. | CodeRabbit reviews each push incrementally and finds the siblings in the next round. | Claude | Edit the skill's last section. |
+| 6 Dec 2026 | The CodeRabbit CLI (`coderabbit review` before a push) is not adopted. | It needs a login, and usage-based billing can charge past the plan's limits, so it is the owner's call. | Owner to decide | Not adopted. |

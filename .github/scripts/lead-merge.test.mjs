@@ -23,6 +23,7 @@ import "../../.claude/skills/lead-merge/scripts/merge-queue.test.mjs";
 import "../../.claude/skills/stacked-items/scripts/stacked-items.test.mjs";
 import "../../.claude/skills/qa-pass/scripts/qa-pass.test.mjs";
 import "../../.claude/skills/codex-review/scripts/codex-review.test.mjs";
+import "../../.claude/skills/coderabbit-standard/scripts/coderabbit-standard.test.mjs";
 
 const scripts = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".claude", "skills", "lead-merge", "scripts");
 const scratch = mkdtempSync(join(tmpdir(), "lead-merge-"));
