@@ -28,6 +28,9 @@ interface SourceMessage {
   readonly text: string;
   readonly ts: number;
   readonly pictures?: readonly { index: number; name: string }[];
+  readonly files?: readonly { name: string }[];
+  readonly seenAt?: number;
+  readonly queued?: true;
 }
 
 export interface SourceApproval {
@@ -91,6 +94,13 @@ interface MessageView {
   readonly text: string;
   readonly ts: number;
   readonly pictures?: readonly { index: number; name: string }[];
+  /** A text file that went with the person's message, by name alone (item 343b). */
+  readonly files?: readonly { name: string }[];
+  /** The person's message only: when the agent's session took it (ms), its turn starting with it or the agent saying it took it
+   *  from its queue (item 343b). The read acknowledgement a phone shows as Seen. */
+  readonly seenAt?: number;
+  /** The person's message only: the agent holds it behind its running turn and has not taken it yet (item 343b). */
+  readonly queued?: true;
 }
 
 /** What a phone may answer an approval with. */
@@ -246,7 +256,7 @@ function printOf(ask: Omit<AskView, "revision">, item: SourceApproval | SourceQu
 
 /** The messages a chat's view carries: its newest `MAX_MESSAGES` that show anything. */
 function shownMessages(source: ChatSource): SourceMessage[] {
-  return source.items.filter((i): i is SourceMessage => i.kind === "message" && (i.text.trim() !== "" || !!i.pictures?.length)).slice(-MAX_MESSAGES);
+  return source.items.filter((i): i is SourceMessage => i.kind === "message" && (i.text.trim() !== "" || !!i.pictures?.length || !!i.files?.length)).slice(-MAX_MESSAGES);
 }
 
 /** The asks a chat's view carries: every open one, and its newest `MAX_SETTLED_ASKS` settled ones. */
@@ -308,7 +318,13 @@ export class Projector {
 
   view(source: ChatSource): ChatView {
     const messages = shownMessages(source)
-      .map((m) => ({ id: m.id, role: m.role, text: maskSecrets(m.text), ts: m.ts, ...(m.pictures?.length ? { pictures: m.pictures.map((p) => ({ index: p.index, name: maskSecrets(p.name) })) } : {}) }));
+      .map((m) => ({
+        id: m.id, role: m.role, text: maskSecrets(m.text), ts: m.ts,
+        ...(m.pictures?.length ? { pictures: m.pictures.map((p) => ({ index: p.index, name: maskSecrets(p.name) })) } : {}),
+        ...(m.files?.length ? { files: m.files.map((f) => ({ name: maskSecrets(f.name) })) } : {}),
+        // Only the person's own messages carry a receipt, and never both: a message the agent still holds is not yet seen.
+        ...(m.role === "user" && m.queued ? { queued: true as const } : m.role === "user" && m.seenAt !== undefined ? { seenAt: m.seenAt } : {}),
+      }));
     const asks = shownAsks(source)
       .map((item): AskView => {
         const shown = item.kind === "approval" ? approvalView(item) : questionView(item);

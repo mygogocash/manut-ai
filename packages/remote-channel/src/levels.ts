@@ -97,6 +97,9 @@ export const REQUEST_TABLE: ReadonlyMap<string, Row> = new Map<string, Row>([
   ["projects", rule("work", "none")],
   ["start", rule("work", "session")],
   ["send", rule("work", "session")],
+  // Words with one text file (item 343b): the same act as `send`, so the same rule, and its own name so a machine says it
+  // takes one by listing it, and the shell's gate checks and masks the file before the agent sees it.
+  ["send_file", rule("work", "session")],
   ["view_open", rule("work", "session")],
   ["view_input", rule("work", "session")],
   ["view_close", rule("work", "session")],

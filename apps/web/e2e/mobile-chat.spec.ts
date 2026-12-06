@@ -138,3 +138,30 @@ test("with the Mac away, the banner says so under the floating top and the ask h
   expect(banner!.y).toBeGreaterThanOrEqual(top!.y + top!.height - 1);
   await expect(page.getByRole("button", { name: "Allow once" })).toHaveCount(0);
 });
+
+test("on a Mac that acknowledges a read, a message with a text file goes Queued then Seen, and the file shows by name (item 343b)", async ({ page }, info) => {
+  await open(page, "chat=task&reads=1");
+  const plus = page.getByRole("button", { name: "Attach a text file" });
+  expect((await plus.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await plus.tap();
+  await expect(page.getByTestId("chat-attach-sheet")).toBeVisible();
+  await page.getByTestId("chat-attach-text").fill("Green curry 120\nPad thai 90");
+  await page.getByTestId("chat-attach-name").fill("prices.txt");
+  if (shots) await page.screenshot({ path: info.outputPath("343b-sheet.png") });
+  await page.getByTestId("chat-attach-add").tap();
+  await expect(page.getByTestId("chat-attached")).toContainText("prices.txt");
+  await page.getByRole("textbox", { name: "Message this coding chat" }).fill("Use these prices");
+  await page.getByRole("button", { name: "Send message" }).tap();
+  await expect(page.getByTestId("chat-thread-receipt")).toHaveText("Queued");
+  await expect(page.getByTestId("chat-file")).toHaveText("prices.txt");
+  await expect(page.getByTestId("chat-thread-receipt")).toHaveText("Seen");
+  await expect(page.locator("body")).not.toContainText("Pad thai 90");
+  if (shots) await page.screenshot({ path: info.outputPath("343b-seen.png") });
+  expect(await storage(page)).toBe(0);
+});
+
+test("on a Mac that does not list send_file, the composer has no +", async ({ page }) => {
+  await open(page, "chat=task");
+  await expect(page.getByTestId("chat-composer")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Attach a text file" })).toHaveCount(0);
+});
