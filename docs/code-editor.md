@@ -313,8 +313,11 @@ deletes a file is a delete, which only Everything in this project lets Kit do al
 
 #### What a read or a check never is (item 88)
 
-A read or a check goes alone at every level, so `src/code/command.ts` calls nothing one that writes a file, runs another
-program or reaches the network. What it does not understand is `unknown`, and asks:
+A read goes alone at every level, and a check at every level but Edits alone, so `src/code/command.ts` calls nothing one
+that writes a file, runs another program or reaches the network. At Edits alone a check asks, with no "Always allow": an
+agent there edits any file, a test or what a test imports, without an ask, so a test run after it would run code nobody
+saw (item 287, the owner's answer of 6 Dec 2026 to item 88's question; `CHECK_ASKS` in `packages/member-grants/src/kit.ts`).
+What it does not understand is `unknown`, and asks:
 
 - **Every form of an option.** An option is recognised as its program reads it: alone, with `=value`, with its value
   joined (`-ofile`), bundled after other short options (`-fsSLo`), or as any start of a long option's name (git and GNU
