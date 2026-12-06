@@ -5,7 +5,7 @@ import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
 import { AttachButton, Chips, chipsFor, pluginName, useDropZone, type Chip } from "./Attach";
-import { leftAfter, takeFiles } from "./attachFiles";
+import { holdsPictureOrPdf, leftAfter, takeFiles } from "./attachFiles";
 import "./attach.css";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
 import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillTokens";
@@ -26,6 +26,7 @@ import { SelectionNote } from "../box/SelectionNote";
 import { BringPicker, bringInto, bringRows } from "../box/Bring";
 import { readRef, THREAD_DRAG, type ThreadRef } from "../box/threadContext";
 import { getSessions } from "../../sessions/sessions";
+import { runtimeKind } from "../../runtime";
 import { useBoxVoice } from "../box/Voice";
 import { voiceOffered } from "../../voice/engine";
 import { keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind, type FollowUp } from "../box/keys";
@@ -1372,6 +1373,12 @@ export function Composer({
         <Chips chips={chips} onRemove={remove} onEmpty={() => ref.current?.focus()} reading={sending} />
         <FolderChips folders={folders} onRemove={(f) => setFolders((cur) => cur.filter((x) => x !== f))} />
         <CarriedChips chatKey={bot.name} list={carried} scope={scope} onRemoved={() => ref.current?.focus()} />
+        {runtimeKind() === "http" && holdsPictureOrPdf(chips) && (
+          // Buddy's one masker reads text: a key or a card number written in a picture or a PDF is not hidden (docs/buddy-files.md)
+          <div className="att-note" data-testid="attach-note">
+            {t("att.maskNote")}
+          </div>
+        )}
         {redLine && (
           <div className="att-err" role="alert" data-testid="attach-error">
             {redLine}

@@ -12,8 +12,9 @@
 // Show older, which reads the 50 before the oldest shown, twice, keeping the view where it was.
 // Shots: MANUT_SHOTS=<dir> -> connected-chat-{main,answering,thread,remove-menu,remove,remove-refused,older}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { openChat, openHistory } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
@@ -117,7 +118,7 @@ async function stubShell(page: Page, long = 0) {
             const wait = (window as unknown as { __chatDelay?: number }).__chatDelay;
             if (wait) await new Promise((r) => setTimeout(r, wait));
             // exactly the keys the API takes: `text` always, and `thread`, `note` and `sentOnFrom` when there are any
-            if (!body || !("text" in body) || !Object.keys(body).every((k) => ["thread", "text", "note", "sentOnFrom"].includes(k))) return reply(400, { error: "invalid_request" });
+            if (!body || !("text" in body) || !Object.keys(body).every((k) => ["thread", "text", "note", "sentOnFrom", "file"].includes(k))) return reply(400, { error: "invalid_request" });
             const text = String(body.text ?? "").trim();
             if (/again/i.test(text)) return reply(429, { error: "rate_limited", retryAfter: 1_500, perHour: 60 });
             let c = threads.find((x) => x.id === body.thread);
@@ -466,4 +467,63 @@ test("a conversation of 120 messages opens with the newest 50, and Show older re
     [OWNER_MALI, "?before=m71&limit=50"],
     [OWNER_MALI, "?before=m21&limit=50"],
   ]);
+});
+
+// Item 238j4 (docs/buddy-files.md, "The desktop"): a picture or a PDF goes to Manut on Connected. Under a held one the box says what is
+// written in it is not hidden; the message goes with exactly `{ name, mediaType, data }` and the line goes with the chip; a type the API does
+// not take (an SVG) is refused in words and nothing is posted.
+const PNG = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "media", "chart.png"));
+const PDF = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+
+async function pick(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[]) {
+  // Manut's box has one row to offer (Files), so the button opens the chooser itself and there is no menu
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByTestId("attach").click();
+  await (await chooser).setFiles(files);
+}
+
+test("a picture or a PDF held in the box says what is written in it is not hidden, and goes as the message's file", async ({ page }) => {
+  await stubShell(page);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await openChat(page, "buddy", "Manut");
+  const note = page.getByTestId("attach-note");
+  await expect(note).toHaveCount(0);
+  // a text file reads as words and is masked as words: no line for it
+  await pick(page, [{ name: "prices.csv", mimeType: "text/csv", buffer: Buffer.from("rice,48\n") }]);
+  await expect(page.getByTestId("attach-chips")).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await page.getByTestId("attach-chips").getByRole("button", { name: /remove/i }).first().click();
+  await pick(page, [{ name: "receipt.png", mimeType: "image/png", buffer: PNG }]);
+  await expect(note).toHaveText("Manut reads pictures and PDFs as they are: anything written in them is not hidden.");
+  await shot(page, "attach-picture");
+  await page.getByTestId("composer").fill("What is this?");
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("bubble-bot").filter({ hasText: "Sales were" })).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await pick(page, [{ name: "quote.pdf", mimeType: "application/pdf", buffer: PDF }]);
+  await expect(note).toBeVisible();
+  await page.getByTestId("composer").fill("And this?");
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(2);
+  const sent = (await calls(page)).filter((c) => c.method === "POST" && c.path === "/v1/chat/messages").map((c) => c.body as { text: string; thread?: string; file: { name: string; mediaType: string; data: string } });
+  expect(sent.map((b) => [b.text, b.file.name, b.file.mediaType, Object.keys(b.file).sort()])).toEqual([
+    ["What is this?", "receipt.png", "image/png", ["data", "mediaType", "name"]],
+    ["And this?", "quote.pdf", "application/pdf", ["data", "mediaType", "name"]],
+  ]);
+  expect(sent[0]!.file.data).toBe(PNG.toString("base64"));
+  expect(sent[1]!.file.data).toBe(PDF.toString("base64"));
+});
+
+test("a picture of a type the API does not take is refused in words and nothing is posted", async ({ page }) => {
+  await stubShell(page);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await openChat(page, "buddy", "Manut");
+  await pick(page, [{ name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>') }]);
+  await page.getByTestId("composer").fill("Read the logo");
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("attach-error").or(page.locator(".msg-err"))).toContainText("Manut can read text files, PNG, JPEG and WebP pictures, and PDFs, not logo.svg, so nothing was sent.");
+  await shot(page, "attach-refused");
+  expect((await calls(page)).filter((c) => c.path === "/v1/chat/messages")).toEqual([]);
 });

@@ -1026,6 +1026,117 @@ describe("a text file to Manut (item 238d)", () => {
     expect(posts(api)[0]![1]).toEqual({ text: "Read this", file: { name: "my 'list' .txt", text: "ก".repeat(20_000) } });
   });
 
+  // Item 238j4 (docs/buddy-files.md, "The desktop"): a picture or a PDF held for the next message by its first bytes, never by its name.
+  const codes = (text: string) => Array.from(text, (c) => c.charCodeAt(0));
+  const bytes64 = (...b: number[]) => btoa(String.fromCharCode(...b));
+  const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52];
+  const JPEG = [0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46];
+  const WEBP = [...codes("RIFF"), 0, 0, 0, 0, ...codes("WEBP")];
+  const PDF = codes("%PDF-1.7\n%marker-in-a-pdf\n");
+  const HEIC = [0, 0, 0, 24, ...codes("ftypheic"), 0, 0, 0, 0];
+  const attachBytes = (req: Req, name: string, data: string, kind = "image") => req("chat.attach", { bot: "buddy", kind, name, data_base64: data });
+
+  it("holds a PNG, a JPEG, a WebP and a PDF by their first bytes and posts each as the message's file, once, with nothing of it in the text", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    for (const [name, bytes, kind, mediaType] of [
+      ["receipt.png", PNG, "image", "image/png"],
+      ["receipt.jpg", JPEG, "image", "image/jpeg"],
+      ["receipt.webp", WEBP, "image", "image/webp"],
+      ["quote.pdf", PDF, "pdf", "application/pdf"],
+    ] as const) {
+      const data = bytes64(...bytes);
+      const held = await attachBytes(req, name, data, kind);
+      expect(held).toEqual({ kind, name, text: name, ref_text: "", id: expect.stringMatching(/^file-/) });
+      await req("chat.send", { bot: "buddy", text: "What is this?", files: [held.id] });
+      const [session, body] = posts(api).at(-1)!;
+      expect(session).toBe(OWNER_A);
+      expect(body).toMatchObject({ text: "What is this?", file: { name, mediaType, data } });
+      expect(Object.keys((body as { file: object }).file).sort()).toEqual(["data", "mediaType", "name"]);
+    }
+    expect(posts(api)).toHaveLength(4);
+  });
+
+  it("tells the type by the bytes: a picture named .txt or sent as a file is a picture, and a text file named .png is refused", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = await attachBytes(req, "notes.txt", bytes64(...PNG), "file");
+    expect(held.kind).toBe("image");
+    await req("chat.send", { bot: "buddy", text: "Look", files: [held.id] });
+    expect(posts(api)[0]![1]).toMatchObject({ file: { name: "notes.txt", mediaType: "image/png" } });
+    expect(await refusal(attachBytes(req, "words.png", btoa("just words"), "image"))).toEqual({ code: "not_text", message: t("rt.chat.fileNotText", { name: "words.png" }) });
+  });
+
+  it("refuses an SVG, a GIF and other types in words, holding nothing, and nothing is sent", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const gif = codes("GIF89a");
+    for (const [name, data] of [["logo.svg", btoa('<svg xmlns="http://www.w3.org/2000/svg"/>')], ["moving.gif", bytes64(...gif, 1, 0, 1, 0)], ["scan.tiff", bytes64(0x49, 0x49, 0x2a, 0)]] as const) {
+      expect(await refusal(attachBytes(req, name, data)), name).toEqual({ code: "not_text", message: t("rt.chat.fileNotText", { name }) });
+    }
+    expect(await refusal(attachBytes(req, "a.pdf", btoa("%PDF-3.0 nope"), "pdf"))).toMatchObject({ code: "not_text" });
+    // nothing was held: a send naming any id finds none, and nothing was posted
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Hi", files: ["file-1"] }))).toMatchObject({ code: "file_gone" });
+    expect(posts(api)).toEqual([]);
+  });
+
+  it("refuses a HEIC that reaches it unconverted, and keeps a converted one's name as a JPEG", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    expect(await refusal(attachBytes(req, "IMG_1.HEIC", bytes64(...HEIC)))).toEqual({ code: "not_text", message: t("rt.chat.fileHeic", { name: "IMG_1.HEIC" }) });
+    const held = await attachBytes(req, "IMG_2.heic", bytes64(...JPEG));
+    expect(held.name).toBe("IMG_2.jpg");
+    await req("chat.send", { bot: "buddy", text: "From my phone", files: [held.id] });
+    expect(posts(api)[0]![1]).toMatchObject({ file: { name: "IMG_2.jpg", mediaType: "image/jpeg" } });
+  });
+
+  it("refuses a file over 3 MiB before it is decoded or held, and takes one of exactly 3 MiB", async () => {
+    const { req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const big = (n: number) => btoa(String.fromCharCode(...PNG) + "\0".repeat(n - PNG.length));
+    expect(await refusal(attachBytes(req, "big.png", big(3 * 1024 * 1024 + 1)))).toEqual({ code: "file_too_big", message: t("rt.chat.mediaTooBig", { max: 3 }) });
+    expect(await attachBytes(req, "edge.png", big(3 * 1024 * 1024))).toMatchObject({ kind: "image", name: "edge.png" });
+  });
+
+  it("says the API's own refusals of a picture or a PDF in words, and drops the bytes after each answer, refusal and failure", async () => {
+    for (const [error, extra, words] of [
+      ["unsupported_file", {}, t("rt.chat.mediaUnsupported")],
+      ["image_too_large", { maxEdgePx: 8000 }, t("rt.chat.imageTooLarge", { max: 8000 })],
+      ["pdf_too_long", { maxPages: 10 }, t("rt.chat.pdfTooLong", { max: 10 })],
+      ["unreadable_pdf", {}, t("rt.chat.pdfUnreadable")],
+      ["file_too_big", { maxBytes: 3 * 1024 * 1024 }, t("rt.chat.mediaTooBig", { max: 3 })],
+    ] as const) {
+      const { api, shops, req } = await opened();
+      await req("chat.open", { bot: "buddy" });
+      shops.chatRefusal = { status: 400, json: { error, ...extra } };
+      const held = await attachBytes(req, "quote.pdf", bytes64(...PDF), "pdf");
+      expect(await refusal(req("chat.send", { bot: "buddy", text: "Read it", files: [held.id] })), error).toMatchObject({ code: error, message: words });
+      // the refusal let the bytes go: the same id is not held, and the file is not posted again by itself
+      expect(await refusal(req("chat.send", { bot: "buddy", text: "Again", files: [held.id] })), error).toMatchObject({ code: "file_gone" });
+      expect(posts(api), error).toHaveLength(1);
+    }
+  });
+
+  it("forgets a held picture at sign-out, at a shop switch, and once a send that carried it was answered, searched for its marker in what is kept", async () => {
+    const { api, shops, disk, host, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const data = bytes64(...PDF);
+    const a = await attachBytes(req, "a.pdf", data, "pdf");
+    await req("shops.switch", { shop: SHOP_C.id });
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "C", files: [a.id] }))).toMatchObject({ code: "file_gone" });
+    await req("shops.switch", { shop: SHOP_A.id });
+    const b = await attachBytes(req, "b.pdf", data, "pdf");
+    await req("chat.send", { bot: "buddy", text: "Answered", files: [b.id] });
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Late", files: [b.id] }))).toMatchObject({ code: "file_gone" });
+    const c = await attachBytes(req, "c.pdf", data, "pdf");
+    await host.session.signOut();
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "After sign-out", files: [c.id] }))).toBeTruthy();
+    expect(posts(api)).toHaveLength(1);
+    // the bytes are never written to the app's kept copy
+    expect(JSON.stringify(await keptPlain(disk))).not.toContain("marker-in-a-pdf");
+    expect(JSON.stringify(shops.chat)).not.toContain(data);
+  });
+
   it("goes one a message, drops what was held at the next send and at a shop switch, and never posts a file to another shop", async () => {
     const { api, req } = await opened();
     await req("chat.open", { bot: "buddy" });
